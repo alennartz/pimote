@@ -1,6 +1,8 @@
 # Android Auto UI for Pimote — Mute + Live Status
 
-Investigation only. Goal: surface (1) a mic mute toggle and (2) live "what is the assistant doing" status on the Android Auto head unit while a pimote voice call is bound.
+Historical exploration of the previous ConnectionService integration. See [Android Auto](../../mobile/android/README.md#android-auto) for current behavior and testing.
+
+Goal: surface (1) a mic mute toggle and (2) live "what is the assistant doing" status on the Android Auto head unit while a pimote voice call is bound.
 
 ## TL;DR
 

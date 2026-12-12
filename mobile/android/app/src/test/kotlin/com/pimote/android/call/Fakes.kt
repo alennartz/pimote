@@ -77,6 +77,9 @@ class FakeSpeechmuxPeer : SpeechmuxPeer {
     val connectCalls = mutableListOf<Pair<String, String>>()
     var disconnected = false
     var muted: Boolean? = null
+    var playbackPaused: Boolean = false
+        private set
+    var connectionGate: CompletableDeferred<Unit>? = null
 
     /** Set non-null to make connect() throw. */
     var connectFailure: PeerConnectionFailed? = null
@@ -86,12 +89,17 @@ class FakeSpeechmuxPeer : SpeechmuxPeer {
         connectFailure?.let { throw it }
         state.value = PeerState.Connecting
         state.value = PeerState.Negotiating
+        connectionGate?.await()
         state.value = PeerState.Connected
     }
 
     override fun disconnect() {
         disconnected = true
         state.value = PeerState.Closed
+    }
+
+    override fun pausePlayback(paused: Boolean) {
+        playbackPaused = paused
     }
 
     override fun setMicMuted(muted: Boolean) {

@@ -69,6 +69,8 @@ class CallViewModel(private val container: AppContainer) : ViewModel() {
 
     val state: StateFlow<CallState> = container.callController.state
     val isMicMuted: StateFlow<Boolean> = container.callController.isMicMuted
+    val isHeld: StateFlow<Boolean> = container.callController.isHeld
+    val handsFree: Boolean get() = container.dialer.currentCall?.handsFree == true
     val audioRoute: StateFlow<AudioRouteSnapshot?> = container.callController.audioRoute
     val isSpeakerphoneOn: StateFlow<Boolean> = container.callController.isSpeakerphoneOn
 
@@ -87,11 +89,6 @@ class CallViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun toggleSpeaker() {
-        // Drives `AudioManager.setCommunicationDevice` on API 31+ (via
-        // CallAudioRouter) and falls back to Telecom's setAudioRoute on
-        // older releases. The router's auto-routing handles BT/AA without
-        // a user toggle; this control is just for the on-phone speaker
-        // vs earpiece choice.
         container.callController.setSpeakerphone(!isSpeakerphoneOn.value)
     }
 }
@@ -104,6 +101,7 @@ fun InCallScreen(
     val state by viewModel.state.collectAsState()
     val sessionName by viewModel.sessionDisplayName.collectAsState()
     val muted by viewModel.isMicMuted.collectAsState()
+    val held by viewModel.isHeld.collectAsState()
     val route by viewModel.audioRoute.collectAsState()
     val speakerOnState by viewModel.isSpeakerphoneOn.collectAsState()
     val isEnded = state is CallState.Ended
@@ -144,7 +142,13 @@ fun InCallScreen(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Voice call",
+                text = when {
+                    isEnded -> "Call ended"
+                    held -> "On hold"
+                    route?.isMuted == true -> "Muted by the system"
+                    viewModel.handsFree && state is CallState.Active -> "Say “Pimote, hang up” to end"
+                    else -> "Voice call"
+                },
                 style = typography.bodyMedium,
                 color = colors.inkSecondary,
             )
@@ -197,10 +201,6 @@ fun InCallScreen(
                     // reports SPEAKER in the supported route set (i.e. always on a
                     // phone, but may be absent on tablets / when a wired or BT
                     // headset has captured the route).
-                    //
-                    // `speakerOn` is sourced from the CallAudioRouter on API 31+
-                    // (authoritative) and falls back to the Telecom audio-route
-                    // snapshot on older releases.
                     val speakerSupported = route?.supportedRoutes?.contains(AudioRoute.SPEAKER) == true
                     val speakerOn = speakerOnState
                     if (speakerSupported) {
@@ -227,7 +227,7 @@ fun InCallScreen(
                             .size(64.dp)
                             .clip(CircleShape)
                             .background(if (muted) colors.warning else colors.surfacePlus)
-                            .clickable { viewModel.setMicMuted(!muted) },
+                            .clickable(enabled = route?.isMuted != true) { viewModel.setMicMuted(!muted) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(

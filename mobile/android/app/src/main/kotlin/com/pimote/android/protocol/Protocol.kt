@@ -113,6 +113,7 @@ data class CallBindCommand(
     override val id: String,
     val sessionId: String,
     val force: Boolean? = null,
+    val car: Boolean? = null,
     override val type: String = "call_bind",
 ) : PimoteCommand
 
@@ -121,6 +122,7 @@ data class CallBindCommand(
 data class CallEndCommand(
     override val id: String,
     val sessionId: String,
+    val bindId: String? = null,
     override val type: String = "call_end",
 ) : PimoteCommand
 

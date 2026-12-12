@@ -22,6 +22,7 @@ fun sessionDisplayName(session: SessionMeta): String {
     val name = session.name
     if (!name.isNullOrBlank()) return name
     val first = session.firstMessage
+    if (first?.trim() == "<voice_call_started/>") return session.folderName
     if (!first.isNullOrBlank()) {
         return if (first.length > 60) first.take(60) + "…" else first
     }

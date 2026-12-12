@@ -1,6 +1,5 @@
 package com.pimote.android.shortcuts
 
-import com.pimote.android.session.ProjectMeta
 import com.pimote.android.session.SessionProjectGroup
 import com.pimote.android.telephony.PhoneAccountRules
 
@@ -130,46 +129,4 @@ object ShortcutsSync {
         return listOf(projectName, "$rootSegment $projectName")
     }
 
-    /**
-     * Best-effort match of an Assistant-recognized utterance against the full
-     * project list. Returns the matched project's pimoteUri or null if no
-     * candidate scores above an internal threshold.
-     */
-    fun resolveByFuzzyMatch(
-        utterance: String,
-        projects: List<ProjectMeta>,
-    ): String? {
-        if (projects.isEmpty()) return null
-        val tokens = tokenize(utterance)
-        if (tokens.isEmpty()) return null
-
-        var bestProject: ProjectMeta? = null
-        var bestScore = 0.0
-        for (p in projects) {
-            val candidates = mutableListOf(p.folderName)
-            val root = PhoneAccountRules.rootSegmentOf(p.folderPath)
-            if (root != null) candidates += "$root ${p.folderName}"
-            for (candidate in candidates) {
-                val candTokens = tokenize(candidate)
-                if (candTokens.isEmpty()) continue
-                val shared = tokens.intersect(candTokens.toSet())
-                if (shared.none { it.length >= 3 }) continue
-                val score = shared.size.toDouble() /
-                    maxOf(tokens.size, candTokens.size).toDouble()
-                if (score > bestScore) {
-                    bestScore = score
-                    bestProject = p
-                }
-            }
-        }
-        // `>= 0.5` (not strict `>`) so two-token utterances against single-token
-        // candidates (e.g. "repos pimote" vs. project "pimote" with no root)
-        // resolve. The shared-token `length >= 3` guard above remains as the
-        // anti-noise floor.
-        if (bestProject == null || bestScore < 0.5) return null
-        return "pimote:${PhoneAccountRules.projectHandleId(bestProject.folderPath)}"
-    }
-
-    private fun tokenize(s: String): List<String> =
-        s.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
 }

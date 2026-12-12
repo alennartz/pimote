@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PimoteCarTheme">
+        <item name="carColorPrimary">#006856</item>
+        <item name="carColorPrimaryDark">#71E5C3</item>
+        <item name="carColorSecondary">#5443A6</item>
+        <item name="carColorSecondaryDark">#C1B7FF</item>
+    </style>
+</resources>

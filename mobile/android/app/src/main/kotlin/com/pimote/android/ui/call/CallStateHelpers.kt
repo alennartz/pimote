@@ -22,6 +22,7 @@ fun deriveAvatarRingState(state: CallState, durationSeconds: Long = 0L): AvatarR
             CallEndReason.SERVER_ENDED -> AvatarRingState.EndedOk
             CallEndReason.PEER_FAILED,
             CallEndReason.BIND_FAILED,
+            CallEndReason.IN_USE,
             CallEndReason.SESSION_GONE -> AvatarRingState.EndedError(describeEndReason(state.reason))
         }
     }
@@ -41,6 +42,7 @@ fun describeEndReason(r: CallEndReason): String = when (r) {
     CallEndReason.DISPLACED -> "Displaced by another client"
     CallEndReason.SERVER_ENDED -> "Server ended call"
     CallEndReason.PEER_FAILED -> "Voice peer failed (signaling/ICE)"
-    CallEndReason.BIND_FAILED -> "Could not bind call"
+    CallEndReason.BIND_FAILED -> "Could not start voice mode"
+    CallEndReason.IN_USE -> "Already in a call on another device"
     CallEndReason.SESSION_GONE -> "Session no longer exists on the server"
 }

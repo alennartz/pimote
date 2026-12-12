@@ -1,79 +1,56 @@
 package com.pimote.android.telephony
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
-import androidx.annotation.RequiresApi
+import androidx.core.telecom.CallAttributesCompat
+import androidx.core.telecom.CallsManager
+import com.pimote.android.util.L
 
-/**
- * Production [TelecomFacade] over [TelecomManager]. The registrar talks
- * exclusively through this facade so unit tests can swap a fake.
- */
-class AndroidTelecomFacade(
-    private val context: Context,
-    private val componentName: ComponentName,
-) : TelecomFacade {
+internal class AndroidTelecomFacade(private val context: Context) : TelecomFacade {
+    private val manager by lazy {
+        removeLegacyAccounts()
+        CallsManager(context).apply { registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE) }
+    }
 
-    private val tm: TelecomManager =
-        context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-
-    override fun registeredAccounts(): Map<String, TelecomFacade.Account> {
-        val out = mutableMapOf<String, TelecomFacade.Account>()
-        for (handle in selfManagedHandles()) {
-            val pa = tm.getPhoneAccount(handle) ?: continue
-            out[handle.id] = TelecomFacade.Account(
-                handleId = handle.id,
-                label = pa.label?.toString().orEmpty(),
-                shortDescription = pa.shortDescription?.toString().orEmpty(),
-            )
+    override suspend fun addCall(dialUri: String, displayName: String, connection: PimoteConnection) {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Microphone permission required")
         }
-        return out
+        val attributes = CallAttributesCompat(
+            displayName = displayName,
+            address = Uri.parse(dialUri),
+            direction = CallAttributesCompat.DIRECTION_OUTGOING,
+            callType = CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
+            callCapabilities = CallAttributesCompat.SUPPORTS_SET_INACTIVE,
+        )
+        manager.addCall(
+            callAttributes = attributes,
+            onAnswer = { connection.setHeld(false) },
+            onDisconnect = { connection.disconnectedByTelecom() },
+            onSetActive = { connection.setHeld(false) },
+            onSetInactive = { connection.setHeld(true) },
+        ) { connection.attach(this) }
     }
 
-    override fun registerPhoneAccount(account: TelecomFacade.Account) {
-        val handle = PhoneAccountHandle(componentName, account.handleId)
-        val pa = PhoneAccount.builder(handle, account.label)
-            .setShortDescription(account.shortDescription)
-            .setAddress(Uri.fromParts("pimote", account.handleId, null))
-            .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
-            // Declare that this PhoneAccount handles `pimote:` URIs. ContactsContract
-            // contacts have a phone-number row of `pimote:session:<id>` /
-            // `pimote:project:<base64>`; Telecom routes `placeCall` on those URIs to
-            // this PhoneAccount based on the supported scheme.
-            .setSupportedUriSchemes(listOf("pimote"))
-            .build()
-        tm.registerPhoneAccount(pa)
+    // Upgrades can retain ten old handles (the package limit). Never remove Core-Telecom's account.
+    private fun removeLegacyAccounts() {
+        val tm = context.getSystemService(TelecomManager::class.java) ?: return
+        val legacy = ComponentName(context, "com.pimote.android.telephony.PimoteConnectionService")
+        try {
+            val old = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                tm.ownSelfManagedPhoneAccounts.filter { it.componentName == legacy }
+            } else {
+                listOf(PhoneAccountHandle(legacy, "pimote-service"))
+            }
+            for (handle in old) tm.unregisterPhoneAccount(handle)
+        } catch (e: RuntimeException) {
+            L.w("Tel", "Could not remove old calling accounts", e)
+        }
     }
-
-    override fun unregisterPhoneAccount(handleId: String) {
-        tm.unregisterPhoneAccount(PhoneAccountHandle(componentName, handleId))
-    }
-
-    /**
-     * Enumerate self-managed PhoneAccounts registered by THIS app.
-     *
-     * Prefers `getOwnSelfManagedPhoneAccounts()` (API 33+) which only requires
-     * `MANAGE_OWN_CALLS` (already declared) and returns just our app's
-     * accounts. The older `getSelfManagedPhoneAccounts()` requires the
-     * `READ_PHONE_STATE` runtime permission — we don't want to prompt for
-     * that just to clean up our own ghosts.
-     *
-     * On API 26–32, returns empty (no permission). Cleanup of stale
-     * registrations on those versions would require explicit handle ids,
-     * which we don't track. Acceptable: the rest of the user base is on
-     * API 31+ and the cleanup is a one-time fix for the DR-018 → DR-019
-     * transition.
-     */
-    private fun selfManagedHandles(): List<PhoneAccountHandle> = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> ownSelfManagedApi33()
-        else -> emptyList()
-    }
-
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun ownSelfManagedApi33(): List<PhoneAccountHandle> =
-        runCatching { tm.ownSelfManagedPhoneAccounts.toList() }.getOrDefault(emptyList())
 }

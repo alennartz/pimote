@@ -53,6 +53,7 @@ interface SpeechmuxPeer {
      */
     fun disconnect()
 
-    /** Mute or unmute the local mic track. No-op if not yet [PeerState.Connected]. */
+    /** These preferences also apply to tracks created later during negotiation. */
     fun setMicMuted(muted: Boolean)
+    fun pausePlayback(paused: Boolean)
 }

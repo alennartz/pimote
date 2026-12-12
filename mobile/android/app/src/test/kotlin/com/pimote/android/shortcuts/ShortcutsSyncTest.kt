@@ -1,5 +1,6 @@
 package com.pimote.android.shortcuts
 
+import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.ProjectMeta
 import com.pimote.android.session.SessionMeta
 import com.pimote.android.session.SessionProjectGroup
@@ -135,27 +136,22 @@ class ShortcutsSyncTest {
         assertFalse(syn.any { it.contains("pie", ignoreCase = true) })
     }
 
-    // ------------------------------------------------------- resolveByFuzzyMatch
-
     @Test
-    fun `resolveByFuzzyMatch returns null on empty project list`() {
-        assertNull(ShortcutsSync.resolveByFuzzyMatch("anything", emptyList()))
-    }
-
-    @Test
-    fun `resolveByFuzzyMatch returns a pimote URI when an exact name matches`() {
-        val projects = listOf(
-            ProjectMeta("/repos/pimote", "pimote"),
-            ProjectMeta("/work/other", "other"),
+    fun `a Drive launch uses the current conversation or Manager, never an arbitrary folder`() {
+        val projects = listOf(ProjectMeta("/work/mail", "mail"), ProjectMeta("/repos/mail", "mail"))
+        val book = CallDirectory(projects = projects, foldersLoaded = true)
+        assertNull(book.voiceTarget("Pimote"))
+        assertNull(book.voiceTarget("mail"))
+        assertNull(book.voiceTarget("work"))
+        val projectUri = "pimote:${PhoneAccountRules.projectHandleId("/work/mail")}"
+        assertEquals(projectUri, book.voiceTarget("work mail")?.uri)
+        val manager = book.copy(managerRoot = "/manager")
+        assertEquals("pimote:${PhoneAccountRules.projectHandleId("/manager")}", manager.voiceTarget("")?.uri)
+        val opened = manager.copy(
+            openSessions = listOf(SessionMeta("id", "/work/mail", "mail", "Inbox", false)),
+            selectedSessionId = "id",
         )
-        val uri = ShortcutsSync.resolveByFuzzyMatch("pimote", projects)
-        assertEquals("pimote:${PhoneAccountRules.projectHandleId("/repos/pimote")}", uri)
-    }
-
-    @Test
-    fun `resolveByFuzzyMatch returns null for utterances that match nothing recognisable`() {
-        val projects = listOf(ProjectMeta("/repos/pimote", "pimote"))
-        assertNull(ShortcutsSync.resolveByFuzzyMatch("zzzqqqxxx", projects))
+        assertEquals("pimote:session:id", opened.voiceTarget(ShortcutsSync.FALLBACK_PARAMETER)?.uri)
     }
 
     // -------------------------------------------------------------------- diff

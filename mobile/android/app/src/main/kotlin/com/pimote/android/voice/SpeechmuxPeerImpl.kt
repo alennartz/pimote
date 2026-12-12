@@ -119,11 +119,13 @@ class SpeechmuxPeerImpl(
     private var controlChannel: DataChannel? = null
     private var playheadJob: Job? = null
     private var audioStatsJob: Job? = null
-    private var inboundAudioReceiver: RtpReceiver? = null
+    @Volatile private var inboundAudioReceiver: RtpReceiver? = null
     @Volatile private var lastReportedPlayhead: Long = -1L
     private val playheadProbeCount = AtomicInteger(0)
     private val playheadStatsMutex = Mutex()
-    @Volatile private var muteRestoreToken: Long = 0L
+    @Volatile private var micMuted = false
+    @Volatile private var playbackPaused = false
+    private var interruptTail: Job? = null
 
     private val pendingLocalCandidates = mutableListOf<IceCandidate>()
     // Inbound ICE candidates received before `setRemoteDescription(answer)`
@@ -161,18 +163,34 @@ class SpeechmuxPeerImpl(
     }
 
     override suspend fun connect(signalUrl: String, sessionId: String) {
-        check(_state.value == PeerState.Idle) { "SpeechmuxPeerImpl is one-shot; current state=${_state.value}" }
-        L.i("Peer", "connect signalUrl=$signalUrl sessionId=$sessionId")
-        _state.value = PeerState.Connecting
-        // Pin to Dispatchers.IO so suspendCancellableCoroutine continuations resume on a
-        // worker thread rather than libwebrtc's signaling thread. Without this, callers
-        // like CallController launching with Dispatchers.Unconfined would resume the
-        // continuation on the same thread that fired onCreateSuccess (the signaling
-        // thread), and any subsequent peer manipulation on that thread — most notably
-        // peer.close() in the disconnect() error path — trips a native CHECK and SIGTRAPs.
+        // Never resume a continuation inline on libwebrtc's signaling thread.
         withContext(Dispatchers.IO) {
-        try {
-            val connectedDeferred = kotlinx.coroutines.CompletableDeferred<Unit>()
+            try {
+                open(signalUrl)
+                withTimeout(NEGOTIATION_TIMEOUT_MS) {
+                    signalConnected.await()
+                    _state.compareAndSet(PeerState.Connecting, PeerState.Negotiating)
+                    connectedDeferred.await()
+                }
+            } catch (error: Exception) {
+                disconnect()
+                when (error) {
+                    is TimeoutCancellationException -> throw PeerConnectionFailed("negotiation_timeout")
+                    is kotlinx.coroutines.CancellationException, is PeerConnectionFailed -> throw error
+                    else -> throw PeerConnectionFailed(error.message ?: error::class.java.simpleName)
+                }
+            }
+        }
+    }
+
+    private val signalConnected = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private val connectedDeferred = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    // Publish the native resources together: disconnect can arrive at any stage of dialing.
+    private fun open(signalUrl: String) {
+        synchronized(this) {
+            check(!closed.get() && _state.value == PeerState.Idle) { "Voice peer cannot be reused" }
+            _state.value = PeerState.Connecting
             val rtcConfig = PeerConnection.RTCConfiguration(emptyList()).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
@@ -251,6 +269,7 @@ class SpeechmuxPeerImpl(
                     // the in-flight jitter-buffer tail.
                     if (receiver != null && receiver.track()?.kind() == "audio") {
                         inboundAudioReceiver = receiver
+                        if (playbackPaused) receiver.track()?.setEnabled(false)
                         L.d("Peer", "captured inbound audio receiver")
                     }
                 }
@@ -265,6 +284,7 @@ class SpeechmuxPeerImpl(
             val track = factory.createAudioTrack("pimote-audio", src)
             audioSource = src
             audioTrack = track
+            track.setEnabled(!micMuted)
             audioSender = pc.addTrack(track, listOf("pimote-stream"))
 
             // Make capture follow the comm-device route. CallAudioRouter emits
@@ -331,8 +351,14 @@ class SpeechmuxPeerImpl(
             }
 
             // Open signaling.
-            val signalConnected = kotlinx.coroutines.CompletableDeferred<Unit>()
             val sigListener = object : WebSocketListener() {
+                private fun fail(reason: String) {
+                    if (closed.get()) return
+                    _state.value = PeerState.Failed(reason)
+                    val error = PeerConnectionFailed(reason)
+                    signalConnected.completeExceptionally(error)
+                    connectedDeferred.completeExceptionally(error)
+                }
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     L.i("Peer", "signaling onOpen")
                     signalConnected.complete(Unit)
@@ -353,22 +379,24 @@ class SpeechmuxPeerImpl(
                         return
                     }
                     L.d("Peer", "signaling recv type=${env.type}")
-                    scope.launch { handleSignalingFrame(env, pc) }
+                    scope.launch {
+                        try {
+                            handleSignalingFrame(env, pc)
+                            if (env.type == "bye") connectedDeferred.completeExceptionally(PeerConnectionFailed("bye"))
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            L.w("Peer", "Signaling failed", error)
+                            fail("signaling_failed")
+                        }
+                    }
+                }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    fail("signaling_closed:$code")
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    L.w("Peer", "signaling onClosed code=$code reason=$reason")
-                    val failReason = "signaling_closed:$code"
-                    // Don't clobber a more specific Failed set from an `error`
-                    // frame that arrived just before this close.
-                    if (_state.value !is PeerState.Closed && _state.value !is PeerState.Failed) {
-                        _state.value = PeerState.Failed(failReason)
-                    }
-                    if (!signalConnected.isCompleted) {
-                        signalConnected.completeExceptionally(PeerConnectionFailed(failReason))
-                    }
-                    if (!connectedDeferred.isCompleted) {
-                        connectedDeferred.completeExceptionally(PeerConnectionFailed(failReason))
-                    }
+                    fail("signaling_closed:$code")
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     val httpCode = response?.code
@@ -381,48 +409,13 @@ class SpeechmuxPeerImpl(
                     )
                     val reason = t.message ?: "signaling_failed"
                     val reasonWithCode = if (httpCode != null) "$reason (http=$httpCode)" else reason
-                    _state.value = PeerState.Failed(reasonWithCode)
-                    if (!signalConnected.isCompleted) signalConnected.completeExceptionally(PeerConnectionFailed(reasonWithCode))
-                    if (!connectedDeferred.isCompleted) connectedDeferred.completeExceptionally(PeerConnectionFailed(reasonWithCode))
+                    fail(reasonWithCode)
                 }
             }
             signalingSocket = httpClient.newWebSocket(
                 Request.Builder().url(signalUrl).build(),
                 sigListener,
             )
-            // Bound signaling + ICE negotiation with an overall deadline so a
-            // stalled session/answer/ICE can't suspend connect() forever, leaving
-            // the call in Negotiating until a manual hangup. (M1)
-            withTimeout(NEGOTIATION_TIMEOUT_MS) {
-                signalConnected.await()
-
-                _state.value = PeerState.Negotiating
-
-                // We do NOT create or send the offer here. The offer is sent
-                // from `applySessionFrame` once speechmux's `session` envelope
-                // has delivered the per-call TURN config — otherwise ICE
-                // gathering produces only host candidates and connectivity
-                // fails on symmetric NATs.
-                connectedDeferred.await()
-            }
-        } catch (e: PeerConnectionFailed) {
-            disconnect()
-            throw e
-        } catch (e: TimeoutCancellationException) {
-            // Signaling/ICE didn't complete within the deadline — surface as a
-            // peer failure rather than a bare cancellation. (M1)
-            disconnect()
-            throw PeerConnectionFailed("negotiation_timeout")
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            // Cooperative cancellation (e.g. the callJob was cancelled) must
-            // unwind as cancellation, not be rewritten into PeerConnectionFailed
-            // — otherwise the caller takes the error/terminate path. (L3)
-            disconnect()
-            throw e
-        } catch (e: Throwable) {
-            disconnect()
-            throw PeerConnectionFailed(e.message ?: e::class.java.simpleName)
-        }
         }
     }
 
@@ -477,9 +470,7 @@ class SpeechmuxPeerImpl(
                 val ok = pc.addIceCandidate(cand)
                 if (!ok) L.w("Peer", "addIceCandidate returned false: mid=$mid mline=$mLine")
             }
-            "error" -> {
-                L.w("Peer", "signaling error frame: ${env.payload}")
-            }
+            "error" -> throw PeerConnectionFailed("signaling_error")
             "bye" -> {
                 // Server-initiated shutdown (daemon exit, keepalive timeout,
                 // peer-connection failure). The protocol intends this to tear
@@ -653,6 +644,7 @@ class SpeechmuxPeerImpl(
             }, sd)
         }
 
+    @Synchronized
     override fun disconnect() {
         // Only the first caller runs teardown. A concurrent second disconnect()
         // (e.g. connect()'s error path racing terminate's snapshot.peer.disconnect())
@@ -734,8 +726,16 @@ class SpeechmuxPeerImpl(
         }, "speechmux-peer-cleanup").start()
     }
 
+    @Synchronized
     override fun setMicMuted(muted: Boolean) {
+        micMuted = muted
         audioTrack?.setEnabled(!muted)
+    }
+
+    @Synchronized
+    override fun pausePlayback(paused: Boolean) {
+        playbackPaused = paused
+        inboundAudioReceiver?.track()?.setEnabled(!paused && interruptTail == null)
     }
 
     // -------------------------------------------------------------------
@@ -915,23 +915,20 @@ class SpeechmuxPeerImpl(
     private suspend fun waitForStablePlayhead(): Long {
         playheadProbeCount.incrementAndGet()
         try {
-            var last = readCurrentPlayhead() ?: 0L
-            var stableSince = System.currentTimeMillis()
-            val deadline = stableSince + 1500L
-            while (true) {
-                delay(25)
-                val next = readCurrentPlayhead() ?: last
-                if (next != last) {
+            var last = lastReportedPlayhead.coerceAtLeast(0L)
+            // Leave time for turn_ready to reach speechmux even under continuous playout.
+            kotlinx.coroutines.withTimeoutOrNull(600L) {
+                last = readCurrentPlayhead() ?: last
+                var stableSince = android.os.SystemClock.elapsedRealtime()
+                while (android.os.SystemClock.elapsedRealtime() - stableSince < 120L) {
+                    delay(25)
+                    val next = readCurrentPlayhead() ?: last
+                    if (next != last) stableSince = android.os.SystemClock.elapsedRealtime()
                     last = next
-                    stableSince = System.currentTimeMillis()
-                    continue
-                }
-                val now = System.currentTimeMillis()
-                if (now - stableSince >= 120L || now >= deadline) {
-                    lastReportedPlayhead = last
-                    return last
                 }
             }
+            lastReportedPlayhead = last
+            return last
         } finally {
             playheadProbeCount.decrementAndGet()
         }
@@ -958,7 +955,7 @@ class SpeechmuxPeerImpl(
         }
         val type = obj["type"]?.jsonPrimitive?.content
         when (type) {
-            "interrupt" -> handleInterrupt()
+            "interrupt" -> scope.launch { handleInterrupt() }
             "prepare_turn" -> {
                 val requestId = obj["request_id"]?.jsonPrimitive?.intOrNull
                 if (requestId == null) {
@@ -981,16 +978,18 @@ class SpeechmuxPeerImpl(
      * already in flight in our jitter buffer / OS audio pipeline so the
      * user doesn't hear the assistant talking over them.
      */
+    @Synchronized
     private fun handleInterrupt() {
         val track = inboundAudioReceiver?.track() ?: return
-        L.i("Peer", "control DC: interrupt — silencing inbound for 120ms")
-        val token = ++muteRestoreToken
-        try { track.setEnabled(false) } catch (_: Throwable) {}
-        scope.launch {
+        interruptTail?.cancel()
+        track.setEnabled(false)
+        interruptTail = scope.launch {
             delay(120)
-            // Only restore if no newer interrupt has fired since.
-            if (muteRestoreToken == token) {
-                try { inboundAudioReceiver?.track()?.setEnabled(true) } catch (_: Throwable) {}
+            synchronized(this@SpeechmuxPeerImpl) {
+                if (interruptTail === coroutineContext[Job]) {
+                    interruptTail = null
+                    if (!playbackPaused) inboundAudioReceiver?.track()?.setEnabled(true)
+                }
             }
         }
     }

@@ -1,130 +1,199 @@
 package com.pimote.android.telephony
 
-import android.telecom.CallAudioState
-import android.telecom.Connection
 import android.telecom.DisconnectCause
+import androidx.core.telecom.CallControlResult
+import androidx.core.telecom.CallControlScope
+import androidx.core.telecom.CallEndpointCompat
 import com.pimote.android.call.AudioRoute
 import com.pimote.android.call.AudioRouteSnapshot
 import com.pimote.android.call.CallController
 import com.pimote.android.call.CallEndReason
 import com.pimote.android.call.SessionTarget
+import com.pimote.android.util.L
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * The single live [android.telecom.Connection] for an outgoing pimote call.
- * Bridges Telecom callbacks into [CallController] and exposes a [CallConnection]
- * surface back the other way.
- *
- * Construction is owned by [PimoteConnectionService.onCreateOutgoingConnection].
- */
-class PimoteConnection(
-    private val callController: CallController,
-    private val target: SessionTarget,
-) : Connection(), CallConnection {
+/** One outgoing call. Telecom may disconnect even before the caller resumes from admission. */
+internal class PimoteConnection(
+    private val controller: CallController,
+    private val scope: CoroutineScope,
+) : CallConnection {
+    private val ready = CompletableDeferred<Boolean>()
+    private val ended = CompletableDeferred<Unit>()
+    private val routeChosen = AtomicBoolean()
+    private var cancelledBeforeAdmission = false
+    @Volatile private var held = false
+    @Volatile private var control: CallControlScope? = null
+    @Volatile private var endpoints: List<CallEndpointCompat> = emptyList()
 
-    // Telecom → app callbacks
-    override fun onDisconnect() {
-        // Telecom-driven hangup (system telephony UI / Android Auto / etc.).
-        // CallController's finishCall() routes the eventual teardown back
-        // through disconnectAsLocalHangup(), which is the single point that calls
-        // setDisconnected + destroy — keeping the connection alive in the
-        // meantime so peer.disconnect() can release the mic before Telecom
-        // flips the audio mode back to MODE_NORMAL.
-        callController.endCurrentCall()
+    val closed: Boolean get() = ended.isCompleted
+    @Volatile var presentation: CallPresentation? = null
+        private set
+
+    @Synchronized
+    fun attach(scope: CallControlScope) {
+        if (cancelledBeforeAdmission) scope.finish(DisconnectCause.LOCAL)
+        if (closed) return
+        control = scope
+        ready.complete(true)
     }
 
-    override fun onCallAudioStateChanged(state: CallAudioState?) {
-        if (state != null) {
-            callController.onAudioStateChanged(toSnapshot(state))
+    suspend fun dispatch(
+        target: SessionTarget,
+        startForeground: () -> Unit,
+        describe: () -> CallPresentation,
+    ): Boolean {
+        try {
+            if (!ready.await()) return false
+            val caller = currentCoroutineContext()
+            synchronized(this) {
+                if (closed) return false
+                caller.ensureActive()
+                val call = describe()
+                presentation = call
+                controller.startOutgoing(target, this, fromCar = call.handsFree)
+                if (!closed) {
+                    if (held) controller.setHeld(true)
+                    val audio = checkNotNull(control).watchAudio()
+                    ended.invokeOnCompletion { audio.cancel() }
+                    startForeground()
+                }
+                return true
+            }
+        } catch (e: CancellationException) {
+            abort()
+            throw e
+        } catch (e: Exception) {
+            L.w("Tel", "Could not start voice call", e)
+            abort()
+            return false
         }
     }
 
-    override fun onAbort() {
-        onDisconnect()
-    }
-
-    override fun onReject() {
-        // Outgoing-only in v1; any reject is treated as a hangup.
-        onDisconnect()
-    }
-
-    override fun onAnswer() {
-        // n/a — outgoing-only.
-    }
-
-    // App → Telecom transitions (CallConnection)
-    override fun reportDialing() {
-        setDialing()
-    }
+    // Core-Telecom already placed an outgoing call in the dialing state at admission.
+    override fun reportDialing() = Unit
 
     override fun reportActive() {
-        setActive()
+        val call = control ?: return
+        call.launch {
+            if (closed || held) return@launch
+            if (!request("activate") { call.setActive() } && !held) abort()
+        }
     }
 
-    override fun disconnectWithError(reason: String) {
-        setDisconnected(DisconnectCause(DisconnectCause.ERROR, reason))
-        destroy()
+    @Synchronized
+    fun setHeld(value: Boolean) {
+        if (closed || held == value) return
+        held = value
+        if (presentation != null) controller.setHeld(value)
     }
 
-    override fun disconnectAsRemoteEnded(reason: CallEndReason) {
-        setDisconnected(DisconnectCause(mapEndReasonToDisconnectCause(reason)))
-        destroy()
+    private fun CallControlScope.watchAudio() = scope.launch {
+        try {
+            combine(
+                currentCallEndpoint,
+                availableEndpoints.onStart { emit(emptyList()) },
+                isMuted.onStart { emit(false) },
+            ) { current, available, muted ->
+                val route = current.route() ?: return@combine null
+                val routes = available.mapNotNull { it.route() }.toSet()
+                available to AudioRouteSnapshot(muted, route, routes)
+            }.filterNotNull().collect { (available, snapshot) -> updateAudio(available, snapshot) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("Tel", "Lost call audio state", e)
+            abort()
+        }
     }
 
-    override fun disconnectAsLocalHangup() {
-        setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
-        destroy()
+    @Synchronized
+    private fun updateAudio(available: List<CallEndpointCompat>, snapshot: AudioRouteSnapshot) {
+        if (closed) return
+        endpoints = available
+        controller.onAudioStateChanged(snapshot)
+        if (presentation?.fromCar != true) return
+        // Some head units expose HFP only after dialing. Never undo a subsequent user handoff.
+        if (snapshot.route == AudioRoute.BLUETOOTH) {
+            routeChosen.set(true)
+        } else if ((snapshot.route == AudioRoute.EARPIECE || snapshot.route == AudioRoute.SPEAKER) &&
+            AudioRoute.BLUETOOTH in snapshot.supportedRoutes && routeChosen.compareAndSet(false, true)
+        ) {
+            setAudioRoute(AudioRoute.BLUETOOTH)
+        }
     }
 
     override fun setAudioRoute(route: AudioRoute) {
-        val mask = when (route) {
-            AudioRoute.EARPIECE -> CallAudioState.ROUTE_EARPIECE
-            AudioRoute.SPEAKER -> CallAudioState.ROUTE_SPEAKER
-            AudioRoute.BLUETOOTH -> CallAudioState.ROUTE_BLUETOOTH
-            AudioRoute.WIRED_HEADSET -> CallAudioState.ROUTE_WIRED_HEADSET
-            AudioRoute.STREAMING -> return
+        val call = control ?: return
+        routeChosen.set(true)
+        call.launch {
+            if (closed) return@launch
+            val endpoint = endpoints.firstOrNull { it.route() == route } ?: return@launch
+            request("change audio endpoint") { call.requestEndpointChange(endpoint) }
         }
-        // Framework call. If `mask` isn't in the supported route mask, Telecom
-        // ignores the request — that's fine; the UI only shows this control
-        // when SPEAKER is in the supported set.
-        //
-        // `Connection#setAudioRoute(int)` is deprecated as of API 34 in favor of
-        // `requestCallEndpointChange(CallEndpoint, ...)`, but we still support
-        // API 26+ where the new API is unavailable. The old method continues
-        // to work on all API levels we target.
-        @Suppress("DEPRECATION")
-        super.setAudioRoute(mask)
     }
 
-    private fun mapEndReasonToDisconnectCause(reason: CallEndReason): Int = when (reason) {
-        // USER_HANGUP is unreachable via this path (local hangups go through
-        // disconnectAsLocalHangup → LOCAL), but map it to LOCAL rather than the
-        // previous REMOTE so it can never mislabel a local end if some future
-        // path reaches it.
-        CallEndReason.USER_HANGUP -> DisconnectCause.LOCAL
-        CallEndReason.REMOTE_HANGUP -> DisconnectCause.REMOTE
-        CallEndReason.DISPLACED -> DisconnectCause.CANCELED
-        CallEndReason.SERVER_ENDED -> DisconnectCause.REMOTE
-        CallEndReason.PEER_FAILED, CallEndReason.BIND_FAILED, CallEndReason.SESSION_GONE -> DisconnectCause.ERROR
+    // A remote request completes Telecom's own transaction. Do not echo it back as disconnect().
+    @Synchronized
+    fun disconnectedByTelecom() = close(cause = null, stopController = true)
+
+    @Synchronized
+    private fun abort() = close(DisconnectCause.LOCAL, stopController = true)
+
+    override fun disconnectAsLocalHangup() = close(DisconnectCause.LOCAL)
+    override fun disconnectWithError(reason: String) = close(DisconnectCause.LOCAL)
+    override fun disconnectAsRemoteEnded(reason: CallEndReason) = close(DisconnectCause.REMOTE)
+
+    // Controller callbacks run under the controller's lock; they must not acquire this monitor.
+    private fun close(cause: Int?, stopController: Boolean = false) {
+        if (!ended.complete(Unit)) return
+        val started = presentation != null
+        presentation = null
+        ready.complete(false)
+        if (stopController && started) controller.endCurrentCall()
+        if (cause != null) {
+            // An in-flight addCall cannot be withdrawn. Release any late controls without dialing.
+            cancelledBeforeAdmission = control == null
+            control?.finish(cause)
+        }
     }
 
-    private fun toSnapshot(state: CallAudioState): AudioRouteSnapshot {
-        val route = when (state.route) {
-            CallAudioState.ROUTE_EARPIECE -> AudioRoute.EARPIECE
-            CallAudioState.ROUTE_SPEAKER -> AudioRoute.SPEAKER
-            CallAudioState.ROUTE_BLUETOOTH -> AudioRoute.BLUETOOTH
-            CallAudioState.ROUTE_WIRED_HEADSET -> AudioRoute.WIRED_HEADSET
-            else -> AudioRoute.EARPIECE
+    private fun CallControlScope.finish(cause: Int) {
+        launch {
+            // A failing child unwinds addCall even if Telecom never answers the disconnect.
+            check(request("disconnect") { disconnect(DisconnectCause(cause)) })
         }
-        val supported = mutableSetOf<AudioRoute>()
-        val mask = state.supportedRouteMask
-        if (mask and CallAudioState.ROUTE_EARPIECE != 0) supported += AudioRoute.EARPIECE
-        if (mask and CallAudioState.ROUTE_SPEAKER != 0) supported += AudioRoute.SPEAKER
-        if (mask and CallAudioState.ROUTE_BLUETOOTH != 0) supported += AudioRoute.BLUETOOTH
-        if (mask and CallAudioState.ROUTE_WIRED_HEADSET != 0) supported += AudioRoute.WIRED_HEADSET
-        return AudioRouteSnapshot(
-            isMuted = state.isMuted,
-            route = route,
-            supportedRoutes = supported,
-        )
     }
+
+    private suspend fun request(operation: String, perform: suspend () -> CallControlResult): Boolean {
+        val result = try {
+            withTimeoutOrNull(5_000) { perform() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("Tel", "Could not $operation", e)
+            return false
+        }
+        if (result is CallControlResult.Success) return true
+        L.w("Tel", "Could not $operation: ${result ?: "timeout"}")
+        return false
+    }
+}
+
+private fun CallEndpointCompat.route(): AudioRoute? = when (type) {
+    CallEndpointCompat.TYPE_EARPIECE -> AudioRoute.EARPIECE
+    CallEndpointCompat.TYPE_SPEAKER -> AudioRoute.SPEAKER
+    CallEndpointCompat.TYPE_BLUETOOTH -> AudioRoute.BLUETOOTH
+    CallEndpointCompat.TYPE_WIRED_HEADSET -> AudioRoute.WIRED_HEADSET
+    CallEndpointCompat.TYPE_STREAMING -> AudioRoute.STREAMING
+    else -> null
 }

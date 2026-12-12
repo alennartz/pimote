@@ -1,0 +1,201 @@
+package com.pimote.android.telephony
+
+import android.os.ParcelUuid
+import android.telecom.DisconnectCause
+import androidx.core.telecom.CallControlResult
+import androidx.core.telecom.CallControlScope
+import androidx.core.telecom.CallEndpointCompat
+import com.pimote.android.call.AudioRoute
+import com.pimote.android.call.CallControllerImpl
+import com.pimote.android.call.CallState
+import com.pimote.android.call.FakeSpeechmuxPeer
+import com.pimote.android.call.FakeWsClient
+import com.pimote.android.net.TypedResponse
+import com.pimote.android.protocol.CallBindCommand
+import com.pimote.android.protocol.CallBindResponseData
+import com.pimote.android.protocol.OpenSessionCommand
+import com.pimote.android.session.CallDirectory
+import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.SessionMeta
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CallDialerTest {
+    private class Controls(scope: CoroutineScope) : CallControlScope, CoroutineScope by scope {
+        val finished = CompletableDeferred<Unit>()
+        var activations = 0
+        var disconnects = 0
+        val requested = mutableListOf<CallEndpointCompat>()
+        var activationResult: CallControlResult = CallControlResult.Success()
+        val car = CallEndpointCompat("Car", CallEndpointCompat.TYPE_BLUETOOTH, ParcelUuid(UUID.randomUUID()))
+        val speaker = CallEndpointCompat("Speaker", CallEndpointCompat.TYPE_SPEAKER, ParcelUuid(UUID.randomUUID()))
+        override val currentCallEndpoint = MutableStateFlow(car)
+        override val availableEndpoints = MutableStateFlow(listOf(car, speaker))
+        override val isMuted = MutableStateFlow(false)
+
+        override suspend fun setActive(): CallControlResult {
+            activations++
+            return activationResult
+        }
+
+        override suspend fun disconnect(disconnectCause: DisconnectCause): CallControlResult {
+            disconnects++
+            finished.complete(Unit)
+            return CallControlResult.Success()
+        }
+
+        override suspend fun requestEndpointChange(endpoint: CallEndpointCompat): CallControlResult {
+            requested += endpoint
+            return CallControlResult.Success()
+        }
+
+        override suspend fun setInactive(): CallControlResult = error("Unexpected hold request")
+        override suspend fun answer(callType: Int): CallControlResult = error("Unexpected answer request")
+        override fun getCallId(): ParcelUuid = error("Not used")
+    }
+
+    private class Calls(scope: CoroutineScope) : TelecomFacade {
+        val ws = FakeWsClient()
+        val peer = FakeSpeechmuxPeer()
+        val controller = CallControllerImpl(ws, { peer }, scope)
+        val ready = CompletableDeferred<Unit>()
+        val directory = MutableStateFlow(CallDirectory(
+            projects = listOf(ProjectMeta("/work/persona", "persona", personaName = "Coach")),
+            openSessions = listOf(SessionMeta("s1", "/work/app", "app", "Fix\n  login", false)),
+        ))
+        val names = mutableListOf<String>()
+        var projected = false
+        var reject = false
+        lateinit var controls: Controls
+        lateinit var connection: PimoteConnection
+        val dialer = CallDialer(scope, controller, directory, this, { projected }) {}
+
+        override suspend fun addCall(dialUri: String, displayName: String, connection: PimoteConnection) {
+            names += displayName
+            if (reject) throw SecurityException("No permission")
+            this.connection = connection
+            coroutineScope {
+                controls = Controls(this)
+                ready.await()
+                connection.attach(controls)
+                controls.finished.await()
+            }
+        }
+
+        fun bind() {
+            val cmd = ws.sent.filterIsInstance<CallBindCommand>().last()
+            ws.respondNext(TypedResponse(cmd.id, true, CallBindResponseData(cmd.sessionId, "wss://test"), null))
+        }
+    }
+
+    @Test
+    fun `waiting for Telecom is cancellable and repeated taps cannot start a second call`() = runTest {
+        val calls = Calls(backgroundScope)
+        val request = async { calls.dialer.placeCall("pimote:session:s1", fromCar = true) }
+        runCurrent()
+        assertFalse(calls.dialer.placeCall("pimote:session:s2"))
+        request.cancelAndJoin()
+        calls.ready.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Fix login"), calls.names)
+        assertTrue(calls.ws.sent.isEmpty())
+        assertEquals(1, calls.controls.disconnects)
+        assertTrue(calls.dialer.placeCall("pimote:session:s1"))
+        calls.controller.endCurrentCall()
+    }
+
+    @Test
+    fun `the car call stays dialing until the peer connects and follows real endpoint and mute changes`() = runTest {
+        val calls = Calls(backgroundScope)
+        calls.ready.complete(Unit)
+        assertTrue(calls.dialer.placeCall("pimote:session%3As1", fromCar = true))
+        runCurrent()
+        assertTrue(calls.dialer.currentCall!!.fromCar)
+        assertEquals(0, calls.controls.activations)
+        val binding = calls.ws.sent.filterIsInstance<CallBindCommand>().single()
+        assertEquals("s1", binding.sessionId)
+        assertEquals(true, binding.car)
+        calls.bind()
+        runCurrent()
+        assertEquals(1, calls.controls.activations)
+        calls.connection.setHeld(true)
+        assertTrue(calls.peer.playbackPaused)
+        calls.connection.setHeld(false)
+        assertFalse(calls.peer.playbackPaused)
+        calls.controls.isMuted.value = true
+        calls.controller.setAudioRoute(AudioRoute.SPEAKER)
+        runCurrent()
+        assertTrue(calls.controller.isMicMuted.value)
+        assertSame(calls.controls.speaker, calls.controls.requested.single())
+        assertEquals(AudioRoute.BLUETOOTH, calls.controller.audioRoute.value!!.route)
+        calls.controls.currentCallEndpoint.value = calls.controls.speaker
+        runCurrent()
+        assertEquals(AudioRoute.SPEAKER, calls.controller.audioRoute.value!!.route)
+        calls.controller.endCurrentCall()
+        calls.controller.endCurrentCall()
+        runCurrent()
+        assertEquals(1, calls.controls.disconnects)
+    }
+
+    @Test
+    fun `remote hangup stops media without echoing disconnect or affecting the next call`() = runTest {
+        val calls = Calls(backgroundScope)
+        calls.ready.complete(Unit)
+        assertTrue(calls.dialer.placeCall("pimote:session:s1"))
+        runCurrent()
+        calls.bind()
+        runCurrent()
+        val old = calls.connection
+        old.disconnectedByTelecom()
+        calls.controls.finished.complete(Unit)
+        runCurrent()
+        assertTrue(calls.peer.disconnected)
+        assertEquals(0, calls.controls.disconnects)
+        calls.projected = true
+        assertTrue(calls.dialer.placeCall("pimote:${PhoneAccountRules.projectHandleId("/work/persona")}"))
+        calls.controls.currentCallEndpoint.value = calls.controls.speaker
+        runCurrent()
+        assertEquals("Coach", calls.names.last())
+        assertTrue(calls.dialer.currentCall!!.fromCar)
+        assertSame(calls.controls.car, calls.controls.requested.single())
+        assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().folderPath)
+        old.setHeld(true)
+        old.disconnectedByTelecom()
+        assertFalse(calls.controller.isHeld.value)
+        assertTrue(calls.controller.state.value is CallState.Dialing)
+        calls.controller.endCurrentCall()
+    }
+
+    @Test
+    fun `failed dispatch permits retry and failed activation tears down the peer and call`() = runTest {
+        val calls = Calls(backgroundScope)
+        calls.ready.complete(Unit)
+        calls.reject = true
+        assertFalse(calls.dialer.placeCall("not-a-dial-uri"))
+        assertFalse(calls.dialer.placeCall("pimote:session:s1"))
+        assertTrue(calls.ws.sent.isEmpty())
+        calls.reject = false
+        assertTrue(calls.dialer.placeCall("pimote:session:s1"))
+        calls.controls.activationResult = CallControlResult.Error(androidx.core.telecom.CallException.ERROR_UNKNOWN)
+        runCurrent()
+        calls.bind()
+        runCurrent()
+        assertTrue(calls.peer.disconnected)
+        assertEquals(1, calls.controls.disconnects)
+        assertTrue(calls.controller.state.value is CallState.Ended)
+    }
+}
