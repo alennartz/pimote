@@ -1,0 +1,61 @@
+import { connection } from './connection.svelte.js';
+
+interface Directory {
+  sessionId: string;
+  names: Array<string>;
+  key: string;
+}
+
+class SessionBrowsers {
+  current = $state.raw<Directory>();
+
+  watch(sessionId: string, viewer: boolean) {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let pending = false;
+    const refresh = async () => {
+      if (!active || pending) {
+        return;
+      }
+      clearTimeout(timer);
+      if (!viewer && document.hidden) {
+        return;
+      }
+      pending = true;
+      try {
+        const { success, data } = await connection.send({ type: 'get_session_browsers', sessionId });
+        if (!active) {
+          return;
+        }
+        if (!success || !data || typeof data !== 'object' || !('names' in data) || !Array.isArray(data.names) || !('key' in data) || typeof data.key !== 'string') {
+          this.current = undefined;
+          return;
+        }
+        const names = data.names.filter((name): name is string => typeof name === 'string');
+        if (this.current?.key !== data.key || this.current.names.join('\0') !== names.join('\0')) {
+          this.current = { sessionId, names, key: data.key };
+        }
+      } catch {
+        if (active) {
+          this.current = undefined;
+        }
+      } finally {
+        pending = false;
+        if (active) {
+          timer = setTimeout(() => void refresh(), viewer ? 3000 : 5000);
+        }
+      }
+    };
+    const visibility = () => void refresh();
+    document.addEventListener('visibilitychange', visibility);
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visibility);
+      this.current = undefined;
+    };
+  }
+}
+
+export const sessionBrowsers = new SessionBrowsers();

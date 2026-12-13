@@ -6,6 +6,8 @@ import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
+import { connection } from '../stores/connection.svelte.js';
+import { sessionRegistry } from '../stores/session-registry.svelte.js';
 
 const rotation = vi.hoisted(() => ({ snapshot: { autoAdvance: false }, act: vi.fn(async () => true) }));
 vi.mock('../stores/rotation.svelte.js', () => ({ rotation }));
@@ -80,6 +82,44 @@ async function choosePane(label: string): Promise<void> {
 }
 
 describe('Settings dialog rendering', () => {
+  it.each([
+    { viewport: 'desktop', status: 'incompatible', subagents: 'available', action: 'Update', request: 'agent-browser' },
+    { viewport: 'mobile', status: 'available', subagents: 'missing', action: 'Install', request: 'my-pi' },
+  ] as const)('checks integrations on $viewport and drafts an unsent $action request in Manager', async ({ viewport, status, subagents, action, request }) => {
+    const store = await render(viewport);
+    connection.managerRoot = '/manager';
+    connection.ready = true;
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'get_integrations') {
+        return { id: 'status', success: true, data: { browser: { status, version: '1.2.3' }, subagents } };
+      }
+      if (command.type === 'open_session') {
+        return { id: 'open', success: true, data: { sessionId: 'manager-test' } };
+      }
+      return { id: 'other', success: false };
+    });
+    try {
+      await store.loadManifest();
+      expect(send).not.toHaveBeenCalledWith({ type: 'get_integrations' });
+      if (viewport === 'mobile') {
+        await choosePane('Integrations');
+      } else {
+        button('Integrations').click();
+      }
+      await vi.waitFor(() => expect(document.body.textContent).toContain('1.2.3'));
+      button(`${action} via Manager`).click();
+      await vi.waitFor(() => expect(store.open).toBe(false));
+      expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/manager' });
+      expect(sessionRegistry.viewed?.draftText).toContain(request);
+      expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
+    } finally {
+      sessionRegistry.removeSessionQuietly('manager-test');
+      connection.ready = false;
+      connection.managerRoot = null;
+      send.mockRestore();
+    }
+  });
+
   it('edits the current profile’s Auto-advance in User and only applies it on Save', async () => {
     const store = await render();
     await store.loadManifest();

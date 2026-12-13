@@ -16,6 +16,7 @@ import type {
   WorkspaceInfo,
   CommandInfo,
   GetGlobalSettingsResponseData,
+  GetIntegrationsResponseData,
   GetTreeResponseData,
   PimoteSurfaceEvent,
   ServerCapabilitiesEvent,
@@ -84,6 +85,7 @@ import { readEditableFile, writeEditableFile } from './file-edit.js';
 import type { BindCallArgs, EndCallArgs, VoiceOrchestrator } from './voice-orchestrator.js';
 import { CallBindError } from './voice-orchestrator.js';
 import type { ConfigRuntime } from './config-runtime.js';
+import { browserCapability, browserNamespace, listBrowsers } from './browser/runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext } from './session-surface.js';
@@ -585,6 +587,7 @@ export class WsHandler {
   /** AbortController for the in-flight login flow this connection initiated, if any. */
   private loginAbort: AbortController | null = null;
   private readonly workspaceConnectionId = randomUUID();
+  private readonly browserKey = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
   private readonly stepWatches = new Map<string, { slot: ManagedSlot; id: string; controller: AbortController }>();
@@ -1421,6 +1424,16 @@ export class WsHandler {
           break;
         }
 
+        case 'get_session_browsers': {
+          const slot = this.sessionManager.getSession(command.sessionId);
+          if (!slot || !this.isAttachedTo(slot)) {
+            throw new Error('Open the session before viewing its browsers');
+          }
+          const names = await listBrowsers(browserNamespace(command.sessionId));
+          this.sendResponse(id, true, { names, key: this.browserKey });
+          break;
+        }
+
         case 'get_rotation':
         case 'rotation_action': {
           this.assertCurrentConnection();
@@ -1475,6 +1488,14 @@ export class WsHandler {
           } catch (error) {
             this.sendResponse(id, false, undefined, error instanceof Error ? error.message : String(error));
           }
+          break;
+        }
+
+        case 'get_integrations': {
+          const browser = await browserCapability(true);
+          const sessions = this.sessionManager.getAllSessions();
+          const subagents = sessions.some((slot) => slot.subagentProvider) ? 'available' : sessions.some((slot) => slot.sessionState.extensionsBound) ? 'missing' : 'unknown';
+          this.sendResponse(id, true, { browser, subagents } satisfies GetIntegrationsResponseData);
           break;
         }
 
@@ -2349,6 +2370,11 @@ export class WsHandler {
         handler.sendToClient(event);
       }
     }
+  }
+
+  canViewBrowser(sessionId: string, key: string | undefined): boolean {
+    const slot = this.sessionManager.getSession(sessionId);
+    return this.browserKey === key && !!slot && !isSlotClosing(slot) && this.isAttachedTo(slot);
   }
 
   private isCurrentConnection(): boolean {

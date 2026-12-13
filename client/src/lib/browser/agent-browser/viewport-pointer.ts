@@ -1,0 +1,36 @@
+// Adapted from vercel-labs/agent-browser, packages/dashboard/src/lib/viewport-pointer.ts.
+// Copyright Vercel, Inc. Apache-2.0 (see client/static/licenses/agent-browser.txt). Unused helpers removed.
+export interface ViewportRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface DrawnFrame {
+  width: number;
+  height: number;
+  pageScaleFactor: number;
+}
+
+export function mapCanvasPointToViewport(
+  clientX: number,
+  clientY: number,
+  rect: ViewportRect,
+  drawn: DrawnFrame | null,
+  fallbackWidth: number,
+  fallbackHeight: number,
+): { x: number; y: number } | null {
+  if (rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+  const targetWidth = drawn?.width ?? fallbackWidth;
+  const targetHeight = drawn?.height ?? fallbackHeight;
+  const pageScale = drawn?.pageScaleFactor ?? 1;
+  const scaleX = targetWidth / rect.width;
+  const scaleY = targetHeight / rect.height;
+  return {
+    x: Math.round(((clientX - rect.left) * scaleX) / pageScale),
+    y: Math.round(((clientY - rect.top) * scaleY) / pageScale),
+  };
+}

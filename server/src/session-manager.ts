@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
+import type { browserShell } from './browser/shell.js';
 import { inlineVisualExtension } from './inline-visual.js';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
@@ -88,6 +89,7 @@ export interface EventSocket {
 export interface SessionManagerOptions {
   /** Supplies the current effective configuration for new consumers. */
   configSupplier?: () => PimoteConfig;
+  browserShell?: typeof browserShell;
   staticHostFactory?: ExtensionFactory;
   fileDownloadFactory?: ExtensionFactory;
   /** Durable global Apps extension factory; omitted when Apps gateway is unconfigured. */
@@ -980,6 +982,7 @@ export class PimoteSessionManager {
   onSlotRekeyed?: (oldId: string, newId: string, workspacePath: string, observerClientIds: ReadonlySet<string>) => Promise<void> | void;
 
   readonly changeHistoryRecorder?: SessionChangeRecorder;
+  private readonly browserShell?: typeof browserShell;
   private readonly staticHostFactory?: ExtensionFactory;
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
@@ -1000,6 +1003,7 @@ export class PimoteSessionManager {
     // Login stays server-global and shares the exact runtime every session uses.
     this.loginOrchestrator = new LoginOrchestrator(this.modelRuntime);
     this.changeHistoryRecorder = options.changeHistoryRecorder;
+    this.browserShell = options.browserShell;
     this.staticHostFactory = options.staticHostFactory;
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
@@ -1546,7 +1550,8 @@ export class PimoteSessionManager {
           resourceLoaderOptions,
         });
 
-        const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent });
+        const customTools = await this.browserShell?.(services);
+        const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, customTools });
         createdSession = result.session;
         voiceSessionRef.current = result.session;
         return {

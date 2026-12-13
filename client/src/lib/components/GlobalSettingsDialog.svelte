@@ -23,6 +23,7 @@
   import CodeEditorDialog from './CodeEditorDialog.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
   import AppsSection from './AppsSection.svelte';
+  import IntegrationsSettings from './IntegrationsSettings.svelte';
   import type { ThemeStore } from '../stores/theme-store.svelte.js';
   import { globalSettingsPresentation } from './global-settings-presentation.js';
 
@@ -51,6 +52,8 @@
   let userTabActive = $derived(store.activeBuiltInTab === 'user');
   let appearanceTabActive = $derived(store.activeBuiltInTab === 'appearance' && themeStore !== null);
   let appsTabActive = $derived(store.activeBuiltInTab === 'apps' && viewport === 'mobile' && serverCapabilities.apps);
+  const integrationsTabActive = $derived(store.activeBuiltInTab === 'integrations');
+  const readOnlyPane = $derived(appsTabActive || integrationsTabActive);
   let userName = $state(getUser() ?? '');
   let persistedUser = $state(getUser() ?? '');
   let profiles = $state<UserSummary[]>([]);
@@ -99,6 +102,7 @@
     const options: PaneOption[] = [];
     if (themeStore) options.push({ key: 'appearance', label: 'Appearance', dirty: false, selected: appearanceTabActive, select: selectAppearanceTab });
     options.push({ key: 'user', label: 'User', dirty: userDirty, selected: userTabActive, select: selectUserTab });
+    options.push({ key: 'integrations', label: 'Integrations', dirty: false, selected: integrationsTabActive, select: selectIntegrationsTab });
     if (serverCapabilities.apps) options.push({ key: 'apps', label: 'Apps', dirty: false, selected: appsTabActive, select: selectAppsTab });
     for (const file of store.files) {
       options.push({
@@ -112,7 +116,7 @@
     return options;
   });
   let activePane = $derived(panes.find((pane) => pane.selected) ?? null);
-  let tagControlsVisible = $derived(!appearanceTabActive && !userTabActive && !appsTabActive && presentation.language === 'markdown');
+  let tagControlsVisible = $derived(!!active && presentation.language === 'markdown');
 
   $effect(() => {
     if (!store.open || store.activePath) {
@@ -171,6 +175,12 @@
     if (!themeStore) return;
     store.selectBuiltInTab('appearance');
     themeSaveError = null;
+    filesMenuOpen = false;
+  }
+
+  function selectIntegrationsTab(): void {
+    cancelThemePreview();
+    store.selectBuiltInTab('integrations');
     filesMenuOpen = false;
   }
 
@@ -389,6 +399,10 @@
   {/if}
 {/snippet}
 
+{#snippet integrationsPane()}
+  <IntegrationsSettings dirty={store.hasDirtyDrafts() || userDirty} onopen={() => store.close()} />
+{/snippet}
+
 {#snippet appsPane()}
   <div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6">
     <AppsSection />
@@ -397,7 +411,7 @@
 
 <CodeEditorDialog
   open={store.open}
-  title={appearanceTabActive ? 'Appearance' : userTabActive ? 'User' : appsTabActive ? 'Apps' : (active?.label ?? '')}
+  title={activePane?.label ?? ''}
   accessibleTitle="Global settings files"
   subtitle={appearanceTabActive
     ? 'Interface and code palette'
@@ -405,36 +419,38 @@
       ? 'Profile and session preferences'
       : appsTabActive
         ? 'Durable web apps on this server'
-        : (active?.path ?? null)}
+        : integrationsTabActive
+          ? 'Optional tools on this server'
+          : (active?.path ?? null)}
   hint={appearanceTabActive
     ? null
     : userTabActive
       ? userDirty
         ? 'Unsaved changes'
         : null
-      : appsTabActive
+      : readOnlyPane
         ? null
         : active?.loaded && !active.exists
           ? 'New file. It will be created on save.'
           : active?.dirty
             ? 'Unsaved changes'
             : null}
-  error={appearanceTabActive ? themeSaveError : userTabActive ? null : appsTabActive ? null : (store.error ?? active?.error ?? null)}
-  saving={appearanceTabActive ? false : userTabActive ? savingUser : appsTabActive ? false : (active?.saving ?? false)}
+  error={appearanceTabActive ? themeSaveError : userTabActive || readOnlyPane ? null : (store.error ?? active?.error ?? null)}
+  saving={userTabActive ? savingUser : (active?.saving ?? false)}
   saveDisabled={appearanceTabActive
     ? (themeStore?.saveDisabled ?? true)
     : userTabActive
       ? !userDirty || !isAdvanceDelay(delay) || !isCostBands(bands)
-      : appsTabActive
+      : readOnlyPane
         ? true
         : !presentation.actions.saveEnabled || !active?.loaded}
   saveLabel={appearanceTabActive ? 'Save theme' : 'Save'}
-  ready={appearanceTabActive ? true : appsTabActive ? true : (active?.loaded ?? false)}
-  editorKey={appearanceTabActive ? 'appearance' : appsTabActive ? 'apps' : (active?.path ?? null)}
+  ready={appearanceTabActive || readOnlyPane || (active?.loaded ?? false)}
+  editorKey={activePane?.key ?? null}
   toolbarVisible={tagControlsVisible && viewport !== 'mobile'}
-  language={appsTabActive ? null : inferLanguageFromPath(active?.path ?? '')}
-  badge={appearanceTabActive ? 'appearance' : userTabActive ? 'user settings' : appsTabActive ? 'apps' : null}
-  body={appearanceTabActive && themeStore ? appearancePane : userTabActive ? userPane : appsTabActive ? appsPane : null}
+  language={readOnlyPane ? null : inferLanguageFromPath(active?.path ?? '')}
+  badge={userTabActive ? 'user settings' : store.activeBuiltInTab}
+  body={appearanceTabActive && themeStore ? appearancePane : userTabActive ? userPane : appsTabActive ? appsPane : integrationsTabActive ? integrationsPane : null}
   bind:value={
     () => active?.draft ?? '',
     (value) => {
@@ -454,9 +470,6 @@
     }
     if (userTabActive) {
       void saveUser();
-      return;
-    }
-    if (appsTabActive) {
       return;
     }
     if (active) void store.save(active.path);
@@ -516,6 +529,16 @@
             {/if}
             <Button type="button" variant={userTabActive ? 'secondary' : 'ghost'} role="tab" aria-selected={userTabActive} class="shrink-0" onclick={selectUserTab}>
               User{#if userDirty}<span aria-label="Unsaved changes">*</span>{/if}
+            </Button>
+            <Button
+              type="button"
+              variant={integrationsTabActive ? 'secondary' : 'ghost'}
+              role="tab"
+              aria-selected={integrationsTabActive}
+              class="shrink-0"
+              onclick={selectIntegrationsTab}
+            >
+              Integrations
             </Button>
             {#each directFiles as file (file.path)}
               <Button

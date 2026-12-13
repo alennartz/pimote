@@ -16,7 +16,7 @@ export interface GlobalSettingsDraft extends GlobalSettingsFile {
 }
 
 export type GlobalSettingsTransport = (command: PimoteCommand) => Promise<PimoteResponse>;
-export type BuiltInSettingsTab = 'appearance' | 'user' | 'apps';
+export type BuiltInSettingsTab = 'appearance' | 'user' | 'apps' | 'integrations';
 
 type SettingsTab = BuiltInSettingsTab | { readonly path: string };
 

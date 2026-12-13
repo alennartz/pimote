@@ -1177,6 +1177,16 @@ export interface GetGlobalSettingsResponseData {
   files: Array<GlobalSettingsFile>;
 }
 
+export interface GetIntegrationsCommand extends CommandBase {
+  type: 'get_integrations';
+}
+
+export interface GetIntegrationsResponseData {
+  browser: { status: 'available' | 'missing' | 'incompatible'; version?: string };
+  /** Providers register per session. Without a bound session there is nothing to inspect. */
+  subagents: 'available' | 'missing' | 'unknown';
+}
+
 /** Request the PWA-only theme catalog snapshot. */
 export interface GetThemeCatalogCommand extends CommandBase {
   type: 'get_theme_catalog';
@@ -1615,6 +1625,7 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 >;
 
 export type PimoteCommand =
+  | (CommandBase & { type: 'get_session_browsers'; sessionId: string })
   | (CommandBase & { type: 'get_rotation' })
   | (CommandBase & { type: 'rotation_action'; action: RotationAction })
   | PimoteSessionSurfaceCommand
@@ -1653,6 +1664,7 @@ export type PimoteCommand =
   | ViewSessionCommand
   | ReorderSessionsCommand
   | GetGlobalSettingsCommand
+  | GetIntegrationsCommand
   | GetThemeCatalogCommand
   | SetThemeCommand
   | ListAppsCommand

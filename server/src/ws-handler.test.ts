@@ -1265,7 +1265,61 @@ describe('subagent hold and view lifecycle', () => {
   });
 });
 
+describe('session browser discovery', () => {
+  it('limits discovery and live access to the attached observer for the lifetime of its socket', async () => {
+    const runtime = await import('./browser/runtime.js');
+    const list = vi.spyOn(runtime, 'listBrowsers').mockResolvedValue(['review']);
+    const sessionId = 'browser-owner';
+    const slot = createMockSlot({ id: sessionId });
+    const sessions = new Map([[sessionId, slot]]);
+    const tab = createTestHandler('viewer', { sessions });
+    const other = createTestHandler('other', { sessions, clientRegistry: tab.clientRegistry });
+    const query = JSON.stringify({ type: 'get_session_browsers', id: 'query', sessionId });
+    try {
+      await other.handler.handleMessage(query);
+      expect(findResponse(other.sent, 'query')?.success).toBe(false);
+      expect(list).not.toHaveBeenCalled();
+      await tab.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId }));
+      await tab.handler.handleMessage(query);
+      const result = findResponse(tab.sent, 'query');
+      expect(result).toMatchObject({ success: true, data: { names: ['review'] } });
+      expect(list).toHaveBeenCalledWith(runtime.browserNamespace(sessionId));
+      const data = result?.data;
+      if (!data || typeof data !== 'object' || !('key' in data) || typeof data.key !== 'string') {
+        throw new Error('Missing browser key');
+      }
+      expect(tab.handler.canViewBrowser(sessionId, data.key)).toBe(true);
+      expect(other.handler.canViewBrowser(sessionId, data.key)).toBe(false);
+      expect(tab.handler.canViewBrowser(sessionId, 'wrong')).toBe(false);
+      tab.handler.cleanup();
+      expect(tab.handler.canViewBrowser(sessionId, data.key)).toBe(false);
+    } finally {
+      list.mockRestore();
+    }
+  });
+});
+
 describe('global settings wire command', () => {
+  it('checks the CLI and reports provider availability only after session extensions bind', async () => {
+    const browser = { status: 'incompatible', version: '0.1.0' } as const;
+    const probe = vi.spyOn(await import('./browser/runtime.js'), 'browserCapability').mockResolvedValue(browser);
+    const slot = createMockSlot({ id: 'root' });
+    const { handler, sent } = createTestHandler('settings-client', { sessions: new Map([['root', slot]]) });
+    const check = async (subagents: string) => {
+      await handler.handleMessage(JSON.stringify({ type: 'get_integrations', id: subagents }));
+      expect(findResponse(sent, subagents)).toMatchObject({ success: true, data: { browser, subagents } });
+    };
+    try {
+      await check('unknown');
+      slot.sessionState.extensionsBound = true;
+      await check('missing');
+      slot.subagentProvider = subagentProvider({});
+      await check('available');
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
   it('returns a session-independent manifest using the request response envelope', async () => {
     const { handler, sent } = createTestHandler('settings-client');
     await handler.handleMessage(JSON.stringify({ type: 'get_global_settings', id: 'settings-request' }));

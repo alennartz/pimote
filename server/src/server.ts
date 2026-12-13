@@ -13,6 +13,7 @@ import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
 import { WsHandler, takeOverClientSlot } from './ws-handler.js';
 import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
+import { browserSockets } from './browser/sockets.js';
 import { startWebSocketHeartbeat } from './ws-heartbeat.js';
 import type { RepoIndex } from './repo-index.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
@@ -553,6 +554,7 @@ export async function createServer(
     },
   });
   const clientRegistry: ClientRegistry = new Map();
+  const browsers = browserSockets(clientRegistry);
   const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
     const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
     WsHandler.broadcastEvent(clientRegistry, event);
@@ -581,7 +583,9 @@ export async function createServer(
       socket.destroy();
       return;
     }
-    if (url.pathname === '/ws') {
+    if (url.pathname === '/ws/browser') {
+      browsers.upgrade(req, socket, head, url.searchParams);
+    } else if (url.pathname === '/ws') {
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit('connection', ws, req);
       });
@@ -738,6 +742,7 @@ export async function createServer(
         stopThemeCatalogSubscription?.();
         stopAppsSubscription?.();
         stopChangeHistorySubscription?.();
+        browsers.close();
         heartbeat.stop();
 
         // Force-close all active WebSocket connections

@@ -34,6 +34,8 @@
   import DownloadToast from '#lib/components/DownloadToast.svelte';
   import MobileSessionPane from '#lib/components/MobileSessionPane.svelte';
   import { mobileSessionNavigation } from '#lib/mobile-session-router.js';
+  import BrowserLink from '#lib/components/BrowserLink.svelte';
+  import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
   import MobileUsageChip from '#lib/components/MobileUsageChip.svelte';
   import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
   import { getAppName } from '#lib/branding.js';
@@ -60,6 +62,12 @@
   let desktopPaneWidth = $state<number>();
   let shellWidth = $state(0);
   let railWidth = $state(0);
+  const browserRoute = $derived(page.route.id === '/browser/[sessionId]');
+  $effect(() => {
+    const id = browserRoute ? page.params.sessionId : page.route.id === '/sessions/[sessionId]' ? sessionRegistry.viewedSessionId : null;
+    if (id && connection.ready && connection.subscribedSessions.has(id)) return sessionBrowsers.watch(id, browserRoute);
+  });
+
   const homeRoute = $derived(page.route.id === '/');
   const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
   let activeSubagentRoot = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId] : null);
@@ -291,6 +299,7 @@
   const appName = getAppName();
 
   let browserTitle = $derived.by(() => {
+    if (browserRoute) return `Browser — ${appName}`;
     const extensionTitle = sessionRegistry.viewed?.extensionTitle ?? null;
     return extensionTitle ? `${appName} — ${extensionTitle}` : appName;
   });
@@ -337,113 +346,118 @@
     class="bg-background flex overflow-hidden"
     style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}
   >
-    <!-- Main content -->
-    <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
-      {#if !isHistoryReview}<NotificationBanner />{/if}
-      {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
-      <UpdateBanner />
+    {#if browserRoute}
+      <main class="h-full w-full overflow-hidden">{@render children()}</main>
+    {:else}
+      <!-- Main content -->
+      <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
+        {#if !isHistoryReview}<NotificationBanner />{/if}
+        {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
+        <UpdateBanner />
 
-      <!-- Mobile header -->
-      {#if !isHistoryReview && !homeRoute}
-        <header
-          bind:this={mobileHeaderEl}
-          data-session-navigation
-          data-mobile-session-navigation
-          class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
-        >
-          {#if mobileChild}
-            <button
-              class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-              title="Close child view"
-              aria-label="Close child view"
-              onclick={() => void closeSelectedChildView()}
-            >
-              <X class="size-5" />
-            </button>
-          {:else if sessionRegistry.viewedSessionId || rotation.idle}
-            <button
-              class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-              title="Back to dashboard"
-              aria-label="Back to dashboard"
-              onclick={() => sessionRegistry.goHome()}
-            >
-              <ArrowLeft class="size-5" />
-            </button>
-          {/if}
-          <MobileSessionHeading />
+        <!-- Mobile header -->
+        {#if !isHistoryReview && !homeRoute}
+          <header
+            bind:this={mobileHeaderEl}
+            data-session-navigation
+            data-mobile-session-navigation
+            class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
+          >
+            {#if mobileChild}
+              <button
+                class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
+                title="Close child view"
+                aria-label="Close child view"
+                onclick={() => void closeSelectedChildView()}
+              >
+                <X class="size-5" />
+              </button>
+            {:else if sessionRegistry.viewedSessionId || rotation.idle}
+              <button
+                class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
+                title="Back to dashboard"
+                aria-label="Back to dashboard"
+                onclick={() => sessionRegistry.goHome()}
+              >
+                <ArrowLeft class="size-5" />
+              </button>
+            {/if}
+            <MobileSessionHeading />
+            {#if !mobileChild}<BrowserLink />{/if}
 
-          {#if sessionRegistry.viewedSessionId}
-            <MobileUsageChip />
-          {/if}
+            {#if sessionRegistry.viewedSessionId}
+              <MobileUsageChip />
+            {/if}
 
-          {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
-            <MobileSessionPane navigation={mobileSessionNavigation} viewportHeight={appHeight} />
-          {/if}
-        </header>
-      {/if}
-
-      <div class="flex min-h-0 flex-1">
-        {#if rotationRoute}
-          <div class="flex shrink-0" bind:clientWidth={railWidth}>
-            <RotationRail />
-          </div>
+            {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
+              <MobileSessionPane navigation={mobileSessionNavigation} viewportHeight={appHeight} />
+            {/if}
+          </header>
         {/if}
-        <main class={['flex flex-1 flex-col overflow-hidden', homeRoute && 'max-md:pb-[env(safe-area-inset-bottom)]']}>
-          {@render children()}
-          {#if homeRoute}
-            <ActiveSessionBar />
+
+        <div class="flex min-h-0 flex-1">
+          {#if rotationRoute}
+            <div class="flex shrink-0" bind:clientWidth={railWidth}>
+              <RotationRail />
+            </div>
           {/if}
-        </main>
+          <main class={['flex flex-1 flex-col overflow-hidden', homeRoute && 'max-md:pb-[env(safe-area-inset-bottom)]']}>
+            {@render children()}
+            {#if homeRoute}
+              <ActiveSessionBar />
+            {/if}
+          </main>
+        </div>
+
+        <!-- Extension status bar & widgets -->
+        <ExtensionStatus />
       </div>
 
-      <!-- Extension status bar & widgets -->
-      <ExtensionStatus />
-    </div>
-
-    <!-- Hierarchy-first panel host. A child hierarchy keeps the host present even
+      <!-- Hierarchy-first panel host. A child hierarchy keeps the host present even
        when no SDK cards exist. The width is measured on the app container in the
        layout observer, not from the viewport media query. -->
-    {#if hasPanels && panelStore.presentation === 'sidebar' && panelStore.open && !panelStore.collapsed}
-      <DesktopSidePane containerWidth={panelStore.containerWidth} bind:preferredWidth={desktopPaneWidth}>
-        <Panel />
-      </DesktopSidePane>
+      {#if hasPanels && panelStore.presentation === 'sidebar' && panelStore.open && !panelStore.collapsed}
+        <DesktopSidePane containerWidth={panelStore.containerWidth} bind:preferredWidth={desktopPaneWidth}>
+          <Panel />
+        </DesktopSidePane>
+      {/if}
+
+      <!-- Download offer prompt (global overlay) -->
+      <DownloadToast />
+
+      <!-- File editor shared by dashboard and session actions -->
+      <ConfigFileEditor />
+
+      <!-- Extension UI dialogs (global overlay) -->
+      <ExtensionDialog />
+
+      <!-- Branch explorer -->
+      <BranchExplorer />
+
+      <!-- Global launcher (Mod+K) -->
+      <GlobalLauncher />
+      <GlobalSettings />
+
+      {#if rotation.error}
+        <div
+          role="alert"
+          class="bg-popover text-popover-foreground border-destructive fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[100] flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg border py-1 pr-1 pl-3 text-sm shadow-lg"
+        >
+          <span class="min-w-0 break-words">{rotation.error}</span>
+          <button class="hover:bg-accent flex size-10 shrink-0 items-center justify-center rounded" aria-label="Dismiss error" onclick={() => rotation.dismissError()}>
+            <X class="size-4" />
+          </button>
+        </div>
+      {/if}
+
+      <!-- Keyboard shortcuts cheat sheet (?) -->
+      <ShortcutHelpDialog />
+
+      <!-- Provider login dialog -->
+      <LoginDialog />
+
+      <!-- PWA install prompt (mobile only) -->
+      <InstallBanner />
     {/if}
-
-    <!-- Download offer prompt (global overlay) -->
-    <DownloadToast />
-
-    <!-- File editor shared by dashboard and session actions -->
-    <ConfigFileEditor />
-
-    <!-- Extension UI dialogs (global overlay) -->
-    <ExtensionDialog />
-
-    <!-- Branch explorer -->
-    <BranchExplorer />
-
-    <!-- Global launcher (Mod+K) -->
-    <GlobalLauncher />
-    <GlobalSettings />
-
-    {#if rotation.error}
-      <div
-        role="alert"
-        class="bg-popover text-popover-foreground border-destructive fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[100] flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg border py-1 pr-1 pl-3 text-sm shadow-lg"
-      >
-        <span class="min-w-0 break-words">{rotation.error}</span>
-        <button class="hover:bg-accent flex size-10 shrink-0 items-center justify-center rounded" aria-label="Dismiss error" onclick={() => rotation.dismissError()}>
-          <X class="size-4" />
-        </button>
-      </div>
-    {/if}
-
-    <!-- Keyboard shortcuts cheat sheet (?) -->
-    <ShortcutHelpDialog />
-
-    <!-- Provider login dialog -->
-    <LoginDialog />
-
-    <!-- PWA install prompt (mobile only) -->
-    <InstallBanner />
   </div>
 </HotkeysProvider>

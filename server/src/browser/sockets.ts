@@ -1,0 +1,53 @@
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { WebSocketServer } from 'ws';
+import { startWebSocketHeartbeat } from '../ws-heartbeat.js';
+import type { ClientRegistry } from '../ws-handler.js';
+import { attachBrowser } from './bridge.js';
+import { browserNamespace, isBrowserName } from './runtime.js';
+
+function sameOrigin(request: IncomingMessage): boolean {
+  const { origin, host } = request.headers;
+  if (!host || !origin || !URL.canParse(origin)) {
+    return false;
+  }
+  const parsed = new URL(origin);
+  return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host.toLowerCase();
+}
+
+/** The normal Pimote socket owns the session attachment. Keep pixel traffic on
+ * a second socket so a slow frame cannot hold up chat or control messages. */
+export function browserSockets(clients: ClientRegistry) {
+  const server = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
+  const heartbeat = startWebSocketHeartbeat(server, 20_000);
+  return {
+    upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, query: URLSearchParams) {
+      const sessionId = query.get('sessionId');
+      const name = query.get('name');
+      const client = clients.get(query.get('clientId') ?? '');
+      const key = request.headers['sec-websocket-protocol'];
+      if (!sessionId || !isBrowserName(name) || !sameOrigin(request) || !client?.canViewBrowser(sessionId, key)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        return;
+      }
+      server.handleUpgrade(request, socket, head, (ws) => {
+        heartbeat.track(ws);
+        const check = () => {
+          if (!client.canViewBrowser(sessionId, key)) {
+            ws.terminate();
+          }
+        };
+        const timer = setInterval(check, 2000);
+        ws.once('close', () => clearInterval(timer));
+        attachBrowser(ws, browserNamespace(sessionId), name);
+      });
+    },
+    close() {
+      heartbeat.stop();
+      for (const socket of server.clients) {
+        socket.terminate();
+      }
+      server.close();
+    },
+  };
+}

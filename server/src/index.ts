@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { DefaultPackageManager, SettingsManager, getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { loadConfig, ensureVapidKeys, expandHomePath, managerRootPlacementError } from './config.js';
+import { browserShell } from './browser/shell.js';
 import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
 import { createPimoteExtensionHost } from './pimote-extensions/index.js';
@@ -307,6 +308,7 @@ export async function main(options: StartOptions = {}) {
   const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
     configSupplier: () => configRuntime.snapshot(),
     staticHostFactory,
+    browserShell,
     fileDownloadFactory: fileDownloads.extensionFactory,
     appsFactory,
     appsFactorySupplier: () => {

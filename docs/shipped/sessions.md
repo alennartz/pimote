@@ -61,6 +61,14 @@ Open the **Session** icon in the chat header to switch conversations, inspect su
 
 Each subagent row shows its context percentage and dollar cost when known. It lists the model only when it differs from the direct parent’s model. A child view still shows the root session’s files and panels.
 
+## Shared browser
+
+With Vercel’s `agent-browser` CLI (0.45.0 or later) and Chromium installed on the server, a **Browser** link appears in the session header when the agent opens a local browser. Open it in a separate tab or on another display. The viewer follows the active browser tab, not the conversation selected elsewhere. Use the session menu to switch between named browsers.
+
+**Browse** sends input to the same page the agent controls. Neither side pauses the other. **Feedback** lets you pick an element, select its parent, or drag over an area. Add comments to send together. Each screenshot is taken at selection time; sending shares the annotated images and page context with the originating conversation. Check for sensitive content before sending. Closing the viewer does not close the browser.
+
+Settings → Integrations checks the CLI and interactive subagent provider. Install via Manager opens a draft request for review. Start a new conversation after installing. Discovery uses a separate namespace for each session’s built-in local Bash tool, including calls from codemode. Remote shells, custom Bash tools, and processes that replace the namespace are not automatically attached.
+
 ## Team boards
 
 With my-pi's subagents extension, choose **Team boards** in the desktop side pane or the mobile **Session** pane. The team picker includes nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.

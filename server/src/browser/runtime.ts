@@ -1,0 +1,62 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gte, valid } from 'semver';
+
+const run = promisify(execFile);
+const limits = { timeout: 2500, maxBuffer: 64 * 1024, windowsHide: true };
+type Capability = { status: 'available' | 'missing' | 'incompatible'; version?: string };
+let cached: { until: number; result: Promise<Capability> } | undefined;
+
+async function detect(): Promise<Capability> {
+  try {
+    const { stdout } = await run('agent-browser', ['--version'], limits);
+    const version = valid(stdout.trim().replace(/^agent-browser\s+/, ''));
+    if (!version) {
+      return { status: 'incompatible' };
+    }
+    return { status: gte(version, '0.45.0') ? 'available' : 'incompatible', version };
+  } catch (error) {
+    return { status: error instanceof Error && 'code' in error && error.code === 'ENOENT' ? 'missing' : 'incompatible' };
+  }
+}
+
+export function browserCapability(refresh = false): Promise<Capability> {
+  if (refresh || !cached || cached.until < Date.now()) {
+    cached = { until: Date.now() + 15_000, result: detect() };
+  }
+  return cached.result;
+}
+
+export function browserNamespace(sessionId: string): string {
+  // Leave room for worktree-based session names in the Unix socket path.
+  return `pi-${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`;
+}
+
+export function browserEnv(namespace: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...base, AGENT_BROWSER_NAMESPACE: namespace };
+}
+
+export function isBrowserName(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(value);
+}
+
+export async function listBrowsers(namespace: string): Promise<Array<string>> {
+  if ((await browserCapability()).status !== 'available') {
+    return [];
+  }
+  const { stdout } = await run('agent-browser', ['session', 'list', '--json'], { ...limits, env: browserEnv(namespace) });
+  const response: unknown = JSON.parse(stdout);
+  if (
+    response &&
+    typeof response === 'object' &&
+    'data' in response &&
+    response.data &&
+    typeof response.data === 'object' &&
+    'sessions' in response.data &&
+    Array.isArray(response.data.sessions)
+  ) {
+    return response.data.sessions.filter(isBrowserName).sort();
+  }
+  throw new Error('Invalid agent-browser session list');
+}

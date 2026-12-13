@@ -22,6 +22,7 @@
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import DownloadInbox from './DownloadInbox.svelte';
   import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import BrowserLink from './BrowserLink.svelte';
   import PanelRight from '@lucide/svelte/icons/panel-right';
   import X from '@lucide/svelte/icons/x';
   import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
@@ -196,6 +197,7 @@
     </Button>
 
     {#if !isChildSurface}
+      <BrowserLink />
       <!-- Voice call button (hidden when the server has voice disabled) -->
       {#if serverCapabilities.voice}
         <CallButton sessionId={sessionRegistry.viewedConversation?.sessionId} />

@@ -2,6 +2,7 @@
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
+  import { splitFeedback } from '#lib/browser/feedback.js';
   import ToolCall from './ToolCall.svelte';
   import ImagePreview from './ImagePreview.svelte';
   import BoundedOutput from './BoundedOutput.svelte';
@@ -221,6 +222,7 @@
     return rows;
   });
   let userImages = $derived(message.content.filter((content) => content.type === 'image'));
+  const browserFeedback = $derived(message.role === 'user' && userImages.length ? splitFeedback(userText) : undefined);
   let skillBlock = $derived(message.role === 'user' ? parseSkillBlock(userText) : null);
   let skillLines = $derived(skillBlock ? skillBlock.body.split('\n') : []);
   let skillNeedsCollapse = $derived(skillLines.length > SKILL_COLLAPSED_LINES);
@@ -316,6 +318,14 @@
             <div class="user-text">{skillBlock.after}</div>
           </div>
         {/if}
+      {:else if browserFeedback}
+        <div class="user-body">
+          <div class="user-text">{browserFeedback.message}</div>
+          <details class="text-muted-foreground mt-2 text-xs">
+            <summary class="cursor-pointer">Browser context</summary>
+            <div class="mt-1 font-mono wrap-anywhere whitespace-pre-wrap">{browserFeedback.context}</div>
+          </details>
+        </div>
       {:else if userText}
         <div class="user-body">
           <div class="user-text">{userText}</div>
