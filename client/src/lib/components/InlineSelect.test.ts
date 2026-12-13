@@ -24,19 +24,24 @@ const fakeQueue = {
   sendResponse: vi.fn((requestId: string, sessionId: string, data: Pick<ExtensionUiResponseCommand, 'vote' | 'questionControl' | 'cancelled'>) => {
     const key = requestKey(sessionId, requestId);
     if (!requests.get(key)?.question || data.cancelled) {
-      requests.delete(key);
+      const request = requests.get(key);
+      if (request) {
+        resolve(request);
+      }
     }
     return Promise.resolve(true);
   }),
 };
 let mobile = false;
 
-vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
-  INLINE_METHODS: new Set(['select', 'confirm']),
-  getExtensionUiQueue: () => fakeQueue,
-}));
+vi.mock('#lib/stores/extension-ui-queue.svelte.js', async (importOriginal) => {
+  const actual = await importOriginal<{ getExtensionUiQueue: typeof getExtensionUiQueue }>();
+  const { getAnswerDraft, setAnswerDraft } = actual.getExtensionUiQueue();
+  return { ...actual, getExtensionUiQueue: () => Object.assign(fakeQueue, { getAnswerDraft, setAnswerDraft }) };
+});
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => mobile }));
 
+const { getExtensionUiQueue } = await import('#lib/stores/extension-ui-queue.svelte.js');
 const { default: InlineSelect } = await import('./InlineSelect.svelte');
 
 const selectRequest: Request = {
@@ -61,6 +66,7 @@ function enqueue(request: Request): void {
 }
 
 function resolve(request: Request): void {
+  getExtensionUiQueue().setAnswerDraft(request, null);
   requests.delete(requestKey(request.sessionId, request.requestId));
 }
 
@@ -129,7 +135,9 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
-  requests.clear();
+  for (const request of requests.values()) {
+    resolve(request);
+  }
   vi.useRealTimers();
   mobile = false;
   fakeQueue.sendResponse.mockClear();
@@ -457,6 +465,33 @@ describe('InlineSelect voting', () => {
     const startedAtMs = Date.now();
     return { held: false, startedAtMs, deadlineMs: startedAtMs + 3000 };
   }
+
+  it.each([false, true])('restores the unsent annotation for each session after switching (mobile: %s)', async (isMobile) => {
+    mobile = isMobile;
+    sessionRegistry.addSession('s2', '/workspace/other', 'other');
+    enqueue(question);
+    enqueue({ ...question, sessionId: 's2' });
+    await tick();
+    button(isMobile ? 'Add note to Option B' : 'Annotate Option B').click();
+    const note = '  First line\nsecond line  ';
+    await typeText(editorField('Note for Option B (optional)'), note);
+    sessionRegistry.switchTo('s2');
+    await tick();
+    expect(target.querySelector('textarea')).toBeNull();
+    button('Other…').click();
+    await typeText(editorField('Your answer'), 'Different answer');
+    sessionRegistry.switchTo('s1');
+    await tick();
+    expect(editorField('Note for Option B (optional)').value).toBe(note);
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+    button('Back').click();
+    sessionRegistry.switchTo('s2');
+    await tick();
+    expect(editorField('Your answer').value).toBe('Different answer');
+    sessionRegistry.switchTo('s1');
+    await tick();
+    expect(target.querySelector('textarea')).toBeNull();
+  });
 
   it('sends a choice index and a separate annotation, then lets the voter edit the note', async () => {
     const duplicateChoices = {

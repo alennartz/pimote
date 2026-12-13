@@ -6,7 +6,7 @@
   import Play from '@lucide/svelte/icons/play';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
   import { observeCountdown } from '#lib/countdown.svelte.js';
-  import { getExtensionUiQueue, INLINE_METHODS } from '#lib/stores/extension-ui-queue.svelte.js';
+  import { getExtensionUiQueue, INLINE_METHODS, type AnswerEdit, type AnswerDraft as AnswerEditor } from '#lib/stores/extension-ui-queue.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -18,9 +18,6 @@
     label: string;
     description?: string;
   }
-
-  type AnswerEdit = { kind: 'other' } | { kind: 'note'; label: string; value: string; optionIndex: number };
-  type AnswerEditor = AnswerEdit & { text: string; opener: HTMLElement };
 
   function parseOption(raw: string): ParsedOption {
     let text = raw.replace(/^\d\.\s+/, '');
@@ -37,7 +34,7 @@
 
   const uiQueue = getExtensionUiQueue();
   const editorInputId = $props.id();
-  let editor: AnswerEditor | null = $state(null);
+  let editorOpener: HTMLElement | undefined;
   let editorInput: HTMLTextAreaElement | undefined = $state();
   let mobile = $derived(isMobileViewport());
   let highlightIndex = $state(-1);
@@ -55,6 +52,7 @@
   });
 
   const currentKey = $derived(current ? `${current.sessionId}\u0000${current.requestId}` : null);
+  const editor = $derived(current ? uiQueue.getAnswerDraft(current) : null);
   const questionVote = $derived(current?.question?.ownVote);
   const countdown = observeCountdown(() => current?.question?.countdown);
 
@@ -84,7 +82,7 @@
       if (panelEl !== panel || currentKey !== key) return;
       if (document.activeElement !== active && document.activeElement !== document.body) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open]')) return;
-      (panel.querySelector<HTMLButtonElement>('[data-inline-answer]') ?? panel).focus();
+      (editorInput ?? panel.querySelector<HTMLButtonElement>('[data-inline-answer]') ?? panel).focus();
     });
   });
 
@@ -95,7 +93,7 @@
     const next = current;
     const previous = displayedRequest;
     if (previous && (next?.sessionId !== previous.sessionId || next?.requestId !== previous.requestId)) {
-      editor = null;
+      editorOpener = undefined;
       const answeredHere = answeredRequest?.sessionId === previous.sessionId && answeredRequest.requestId === previous.requestId;
       if (answeredHere) answeredRequest = null;
       if (!next && sessionRegistry.viewedSessionId === previous.sessionId && !untrack(isMobileViewport) && (answeredHere || panelEl?.contains(document.activeElement))) {
@@ -150,7 +148,10 @@
     state.error = undefined;
     const accepted = await uiQueue.sendResponse(request.requestId, request.sessionId, action);
     state.pending = false;
-    if (currentKey !== key || questionAction !== state) return;
+    if (currentKey !== key || questionAction !== state) {
+      if (accepted && draft && uiQueue.getAnswerDraft(request) === draft) uiQueue.setAnswerDraft(request, null);
+      return;
+    }
     if (!accepted) {
       state.error = 'vote' in action ? 'Could not send your vote. Try again.' : 'Could not update the countdown. Try again.';
     } else if (draft && editor === draft) {
@@ -189,7 +190,8 @@
         if (edit.kind === 'note' && 'optionIndex' in questionVote && questionVote.optionIndex === edit.optionIndex) text = questionVote.annotation ?? '';
       }
       flushSync(() => {
-        editor = { ...edit, text, opener };
+        editorOpener = opener;
+        if (current) uiQueue.setAnswerDraft(current, { ...edit, text });
       });
     }
     editorInput?.focus();
@@ -197,10 +199,10 @@
 
   function closeAnswerEditor(draft: AnswerEditor) {
     flushSync(() => {
-      editor = null;
+      if (current && editor === draft) uiQueue.setAnswerDraft(current, null);
     });
-    if (!collapsed && draft.opener.isConnected) {
-      draft.opener.focus();
+    if (!collapsed && editorOpener?.isConnected) {
+      editorOpener.focus();
     } else {
       panelEl?.querySelector<HTMLButtonElement>(collapsed ? '.panel-collapse' : '[data-inline-answer]')?.focus();
     }

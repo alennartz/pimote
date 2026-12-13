@@ -30,7 +30,9 @@ const FIRE_AND_FORGET = new Set(['setStatus', 'setWidget', 'notify', 'setEditorT
 export const INLINE_METHODS = new SvelteSet(['select', 'confirm']);
 
 let queue = $state<Array<DialogRequest>>([]);
-const editorDrafts = $state<Record<string, string>>({});
+export type AnswerEdit = { kind: 'other' } | { kind: 'note'; label: string; value: string; optionIndex: number };
+export type AnswerDraft = AnswerEdit & { text: string };
+const editorDrafts = $state<Record<string, string | AnswerDraft>>({});
 const dismissedQuestions = new Map<string, { request: DialogRequest }>();
 let _initialized = false;
 
@@ -232,10 +234,22 @@ export function getExtensionUiQueue() {
     hasRequestForSession(sessionId: string): boolean {
       return queue.some((r) => r.sessionId === sessionId);
     },
+    getAnswerDraft(request: DialogRequest): AnswerDraft | null {
+      const draft = editorDrafts[requestKey(request.sessionId, request.requestId)];
+      return typeof draft === 'object' ? draft : null;
+    },
+    setAnswerDraft(request: DialogRequest, draft: AnswerDraft | null): void {
+      const key = requestKey(request.sessionId, request.requestId);
+      if (draft) {
+        editorDrafts[key] = draft;
+      } else {
+        delete editorDrafts[key];
+      }
+    },
     /** Return an editor draft, or its original prefill when no draft exists. */
     getEditorValue(request: DialogRequest): string {
-      const key = requestKey(request.sessionId, request.requestId);
-      return hasEditorDraft(key) ? editorDrafts[key] : (request.prefill ?? '');
+      const draft = editorDrafts[requestKey(request.sessionId, request.requestId)];
+      return typeof draft === 'string' ? draft : (request.prefill ?? '');
     },
     /** Store only an editor value that differs from the original prefill. */
     setEditorValue(request: DialogRequest, value: string): void {
