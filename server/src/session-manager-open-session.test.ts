@@ -118,6 +118,7 @@ vi.mock('@earendil-works/pi-coding-agent', async () => {
 });
 
 import { PimoteSessionManager } from './session-manager.js';
+import { inlineVisualExtension } from './inline-visual.js';
 
 function createMockPushService(): PushNotificationService {
   return {
@@ -199,6 +200,7 @@ describe('PimoteSessionManager.openSession', () => {
     await manager.openSession('/home/user/project');
 
     expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).toEqual([
+      inlineVisualExtension,
       piExtensionFactories.codemode,
       piExtensionFactories.toolSearch,
       piExtensionFactories.mcp,
@@ -292,6 +294,7 @@ describe('PimoteSessionManager.openSession', () => {
     expect(serviceArgs).toHaveLength(2);
     expect(serviceArgs.map((args) => args.modelRuntime)).toEqual([modelRuntime, modelRuntime]);
     expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).toEqual([
+      inlineVisualExtension,
       staticHostFactory,
       fileDownloadFactory,
       piExtensionFactories.codemode,
@@ -301,6 +304,7 @@ describe('PimoteSessionManager.openSession', () => {
       expect.any(Function),
     ]);
     expect(serviceArgs[1]?.resourceLoaderOptions?.extensionFactories).toEqual([
+      inlineVisualExtension,
       staticHostFactory,
       fileDownloadFactory,
       piExtensionFactories.codemode,

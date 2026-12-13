@@ -794,8 +794,8 @@ describe('SessionRegistry', () => {
           toolCallId: 'tc2',
           result: {
             content: [{ type: 'text', text: '{"slug":"demo"}' }],
-            details: { inlineReport: 'demo', title: 'Chart' },
-            structuredContent: { slug: 'demo', url: '/s/demo/' },
+            details: { slug: 'demo' },
+            structuredContent: { slug: 'demo' },
           },
           isError: false,
         }),
@@ -803,7 +803,7 @@ describe('SessionRegistry', () => {
       const exec = registry.sessions['s1'].toolExecutions['tc2'];
       expect(exec.status).toBe('completed');
       expect(exec.result).toBe('{"slug":"demo"}');
-      expect(exec.data).toEqual({ inlineReport: 'demo', title: 'Chart' });
+      expect(exec.data).toEqual({ slug: 'demo' });
     });
 
     it('tool_execution_end keeps read image data for live rendering', () => {

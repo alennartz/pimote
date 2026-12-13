@@ -4,6 +4,35 @@ Two tools put files in front of the reader: `pimote_static_host` serves an HTML 
 
 `static-reports.md` covers how to design a report.
 
+## Show a chart or metric cards in chat
+
+Use `pimote_render` for a compact visual that belongs in the conversation. Pimote draws it from data in the transcript. It needs no files, HTML, or panel entry.
+
+```json
+{
+  "type": "bar",
+  "title": "Build time",
+  "unit": "s",
+  "items": [
+    { "label": "Before", "value": 42 },
+    { "label": "After", "value": 27 }
+  ]
+}
+```
+
+Use `bar` for up to 24 categories or `line` for 2–24 equally spaced points in display order. Both take a single numeric series. Use `metrics` for 1–6 cards with numeric or short text values and optional `delta` text. For example:
+
+```json
+{
+  "type": "metrics",
+  "title": "Release checks",
+  "items": [
+    { "label": "Tests", "value": 309, "delta": "+12 since Monday" },
+    { "label": "Build", "value": "Passed" }
+  ]
+}
+```
+
 ## Host a report
 
 ```text
@@ -25,14 +54,10 @@ A slug uses lowercase letters, digits, and single hyphens, with 1 to 64 characte
 A registration does three things:
 
 - It adds a card to the session panel, with the title, optional tag, optional color, and the report as its link.
-- Unless `inline: true` is set, it opens the report in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can stop it. The request reaches the browser only while that session is on screen. The card remains the permanent entry point.
+- It opens the report in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can stop it. The request reaches the browser only while that session is on screen. The card remains the permanent entry point.
 - It persists the registration for the session.
 
 The card keeps the metadata from registration. A later title change reaches only the next registration.
-
-### Inline previews
-
-For a chart, plot, or compact interactive card, call `pimote_static_host` directly with `inline: true`. Chat shows a collapsible preview with a full-page link instead of navigating away. The preview uses the resolved URL, including when reusing an existing registration. It loads the current files, not a snapshot.
 
 ### Already hosted
 
@@ -114,6 +139,7 @@ A click that finds the source missing consumes the offer and answers `404`. Offe
 | Intent                         | Tool                                 |
 | ------------------------------ | ------------------------------------ |
 | A report to read or to share   | `pimote_static_host`                 |
-| A visual or interactive answer | `pimote_static_host`                 |
+| A chart or key figures in chat | `pimote_render`                      |
+| A custom interactive page      | `pimote_static_host`                 |
 | An artifact to save or upload  | `pimote_send_file`                   |
 | A short prose answer           | Neither. Answer in the conversation. |

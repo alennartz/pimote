@@ -13,7 +13,6 @@ export interface RegisterToolInput {
   folder: string;
   /** Panel card title. */
   title: string;
-  inline?: boolean;
   tag?: string;
   color?: CardColor;
 }
@@ -230,9 +229,7 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
     deps.emitPanelCards();
 
     const url = `/s/${resolved}/`;
-    if (!input.inline) {
-      deps.emitNavigate(url);
-    }
+    deps.emitNavigate(url);
 
     return { slug: resolved, url };
   });
