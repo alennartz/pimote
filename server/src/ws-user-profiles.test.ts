@@ -822,7 +822,7 @@ describe('chip order wire flows', () => {
   it('routes rotation operations by the connected user and distinguishes automatic selection from deliberate navigation', async () => {
     const profiles = aliceTeam();
     const snapshot = { rows: [], autoAdvance: false, archives: [], tasks: [] };
-    const rotation = { snapshot: vi.fn(async () => snapshot), action: vi.fn(async () => {}) };
+    const rotation = { snapshot: vi.fn(async () => snapshot), action: vi.fn(async () => {}), messageSent: vi.fn() };
     const ctx = createTestHandler('session-client', { user: 'alex', userProfiles: profiles, rotation });
     await ctx.handler.handleMessage(JSON.stringify({ id: 'view', type: 'get_rotation', user: 'eve' }));
     expect(findResponse(ctx.sent, 'view')).toMatchObject({ success: true, data: snapshot });

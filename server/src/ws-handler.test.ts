@@ -568,6 +568,7 @@ function createTestHandler(
     workspaceListing?: WorkspaceListingService;
     reloadPimoteExtensions?: () => Promise<void>;
     taskWorkspaces?: WsServerDependencies['taskWorkspaces'];
+    rotation?: WsServerDependencies['rotation'];
     userProfiles?: UserProfiles;
     user?: string;
   },
@@ -599,7 +600,7 @@ function createTestHandler(
     opts?.workspaceRegistry,
     opts?.workspaceListing,
     opts?.reloadPimoteExtensions,
-    { taskWorkspaces: opts?.taskWorkspaces },
+    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation },
     opts?.userProfiles,
     opts?.user,
   );
@@ -1388,7 +1389,8 @@ describe('observer command boundary', () => {
     });
     const sessions = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const alice = createTestHandler('tab', { sessions, clientRegistry, user: 'alice' });
+    const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(async () => {}) };
+    const alice = createTestHandler('tab', { sessions, clientRegistry, user: 'alice', rotation });
     const post = async (ctx: TestContext, id: string, delivery = 'nextTurn') => {
       await ctx.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', sessionId: 'session-1', id, delivery, message: id, username: 'spoofed' }));
       return findResponse(ctx.sent, id);
@@ -1405,7 +1407,9 @@ describe('observer command boundary', () => {
     expect(await typing(alice, 'invalid-typing', 'true')).toMatchObject({ success: false });
     expect(await typing(alice, 'typing', true)).toMatchObject({ success: true });
     expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['alice']);
+    expect(rotation.messageSent).not.toHaveBeenCalled();
     expect(await post(alice, 'first')).toMatchObject({ success: true });
+    expect(rotation.messageSent).toHaveBeenCalledExactlyOnceWith('alice', 'session-1');
     expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
     expect(findEvents(alice.sent, 'message_end')).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ username: 'alice' }) }));
 

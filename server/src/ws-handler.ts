@@ -406,7 +406,7 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
-  rotation?: Pick<Rotation, 'snapshot' | 'action'> & Partial<Pick<Rotation, 'assertManualArchive'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
   taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'> & Partial<Pick<TaskWorkspaces, 'decorate'>>;
@@ -2067,6 +2067,11 @@ export class WsHandler {
       });
     }
     const result = await surface.dispatch(surfaceCommand, caller);
+    if (['submit_chat_message', 'prompt', 'steer', 'follow_up'].includes(surfaceCommand.type)) {
+      void this.globalSettings?.rotation?.messageSent(this.user, slot.sessionState.id).catch((error: unknown) => {
+        console.warn('[WsHandler] Could not unpark session after send', error);
+      });
+    }
     if (['set_model', 'cycle_model', 'set_thinking_level', 'cycle_thinking_level', 'set_auto_compaction'].includes(surfaceCommand.type)) {
       this.sendSessionSettingsToObservers(slot.sessionState.id, slot);
     }

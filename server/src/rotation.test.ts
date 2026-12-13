@@ -57,6 +57,19 @@ describe('session rotation', () => {
     expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
     await expect(after.action('Bob', { op: 'lock', sessionId: 'a', locked: true })).rejects.toThrow();
   });
+  it('returns only the sender to rotation even with auto-advance disabled and the session locked', async () => {
+    const { rotation } = await fixture();
+    await rotation.action('Alice', { op: 'auto', enabled: false });
+    await rotation.action('Alice', { op: 'lock', sessionId: 'b', locked: true });
+    for (const user of ['Alice', 'Bob']) {
+      await rotation.action(user, { op: 'park', sessionId: 'b', park: { kind: 'manual' } });
+    }
+    await rotation.messageSent('Alice', 'b');
+    const row = (await rotation.snapshot('Alice')).rows.find((item) => item.sessionId === 'b');
+    expect(row?.locked).toBe(true);
+    expect(row?.park).toBeUndefined();
+    expect((await rotation.snapshot('Bob')).rows[0].park).toEqual({ kind: 'manual' });
+  });
   it('reports rejected preference writes without leaving the session parked or advancing', async () => {
     const { rotation, events } = await fixture();
     const path = join(directory, 'profiles.json');

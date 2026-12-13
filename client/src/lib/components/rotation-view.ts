@@ -18,6 +18,14 @@ export interface Entry {
   archives: Array<{ label: string; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
 
+export function toggleParking(row: RotationRow): Panel | null {
+  if (!row.park) {
+    return { kind: 'park', id: row.sessionId };
+  }
+  void rotation.act({ op: 'park', sessionId: row.sessionId, park: null });
+  return null;
+}
+
 function archiveChoices(row: RotationRow): Entry['archives'] {
   const { sessionId, revision, task } = row;
   const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };

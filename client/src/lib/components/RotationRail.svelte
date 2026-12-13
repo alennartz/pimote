@@ -10,7 +10,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { rotationView, type Panel } from './rotation-view.js';
+  import { toggleParking, rotationView, type Panel } from './rotation-view.js';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
@@ -62,10 +62,7 @@
             aria-pressed={!!row.park}
             aria-label={row.park ? 'Unpark session' : 'Park session'}
             title={row.park ? 'Unpark session' : 'Park session'}
-            onclick={() => {
-              if (row.park) void rotation.act({ op: 'park', sessionId: id, park: null });
-              else panel = { kind: 'park', id };
-            }}
+            onclick={() => (panel = toggleParking(row))}
           >
             <Clock />
           </Button>

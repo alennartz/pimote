@@ -186,6 +186,11 @@ export class Rotation {
     const archives = this.archivesFor(ids);
     return { rows: rows.sort(order), archives, tasks, autoAdvance: this.users.autoAdvance(user) };
   }
+  async messageSent(user: string, sessionId: string) {
+    if (this.users.schedule(user).some((pref) => pref.sessionId === sessionId && pref.park)) {
+      await this.action(user, { op: 'park', sessionId, park: null });
+    }
+  }
   async dispatch(id: string, users: ReadonlyArray<string>) {
     await Promise.all(
       [...new Set(users)].map(async (user) => {

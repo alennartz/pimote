@@ -12,7 +12,7 @@
   import RotationActions from './RotationActions.svelte';
   import RotationGroups from './RotationGroups.svelte';
   import RotationParking from './RotationParking.svelte';
-  import type { Entry, Panel, View } from './rotation-view.js';
+  import { toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
 
   let { view, panel = $bindable(), onBar = false }: { view: View; panel: Panel | null; onBar?: boolean } = $props();
   let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
@@ -21,21 +21,11 @@
   let busy = $state(false);
   const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
   const title = $derived(
-    panel?.kind === 'actions'
-      ? target?.name
-      : panel?.kind === 'park'
-        ? target?.row?.park
-          ? 'Unpark session'
-          : 'Park session'
-        : panel?.kind === 'working'
-          ? 'Working'
-          : panel?.kind === 'done'
-            ? 'Done'
-            : 'Your rotation',
+    panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'working' ? 'Working' : panel?.kind === 'done' ? 'Done' : 'Your rotation',
   );
 
   $effect(() => {
-    if (panel && 'id' in panel && !target) dismiss();
+    if (panel && 'id' in panel && (!target || (panel.kind === 'park' && target.row?.park))) dismiss();
   });
 
   function dismiss() {
@@ -131,7 +121,7 @@
             deleting = entry;
             dismiss();
           }}
-          parking={() => (panel = { kind: 'park', id: entry.id })}
+          parking={() => (panel = entry.row ? toggleParking(entry.row) : null)}
         />
       {:else}
         <RotationParking {entry} {dismiss} />

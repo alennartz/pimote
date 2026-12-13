@@ -140,16 +140,21 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'tasks', taskIds: ['docs', 'test'] } });
   });
 
-  it('opens parking by swipe or keyboard without toggling the lock, and returns a parked session', async () => {
+  it.each(['swipe', 'keyboard', 'menu'])('unparks immediately by %s without toggling the lock', async (method) => {
     add('Later', 'working', 3, { park: { kind: 'manual' }, locked: true });
     sessionRegistry.switchTo('Later');
     await render();
-    await swipe('Unlock session', 0, -36);
-    expect(document.body.textContent).toContain('Return to rotation');
-    await click('Dismiss');
-    button('Unlock session').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    await tick();
-    await click('Return to rotation');
+    if (method === 'swipe') {
+      await swipe('Unlock session', 0, -36);
+    } else if (method === 'keyboard') {
+      button('Unlock session').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      await tick();
+    } else {
+      await click('Open rotation');
+      await click('Current session actions');
+      await click('Unpark session');
+    }
+    expect(document.querySelector('[data-rotation-menu]')).toBeNull();
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Later', park: null });
   });
 
