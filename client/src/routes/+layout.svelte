@@ -344,7 +344,7 @@
       <UpdateBanner />
 
       <!-- Mobile header -->
-      {#if !isHistoryReview && !homeRoute}
+      {#if !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
         <header
           bind:this={mobileHeaderEl}
           data-session-navigation

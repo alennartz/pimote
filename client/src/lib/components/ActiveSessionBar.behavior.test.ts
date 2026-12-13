@@ -397,7 +397,10 @@ describe('session rotation', () => {
     add('Busy', 'working', 8);
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
-    expect(document.body.textContent).toContain('You’re caught up');
+    const header = document.querySelector('header')!;
+    expect(header.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+    expect(header.textContent).toContain('You’re caught up');
+    expect(header.textContent).toContain('New…');
     expect(document.body.textContent).toMatch(/1\s+session\b/);
     expect(document.body.textContent).toMatch(/Parked.*Later/);
     await click('Later');
