@@ -30,6 +30,7 @@ class RotationStore {
   deadline = $state<number>();
   private submissions?: { visit: number; count: number };
   private wakeObserver?: MutationObserver;
+  private manualOverview?: { visit: number; until: number; ignored: Map<string, number> };
   private parking?: { visit: number; draft: string };
   private reading?: Promise<void>;
   private dirty = false;
@@ -147,6 +148,7 @@ class RotationStore {
     this.cancelAdvance();
     this.stopWakeObserver();
     sessionRegistry.goIdle();
+    this.manualOverview = { visit: sessionRegistry.viewVersion, until: Date.now() + 5000, ignored: new Map() };
   }
 
   adoptIdleRoute(): void {
@@ -295,9 +297,16 @@ class RotationStore {
     if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
       return;
     }
-    const rows = this.snapshot.rows;
     // The server orders the queue. Ignore stale rows while the local open set reconciles.
-    const next = rows.find((row) => row.sessionId !== source && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId));
+    const ready = this.snapshot.rows.filter(
+      (row) => row.sessionId !== source && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId),
+    );
+    const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
+    if (manual && Date.now() < manual.until) {
+      manual.ignored = new Map(ready.map((row) => [row.sessionId, row.since]));
+      return;
+    }
+    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
     if (!sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();

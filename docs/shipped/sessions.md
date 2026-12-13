@@ -25,7 +25,7 @@ With no Waiting or Done sessions left, **You’re caught up** shows one tile per
 
 The large number is the session or subagent’s total cost. The average below it uses the last three completed assistant rows, including matching tool-result costs. Rows without reported usage do not count. The default tiers are Low (under $1), Typical ($1 to under $3), Elevated ($3 to under $10), High ($10 to under $30) and Very high ($30 or more). Change the four USD thresholds in **Settings → User → Live overview · Cost colors**. These are color cues, not spending limits. Context colors change above 70% and 90% of the model’s window.
 
-Use the **Live overview** grid icon beside the Home logo on desktop or at the left of the mobile session bar to return to the grid without stopping work. With auto-advance on, the grid opens the next waiting or done session even if you opened the grid yourself. It checks again when you return to the app. Parked sessions stay in a separate list below the grid. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
+Use the **Live overview** grid icon beside the Home logo on desktop or at the left of the mobile session bar to return to the grid without stopping work. With auto-advance on, opening the grid yourself gives you five seconds to look around. Only sessions that become waiting or done after those five seconds pull you back into a conversation. If the grid opened because you cleared the queue, the next ready session opens immediately. The grid checks again when you return to the app. Parked sessions stay in a separate list below the grid. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
 
 ## Session changes
 

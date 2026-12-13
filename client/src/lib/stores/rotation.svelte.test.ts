@@ -181,11 +181,21 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', workspacePath: '/work/b', automatic: true });
   });
 
-  it('opens waiting work even when the user opens Live overview manually', async () => {
-    snapshot.rows.push(row('b', 'waiting'));
+  it('keeps manual Live overview open until new work is ready after five seconds', async () => {
+    vi.useFakeTimers();
+    snapshot.rows = [row('b', 'waiting'), row('a', 'working')];
     rotation.openOverview();
-    await settle();
-    expect(sessionRegistry.viewedSessionId).toBe('b');
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(rotation.idle).toBe(true);
+    snapshot.rows.push(row('c', 'done'));
+    await rotation.refresh();
+    expect(rotation.idle).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await rotation.refresh();
+    expect(rotation.idle).toBe(true);
+    snapshot.rows.push(row('a', 'done'));
+    await rotation.refresh();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
   });
 
   it('lands on caught up, not Home, and wakes up for Done when no Waiting items are left', async () => {
