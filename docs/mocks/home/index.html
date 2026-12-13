@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>Pimote Home · Tasks and queue</title>
     <link rel="stylesheet" href="home.css" />
+    <link rel="stylesheet" href="task-setup.css" />
     <script type="module" src="/pwa/theme-bridge.js"></script>
   </head>
   <body>
@@ -64,7 +65,10 @@
             Open <b>Review retry policy</b>. Send a reply. Once delivered, the queue advances. Go Home; the task is still there. Park a session to leave the task intact but take
             the conversation out of rotation.
           </li>
-          <li>Choose <b>New task</b> → <b>Platform</b>. Inspect the member defaults. Or choose <b>Offline drafts → … → Stack task</b>. Neither path asks for the owner twice.</li>
+          <li>
+            Choose <b>New task → Platform → Customize members</b>. Set Web to Shared and API to a worktree from release. Tap Done to see only overrides. Reopen a picker and choose
+            Inherited to reset it. Try stacking on Webhook delivery or changing the Platform root to next to see how the starting points and members change.
+          </li>
           <li>
             Compare <b>Done</b> on the queue with <b>Ready</b> on a task. Open <b>Cleanup</b> and try the trash icon for Dark mode for docs. Then open <b>Archived</b> to read its
             history or restore it. Faster file search has an open session, so cleanup pauses there.
@@ -186,6 +190,6 @@
         </details>
       </article>
     </dialog>
-    <script src="home.js"></script>
+    <script type="module" src="home.js"></script>
   </body>
 </html>

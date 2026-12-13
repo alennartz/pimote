@@ -1,3 +1,5 @@
+import { checkoutsFor, taskSetup } from './task-setup.js';
+
 const $ = (selector) => document.querySelector(selector);
 function icon(name) {
   const symbol = name === 'Done' ? 'done' : name;
@@ -22,7 +24,7 @@ const primaries = [
 ];
 const tasks = [
   { id: 'draft', owner: 'pi', name: 'Offline drafts', age: '2m' },
-  { id: 'sync', owner: 'pl', name: 'Webhook delivery', age: '5m', shared: true },
+  { id: 'sync', owner: 'pl', name: 'Webhook delivery', age: '5m' },
   { id: 'retry', owner: 'pi', name: 'Sync after reconnect', age: '14m', base: 'draft' },
   { id: 'theme', owner: 'pg', name: 'Dark mode for docs', age: '1h', ready: true },
   { id: 'search', owner: 'pi', name: 'Faster file search', age: '2h', ready: true },
@@ -265,15 +267,18 @@ function sessionList(row) {
 function taskDetail(t) {
   const p = getPrimary(t.owner);
   const base = t.base ? btn('reveal:' + t.base, icon('stack') + 'Based on ' + locationName(t.base), 'baseLink') : '';
-  const members = p.kind === 'hub' ? `<span>API · Dedicated</span><span>Web · ${t.shared ? 'Shared' : 'Dedicated'}</span><span>Designer · Shared</span>` : '';
-  const checkouts = t.archived ? '<span>Checkouts removed · Final 7e02c9d</span>' : `<span>${p.name} · Dedicated worktree</span>${members}`;
+  const checkouts = t.archived
+    ? '<span>Checkouts removed · Final 7e02c9d</span>'
+    : checkoutsFor(p, t)
+        .map((c) => `<span>${c.name} · ${c.ref ? 'Worktree · ' + c.ref : c.persona ? 'Shared persona' : 'Shared'}</span>`)
+        .join('');
   return `<div class="detail"><div class="checkoutLine">${base}${checkouts}</div>${sessionList(t)}</div>`;
 }
 function taskRow(t) {
   const p = getPrimary(t.owner);
   const open = (homeQuery.trim() ? filterExpanded : expanded) === t.id;
   const ready = t.ready && !t.archived;
-  const subtitle = p.name + (t.archived ? ' · Archived' : t.base ? ' · Stacked' : t.shared ? ' · Shared member' : '');
+  const subtitle = p.name + (t.archived ? ' · Archived' : t.base ? ' · Stacked' : checkoutsFor(p, t).some((c) => !c.persona && !c.ref) ? ' · Shared member' : '');
   const face = `${icon(open ? 'down' : 'right')}<span class="tile">${icon(t.archived ? 'archive' : t.base ? 'stack' : 'task')}</span>
     <span class="grow"><b>${t.name}</b><small>${subtitle}${ready ? '<span class="ready">Ready</span>' : ''}</small></span>
     ${activity(t.id)}<small class="age">${t.age}</small>`;
@@ -623,21 +628,34 @@ function find(key, returning) {
   results();
 }
 function taskForm(id, base) {
-  const p = getPrimary(id);
-  sheet(
-    base ? 'Stack task' : 'New task',
-    form(
-      'task:' + id,
-      `<div class="hint"><b>${p.name}</b> · Isolated worktree<small>${ownerPath(p)}</small></div><label>Task name<input name="name" maxlength="160" required autofocus placeholder="What are you working on?" ></label><label>Start from<select name="base"><option value="">Default branches</option>${forOwner(
-        id,
-      )
-        .map((t) => `<option value="${t.id}" ${base === t.id ? 'selected' : ''}>Stack on ${t.name}</option>`)
-        .join(
-          '',
-        )}</select></label><small id="baseHelp">${base ? 'Committed changes only. Later changes won’t sync.' : 'A separate checkout. Original files stay in place.'}</small><details><summary>${p.kind === 'hub' ? 'Customize members' : 'Choose branch'}</summary><label>${p.name}<select><option>Inherit starting point</option><option>main</option><option>release</option></select></label>${p.kind === 'hub' ? '<label>API<select><option>Dedicated worktree</option></select></label><label>Web<select name="web"><option>Dedicated worktree</option><option>Shared</option></select></label><small>Sharing uses live primary files. Designer is always shared.</small>' : ''}</details>`,
-      'Create & start session',
-    ),
-  );
+  const primary = getPrimary(id);
+  const siblings = forOwner(id);
+  taskSetup({
+    primary,
+    tasks: siblings,
+    stack: base,
+    icon,
+    sheet,
+    sharing(member) {
+      const locations = new Set([id]);
+      for (const sibling of siblings) {
+        if (checkoutsFor(primary, sibling).some((c) => c.key === member.key && !c.ref)) {
+          locations.add(sibling.id);
+        }
+      }
+      return sessions.flatMap((s) => (locations.has(s.where) && openUsers(s).length ? [s.name] : []));
+    },
+    create(rawName, basedOn, checkouts) {
+      const task = { id: 't' + tasks.length, owner: id, name: escapeText(rawName), age: 'now', base: basedOn, checkouts };
+      tasks.unshift(task);
+      owner = '';
+      tab = 'Active';
+      expanded = task.id;
+      homeQuery = '';
+      start(task.id);
+      scroll = 0;
+    },
+  });
 }
 function openSession(s) {
   dismiss();
@@ -682,13 +700,7 @@ function cleanup(ids) {
   const items = rows
     .map((t) => {
       const open = openInTask(t);
-      const dedicated = [primary.name];
-      if (primary.kind === 'hub') {
-        dedicated.push('API');
-        if (!t.shared) {
-          dedicated.push('Web');
-        }
-      }
+      const dedicated = checkoutsFor(primary, t).flatMap((c) => (c.ref ? [c.name] : []));
       const info = open.length
         ? `<small class="blocked">Close ${open.map((s) => `${s.name} (${openUsers(s).join(', ')})`).join(' and ')} first.</small>`
         : `<small>Task worktrees: ${dedicated.join(', ')}</small>`;
@@ -754,7 +766,9 @@ function actionList(key, id) {
       return [
         task.name,
         option('stack:' + id, 'Stack task…', '', 'stack') +
-          (task.shared ? option('isolate:' + id, 'Isolate Web…', '', 'repo') : '') +
+          checkoutsFor(getPrimary(task.owner), task)
+            .map((c) => (!c.ref && !c.persona ? option('isolate:' + id + ':' + c.key, 'Isolate ' + c.name + '…', '', 'repo') : ''))
+            .join('') +
           '<hr>' +
           option('ready:' + id, task.ready ? 'Undo ready' : 'Mark ready for cleanup', '', 'done') +
           cleanupLink,
@@ -986,13 +1000,16 @@ function act(action, returning = false, trigger) {
           'Restore task',
         ),
       );
-    case 'isolate':
+    case 'isolate': {
+      const members = checkoutsFor(getPrimary(t.owner), t);
+      const member = members.find((c) => c.key === action.split(':')[2]);
       if (openInTask(t).length) {
-        return sheet('Isolate Web', '<p>Close this task’s sessions before creating a dedicated checkout. Shared edits will stay in the primary.</p>');
+        return sheet('Isolate ' + member.name, '<p>Close this task’s sessions before creating a dedicated checkout. Shared edits will stay in the primary.</p>');
       }
-      t.shared = false;
+      t.checkouts = members.map((c) => (c === member ? { ...c, ref: 'main' } : c));
       t.ready = false;
       break;
+    }
     case 'manager':
       return sheet(
         'Manager',
@@ -1124,16 +1141,6 @@ function submit(event) {
   if (!name && key !== 'restore' && key !== 'tags') {
     return;
   }
-  if (key === 'task') {
-    const task = { id: 't' + tasks.length, owner: id, name, age: 'now', base: values.base, shared: values.web === 'Shared' };
-    tasks.unshift(task);
-    owner = '';
-    tab = 'Active';
-    expanded = task.id;
-    start(task.id);
-    scroll = 0;
-    return;
-  }
   if (key === 'workspace') {
     const w = { id: 'p' + primaries.length, name, kind: values.kind, info: 'New workspace', tags: [] };
     primaries.unshift(w);
@@ -1211,9 +1218,6 @@ $('#frame').addEventListener('input', (event) => {
     highlight = -1;
     $('#results').scrollTop = 0;
     results();
-  }
-  if (el.name === 'base') {
-    $('#baseHelp').textContent = el.value ? 'Committed changes only. Later changes won’t sync.' : 'A separate checkout. Original files stay in place.';
   }
   if (el.name === 'revision') {
     const custom = $('[name=custom]');

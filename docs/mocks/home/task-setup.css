@@ -1,0 +1,349 @@
+.shade:has(.taskSetup) {
+  padding: clamp(12px, 7dvh, 72px) 16px 16px;
+  backdrop-filter: blur(4px);
+}
+.sheet:has(.taskSetup) {
+  width: min(660px, 100%);
+}
+.sheet:has(.taskSetup) > header {
+  padding: 8px 12px 8px 24px;
+  gap: 4px;
+}
+.sheet:has(.taskSetup) h3 {
+  font-size: 21px;
+  letter-spacing: -0.035em;
+}
+.sheet:has(.taskSetup) .sheetbody {
+  padding: 0 24px 22px;
+  scroll-padding: 10px;
+}
+.taskOwner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.taskFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.taskFields label,
+.startLabel {
+  display: block;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.taskFields input,
+.basePicker {
+  margin: 6px 0 0;
+}
+.taskFields input {
+  background: color-mix(in srgb, var(--secondary) 30%, var(--bg));
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 400;
+  padding: 9px 12px;
+}
+.checkoutField {
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px;
+  border-radius: 9px;
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--pimote-ui-input-border, var(--line));
+  padding: 8px 12px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.checkoutField span,
+.checkoutPicker span {
+  overflow-wrap: anywhere;
+}
+.checkoutField svg {
+  color: var(--muted);
+}
+.checkoutField:hover,
+.checkoutField[aria-expanded='true'] {
+  background: var(--bg);
+  border-color: var(--accent);
+}
+.taskSetup .customize {
+  min-height: 44px;
+  margin: 4px 0;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--accent);
+  padding: 0 12px;
+}
+.taskSetup .customize[aria-expanded='true']:not(:hover) {
+  background: transparent;
+}
+.taskSetup .taskOptions p {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+  margin: 0;
+}
+.taskSetup .taskOptions > p:first-child {
+  margin-top: 8px;
+}
+.memberRows {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.memberRow {
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 52%);
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+}
+.memberRow + .memberRow {
+  border-top: 1px solid var(--line);
+}
+.memberRow.overridden {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.memberRow strong {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.memberRow em,
+.checkoutPicker em {
+  display: inline-block;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  padding: 2px 6px;
+  border-radius: 6px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.memberRow .checkoutField {
+  font-size: 14px;
+  padding: 8px;
+}
+.memberRow small,
+.memberRow details,
+.sharedPersona {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0;
+}
+.sharedPersona {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-self: end;
+}
+.memberRow summary {
+  min-height: 0;
+  font-weight: 400;
+  padding: 5px 0;
+}
+.memberRow summary:hover {
+  color: var(--fg);
+  background: none;
+}
+.memberRow ul {
+  margin: 0;
+  padding: 0 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.taskSubmit {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.taskSubmit button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.pickerLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+.checkoutPicker {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--pimote-ui-popover-surface, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  width: min(360px, 100%);
+  max-height: 380px;
+  box-shadow:
+    0 12px 40px #0004,
+    0 2px 6px #0002;
+}
+.checkoutPicker header {
+  display: none;
+}
+.pickerSearch {
+  padding: 10px 10px 2px;
+}
+.pickerSearch input {
+  font-size: 14px;
+  min-height: 36px;
+  margin: 0;
+  padding: 7px 10px;
+}
+.pickerOptions {
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pickerOptions h4,
+.pickerOptions p {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 10px 4px;
+  margin: 0;
+}
+.pickerOptions button {
+  display: flex;
+  justify-content: start;
+  gap: 10px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  padding: 8px 10px;
+  min-height: 38px;
+  width: 100%;
+}
+.pickerOptions button[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.pickerOptions small {
+  white-space: normal;
+  margin-top: 4px;
+  line-height: 20px;
+}
+.pickerOptions .check {
+  margin-left: auto;
+}
+@container (max-width:767px) {
+  .shade:has(.taskSetup) {
+    padding: 0;
+    align-items: stretch;
+  }
+  .sheet:has(.taskSetup) {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    border: none;
+    border-radius: 0;
+  }
+  .sheet:has(.taskSetup) > header {
+    min-height: 60px;
+    padding: 6px 8px 6px 16px;
+  }
+  .sheet:has(.taskSetup) h3 {
+    font-size: 24px;
+  }
+  .sheet:has(.taskSetup) .sheetbody {
+    padding: 0 16px max(32px, env(safe-area-inset-bottom));
+  }
+  .taskOwner {
+    margin: 16px 0 20px;
+  }
+  .taskFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .memberRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 57%);
+    gap: 8px;
+    padding: 12px;
+    min-height: 48px;
+  }
+  .memberRow em {
+    display: table;
+    margin: 2px 0 0;
+  }
+  .memberRow summary {
+    padding: 12px 0;
+    min-height: 44px;
+  }
+  .taskSubmit button {
+    width: 100%;
+  }
+  .pickerLayer {
+    display: flex;
+    align-items: flex-end;
+    backdrop-filter: blur(4px);
+    background: #0003;
+  }
+  .checkoutPicker {
+    position: static;
+    max-height: 85%;
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+  }
+  .checkoutPicker header {
+    display: flex;
+    justify-content: space-between;
+    min-height: 60px;
+    border-bottom: 1px solid var(--line);
+    padding: 6px 8px 6px 20px;
+  }
+  .checkoutPicker h3 {
+    font-size: 18px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .pickerSearch {
+    padding: 12px 12px 0;
+  }
+  .pickerSearch input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .pickerOptions {
+    padding: 8px 8px max(16px, env(safe-area-inset-bottom));
+  }
+  .pickerOptions h4 {
+    font-size: 14px;
+    padding: 12px 12px 4px;
+  }
+  .pickerOptions button {
+    gap: 12px;
+    padding: 12px;
+    font-size: 16px;
+    line-height: 24px;
+    min-height: 48px;
+    border-radius: 12px;
+  }
+  .pickerOptions button svg {
+    width: 20px;
+    height: 20px;
+  }
+  .pickerOptions small {
+    font-size: 14px;
+  }
+  .pickerOptions em {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    padding: 2px 8px;
+    margin-left: 4px;
+  }
+}
