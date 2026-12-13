@@ -1775,7 +1775,7 @@ describe('observer command boundary', () => {
     const { slot, second } = pair();
     const prompt = promptWith('queued');
     const expectPromptEcho = vi.fn();
-    const intend = vi.spyOn(slot.sessionState.interaction.queueOwnership, 'intend');
+    const ownership = slot.sessionState.interaction.queueOwnership;
     mockSessionFixture(slot).isStreaming = true;
     mockSessionFixture(slot).prompt = prompt;
     slot.sessionState.eventBuffer.expectPromptEcho = expectPromptEcho;
@@ -1790,7 +1790,8 @@ describe('observer command boundary', () => {
       'raced the run start',
       expect.objectContaining({ streamingBehavior: 'steer', images: [expect.objectContaining({ mimeType: 'image/png' })] }),
     );
-    expect(intend).toHaveBeenCalledWith('steering', expect.any(String), 'raced the run start', expect.any(String));
+    ownership.syncFromPi('steering', ['raced the run start']);
+    expect(ownership.snapshot().steering).toEqual([{ clientId: 'b', text: 'raced the run start' }]);
     expect(expectPromptEcho).not.toHaveBeenCalled();
   });
 
