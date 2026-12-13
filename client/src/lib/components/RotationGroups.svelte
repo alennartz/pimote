@@ -85,8 +85,7 @@
   >
     <span class="flex w-full items-center gap-2">
       {#if rail}
-        <span class="flex shrink-0 flex-col items-center gap-1">
-          <status.icon class="size-4 {status.color}" />
+        <span class="mt-0.5 size-4 shrink-0 self-start">
           {#if entry.session.workspace}
             {@const kind = workspaceIconKind(entry.session.workspace)}
             <span title={`${workspaceKindLabels[kind]} · ${entry.session.workspaceName}`}>
