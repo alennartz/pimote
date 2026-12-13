@@ -436,6 +436,7 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
       const mapped = {
         role: 'toolResult',
         content: [toolResult],
+        createdAtMs: msg.timestamp,
       } as PimoteAgentMessage;
       if (usage) {
         mapped.usage = usage;
@@ -481,7 +482,7 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
     }
 
     case 'user':
-      return { role: 'user', content: mapContentBlocks(msg.content) };
+      return { role: 'user', content: mapContentBlocks(msg.content), createdAtMs: msg.timestamp };
 
     case 'bashExecution': {
       // Keep the display text for clients that only know the generic message

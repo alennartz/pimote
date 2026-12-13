@@ -958,6 +958,7 @@ export class SessionRegistry {
   /** An advance awaiting fresh queue facts belongs to just one visit, even after Back and Forward. */
   viewVersion = 0;
   automaticVisit = $state<number>();
+  automaticVisitAtMs = $state(0);
 
   get viewedSessionId(): string | null {
     return this.viewedId;
@@ -2776,6 +2777,7 @@ export class SessionRegistry {
   switchTo(sessionId: string, opts?: { replace?: boolean; automatic?: boolean }): void {
     this.viewedSessionId = sessionId;
     if (opts?.automatic) {
+      this.automaticVisitAtMs = Date.now();
       this.automaticVisit = this.viewVersion;
     }
     const session = this.sessions[sessionId];

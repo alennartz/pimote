@@ -49,6 +49,10 @@ function setMobile(matches: boolean) {
   }
 }
 
+function userMessage(ageMs: number) {
+  return { role: 'user', createdAtMs: Date.now() - ageMs, content: [{ type: 'text' as const, text: 'Include dates' }] };
+}
+
 function setupSession(sessionId = 's1') {
   sessionRegistry.addSession(sessionId, `/workspace/${sessionId}`, sessionId);
   sessionRegistry.switchTo(sessionId);
@@ -309,10 +313,7 @@ describe('composer focus on session navigation', () => {
     setupSession();
     sessionRegistry.addSession('s2', '/tasks/export', 'Export');
     sessionRegistry.sessions.s2.sessionName = 'Write CSV';
-    sessionRegistry.sessions.s2.messages = [
-      { role: 'user', content: [{ type: 'text', text: 'Include dates' }] },
-      { role: 'user', username: 'Other', content: [{ type: 'text', text: 'Not my message' }] },
-    ];
+    sessionRegistry.sessions.s2.messages = [userMessage(61_000), { role: 'user', username: 'Other', content: [{ type: 'text', text: 'Not my message' }] }];
     rotation.snapshot = { ...rotation.snapshot, tasks: [{ id: 'export', name: 'Export', path: '/tasks/export', primary: '/repos/reports' }] };
     const target = await render();
     mounted.push(mount(Transition, { target }));
@@ -329,12 +330,33 @@ describe('composer focus on session navigation', () => {
     expect(target.textContent).not.toContain('Include dates');
   });
 
+  it('only shows a reminder when the latest interaction is over a minute old at arrival', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    vi.useFakeTimers();
+    setupSession();
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.sessions.s2.messages = [userMessage(90_000), userMessage(60_000)];
+    sessionRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    expect(target.textContent).not.toContain('Export');
+    await vi.advanceTimersByTimeAsync(1);
+    sessionRegistry.switchTo('s1');
+    await settle();
+    sessionRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    expect(target.textContent).toContain('Include dates');
+  });
+
   it('dismisses the session reminder without typing and shows the next automatic arrival', async () => {
     const { default: Transition } = await import('./RotationTransition.svelte');
     setupSession();
     const target = await render();
     mounted.push(mount(Transition, { target }));
     sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.sessions.s1.messages = [userMessage(61_000)];
+    sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
     sessionRegistry.switchTo('s2', { automatic: true });
     await settle();
     target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss session reminder"]')!.click();
@@ -352,6 +374,8 @@ describe('composer focus on session navigation', () => {
     const target = await render();
     mounted.push(mount(Transition, { target }));
     sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.sessions.s1.messages = [userMessage(61_000)];
+    sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
     sessionRegistry.switchTo('s2', { automatic: true });
     await settle();
     await vi.advanceTimersByTimeAsync(4999);

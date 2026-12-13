@@ -286,6 +286,8 @@ export interface PimoteAgentMessage {
   content: Array<PimoteMessageContent>;
   /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
   entryId?: string;
+  /** Unix milliseconds when the user message or tool result was created. */
+  createdAtMs?: number;
   /** Identifies the same authored submission before and after Pi receives it. */
   submissionId?: string;
   /** Username at submission. Historical unattributed rows omit it. */

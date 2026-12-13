@@ -43,18 +43,19 @@
     for (let i = current.messages.length - 1; i >= 0; i--) {
       const message = current.messages[i];
       if (message.display === false) continue;
+      const { createdAtMs } = message;
       if (message.role === 'user' && (!message.username || message.username === username)) {
-        return message.content.find((block) => block.type === 'text')?.text || 'Sent an attachment';
+        return { createdAtMs, text: message.content.find((block) => block.type === 'text')?.text || 'Sent an attachment' };
       }
       if (message.role !== 'toolResult') continue;
       for (const block of message.content) {
         if (block.type !== 'tool_result') continue;
         const outcome = questionFromToolData(block.data)?.outcome;
-        if (outcome?.kind === 'solo') return [outcome.answer, outcome.note].filter(Boolean).join(' — ');
+        if (outcome?.kind === 'solo') return { createdAtMs, text: [outcome.answer, outcome.note].filter(Boolean).join(' — ') };
         if (outcome?.kind === 'shared') {
           for (const choice of outcome.choices) {
             const vote = choice.votes.find((item) => item.username === username);
-            if (vote) return [choice.answer, vote.note].filter(Boolean).join(' — ');
+            if (vote) return { createdAtMs, text: [choice.answer, vote.note].filter(Boolean).join(' — ') };
           }
         }
       }
@@ -86,30 +87,30 @@
     {#key visit}
       {@const task = rotation.snapshot.tasks.find((item) => item.path === session?.workspacePath)}
       {@const interaction = lastInteraction(session)}
-      <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden p-4">
-        <div
-          role="status"
-          class="arrival border-border bg-popover/95 text-popover-foreground relative max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
-        >
-          <button
-            type="button"
-            aria-label="Dismiss session reminder"
-            class="text-muted-foreground hover:bg-accent hover:text-foreground pointer-events-auto absolute top-1 right-1 grid size-11 place-items-center rounded-full"
-            onclick={dismiss}
+      {#if interaction?.createdAtMs !== undefined && sessionRegistry.automaticVisitAtMs - interaction.createdAtMs > 60_000}
+        <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden p-4">
+          <div
+            role="status"
+            class="arrival border-border bg-popover/95 text-popover-foreground relative max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
           >
-            <X size={18} />
-          </button>
-          <p class="text-muted-foreground truncate pr-8 text-sm">
-            {task?.name ?? session.workspaceName}{#if task}
-              · from {task.primary.split('/').at(-1)}{/if}
-          </p>
-          <p class="mt-1 truncate pr-8 text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled session'}</p>
-          {#if interaction}
+            <button
+              type="button"
+              aria-label="Dismiss session reminder"
+              class="text-muted-foreground hover:bg-accent hover:text-foreground pointer-events-auto absolute top-1 right-1 grid size-11 place-items-center rounded-full"
+              onclick={dismiss}
+            >
+              <X size={18} />
+            </button>
+            <p class="text-muted-foreground truncate pr-8 text-sm">
+              {task?.name ?? session.workspaceName}{#if task}
+                · from {task.primary.split('/').at(-1)}{/if}
+            </p>
+            <p class="mt-1 truncate pr-8 text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled session'}</p>
             <p class="text-muted-foreground mt-4 text-xs font-medium">Your last interaction</p>
-            <p class="mt-1 line-clamp-3 text-sm break-words">{interaction}</p>
-          {/if}
+            <p class="mt-1 line-clamp-3 text-sm break-words">{interaction.text}</p>
+          </div>
         </div>
-      </div>
+      {/if}
     {/key}
   {/if}
 {/if}
