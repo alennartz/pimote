@@ -87,6 +87,35 @@ afterEach(() => {
 });
 
 describe('personal session rotation', () => {
+  it.each(['switch', 'home', 'back', 'overview'] as const)('releases the lock only when leaving via %s', async (destination) => {
+    snapshot.rows = [{ ...row('a', 'working'), locked: true }];
+    await rotation.refresh();
+    const release = { type: 'rotation_action', action: { op: 'lock', sessionId: 'a', locked: false, leaving: true } };
+    rotation.select('a');
+    expect(send).not.toHaveBeenCalledWith(release);
+    if (destination === 'switch') {
+      rotation.select('b');
+    }
+    if (destination === 'home') {
+      sessionRegistry.goHome();
+    }
+    if (destination === 'back') {
+      sessionRegistry.adoptRouteView('c');
+    }
+    if (destination === 'overview') {
+      rotation.openOverview();
+    }
+    expect(send).toHaveBeenCalledWith(release);
+    await settle();
+  });
+
+  it('releases a lock even when leaving before its snapshot arrives', async () => {
+    const locking = rotation.act({ op: 'lock', sessionId: 'a', locked: true });
+    rotation.select('b');
+    await locking;
+    expect(send).toHaveBeenCalledWith({ type: 'rotation_action', action: { op: 'lock', sessionId: 'a', locked: false, leaving: true } });
+  });
+
   it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
     vi.useFakeTimers();
     snapshot = { ...snapshot, delaySeconds: undefined };

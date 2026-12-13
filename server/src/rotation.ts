@@ -231,6 +231,9 @@ export class Rotation {
     const { sessionId } = action;
     const ref = this.users.get(user).find((r) => r.sessionId === sessionId);
     if (!ref) {
+      if (action.op === 'lock' && action.leaving) {
+        return;
+      }
       throw new Error('Open this session first');
     }
     if (action.op === 'archive') {
@@ -243,7 +246,7 @@ export class Rotation {
       }
       await this.users.scheduleSession(user, { ...pref, locked: action.locked, dispatched: false });
       this.invalidate(user);
-      if (!action.locked && pref.dispatched) {
+      if (!action.locked && !action.leaving && pref.dispatched) {
         this.advance(user, sessionId, 'unlock');
       }
       return;

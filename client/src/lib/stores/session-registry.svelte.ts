@@ -960,10 +960,16 @@ export class SessionRegistry {
     return this.viewedId;
   }
 
+  onSessionLeave?: (sessionId: string) => void;
+
   set viewedSessionId(id: string | null) {
+    const previous = this.viewedId;
     this.viewVersion++;
     this.automaticVisit = undefined;
     this.viewedId = id;
+    if (previous && previous !== id) {
+      this.onSessionLeave?.(previous);
+    }
   }
 
   get idle(): boolean {

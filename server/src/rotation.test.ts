@@ -128,6 +128,16 @@ describe('session rotation', () => {
     activeTasks.push(...old);
     expect((await rotation.snapshot('Alice')).rows.some((x) => x.park)).toBe(false);
   });
+  it('drops the deferred jump on departure and advances normally on the next send', async () => {
+    const { rotation, events } = await fixture();
+    await rotation.action('Alice', { op: 'lock', sessionId: 'b', locked: true });
+    await rotation.dispatch('b', ['Alice']);
+    await rotation.action('Alice', { op: 'lock', sessionId: 'b', locked: false, leaving: true });
+    expect(events.filter(({ event }) => event.type === 'rotation_advance')).toHaveLength(0);
+    await rotation.dispatch('b', ['Alice']);
+    expect(events.filter(({ event }) => event.type === 'rotation_advance')).toHaveLength(1);
+  });
+
   it('only advances contributors, and consumes exactly one delivery per lock interval', async () => {
     const { rotation, events } = await fixture();
     const setLock = (locked: boolean) => rotation.action('Alice', { op: 'lock', sessionId: 'b', locked });

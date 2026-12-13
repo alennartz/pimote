@@ -36,8 +36,14 @@ class RotationStore {
   private dirty = false;
   private generation = 0;
   private archiveVersion = 0;
+  private pendingLocks = new Set<string>();
 
   constructor() {
+    sessionRegistry.onSessionLeave = (sessionId) => {
+      if (this.pendingLocks.has(sessionId) || this.snapshot.rows.some((row) => row.sessionId === sessionId && row.locked)) {
+        void this.act({ op: 'lock', sessionId, locked: false, leaving: true });
+      }
+    };
     connection.onSessionRestoreComplete(() => {
       void this.refresh();
     });
@@ -62,6 +68,7 @@ class RotationStore {
     };
     connection.onDisconnect(() => {
       this.generation++;
+      this.pendingLocks.clear();
       this.submissions = undefined;
       this.stopWakeObserver();
       this.reading = undefined;
@@ -164,8 +171,11 @@ class RotationStore {
 
   async act(action: RotationAction): Promise<boolean> {
     const generation = this.generation;
-    if (action.op === 'lock' && action.locked && this.advance?.sourceId === action.sessionId) {
-      this.cancelAdvance();
+    if (action.op === 'lock' && action.locked) {
+      this.pendingLocks.add(action.sessionId);
+      if (this.advance?.sourceId === action.sessionId) {
+        this.cancelAdvance();
+      }
     }
     const parking =
       action.op === 'park' && action.park && action.sessionId === sessionRegistry.viewedSessionId
@@ -192,6 +202,9 @@ class RotationStore {
       }
       return false;
     } finally {
+      if (action.op === 'lock' && action.locked && generation === this.generation) {
+        this.pendingLocks.delete(action.sessionId);
+      }
       if (parking && this.parking === parking) {
         this.parking = undefined;
       }

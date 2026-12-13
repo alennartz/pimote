@@ -54,7 +54,7 @@ The root agent declared its assignment complete and its run settled. This is a h
 Leave a session open but out of one user's rotation until that user returns it, a deadline passes, or all selected sessions or tasks are archived.
 
 **Lock**:
-Keep one user on a session after sending. Unlocking releases a deferred advance only if that user's contribution reached the agent during the lock.
+Keep one user on a session after sending. Explicitly unlocking releases a deferred advance only if that user's contribution reached the agent during the lock. Leaving the session clears the lock and discards any deferred advance.
 
 **Session identity**:
 The Pi session UUID that identifies one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.

@@ -53,7 +53,7 @@ export interface RotationSnapshot {
 export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
   | { op: 'preferences'; costBands: CostBands; enabled?: boolean; delaySeconds?: number }
-  | { op: 'lock'; sessionId: string; locked: boolean }
+  | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
   | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
   | { op: 'control'; id: string; action: 'hold' | 'resume' | 'cancel' | 'now' };
@@ -72,6 +72,7 @@ interface RotationFields {
   delaySeconds?: unknown;
   costBands?: unknown;
   locked?: unknown;
+  leaving?: unknown;
   token?: unknown;
   park?: unknown;
 }
@@ -115,7 +116,7 @@ export function isRotationAction(value: unknown): value is RotationAction {
     case 'auto':
       return typeof value.enabled === 'boolean' && (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds));
     case 'lock':
-      return identifier(value.sessionId) && typeof value.locked === 'boolean';
+      return identifier(value.sessionId) && typeof value.locked === 'boolean' && (value.leaving === undefined || (value.leaving === true && !value.locked));
     case 'park':
       return identifier(value.sessionId) && (value.park === null || isRotationPark(value.park));
     case 'control':
