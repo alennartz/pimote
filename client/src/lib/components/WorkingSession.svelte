@@ -16,27 +16,34 @@
     return counts;
   });
 
-  // Keep the shorter dimension intact. Only expand if every child can show a compact snapshot.
+  const narrow = $derived(width < 554);
   const side = $derived(width >= 800 && width > height * 1.5);
-  const columns = $derived.by(() => {
+  const layout = $derived.by(() => {
     const n = children.length;
-    if (!n) return 0;
+    if (!n || width < 158) return { columns: 0, visible: 0 };
+    if (narrow) {
+      // Reserve a readable parent and include the gaps and outer padding in the chip budget.
+      const columns = Math.min(n, Math.floor((width - 6) / 152));
+      const rows = Math.floor((Math.min(height - 144, height * 0.4) - 6) / 84);
+      return { columns, visible: Math.max(0, Math.min(n, columns * rows)) };
+    }
     const w = width * (side ? 0.3 : 1) - 6;
     const h = height * (side ? 1 : 0.3) - 6;
     const rows = Math.floor(h / 84);
     const cols = Math.floor(w / 172);
-    if (rows < 1 || cols < 1 || rows * cols < n) return 0;
+    if (rows < 1 || cols < 1 || rows * cols < n) return { columns: 0, visible: 0 };
     const ideal = Math.round(Math.sqrt((n * w) / (2 * h)));
-    return Math.min(n, cols, Math.max(Math.ceil(n / rows), ideal));
+    return { columns: Math.min(n, cols, Math.max(Math.ceil(n / rows), ideal)), visible: n };
   });
-  const hidden = $derived(columns ? nodes.length - children.reduce((sum, child) => sum + 1 + (deeper.get(child.path[0]) ?? 0), 0) : nodes.length);
+  const shown = $derived(children.slice(0, layout.visible));
+  const hidden = $derived(nodes.length - shown.reduce((sum, child) => sum + 1 + (deeper.get(child.path[0]) ?? 0), 0));
 </script>
 
-<div class="session" class:side class:expanded={columns > 0} bind:clientWidth={width} bind:clientHeight={height}>
+<div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={width} bind:clientHeight={height}>
   <WorkingAgent {entry} descendants={hidden} />
-  {#if columns}
-    <section aria-label={`Subagents of ${entry.name}`} style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}>
-      {#each children as node (JSON.stringify([node.path, node.incarnation]))}
+  {#if shown.length}
+    <section aria-label={`Subagents of ${entry.name}`} style:grid-template-columns={`repeat(${layout.columns}, minmax(0, 1fr))`}>
+      {#each shown as node (JSON.stringify([node.path, node.incarnation]))}
         <WorkingAgent {entry} {node} descendants={deeper.get(node.path[0])} />
       {/each}
     </section>
@@ -57,6 +64,12 @@
   }
   .expanded.side {
     grid-template: 100% / 70% 30%;
+  }
+  .expanded.narrow {
+    grid-template-rows: minmax(0, 1fr) minmax(30%, max-content);
+  }
+  .narrow section {
+    grid-auto-rows: minmax(78px, 1fr);
   }
   section {
     display: grid;

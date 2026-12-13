@@ -23,6 +23,8 @@
   });
   const name = $derived(node ? node.path.at(-1) : entry.name);
   const parent = $derived(node ? [entry.name, ...node.path.slice(0, -1)].join(' / ') : entry.subtitle);
+  const task = $derived(node ? undefined : rotation.snapshot.tasks.find((item) => item.path === session.workspacePath));
+  const primary = $derived(task?.primary.split('/').at(-1));
   const label = $derived(node ? `${parent} / ${name}` : entry.name);
   const phase = $derived(node?.state ?? entry.row?.phase);
   const waiting = $derived(phase === 'waiting');
@@ -76,9 +78,10 @@
     </div>
     <div class="lineage">
       {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
-      <span class="truncate">{parent}</span>
+      {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
+      <span class="truncate">{task?.name ?? parent}</span>
       {#if node?.persona}<span class="truncate">· {node.persona}</span>
-      {:else if !roomy && !node && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
+      {:else if !roomy && !node && !primary && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
       {#if roomy && !node}
         {#if entry.row?.locked}<span>· Locked</span>{/if}
         {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
@@ -346,7 +349,10 @@
       display: none;
     }
   }
-  @container (height < 180px) {
+  .primary {
+    max-width: 42%;
+  }
+  @container (height < 138px) {
     .lineage {
       display: none;
     }
@@ -360,7 +366,7 @@
       font-size: 15px;
     }
   }
-  @container (height < 130px) {
+  @container (height < 165px) {
     .price {
       font-size: 15px;
     }

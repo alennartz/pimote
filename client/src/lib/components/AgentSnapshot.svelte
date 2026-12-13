@@ -25,6 +25,7 @@
   let contentHeight = $state(0);
   let scrollTop = $state(0);
   const detailed = $derived(height >= 230 && width >= 230);
+  const labeled = $derived(!node && height >= 54 && width >= 230 && width < 540);
   const request = $derived(node ? (node.task ? textMessage(node.task) : undefined) : session && lastRequest(session));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
@@ -63,14 +64,16 @@
   const clipped = $derived(contentHeight > tailHeight + 1);
 </script>
 
-<div class="snapshot" bind:clientHeight={height} bind:clientWidth={width}>
+<div class="snapshot" class:labeled bind:clientHeight={height} bind:clientWidth={width}>
   <span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
   {#if detailed}
     {#if request}
       <div class="request">
+        {#if labeled}<span class="speaker">You</span>{/if}
         <Message message={request} readOnly hideSpeaker />
       </div>
     {/if}
+    {#if labeled}<span class="speaker">Agent</span>{/if}
     <div
       class="tail"
       class:clipped
@@ -99,8 +102,16 @@
     </div>
   {:else}
     <div class="compact" aria-hidden="true">
-      {#if prompt}<div class="text-muted-foreground truncate">{prompt}</div>{/if}
-      <div class="truncate" class:text-status-error={step?.execution?.isError} class:font-mono={step?.block.type === 'tool_call'}>{summary}</div>
+      {#if prompt}
+        <div class="preview question">
+          {#if labeled}<span class="speaker">You</span>{/if}
+          <span class="excerpt">{prompt}</span>
+        </div>
+      {/if}
+      <div class="preview">
+        {#if labeled}<span class="speaker">Agent</span>{/if}
+        <span class="excerpt" class:text-status-error={step?.execution?.isError} class:font-mono={step?.block.type === 'tool_call'}>{summary}</span>
+      </div>
     </div>
   {/if}
 </div>
@@ -127,6 +138,54 @@
     line-height: 1.3;
     gap: clamp(1px, 6cqh, 9px);
     justify-content: center;
+  }
+  .speaker {
+    color: var(--quiet);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 18px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .question {
+    color: var(--muted-foreground);
+  }
+  .labeled .preview {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr);
+    padding: 3px 6px;
+  }
+  .labeled :is(.question, .request) {
+    background: color-mix(in oklab, var(--muted) 65%, transparent);
+    border-radius: var(--radius);
+    color: var(--card-foreground);
+  }
+  .labeled .request {
+    padding: 4px 8px;
+    margin-bottom: 8px;
+  }
+  .excerpt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines, 1);
+    line-clamp: var(--lines, 1);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  @container (height >= 100px) {
+    .labeled .excerpt {
+      --lines: 2;
+    }
+  }
+  @container (height >= 145px) {
+    .labeled .excerpt {
+      --lines: 3;
+    }
+  }
+  @container (height >= 180px) {
+    .labeled .excerpt {
+      --lines: 4;
+    }
   }
   .request {
     flex: none;
