@@ -16,7 +16,8 @@
 
   let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
-  const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? view.groups.draft.find((entry) => entry.row));
+  const drafts = $derived(view.groups.draft.filter((entry) => entry.row));
+  const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? drafts[0]);
   const agents = $derived.by(() => {
     const active: { entry: Entry; nodes: SubagentNodeSnapshot[] }[] = [];
     for (const entry of view.entries.values()) {
@@ -31,7 +32,7 @@
   let height = $state(0);
   const mobile = $derived(isMobileViewport());
   const count = $derived(agents.length);
-  const mobileQueue = $derived(mobile && (count > 0 || !!next));
+  const mobileQueue = $derived(mobile && count > 0);
   const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
 
   // Aim for landscape tiles. Give busier rows proportionally more height so
@@ -67,25 +68,36 @@
   </button>
 {/snippet}
 
-{#if mobile && !mobileQueue}
+{#if mobile && !count}
   <header data-session-navigation data-mobile-session-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
     {@render backButton()}
   </header>
 {/if}
-<div class:monitor={count > 0 || mobileQueue} class="rotation-idle min-h-0 flex-1 text-sm">
+<div class:monitor={count > 0} class="rotation-idle min-h-0 flex-1 text-sm">
   <header class="queue" data-session-navigation={mobileQueue || undefined} data-mobile-session-navigation={mobileQueue || undefined}>
     {#if mobileQueue}
       {@render backButton()}
-    {:else}
+    {:else if !next}
       <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     {/if}
     <div class="min-w-0 max-md:mr-auto md:contents">
       <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
-      <p class="text-muted-foreground">
-        {count}
-        {count === 1 ? 'session' : 'sessions'}
-        {#if children}<span class="max-[960px]:hidden">· {children} {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
-      </p>
+      {#if !count && next}
+        <dl class="mx-auto my-5 grid max-w-xs grid-cols-3">
+          {#each [['Waiting', view.groups.waiting.length], ['Done', view.groups.done.length], ['Drafts', drafts.length]] as [label, total] (label)}
+            <div class="flex flex-col-reverse gap-1">
+              <dt class="text-muted-foreground text-xs">{label}</dt>
+              <dd class="text-2xl font-semibold tabular-nums">{total}</dd>
+            </div>
+          {/each}
+        </dl>
+      {:else}
+        <p class="text-muted-foreground">
+          {count}
+          {count === 1 ? 'session' : 'sessions'}
+          {#if children}<span class="max-[960px]:hidden">· {children} {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
+        </p>
+      {/if}
     </div>
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
@@ -187,9 +199,6 @@
     }
     .monitor h1 {
       line-height: 18px;
-    }
-    .monitor:not(:has(.agents)) .parked {
-      max-height: none;
     }
     .agents {
       border-width: 4px;

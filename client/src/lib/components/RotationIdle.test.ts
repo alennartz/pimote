@@ -47,6 +47,24 @@ it('offers the desktop launcher shortcut only while caught up', async () => {
   }
 });
 
+it('moves Open next out of mobile navigation and shows queue counts when work stops', async () => {
+  await unmount(component);
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+  component = mount(RotationIdle, { target: document.body });
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'waiting' }] };
+  await tick();
+
+  const navigation = document.querySelector('[data-mobile-session-navigation]')!;
+  expect(navigation.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+  expect(navigation.textContent).not.toContain('Open next');
+  expect(document.querySelector('dl')?.textContent).toMatch(/Waiting\s*1\s*Done\s*0\s*Drafts\s*0/);
+  const select = vi.spyOn(rotation, 'select').mockImplementation(() => {});
+  Array.from(document.querySelectorAll('button'))
+    .find((button) => button.textContent.includes('Open next'))!
+    .click();
+  expect(select).toHaveBeenCalledWith(root);
+});
+
 it('keeps the request above only the current step in a compact tile', async () => {
   const session = sessionRegistry.sessions[root];
   session.messages = [
