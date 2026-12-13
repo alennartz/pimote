@@ -190,7 +190,7 @@ describe('Home tasks', () => {
     await press(/^Task actions for Search filters/);
     await press(/^Stack task/);
     expect(launch).toHaveBeenCalledWith({ view: 'create', primary, stack: task.id });
-    await press(/^Search filters/);
+    expect(control(/^Search filters/).getAttribute('aria-expanded')).toBe('false');
     await press(/^New session in Search filters$/);
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path });
   });
@@ -229,6 +229,28 @@ describe('Home tasks', () => {
     await press(/^Unarchive session$/);
     expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
+  });
+
+  it('keeps checkout information in the task menu and orders sessions by who has them open', async () => {
+    tasks[0] = {
+      ...task,
+      sessions: [
+        ...task.sessions,
+        { id: 'theirs', name: 'Feedback', updatedAt: 2, archived: false, openUsers: ['Sam'] },
+        { id: 'mine', name: 'Design', updatedAt: 1, archived: false, openUsers: ['default', 'Lee'] },
+      ],
+    };
+    render();
+    await press(/^Search filters/);
+    await vi.waitFor(() => control(/^Rank results/));
+    const text = document.body.textContent;
+    expect(text).toContain('You, Lee');
+    expect(text.indexOf('Design')).toBeLessThan(text.indexOf('Feedback'));
+    expect(text.indexOf('Feedback')).toBeLessThan(text.indexOf('Rank results'));
+    expect(text).not.toContain('Worktree');
+    await press(/^Task actions for Search filters/);
+    await press(/^Checkout details/);
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('main'));
   });
 
   it('creates a worktree for just the chosen shared member', async () => {

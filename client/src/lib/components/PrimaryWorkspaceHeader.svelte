@@ -1,12 +1,10 @@
 <script lang="ts">
   import type { RepoInfo, WorkspaceInfo } from '@pimote/shared';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import Plus from '@lucide/svelte/icons/plus';
-  import { connection } from '#lib/stores/connection.svelte.js';
+  import NewSessionButton from '#lib/home/NewSessionButton.svelte';
   import Star from '@lucide/svelte/icons/star';
   import X from '@lucide/svelte/icons/x';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
-  import WorkspaceActivity from '#lib/home/WorkspaceActivity.svelte';
   import WorkspaceNatureIcon, { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
   import { rotationGesture } from './rotation-gesture.js';
 
@@ -16,7 +14,6 @@
     searching,
     toggle,
     startSession,
-    favorite,
     removeTag,
     items,
     menuVisible = $bindable(false),
@@ -26,7 +23,6 @@
     searching: boolean;
     toggle: () => void;
     startSession: () => void;
-    favorite: () => void;
     removeTag: (tag: string) => void;
     items: ActionItem[];
     menuVisible?: boolean;
@@ -77,6 +73,7 @@
         <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
         <span class="min-w-0 leading-5 wrap-anywhere">
           <span class="font-medium" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
+          {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning ml-1 inline size-3 align-baseline" />{/if}
         </span>
       </button>
       <div class="ml-[52px] max-md:ml-12">
@@ -118,31 +115,11 @@
         {/if}
       </div>
     </div>
-    {#if !expanded}
-      <WorkspaceActivity count={workspace.openSessionCount ?? workspace.activeSessionCount} users={workspace.openUsers} />
-    {/if}
   </div>
   {#if !workspace.missing && !workspace.archived}
-    <button
-      type="button"
-      class="text-primary bg-primary/10 hover:bg-primary/15 inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-2.5 text-[13px] font-medium disabled:opacity-50 max-md:size-11 max-md:p-0"
-      title="New session in {name}"
-      aria-label="New session in {name}"
-      disabled={connection.status !== 'connected'}
-      onclick={startSession}
-    >
-      <Plus class="size-4 max-md:size-5" /><span class="max-md:sr-only">New session</span>
-    </button>
+    <NewSessionButton {name} onclick={startSession} />
   {/if}
-  <button
-    class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:size-11"
-    title={workspace.favorite ? 'Unfavorite' : 'Favorite'}
-    aria-label="{workspace.favorite ? 'Unfavorite' : 'Favorite'} {name}"
-    onclick={favorite}
-  >
-    <Star class="size-3.5 {workspace.favorite ? 'fill-warning text-warning' : ''}" />
-  </button>
-  <ActionMenu bind:this={rowActions} label="Manage {name}" {items} bind:visible={menuVisible} />
+  <ActionMenu class="max-md:w-[10%] max-md:max-w-11" bind:this={rowActions} label="Manage {name}" {items} bind:visible={menuVisible} />
 </div>
 
 <style>

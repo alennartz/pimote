@@ -8,7 +8,8 @@
   import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
-  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import HomeSessions from '#lib/home/HomeSessions.svelte';
+  import Star from '@lucide/svelte/icons/star';
   import { showHome, type HomeTarget } from '#lib/home/navigation.svelte.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import SessionItem from './SessionItem.svelte';
@@ -270,19 +271,6 @@
     return activeSessionIds.has(session.id) || (session.openUsers ? session.openUsers.length > 0 : session.liveStatus != null);
   }
 
-  function sessionGroup(session: SessionInfo) {
-    if (session.archived) return 3;
-    if (activeSessionIds.has(session.id) || session.openUsers?.includes(userIdentity.connectionName)) return 0;
-    return session.openUsers?.length ? 1 : 2;
-  }
-
-  function orderedSessions(path: string) {
-    return workspaceStore
-      .visibleSessions(path)
-      .filter((session) => !session.archived || workspaceStore.showArchived)
-      .sort((a, b) => sessionGroup(a) - sessionGroup(b) || Date.parse(b.modified) - Date.parse(a.modified));
-  }
-
   let actionsMenuOpen = $state(false);
   let showArchiveAllDialog = $state(false);
 
@@ -348,6 +336,7 @@
 
   function manage(workspace: WorkspaceInfo): ActionItem[] {
     const items: ActionItem[] = [
+      { label: workspace.favorite ? 'Unfavorite' : 'Favorite', icon: Star, run: () => void updateWorkspace(workspace, { favorite: !workspace.favorite }) },
       { label: 'Add tag…', icon: Tag, run: () => openTagDialog(workspace) },
       {
         label: 'Edit AGENTS.md…',
@@ -425,7 +414,7 @@
 {#snippet primary(workspace: WorkspaceInfo)}
   {@const path = workspace.path}
   {@const details = !workspace.missing && expandedPaths.has(path)}
-  {@const sessions = details ? orderedSessions(path) : searching ? workspaceStore.matchingSessions(path) : []}
+  {@const sessions = details ? workspaceStore.visibleSessions(path) : searching ? workspaceStore.matchingSessions(path) : []}
   <div class="border-border/70 border-b {details ? 'bg-sidebar/70 rounded-[10px]' : ''}">
     <PrimaryWorkspaceHeader
       {workspace}
@@ -433,7 +422,6 @@
       {searching}
       toggle={() => (workspace.missing ? void startSession(workspace) : toggle(expandedPaths, path))}
       startSession={() => void startSession(workspace)}
-      favorite={() => void updateWorkspace(workspace, { favorite: !workspace.favorite })}
       removeTag={(tag) => void updateWorkspace(workspace, { removeTags: [tag] })}
       items={manage(workspace)}
       bind:menuVisible={
@@ -445,13 +433,11 @@
       }
     />
     {#if details || sessions.length}
-      <div class="max-h-[min(50dvh,24rem)] overflow-y-auto pr-2 pb-2 pl-8 max-md:pl-3">
-        {#each sessions as session (session.id)}
+      <HomeSessions {sessions} {searching}>
+        {#snippet children(session)}
           <SessionItem {session} workspacePath={path} {onSessionSelect} compact />
-        {:else}
-          <p class="text-muted-foreground px-2 py-1 text-[13px]">{searching ? 'No matching sessions' : 'No sessions yet'}</p>
-        {/each}
-      </div>
+        {/snippet}
+      </HomeSessions>
     {/if}
   </div>
 {/snippet}

@@ -280,7 +280,7 @@ describe('workspace search', () => {
     }));
     destroy = render({ search: 'alpha' });
     await vi.waitFor(() => expect(target.querySelector('[data-workspace-path]')?.textContent).toBe('alpha'));
-    expect(target.querySelector('[title="1 open session: Sam, Lee"]')).not.toBeNull();
+    expect(shows('1 open')).toBe(false);
     expect(shows('api')).toBe(true);
   });
 
@@ -313,29 +313,6 @@ describe('workspace search', () => {
 });
 
 describe('workspace rows', () => {
-  it('updates the open-session badge when another client starts a session in a listed workspace', async () => {
-    const workspace = makeWorkspace({ path: '/w/live', name: 'live' });
-    workspaceStore.applyWorkspacesChanged({ type: 'workspaces_changed', changed: [workspace], removedPaths: [], epoch: 1 });
-    destroy = render();
-    await tick();
-    expect(target.querySelector('[title="1 open session"]')).toBeNull();
-
-    workspaceStore.applySessionStateChange(
-      {
-        type: 'session_state_changed',
-        workspacePath: workspace.path,
-        sessionId: 'other-session',
-        liveStatus: 'idle',
-        connectedClientId: 'other-client',
-        workspaceActiveSessionCount: 1,
-        workspaceActiveStatus: 'idle',
-      },
-      'local-client',
-    );
-    await tick();
-    expect(target.querySelector('[title="1 open session"]')).not.toBeNull();
-  });
-
   it('orders all sessions by who has them open, then recency, with archived sessions last when enabled', async () => {
     const closed = Array.from({ length: 10 }, (_, i) => ({ ...idleSession, id: String(i), name: 'Past ' + i }));
     const shared = { ...activeSession, openUsers: ['Lee', userIdentity.connectionName] };
@@ -391,7 +368,9 @@ describe('workspace rows', () => {
     destroy = render();
     await tick();
 
-    (target.querySelector('button[title="Favorite"]') as HTMLElement).click();
+    openMenu(alpha.path);
+    await vi.waitFor(() => expect(menuItem('Favorite')).not.toBeNull());
+    menuItem('Favorite')!.click();
     await tick();
     expect(shows('Idle session')).toBe(false);
     expect(shows('Active session')).toBe(false);
