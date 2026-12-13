@@ -26,7 +26,7 @@
     {/if}
     {#if view.groups.parked.length}
       <div class="border-border mt-5 border-t text-left">
-        <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry) => (panel = { kind: 'actions', id: entry.id })} />
+        <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
       </div>
     {/if}
   </div>

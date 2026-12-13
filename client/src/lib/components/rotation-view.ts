@@ -5,8 +5,10 @@ import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
 
+import type { MenuAnchor } from './rotation-gesture.js';
+
 export type Group = RotationPhase | 'parked';
-export type Panel = { kind: 'working' | 'queue' | 'done' } | { kind: 'park' | 'actions'; id: string };
+export type Panel = { kind: 'working' | 'queue' | 'done' } | { kind: 'park'; id: string } | { kind: 'actions'; id: string; anchor?: MenuAnchor };
 export interface Entry {
   id: string;
   name: string;

@@ -61,7 +61,7 @@
           aria-label="Session options"
           title="Session options"
           aria-haspopup="dialog"
-          onclick={() => (panel = { kind: 'actions', id })}
+          onclick={(event) => (panel = panel?.kind === 'actions' && panel.anchor === event.currentTarget ? null : { kind: 'actions', id, anchor: event.currentTarget })}
         >
           <Ellipsis />
         </Button>
@@ -71,7 +71,12 @@
       {/if}
     </div>
     <div class="min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto px-2 pb-3">
-      <RotationGroups {view} groups={['waiting', 'done', 'working', 'parked', 'draft']} surface="bg-sidebar" menu={(entry) => (panel = { kind: 'actions', id: entry.id })} />
+      <RotationGroups
+        {view}
+        groups={['waiting', 'done', 'working', 'parked', 'draft']}
+        surface="bg-sidebar"
+        menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })}
+      />
     </div>
     <RotationPanel {view} bind:panel />
   </aside>

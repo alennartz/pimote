@@ -262,8 +262,9 @@ describe('session rotation', () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     await render((await import('./RotationRail.svelte')).default);
-    button('Root').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    button('Root').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
+    expect(document.querySelector('[data-dialog-overlay]')).toBeNull();
     await click('Copy session file');
     expect(writeText).toHaveBeenCalledWith('/w/root.jsonl');
   });

@@ -3,6 +3,7 @@
   import Plus from '@lucide/svelte/icons/plus';
   import X from '@lucide/svelte/icons/x';
   import { Button } from '#lib/components/ui/button/index.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -157,6 +158,25 @@
         {@render contents()}
       </div>
     </div>
+  {:else if panel.kind === 'actions' && panel.anchor}
+    <Popover.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) dismiss();
+      }}
+    >
+      <Popover.Content
+        data-rotation-menu
+        role="dialog"
+        aria-label={title}
+        customAnchor={panel.anchor}
+        collisionPadding={8}
+        class="max-h-[calc(100dvh-1rem)] w-64 overflow-y-auto overscroll-contain p-1 text-sm"
+      >
+        <h2 class="text-muted-foreground truncate px-3 py-2 font-medium">{title}</h2>
+        {@render contents()}
+      </Popover.Content>
+    </Popover.Root>
   {:else}
     <Dialog.Root
       open

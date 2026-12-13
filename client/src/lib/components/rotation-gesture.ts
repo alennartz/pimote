@@ -1,8 +1,10 @@
 import type { Attachment } from 'svelte/attachments';
 
+export type MenuAnchor = { getBoundingClientRect(): DOMRect };
+
 /** The bar owns vertical swipes. Row presses leave both axes to SwipeableCard
  * and native scrolling, and only claim a stationary hold. */
-export function rotationGesture(kind: 'bar' | 'lock' | 'row', open: () => void): Attachment<HTMLButtonElement> {
+export function rotationGesture(kind: 'bar' | 'lock' | 'row', open: (anchor: MenuAnchor) => void): Attachment<HTMLButtonElement> {
   return (button) => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
@@ -14,10 +16,11 @@ export function rotationGesture(kind: 'bar' | 'lock' | 'row', open: () => void):
       clearTimeout(timer);
       press = undefined;
     }
-    function show() {
+    function show(event: MouseEvent | undefined = press) {
       cancel();
       suppress = true;
-      open();
+      const point = event && new DOMRect(event.clientX, event.clientY, 0, 0);
+      open(point ? { getBoundingClientRect: () => point } : button);
     }
     button.addEventListener(
       'pointerdown',
@@ -71,7 +74,7 @@ export function rotationGesture(kind: 'bar' | 'lock' | 'row', open: () => void):
       'contextmenu',
       (event) => {
         event.preventDefault();
-        show();
+        show(event);
       },
       options,
     );

@@ -13,7 +13,7 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
-  import { rotationGesture } from './rotation-gesture.js';
+  import { rotationGesture, type MenuAnchor } from './rotation-gesture.js';
   import SwipeableCard from './SwipeableCard.svelte';
 
   let {
@@ -25,7 +25,7 @@
   }: {
     view: View;
     groups: Group[];
-    menu: (entry: Entry) => void;
+    menu: (entry: Entry, anchor: MenuAnchor) => void;
     dismiss?: () => void;
     surface: 'bg-popover' | 'bg-background' | 'bg-sidebar';
   } = $props();
@@ -75,7 +75,7 @@
     onauxclick={(event) => {
       if (event.button === 1) void close(entry.id);
     }}
-    {@attach rotationGesture('row', () => menu(entry))}
+    {@attach rotationGesture('row', (anchor) => menu(entry, anchor))}
   >
     <span class="min-w-0 flex-1">
       <span class="block truncate font-medium">{entry.name}</span>
