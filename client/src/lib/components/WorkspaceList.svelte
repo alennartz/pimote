@@ -112,6 +112,8 @@
     count: 0,
     getScrollElement: () => null,
     estimateSize: () => 62,
+    // Padding must replace the exact height of rows leaving document flow.
+    measureElement: (node, entry) => entry?.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height,
     overscan: 5,
   });
   const virtualItems = $derived($virtualizer.getVirtualItems().filter((item) => rows[item.index] !== undefined));
