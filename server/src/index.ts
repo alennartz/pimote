@@ -370,8 +370,9 @@ export async function main(options: StartOptions = {}) {
   // in right after createServer returns.
   const managerClientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   const archived = async (sessionId: string, workspacePath: string, transcriptPath?: string) => {
-    for (const user of await userProfiles.unlinkAll(sessionId)) {
+    for (const user of await userProfiles.unlinkAll(sessionId, 'archive')) {
       WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user);
+      WsHandler.sendToUser(managerClientRegistryRef.current, user, { type: 'rotation_changed' });
     }
     workspaceListing.invalidateSessionMetadata([workspacePath]);
     for (const handler of managerClientRegistryRef.current.values()) {

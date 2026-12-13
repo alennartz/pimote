@@ -32,6 +32,23 @@ export interface SessionSchedule {
   dispatched?: boolean;
 }
 
+function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean): boolean {
+  let changed = false;
+  profile.schedule = profile.schedule?.filter((row) => {
+    if (row.park?.kind !== 'sessions') {
+      return true;
+    }
+    const sessionIds = row.park.sessionIds.filter(keep);
+    if (sessionIds.length === row.park.sessionIds.length) {
+      return true;
+    }
+    changed = true;
+    row.park = sessionIds.length ? { kind: 'sessions', sessionIds } : undefined;
+    return !!row.park || !!row.locked;
+  });
+  return changed;
+}
+
 function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<SessionSchedule> {
   if (!isProfileJsonArray(input)) {
     return [];
@@ -355,7 +372,8 @@ export class UserProfiles {
           participation = keptParticipation;
         }
       }
-      if (kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged) {
+      const released = releaseDependencies(profile, (id) => validSessionIds.has(id));
+      if (!released && kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged) {
         continue;
       }
       const order = normalizeOrder(kept, profile.order);
@@ -534,7 +552,7 @@ export class UserProfiles {
   }
 
   /** Remove a session from all users; returns affected user names. */
-  async unlinkAll(sessionId: string): Promise<Array<string>> {
+  async unlinkAll(sessionId: string, reason: 'close' | 'archive' | 'delete' = 'close'): Promise<Array<string>> {
     const affected: Array<string> = [];
     let participationPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
@@ -543,7 +561,8 @@ export class UserProfiles {
         profile.participation = rest;
         participationPruned = true;
       }
-      if (removeSession(profile, sessionId)) {
+      const released = reason !== 'close' && releaseDependencies(profile, (id) => id !== sessionId);
+      if (removeSession(profile, sessionId) || released) {
         affected.push(name);
       }
     }

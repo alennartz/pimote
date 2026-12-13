@@ -1146,8 +1146,9 @@ export class WsHandler {
             // Deleted sessions leave every user's profile; each affected
             // user's connections are told alongside session_deleted.
             if (this.userProfiles) {
-              for (const affectedUser of await this.userProfiles.unlinkAll(deleteSessionId)) {
+              for (const affectedUser of await this.userProfiles.unlinkAll(deleteSessionId, 'delete')) {
                 WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
+                WsHandler.sendToUser(this.clientRegistry, affectedUser, { type: 'rotation_changed' });
               }
             }
 
@@ -1208,8 +1209,9 @@ export class WsHandler {
               // no exclusion, the archiving connection can belong to another
               // user. Unarchive does not relink; reopening links (open_session).
               if (command.archived && this.userProfiles) {
-                for (const affectedUser of await this.userProfiles.unlinkAll(archiveSessionId)) {
+                for (const affectedUser of await this.userProfiles.unlinkAll(archiveSessionId, 'archive')) {
                   WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
+                  WsHandler.sendToUser(this.clientRegistry, affectedUser, { type: 'rotation_changed' });
                 }
               }
               this.globalSettings?.refreshRotation?.(archiveSessionId, archiveWorkspacePath);

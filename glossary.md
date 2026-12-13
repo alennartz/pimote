@@ -51,7 +51,7 @@ A user's open root sessions, with two queues for action: **Waiting** before **Do
 The root agent declared its assignment complete and its run settled. This is a handoff for review, not permission to remove a checkout.
 
 **Park**:
-Leave a session open but out of one user's rotation until that user returns it, a deadline passes, or all specified tasks are archived.
+Leave a session open but out of one user's rotation until that user returns it, a deadline passes, or all selected sessions or tasks are archived.
 
 **Lock**:
 Keep one user on a session after sending. Unlocking releases a deferred advance only if that user's contribution reached the agent during the lock.

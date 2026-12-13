@@ -113,6 +113,20 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
+  it('parks until another session in the same task is archived', async () => {
+    add('Review', 'waiting', 1, { task });
+    add('Build', 'working', 2, { task });
+    sessionRegistry.switchTo('Review');
+    await render();
+    await swipe('Lock session', 0, -50);
+    const options = [...document.querySelectorAll('label')];
+    expect(options.map((label) => label.textContent)).toEqual([expect.stringContaining('Build')]);
+    options[0].click();
+    await tick();
+    await click('Park until archived');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'sessions', sessionIds: ['Build'] } });
+  });
+
   it('locks on tap but parks on hold, excluding its own task and allowing multiple dependencies', async () => {
     vi.useFakeTimers();
     add('Review', 'waiting', 1, { task });

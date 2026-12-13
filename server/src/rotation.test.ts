@@ -82,6 +82,23 @@ describe('session rotation', () => {
     expect(snapshot.autoAdvance).toBe(true);
     expect(snapshot.rows.some((x) => x.park)).toBe(false);
   });
+  it('waits through close and restart, then releases each archived session once', async () => {
+    const { rotation, profiles } = await fixture();
+    const park = (sessionIds: Array<string>) => rotation.action('Alice', { op: 'park', sessionId: 'a', park: { kind: 'sessions', sessionIds } });
+    await expect(park(['a'])).rejects.toThrow();
+    await expect(park(['missing'])).rejects.toThrow();
+    await park(['b', 'c']);
+    await profiles.unlink('Alice', 'b');
+    const after = await fixture();
+    const parked = async () => (await after.rotation.snapshot('Alice')).rows.find((row) => row.sessionId === 'a')?.park;
+    expect(await parked()).toEqual({ kind: 'sessions', sessionIds: ['b', 'c'] });
+    await after.profiles.unlink('Alice', 'b');
+    expect(await after.profiles.unlinkAll('b', 'archive')).toContain('Alice');
+    expect(await parked()).toEqual({ kind: 'sessions', sessionIds: ['c'] });
+    await after.profiles.link('Alice', { sessionId: 'b', workspacePath: '/repo' });
+    await after.profiles.unlinkAll('c', 'archive');
+    expect(await parked()).toBeUndefined();
+  });
   it('wakes for elapsed time or after the final selected task is archived', async () => {
     const { rotation, events, activeTasks } = await fixture();
     await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'until', at: Date.now() + 1000 } });

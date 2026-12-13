@@ -1,5 +1,5 @@
 export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done';
-export type RotationPark = { kind: 'manual' } | { kind: 'until'; at: number } | { kind: 'tasks'; taskIds: Array<string> };
+export type RotationPark = { kind: 'manual' } | { kind: 'until'; at: number } | { kind: 'tasks'; taskIds: Array<string> } | { kind: 'sessions'; sessionIds: Array<string> };
 export interface RotationFact {
   phase: RotationPhase;
   since: number;
@@ -36,6 +36,7 @@ interface RotationFields {
   kind?: unknown;
   at?: unknown;
   taskIds?: unknown;
+  sessionIds?: unknown;
   op?: unknown;
   sessionId?: unknown;
   id?: unknown;
@@ -64,8 +65,11 @@ export function isRotationPark(value: unknown): value is RotationPark {
       return keys === 1;
     case 'until':
       return keys === 2 && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at > 0 && value.at <= 8_640_000_000_000_000;
-    case 'tasks':
-      return keys === 2 && Array.isArray(value.taskIds) && value.taskIds.length > 0 && value.taskIds.length <= 100 && value.taskIds.every(identifier);
+    case 'sessions':
+    case 'tasks': {
+      const ids = value.kind === 'sessions' ? value.sessionIds : value.taskIds;
+      return keys === 2 && Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every(identifier);
+    }
     default:
       return false;
   }

@@ -59,6 +59,14 @@ export function rotationView() {
     if (park?.kind === 'until') {
       subtitle = `Until ${new Date(park.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`;
     }
+    if (park?.kind === 'sessions') {
+      subtitle = `Until archived: ${park.sessionIds
+        .map((sessionId) => {
+          const target = sessions.get(sessionId);
+          return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${sessionId.slice(0, 8)}`;
+        })
+        .join(', ')}`;
+    }
     if (park?.kind === 'tasks') {
       subtitle = `Until archived: ${park.taskIds
         .map((taskId) => taskNames.get(taskId))

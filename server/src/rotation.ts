@@ -238,6 +238,9 @@ export class Rotation {
       return;
     }
     const { park } = action;
+    if (park?.kind === 'sessions' && !park.sessionIds.every((id) => id !== sessionId && this.users.hasOpenSession(user, id))) {
+      throw new Error('Choose other open sessions');
+    }
     if (park?.kind === 'tasks') {
       const choices = new Set(
         this.ports
