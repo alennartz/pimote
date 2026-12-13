@@ -2,6 +2,7 @@
   import Archive from '@lucide/svelte/icons/archive';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import { Button } from '#lib/components/ui/button/index.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import type { View } from './rotation-view.js';
@@ -56,9 +57,16 @@
           </h2>
           {#if task?.allDone}<p class="text-muted-foreground mt-1 text-xs">Archiving the task removes its worktrees and keeps conversation history.</p>{/if}
           <div class="mt-2.5 flex flex-wrap gap-1.5">
-            {#each done.archives as choice, index (JSON.stringify(choice.action))}
-              <Button variant={index === 0 ? 'default' : 'outline'} class="h-10 max-md:flex-auto" onclick={() => void rotation.act(choice.action)}>
-                {#if index === 0}<Archive />{/if}{choice.label}
+            <!-- On desktop, Tab from Archive session goes to the composer; Shift+Tab reaches the task action. -->
+            {#each isMobileViewport() ? done.archives : [...done.archives].reverse() as choice (JSON.stringify(choice.action))}
+              {@const primary = choice === done.archives[0]}
+              <Button
+                id={choice.action.scope === 'session' ? `archive-session-${done.id}` : undefined}
+                variant={primary ? 'default' : 'outline'}
+                class={['h-10 max-md:flex-auto', primary && 'order-first']}
+                onclick={() => void rotation.act(choice.action)}
+              >
+                {#if primary}<Archive />{/if}{choice.label}
               </Button>
             {/each}
           </div>

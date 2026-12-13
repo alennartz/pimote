@@ -236,6 +236,28 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });
   });
 
+  it('focuses Archive session on desktop navigation but never defaults to archiving the entire task', async () => {
+    mobile.mockReturnValue(false);
+    add('Reading', 'waiting', 1);
+    add('Finished', 'done', 4, { task });
+    add('Last', 'done', 6, { task: { ...task, remaining: 1 } });
+    sessionRegistry.switchTo('Reading');
+    await render();
+    const { default: InputBar } = await import('./InputBar.svelte');
+    await render(InputBar);
+    await tick();
+
+    sessionRegistry.switchTo('Finished');
+    await tick();
+    await tick();
+    expect(document.activeElement).toBe(button('Archive session'));
+
+    sessionRegistry.switchTo('Last');
+    await tick();
+    await tick();
+    expect(document.activeElement).toBe(document.querySelector('#session-composer'));
+  });
+
   it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {
     mobile.mockReturnValue(false);
     add('Finished', 'done', 20);

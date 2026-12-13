@@ -193,6 +193,8 @@
       focusOnSessionOpen(sessionId, document.activeElement);
     } else if (previousId.startsWith('pending-') && sessionId !== sessionBeforePending) {
       focusOnSessionOpen(sessionId, pendingFocusOrigin);
+    } else if (document.activeElement === document.body && !previousId.startsWith('pending-')) {
+      focusOnSessionOpen(sessionId, document.body);
     }
   });
 
@@ -383,7 +385,8 @@
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      focusTextarea();
+      const archive = document.getElementById(`archive-session-${sessionId}`);
+      (archive ?? textareaEl)?.focus({ preventScroll: true });
     });
   }
 
