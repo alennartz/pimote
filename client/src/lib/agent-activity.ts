@@ -1,4 +1,5 @@
-import type { PimoteAgentMessage, PimoteCodemodeCall, PimoteMessageContent, StreamingMessage, SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
+import type { AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteMessageContent, StreamingMessage, SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
+import { indexToolResultUsage, summarizeAssistantRowUsage } from '@pimote/shared';
 import type { PerSessionState } from './stores/session-registry.svelte.js';
 import { subagentCardDetail, subagentCardReferences, subagentCardTitle } from './subagent-card.js';
 import { createToolArgumentStream } from './tool-argument-stream.js';
@@ -94,6 +95,49 @@ export function currentStep(session: PerSessionState): AgentStep | undefined {
     }
   }
   return undefined;
+}
+
+export interface SnapshotRow {
+  key: string;
+  message: StreamingMessage;
+  streaming?: boolean;
+  usage?: AssistantRowUsage | null;
+}
+
+/** Only the tail of this reply, in transcript order. The pinned request is never part of the scrolling area. */
+export function transcriptTail(session: PerSessionState, limit: number): Array<SnapshotRow> {
+  const rows: Array<SnapshotRow> = [];
+  const results: Array<PimoteAgentMessage> = [];
+  function add(message: StreamingMessage, key: string, streaming: boolean) {
+    const content = message.content.filter((block) => block && block.type !== 'thinking' && block.type !== 'tool_result');
+    if (content.length) {
+      rows.push({ key, message: { role: 'assistant', content, usage: message.usage }, streaming });
+    }
+  }
+  const live = session.streamingMessage;
+  if (live?.role === 'assistant' && live.display !== false) {
+    add(live, session.streamingKey ?? 'stream', true);
+  }
+  for (let i = session.messages.length - 1; i >= 0 && rows.length < limit; i--) {
+    const message = session.messages[i];
+    if (message.display === false) {
+      continue;
+    }
+    if (message.role === 'user') {
+      break;
+    }
+    if (message.role === 'assistant') {
+      add(message, session.messageKeys[i] ?? String(i), false);
+    }
+    if (message.role === 'toolResult' && message.usage) {
+      results.push(message);
+    }
+  }
+  const index = indexToolResultUsage(results);
+  for (const row of rows) {
+    row.usage = summarizeAssistantRowUsage(row.message, results, index);
+  }
+  return rows.reverse();
 }
 
 export function childStep(step: NonNullable<SubagentStepEvent['step']>): AgentStep {

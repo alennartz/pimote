@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
-import { summarizeAssistantRowUsage } from './assistant-row-usage.js';
+import { summarizeAssistantRowUsage, recentTurnCost } from '@pimote/shared';
 
 type UsageFixture = {
   input: number;
@@ -48,6 +48,21 @@ const toolResult = (toolCallId: string, resultUsage?: UsageFixture): PimoteAgent
   }
   return message;
 };
+
+it('averages the last three assistant rows, including only matching tool-result costs', () => {
+  const charge = (total: number) => usage({ input: total, output: 0, cacheRead: 0, cacheWrite: 0, total });
+  const messages = [
+    assistant([], charge(60)),
+    assistant([], charge(1)),
+    assistant([{ type: 'tool_call', toolCallId: 'call' }], charge(2)),
+    toolResult('call', charge(3)),
+    toolResult('unrelated', charge(9)),
+    assistant([], charge(0)),
+  ];
+  expect(recentTurnCost(messages, (message) => message)).toEqual({ turns: 3, meanUsd: 2 });
+  expect(recentTurnCost([assistant([], charge(0.25)), assistant([])], (message) => message)).toEqual({ turns: 1, meanUsd: 0.25 });
+  expect(recentTurnCost([assistant([])], (message) => message)).toBeUndefined();
+});
 
 describe('summarizeAssistantRowUsage', () => {
   it('returns the assistant response usage as one row breakdown', () => {

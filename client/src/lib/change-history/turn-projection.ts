@@ -1,5 +1,5 @@
 import type { AssistantRowUsage, PimoteAgentMessage, PimoteMessageContent } from '@pimote/shared';
-import { summarizeAssistantRowUsage } from '#lib/assistant-row-usage.js';
+import { summarizeAssistantRowUsage } from '@pimote/shared';
 import { projectToolExecutions } from '#lib/stores/session-registry.svelte.js';
 import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 

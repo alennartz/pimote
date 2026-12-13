@@ -355,11 +355,12 @@ afterEach(() => {
 });
 
 describe('passive subagent snapshots', () => {
-  it('follows only the current step and releases the child without opening a view', async () => {
+  it('includes only the current reply tail and releases the child without opening a view', async () => {
     vi.useFakeTimers();
     const { fake, host } = await started();
     const runtime = fake.session(worker);
-    runtime.say('Not part of the snapshot');
+    runtime.say('Previous assignment');
+    runtime.session.messages.push({ role: 'user', content: 'New assignment', timestamp: 2 });
     runtime.say('Checking totals');
     fake.emit({ kind: 'node_updated', node: { ...node(worker, 'worker-1'), state: 'running' } });
     const watch = new AbortController();
@@ -369,7 +370,13 @@ describe('passive subagent snapshots', () => {
     runtime.say('First draft');
     runtime.say('Reviewing changes');
     await vi.advanceTimersByTimeAsync(300);
-    expect(publish).toHaveBeenLastCalledWith({ block: { type: 'text', text: 'Reviewing changes' } });
+    expect(publish).toHaveBeenLastCalledWith({
+      block: { type: 'text', text: 'Reviewing changes' },
+      preceding: [
+        { type: 'text', text: 'Checking totals' },
+        { type: 'text', text: 'First draft' },
+      ],
+    });
     watch.abort();
     expect(fake.liveLeases(worker)).toBe(0);
     runtime.say('Not watching');

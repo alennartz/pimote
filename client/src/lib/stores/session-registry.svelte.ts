@@ -52,9 +52,10 @@ import type {
   SubagentViewClosedEvent,
   UserOpenViewRef,
   AssistantRowUsage,
+  ToolResultUsageIndex,
 } from '@pimote/shared';
 
-import { isPimoteCommandEnvelope } from '@pimote/shared';
+import { isPimoteCommandEnvelope, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { imageContentBlocksFromDataUrls } from '../image-content.js';
@@ -70,8 +71,6 @@ import type { UserSessionFacts } from './user-session-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
 import type { DownloadNotificationIntent } from '../download-notification-intent.js';
 import { clearSessionDraft, getActiveSessions, getSessionDraft, setSessionDraft } from './persistence.js';
-import { summarizeAssistantRowUsage } from '../assistant-row-usage.js';
-import type { ToolResultUsageIndex } from '../assistant-row-usage.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shouldNavigateStaticReportInCurrentTab } from '../static-report-navigation.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';

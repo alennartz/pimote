@@ -4,7 +4,7 @@
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
-  import { defaultCostBands, type SubagentNodeSnapshot } from '@pimote/shared';
+  import { defaultCostBands, recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentSnapshot from './AgentSnapshot.svelte';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
@@ -34,6 +34,8 @@
   const context = $derived(node ? node.contextFill : session.contextUsage?.percent);
   const cost = $derived(node ? node.usage?.cost : session.lifetimeCostUsd);
   const price = $derived(cost == null ? null : formatCostUsd(cost));
+  let observed = $state.raw<SubagentStepEvent['step']>(null);
+  const mean = $derived(conversation ? recentTurnCost(conversation.messages, (message) => message) : observed?.recentCost);
   const band = $derived.by(() => {
     if (cost == null) return;
     const [typical, elevated, high, veryHigh] = rotation.snapshot.costBands ?? defaultCostBands;
@@ -77,10 +79,13 @@
         {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
         {#if queued}<span>· {queued} queued</span>{/if}
       {/if}
-      {#if updated}<span class="ml-auto shrink-0 text-xs">Last activity {updated}</span>{/if}
+      <span class="ml-auto flex shrink-0 items-center gap-3 text-xs">
+        {#if updated}<span class="updated">Last activity {updated}</span>{/if}
+        {#if mean}<span class="turn-cost">Avg {formatCostUsd(mean.meanUsd)}/turn · last {mean.turns}</span>{/if}
+      </span>
     </div>
 
-    <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} />
+    <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} bind:observed />
     {#if roomy}
       <WorkingAgentDetails {entry} {node} {conversation} />
     {:else if model || context != null}
@@ -279,6 +284,16 @@
     .roomy .heading,
     .roomy .lineage {
       grid-column: 1 / -1;
+    }
+  }
+  @container (width < 560px) {
+    .updated:has(+ .turn-cost) {
+      display: none;
+    }
+  }
+  @container (width < 285px) {
+    .turn-cost {
+      display: none;
     }
   }
   @container (width < 580px) {

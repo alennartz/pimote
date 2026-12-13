@@ -1,4 +1,33 @@
-import type { AssistantRowUsage, PimoteAgentMessage, PimoteUsage, StreamingMessage } from '@pimote/shared';
+import type { AssistantRowUsage, PimoteAgentMessage, PimoteUsage, RecentTurnCost, StreamingMessage } from './protocol.js';
+
+/** Use the same incremental costs as the transcript, without indexing a whole session on every turn. */
+export function recentTurnCost<T extends { role: string }>(messages: ReadonlyArray<T>, project: (message: T) => PimoteAgentMessage): RecentTurnCost | undefined {
+  const recent: Array<PimoteAgentMessage> = [];
+  let rows = 0;
+  for (let i = messages.length - 1; i >= 0 && rows < 3; i--) {
+    const entry = messages[i];
+    if (entry.role === 'assistant') {
+      const row = project(entry);
+      if (row.display !== false) {
+        recent.push(row);
+        rows++;
+      }
+    } else if (entry.role === 'toolResult' && 'usage' in entry && entry.usage) {
+      recent.push(project(entry));
+    }
+  }
+  const index = indexToolResultUsage(recent);
+  let turns = 0;
+  let total = 0;
+  for (const row of recent) {
+    const usage = summarizeAssistantRowUsage(row, recent, index);
+    if (usage) {
+      turns++;
+      total += usage.totalCostUsd;
+    }
+  }
+  return turns ? { turns, meanUsd: total / turns } : undefined;
+}
 
 /** One usage-bearing tool-result message in a transcript snapshot. */
 export interface ToolResultUsageIndexEntry {

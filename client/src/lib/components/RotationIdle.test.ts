@@ -47,7 +47,7 @@ it('offers the desktop launcher shortcut only while caught up', async () => {
   }
 });
 
-it('keeps the request above just the current step as new text and nested calls replace each other', async () => {
+it('keeps the request above only the current step in a compact tile', async () => {
   const session = sessionRegistry.sessions[root];
   session.messages = [
     { role: 'assistant', content: [{ type: 'text', text: 'Earlier request' }] },
@@ -108,7 +108,7 @@ it('keeps the request above just the current step as new text and nested calls r
   expect(document.body.textContent).toContain('Open next');
 });
 
-it('replaces a rendered edit diff with the live Bash output without repeating cumulative snapshots', async () => {
+it('keeps normal tool controls and earlier steps in order above live Bash output when space permits', async () => {
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
   await tick();
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(610);
@@ -123,6 +123,10 @@ it('replaces a rendered edit diff with the live Bash output without repeating cu
   ];
   rotation.snapshot = { ...rotation.snapshot, rows: [row] };
   await tick();
+  const edit = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.includes('totals.ts'))!;
+  expect(edit.getAttribute('aria-expanded')).toBe('false');
+  edit.click();
+  await tick();
   expect(document.querySelector('[aria-label="Edit preview"]')?.textContent).toContain('roundToNearest()');
   const args = { command: 'npm test' };
   session.messages.push({ role: 'assistant', content: [{ type: 'tool_call', toolName: 'bash', toolCallId: 'test', args }] });
@@ -134,7 +138,7 @@ it('replaces a rendered edit diff with the live Bash output without repeating cu
   await vi.waitFor(() => expect(document.body.textContent).toContain('All passed'));
   expect(document.body.textContent?.match(/Running tests/g)).toHaveLength(1);
   expect(document.body.textContent).toContain('Fix the rounding');
-  expect(document.body.textContent).not.toContain('roundToNearest');
+  expect(document.body.textContent).toMatch(/Fix the rounding.*roundToNearest.*All passed/s);
 });
 
 it('updates total cost and its color band when spending or profile preferences change', async () => {
@@ -231,11 +235,13 @@ it('monitors active descendants without opening them and keeps activity scoped t
         block: { type: 'tool_call', toolName: 'bash', toolCallId: 'id', args: { command: 'npm test' } },
         status: 'running',
         output: 'Refund tests passed',
+        recentCost: { turns: 3, meanUsd: 0.25 },
       },
     });
   }
   await tick();
   expect(document.body.textContent).toMatch(/Test refunds.*Refund tests passed/s);
+  expect(document.body.textContent).toContain('Avg $0.25/turn · last 3');
   function update(sequence: number, change: Partial<SubagentNodeSnapshot>) {
     sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, ...change } });
   }

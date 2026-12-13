@@ -267,6 +267,11 @@ export interface PimoteUsageBreakdown {
   };
 }
 
+export interface RecentTurnCost {
+  turns: number;
+  meanUsd: number;
+}
+
 export interface AssistantRowUsage {
   totalCostUsd: number;
   breakdown: PimoteUsageBreakdown;
@@ -2279,13 +2284,15 @@ export interface SubagentBoardPostEvent extends SessionEventBase {
 }
 
 /** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
-/** Only the current block. No replay cursor or child-view state. */
+/** A live preview without replay cursors or child-view state. */
 export interface SubagentStepEvent {
   type: 'subagent_step';
   sessionId: string;
   watchId: string;
   step: {
     block: PimoteMessageContent;
+    recentCost?: RecentTurnCost;
+    preceding?: ReadonlyArray<PimoteMessageContent>;
     status?: 'running' | 'completed';
     output?: string;
     failed?: boolean;
