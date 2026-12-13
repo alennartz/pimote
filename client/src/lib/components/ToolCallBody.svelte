@@ -268,6 +268,10 @@
       {/if}
     {/if}
   </div>
+{:else if name === 'codemode' && images.length > 0}
+  <div class="tool-content" class:embedded>
+    {@render imageBody('Codemode output image')}
+  </div>
 {/if}
 
 <style>

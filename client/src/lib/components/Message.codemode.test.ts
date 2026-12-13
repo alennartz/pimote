@@ -266,6 +266,14 @@ describe('codemode transcript', () => {
     expect(image?.getAttribute('src')).toBe(imageUrl);
     expect(list.compareDocumentPosition(image!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(target.textContent).not.toContain('Wall time');
+
+    disclosure(target, 'codemode').click();
+    await tick();
+    expect(target.querySelector('img[alt="Codemode output image 1"]')?.getAttribute('src')).toBe(imageUrl);
+    expect(target.textContent).not.toContain('Final output');
+    expect(target.textContent).not.toContain(finalText);
+    expect(target.textContent).not.toContain(script);
+    expect(target.textContent).not.toContain('packages/pkg23/package.json');
   });
 
   it('keeps script error text and copies it without the transport heading', async () => {
