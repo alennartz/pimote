@@ -13,7 +13,7 @@
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
 
-  let { entry, node }: { entry: Entry; node?: SubagentNodeSnapshot } = $props();
+  let { entry, node, descendants = 0 }: { entry: Entry; node?: SubagentNodeSnapshot; descendants?: number } = $props();
   const id = $props.id();
   const session = $derived(entry.session);
   const conversation = $derived.by(() => {
@@ -24,7 +24,8 @@
   const name = $derived(node ? node.path.at(-1) : entry.name);
   const parent = $derived(node ? [entry.name, ...node.path.slice(0, -1)].join(' / ') : entry.subtitle);
   const label = $derived(node ? `${parent} / ${name}` : entry.name);
-  const waiting = $derived(node?.state === 'waiting');
+  const phase = $derived(node?.state ?? entry.row?.phase);
+  const waiting = $derived(phase === 'waiting');
   let width = $state(0);
   let height = $state(0);
   const roomy = $derived(width >= 470 && height >= 600);
@@ -59,11 +60,15 @@
     <div class="heading">
       <span class="signal"></span>
       <strong class="truncate">
-        {name}{#if node}<span class="compact-parent"> · {parent}</span>{/if}
+        {name}
       </strong>
+      {#if descendants}
+        {@const count = `${descendants} ${descendants === 1 ? 'subagent' : 'subagents'}`}
+        <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{descendants}</span>
+      {/if}
       {#if node?.held}<span class="held">Held</span>{/if}
-      {#if waiting || roomy}<span class="state">{waiting ? 'Waiting' : 'Working'}</span>{/if}
-      {#if !node && entry.row}
+      {#if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
+      {#if !node && entry.row?.phase === 'working'}
         <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
       {/if}
       {#if price}<span class="price" data-band={band} title="Total cost" aria-label={`Total cost: ${price}`}>{price}</span>{/if}
@@ -123,6 +128,12 @@
     border-radius: calc(var(--radius) + 3px);
     box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 5%, transparent);
     transition: border-color 150ms;
+  }
+  .agent :global(*) {
+    scrollbar-width: none;
+  }
+  .agent :global(*::-webkit-scrollbar) {
+    display: none;
   }
   .agent:hover {
     border-color: color-mix(in oklab, var(--status-active) 65%, var(--border));
@@ -186,11 +197,13 @@
     font-weight: 620;
     letter-spacing: -0.025em;
   }
-  .compact-parent {
-    display: none;
-    margin-left: 3px;
-    font-weight: 400;
-    color: var(--quiet);
+  .descendants {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 5px;
+    border-radius: 6px;
+    background: var(--muted);
   }
   .agent:hover :global(.open) {
     color: var(--status-active);
@@ -337,11 +350,12 @@
     .lineage {
       display: none;
     }
-    .compact-parent {
-      display: inline;
-    }
   }
   @container (width < 230px) {
+    .heading:has(.descendants) .price,
+    .held {
+      display: none;
+    }
     .price {
       font-size: 15px;
     }

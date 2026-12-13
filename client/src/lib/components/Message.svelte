@@ -52,6 +52,7 @@
     abandonedBranchCount = 0,
     manager = false,
     showUsernames = false,
+    hideSpeaker = false,
     readOnly = false,
     historyBusy = false,
     store,
@@ -71,6 +72,7 @@
     abandonedBranchCount?: number;
     manager?: boolean;
     showUsernames?: boolean;
+    hideSpeaker?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
@@ -275,7 +277,7 @@
           />
         {/if}
       </div>
-    {:else}
+    {:else if !hideSpeaker}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'message-icon user-icon'}>
         {#if userSpeakerName}
           <AgentChip leading="user" appearance="avatar" path={[]} name={userSpeakerName} title={userSpeakerName} />
@@ -396,14 +398,16 @@
     </div>
   {:else}
     <div class="message assistant-message {isAbortedAssistant ? 'aborted' : ''} {assistantError ? 'errored' : ''}">
-      <div class="assistant-meta">
-        {#if assistantRowUsage}
-          <div class="assistant-cost">
-            <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Assistant response" />
-          </div>
-        {/if}
-        {@render assistantActions()}
-      </div>
+      {#if assistantRowUsage || !hideSpeaker}
+        <div class="assistant-meta">
+          {#if assistantRowUsage}
+            <div class="assistant-cost">
+              <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Assistant response" />
+            </div>
+          {/if}
+          {#if !hideSpeaker}{@render assistantActions()}{/if}
+        </div>
+      {/if}
       <div class="message-body">
         {#if assistantError}
           <div class="assistant-error">

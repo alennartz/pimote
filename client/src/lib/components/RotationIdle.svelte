@@ -11,19 +11,17 @@
   import { rotationView, type Entry, type Panel } from './rotation-view.js';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
-  import WorkingAgent from './WorkingAgent.svelte';
+  import WorkingSession from './WorkingSession.svelte';
 
   let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
   const next = $derived(view.groups.waiting[0] ?? view.groups.done[0]);
   const agents = $derived.by(() => {
-    const active: { entry: Entry; node?: SubagentNodeSnapshot }[] = [];
+    const active: { entry: Entry; nodes: SubagentNodeSnapshot[] }[] = [];
     for (const entry of view.entries.values()) {
       if (entry.row?.park) continue;
-      if (entry.row?.phase === 'working') active.push({ entry });
-      for (const node of sessionRegistry.subagentRoots[entry.id]?.nodes ?? []) {
-        if (node.state === 'running' || node.state === 'waiting') active.push({ entry, node });
-      }
+      const nodes = (sessionRegistry.subagentRoots[entry.id]?.nodes ?? []).filter((node) => node.state === 'running' || node.state === 'waiting');
+      if (entry.row?.phase === 'working' || nodes.length) active.push({ entry, nodes });
     }
     return active;
   });
@@ -31,7 +29,7 @@
   let width = $state(0);
   let height = $state(0);
   const count = $derived(agents.length);
-  const children = $derived(count - view.groups.working.length);
+  const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
 
   // Aim for landscape tiles. Give busier rows proportionally more height so
   // every agent gets the same area, even when the last row has fewer tiles.
@@ -57,8 +55,9 @@
     <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
     <p class="text-muted-foreground">
-      {count} working
-      {#if children}<span class="max-[960px]:hidden">({children} {children === 1 ? 'subagent' : 'subagents'})</span>{/if}
+      {count}
+      {count === 1 ? 'session' : 'sessions'}
+      {#if children}<span class="max-[960px]:hidden">· {children} {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
     </p>
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
@@ -72,9 +71,9 @@
   </div>
   {#if count}
     <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
-      {#each agents as { entry, node }, i (JSON.stringify([entry.id, node?.path, node?.incarnation]))}
+      {#each agents as { entry, nodes }, i (entry.id)}
         <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
-          <WorkingAgent {entry} {node} />
+          <WorkingSession {entry} {nodes} />
         </div>
       {/each}
     </section>

@@ -199,7 +199,7 @@ it('adds recorded changes and usage in a large tile without reloading Git data a
 
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {
   const node: SubagentNodeSnapshot = {
-    path: ['review', 'tests'],
+    path: ['tests'],
     incarnation: 'first',
     sessionId: 'child',
     state: 'running',
@@ -218,9 +218,22 @@ it('monitors active descendants without opening them and keeps activity scoped t
     return () => listeners.delete(listener);
   });
   connection.ready = true;
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(560);
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(400);
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node] });
+  const nested = { ...node, path: ['tests', 'review'], sessionId: 'grandchild', task: 'Review refunds' };
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node, nested] });
+  await tick();
+  expect(document.querySelectorAll('article')).toHaveLength(1);
+  expect(document.querySelector('article [aria-label="2 subagents"]')).not.toBeNull();
+  expect(connection.send).not.toHaveBeenCalled();
+
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(640);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  const group = document.querySelector('[aria-label="Subagents of Checkout"]');
+  expect(group?.querySelectorAll('article')).toHaveLength(1);
+  expect(group?.querySelector('[aria-label="1 subagent"]')).not.toBeNull();
+  expect(document.body.textContent).not.toContain('Review refunds');
   await tick();
   const watch = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'subagent_watch_step')?.[0];
   if (watch?.type !== 'subagent_watch_step') {
@@ -248,7 +261,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   update(2, { activity: 'bash(npm test)' });
   update(3, { state: 'waiting', waitingFor: [['review']], activity: 'bash(npm test)' });
   await tick();
-  const child = () => document.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout / review / tests"]');
+  const child = () => document.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout / tests"]');
   expect(child()?.closest('article')?.textContent).toMatch(/Test refunds.*Waiting for review/);
   expect(document.body.textContent).not.toMatch(/npm test|refunds\.ts|Refund tests passed/);
   expect(connection.send).toHaveBeenCalledWith({ ...watch, enabled: false });
@@ -264,4 +277,9 @@ it('monitors active descendants without opening them and keeps activity scoped t
   update(5, { state: 'idle', incarnation: 'second', sessionId: 'replacement' });
   await tick();
   expect(child()).toBeNull();
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };
+  await tick();
+  expect(document.querySelector('article [aria-label="1 subagent"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="Open Checkout"]')).not.toBeNull();
+  expect(document.body.textContent).not.toContain('Review refunds');
 });

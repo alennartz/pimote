@@ -1,8 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
-  import Bot from '@lucide/svelte/icons/bot';
-  import User from '@lucide/svelte/icons/user';
   import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type SnapshotRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
@@ -70,7 +68,7 @@
   {#if detailed}
     {#if request}
       <div class="request">
-        <Message message={request} readOnly showUsernames={!node && (session?.chat?.participants.length ?? 0) > 1} />
+        <Message message={request} readOnly hideSpeaker />
       </div>
     {/if}
     <div
@@ -91,20 +89,18 @@
             subagentRootSessionId={rootId}
             agentPath={node?.path}
             readOnly
+            hideSpeaker
           />
         {/each}
         {#if !rows.length || step?.block.type === 'thinking'}
-          <div class="text-muted-foreground flex items-center gap-2 py-2 text-sm"><Bot class="size-4 shrink-0" />{summary}</div>
+          <div class="text-muted-foreground py-2 text-sm">{summary}</div>
         {/if}
       </div>
     </div>
   {:else}
     <div class="compact" aria-hidden="true">
-      {#if prompt}<div class="text-muted-foreground flex min-w-0 items-center gap-2"><User class="size-[1em] shrink-0" /><span class="truncate">{prompt}</span></div>{/if}
-      <div class="flex min-w-0 items-center gap-2" class:text-status-error={step?.execution?.isError}>
-        <Bot class="text-status-active size-[1em] shrink-0" />
-        <span class="truncate" class:font-mono={step?.block.type === 'tool_call'}>{summary}</span>
-      </div>
+      {#if prompt}<div class="text-muted-foreground truncate">{prompt}</div>{/if}
+      <div class="truncate" class:text-status-error={step?.execution?.isError} class:font-mono={step?.block.type === 'tool_call'}>{summary}</div>
     </div>
   {/if}
 </div>
@@ -137,7 +133,6 @@
     max-height: max(124px, 36%);
     pointer-events: auto;
     overflow-y: auto;
-    scrollbar-width: thin;
   }
   /* One chronological stack anchored at its newest edge as live output grows. */
   .tail {
@@ -146,14 +141,13 @@
     display: flex;
     flex-direction: column-reverse;
     overflow-y: auto;
-    scrollbar-width: thin;
   }
   .messages {
     flex: none;
     margin-bottom: auto;
   }
   .fade {
-    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 70%) min(16px, 6%), rgb(0 0 0 / 95%) min(36px, 12%), black min(64px, 20%));
+    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 9%), rgb(0 0 0 / 45%) min(60px, 20%), black min(120px, 36%));
   }
   .clipped,
   .snapshot :global(:is(button, a, input, [role='region'], .collapsible-body[data-state='expanded'])) {
