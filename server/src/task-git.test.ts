@@ -126,13 +126,13 @@ describe('safe task retirement', () => {
     await addWorktree(source, task, base);
   });
 
-  it.each(['staged', 'unstaged', 'untracked', 'ignored', 'assume-unchanged', 'skip-worktree'])('preserves %s edits even after an earlier clean check', async (kind) => {
+  it.each(['staged', 'unstaged', 'untracked', 'assume-unchanged', 'skip-worktree'])('preserves %s edits even after an earlier clean check', async (kind) => {
     await git(task, 'config', 'status.showUntrackedFiles', 'no');
     const expected = await checkRemoval(source, task);
     if (kind === 'assume-unchanged' || kind === 'skip-worktree') {
       await git(task, 'update-index', `--${kind}`, 'file');
     }
-    const name = kind === 'untracked' ? 'new\nfile' : kind === 'ignored' ? 'notes.local' : 'file';
+    const name = kind === 'untracked' ? 'new\nfile' : 'file';
     await writeFile(join(task, name), 'important');
     if (kind === 'staged') {
       await git(task, 'add', name);
@@ -142,7 +142,15 @@ describe('safe task retirement', () => {
     expect(await readFile(join(task, name), 'utf8')).toBe('important');
   });
 
-  it('exempts only exact ignored hub members during preflight, never during deletion', async () => {
+  it('removes a worktree with ignored files and directories', async () => {
+    await mkdir(join(task, 'build.local'));
+    await writeFile(join(task, 'build.local', 'output'), 'generated');
+    await writeFile(join(task, 'cache.local'), 'generated');
+    await removeWorktree(source, task, await checkRemoval(source, task));
+    await expect(readFile(join(task, 'file'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('distinguishes ignored output from hub members and their replacements', async () => {
     await symlink(source, join(task, 'web'));
     await addWorktree(source, join(task, 'api'), base);
     const check = () => checkRemoval(source, task, undefined, ['api', 'web']);
@@ -150,11 +158,8 @@ describe('safe task retirement', () => {
     await expect(removeWorktree(source, task)).rejects.toThrow();
     await mkdir(join(task, 'other'));
     await writeFile(join(task, 'other', 'secret.local'), 'ignored nested file');
-    await expect(check()).rejects.toThrow();
-    await rm(join(task, 'other', 'secret.local'));
     await writeFile(join(task, 'api.local'), 'ignored sibling');
-    await expect(check()).rejects.toThrow();
-    await rm(join(task, 'api.local'));
+    expect(await check()).toBe(base);
     await rm(join(task, 'web'));
     await writeFile(join(task, 'web'), 'ignored replacement');
     await expect(check()).rejects.toThrow();

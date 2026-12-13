@@ -42,7 +42,7 @@ For manual cleanup from Workspaces, **Mark ready to archive** leaves the task ac
 
 Choose **Ready → Archive all ready** and review before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
 
-- Close active sessions and observers. Replaced links or checkouts and uncommitted, untracked, or ignored files block removal.
+- Close active sessions and observers. Replaced links or checkouts, uncommitted changes, and non-ignored untracked files block removal. Archiving deletes Git-ignored files in dedicated checkouts. Back up any you need first.
 - Each dedicated checkout’s tip must be reachable from a local or remote-tracking branch. Alternatively, supply a landed commit reachable from such a branch that contains the tip or matches its Git tree, as after a squash merge. Protect unpublished commits left only in a worktree’s reflog too.
 
 Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup from Workspaces does not change session archive flags.
