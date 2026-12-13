@@ -160,17 +160,9 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', workspacePath: '/work/b', automatic: true });
   });
 
-  it('keeps a manually opened overview visible until a conversation is chosen', async () => {
+  it('opens waiting work even when the user opens Live overview manually', async () => {
     snapshot.rows.push(row('b', 'waiting'));
     rotation.openOverview();
-    await settle();
-    expect(rotation.idle).toBe(true);
-    snapshot.rows.push(row('d', 'done'));
-    emit({ type: 'rotation_changed' });
-    await settle();
-    expect(rotation.idle).toBe(true);
-    rotation.select('a');
-    dispatchHere();
     await settle();
     expect(sessionRegistry.viewedSessionId).toBe('b');
   });

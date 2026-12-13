@@ -26,7 +26,6 @@ class RotationStore {
   snapshot = $state.raw<RotationSnapshot>(empty);
   error = $state<string | null>(null);
   private advance = $state.raw<Advance>();
-  private overviewVisit?: number;
   private timer?: ReturnType<typeof setTimeout>;
   deadline = $state<number>();
   private submissions?: { visit: number; count: number };
@@ -140,12 +139,10 @@ class RotationStore {
     return sessionRegistry.idle;
   }
 
-  /** An explicit visit to the grid stays there, even with a nonempty queue. */
   openOverview(): void {
     this.cancelAdvance();
     this.stopWakeObserver();
     sessionRegistry.goIdle();
-    this.overviewVisit = sessionRegistry.viewVersion;
   }
 
   adoptIdleRoute(): void {
@@ -287,7 +284,7 @@ class RotationStore {
 
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
-    if (this.overviewVisit === sessionRegistry.viewVersion || !this.snapshot.autoAdvance || (!advance && !this.idle)) {
+    if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
       return;
     }
     const source = sessionRegistry.viewedSessionId;

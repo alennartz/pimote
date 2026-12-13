@@ -318,6 +318,12 @@
   });
 </script>
 
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.visibilityState === 'visible' && rotation.idle) void rotation.refresh();
+  }}
+/>
+
 <svelte:window
   onkeydown={(event) => {
     if (!navigating.to && rotationRoute) sessionHistory.keydown(event);
