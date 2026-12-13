@@ -100,7 +100,7 @@
       {/if}
     </div>
     {#if next}
-      <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
+      <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={() => rotation.select(next.id)}>Open next</Button>
     {:else if mobile}
       <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
     {:else}
