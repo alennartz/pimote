@@ -861,9 +861,8 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           followUp: native.getFollowUpMessages?.({ legacyOnly: true }) ?? input.followUp,
         }
       : input;
-    const users = QUEUE_KINDS.flatMap((kind) => ownership.syncFromPi(kind, legacy[kind]));
-    if (users.length && options.kind === 'root') {
-      options.rotationDispatch?.([...new Set(users)]);
+    for (const kind of QUEUE_KINDS) {
+      ownership.syncFromPi(kind, legacy[kind]);
     }
     chat?.refreshQueue(input.steering.length + input.followUp.length);
     return legacy;
@@ -875,7 +874,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     const sdkEvent = input.type === 'queue_update' ? syncQueue(input) : input;
     if (sdkEvent.type === 'queued_user_message_taken') {
-      chat?.takeQueuedMessage(sdkEvent.submission.id);
+      chat?.refreshQueue();
       return;
     }
     if (sdkEvent.type === 'message_persisted') {
@@ -1074,7 +1073,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         const sender = options.kind === 'root' ? caller?.username : undefined;
         const queueKind = input.delivery === 'steer' ? 'steering' : 'followUp';
         const extension = slash && native.extensionRunner?.getCommand?.(slash);
-        const intent = !extension && (caller?.clientId || sender) ? ownership.intend(queueKind, caller?.clientId, input.message, sender) : undefined;
+        const intent = !extension && caller?.clientId ? ownership.intend(queueKind, caller.clientId, input.message) : undefined;
         const context = slash ? undefined : chat?.contextForDirectPrompt();
         let queued = false;
         try {
@@ -1089,6 +1088,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
             }
           });
           queued = outcome === 'queued';
+          if (queued && sender && !closed) {
+            options.rotationDispatch?.([sender]);
+          }
           return outcome;
         } finally {
           if (intent && !queued) {

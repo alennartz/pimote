@@ -128,7 +128,7 @@ describe.each(['root', 'child'] as const)('%s session interactions', (kind) => {
       },
     ]);
     expect(f.native.isStreaming).toBe(false);
-    expect(f.dispatched).toEqual([]);
+    expect(f.dispatched).toEqual(kind === 'root' ? ['Alice', 'Bob'] : []);
   });
 
   it('starts an idle follow-up through the ordinary prompt path', async () => {

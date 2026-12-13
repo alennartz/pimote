@@ -232,14 +232,6 @@ export class SessionChat {
     await this.commit({ ...kickoff, held: false, heldBy: undefined, pausedAtMs: undefined, deadlineMs: Date.now(), error: undefined });
   }
 
-  takeQueuedMessage(submissionId: string): void {
-    const submission = this.running.get(submissionId);
-    if (submission) {
-      this.options.rotationDispatch?.([submission.pending.username]);
-    }
-    this.refreshQueue();
-  }
-
   refreshQueue(size = this.queueSize): void {
     const previous = this.queueSize;
     this.queueSize = size;
@@ -372,6 +364,9 @@ export class SessionChat {
     let outcome: RunningOutcome | undefined;
     try {
       outcome = await this.options.queue(post, delivery);
+      if (outcome === 'queued' && !this.closed) {
+        this.options.rotationDispatch?.([username]);
+      }
       return outcome;
     } finally {
       if (outcome !== 'queued') {

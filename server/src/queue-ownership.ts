@@ -17,7 +17,6 @@ export interface QueueTexts {
 export interface OwnedEntry {
   /** Submitting client, or undefined for input the server queues itself (voice, extensions). */
   clientId: string | undefined;
-  username?: string;
   text: string;
 }
 
@@ -42,8 +41,8 @@ export class QueueOwnership {
 
   /** Record a client submission before pi queues it. Cancel the returned
    *  intent when pi reports any outcome other than `queued`. */
-  intend(kind: QueueKind, clientId: string | undefined, text: string, username?: string): Intent {
-    const intent: Intent = { kind, clientId, text, username };
+  intend(kind: QueueKind, clientId: string, text: string): Intent {
+    const intent: Intent = { kind, clientId, text };
     this.intents.push(intent);
     return intent;
   }
@@ -63,8 +62,7 @@ export class QueueOwnership {
     }
   }
 
-  /** Reconcile pi's legacy queue and return the authors whose messages it took. */
-  syncFromPi(kind: QueueKind, texts: ReadonlyArray<string>): Array<string> {
+  syncFromPi(kind: QueueKind, texts: ReadonlyArray<string>): void {
     const budget = new Map<string, number>();
     for (const text of texts) {
       budget.set(text, (budget.get(text) ?? 0) + 1);
@@ -72,13 +70,9 @@ export class QueueOwnership {
 
     // Pi takes the earliest occurrence of a text but dequeues the latest one.
     const survivors: Array<OwnedEntry> = [];
-    const taken: Array<string> = [];
     for (const entry of this.discarding ? this.owners[kind] : [...this.owners[kind]].reverse()) {
       const count = budget.get(entry.text) ?? 0;
       if (count === 0) {
-        if (!this.discarding && entry.username) {
-          taken.push(entry.username);
-        }
         continue;
       }
       budget.set(entry.text, count - 1);
@@ -93,10 +87,9 @@ export class QueueOwnership {
     // can fail; fall back to the oldest submission of the same kind.
     const additions = texts.slice(survivors.length).map((text): OwnedEntry => {
       const intent = takeFirst(this.intents, (candidate) => candidate.kind === kind && candidate.text === text) ?? takeFirst(this.intents, (candidate) => candidate.kind === kind);
-      return { clientId: intent?.clientId, username: intent?.username, text };
+      return { clientId: intent?.clientId, text };
     });
     this.owners[kind] = [...survivors, ...additions];
-    return taken.reverse();
   }
 
   /** Drop submissions that pi never queued, such as input a handler consumed. */

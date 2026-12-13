@@ -347,7 +347,7 @@ it.each([
   }
 });
 
-it.each(['chat', 'legacy'])('attributes %s input when Pi takes it, never for a recalled steer or a queued follow-up still waiting', async (route) => {
+it.each(['chat', 'legacy'])('advances %s authors at kickoff or queue acceptance, never again on recall or consumption', async (route) => {
   const { session, faux } = await openPi();
   const delivered: Array<string> = [];
   const pending: Array<boolean> = [];
@@ -382,8 +382,11 @@ it.each(['chat', 'legacy'])('attributes %s input when Pi takes it, never for a r
     expect(delivered).toEqual([]);
     await surface.dispatch({ type: 'prompt', message: 'Start.' }, caller('Alice'));
     await started.promise;
+    expect([...delivered].sort()).toEqual(['Alice', 'Bob']);
     await steer('Bob');
+    expect(delivered.slice(2)).toEqual(['Bob']);
     await steer('Reader');
+    expect(delivered.slice(2)).toEqual(['Bob', 'Reader']);
     if (route === 'chat') {
       const submissionId = surface.snapshot().chat!.pending.find((post) => post.username === 'Reader')!.submissionId;
       await surface.dispatch({ type: 'recall_chat_message', submissionId }, caller('Reader'));
@@ -391,14 +394,14 @@ it.each(['chat', 'legacy'])('attributes %s input when Pi takes it, never for a r
       await surface.dispatch({ type: 'dequeue_steering', message: 'Same.' }, caller('Reader'));
     }
     await surface.dispatch(route === 'chat' ? { type: 'submit_chat_message', delivery: 'followUp', message: 'Same.' } : { type: 'follow_up', message: 'Same.' }, caller('Alice'));
-    expect([...delivered].sort()).toEqual(['Alice', 'Bob']);
+    expect(delivered.slice(2)).toEqual(['Bob', 'Reader', 'Alice']);
     expect(pending.at(-1)).toBe(true);
   } finally {
     release.resolve();
     await session.waitForIdle();
   }
-  expect(atRequest.map((users) => users.slice(2))).toEqual([['Bob'], ['Bob', 'Alice']]);
-  expect(delivered).toHaveLength(4);
+  expect(atRequest).toEqual([delivered, delivered]);
+  expect(delivered).toHaveLength(5);
   expect(pending.at(-1)).toBe(false);
 });
 
