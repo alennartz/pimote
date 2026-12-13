@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
+  import MessagesSquare from '@lucide/svelte/icons/messages-square';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -133,6 +135,9 @@
 
 <div class="viewer">
   <header>
+    <a class="return" href={resolve('/sessions/[sessionId]', { sessionId })} data-sveltekit-replacestate title="Return to conversation" aria-label="Return to conversation">
+      <MessagesSquare size={16} /> Chat
+    </a>
     <div class="switchers">
       <label class="switch" title={name || 'Browser'}>
         <i class:live={!!stream.frame}></i><span>{name || 'Browser'}</span><ChevronDown size={14} />
@@ -398,6 +403,20 @@
   button:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .return {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 38px;
+    padding: 0 8px;
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .return:hover {
+    background: var(--surface-hover);
   }
   .switchers {
     max-width: 36%;

@@ -63,7 +63,7 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 ## Shared browser
 
-With Vercel’s `agent-browser` CLI (0.45.0 or later) and Chromium installed on the server, a **Browser** link appears in the session header when the agent opens a local browser. Open it in a separate tab or on another display. The viewer follows the active browser tab, not the conversation selected elsewhere. Use the session menu to switch between named browsers.
+With Vercel’s `agent-browser` CLI (0.45.0 or later) and Chromium installed on the server, a **Browser** link appears in the session header when the agent opens a local browser. On mobile it opens in place, so your device’s Back gesture returns to the conversation. On desktop it opens in a separate tab. Choose **Chat** in the viewer to return to the conversation on either device. The navigation arrows control the remote page. The viewer follows the active browser tab, not the conversation selected elsewhere. Use the session menu to switch between named browsers.
 
 **Browse** sends input to the same page the agent controls. Neither side pauses the other. **Feedback** lets you pick an element, select its parent, or drag over an area. Add comments to send together. Each screenshot is taken at selection time; sending shares the annotated images and page context with the originating conversation. Check for sensitive content before sending. Closing the viewer does not close the browser.
 

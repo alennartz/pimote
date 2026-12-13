@@ -25,6 +25,7 @@ export async function browserShell(services: AgentSessionServices): Promise<Crea
       promptGuidelines: [
         ...(bash.promptGuidelines ?? []),
         'When using agent-browser through bash, the user can watch and interact concurrently in Pimote and send annotated feedback.',
+        'After addressing browser feedback, verify the change in the shared browser using agent-browser through bash; prefer hot reload and refresh the relevant tab only when safe to preserve user state.',
       ],
     },
   ];

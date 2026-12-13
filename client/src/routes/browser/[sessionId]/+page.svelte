@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import BrowserViewer from '#lib/browser/BrowserViewer.svelte';
   import { uploadImages } from '#lib/image-upload.js';
@@ -23,7 +24,9 @@
 </script>
 
 {#if connection.ready && !connection.subscribedSessions.has(sessionId)}
-  <div class="text-muted-foreground grid h-full place-items-center p-6 text-center">Open the originating session in Pimote to view its browser.</div>
+  <div class="text-muted-foreground grid h-full place-items-center p-6 text-center">
+    <a class="underline" href={resolve('/sessions/[sessionId]', { sessionId })} data-sveltekit-replacestate>Return to conversation</a>
+  </div>
 {:else}
   <BrowserViewer {sessionId} names={directory?.names ?? []} {connect} {deliver} />
 {/if}
