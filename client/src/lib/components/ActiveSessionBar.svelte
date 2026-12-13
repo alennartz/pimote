@@ -2,7 +2,6 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-  import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
@@ -27,30 +26,30 @@
   const next = $derived(queue?.next);
   let panel = $state<Panel | null>(null);
 
-  function toggle(kind: 'working' | 'done') {
-    panel = panel?.kind === kind ? null : { kind };
+  function cycleDone() {
+    panel = null;
+    const { done } = view.groups;
+    const index = done.findIndex((entry) => entry === view.current);
+    const target = done[index + 1] ?? done[0];
+    if (target && target !== view.current) rotation.select(target.id);
   }
 </script>
 
 <RotationDecision {view} />
 {#if isMobileViewport()}
   <nav aria-label="Sessions" data-rotation-bar class="border-border flex shrink-0 items-center gap-px border-y px-1.5 py-px text-sm font-medium">
-    {#if !rotation.idle}
-      <button type="button" class="text-muted-foreground" aria-label="Live overview" title="Live overview" onclick={() => rotation.openOverview()}>
-        <LayoutGrid class="size-[17px]" />
-      </button>
-    {/if}
     <button
       type="button"
       class="text-status-active"
-      aria-label="Working"
+      aria-label="Live overview"
       aria-describedby="{id}-working"
-      aria-haspopup="dialog"
-      aria-expanded={panel?.kind === 'working'}
-      onclick={() => toggle('working')}
-      {@attach rotationGesture('bar', () => (panel = { kind: 'working' }))}
+      disabled={rotation.idle}
+      onclick={() => {
+        panel = null;
+        rotation.openOverview();
+      }}
     >
-      <LoaderCircle class="size-[17px]" /><span id="{id}-working">{view.groups.working.length}</span>
+      <LoaderCircle class="size-[17px]" /><span id="{id}-working">{view.groups.working.length}<span class="sr-only"> working</span></span>
     </button>
     <button
       type="button"
@@ -76,14 +75,15 @@
     <button
       type="button"
       class="text-status-connected"
-      aria-label="Done"
+      aria-label="Next done session"
       aria-describedby="{id}-done"
+      disabled={!view.groups.done.length}
       aria-haspopup="dialog"
       aria-expanded={panel?.kind === 'done'}
-      onclick={() => toggle('done')}
+      onclick={cycleDone}
       {@attach rotationGesture('bar', () => (panel = { kind: 'done' }))}
     >
-      <CircleCheck class="size-[17px]" /><span id="{id}-done">{view.groups.done.length}</span>
+      <CircleCheck class="size-[17px]" /><span id="{id}-done">{view.groups.done.length}<span class="sr-only"> done. Swipe up or press Arrow Up to open the list</span></span>
     </button>
     {#if view.current?.row}
       {@const row = view.current.row}

@@ -108,6 +108,23 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
+  it('cycles through Done, skips parked sessions and returns to priority work on a center tap', async () => {
+    add('Review', 'waiting', 1);
+    add('First', 'done', 10);
+    add('Later', 'done', 8, { park: { kind: 'manual' } });
+    add('Second', 'done', 5);
+    add('Third', 'done', 2);
+    sessionRegistry.switchTo('Review');
+    await render();
+    for (const name of ['First', 'Second', 'Third', 'First']) {
+      rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
+      await click('Next done session');
+      expect(rotation.select).toHaveBeenLastCalledWith(name);
+    }
+    await click('Next: Review');
+    expect(rotation.select).toHaveBeenLastCalledWith('Review');
+  });
+
   it('opens a finished review ahead of a draft', async () => {
     add('Idea', 'draft', 10);
     add('Finished', 'done', 3);
@@ -131,9 +148,7 @@ describe('session rotation', () => {
     expect(document.body.textContent).toMatch(/Reading.*Oldest.*Recent.*Later/);
     expect(document.body.textContent).not.toMatch(/Finished|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
-    await click('Working');
-    expect(document.body.textContent).toContain('Busy');
-    await swipe('Done', 0, -50);
+    await swipe('Next done session', 0, -50);
     expect(document.body.textContent).toContain('Finished');
     expect(document.body.textContent).not.toContain('Busy');
     expect(rotation.select).not.toHaveBeenCalled();
@@ -230,9 +245,9 @@ describe('session rotation', () => {
   it('offers Close without an empty invite action on a long-pressed row', async () => {
     vi.useFakeTimers();
     vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { users: [] } });
-    add('Busy', 'working', 2);
+    add('Busy', 'done', 2);
     await render();
-    await click('Working');
+    await swipe('Next done session', 0, -50);
     pointer(button('Busy'), 'pointerdown');
     await vi.advanceTimersByTimeAsync(650);
     expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: 'Busy' });
@@ -247,7 +262,7 @@ describe('session rotation', () => {
     add('Archive one', 'done', 2);
     add('Last', 'done', 1, { task: { ...task, remaining: 1 } });
     await render();
-    await click('Done');
+    await swipe('Next done session', 0, -50);
     await swipe('Detach', -130);
     expect(rotation.close).toHaveBeenCalledWith('Detach');
     await swipe('Archive one', 130);
@@ -428,9 +443,8 @@ describe('session rotation', () => {
     await render();
     expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
     expect(button('Next: Review').textContent).toContain('1 waiting');
-    await click('Working');
-    expect(document.body.textContent).toContain('Busy');
-    await click('Done');
+    expect(button('Live overview').textContent).toContain('1');
+    await swipe('Next done session', 0, -50);
     expect(document.body.textContent).toContain('Finished');
     await swipe('Next: Review', 0, -50);
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
@@ -440,10 +454,19 @@ describe('session rotation', () => {
     expect(rotation.openOverview).toHaveBeenCalledOnce();
   });
 
-  it.each(['desktop', 'mobile'])('omits the Live shortcut when already on the overview on %s', async (screen) => {
-    mobile.mockReturnValue(screen === 'mobile');
+  it('keeps the working count on the mobile overview without reopening it', async () => {
+    add('Busy', 'working', 2);
     rotation.idle = true;
-    await render(screen === 'mobile' ? ActiveSessionBar : (await import('./RotationRail.svelte')).default);
+    await render();
+    await click('Live overview');
+    expect(button('Live overview').textContent).toContain('1');
+    expect(rotation.openOverview).not.toHaveBeenCalled();
+  });
+
+  it('omits the desktop Live shortcut when already on the overview', async () => {
+    mobile.mockReturnValue(false);
+    rotation.idle = true;
+    await render((await import('./RotationRail.svelte')).default);
     expect(document.querySelector('[aria-label="Live overview"]')).toBeNull();
   });
 
@@ -475,11 +498,11 @@ describe('session rotation', () => {
   });
 
   it('invites a connected user from a row context menu, not from the selected session', async () => {
-    add('Busy', 'working', 3);
+    add('Busy', 'done', 3);
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
     await render();
-    await click('Working');
+    await swipe('Next done session', 0, -50);
     button('Busy').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await vi.waitFor(() => expect(document.body.textContent).toContain('Invite to chat'));
     await click('Invite to chat');

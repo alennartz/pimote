@@ -20,9 +20,7 @@
   let deleteError = $state('');
   let busy = $state(false);
   const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
-  const title = $derived(
-    panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'working' ? 'Working' : panel?.kind === 'done' ? 'Done' : 'Your rotation',
-  );
+  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'done' ? 'Done' : 'Your rotation');
 
   $effect(() => {
     if (panel && 'id' in panel && (!target || (panel.kind === 'park' && target.row?.park))) dismiss();
@@ -103,7 +101,7 @@
       {/if}
     </div>
     <RotationGroups {view} groups={['waiting', 'draft', 'parked']} {menu} {dismiss} surface="bg-popover" />
-  {:else if panel?.kind === 'done' || panel?.kind === 'working'}
+  {:else if panel?.kind === 'done'}
     <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} surface="bg-popover" />
   {:else if target}
     {@const entry = target}

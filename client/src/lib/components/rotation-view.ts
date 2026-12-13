@@ -8,7 +8,7 @@ import { rotation } from '#lib/stores/rotation.svelte.js';
 import type { MenuAnchor } from './rotation-gesture.js';
 
 export type Group = RotationPhase | 'parked';
-export type Panel = { kind: 'working' | 'queue' | 'done' } | { kind: 'park'; id: string } | { kind: 'actions'; id: string; anchor?: MenuAnchor };
+export type Panel = { kind: 'queue' | 'done' } | { kind: 'park'; id: string } | { kind: 'actions'; id: string; anchor?: MenuAnchor };
 export interface Entry {
   id: string;
   name: string;
