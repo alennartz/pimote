@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
@@ -180,7 +181,13 @@ async function requireClean(path: string, gitDir: string, memberNames: Array<str
         continue;
       }
     }
-    const kind = entry.startsWith('!! ') ? 'Ignored file' : entry.startsWith('?? ') ? 'Untracked file' : 'Uncommitted changes';
+    if (entry.startsWith('!! ')) {
+      if (memberNames.includes(name) || (entry.endsWith('/') && existsSync(join(path, name, '.git')))) {
+        throw new Error(`Unexpected hub member or nested checkout: ${name}`);
+      }
+      continue;
+    }
+    const kind = entry.startsWith('?? ') ? 'Untracked file' : 'Uncommitted changes';
     throw new Error(`${kind}: ${name}`);
   }
   // Git status can suppress local changes to assume-unchanged or skip-worktree paths.
