@@ -25,11 +25,11 @@ export function isAdvanceDelay(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 60;
 }
 
-export type CostBands = readonly [number, number, number];
-export const defaultCostBands: CostBands = [0.07, 0.33, 1.64];
+export type CostBands = readonly [number, number, number, number];
+export const defaultCostBands: CostBands = [1, 3, 10, 30];
 
 export function isCostBands(value: unknown): value is CostBands {
-  if (!Array.isArray(value) || value.length !== 3) {
+  if (!Array.isArray(value) || value.length !== defaultCostBands.length) {
     return false;
   }
   let previous = 0;

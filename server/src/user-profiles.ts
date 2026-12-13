@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { defaultAdvanceDelay, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
+import { defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
 import type { CostBands, RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
@@ -47,6 +47,18 @@ function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean
     return !!row.park || !!row.locked;
   });
   return changed;
+}
+
+function parseCostBands(value: ProfileJsonValue | undefined): CostBands | undefined {
+  if (isCostBands(value)) {
+    return value;
+  }
+  // Keep the user's original three cutoffs when adding the very-high tier.
+  if (!isProfileJsonArray(value) || value.length !== 3 || typeof value[2] !== 'number') {
+    return undefined;
+  }
+  const extended = [...value, value[2] < defaultCostBands[3] ? defaultCostBands[3] : value[2] * 3];
+  return isCostBands(extended) ? extended : undefined;
 }
 
 function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<SessionSchedule> {
@@ -213,11 +225,10 @@ function parseDocument(raw: string): ProfileDocument {
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
-      const costBands = profileProperty(candidate, 'costBands');
       users[name] = {
         sessions: rawSessions,
         delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
-        costBands: isCostBands(costBands) ? costBands : undefined,
+        costBands: parseCostBands(profileProperty(candidate, 'costBands')),
         autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
         schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
         views: parseViews(profileProperty(candidate, 'views')),

@@ -35,9 +35,12 @@
   const cost = $derived(node ? node.usage?.cost : session.lifetimeCostUsd);
   const price = $derived(cost == null ? null : formatCostUsd(cost));
   const band = $derived.by(() => {
-    if (!cost) return 'none';
-    const [low, mid, high] = rotation.snapshot.costBands ?? defaultCostBands;
-    return cost < low ? 'low' : cost < mid ? 'typical' : cost < high ? 'elevated' : 'high';
+    if (cost == null) return;
+    const [typical, elevated, high, veryHigh] = rotation.snapshot.costBands ?? defaultCostBands;
+    if (cost < typical) return 'low';
+    if (cost < elevated) return 'typical';
+    if (cost < high) return 'elevated';
+    return cost < veryHigh ? 'high' : 'very-high';
   });
   const tokens = $derived(node ? node.usage : session.usageBreakdown?.tokens);
 
@@ -224,9 +227,12 @@
     --price-color: var(--status-active);
   }
   .price[data-band='elevated'] {
-    --price-color: var(--status-reconnecting);
+    --price-color: var(--custom-foreground);
   }
   .price[data-band='high'] {
+    --price-color: var(--status-reconnecting);
+  }
+  .price[data-band='very-high'] {
     --price-color: var(--error-foreground);
   }
   .context {

@@ -139,16 +139,21 @@ it('replaces a rendered edit diff with the live Bash output without repeating cu
 
 it('updates total cost and its color band when spending or profile preferences change', async () => {
   const session = sessionRegistry.sessions[root];
-  session.lifetimeCostUsd = 3;
-  rotation.snapshot = { ...rotation.snapshot, costBands: [1, 2, 5] };
+  for (const [cost, band] of [
+    [0.99, 'low'],
+    [1, 'typical'],
+    [3, 'elevated'],
+    [10, 'high'],
+    [29.99, 'high'],
+    [30, 'very-high'],
+  ] as const) {
+    session.lifetimeCostUsd = cost;
+    await tick();
+    expect(document.querySelector(`[aria-label="Total cost: $${cost.toFixed(2)}"]`)?.getAttribute('data-band')).toBe(band);
+  }
+  rotation.snapshot = { ...rotation.snapshot, costBands: [10, 20, 50, 100] };
   await tick();
-  expect(document.querySelector('[aria-label="Total cost: $3.00"]')?.getAttribute('data-band')).toBe('elevated');
-  session.lifetimeCostUsd = 5;
-  await tick();
-  expect(document.querySelector('[aria-label="Total cost: $5.00"]')?.getAttribute('data-band')).toBe('high');
-  rotation.snapshot = { ...rotation.snapshot, costBands: [10, 20, 50] };
-  await tick();
-  expect(document.querySelector('[aria-label="Total cost: $5.00"]')?.getAttribute('data-band')).toBe('low');
+  expect(document.querySelector('[aria-label="Total cost: $30.00"]')?.getAttribute('data-band')).toBe('elevated');
 });
 
 it('adds recorded changes and usage in a large tile without reloading Git data as the agent streams', async () => {

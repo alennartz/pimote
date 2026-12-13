@@ -106,21 +106,20 @@ describe('Settings dialog rendering', () => {
     const store = await render('mobile');
     await store.loadManifest();
     await choosePane('User');
-    const high = document.querySelector<HTMLInputElement>('[aria-label="High cost in USD"]')!;
-    const initial = high.value;
+    const high = document.querySelector<HTMLInputElement>('[aria-label="Very high cost in USD"]')!;
     high.value = '0.01';
     high.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     expect(button('Save').disabled).toBe(true);
     button('Reset to defaults').click();
     await tick();
-    expect(high.value).toBe(initial);
+    expect(high.value).toBe('30');
     high.value = '50';
     high.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     button('Save').click();
     await tick();
-    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'preferences', costBands: [expect.any(Number), expect.any(Number), 50] });
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'preferences', costBands: [1, 3, 10, 50] });
   });
 
   it('does not render a floating trigger', async () => {

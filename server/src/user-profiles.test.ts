@@ -32,6 +32,14 @@ describe('UserProfiles — boot', () => {
     expect(profiles.summaries()).toEqual([]);
   });
 
+  it('preserves earlier custom cost cutoffs when adding a fourth threshold', async () => {
+    await writeFile(storePath(), JSON.stringify({ version: 1, users: { alice: { sessions: [], costBands: [2, 4, 8] }, bob: { sessions: [], costBands: [5, 20, 50] } } }));
+    const profiles = new UserProfiles(storePath());
+    await profiles.load();
+    expect(profiles.costBands('alice')).toEqual([2, 4, 8, 30]);
+    expect(profiles.costBands('bob')).toEqual([5, 20, 50, 150]);
+  });
+
   it('degrades a corrupt profile file to an empty store', async () => {
     await writeFile(storePath(), '{broken json', 'utf8');
     const profiles = new UserProfiles(storePath());
