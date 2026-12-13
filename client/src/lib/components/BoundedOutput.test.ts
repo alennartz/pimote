@@ -122,6 +122,31 @@ describe('BoundedOutput', () => {
     expect(target.textContent).toContain('Show less');
   });
 
+  it('shows a collapsed preview when live output finishes', async () => {
+    const target = document.createElement('div');
+    const streaming = fromStore(writable(true));
+    const component = mount(BoundedOutput, {
+      target,
+      props: {
+        text: Array.from({ length: 11 }, (_, index) => `line ${index + 1}`).join('\n'),
+        bounded: true,
+        get streaming() {
+          return streaming.current;
+        },
+      },
+    });
+    destroy = () => unmount(component);
+    await tick();
+    expect(target.textContent).toContain('line 11');
+
+    streaming.current = false;
+    await tick();
+    expect(target.textContent).not.toContain('line 11');
+    showMoreButton(target)!.click();
+    await tick();
+    expect(target.textContent).toContain('line 11');
+  });
+
   it('copies the full text even when the view is collapsed', async () => {
     const writes = stubClipboard();
     const text = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n');

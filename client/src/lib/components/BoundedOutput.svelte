@@ -29,9 +29,6 @@
     heading?: Snippet;
   } = $props();
 
-  // Auto-expand while streaming so users can follow live output. The block
-  // stays open afterwards and folds the first time it fully scrolls out of
-  // view, matching the other streaming blocks.
   let expanded = $state(false);
   let contentEl: HTMLPreElement | undefined = $state();
   let bodyEl = $state<HTMLDivElement | null>(null);
@@ -52,9 +49,7 @@
   // Counted without materializing the line array: output deltas arrive many
   // times per second and the buffer can reach the live-output cap.
   let lineCount = $derived.by(() => {
-    // The content auto-expands while streaming, so its collapse count is not
-    // observable until it settles. Avoid rescanning the growing buffer per
-    // delta; count once on the settled value.
+    // Live output follows the tail without a toggle. Count only once it settles.
     if (streaming) return 0;
     let count = 1;
     for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) count += 1;
@@ -160,7 +155,7 @@
     collapsedHeight="160px"
     alwaysCapped={bounded}
     detectOverflow={bounded && !streaming}
-    autoExpand={streaming}
+    autoExpand={streaming && !bounded}
     autoCollapseOffscreen
   >
     {#snippet body()}
