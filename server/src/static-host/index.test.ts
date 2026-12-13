@@ -156,9 +156,8 @@ describe('createStaticHostExtension', () => {
     const tool = pi.toolDefs.find((t) => t.name === 'pimote_static_host')!;
     const guidelines = tool.promptGuidelines ?? [];
     const guidance = guidelines.join('\n');
-    expect(guidance).toMatch(/roughly 300\+ words.*several paragraphs.*multiple sections/);
-    expect(guidance).toMatch(/standalone reports, dashboards, or custom interactions/);
-    expect(guidance).toMatch(/brief, unstructured text answers, use chat/);
+    expect(guidance).toContain('pimote_render');
+    expect(guidance).not.toMatch(/\d+\+? words/);
     expect(guidance).toMatch(/without a separate permission request/);
     expect(guidance).toMatch(/one-to-three-sentence summary plus the card/);
     expect(guidance).toMatch(/Before authoring.*read the static report design guide.*<pimote-docs>/);

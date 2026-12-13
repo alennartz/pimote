@@ -10,7 +10,8 @@ export const inlineVisualExtension: ExtensionFactory = (pi) => {
     exposure: 'model-only',
     promptSnippet: 'Show a native chart or metric cards directly in chat.',
     promptGuidelines: [
-      'For a compact comparison, trend, or set of key figures, use pimote_render instead of writing HTML or hosting a report.',
+      'For any numerical data, always use pimote_render rather than listing figures in prose: bars for comparisons, lines for trends, and metric cards for individual values.',
+      'For visual answers, prefer pimote_render over a standalone report.',
       'After pimote_render, explain the takeaway briefly without repeating every value.',
     ],
     description: 'Display one native visual in the transcript without files, HTML, or navigation. Returns a confirmation.',

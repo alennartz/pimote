@@ -1,9 +1,8 @@
-export const STATIC_HOST_TOOL_SNIPPET = 'Publish HTML reports for browser reading instead of chat.';
+export const STATIC_HOST_TOOL_SNIPPET = 'Publish standalone HTML reports, mockups, and interactive pages.';
 
 export const STATIC_HOST_TOOL_GUIDELINES = [
-  'For answers of roughly 300+ words, several paragraphs, or multiple sections, use pimote_static_host instead of long chat.',
-  'For standalone reports, dashboards, or custom interactions beyond a native chat visual, use pimote_static_host.',
-  'For brief, unstructured text answers, use chat instead of pimote_static_host.',
+  'For a requested standalone report or a visual that needs a custom layout or interaction beyond pimote_render, use pimote_static_host.',
+  'For text answers, use chat rather than choosing pimote_static_host based on length alone.',
   'For reports routed to pimote_static_host, proceed without a separate permission request.',
   'After pimote_static_host publishes a report, keep chat to a one-to-three-sentence summary plus the card.',
   'Before authoring a pimote_static_host report, read the static report design guide listed in the <pimote-docs> section.',

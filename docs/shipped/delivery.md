@@ -6,7 +6,9 @@ Two tools put files in front of the reader: `pimote_static_host` serves an HTML 
 
 ## Show a chart or metric cards in chat
 
-Use `pimote_render` for a compact visual that belongs in the conversation. Pimote draws it from data in the transcript. It needs no files, HTML, or panel entry.
+Present numerical data with `pimote_render`, not in prose. Use bars for comparisons, lines for trends, and metric cards even for a single figure. Use prose to explain what the numbers mean.
+
+Prefer inline visuals over standalone reports. Pimote draws them from data in the transcript without files, HTML, or panel entries.
 
 ```json
 {
@@ -34,6 +36,8 @@ Use `bar` for up to 24 categories or `line` for 2–24 equally spaced points in 
 ```
 
 ## Host a report
+
+Use `pimote_static_host` when the reader asks for a standalone report or the content needs a custom layout or interaction that inline visuals cannot provide.
 
 ```text
 pimote_static_host { slug: "build-report", folder: "/srv/work/report", title: "Build report", tag: "weekly", color: "success" }
