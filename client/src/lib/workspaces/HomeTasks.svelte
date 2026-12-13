@@ -173,16 +173,6 @@
   });
 
   $effect(() => {
-    if (target?.kind === 'tasks') {
-      selectTab('active', target.primary);
-      all = true;
-      void tick().then(() => {
-        section?.focus({ preventScroll: true });
-        section?.scrollIntoView({ block: 'start' });
-      });
-      onHandled?.();
-      return;
-    }
     if (target?.kind !== 'task' || !connected) {
       reveal = undefined;
       return;
@@ -296,7 +286,7 @@
 </script>
 
 {#if !query || !connected || loading || listError || error || index?.total}
-  <section tabindex="-1" aria-label="Tasks" bind:this={section} class="@container min-w-0 text-sm">
+  <section aria-label="Tasks" bind:this={section} class="@container min-w-0 text-sm">
     <fieldset disabled={!connected || busy} class="min-w-0" aria-busy={busy}>
       {#if query}
         <h2 class="mb-2 text-lg font-semibold tracking-tight">Tasks <span class="text-muted-foreground text-[13px] font-normal">{index?.total ?? ''}</span></h2>

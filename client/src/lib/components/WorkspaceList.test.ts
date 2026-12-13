@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { listWorkspacesData } from '../../test/workspace-fixtures.js';
-import { onRotationLauncherRequest } from '#lib/launcher/rotation-launcher.js';
-import { homeNavigation } from '#lib/home/navigation.svelte.js';
+import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import type { HomeTarget } from '#lib/home/navigation.svelte.js';
 import type { WorkspaceInfo, RepoInfo, SessionInfo } from '@pimote/shared';
 
@@ -337,55 +336,45 @@ describe('workspace rows', () => {
     expect(target.querySelector('[title="1 open session"]')).not.toBeNull();
   });
 
-  it('keeps open sessions ahead of history even when they are older than the preview', async () => {
+  it('orders all sessions by who has them open, then recency, with archived sessions last when enabled', async () => {
+    const closed = Array.from({ length: 10 }, (_, i) => ({ ...idleSession, id: String(i), name: 'Past ' + i }));
+    const shared = { ...activeSession, openUsers: ['Lee', userIdentity.connectionName] };
     const other = { ...idleSession, id: 'other', name: 'Other session', openUsers: ['Sam'] };
-    const history = Array.from({ length: 10 }, (_, i) => ({ ...idleSession, id: String(i), name: 'Past ' + i }));
-    workspaceStore.sessions.set(alpha.path, [...history, activeSession, other]);
+    const recent = { ...other, id: 'recent', name: 'Recent', modified: '2026-02-01T00:00:00Z' };
+    const archived = { ...recent, id: 'archive', name: 'Old work', archived: true };
+    workspaceStore.sessions.set(alpha.path, [archived, ...closed, other, recent, shared]);
     destroy = render();
     await tick();
     nameButton(alpha.path).click();
     await tick();
-    expect(shows('Active session')).toBe(true);
-    expect(shows('Open · Sam')).toBe(true);
-    expect(target.textContent.indexOf('Other session')).toBeLessThan(target.textContent.indexOf('Past 0'));
-    expect(shows('Past 9')).toBe(false);
-    const more = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('more sessions'))!;
-    more.click();
+    const rows = () => [...target.querySelectorAll('button[data-home-result]')].slice(1).map((row) => row.textContent);
+    expect(rows()).toHaveLength(13);
+    expect(rows()[0]).toContain('Active session');
+    expect(rows()[0]).toContain('You, Lee');
+    expect(rows()[1]).toContain('Recent');
+    expect(rows()[2]).toContain('Other session');
+    expect(rows()[2]).toContain('Sam');
+    expect(shows('Old work')).toBe(false);
+    workspaceStore.showArchived = true;
     await tick();
-    expect(shows('Past 9')).toBe(true);
+    expect(rows().at(-1)).toContain('Old work');
+    nameButton(alpha.path).click();
+    await tick();
+    expect(rows()).toHaveLength(0);
   });
 
-  it('does not advertise archived tasks on primary workspaces', async () => {
-    workspaceStore.workspaces = [{ ...alpha, taskCount: 0, archivedTaskCount: 3 }];
+  it('starts a session from the collapsed header without advertising tasks', async () => {
+    workspaceStore.workspaces = [{ ...alpha, taskCount: 2, archivedTaskCount: 3 }];
     destroy = render();
     await tick();
-    expect(nameButton(alpha.path).textContent).not.toMatch(/archived/i);
-  });
-
-  it('keeps the task count inline, with scoped creation and original-file sessions in the expander', async () => {
-    workspaceStore.workspaces = [{ ...alpha, taskCount: 2 }];
-    const launch = vi.fn();
-    const stop = onRotationLauncherRequest(launch);
-    try {
-      destroy = render();
-      await tick();
-      expect(shows('2 tasks')).toBe(true);
-      target.querySelector<HTMLButtonElement>('button[aria-label="View 2 tasks in alpha"]')!.click();
-      await tick();
-      expect(homeNavigation.target).toEqual({ kind: 'tasks', primary: alpha.path });
-      homeNavigation.target = undefined;
-      expect(shows('New task')).toBe(false);
-      nameButton(alpha.path).click();
-      await tick();
-      expect(shows('Active tasks')).toBe(false);
-      expect(shows('Active session')).toBe(true);
-      target.querySelector<HTMLButtonElement>('button[aria-label="New task in alpha"]')!.click();
-      expect(launch).toHaveBeenCalledWith({ view: 'create', primary: alpha.path });
-      target.querySelector<HTMLButtonElement>('button[aria-label="New session in alpha"]')!.click();
-      await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
-    } finally {
-      stop();
-    }
+    expect(shows('2 tasks')).toBe(false);
+    target.querySelector<HTMLButtonElement>('button[aria-label="New session in alpha"]')!.click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
+    expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');
+    nameButton(alpha.path).click();
+    await tick();
+    expect(shows('New task')).toBe(false);
+    expect(target.querySelectorAll('button[aria-label="New session in alpha"]')).toHaveLength(1);
   });
 
   it('expands when clicking the row, not just the name', async () => {

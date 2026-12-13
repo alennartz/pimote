@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { RepoInfo, WorkspaceInfo } from '@pimote/shared';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import { showHome } from '#lib/home/navigation.svelte.js';
+  import Plus from '@lucide/svelte/icons/plus';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import Star from '@lucide/svelte/icons/star';
   import X from '@lucide/svelte/icons/x';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
@@ -14,6 +15,7 @@
     expanded,
     searching,
     toggle,
+    startSession,
     favorite,
     removeTag,
     items,
@@ -23,6 +25,7 @@
     expanded: boolean;
     searching: boolean;
     toggle: () => void;
+    startSession: () => void;
     favorite: () => void;
     removeTag: (tag: string) => void;
     items: ActionItem[];
@@ -63,34 +66,19 @@
     class="hover:bg-accent/60 relative flex min-h-[60px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left select-none max-md:gap-1.5 max-md:px-0.5 max-md:py-3"
   >
     <div class="min-w-0 flex-1">
-      <div class="flex flex-wrap items-center gap-x-2">
-        <button
-          type="button"
-          class="flex min-w-0 cursor-pointer items-center gap-2.5 text-left text-sm max-md:gap-1.5 max-md:text-[15px]"
-          title={workspace.missing ? 'Open — its source will create this workspace' : workspace.path}
-          aria-expanded={workspace.missing ? undefined : expanded}
-          data-home-result
-        >
-          <ChevronRight class="text-muted-foreground size-4 shrink-0 {expanded ? 'rotate-90' : ''}" />
-          <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
-          <span class="min-w-0 leading-5 wrap-anywhere">
-            <span class="font-medium" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
-          </span>
-        </button>
-        {#if workspace.taskCount}
-          <button
-            type="button"
-            class="text-primary hover:bg-primary/10 inline-flex min-h-7 cursor-pointer items-center rounded-md px-1.5 text-xs font-medium whitespace-nowrap underline underline-offset-4 max-md:min-h-9"
-            aria-label="View {workspace.taskCount} {workspace.taskCount === 1 ? 'task' : 'tasks'} in {name}"
-            onclick={(event) => {
-              event.stopPropagation();
-              showHome({ kind: 'tasks', primary: workspace.path });
-            }}
-          >
-            {`${workspace.taskCount} ${workspace.taskCount === 1 ? 'task' : 'tasks'}`}
-          </button>
-        {/if}
-      </div>
+      <button
+        type="button"
+        class="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-left text-sm max-md:gap-1.5 max-md:text-[15px]"
+        title={workspace.missing ? 'Open — its source will create this workspace' : workspace.path}
+        aria-expanded={workspace.missing ? undefined : expanded}
+        data-home-result
+      >
+        <ChevronRight class="text-muted-foreground size-4 shrink-0 {expanded ? 'rotate-90' : ''}" />
+        <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
+        <span class="min-w-0 leading-5 wrap-anywhere">
+          <span class="font-medium" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
+        </span>
+      </button>
       <div class="ml-[52px] max-md:ml-12">
         {#if workspace.nature === 'persona' && workspace.persona?.description}
           <span class="text-muted-foreground mt-0.5 block text-xs wrap-anywhere" class:truncate={!expanded}>{workspace.persona.description}</span>
@@ -130,8 +118,22 @@
         {/if}
       </div>
     </div>
-    <WorkspaceActivity count={workspace.openSessionCount ?? workspace.activeSessionCount} users={workspace.openUsers} />
+    {#if !expanded}
+      <WorkspaceActivity count={workspace.openSessionCount ?? workspace.activeSessionCount} users={workspace.openUsers} />
+    {/if}
   </div>
+  {#if !workspace.missing && !workspace.archived}
+    <button
+      type="button"
+      class="text-primary bg-primary/10 hover:bg-primary/15 inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-2.5 text-[13px] font-medium disabled:opacity-50 max-md:size-11 max-md:p-0"
+      title="New session in {name}"
+      aria-label="New session in {name}"
+      disabled={connection.status !== 'connected'}
+      onclick={startSession}
+    >
+      <Plus class="size-4 max-md:size-5" /><span class="max-md:sr-only">New session</span>
+    </button>
+  {/if}
   <button
     class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:size-11"
     title={workspace.favorite ? 'Unfavorite' : 'Favorite'}

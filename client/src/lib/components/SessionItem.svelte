@@ -7,7 +7,7 @@
   import { rotationView } from './rotation-view.js';
   import RotationParking from './RotationParking.svelte';
   import MessageSquare from '@lucide/svelte/icons/message-square';
-  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import Clock from '@lucide/svelte/icons/clock';
   import { resolve } from '$app/paths';
   import type { ChangeHistorySummary, ListChangeHistoriesResponseData, SessionInfo } from '@pimote/shared';
@@ -44,12 +44,15 @@
 
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
   const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.sessionId === session.id) : undefined);
-  const openUsers = $derived(openUsersLabel(session.openUsers));
-  const isOpen = $derived(!session.archived && !readOnly && (isActive || !!openUsers || (!session.openUsers && !!session.liveStatus)));
+  const openUsers = $derived.by(() => {
+    const users = session.openUsers ?? [];
+    const me = userIdentity.connectionName;
+    return openUsersLabel(compact && isActive && !users.includes(me) ? [me, ...users] : users);
+  });
   const status = $derived.by(() => {
     if (session.archived) return 'Archived';
     if (readOnly) return 'Read only';
-    if (!isOpen) return 'Closed';
+    if (!isActive && !openUsers && (session.openUsers || !session.liveStatus)) return 'Closed';
     const phase = queueRow?.park ? 'parked' : queueRow?.phase;
     return ['Open', openUsers, phase && phase[0].toUpperCase() + phase.slice(1)].filter(Boolean).join(' · ');
   });
@@ -233,21 +236,23 @@
           onclick={openSession}
           {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
         >
-          <MessageSquare class="size-4 shrink-0 {compact && isOpen ? 'text-primary' : 'text-muted-foreground'}" />
+          <MessageSquare class="size-4 shrink-0 {compact && openUsers && !session.archived ? 'text-primary' : 'text-muted-foreground'}" />
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span class="block font-medium md:truncate" class:opacity-70={session.archived}>{displayName()}</span>
-            {#if cwdLabel}
-              <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
+            <span class="block font-medium md:truncate" class:opacity-60={session.archived}>{displayName()}</span>
+            {#if !compact}
+              {#if cwdLabel}
+                <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
+              {/if}
+              <span class="text-muted-foreground block text-xs">
+                {status} · {session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} · {formatRelativeTime(session.modified)}
+              </span>
             {/if}
-            <span class="text-muted-foreground block text-xs">
-              {#if !compact || status !== 'Closed'}{status} ·
-              {/if}
-              {#if !compact}{session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} ·
-              {/if}
-              {formatRelativeTime(session.modified)}
-            </span>
           </span>
-          {#if compact}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}
+          {#if compact && session.archived}
+            <span class="text-muted-foreground text-xs">Archived</span>
+          {:else if compact && openUsers}
+            <span class="text-muted-foreground max-w-[45%] text-right text-xs wrap-anywhere">{openUsers}</span>
+          {/if}
         </button>
         <ActionMenu bind:this={rowActions} bind:visible={menuVisible} label="Options for {displayName()}" items={sessionActions(openRenameDialog)} />
       </div>

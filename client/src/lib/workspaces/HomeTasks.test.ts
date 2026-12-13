@@ -163,15 +163,6 @@ afterEach(async () => {
 });
 
 describe('Home tasks', () => {
-  it('shows the selected primary’s tasks and lets the user return to all workspaces', async () => {
-    render({ target: { kind: 'tasks', primary } });
-    await vi.waitFor(() => expect(document.body.textContent).toContain(task.name));
-    expect(document.body.textContent).toContain(ready.name);
-    expect(document.body.textContent).not.toContain(other.name);
-    await press(/^Clear workspace filter/);
-    await vi.waitFor(() => expect(document.body.textContent).toContain(other.name));
-  });
-
   it('shows ready tasks across primaries and only loads sessions for the inline expansion', async () => {
     render();
     await vi.waitFor(() => expect(document.body.textContent).toContain(other.name));
