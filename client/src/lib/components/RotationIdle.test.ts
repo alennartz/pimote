@@ -23,6 +23,7 @@ afterEach(async () => {
   await unmount(component);
   sessionRegistry.clearSubagentRoot(root);
   sessionRegistry.removeSession(root);
+  connection.status = 'disconnected';
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
   vi.restoreAllMocks();
 });
@@ -84,6 +85,43 @@ it('follows the active request and nested tool calls without exposing hidden mes
   await tick();
   expect(document.body.textContent).not.toContain('npm test');
   expect(document.body.textContent).toContain('Open next');
+});
+
+it('adds recorded changes and usage in a large tile without reloading Git data as the agent streams', async () => {
+  const send = vi.mocked(connection.send);
+  send.mockResolvedValue({
+    id: 'preview',
+    success: true,
+    data: {
+      preview: {
+        historyId: 'root',
+        repositories: [
+          { label: '.', counts: { addedFiles: 1, modifiedFiles: 2, deletedFiles: 0, renamedFiles: 0, unknownContents: false } },
+          { label: 'api', counts: { addedFiles: 1, modifiedFiles: 1, deletedFiles: 0, renamedFiles: 0, unknownContents: false } },
+        ],
+      },
+    },
+  });
+  connection.status = 'connected';
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+
+  rotation.snapshot = { ...rotation.snapshot, rows: [] };
+  await tick();
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(820);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(960);
+  const session = sessionRegistry.sessions[root];
+  session.gitBranch = 'fix/prices';
+  session.contextUsage = { percent: 54, contextWindow: 200_000 };
+  session.usageBreakdown = { tokens: { input: 50, output: 100, cacheRead: 450, cacheWrite: 0, total: 600 }, cost: { input: 0.04, output: 0.13, cacheRead: 0.01, cacheWrite: 0 } };
+  rotation.snapshot = { ...rotation.snapshot, rows: [row] };
+  await vi.waitFor(() => expect(document.body.textContent).toContain('2 added · 3 modified'));
+  expect(document.body.textContent).toContain('54% of 200k');
+  expect(document.body.textContent).toContain('90% cache hit');
+  session.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'Checking the invoice' }] };
+  await tick();
+  expect(document.body.textContent).toContain('Checking the invoice');
+  expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', sessionId: root }]]);
 });
 
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {

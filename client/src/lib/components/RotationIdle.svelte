@@ -36,7 +36,7 @@
   const layout = $derived.by(() => {
     const minWidth = height / count >= 96 ? 224 : 168;
     const minRows = Math.ceil(count / Math.max(1, Math.floor(width / minWidth)));
-    const idealRows = Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
+    const idealRows = count === 2 && width >= height ? 1 : Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
     const rows = Math.max(1, minRows, Math.min(count, idealRows, Math.floor(height / 84)));
     const short = Math.floor(count / rows);
     const long = Math.ceil(count / rows);

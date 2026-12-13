@@ -13,7 +13,8 @@
   import SquareTerminal from '@lucide/svelte/icons/square-terminal';
   import Users from '@lucide/svelte/icons/users';
   import Zap from '@lucide/svelte/icons/zap';
-  import { sessionActivity, subagentActivity } from '#lib/agent-activity.js';
+  import { lastRequest, sessionActivity, subagentActivity } from '#lib/agent-activity.js';
+  import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -29,8 +30,16 @@
   const label = $derived(node ? `${parent} / ${name}` : entry.name);
   const waiting = $derived(node?.state === 'waiting');
   const thinking = $derived(!node && session.streamingMessage?.content.at(-1)?.type === 'thinking');
-  const trail = $derived(node ? subagentActivity(node) : sessionActivity(session));
+  let width = $state(0);
+  let height = $state(0);
+  const roomy = $derived(width >= 470 && height >= 600);
+  const limit = $derived(roomy ? Math.ceil(height / 40) : 9);
+  const trail = $derived(node ? subagentActivity(node, limit) : sessionActivity(session, limit));
   const current = $derived(trail[0] ?? { action: 'Working', detail: 'Starting…' });
+  const assignment = $derived(node ? node.task : lastRequest(session));
+  const brief = $derived(roomy && current.action !== 'Task' && current.action !== 'Request' ? assignment : null);
+  const earlier = $derived(trail.slice(1).filter((item) => !brief || (item.action !== 'Task' && item.action !== 'Request')));
+  const updated = $derived(roomy && !node && session.lastBotActivityTimestamp ? new Date(session.lastBotActivityTimestamp).toLocaleTimeString() : null);
   const model = $derived(node ? node.model : session.model?.name);
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
   const context = $derived(node ? node.contextFill : session.contextUsage?.percent);
@@ -81,15 +90,15 @@
   }
 </script>
 
-<button type="button" class="agent" aria-label={`Open ${label}`} aria-describedby={id} onclick={open}>
-  <span class="panel" class:waiting>
+<button type="button" class="agent" aria-label={`Open ${label}`} aria-describedby={id} onclick={open} bind:clientWidth={width} bind:clientHeight={height}>
+  <span class="panel" class:waiting class:roomy>
     <span class="heading">
       <span class="signal"></span>
       <strong class="truncate" title={label}>
         {name}{#if node}<span class="compact-parent"> · {parent}</span>{/if}
       </strong>
       {#if node?.held}<span class="held">Held</span>{/if}
-      {#if waiting || thinking}<span class="state">{waiting ? 'Waiting' : 'Thinking'}</span>{/if}
+      {#if waiting || thinking || roomy}<span class="state">{waiting ? 'Waiting' : thinking ? 'Thinking' : 'Working'}</span>{/if}
       {#if !node && entry.row}
         <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
       {/if}
@@ -99,34 +108,50 @@
       {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
       <span class="truncate">{parent}</span>
       {#if node?.persona}<span class="truncate">· {node.persona}</span>
-      {:else if !node && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
+      {:else if !roomy && !node && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
+      {#if roomy && !node}
+        {#if entry.row?.locked}<span>· Locked</span>{/if}
+        {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
+        {#if queued}<span>· {queued} queued</span>{/if}
+      {/if}
     </span>
 
     <span class="timeline">
       <span class="latest" data-action={current.action} class:failed={current.failed} {id}>
         <span class="glyph"><CurrentIcon class="size-[1.1em]" /></span>
         <span class="action truncate">{current.action}</span>
-        {#if current.failed}<span class="result">Failed</span>
-        {:else if current.durationMs != null}<span class="result">{formatCompactToolDuration(current.durationMs)}</span>{/if}
+        <span class="result">
+          {#if current.failed}Failed
+          {:else if current.durationMs != null}{formatCompactToolDuration(current.durationMs)}{/if}
+          {#if updated}<span class="ml-3">Last activity {updated}</span>{/if}
+        </span>
         {#if current.detail}
           <span class="detail" class:font-mono={CurrentIcon !== MessageSquare && CurrentIcon !== Hourglass} title={current.detail}>{current.detail}</span>
         {/if}
       </span>
       <span class="history">
-        {#each trail.slice(1) as step, i (i)}
+        {#each earlier as step, i (i)}
           {@const Icon = symbol(step.action)}
           <span class="step" class:failed={step.failed} title={`${step.action} ${step.detail}`}>
             <span class="track"><Icon class="size-3.5" /></span>
             <span class="verb truncate">{step.action}</span>
-            <span class="truncate">{step.detail}</span>
+            <span class="step-detail truncate">{step.detail}</span>
             {#if step.failed}<span>Failed</span>
             {:else if step.durationMs != null}<span class="duration">{formatCompactToolDuration(step.durationMs)}</span>{/if}
           </span>
         {/each}
       </span>
+      {#if brief}
+        <span class="brief">
+          <span class="mb-1 flex items-center gap-2 text-xs font-semibold"><MessageSquare class="size-3.5" />{node ? 'Task' : 'Request'}</span>
+          <span class="line-clamp-3 [overflow-wrap:anywhere]">{brief.slice(0, 1000)}</span>
+        </span>
+      {/if}
     </span>
 
-    {#if model || context != null || cost != null}
+    {#if roomy}
+      <WorkingAgentDetails {entry} {node} />
+    {:else if model || context != null || cost != null}
       <span class="stats">
         <span class="model truncate" title={model}>
           {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
@@ -339,7 +364,7 @@
     flex: none;
     width: clamp(56px, 16%, 100px);
   }
-  .step > :nth-child(3) {
+  .step-detail {
     flex: 1;
   }
   .duration {
@@ -374,6 +399,85 @@
     height: 100%;
     background: currentColor;
     border-radius: inherit;
+  }
+  .roomy {
+    --pad: clamp(22px, 4cqmin, 36px);
+  }
+  .roomy .state {
+    color: var(--live);
+  }
+  .roomy .lineage,
+  .roomy .heading {
+    font-size: 14px;
+  }
+  .roomy .timeline {
+    margin-top: clamp(18px, 3.5cqh, 38px);
+  }
+  .roomy .detail {
+    --lines: 4;
+  }
+  .roomy .history {
+    grid-template-rows: repeat(auto-fill, 49px);
+    margin-top: clamp(10px, 2cqh, 22px);
+  }
+  .roomy .step {
+    font-size: 14px;
+  }
+  .roomy .step-detail {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .brief {
+    flex: none;
+    margin: 10px 0 6px;
+    background: color-mix(in oklab, var(--surface-raised) 70%, var(--card));
+    border-radius: var(--radius);
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 14px 16px;
+  }
+  .brief > :first-child {
+    color: var(--quiet);
+  }
+  @container (width < 940px) and (height < 740px) {
+    .roomy .detail {
+      --lines: 2;
+      font-size: 18px;
+    }
+    .brief {
+      padding: 10px 12px;
+    }
+    .brief > :last-child {
+      line-clamp: 1;
+      -webkit-line-clamp: 1;
+    }
+  }
+  @container (width >= 940px) {
+    .roomy {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(280px, 27cqw, 410px);
+      grid-template-rows: auto auto minmax(0, 1fr);
+      column-gap: var(--pad);
+    }
+    .roomy .heading,
+    .roomy .lineage {
+      grid-column: 1 / -1;
+    }
+    .roomy .lineage {
+      margin-bottom: 28px;
+    }
+    .roomy .timeline {
+      margin: 0;
+    }
+  }
+  @container history (height < 49px) {
+    .roomy .step {
+      display: none;
+    }
   }
   @container history (height < 30px) {
     .step {

@@ -3,7 +3,6 @@ import { subagentCardDetail, subagentCardReferences, subagentCardTitle } from '.
 import type { ObservedSubagent, PerSessionState } from './stores/session-registry.svelte.js';
 import { createToolArgumentStream } from './tool-argument-stream.js';
 
-const maxActivities = 9;
 const detailKeys = ['command', 'path', 'query', 'url', 'title', 'message', 'pattern', 'code'];
 
 export interface Activity {
@@ -49,7 +48,7 @@ function toolDetail(block: PimoteMessageContent): string {
   return preview(detail);
 }
 
-function addAssistantActivity(trail: Array<Activity>, session: PerSessionState, message: StreamingMessage, key: string | null) {
+function addAssistantActivity(trail: Array<Activity>, session: PerSessionState, message: StreamingMessage, key: string | null, maxActivities: number) {
   for (let i = message.content.length - 1; i >= 0 && trail.length < maxActivities; i--) {
     const block = message.content[i];
     if (block?.type === 'text' && block.text) {
@@ -75,15 +74,20 @@ function addAssistantActivity(trail: Array<Activity>, session: PerSessionState, 
   }
 }
 
+export function lastRequest(session: PerSessionState): string | undefined {
+  const message = session.messages.findLast((item) => item.role === 'user' && item.display !== false);
+  return message?.content.find((block) => block.type === 'text')?.text;
+}
+
 /** Newest first, back to the latest request. Tool outputs and thinking are not activity previews. */
-export function sessionActivity(session: PerSessionState): Array<Activity> {
+export function sessionActivity(session: PerSessionState, maxActivities: number): Array<Activity> {
   const trail: Array<Activity> = [];
   const streaming = session.streamingMessage;
   if (session.isCompacting) {
     trail.push({ action: 'Compaction', detail: 'Compacting context' });
   }
   if (streaming?.role === 'assistant' && streaming.display !== false) {
-    addAssistantActivity(trail, session, streaming, session.streamingKey);
+    addAssistantActivity(trail, session, streaming, session.streamingKey, maxActivities);
   }
   for (let i = session.messages.length - 1; i >= 0 && trail.length < maxActivities; i--) {
     const message = session.messages[i];
@@ -98,7 +102,7 @@ export function sessionActivity(session: PerSessionState): Array<Activity> {
       break;
     }
     if (message.role === 'assistant') {
-      addAssistantActivity(trail, session, message, session.messageKeys[i]);
+      addAssistantActivity(trail, session, message, session.messageKeys[i], maxActivities);
     }
   }
   return trail;
@@ -109,7 +113,7 @@ function activityLine(line: string): Activity {
   return call ? { action: call[1], detail: preview(call[2]) } : { action: 'Update', detail: preview(line) };
 }
 
-export function subagentActivity(node: ObservedSubagent): Array<Activity> {
+export function subagentActivity(node: ObservedSubagent, maxActivities: number): Array<Activity> {
   const trail: Array<Activity> = [];
   if (node.state === 'waiting' && node.waitingFor.length) {
     trail.push({ action: 'Waiting for', detail: node.waitingFor.map((path) => path.join('/') || 'Root session').join(', ') });

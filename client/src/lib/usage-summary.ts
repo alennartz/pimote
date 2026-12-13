@@ -1,3 +1,19 @@
+import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
+
+export function usageTokensForNode(usage: SubagentNodeSnapshot['usage']): PimoteUsageBreakdown['tokens'] {
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    total: usage.input + usage.output + usage.cacheRead + usage.cacheWrite,
+  };
+}
+
+export function usageBreakdownForNode(usage: SubagentNodeSnapshot['usage']): PimoteUsageBreakdown | undefined {
+  return usage.costBreakdown ? { tokens: usageTokensForNode(usage), cost: usage.costBreakdown } : undefined;
+}
+
 export type CacheTokenUsage = Readonly<{
   input: number;
   cacheRead: number;

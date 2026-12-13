@@ -1,8 +1,7 @@
 <script lang="ts">
   import { GitBranch } from '@lucide/svelte';
   import { resolve } from '$app/paths';
-  import { untrack } from 'svelte';
-  import type { ChangeHistoryBranchPreview, GetChangeHistoryPreviewResponseData, PimoteEvent } from '@pimote/shared';
+  import { watchBranchPreview } from './branch-preview.svelte.js';
   import * as Popover from '#lib/components/ui/popover/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { reviewHref } from './route.js';
@@ -14,61 +13,12 @@
   }
   let { sessionId, childSessionId, label }: Props = $props();
   let open = $state(false);
-  let preview = $state.raw<ChangeHistoryBranchPreview | null>();
-  let message = $state<string | null>(null);
-
-  $effect(() => {
-    const rootId = sessionId;
-    const childId = childSessionId;
-    preview = undefined;
-    message = null;
-    if (connection.status !== 'connected') return;
-
-    let active = true;
-    let pending = false;
-    let invalidated = false;
-    let historyId: string | undefined;
-    let unsubscribe: (() => void) | undefined;
-
-    function invalidate(event: PimoteEvent): void {
-      if (event.type !== 'change_history_changed' || event.sessionId !== rootId || (historyId && event.historyId !== historyId)) return;
-      invalidated = true;
-      preview = undefined;
-      if (open) void load();
-    }
-
-    async function load(): Promise<void> {
-      if (pending || preview !== undefined) return;
-      unsubscribe ??= connection.onEvent(invalidate);
-      pending = true;
-      do {
-        invalidated = false;
-        message = null;
-        try {
-          const result = await connection.send({ type: 'get_change_history_preview', sessionId: rootId, ...(childId === undefined ? {} : { childSessionId: childId }) });
-          if (!result.success) throw new Error(result.error ?? 'Session changes are unavailable.');
-          const data = result.data as GetChangeHistoryPreviewResponseData | undefined;
-          if (!data || (data.preview !== null && !Array.isArray(data.preview?.repositories))) throw new Error('Session changes are unavailable.');
-          if (active && !invalidated) {
-            preview = data.preview;
-            historyId = preview?.historyId;
-          }
-        } catch (error) {
-          if (active && !invalidated) message = error instanceof Error ? error.message : 'Session changes are unavailable.';
-        }
-      } while (active && open && invalidated);
-      pending = false;
-    }
-
-    $effect(() => {
-      if (open) void untrack(load);
-    });
-
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  });
+  const history = watchBranchPreview(
+    () => ({ sessionId, childSessionId }),
+    () => open,
+  );
+  const preview = $derived(history.preview);
+  const message = $derived(history.message);
 </script>
 
 <Popover.Root {open} onOpenChange={(value) => (open = value)}>

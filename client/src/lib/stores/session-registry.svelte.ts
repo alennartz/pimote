@@ -417,7 +417,7 @@ function previousActivities(previous: ObservedSubagent, next: SubagentNodeSnapsh
   if (!previous.activity || previous.activity === next.activity) {
     return previous.previousActivities;
   }
-  return [previous.activity, ...(previous.previousActivities ?? [])].slice(0, 8);
+  return [previous.activity, ...(previous.previousActivities ?? [])].slice(0, 24);
 }
 
 export interface SubagentRootState {

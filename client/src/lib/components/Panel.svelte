@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { MODEL_THINKING_LEVELS } from '@earendil-works/pi-ai/providers/model-schema';
-  import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
+  import type { SubagentNodeSnapshot } from '@pimote/shared';
+  import { usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
   import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
   import { sessionRegistry, type SubagentViewClosedNotice } from '#lib/stores/session-registry.svelte.js';
@@ -319,30 +320,6 @@
   function activityLine(node: Pick<SubagentNodeSnapshot, 'state' | 'activity' | 'lastError'>): ActivityLine | null {
     if (node.lastError && (node.state === 'errored' || node.state === 'dead')) return { text: node.lastError, error: true };
     return node.activity ? { text: node.activity, error: false } : null;
-  }
-
-  function usageTokensForNode(usage: SubagentNodeSnapshot['usage']): PimoteUsageBreakdown['tokens'] {
-    return {
-      input: usage.input,
-      output: usage.output,
-      cacheRead: usage.cacheRead,
-      cacheWrite: usage.cacheWrite,
-      total: usage.input + usage.output + usage.cacheRead + usage.cacheWrite,
-    };
-  }
-
-  function usageBreakdownForNode(usage: SubagentNodeSnapshot['usage']): PimoteUsageBreakdown | undefined {
-    const costs = usage.costBreakdown;
-    if (!costs) return undefined;
-    return {
-      tokens: usageTokensForNode(usage),
-      cost: {
-        input: costs.input,
-        output: costs.output,
-        cacheRead: costs.cacheRead,
-        cacheWrite: costs.cacheWrite,
-      },
-    };
   }
 
   function inspect(path: AgentPath): void {
