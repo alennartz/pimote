@@ -2,9 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { WorkspaceInfo } from '@pimote/shared';
+import { homeNavigation } from '#lib/home/navigation.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
 import GlobalLauncher from './GlobalLauncher.svelte';
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -43,21 +45,30 @@ afterEach(async () => {
     connection.removeSubscribedSession(id);
   }
   connection.status = 'disconnected';
+  homeNavigation.target = undefined;
   document.body.replaceChildren();
   vi.restoreAllMocks();
   await drainBodyScrollLockCleanup();
 });
 
-async function launch() {
+async function launch(options: { workspaces?: Array<WorkspaceInfo>; error?: string; ready?: boolean; archived?: boolean } = {}) {
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     const ack = { id: 'ack', success: true };
     if (command.type === 'search_launcher') {
-      return { ...ack, data: { workspaces: [primary], tasks: [task], sessions: [session] } };
+      const sessions = options.archived && !command.includeArchived ? [] : [{ ...session, archived: !!options.archived }];
+      const archivedTasks = command.includeArchived ? [{ id: 'retired', name: 'Cache cleanup', primary: primary.path }] : [];
+      return { ...ack, data: { workspaces: options.workspaces ?? [primary], tasks: [{ ...task, ready: options.ready }], sessions, archivedTasks } };
     }
     if (command.type === 'open_session') {
-      return { ...ack, data: { sessionId: 'started', workspacePath: command.workspacePath } };
+      if (options.error) {
+        return { ...ack, success: false, error: options.error };
+      }
+      return { ...ack, data: { sessionId: command.sessionId ?? 'started', workspacePath: command.workspacePath } };
     }
     if (command.type === 'task_workspace') {
+      if (command.request.op === 'reopen') {
+        return { ...ack, data: { task: workspace } };
+      }
       if (command.request.op === 'list') {
         return { ...ack, data: { tasks: [{ ...workspace, sessions: [] }] } };
       }
@@ -87,35 +98,186 @@ function button(label: string) {
   return [...document.querySelectorAll('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent)?.trim().startsWith(label));
 }
 
+async function key(key: string) {
+  const target = document.activeElement ?? document.body;
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  await tick();
+}
+
+async function query(value: string) {
+  const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+  await vi.waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull());
+}
+
+function selected() {
+  return document.querySelector('[role="option"][aria-selected="true"]')?.textContent;
+}
+
 describe('creating a session from the launcher', () => {
-  it('filters task workspaces, not sessions, and starts directly in the selected task checkout', async () => {
+  it('starts directly in the primary, even when it supports isolated tasks', async () => {
     const send = await launch();
-    expect(option(session.name)).toBeDefined();
-    expect(option('Pimote · Task')).toBeUndefined();
-    const toggle = button('Include task workspaces');
-    expect(toggle?.getAttribute('aria-checked')).toBe('false');
-    toggle!.click();
+    await query('pimote');
+    expect(selected()).toBeUndefined();
+    await key('ArrowDown');
+    expect(selected()).toContain(primary.path);
+    await key('Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: primary.path }));
+  });
+
+  it('keeps an incidental parent directory match after the named primary and its task', async () => {
+    const api = { ...primary, name: 'API', path: '/tmp/pimote-demo/Api' };
+    await launch({ workspaces: [primary, api] });
+    await query('PiMoTe');
+    await key('ArrowDown');
+    expect(selected()).toContain(primary.path);
+    await key('ArrowDown');
+    expect(selected()).toContain(task.name);
+    await key('ArrowDown');
+    expect(selected()).toContain(api.path);
+    await key('ArrowDown');
+    expect(selected()).toContain(session.name);
+  });
+
+  it('steps through task actions and back to the exact workspace in the same search', async () => {
+    const send = await launch({ ready: true });
+    await query('# pimote');
+    await key('ArrowDown');
+    await key('ArrowDown');
+    expect(selected()).toContain('Pimote · Ready');
+    await key('ArrowRight');
+    expect(document.activeElement?.textContent).toContain('Stack task…');
+    await key('ArrowDown');
+    expect(document.activeElement?.textContent).toContain('Cleanup…');
+    await key('ArrowLeft');
+    expect(selected()).toContain(task.name);
+    expect((document.activeElement as HTMLInputElement).value).toBe('# pimote');
+    button('Actions for Offline drafts')!.click();
     await tick();
-    expect(option(session.name)).toBeDefined();
-    const checkoutOption = option('Pimote · Task');
-    expect(checkoutOption?.textContent).toContain(task.name);
-    checkoutOption!.click();
+    await key('Escape');
+    expect(selected()).toContain(task.name);
+    expect((document.activeElement as HTMLInputElement).value).toBe('# pimote');
+    await key('Enter');
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path }));
   });
 
-  it('opens the focused New… picker and goes straight from a primary search hit to task setup or a primary session', async () => {
+  it('shows task sessions without a toggle and resumes the session after the task result', async () => {
     const send = await launch();
-    expect(option('New in a primary workspace')).toBeDefined();
-    option('New in a primary workspace')!.click();
-    await vi.waitFor(() => expect(option(session.name)).toBeUndefined());
-    expect(option('Open Settings')).toBeUndefined();
-    expect(button('Include task workspaces')?.getAttribute('aria-checked')).toBe('false');
-    option(primary.path)!.click();
-    await vi.waitFor(() => expect(button('Choose branch')).toBeDefined());
-    expect(button('Start from: Default branches')).toBeDefined();
+    await query('pimote');
+    await key('ArrowDown');
+    await key('ArrowDown');
+    expect(selected()).toContain(task.name);
+    await key('ArrowDown');
+    expect(selected()).toContain(session.name);
+    await key('Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: session.sessionId }));
+  });
+
+  it('opens task setup by keyboard and restores the action and query when backing out', async () => {
+    await launch();
+    await query('pimote');
+    await key('ArrowDown');
+    await key('ArrowRight');
+    expect(document.activeElement?.textContent).toContain('New task…');
+    await key('Enter');
+    await vi.waitFor(() => expect(button('Start from: Default branches')).toBeDefined());
+    await key('Escape');
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('New task…'));
+    await key('Escape');
+    await vi.waitFor(() => expect((document.activeElement as HTMLInputElement).value).toBe('pimote'));
+    expect(selected()).toContain(primary.path);
+  });
+
+  it('undoes readiness in the selected task without opening a session', async () => {
+    const send = await launch({ ready: true });
+    button('Actions for Offline drafts')!.click();
+    await tick();
+    button('Undo ready')!.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'task_workspace', request: { op: 'reopen', id: task.id } }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
-    button('New session in primary workspace')!.click();
+  });
+
+  it('restricts explicit primary, new session, and eligible new task pickers to their advertised destinations', async () => {
+    const persona: WorkspaceInfo = { ...primary, name: 'ada-dir', path: '/people/ada', nature: 'persona', persona: { name: 'Ada Lovelace' }, taskCount: undefined };
+    const retired = { ...primary, path: '/repos/retired', name: 'Retired', archived: true };
+    const send = await launch({ workspaces: [primary, persona, retired] });
+    await query('> primary');
+    option('New session in primary')!.click();
+    await vi.waitFor(() => expect(option('Ada Lovelace')).toBeDefined());
+    expect(option(task.name)).toBeUndefined();
+    expect(option(session.name)).toBeUndefined();
+    await key('Escape');
+    expect((document.activeElement as HTMLInputElement).value).toBe('> primary');
+    await key('Escape');
+    await vi.waitFor(() => expect(option('New session in primary')).toBeUndefined());
+    openRotationLauncher();
+    await vi.waitFor(() => expect(option(task.name)).toBeDefined());
+    expect(option('Ada Lovelace')).toBeDefined();
+    expect(option(session.name)).toBeUndefined();
+    expect(option('Open Settings')).toBeUndefined();
+    launchWorkspace({ view: 'task' });
+    await tick();
+    await vi.waitFor(() => expect(option(primary.path)).toBeDefined());
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', taskCapableOnly: true, scope: 'workspaces' }));
+    expect(option('Ada Lovelace')).toBeUndefined();
+    expect(option(retired.path)).toBeUndefined();
+    expect(option(task.name)).toBeUndefined();
+    option(primary.path)!.click();
+    await vi.waitFor(() => expect(button('Start from: Default branches')).toBeDefined());
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+  });
+
+  it('keeps isolated work available from New… without a hardware keyboard', async () => {
+    await launch();
+    openRotationLauncher();
+    await vi.waitFor(() => expect(option(session.name)).toBeUndefined());
+    await vi.waitFor(() => expect(button('Actions for Offline drafts')).toBeDefined());
+    button('Actions for Offline drafts')!.click();
+    await tick();
+    button('Stack task')!.click();
+    await vi.waitFor(() => expect(button('Start from: Stack on Offline drafts')).toBeDefined());
+  });
+
+  it('attempts source-listed missing workspaces and treats deliberate cancellation as dismissal', async () => {
+    const send = await launch({ workspaces: [{ ...primary, missing: true }], error: 'session_open_cancelled' });
+    option(primary.path)!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: primary.path }));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(document.body.textContent).not.toContain('session_open_cancelled');
+  });
+
+  it('keeps a failed open retryable in the same checkout', async () => {
+    const send = await launch({ error: 'Could not prepare workspace' });
+    option(task.name)!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not prepare workspace'));
+    expect(selected()).toContain(task.name);
+    await key('Enter');
+    expect(send.mock.calls.filter(([request]) => request.type === 'open_session' && request.workspacePath === task.path)).toHaveLength(2);
+  });
+
+  it('reveals archived tasks on Home without attempting to open a retired checkout', async () => {
+    const send = await launch();
+    expect(option('Cache cleanup')).toBeUndefined();
+    button('Include archived')!.click();
+    await vi.waitFor(() => expect(option('Cache cleanup')).toBeDefined());
+    option('Cache cleanup')!.click();
+    expect(homeNavigation.target).toEqual({ kind: 'task', primary: primary.path, id: 'retired' });
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+  });
+
+  it('unarchives before explicitly resuming archived sessions', async () => {
+    const send = await launch({ archived: true });
+    button('Include archived')!.click();
+    await tick();
+    await vi.waitFor(() => expect(option('Unarchive & resume')).toBeDefined());
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', includeArchived: true }));
+    option(session.name)!.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: session.sessionId }));
+    const operations = send.mock.calls.map(([request]) => request.type);
+    expect(operations).toContain('archive_session');
+    expect(operations.indexOf('archive_session')).toBeLessThan(operations.indexOf('open_session'));
   });
 
   it('offers current-workspace commands and stacks on the right task, starting in the newly created checkout', async () => {
@@ -124,6 +286,7 @@ describe('creating a session from the launcher', () => {
     const send = await launch();
     expect(option('New session in Offline drafts')).toBeDefined();
     expect(option('New task in Pimote')).toBeDefined();
+    expect(option('New session in Pimote (primary)')).toBeDefined();
     option('Stack task on Offline drafts')!.click();
     await vi.waitFor(() => expect(button('Start from: Stack on Offline drafts')).toBeDefined());
     const name = [...document.querySelectorAll('label')].find((label) => label.textContent === 'Task name')?.control;

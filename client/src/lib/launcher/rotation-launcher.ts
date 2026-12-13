@@ -1,4 +1,5 @@
-export type RotationLaunch = { view: 'pick' } | { view: 'browse' } | { view: 'create'; primary: string; stack?: string };
+export type LauncherMode = 'global' | 'pick' | 'primary' | 'task';
+export type RotationLaunch = { view: LauncherMode } | { view: 'create'; primary: string; stack?: string };
 
 const listeners = new Set<(target: RotationLaunch) => void>();
 

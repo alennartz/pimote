@@ -7,7 +7,7 @@
 // devices, cross-user isolation, user-level detach, the settings User pane
 // (adopt chip, rename to a fresh user, mobile header Save), migration
 // adopt-once and stale-browser reconcile-down, restart survival, boot GC of
-// dead entries, the /new surface (session-view control, composer command,
+// dead entries, the New… picker, /new (composer command,
 // server guard for forwarded prompts), and the shared rekey relink (every
 // holder follows a rekey, watcher or not).
 //
@@ -23,7 +23,7 @@ import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { HOME_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, section, log, stats, softFailures } = makeReporter('user-profiles');
@@ -72,54 +72,24 @@ async function snapshotRefs(browser) {
   return (await browser(['snapshot', '-i'])).stdout ?? '';
 }
 
-/** Expand the workspace row and return whether the named session entry shows
- *  the active dot (size-2 variant — the row count chip is size-1.5). Session
- *  entries render in the block below the row trigger, so the search is by
- *  unique entry text across the page's buttons (single-fixture dashboard). */
-function sessionDotExpr(title) {
-  return `(() => {
-    const btn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent ?? '').includes(${JSON.stringify(title)}));
-    if (!btn) return 'NO_ENTRY';
-    return Boolean(btn.querySelector('.bg-status-connected.size-2'));
-  })()`;
-}
-
-/** Count session entries carrying the active dot. */
-function dottedEntryCountExpr() {
-  return `(() => {
-    return Array.from(document.querySelectorAll('button')).filter((b) => b.querySelector('.bg-status-connected.size-2')).length;
-  })()`;
-}
-
-function clickEntryExpr(title) {
-  return `(() => {
-    const btn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent ?? '').includes(${JSON.stringify(title)}));
-    if (!btn) return 'NO_ENTRY';
-    btn.click();
-    return 'clicked';
-  })()`;
-}
-
-async function revealAndExpand(browser, workspacePath) {
-  const reveal = `(() => {
-    const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspacePath)} + '"]');
-    if (!s) return false;
-    s.scrollIntoView({ block: 'center' });
-    return true;
-  })()`;
-  for (let i = 0; i < 12; i++) {
-    if ((await browser.evalBrowser(reveal)) === true) {
-      break;
-    }
-    await browser.evalBrowser(
-      `(() => { const sc = document.querySelector('[data-workspace-path]')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop += sc.clientHeight * 0.6; return true; })()`,
-    );
-    await sleep(300);
-  }
-  await browser.evalBrowser(
-    `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspacePath)} + '"]'); s?.closest('button')?.click(); return true; })()`,
+/** Home also lists chats held by other users. The rail is the current profile's set. */
+function inRotation(browser, title, expected = true) {
+  return waitFor(
+    () =>
+      browser.evalBrowser(`(() => {
+    const rail = document.querySelector('[data-rotation-rail]');
+    if (!rail) return false;
+    return Array.from(rail.querySelectorAll('[data-rotation-row]')).some(row => row.getAttribute('aria-label') === ${JSON.stringify(title)}) === ${expected};
+  })()`),
+    12_000,
+    300,
   );
-  await sleep(700);
+}
+
+async function openSharedChat(browser, workspace) {
+  const row = await revealHomeSession(browser.browser, workspace, T_SHARED);
+  await browser.browser(['click', row]);
+  await browser.browser(['wait', '#session-composer:not(:disabled)']);
 }
 
 /** Seed a device identity (and optionally a migration seed) and reload. */
@@ -143,11 +113,14 @@ async function openSettings(browser) {
   } else {
     await browser.evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Open Settings"]'); b?.click(); return Boolean(b); })()`);
   }
-  await browser.wait(1000);
-  await browser.evalBrowser(
-    `(() => { const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => (t.textContent ?? '').trim().startsWith('User')); tab?.click(); return true; })()`,
-  );
-  await browser.wait(800);
+  await browser.browser(['wait', '[role="dialog"]']);
+  if (await browser.evalBrowser(`Boolean(document.querySelector('button[aria-label^="Settings pane:"]'))`)) {
+    await browser.browser(['click', 'button[aria-label^="Settings pane:"]']);
+    await browser.browser(['click', '[role="menuitem"]:has-text("User")']);
+  } else {
+    await browser.browser(['click', '[role="tab"]:has-text("User")']);
+  }
+  await browser.browser(['wait', 'input[aria-label="User name"]']);
 }
 
 function firstRefFor(snapshot, pattern) {
@@ -280,48 +253,17 @@ async function main() {
     const mirrorB = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(mirrorA === null && mirrorB === null, 'both devices clear the local mirror after the first burst');
 
-    await revealAndExpand(browserA, workspaceDir);
-    const entryClicked = await browserA.evalBrowser(clickEntryExpr(T_SHARED));
-    if (entryClicked !== 'clicked') {
-      log('entry click result:', entryClicked);
-      log(
-        'row block text:',
-        String(
-          await browserA.evalBrowser(
-            `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspaceDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
-          ),
-        ),
-      );
-      log('browser A console:', await browserA.pageConsole(8));
-    }
-    assert(entryClicked === 'clicked', `alice's first device opens the shared session from the dashboard`);
-    const composerA = await waitFor(() => browserA.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 15_000, 300);
-    assert(composerA === true, 'the session view mounts on the first device');
-
-    const dotOnB = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_SHARED))) === true, 12_000, 400);
-    if (!dotOnB) {
-      log('browser B row state:', await browserB.evalBrowser(sessionDotExpr(T_SHARED)));
-      log(
-        'browser B row block text:',
-        String(
-          await browserB.evalBrowser(
-            `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspaceDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
-          ),
-        ),
-      );
-    }
-    assert(dotOnB === true, `the second device's dashboard lights the session the first device opened`);
+    await openSharedChat(browserA, workspaceDir);
+    assert(await inRotation(browserA, T_SHARED), 'the first device opens the shared session from Home');
+    assert(await inRotation(browserB, T_SHARED), 'the session appears in the second device’s rotation on Home');
     const midBurst = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 1 && e.sessions[0].sessionId === sharedId, 8000);
     assert(midBurst.sessions[0].sessionId === sharedId, 'the browser open reached the profile store (probe sees the new set)');
 
     // ============================================================
     section('D — detach from one device drops it from the others, not from other users');
     // ============================================================
-    await revealAndExpand(browserB, workspaceDir);
-    const bEntryClicked = await browserB.evalBrowser(clickEntryExpr(T_SHARED));
-    assert(bEntryClicked === 'clicked', 'the second device navigates into the shared session');
-    const composerB = await waitFor(() => browserB.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 15_000, 300);
-    assert(composerB === true, 'the second device reaches the session surface');
+    await openSharedChat(browserB, workspaceDir);
+    assert(await browserB.evalBrowser(`location.pathname === '/sessions/${sharedId}'`), 'the second device navigates into the shared session');
 
     // bob re-attaches so the slot stays live across alice's detach.
     const probeB2 = track(new WsProbe(port, `up-bob-attach-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
@@ -329,24 +271,12 @@ async function main() {
     await probeB2.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeB2.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
 
-    const closeClicked = await browserB.evalBrowser(
-      `(() => { const x = document.querySelector('button.bg-primary span[title="Close session"]'); if (!x) return false; x.click(); return true; })()`,
-    );
-    assert(closeClicked === true, 'the viewed-session chip exposes Close session');
     const beforeBrowserDetach = Date.now();
-    const backOnDashboard = await waitFor(() => browserB.evalBrowser(`document.body.innerText.includes('New session')`), 10_000, 300);
-    assert(backOnDashboard === true, 'closing returns the second device to the dashboard');
-    const dotGoneOnB = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_SHARED))) === false, 10_000, 300);
-    assert(dotGoneOnB === true, 'the closing device drops the session from its own set');
-    // The first device was viewing the session; the user-level detach exits
-    // its view and drops the entry with no local action.
-    const aLanded = await waitFor(() => browserA.evalBrowser(`document.body.innerText.includes('New session')`), 10_000, 300);
-    assert(aLanded === true, `the user's other device exits the detached session view on its own`);
-    const dotGoneOnA = await waitFor(async () => (await browserA.evalBrowser(sessionDotExpr(T_SHARED))) === false, 10_000, 300);
-    if (!dotGoneOnA) {
-      log('browser A row state:', await browserA.evalBrowser(sessionDotExpr(T_SHARED)));
-    }
-    assert(dotGoneOnA === true, `the user's other device drops the session without any local action`);
+    await browserB.closeRotationSession();
+    await browserB.browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
+    assert(await inRotation(browserB, T_SHARED, false), 'the closing device drops the session from its own set');
+    await browserA.browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
+    assert(await inRotation(browserA, T_SHARED, false), 'the other device exits the detached session and removes it from its rotation');
     users = await summaries(defaultProbe);
     assert(users.find((u) => u.name === 'alice')?.sessionCount === 0, `alice's profile is empty after the browser detach`);
     assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, `bob's profile still holds the session`);
@@ -355,6 +285,10 @@ async function main() {
     // ============================================================
     section('S — settings User pane: adopt a profile chip (desktop)');
     // ============================================================
+    if (await browserA.evalBrowser("location.pathname === '/sessions'")) {
+      await browserA.browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
+    }
+    await browserA.browser(['wait', HOME_INPUT]);
     await openSettings(browserA);
     const paneText = String(await browserA.evalBrowser(`document.querySelector('[role="dialog"]')?.innerText ?? document.body.innerText`));
     assert(paneText.includes('User name'), 'the pane shows the User name field');
@@ -402,8 +336,7 @@ async function main() {
     })()`);
     const switchedToBob = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'bob', 10_000, 300);
     assert(switchedToBob, 'save persists the adopted user and reconnects');
-    const dotAfterSwitch = await waitFor(async () => (await browserA.evalBrowser(sessionDotExpr(T_SHARED))) === true, 12_000, 400);
-    assert(dotAfterSwitch === true, `the reconnect loads the adopted profile's set (bob's session appears)`);
+    assert(await inRotation(browserA, T_SHARED), "the reconnect loads the adopted profile's set (bob's session appears)");
     const bobChipCurrent = await waitFor(
       async () => {
         return (
@@ -438,8 +371,8 @@ async function main() {
     })()`);
     const carolConnected = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'carol', 10_000, 300);
     assert(carolConnected === true, 'the deliberate switch reconnects as the new user');
-    const emptyList = await waitFor(async () => (await browserA.evalBrowser(dottedEntryCountExpr())) === 0, 12_000, 400);
-    assert(emptyList === true, `the fresh profile starts empty — bob's session did not follow the device`);
+    const emptyList = await waitFor(() => browserA.evalBrowser(`document.querySelector('[data-rotation-rail]')?.innerText.includes('No open sessions')`), 12_000, 400);
+    assert(emptyList === true, "the fresh profile starts empty — bob's session did not follow the device");
     users = await summaries(defaultProbe);
     assert(!users.some((u) => u.name === 'carol'), 'a switched-to profile with no opens creates no server key');
 
@@ -461,26 +394,20 @@ async function main() {
     await browserM.evalBrowser(`document.querySelector('header button[type="submit"]')?.click()`);
     const mSwitched = await waitFor(async () => (await browserM.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'bob', 10_000, 300);
     assert(mSwitched === true, 'saving from the header persists the user');
-    const mDotted = await waitFor(
-      async () => {
-        const count = await browserM.evalBrowser(dottedEntryCountExpr());
-        return typeof count === 'number' && count >= 1;
-      },
-      12_000,
-      400,
-    );
-    assert(mDotted === true, `the reconnect loads bob's set on the mobile device`);
     await browserM.browser(['screenshot', join(shotsDir, 'mobile-user-pane.png')], { allowFailure: true }).catch(() => {});
+    await browserM.browser(['click', 'button[aria-label="Close editor"]']);
+    await revealHomeSession(browserM.browser, workspaceDir, T_SHARED);
+    const sharedStatus = await waitFor(() =>
+      browserM.evalBrowser(`Array.from(document.querySelectorAll('button[data-home-result]')).some(row =>
+      row.textContent.includes('${T_SHARED}') && row.textContent.includes('Open · You'))`),
+    );
+    assert(sharedStatus, "the reconnect loads bob's set on the mobile device");
 
     // ============================================================
     section("M — migration: a fresh profile adopts the device's local set");
     // ============================================================
     await claimUser(browserB, baseUrl, 'dave', [{ sessionId: adoptId, workspacePath: workspaceDir }]);
-    const adoptDot = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_ADOPT))) === true, 12_000, 400);
-    if (!adoptDot) {
-      log('browser B row state:', await browserB.evalBrowser(sessionDotExpr(T_ADOPT)));
-    }
-    assert(adoptDot === true, 'the pre-existing local session is opened into the fresh profile');
+    assert(await inRotation(browserB, T_ADOPT), 'the pre-existing local session is opened into the fresh profile');
     assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, `list_users: the adopted session landed in dave's profile`);
     const adoptMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(adoptMirror === null, 'the local mirror clears after adoption');
@@ -502,14 +429,14 @@ async function main() {
     })()`);
     await browserB.browser(['open', baseUrl]);
     await browserB.wait(2500);
-    const staleOpened = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_STALE))) === true, 6000, 300);
-    assert(staleOpened === false, 'the stale extra is never opened');
+    assert(await inRotation(browserB, T_ADOPT), 'the known session returns after reload');
+    assert(await inRotation(browserB, T_STALE, false), 'the stale extra is not restored');
     assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, 'the closed session did not resurrect into the profile');
     const staleMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(staleMirror === null, 'the stale mirror still clears');
 
     // ============================================================
-    section('N — session-view New session control moves the set everywhere');
+    section('N — New… opens alongside the shared session; closing the old one syncs everywhere');
     // ============================================================
     // nia views the shared session; her second connection watches the
     // profile; bob holds the same session live as another user.
@@ -522,22 +449,17 @@ async function main() {
     await probeBob3.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeBob3.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
 
-    await revealAndExpand(browserN, workspaceDir);
-    const niaEntryClicked = await browserN.evalBrowser(clickEntryExpr(T_SHARED));
-    assert(niaEntryClicked === 'clicked', 'nia opens the shared session from the dashboard');
-    const niaComposer = await waitFor(() => browserN.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 15_000, 300);
-    assert(niaComposer === true, 'nia reaches the session surface');
+    await openSharedChat(browserN, workspaceDir);
+    assert(await inRotation(browserN, T_SHARED), 'nia opens the shared session from Home');
 
     const beforeControl = Date.now();
-    const controlClicked = await browserN.evalBrowser(
-      `(() => { const c = document.querySelector('button[title^="Starts a fresh session"]'); if (!c) return 'NO_CONTROL'; c.click(); return 'clicked'; })()`,
-    );
-    assert(controlClicked === 'clicked', 'the session-view pill bar exposes the New session control');
+    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="New…"]']);
+    await browserN.browser(['click', `[role="dialog"] [role="option"]:has-text("${WORKSPACE_NAME}")`]);
     let freshPath = null;
     const freshLanded = await waitFor(
       async () => {
         const path = await browserN.evalBrowser(`location.pathname`);
-        freshPath = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes(sharedId) ? path : null;
+        freshPath = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes('pending-') && !path.includes(sharedId) ? path : null;
         return Boolean(freshPath);
       },
       15_000,
@@ -549,24 +471,18 @@ async function main() {
         .split('/')
         .pop() ?? '';
     assert(freshId !== sharedId && freshId.length > 0, 'the fresh session has its own id');
-    const blankBody = await browserN.evalBrowser(`!document.body.innerText.includes(${JSON.stringify(T_SHARED)})`);
+    const blankBody = await browserN.evalBrowser(`!document.body.innerText.includes(${JSON.stringify(T_SHARED + ' answer')})`);
     assert(blankBody === true, 'the fresh session renders blank (no seed transcript)');
-
-    const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
-    assert(Boolean(niaMove), `nia's other device moved to the fresh session and dropped the old id`);
-    const oldPillGone = await waitFor(
-      async () => {
-        // nia's browser is on the session view: the old session's PILL must be
-        // gone from the pill bar (her own set); the dashboard row stays behind.
-        const gone = await browserN.evalBrowser(
-          `(() => { const bar = document.querySelector('.session-pill-bar-root'); if (!bar) return 'NO_BAR'; return !Array.from(bar.querySelectorAll('button')).some((b) => (b.textContent ?? '').includes(${JSON.stringify(T_SHARED)})); })()`,
-        );
-        return gone === true;
-      },
+    const joined = await probeNia.waitForEvent(
+      'user_sessions_changed',
+      (e) => e.sessions.some((s) => s.sessionId === freshId) && e.sessions.some((s) => s.sessionId === sharedId),
       10_000,
-      300,
     );
-    assert(oldPillGone === true, `the old session dropped from nia's own list`);
+    assert(Boolean(joined), 'New… adds a session without replacing the shared one');
+    await browserN.closeRotationSession(`[data-rotation-rail] [data-rotation-row][aria-label="${T_SHARED}"]`);
+    const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
+    assert(Boolean(niaMove), "nia's other device keeps only the fresh session");
+    assert(await inRotation(browserN, T_SHARED, false), "the old session dropped from nia's own list");
     assert((await summaryFor(defaultProbe, 'nia'))?.sessionCount === 1, 'list_users: nia holds exactly the fresh session');
     const bobCount = (await summaryFor(defaultProbe, 'bob'))?.sessionCount ?? null;
     assert(bobCount === 1, `bob's link to the old session is untouched (count ${JSON.stringify(bobCount)})`);
@@ -597,7 +513,7 @@ async function main() {
     const composer2Landed = await waitFor(
       async () => {
         const path = await browserN.evalBrowser(`location.pathname`);
-        composer2Path = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes(freshId) ? path : null;
+        composer2Path = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes('pending-') && !path.includes(freshId) ? path : null;
         return Boolean(composer2Path);
       },
       15_000,

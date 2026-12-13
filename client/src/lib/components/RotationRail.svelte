@@ -1,5 +1,5 @@
 <script lang="ts">
-  import House from '@lucide/svelte/icons/house';
+  import { getAppName } from '#lib/branding.js';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import Plus from '@lucide/svelte/icons/plus';
@@ -11,6 +11,7 @@
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
+  const appName = getAppName();
   const view = $derived(rotationView());
   let panel = $state<Panel | null>(null);
   function navigateRows(list: HTMLElement) {
@@ -34,12 +35,20 @@
 
 {#if !isMobileViewport()}
   <aside data-rotation-rail aria-label="Sessions" class="bg-sidebar border-border flex w-[clamp(232px,22vw,294px)] shrink-0 flex-col border-r max-[960px]:w-[214px]">
-    <div class="border-border flex min-h-12 items-center border-b py-1 pr-1.5 pl-4">
-      <h2 class="flex-1 text-sm font-semibold">Sessions</h2>
-      {#if sessionRegistry.viewedSessionId}
+    <div class="border-border flex min-h-12 items-center border-b py-1 pr-1.5 pl-2.5">
+      <Button
+        variant="ghost"
+        class="mr-auto h-10 min-w-0 shrink gap-2 px-2 text-[21px] font-[680] tracking-[-0.05em]"
+        aria-label="{appName} Home"
+        title="{appName} Home"
+        onclick={() => sessionRegistry.goHome()}
+      >
+        <img src="/pwa/icon-192.png" alt="" width="32" height="32" class="shrink-0 rounded-[9px]" />
+        <span class="truncate">{appName}</span>
+      </Button>
+      {#if !rotation.idle}
         <Button variant="ghost" size="icon" class={icon} aria-label="Live overview" title="Live overview" onclick={() => rotation.openOverview()}><LayoutGrid /></Button>
       {/if}
-      <Button variant="ghost" size="icon" class={icon} aria-label="Back to dashboard" title="Back to dashboard" onclick={() => sessionRegistry.goHome()}><House /></Button>
       <Button variant="ghost" size="icon" class={icon} aria-label="New…" title="New…" onclick={openRotationLauncher}><Plus /></Button>
     </div>
     <div {@attach navigateRows} class="min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto px-2 pb-3">

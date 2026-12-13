@@ -91,7 +91,7 @@ function nameButton(path: string): HTMLButtonElement {
 }
 
 function menuItem(label: string): HTMLElement | null {
-  return [...document.querySelectorAll<HTMLElement>('[data-slot="context-menu-item"]')].find((item) => item.textContent?.trim() === label) ?? null;
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label) ?? null;
 }
 
 function requireMenuItem(label: string): HTMLElement {
@@ -145,8 +145,10 @@ describe('row context menu — hub membership', () => {
     requireMenuItem('Manage members…');
 
     openMenu(alpha.path);
-    await tick();
-    expect(menuItem('Manage members…')).toBeNull();
+    await vi.waitFor(() => {
+      expect(menuItem('Manage members…')).toBeNull();
+      expect(menuItem('Add tag…')).not.toBeNull();
+    });
   });
 
   it('describes team membership when managing a team', async () => {

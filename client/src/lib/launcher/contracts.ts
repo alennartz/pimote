@@ -1,3 +1,4 @@
+import type { LauncherMode } from './rotation-launcher.js';
 import type { WorkspaceInfo, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
 
 export type LauncherCategory = 'all' | 'workspaces' | 'sessions' | 'commands';
@@ -21,7 +22,7 @@ export interface LauncherCommand {
 }
 
 export interface LauncherSearchTransport {
-  search(params: { query: string; scope: LauncherSearchScope; limit: number; includeArchived?: boolean }): Promise<SearchLauncherResponseData>;
+  search(params: { query: string; scope: LauncherSearchScope; limit: number; includeArchived?: boolean; taskCapableOnly?: boolean }): Promise<SearchLauncherResponseData>;
 }
 
 export interface LauncherSnapshot {
@@ -30,6 +31,7 @@ export interface LauncherSnapshot {
   readonly error: string | null;
   readonly workspaces: ReadonlyArray<WorkspaceInfo>;
   readonly tasks: NonNullable<SearchLauncherResponseData['tasks']>;
+  readonly archivedTasks: NonNullable<SearchLauncherResponseData['archivedTasks']>;
   readonly sessions: ReadonlyArray<LauncherSessionHit>;
   readonly commands: ReadonlyArray<LauncherCommand>;
 }
@@ -44,7 +46,7 @@ export interface CreateLauncherSearchOptions {
 
 export interface LauncherSearchController {
   readonly snapshot: LauncherSnapshot;
-  open(initialQuery?: string): void;
+  open(initialQuery?: string, mode?: LauncherMode, includeArchived?: boolean): void;
   setQuery(raw: string): void;
   reset(): void;
   dispose(): void;

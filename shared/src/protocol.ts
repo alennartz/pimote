@@ -137,12 +137,16 @@ export interface WorkspaceInfo {
   /** Present for task-capable primaries. The active count includes ready tasks. */
   taskCount?: number;
   archivedTaskCount?: number;
+  /** Distinct root sessions in users' open sets, independent of live runtimes. */
+  openSessionCount?: number;
+  openUsers?: Array<string>;
   activeSessionCount: number;
   externalProcessCount: number;
 }
 
 export interface SessionInfo {
   id: string;
+  openUsers?: Array<string>;
   name?: string;
   /** ISO 8601 date string */
   created: string;
@@ -895,6 +899,8 @@ export type LauncherSearchScope = 'all' | 'workspaces' | 'sessions';
 export interface SearchLauncherCommand extends CommandBase {
   type: 'search_launcher';
   query: string;
+  /** Only primary destinations for task creation, filtered before limiting. */
+  taskCapableOnly?: boolean;
   /** Narrow server search when a category prefix is active. Default 'all'. */
   scope?: LauncherSearchScope;
   /** Max hits per category; server-clamped to [1, 25], default 10. */
@@ -905,6 +911,10 @@ export interface SearchLauncherCommand extends CommandBase {
 
 export interface LauncherSessionHit {
   sessionId: string;
+  /** Task conversations can be previewed but not opened after checkout retirement. */
+  taskId?: string;
+  primary?: string;
+  taskArchived?: boolean;
   workspacePath: string;
   workspaceName: string;
   name?: string;
@@ -915,7 +925,9 @@ export interface LauncherSessionHit {
 }
 
 export interface SearchLauncherResponseData {
-  tasks?: Array<{ id: string; name: string; path: string; primary: string }>;
+  /** Read-only results for Home; never offered as new-session destinations. */
+  archivedTasks?: Array<{ id: string; name: string; primary: string }>;
+  tasks?: Array<{ id: string; name: string; path: string; primary: string; ready?: boolean }>;
   workspaces: Array<WorkspaceInfo>;
   sessions: Array<LauncherSessionHit>;
 }

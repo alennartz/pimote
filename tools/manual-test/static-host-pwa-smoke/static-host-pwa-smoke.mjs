@@ -17,7 +17,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { seedSessionDir } from '../lib/session-dir.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
@@ -226,8 +226,7 @@ async function main() {
     await abCmd(['wait', '3000']);
 
     log('opening the seeded session');
-    await abCmd(['click', `[data-workspace-path="${workspaceDir}"]`]);
-    await abCmd(['find', 'role', 'button', 'click', '--name', '0 msgs']);
+    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, '0 msgs')]);
     await abCmd(['wait', '3000']);
 
     // ============================================================

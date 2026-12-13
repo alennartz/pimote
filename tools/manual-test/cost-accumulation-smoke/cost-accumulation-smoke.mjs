@@ -19,7 +19,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -428,16 +428,9 @@ function dispatchBrowserEventsExpression(events) {
   })()`;
 }
 
-async function clickSessionRow(browser, firstMessage) {
-  const clicked = await browser.evalBrowser(`(() => {
-    const target = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes(${JSON.stringify(firstMessage)}));
-    if (!target) return false;
-    target.click();
-    return true;
-  })()`);
-  if (!clicked) {
-    await browser.browser(['find', 'role', 'button', 'click', '--name', firstMessage]);
-  }
+async function clickSessionRow(browser, workspace, firstMessage) {
+  const row = await revealHomeSession(browser.browser, workspace, firstMessage);
+  await browser.browser(['click', row]);
   await browser.wait(2500);
 }
 
@@ -534,7 +527,7 @@ async function main() {
     await browser.browser(['open', `${baseUrl}/`]);
     await browser.wait(3000);
     await browser.installSocketProbe();
-    await clickSessionRow(browser, 'priced prompt 1');
+    await clickSessionRow(browser, pricedWorkspace, 'priced prompt 1');
 
     const pricedButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     const pricedButtonTexts = pricedButtons.map((button) => button.text);
@@ -649,7 +642,7 @@ async function main() {
 
     await browser.browser(['open', `${baseUrl}/`]);
     await browser.wait(2000);
-    await clickSessionRow(browser, 'priced prompt 1');
+    await clickSessionRow(browser, pricedWorkspace, 'priced prompt 1');
     const reloadedButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     assert(
       reloadedButtons.some((button) => button.text === expectedSessionDisplay),
@@ -665,7 +658,7 @@ async function main() {
     section('Zero-spend session hides cost disclosure');
     await browser.browser(['open', `${baseUrl}/`]);
     await browser.wait(2000);
-    await clickSessionRow(browser, 'zero prompt 1');
+    await clickSessionRow(browser, zeroWorkspace, 'zero prompt 1');
     const zeroButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     assert(zeroButtons.length === 0, 'zero-spend session renders no cost button');
     await browser.browser(['screenshot', join(sandboxHome, 'zero-costs.png')], { allowFailure: true });

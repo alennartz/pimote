@@ -19,7 +19,6 @@
     return workspace.persona?.name ?? workspace.name;
   }
 
-  /** Workspace-name rule of the old NewSessionDialog: trimmed, nonempty, no path separators, no dot names. */
   export function validateWorkspaceName(name: string): string | null {
     if (!name.trim()) return 'Name is required';
     if (name.includes('/') || name.includes('\\')) return 'Name cannot contain path separators';
@@ -81,7 +80,7 @@
    * `open_session` in the new workspace. Creation and session-opening failures
    * display the server error; a failed creation never opens a session.
    */
-  let { onDone, onActiveChange }: { onDone?: () => void; onActiveChange?: (active: boolean) => void } = $props();
+  let { onDone }: { onDone?: () => void } = $props();
 
   type WizardStep = 'identity' | 'members' | 'text';
 
@@ -149,7 +148,6 @@
     if (!parents.length) void loadParents();
     createdWorkspacePath = '';
     error = '';
-    onActiveChange?.(true);
   }
 
   function toggleMember(path: string): void {

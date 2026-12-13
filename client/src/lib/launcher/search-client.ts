@@ -1,4 +1,5 @@
 import type { LauncherSearchScope, SearchLauncherCommand, SearchLauncherResponseData } from '@pimote/shared';
+import type { LauncherMode } from './rotation-launcher.js';
 import { connection } from '../stores/connection.svelte.js';
 import type { CreateLauncherSearchOptions, LauncherSearchController, LauncherSearchTransport, LauncherSnapshot, ParsedLauncherQuery } from './contracts.js';
 import { filterLauncherCommands, parseLauncherQuery } from './query.js';
@@ -13,6 +14,7 @@ function emptySnapshot(): LauncherSnapshot {
     error: null,
     workspaces: [],
     tasks: [],
+    archivedTasks: [],
     sessions: [],
     commands: [],
   };
@@ -21,10 +23,7 @@ function emptySnapshot(): LauncherSnapshot {
 export function createWsLauncherTransport(): LauncherSearchTransport {
   return {
     async search(params) {
-      const command: SearchLauncherCommand = { type: 'search_launcher', query: params.query, scope: params.scope, limit: params.limit };
-      if (params.includeArchived !== undefined) {
-        command.includeArchived = params.includeArchived;
-      }
+      const command: SearchLauncherCommand = { type: 'search_launcher', ...params };
       const response = await connection.send(command);
       if (!response.success || !response.data) {
         throw new Error(response.error ?? 'Search failed');
@@ -33,7 +32,12 @@ export function createWsLauncherTransport(): LauncherSearchTransport {
       if (!Array.isArray(data.workspaces) || !Array.isArray(data.sessions)) {
         throw new Error('Malformed search response');
       }
-      return { workspaces: data.workspaces, sessions: data.sessions, tasks: Array.isArray(data.tasks) ? data.tasks : [] };
+      return {
+        workspaces: data.workspaces,
+        sessions: data.sessions,
+        tasks: Array.isArray(data.tasks) ? data.tasks : [],
+        archivedTasks: Array.isArray(data.archivedTasks) ? data.archivedTasks : [],
+      };
     },
   };
 }
@@ -43,6 +47,8 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
   const limit = options.limit ?? DEFAULT_LIMIT;
   let snapshot: LauncherSnapshot = emptySnapshot();
   let generation = 0;
+  let mode: LauncherMode = 'global';
+  let includeArchived = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
@@ -65,6 +71,8 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         query: parsed.term,
         scope,
         limit,
+        ...(mode === 'task' && { taskCapableOnly: true }),
+        ...(includeArchived && { includeArchived: true }),
       });
       if (disposed || gen !== generation) {
         return;
@@ -73,8 +81,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         ...snapshot,
         loading: false,
         error: null,
-        workspaces: scope === 'sessions' ? [] : data.workspaces,
-        tasks: scope === 'sessions' ? [] : (data.tasks ?? []),
+        workspaces: scope === 'sessions' ? [] : mode === 'task' ? data.workspaces.filter((w) => !w.archived && w.taskCount !== undefined) : data.workspaces,
+        tasks: scope === 'sessions' || mode === 'task' || mode === 'primary' ? [] : (data.tasks ?? []),
+        archivedTasks: includeArchived && scope === 'all' ? (data.archivedTasks ?? []) : [],
         sessions: scope === 'workspaces' ? [] : data.sessions,
       });
     } catch (error) {
@@ -96,31 +105,14 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
     }
     cancelTimer();
     const gen = ++generation;
-    const parsed = parseLauncherQuery(raw);
+    const parsed = parseLauncherQuery(mode === 'global' ? raw : '#' + raw);
     const commands = parsed.category === 'all' || parsed.category === 'commands' ? filterLauncherCommands(options.getCommands(), parsed.term) : [];
 
+    // Never let a keystroke activate a result from the previous search.
+    emit({ ...emptySnapshot(), query: parsed, commands, loading: parsed.category !== 'commands' });
     if (parsed.category === 'commands') {
-      emit({
-        query: parsed,
-        loading: false,
-        error: null,
-        workspaces: [],
-        tasks: [],
-        sessions: [],
-        commands,
-      });
       return;
     }
-
-    emit({
-      query: parsed,
-      loading: true,
-      error: null,
-      workspaces: parsed.category === 'sessions' ? [] : snapshot.workspaces,
-      tasks: parsed.category === 'sessions' ? [] : snapshot.tasks,
-      sessions: parsed.category === 'workspaces' ? [] : snapshot.sessions,
-      commands,
-    });
 
     if (immediate || debounceMs <= 0) {
       void runRemote(parsed, gen);
@@ -136,7 +128,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
     get snapshot() {
       return snapshot;
     },
-    open(initialQuery = '') {
+    open(initialQuery = '', nextMode = 'global', archived = false) {
+      mode = nextMode;
+      includeArchived = archived;
       updateQuery(initialQuery, true);
     },
     setQuery(raw: string) {

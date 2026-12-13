@@ -712,7 +712,19 @@ export class WsHandler {
           if (!tasks) {
             throw new Error('Task workspaces are unavailable on this connection');
           }
-          const result = await tasks.request(command.request);
+          const { request } = command;
+          if (request.op === 'index' && !this.workspaceListing) {
+            throw new Error('Task listing is unavailable on this connection');
+          }
+          const result = request.op === 'index' ? { index: await this.workspaceListing?.taskIndex(request) } : await tasks.request(request);
+          if (result.tasks && this.userProfiles) {
+            const open = this.userProfiles.openSessions();
+            for (const task of result.tasks) {
+              for (const session of task.sessions) {
+                session.openUsers = open.users(task.path, session.id);
+              }
+            }
+          }
           if (!isTaskResult(command.request.op, result)) {
             throw new Error('Invalid task workspace response');
           }
@@ -759,6 +771,7 @@ export class WsHandler {
           const result = await workspaceListing.searchLauncher({
             query: typeof command.query === 'string' ? command.query : '',
             scope: command.scope,
+            taskCapableOnly: command.taskCapableOnly,
             limit: command.limit,
             includeArchived: command.includeArchived,
           });
@@ -894,6 +907,7 @@ export class WsHandler {
 
         case 'list_sessions': {
           const sessions = await this.sessionRecords.listSessionRecords(command.workspacePath);
+          const open = this.userProfiles?.openSessions();
           const archivedLookup = this.sessionMetadataStore.getArchivedLookup(sessions.map((s) => s.path));
 
           // Build lookup from session ID to managed session for live-state enrichment
@@ -916,6 +930,7 @@ export class WsHandler {
                 messageCount: s.messageCount,
                 firstMessage: s.firstMessage || undefined,
                 archived: archivedLookup.get(s.path) === true,
+                openUsers: open?.users(command.workspacePath, s.id),
                 liveStatus: sl ? sl.sessionState.status : null,
                 cwd: s.cwd !== command.workspacePath ? s.cwd : undefined,
               };
@@ -938,6 +953,7 @@ export class WsHandler {
                 messageCount: session.messages.length,
                 firstMessage: firstText || undefined,
                 archived: false,
+                openUsers: open?.users(command.workspacePath, slot.sessionState.id),
                 liveStatus: slot.sessionState.status,
                 cwd: slot.workspacePath !== command.workspacePath ? slot.workspacePath : undefined,
               });

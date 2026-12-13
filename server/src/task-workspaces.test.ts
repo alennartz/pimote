@@ -56,6 +56,8 @@ describe('task workspace lifecycle', () => {
     expect(git(child.path, 'branch', '--show-current')).toBe('');
     expect(await readFile(join(primary, 'file'), 'utf8')).toBe('private');
     expect((await service.request({ op: 'list', primary: other })).tasks).toEqual([]);
+    expect((await service.request({ op: 'list', primary, id: a.id })).tasks).toMatchObject([{ id: a.id, sessions: [{ id: 'history' }] }]);
+    expect((await service.request({ op: 'list', primary: other, id: a.id })).tasks).toEqual([]);
     await expect(service.request({ op: 'create', primary: other, name: 'Cross', basedOn: a.id, overrides: [] })).rejects.toThrow();
     await expect(create('outside', join(root, 'unknown'))).rejects.toThrow();
   });

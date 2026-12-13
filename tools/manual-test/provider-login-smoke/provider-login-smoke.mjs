@@ -40,7 +40,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { seedSessionDir } from '../lib/session-dir.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
@@ -366,7 +366,7 @@ async function main() {
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
-    await abCmd(['find', 'role', 'button', 'click', '--name', 'login smoke seed prompt']);
+    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, 'login smoke seed prompt')]);
     await abCmd(['wait', '2500']);
 
     // -----------------------------------------------------------------

@@ -17,7 +17,9 @@ describe('Pimote protocol envelopes', () => {
     const primary = '/source';
     const id = 'task';
     for (const request of [
+      { op: 'index', tab: 'all', primary, query: 'issue', offset: 10, limit: 20, includeArchived: true },
       { op: 'list', primary },
+      { op: 'list', primary, id },
       { op: 'choices', primary, basedOn: id, rootBranch: 'release/test' },
       {
         op: 'create',
@@ -37,6 +39,13 @@ describe('Pimote protocol envelopes', () => {
     ]) {
       expect(isPimoteCommandEnvelope({ type: 'task_workspace', id: 'request', request }), request.op).toBe(true);
     }
+  });
+
+  it('rejects malformed task filters before dispatch', () => {
+    for (const invalid of [{ tab: 'deleted' }, { offset: -1 }, { limit: 1.5 }, { query: 1 }, { includeArchived: 'false' }, { primary: '' }]) {
+      expect(isPimoteCommandEnvelope({ type: 'task_workspace', request: { op: 'index', tab: 'active', ...invalid } })).toBe(false);
+    }
+    expect(isPimoteCommandEnvelope({ type: 'search_launcher', query: '', taskCapableOnly: 'yes' })).toBe(false);
   });
 
   it('accepts responses and session events with valid common fields', () => {

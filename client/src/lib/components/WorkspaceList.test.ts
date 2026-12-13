@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { listWorkspacesData } from '../../test/workspace-fixtures.js';
-import type { WorkspaceInfo, RepoInfo, SessionInfo, TaskChoice, TaskRequest, TaskResult } from '@pimote/shared';
+import { onRotationLauncherRequest } from '#lib/launcher/rotation-launcher.js';
+import type { HomeTarget } from '#lib/home/navigation.svelte.js';
+import type { WorkspaceInfo, RepoInfo, SessionInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -97,7 +99,7 @@ const team = makeWorkspace({
 
 let target: HTMLDivElement;
 
-function render(props: { search?: string } = {}) {
+function render(props: { search?: string; target?: HomeTarget; onHandled?: () => void; onSearchState?: (state: { loading: boolean; count: number }) => void } = {}) {
   target = document.createElement('div');
   target.style.height = '800px';
   target.style.overflowY = 'auto';
@@ -125,7 +127,7 @@ function iconKind(path: string): string | null {
 }
 
 function menuItem(label: string): HTMLElement | null {
-  return [...document.querySelectorAll<HTMLElement>('[data-slot="context-menu-item"]')].find((item) => item.textContent?.trim() === label) ?? null;
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label) ?? null;
 }
 
 function shows(text: string): boolean {
@@ -158,211 +160,6 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-describe('task workspaces', () => {
-  const primary = { ...hub, taskCount: 2, archivedTaskCount: 1 };
-  const landed = 'b'.repeat(40);
-  const workspace: NonNullable<TaskResult['task']> = {
-    id: 'filters',
-    name: 'Search filters',
-    primary: primary.path,
-    path: '/tasks/filters/stack',
-    state: 'active',
-    createdAt: 1,
-    checkouts: [
-      { name: 'stack', source: primary.path, mode: 'worktree', startBranch: 'main' },
-      { name: 'one', source: memberRepo.path, mode: 'shared' },
-    ],
-  };
-  const task = {
-    ...workspace,
-    sessions: [{ id: 'chat', name: 'Rank results', updatedAt: 1, archived: false }],
-  };
-  const ready = { ...task, id: 'voice', name: 'Voice reconnect', path: '/tasks/voice/stack', state: 'ready' as const, sessions: [] };
-  const archived = {
-    ...task,
-    id: 'old',
-    name: 'Quick switcher',
-    path: '/tasks/old/stack',
-    state: 'archived' as const,
-    checkouts: [{ ...task.checkouts[0], finalCommit: 'a'.repeat(40), landedCommit: landed }],
-    sessions: [{ id: 'old-chat', name: 'Switch commands', updatedAt: 1, archived: true }],
-  };
-  const requested = vi.fn<(request: TaskRequest) => TaskResult>();
-  function button(name: RegExp) {
-    const match = [...document.querySelectorAll('button')].find((b) => name.test((b.getAttribute('aria-label') || b.textContent || '').trim().replaceAll(/\s+/g, ' ')));
-    if (!match) {
-      throw new Error(`Missing button ${name}`);
-    }
-    return match;
-  }
-  async function press(name: RegExp) {
-    const control = await vi.waitFor(() => button(name));
-    expect(control.disabled).toBe(false);
-    control.click();
-    await tick();
-  }
-
-  beforeEach(async () => {
-    requested.mockReset().mockImplementation((request) => {
-      switch (request.op) {
-        case 'list':
-          return { tasks: [task, ready, archived] };
-        case 'choices': {
-          const choice: TaskChoice = {
-            name: 'stack',
-            source: primary.path,
-            persona: false,
-            branches: ['main', 'next'],
-            defaultBranch: 'main',
-            inherited: request.basedOn ? '1234abc' : 'main',
-            sharing: [],
-          };
-          return { choices: [choice, { ...choice, name: 'one', source: memberRepo.path, inherited: 'main', sharing: ['Release notes', 'API changes'] }] };
-        }
-        case 'create':
-          return { task: { ...workspace, id: 'polish', path: '/tasks/polish/stack', name: request.name } };
-        case 'archive':
-          return { skipped: [{ id: ready.id, reason: 'one has uncommitted changes' }] };
-        case 'transcript':
-          return { transcript: [{ role: 'assistant', text: 'Keyboard shortcuts shipped.' }] };
-        default:
-          return { task: workspace };
-      }
-    });
-    workspaceStore.workspaces = [primary, persona];
-    vi.mocked(connection.send)
-      .mockClear()
-      .mockImplementation(async (command) => {
-        if (command.type === 'open_session') {
-          return { id: '1', success: false, error: command.sessionId ? 'session_not_found' : 'session_open_cancelled' };
-        }
-        const data = command.type === 'task_workspace' ? requested(command.request) : command.type === 'list_sessions' ? { sessions: [idleSession] } : {};
-        return { id: '1', success: true, data };
-      });
-    destroy = render();
-    await tick();
-    button(/^Tasks in stack/).click();
-    await tick();
-  });
-
-  it('resumes by task path and session ID without choosing branches', async () => {
-    await press(/^Rank results/);
-    expect(requested).toHaveBeenCalledWith({ op: 'list', primary: primary.path });
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: 'chat' });
-    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'choices' }));
-  });
-
-  it('keeps primary sessions and ready tasks visible and starts another session directly in an existing task', async () => {
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Idle session'));
-    expect(document.body.textContent).toContain('Voice reconnect');
-    expect(document.body.textContent).toContain('0 of 1 repo in worktrees');
-    expect(document.body.textContent).not.toContain('Quick switcher');
-    await press(/^New session in Search filters$/);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path });
-  });
-
-  it('stacks from committed tips using a custom picker, showing only exceptions before creating and starting the new task', async () => {
-    await press(/^New task$/);
-    const input = [...document.querySelectorAll('input')].find((field) => field.labels?.[0]?.textContent === 'Task name')!;
-    input.value = 'Polish';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    await press(/^Start from:/);
-    await press(/^Stack on Search filters/);
-    await press(/^Customize members$/);
-    await press(/^one checkout: Worktree/);
-    expect(document.querySelectorAll('select')).toHaveLength(0);
-    expect(document.body.textContent?.match(/Inherited/g)).toHaveLength(1);
-    await press(/^Shared/);
-    expect(document.body.textContent).toContain('Override');
-    await press(/^Done$/);
-    expect(button(/^one checkout:/).textContent).toContain('Shared');
-    const sharing = [...document.querySelectorAll('summary')].find((summary) => summary.textContent?.trim() === '2 sessions');
-    expect(sharing).toBeDefined();
-    expect(sharing?.closest('details')?.open).toBe(false);
-    sharing!.click();
-    const expanded = document.querySelector('details[open]');
-    expect(expanded?.textContent).toContain('Release notes');
-    expect(expanded?.textContent).toContain('API changes');
-    expect(document.querySelector('[aria-label^="stack checkout:"]')).toBeNull();
-    await press(/^Create & start session/);
-    expect(requested).toHaveBeenCalledWith({ op: 'create', primary: primary.path, name: 'Polish', basedOn: task.id, overrides: [{ name: 'one', mode: 'shared' }] });
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/polish/stack' }));
-  });
-
-  it('previews membership from a changed hub branch and can return to the inherited checkout', async () => {
-    await press(/^New task$/);
-    await press(/^Customize members$/);
-    await press(/^stack checkout: Worktree/);
-    await press(/^next$/);
-    await vi.waitFor(() => expect(requested).toHaveBeenCalledWith({ op: 'choices', primary: primary.path, rootBranch: 'next' }));
-    await press(/^stack checkout: Worktree · next$/);
-    await press(/^main/);
-    await press(/^Done$/);
-    expect(document.querySelector('[aria-label^="stack checkout:"]')).toBeNull();
-  });
-
-  it('creates a worktree for just the chosen shared member', async () => {
-    await press(/^Search filters/);
-    await press(/^Create worktree$/);
-    await press(/^Starting branch:/);
-    await press(/^next$/);
-    await press(/^Create worktree$/);
-    expect(requested).toHaveBeenCalledWith({ op: 'isolate', id: task.id, name: 'one', branch: 'next' });
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
-  });
-
-  it('unarchives a session independently of the archived workspace', async () => {
-    await press(/^Archived 1$/);
-    await press(/^Unarchive session Switch commands$/);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
-    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
-  });
-
-  it('reviews only ready tasks before archiving and reports skipped checkouts by name', async () => {
-    await press(/^Ready 1$/);
-    await press(/^Archive all ready$/);
-    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'archive' }));
-    await press(/^Archive 1 task$/);
-    expect(requested).toHaveBeenCalledWith({ op: 'archive', primary: primary.path, ids: [ready.id] });
-    await vi.waitFor(() => expect(document.body.textContent).toContain('one has uncommitted changes'));
-    expect(document.body.textContent).toContain(ready.name);
-  });
-
-  it('shows a new conversation started in the same task from a second connection', async () => {
-    const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
-    const chat = { id: 'new-chat', name: 'Second opinion', updatedAt: 2, archived: false };
-    requested.mockReturnValueOnce({ tasks: [{ ...task, sessions: [chat, ...task.sessions] }, ready, archived] });
-    listener?.({ type: 'session_opened', sessionId: chat.id, workspace: { ...primary, path: task.path } });
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Second opinion'));
-  });
-
-  it('resumes without changing the session flag after another client restores the task and conversation', async () => {
-    await press(/^Archived 1$/);
-    await press(/^Switch commands/);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));
-    requested.mockReturnValueOnce({ tasks: [{ ...archived, state: 'active', sessions: archived.sessions.map((s) => ({ ...s, archived: false })) }] });
-    const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
-    listener?.({ type: 'workspaces_changed', epoch: 2, changed: [primary], removedPaths: [] });
-    await press(/^Resume session$/);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: archived.path, sessionId: 'old-chat' });
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
-  });
-
-  it('reads archived conversations without opening or restoring, then explicitly chooses a landed commit', async () => {
-    await press(/^Archived 1$/);
-    await press(/^Switch commands/);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));
-    expect(requested).toHaveBeenCalledWith({ op: 'transcript', id: archived.id, sessionId: 'old-chat' });
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
-    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
-    await press(/^Restore to continue$/);
-    await press(/^stack replacement:/);
-    await press(/^Landed commit/);
-    await press(/^Restore workspace$/);
-    expect(requested).toHaveBeenCalledWith({ op: 'restore', id: archived.id, replacements: { stack: landed } });
-  });
-});
-
 describe('workspace row icons', () => {
   it('distinguishes repositories, hubs, personas and teams', async () => {
     workspaceStore.workspaces = [alpha, hub, persona, team];
@@ -385,22 +182,37 @@ describe('workspace row icons', () => {
 });
 
 describe('workspace row identity', () => {
-  it('identifies the selected workspace in the browser and follows the selection', async () => {
+  it('groups primaries by folder in place and preserves expansion when switching back to recent order', async () => {
     workspaceStore.workspaces = [alpha, team];
     destroy = render();
     await tick();
-    const browse = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Browse')!;
-    browse.click();
+    nameButton(alpha.path).click();
     await tick();
-    const browser = document.querySelector('[role="dialog"]')!;
-    for (const [path, breadcrumb] of [
-      [alpha.path, 'w / Repository'],
-      [team.path, 'personas / Team'],
-    ]) {
-      browser.querySelector<HTMLButtonElement>(`nav button[title="${path}"]`)!.click();
-      await tick();
-      expect(browser.textContent).toContain(breadcrumb);
-    }
+    target.querySelector<HTMLButtonElement>('button[title="Group by folder"]')!.click();
+    await tick();
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    expect(shows('Idle session')).toBe(true);
+    target.querySelector<HTMLButtonElement>('button[title="/w"]')!.click();
+    await tick();
+    expect(shows('alpha')).toBe(false);
+    expect(shows('Team personas')).toBe(true);
+    target.querySelector<HTMLButtonElement>('button[title="Recent first"]')!.click();
+    await tick();
+    expect(shows('Idle session')).toBe(true);
+  });
+
+  it('resolves a launcher target outside the loaded window and opens management on the matching row', async () => {
+    const handled = vi.fn();
+    vi.mocked(connection.send).mockImplementation(async (command) => ({
+      id: '1',
+      success: true,
+      data: command.type === 'list_workspaces' ? listWorkspacesData(command.query === team.path ? [team] : [alpha]) : {},
+    }));
+    destroy = render({ target: { kind: 'primary', path: team.path, action: 'manage' }, onHandled: handled });
+    await vi.waitFor(() => expect(handled).toHaveBeenCalledTimes(1));
+    expect(nameButton(team.path).getAttribute('aria-expanded')).toBe('true');
+    expect(menuItem('Manage members…')).not.toBeNull();
+    expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');
   });
 
   it('persona rows show the persona name with the description as subtitle', async () => {
@@ -457,6 +269,21 @@ describe('workspace search', () => {
     });
   });
 
+  it('preserves the server search ranking over favorite and live rows that match by path', async () => {
+    const folderHit = makeWorkspace({ path: '/alpha/api', name: 'api', favorite: true, activeSessionCount: 3 });
+    const named = { ...alpha, openSessionCount: 1, openUsers: ['Sam', 'Lee'], activeSessionCount: 0 };
+    workspaceStore.workspaces = [folderHit, alpha];
+    vi.mocked(connection.send).mockImplementation(async (command) => ({
+      id: '1',
+      success: true,
+      data: command.type === 'list_workspaces' ? listWorkspacesData([named, folderHit]) : {},
+    }));
+    destroy = render({ search: 'alpha' });
+    await vi.waitFor(() => expect(target.querySelector('[data-workspace-path]')?.textContent).toBe('alpha'));
+    expect(target.querySelector('[title="1 open session: Sam, Lee"]')).not.toBeNull();
+    expect(shows('api')).toBe(true);
+  });
+
   it('session-level matches show only the matching sessions (semantics unchanged)', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
@@ -468,13 +295,20 @@ describe('workspace search', () => {
             ? { sessions: [idleSession, activeSession] }
             : {},
     }));
-    destroy = render({ search: 'idle' });
+    const report = vi.fn();
+    destroy = render({ search: 'idle', onSearchState: report });
 
     await vi.waitFor(() => {
       expect(shows('alpha')).toBe(true);
       expect(shows('Idle session')).toBe(true);
       expect(shows('Active session')).toBe(false);
+      expect(report).toHaveBeenLastCalledWith({ count: 1, loading: false });
     });
+    expect(target.querySelectorAll('button[data-home-result]')).toHaveLength(2);
+    nameButton(alpha.path).click();
+    await tick();
+    expect(shows('Idle session')).toBe(true);
+    expect(shows('Active session')).toBe(false);
   });
 });
 
@@ -502,62 +336,58 @@ describe('workspace rows', () => {
     expect(target.querySelector('[title="1 open session"]')).not.toBeNull();
   });
 
-  it('starts half-open and cycles through all, closed, then half-open on tap', async () => {
+  it('opens directly to primary history and filters to open sessions on request', async () => {
+    const other = { ...idleSession, id: 'other', name: 'Other session', openUsers: ['Sam'] };
+    workspaceStore.sessions.set(alpha.path, [idleSession, activeSession, other]);
     destroy = render();
     await tick();
-
-    expect(shows('Active session')).toBe(true);
-    expect(shows('Idle session')).toBe(false);
-
-    // half-open → all
+    expect(shows('Active session')).toBe(false);
     nameButton(alpha.path).click();
     await tick();
     expect(shows('Active session')).toBe(true);
     expect(shows('Idle session')).toBe(true);
-
-    // all → closed
+    expect(shows('Open · Sam')).toBe(true);
+    const openOnly = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Open only')!;
+    openOnly.click();
+    await tick();
+    expect(shows('Idle session')).toBe(false);
+    expect(shows('Active session')).toBe(true);
+    expect(shows('Other session')).toBe(true);
+    openOnly.click();
+    await tick();
+    expect(shows('Idle session')).toBe(true);
     nameButton(alpha.path).click();
     await tick();
     expect(shows('Active session')).toBe(false);
-    expect(shows('Idle session')).toBe(false);
-
-    // closed → half-open
-    nameButton(alpha.path).click();
-    await tick();
-    expect(shows('Active session')).toBe(true);
-    expect(shows('Idle session')).toBe(false);
   });
 
-  it('skips the empty half-open state when cycling from closed', async () => {
-    sessionRegistry.removeSession(activeSession.id);
-    destroy = render();
-    await tick();
-
-    expect(shows('Active session')).toBe(false);
-    expect(shows('Idle session')).toBe(false);
-
-    // active (empty) → all → closed
-    nameButton(alpha.path).click();
-    await tick();
-    expect(shows('Idle session')).toBe(true);
-    nameButton(alpha.path).click();
-    await tick();
-    expect(shows('Idle session')).toBe(false);
-
-    // closed → straight to all: half-open would render identical to closed.
-    // Every workspace session shows — open/closed state only gates half-open.
-    nameButton(alpha.path).click();
-    await tick();
-    expect(shows('Idle session')).toBe(true);
-    expect(shows('Active session')).toBe(true);
+  it('keeps the task count inline, with scoped creation and original-file sessions in the expander', async () => {
+    workspaceStore.workspaces = [{ ...alpha, taskCount: 2 }];
+    const launch = vi.fn();
+    const stop = onRotationLauncherRequest(launch);
+    try {
+      destroy = render();
+      await tick();
+      expect(shows('2 tasks')).toBe(true);
+      expect(shows('New task')).toBe(false);
+      nameButton(alpha.path).click();
+      await tick();
+      expect(shows('Active tasks')).toBe(false);
+      expect(shows('Primary sessions')).toBe(true);
+      expect(shows('Original files')).toBe(true);
+      target.querySelector<HTMLButtonElement>('button[aria-label="New task in alpha"]')!.click();
+      expect(launch).toHaveBeenCalledWith({ view: 'create', primary: alpha.path });
+      target.querySelector<HTMLButtonElement>('button[aria-label="New session in alpha"]')!.click();
+      await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
+    } finally {
+      stop();
+    }
   });
 
   it('expands when clicking the row, not just the name', async () => {
     destroy = render();
     await tick();
 
-    // The second row (git status + tags) is inside the trigger but outside
-    // the name button — a dead zone before the row carried the click handler.
     (target.querySelector('.chips') as HTMLElement).click();
     await tick();
     expect(shows('Idle session')).toBe(true);
@@ -571,12 +401,15 @@ describe('workspace rows', () => {
     (target.querySelector('button[title="Favorite"]') as HTMLElement).click();
     await tick();
     expect(shows('Idle session')).toBe(false);
-    expect(shows('Active session')).toBe(true);
+    expect(shows('Active session')).toBe(false);
     expect(connection.send).toHaveBeenCalledWith({ type: 'update_workspace', workspacePath: '/w/alpha', favorite: true });
 
+    nameButton(alpha.path).click();
+    await tick();
+    expect(shows('New task')).toBe(false);
     (target.querySelector('button[title="New session in alpha"]') as HTMLElement).click();
     await tick();
-    expect(shows('Idle session')).toBe(false);
+    expect(shows('Idle session')).toBe(true);
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' });
   });
 
@@ -590,7 +423,8 @@ describe('workspace rows', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     destroy = render();
     await tick();
-
+    nameButton(alpha.path).click();
+    await tick();
     (target.querySelector('button[title="New session in alpha"]') as HTMLElement).click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' }));
     expect(error).not.toHaveBeenCalledWith('Failed to create new session:', 'session_open_cancelled');
@@ -605,9 +439,8 @@ describe('workspace rows', () => {
     await tick();
     expect(menuItem('Edit AGENTS.md…')).not.toBeNull();
 
-    // The long-press fires while the finger is down; the release still emits a
-    // click on the row. It must not advance the workspace behind the open menu.
-    nameButton(alpha.path).click();
+    // Emulate a physical release, not a keyboard activation (detail = 0).
+    nameButton(alpha.path).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await tick();
     expect(shows('Idle session')).toBe(false);
 
@@ -705,14 +538,36 @@ describe('chips and tags', () => {
 });
 
 describe('workspace actions menu', () => {
+  it('can archive inactive sessions but excludes opened and live conversations', async () => {
+    workspaceStore.sessions.set(alpha.path, [
+      idleSession,
+      activeSession,
+      { ...idleSession, id: 'other', openUsers: ['Sam'] },
+      { ...idleSession, id: 'live', liveStatus: 'working' },
+    ]);
+    destroy = render();
+    await tick();
+    target
+      .querySelector<HTMLButtonElement>('button[title="More workspace actions"]')!
+      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    await tick();
+    menuItem('Archive all inactive…')!.click();
+    await tick();
+    const archive = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === 'Archive 1 session');
+    archive!.click();
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: alpha.path, sessionIds: [idleSession.id], archived: true });
+  });
+
   it('does not offer the legacy create-hub action', async () => {
     destroy = render();
     await tick();
 
-    (target.querySelector('button[title="More workspace actions"]') as HTMLElement).click();
+    target
+      .querySelector<HTMLButtonElement>('button[title="More workspace actions"]')!
+      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
     await tick();
-
-    expect([...document.querySelectorAll('[data-slot="dropdown-menu-item"]')].some((item) => item.textContent?.includes('Create hub'))).toBe(false);
+    expect(menuItem('Show archived')).not.toBeNull();
+    expect(menuItem('Create hub')).toBeNull();
   });
 });
 

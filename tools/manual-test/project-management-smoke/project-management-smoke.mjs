@@ -40,14 +40,28 @@ const execFile = promisify(execFileCb);
 import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { CURRENT_SESSION, HOME_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 import { existingSessionDirs } from '../lib/session-dir.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const BROWSER_SESSION = `project-management-${process.pid}`;
 
 const { assert, soft, section, log, stats, softFailures } = makeReporter('pm-smoke');
-const { browser, evalBrowser, fillSelector, wait, revealWorkspace, rowText, rowIcon, starOnRow, rowRenderedNow, openRowMenu, clickMenuItem, clickDialogButton } = makeBrowserHelpers({
+const {
+  browser,
+  evalBrowser,
+  fillSelector,
+  closeRotationSession,
+  wait,
+  revealWorkspace,
+  rowText,
+  rowIcon,
+  starOnRow,
+  rowRenderedNow,
+  openRowMenu,
+  clickMenuItem,
+  clickDialogButton,
+} = makeBrowserHelpers({
   session: BROWSER_SESSION,
   log,
 });
@@ -94,16 +108,6 @@ export default function smokeSourceExtension(context) {
 `;
 }
 
-/** Put the one-box toolbar into manager mode (its composer replaces search). */
-async function ensureManagerMode() {
-  const ready = await evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message the manager"]'))`);
-  if (ready !== true) {
-    await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Switch to the manager"]'); if (!b) return false; b.click(); return true; })()`);
-    await wait(300);
-  }
-  return (await evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message the manager"]'))`)) === true;
-}
-
 /** Prompt the viewed session through the ordinary conversation composer
  *  (manager sessions are ordinary sessions on the conversation surface). */
 async function sendSessionPrompt(text) {
@@ -115,32 +119,26 @@ async function sendSessionPrompt(text) {
   return true;
 }
 
-/** Close the viewed session — back to the dashboard, session untouched.
- *  Closing the viewed session makes the client adopt the next open profile
- *  session when one exists, so this loops until the close chip clears; every
- *  session here is smoke-owned. Returns whether the session view closed. */
+/** Close any other smoke sessions the client adopts until we reach Home. */
 async function closeViewedSession() {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const open = await evalBrowser(`Boolean(document.querySelector('button.bg-primary span[title="Close session"]'))`);
-    if (open !== true) {
+    if (await evalBrowser(`Boolean(document.querySelector('${HOME_INPUT}'))`)) {
       return true;
     }
-    await evalBrowser(`(() => { const b = document.querySelector('button.bg-primary span[title="Close session"]'); if (!b) return false; b.click(); return true; })()`);
+    if (await evalBrowser("location.pathname === '/sessions'")) {
+      await browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]:visible, [data-mobile-session-navigation] [aria-label="Back to dashboard"]:visible']);
+    } else {
+      await closeRotationSession();
+    }
     await wait(1000);
   }
   return false;
 }
 
-/** Reopen the manager record from the dashboard's "Previous sessions" list. */
-async function openManagerHistoryRecord(matcher = 'PONG') {
-  await ensureManagerMode();
-  await evalBrowser(
-    `(() => { const b = Array.from(document.querySelectorAll('button')).find((x) => /Previous sessions/.test(x.textContent ?? '')); if (!b) return 'no-history'; b.click(); return 'clicked'; })()`,
-  );
-  await wait(1500);
-  return await evalBrowser(
-    `(() => { const row = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes(${JSON.stringify(matcher)})); if (!row) return 'no-record'; row.click(); return 'clicked'; })()`,
-  );
+async function openManagerHistoryRecord() {
+  await browser(['fill', HOME_INPUT, 'Manager']);
+  await browser(['click', 'section[aria-label="Manager sessions"] button[data-home-result]:has-text("PONG")']);
+  return waitForSessionSurface();
 }
 
 // ------------------------------------------------------- flow primitives
@@ -169,30 +167,22 @@ async function exists(path) {
   }
 }
 
-/** Wait until the viewed session surface mounts: its composer and the
- *  viewed-session close chip — the markers the session assertions pin. The
- *  wizard's own textarea carries no aria-label, so it never matches. The
- *  poll expression must be invoked (`(() => …)()`): an uninvoked arrow
- *  function evaluates to a function object and never sees the DOM. Logs the
- *  mount latency, and on timeout dumps the client state (URL, open dialog,
- *  page head) so a failure names what the browser actually showed. */
+/** Wait for a resolved session, not the Home field or the wizard's textarea. */
 async function waitForSessionSurface(timeoutMs = 15_000) {
   const startedAt = Date.now();
   let lastDetail = '';
   const mounted = await waitUntil(async () => {
     const state = await evalBrowser(`(() => ({
-        ok: Boolean(document.querySelector('textarea[aria-label="Message"]') && document.querySelector('button.bg-primary span[title="Close session"]')),
-        ta: Boolean(document.querySelector('textarea[aria-label="Message"]')),
-        chip: Boolean(document.querySelector('button.bg-primary span[title="Close session"]')),
-        span: Boolean(document.querySelector('span[title="Close session"]')),
+        composer: Boolean(document.querySelector('#session-composer:not(:disabled)')),
+        current: Boolean(document.querySelector('${CURRENT_SESSION}')),
         url: location.pathname,
       }))()`);
-    const detail = `ta=${state?.ta} chip=${state?.chip} span=${state?.span} url=${state?.url}`;
+    const detail = JSON.stringify(state);
     if (detail !== lastDetail) {
       log(`session-surface t=${Date.now() - startedAt}ms ${detail}`);
       lastDetail = detail;
     }
-    return state?.ok === true;
+    return state?.composer && state.current && state.url.startsWith('/sessions/') && !state.url.includes('pending-');
   }, timeoutMs);
   if (mounted !== true) {
     const state = await evalBrowser(`(() => ({
@@ -206,11 +196,9 @@ async function waitForSessionSurface(timeoutMs = 15_000) {
   return mounted;
 }
 
-/** Open the New session dialog — the creation wizard sits above the picker. */
-async function openNewSessionDialog() {
-  const opened = await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="New session"]'); if (!b) return false; b.click(); return true; })()`);
-  await wait(400);
-  return opened === true;
+async function openCreationWizard() {
+  await browser(['find', 'role', 'button', 'click', '--name', 'Create workspace']);
+  return waitUntil(() => evalBrowser(`Boolean(document.querySelector('[role="dialog"] button[aria-label="New repository"]'))`));
 }
 
 /** Click one wizard kind button by its WorkspaceNatureIcon glyph inside the dialog. */
@@ -295,7 +283,10 @@ async function main() {
   const hookLog = join(sandboxHome, 'workspace-source-hooks.log');
   const sourcesDir = join(configDir, 'extensions');
   await mkdir(sourcesDir, { recursive: true });
-  await writeFile(join(sourcesDir, 'smoke-workspace-source.mjs'), workspaceSourceModule({ repoDir: sourceRepoDir, hubDir: sourceHubDir, memberPath: join(rootB, 'delta'), hookLog }));
+  await writeFile(
+    join(sourcesDir, 'smoke-workspace-source.mjs'),
+    workspaceSourceModule({ repoDir: sourceRepoDir, hubDir: sourceHubDir, memberPath: join(rootB, 'delta'), hookLog }),
+  );
 
   const configPath = join(configDir, 'config.json');
   const config = {
@@ -669,11 +660,19 @@ async function main() {
     // other clients only).
     const codeWorkspace = codeOpen.data?.workspace;
     assert(
-      codeWorkspace?.path === strayCode && codeWorkspace?.name === 'stray-code' && codeWorkspace?.nature === 'code' && codeWorkspace?.persona === undefined && codeWorkspace?.shortcutCount === 0,
+      codeWorkspace?.path === strayCode &&
+        codeWorkspace?.name === 'stray-code' &&
+        codeWorkspace?.nature === 'code' &&
+        codeWorkspace?.persona === undefined &&
+        codeWorkspace?.shortcutCount === 0,
       'fallback workspace row: basename name, code nature (no marker, no git), shortcutCount 0',
     );
     assert(
-      codeWorkspace?.favorite === false && codeWorkspace?.archived === false && codeWorkspace?.missing === false && Array.isArray(codeWorkspace?.tags) && codeWorkspace?.tags.length === 0,
+      codeWorkspace?.favorite === false &&
+        codeWorkspace?.archived === false &&
+        codeWorkspace?.missing === false &&
+        Array.isArray(codeWorkspace?.tags) &&
+        codeWorkspace?.tags.length === 0,
       'fallback workspace row carries plain defaults (favorite/archived/missing false, tags empty)',
     );
 
@@ -689,7 +688,10 @@ async function main() {
     );
 
     const afterFallback = await probeA.listWorkspaces({ repin: true });
-    assert(!afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayPersona), 'unscanned cwds are never listed merely because a session was opened there');
+    assert(
+      !afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayPersona),
+      'unscanned cwds are never listed merely because a session was opened there',
+    );
     // Close the fallback sessions: an open profile session makes the
     // browser's next viewed-session close adopt it instead of returning to
     // the dashboard (the shared per-user open-session set).
@@ -757,7 +759,9 @@ async function main() {
     await browser(['open', `http://127.0.0.1:${port}/`]);
     await browser(['wait', 3000]);
     const snap = (await browser(['snapshot', '-i'])).stdout;
-    assert(snap.includes('New session'), 'dashboard exposes the New session button');
+    assert(snap.includes('New…') && snap.includes('Create workspace'), 'Home separates the session picker from workspace creation');
+    const headings = await evalBrowser(`Array.from(document.querySelectorAll('h1, h2')).map(h => h.innerText.trim())`);
+    assert(headings.includes('Tasks') && headings.indexOf('Tasks') < headings.indexOf('Primary workspaces'), 'Home shows Tasks before Primary workspaces');
     const pageText = String(await evalBrowser('document.body.innerText'));
     for (const workspace of legacyList.data.workspaces) {
       const name = workspace.persona?.name ?? workspace.name;
@@ -774,8 +778,7 @@ async function main() {
     assert(omegaText.includes('Omega') && omegaText.includes('Fixture persona without shortcuts'), 'persona row shows the persona name and description subtitle');
     const sigmaText = await rowText(sigmaDir);
     assert(sigmaText.includes('Sigma Persona') && !sigmaText.includes('sigma'), 'persona row never shows the workspace basename as its name');
-    // Hub creation lives in the New-session wizard's four-kind row; the
-    // toolbar overflow menu keeps curation actions only.
+    // Creation has its own wizard, separate from directory curation.
     await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
     const toolbarMenuSnap = (await browser(['snapshot', '-i'])).stdout;
@@ -783,8 +786,8 @@ async function main() {
     assert(!toolbarMenuSnap.includes('Create hub'), 'the toolbar menu no longer hosts hub creation (wizard-only)');
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
-    const managerAffordance = await evalBrowser(`Boolean(document.querySelector('button[aria-label="Switch to the manager"]'))`);
-    assert(managerAffordance === true, 'manager affordance is in the home toolbar');
+    await browser(['press', '/']);
+    assert(await evalBrowser(`document.activeElement.matches('${HOME_INPUT}')`), '/ focuses Search or ask Manager');
 
     // west was created by client B before this browser loaded, so it is
     // part of the connection's initial pinned order.
@@ -802,66 +805,42 @@ async function main() {
     // ============================================================
     section('B — new-session dialog search (workspaces + persona display names)');
     // ============================================================
-    await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="New session"]'); if (!b) return false; b.click(); return true; })()`);
-    await browser(['wait', 400]);
-    await fillSelector('[role="dialog"] input[placeholder="Search workspaces"]', 'alp');
-    await browser(['wait', 300]);
-    const searchText = String(await evalBrowser('document.body.innerText'));
-    assert(searchText.includes('alpha'), 'search keeps matching workspace alpha');
-    assert(!/\bdelta\b/.test(searchText.split('Start a new session')[1] ?? ''), 'search filters non-matching workspaces in the picker');
-    await fillSelector('[role="dialog"] input[placeholder="Search workspaces"]', 'Sigma Persona');
-    await browser(['wait', 300]);
-    const personaSearch = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
+    await browser(['click', '[data-rotation-rail] button[aria-label="New…"]']);
+    const picker = '[role="dialog"] input[role="combobox"][aria-label="Search workspaces"]';
+    const options = '[role="dialog"] [role="listbox"][aria-busy="false"] [role="option"]';
+    await browser(['fill', picker, 'alp']);
+    await browser(['wait', `${options}:has-text("alpha")`]);
+    const optionText = () => evalBrowser(`Array.from(document.querySelectorAll('${options}'), option => option.innerText).join(' ')`);
+    const searchText = await optionText();
+    assert(searchText.includes('alpha') && !searchText.includes('delta'), 'picker keeps matching workspace alpha and filters out delta');
+    await browser(['fill', picker, 'launch checklist']);
+    await browser(['wait', '[role="dialog"] [role="listbox"][aria-busy="false"]']);
+    assert(!(await optionText()).includes('launch checklist'), 'the New… picker does not offer matching sessions');
+    await browser(['fill', picker, 'Sigma Persona']);
+    await browser(['wait', `${options}:has-text("Sigma Persona")`]);
+    const personaSearch = await optionText();
     assert(personaSearch.includes('Sigma Persona') && !personaSearch.includes('delta'), 'picker search matches persona display names and filters the rest');
     await browser(['screenshot', join(shotsDir, '02-search.png')], { allowFailure: true });
-    await browser(['find', 'role', 'button', 'click', '--name', 'Cancel']);
+    await browser(['press', 'Escape']);
     await browser(['wait', 300]);
 
     // ============================================================
     section('B — new session from a workspace (journey 1) + warm cache');
     // ============================================================
     await revealWorkspace(join(rootA, 'alpha'));
-    const newSessionOk = await evalBrowser(`(() => { const b = document.querySelector('button[title="New session in alpha"]'); if (!b) return false; b.click(); return true; })()`);
-    assert(newSessionOk === true, 'per-workspace new-session button clickable');
-    // The session composer replaces the manager pane; placeholders are not in
-    // innerText, so assert on elements: a non-manager textarea and the workspace instructions action.
-    let composerSeen = false;
-    for (let i = 0; i < 30; i++) {
-      await wait(500);
-      const state = await evalBrowser(
-        `(() => ({ composer: Boolean(document.querySelector('textarea:not([aria-label="Message the manager"])')), status: Boolean(document.querySelector('[aria-label="Edit workspace AGENTS.md"]')) }))()`,
-      );
-      if (state?.composer) {
-        composerSeen = true;
-        assert(state.status === true, 'session StatusBar visible');
-        break;
-      }
-    }
-    assert(composerSeen, 'session view mounted (composer visible)');
-    // Green active dot on alpha's row once back on the dashboard.
-    const closeOk = await evalBrowser(
-      `(() => { const x = document.querySelector('button.bg-primary span[title="Close session"]'); if (!x) return false; x.click(); return true; })()`,
-    );
-    assert(closeOk === true, 'viewed-session chip exposes Close session');
-    await browser(['wait', 1500]);
-    const dashText = String(await evalBrowser('document.body.innerText'));
-    assert(dashText.includes('New session'), 'closing the session returns to the dashboard');
+    await browser(['click', `[data-workspace-path="${join(rootA, 'alpha')}"]`]);
+    await browser(['click', 'button[aria-label="New session in alpha"]']);
+    assert(await waitForSessionSurface(), 'New session in alpha opens the conversation and selects it in the rail');
+    assert(await evalBrowser(`Boolean(document.querySelector('[aria-label="Edit workspace AGENTS.md"]'))`), 'session StatusBar visible');
+    assert(await closeViewedSession(), 'Close session returns to Home');
     assert((await rowText(join(rootA, 'beta'))).includes('beta'), 'warm cache: workspace list survives session navigation without a reload');
-    // Live-session indicator across clients: the probe opens a session in
-    // beta; the dashboard (still open in the browser) lights beta's dot.
+    // The primary's open count follows changes from another client.
     const betaOpen = await probeA.send({ type: 'open_session', workspacePath: join(rootA, 'beta') });
     await revealWorkspace(join(rootA, 'beta'));
-    let betaDot = false;
-    for (let i = 0; i < 20; i++) {
-      await wait(500);
-      betaDot = await evalBrowser(
-        `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(join(rootA, 'beta'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('.bg-status-connected')); })()`,
-      );
-      if (betaDot === true) {
-        break;
-      }
-    }
-    assert(betaDot === true, 'beta row shows the active-session dot for a session opened by another client');
+    const betaActive = await waitUntil(() =>
+      evalBrowser(`Boolean(document.querySelector('[data-workspace-path="${join(rootA, 'beta')}"]')?.closest('.group')?.querySelector('[title^="1 open session"]'))`),
+    );
+    assert(betaActive, 'beta row shows the session opened by another client');
     // Close the probe's beta session now: an open profile session would make
     // the browser's next viewed-session close adopt it instead of returning
     // to the dashboard (the shared per-user open-session set).
@@ -872,22 +851,14 @@ async function main() {
     // ============================================================
     // One row tap expands the workspace to its full session history.
     await revealWorkspace(join(rootA, 'alpha'));
-    await evalBrowser(
-      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(join(rootA, 'alpha'))} + '"]'); if (!s) return false; s.closest('button').click(); return true; })()`,
-    );
-    await browser(['wait', 600]);
-    const resumeOk = await evalBrowser(
-      `(() => { const rows = Array.from(document.querySelectorAll('button')).filter(b => (b.textContent ?? '').includes('launch checklist')); if (!rows.length) return 'no-row'; rows[0].click(); return 'clicked'; })()`,
-    );
-    log('resume row:', resumeOk);
-    assert(resumeOk === 'clicked', 'session history row for the fabricated session is listed');
-    await browser(['wait', 3000]);
+    await browser(['click', await revealHomeSession(browser, join(rootA, 'alpha'), 'launch checklist')]);
+    assert(await waitForSessionSurface(), 'the fabricated session reopens from primary history');
+    await browser(['wait', '--text', 'Fuel the rocket']);
     const resumeText = String(await evalBrowser('document.body.innerText'));
     assert(resumeText.includes('What is the launch checklist?'), 'resume renders the fabricated user message');
     assert(resumeText.includes('Fuel the rocket'), 'resume renders the fabricated assistant message');
     await browser(['screenshot', join(shotsDir, '03-resume.png')], { allowFailure: true });
-    await evalBrowser(`document.querySelector('button.bg-primary span[title="Close session"]')?.click()`);
-    await browser(['wait', 1500]);
+    await closeViewedSession();
 
     // ============================================================
     section('B — favorite + reload persistence (reconnect refetch)');
@@ -916,20 +887,16 @@ async function main() {
     // ============================================================
     section('B — tags (add, search, persist, remove)');
     // ============================================================
-    await revealWorkspace(join(rootA, 'alpha'));
-    await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Add tag to alpha"]'); if (!b) return false; b.click(); return true; })()`);
-    await browser(['wait', 400]);
+    assert(await openRowMenu(join(rootA, 'alpha')), 'alpha management menu opens');
+    assert(await clickMenuItem('Add tag…'), 'alpha offers Add tag…');
     await fillSelector('[role="dialog"] input[placeholder="Tag name"]', 'client-work');
     await clickDialogButton('Add tag');
     await browser(['wait', 800]);
     assert((await rowText(join(rootA, 'alpha'))).includes('client-work'), 'tag chip renders on the workspace row');
-    // Search over tags surfaces the workspace (toolbar search box).
-    await fillSelector('input[aria-label="Search workspaces"]', 'client-work');
-    await browser(['wait', 400]);
-    const tagSearch = String(await evalBrowser('document.body.innerText'));
-    assert(tagSearch.includes('alpha'), 'tag search surfaces the tagged workspace');
-    await fillSelector('input[aria-label="Search workspaces"]', '');
-    await browser(['wait', 300]);
+    await browser(['fill', HOME_INPUT, 'client-work']);
+    await browser(['wait', 'button[data-home-result]:has-text("alpha")']);
+    assert(await waitUntil(async () => (await rowRenderedNow(join(rootA, 'alpha'))) && !(await rowRenderedNow(join(rootA, 'beta')))), 'tag search narrows the directory to alpha');
+    await browser(['click', 'button[aria-label="Clear search"]']);
     // Reload persistence
     await browser(['reload']);
     await browser(['wait', 2500]);
@@ -982,7 +949,7 @@ async function main() {
     // ============================================================
     section('B — create workspace wizard: repository flow (mkdir + git init + AGENTS.md stub)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens with the creation wizard');
+    assert((await openCreationWizard()) === true, 'Create workspace dialog opens with the creation wizard');
     assert((await clickWizardKind('repository')) === true, 'wizard kind row exposes the repository kind button');
     assert(await pickWizardRoot(rootA), 'wizard lists the configured roots; root A picked');
     assert((await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'epsilon')) === true, 'identity step accepts the workspace name');
@@ -1003,7 +970,7 @@ async function main() {
     // ============================================================
     section('B — create workspace wizard: persona flow (marker + memory.md)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the persona flow');
+    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the persona flow');
     assert((await clickWizardKind('persona')) === true, 'wizard kind row exposes the persona kind button');
     await pickWizardRoot(rootA);
     await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'nova');
@@ -1028,7 +995,7 @@ async function main() {
     // ============================================================
     section('B — create workspace wizard: hub flow (symlinks + managed block)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the hub flow');
+    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the hub flow');
     assert((await clickWizardKind('hub')) === true, 'wizard kind row exposes the hub kind button');
     await pickWizardRoot(rootA);
     await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'kappa');
@@ -1054,7 +1021,7 @@ async function main() {
     // ============================================================
     section('B — create workspace wizard: team flow (marker + symlinks + managed block + memory.md)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the team flow');
+    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the team flow');
     assert((await clickWizardKind('team')) === true, 'wizard kind row exposes the team kind button');
     await pickWizardRoot(rootA);
     await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'tau');
@@ -1128,7 +1095,7 @@ async function main() {
     // ============================================================
     section('B — wizard: detached-worktree hub flow (representation choice)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the detached-worktree hub flow');
+    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the detached-worktree hub flow');
     assert((await clickWizardKind('hub')) === true, 'wizard kind row exposes the hub kind button');
     await pickWizardRoot(rootA);
     await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'onyx');
@@ -1150,7 +1117,7 @@ async function main() {
     await fillSelector('[role="dialog"] textarea', 'Detached hub for the onyx workstream.');
     assert((await clickDialogButton('Create')) === true, 'worktree hub flow creates from the Vision text step');
     assert((await waitForSessionSurface()) === true, 'worktree hub flow opens the new session');
-    // The viewed-session close chip detaches (per-user unlink) and leaves the
+    // Close session detaches (per-user unlink) and leaves the
     // server runtime running, so the probe ends the slot with close_session
     // before the guarded disband journey.
     const onyxSessionId = await evalBrowser(`location.pathname.startsWith('/sessions/') ? location.pathname.split('/')[2] : null`);
@@ -1371,23 +1338,16 @@ async function main() {
     assert(hookRan, 'onWorkspaceOpen hook ran for the opened workspace path');
     const listAfterHook = await probeA.listWorkspaces({ repin: true });
     assert(listAfterHook.data.workspaces.find((f) => f.path === sourceRepoDir)?.missing === false, 'provisioned repo no longer reports missing');
-    await evalBrowser(`document.querySelector('button.bg-primary span[title="Close session"]')?.click()`);
-    await browser(['wait', 1500]);
+    assert(await waitForSessionSurface(), 'opening the missing source reaches the session');
+    await closeViewedSession();
 
     // ============================================================
     section('B — manager chat: streamed response (live LLM)');
     // ============================================================
     if (jetsonUsable) {
-      const managerMode = await ensureManagerMode();
-      assert(managerMode, 'manager composer reachable from the home toolbar');
-      // Manager mode lives in the one-box toolbar; its panel form is retired
-      // (741e2a3). The near-zero-height 'Previous sessions' strip offers the
-      // persisted manager sessions.
-      const historyStrip = await evalBrowser(`(() => Array.from(document.querySelectorAll('button')).some((b) => /Previous sessions/.test(b.textContent ?? '')))()`);
-      assert(historyStrip === true, 'manager mode exposes the Previous sessions strip');
-      const filled = await fillSelector('textarea[aria-label="Message the manager"]', 'Reply with exactly: PONG');
-      assert(filled, 'manager composer accepts text');
-      await evalBrowser(`(() => { const b = document.querySelector('button[title="Send"]'); if (!b) return false; b.click(); return true; })()`);
+      await browser(['fill', HOME_INPUT, 'Reply with exactly: PONG']);
+      await browser(['wait', 'button[aria-label="Ask Manager"]']);
+      await browser(['press', 'Enter']);
       // Catch the working state (Abort button) early.
       let sawAbort = false;
       for (let i = 0; i < 12; i++) {
@@ -1399,12 +1359,7 @@ async function main() {
         }
       }
       soft(sawAbort, 'Send swaps to Abort while the manager is working', 'local model answered too fast to observe');
-      // Submission is ordinary conversation navigation: the manager session
-      // opens on the conversation surface, not in a dashboard transcript pane.
-      const conversationOpen = await evalBrowser(
-        `(() => Boolean(document.querySelector('textarea[aria-label="Message"]') && document.querySelector('button.bg-primary span[title="Close session"]')))()`,
-      );
-      assert(conversationOpen === true, 'submission opens the manager session on the ordinary conversation surface');
+      assert(await waitForSessionSurface(), 'Enter without a selected result opens Manager on the ordinary conversation surface');
       let replied = false;
       for (let i = 0; i < 90; i++) {
         await wait(1000);
@@ -1577,16 +1532,7 @@ async function main() {
     // ============================================================
     if (jetsonUsable) {
       await closeViewedSession();
-      assert((await ensureManagerMode()) === true, 'manager area reachable again from the dashboard');
-      await evalBrowser(
-        `(() => { const b = Array.from(document.querySelectorAll('button')).find((x) => /Previous sessions/.test(x.textContent ?? '')); if (!b) return false; b.click(); return true; })()`,
-      );
-      await wait(1500);
-      const recordClicked = await evalBrowser(
-        `(() => { const row = Array.from(document.querySelectorAll('button')).find((b) => /PONG|Count from 1/.test(b.textContent ?? '')); if (!row) return 'no-record'; row.click(); return 'clicked'; })()`,
-      );
-      assert(recordClicked === 'clicked', `manager session list offers the old record (${recordClicked})`);
-      await browser(['wait', 1500]);
+      assert(await openManagerHistoryRecord(), 'Home search offers the old record under Manager sessions');
       const resumedText = String(await evalBrowser(`Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ')`));
       assert(/PONG/i.test(resumedText), 'selecting the old record resumes its transcript');
       await browser(['screenshot', join(shotsDir, '07b-manager-history.png')], { allowFailure: true });
@@ -1599,8 +1545,7 @@ async function main() {
     if (jetsonUsable) {
       const personaName = 'zeta-guide';
       const personaPathC = join(await realpath(rootA), personaName);
-      const reopenedForCreate = await openManagerHistoryRecord('PONG');
-      assert(reopenedForCreate === 'clicked', `manager history record reopens for the persona tool run (${reopenedForCreate})`);
+      assert(await openManagerHistoryRecord(), 'manager history record reopens for the persona tool run');
       await sendSessionPrompt(
         `Call the pimote_create_workspace tool now with kind "persona", name "${personaName}", parentPath ${JSON.stringify(rootA)}, description "Persona created through the manager chat". ` +
           'Then reply with ONLY the word CREATED, nothing else.',
@@ -1640,8 +1585,7 @@ async function main() {
         await browser(['screenshot', join(shotsDir, '09-manager-persona.png')], { allowFailure: true });
 
         // The team view through the chat: nature-filtered workspace rows.
-        const reopened = await openManagerHistoryRecord('PONG');
-        assert(reopened === 'clicked', 'manager history record reopens for the follow-up tool run');
+        assert(await openManagerHistoryRecord(), 'manager history record reopens for the follow-up tool run');
         await sendSessionPrompt(
           `Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the path value of the persona named "${personaName}", nothing else.`,
         );
@@ -1693,7 +1637,10 @@ async function main() {
     await probeA.open();
     await probeB.open();
     const reconnectList = await probeA.listWorkspaces();
-    assert(reconnectList.success === true && reconnectList.data.workspaces.some((f) => f.path === zuluDir), 'probes reconnect after restart; list_workspaces serves the warm registry');
+    assert(
+      reconnectList.success === true && reconnectList.data.workspaces.some((f) => f.path === zuluDir),
+      'probes reconnect after restart; list_workspaces serves the warm registry',
+    );
     await browser(['reload']);
     await browser(['wait', 3500]);
     await revealWorkspace(zuluDir);
@@ -1712,30 +1659,18 @@ async function main() {
     await browser(['set', 'viewport', '390', '844']);
     await browser(['reload']);
     await browser(['wait', 2500]);
-    const mobileText = String(await evalBrowser('document.body.innerText'));
-    assert(mobileText.includes('alpha'), 'mobile dashboard shows the workspaces list fullscreen');
-    const mobileToggle = await evalBrowser(
-      `(() => { const b = document.querySelector('button[aria-label="Switch to the manager"]'); return b && getComputedStyle(b).display !== 'none' ? 'toggle' : 'none'; })()`,
-    );
-    assert(mobileToggle === 'toggle', 'mobile toolbar exposes the manager mode toggle');
+    assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile Home shows primary workspaces');
+    assert(await evalBrowser(`Boolean(document.querySelector('[data-rotation-bar] button[aria-label="Open rotation"]'))`), 'mobile Home exposes the rotation');
+    await browser(['fill', HOME_INPUT, 'Reply with exactly: MOBILE']);
+    await browser(['wait', 'button[aria-label="Ask Manager"]']);
     if (jetsonUsable) {
-      await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Switch to the manager"]'); if (!b) return false; b.click(); return true; })()`);
-      await browser(['wait', 400]);
-      const composerVisible = await evalBrowser(
-        `(() => ({ count: document.querySelectorAll('textarea[aria-label="Message the manager"]').length, visible: Array.from(document.querySelectorAll('textarea[aria-label="Message the manager"]')).some(t => t.offsetParent !== null) }))()`,
-      );
-      assert(composerVisible?.count >= 1 && composerVisible?.visible === true, 'manager mode composer is visible on mobile');
-      await fillSelector('textarea[aria-label="Message the manager"]', 'Reply with exactly: MOBILE');
-      await evalBrowser(`(() => { const b = document.querySelector('button[title="Send"]'); if (!b) return false; b.click(); return true; })()`);
-      await browser(['wait', 1200]);
-      const mobileConversation = await evalBrowser(
-        `(() => { const t = document.querySelector('textarea[aria-label="Message"]'); return Boolean(t && t.offsetParent !== null); })()`,
-      );
-      assert(mobileConversation === true, 'mobile manager submission opens the ordinary conversation surface');
+      await browser(['click', 'button[aria-label="Ask Manager"]']);
+      await browser(['wait', '#session-composer:not(:disabled)']);
+      assert(await evalBrowser(`Boolean(document.querySelector('#session-composer')?.offsetParent)`), 'mobile manager submission opens the ordinary conversation surface');
       await browser(['screenshot', join(shotsDir, '10-mobile-manager.png')], { allowFailure: true });
       await closeViewedSession();
     } else {
-      soft(false, 'mobile manager sheet (conversation-driven)', 'no jetson provider — the sheet needs an admitted prompt');
+      soft(false, 'mobile Manager submission', 'no jetson provider');
     }
 
     await browser(['close'], { allowFailure: true });

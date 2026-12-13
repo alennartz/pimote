@@ -197,7 +197,11 @@ describe('session row swipe trays', () => {
     render(openSession);
     await tick();
 
-    expect(target.querySelectorAll('[data-context-menu-trigger]')).toHaveLength(1);
+    rowButton().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
+    expect(document.body.textContent).toContain('View session changes');
+    expect(document.body.textContent).toContain('Close session');
   });
 });
 
@@ -279,7 +283,7 @@ describe('session change history action', () => {
     await tick();
     rowButton().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }));
     await vi.waitFor(() => expect(document.body.textContent).toContain('View session changes'));
-    const action = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('View session changes'));
+    const action = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((item) => item.textContent?.includes('View session changes'));
     expect(action).toBeDefined();
     action!.click();
     await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/sess-arch/checkout-1"]')).not.toBeNull());

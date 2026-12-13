@@ -504,6 +504,7 @@ function createMockWorkspaceListing(overrides: Partial<WorkspaceListingService>)
     releaseConnection: () => {},
     query: unimplemented,
     searchLauncher: unimplemented,
+    taskIndex: unimplemented,
     buildDelta: unimplemented,
     invalidateSessionMetadata: () => {},
     ...overrides,
@@ -640,6 +641,58 @@ function taskService(path = '/tasks/change') {
 }
 
 describe('task workspace transport', () => {
+  it('counts shared and offline open sessions once per checkout and reports everyone holding each session', async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pimote-open-sessions-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const changed = vi.fn();
+    const userProfiles = new UserProfiles(join(dir, 'profiles.json'), changed);
+    const taskWorkspaces = taskService();
+    const task = taskWorkspaces.getByPath('/tasks/change')!;
+    const primary = workspaceRow(task.primary);
+    const shared = { workspacePath: task.path, sessionId: 'shared' };
+    await userProfiles.link('bob', shared);
+    await userProfiles.link('alice', shared);
+    await userProfiles.link('bob', { ...shared, sessionId: 'another' });
+    await userProfiles.linkView('bob', { ...shared, sessionId: 'child', rootSessionId: 'shared', path: ['child'] });
+    await userProfiles.link('jan', { workspacePath: primary.path, sessionId: 'direct' });
+    const record = { id: 'direct', path: '/disk/direct', cwd: primary.path, created: new Date(1), modified: new Date(2), messageCount: 2, firstMessage: 'Overview' };
+    const workspaceListing = new WorkspaceListing({
+      listRows: async () => [primary],
+      listTasks: () => [task],
+      openSessions: () => userProfiles.openSessions(),
+      listLiveSessions: () => [],
+      enrichRows: async () => {},
+      sessionSummaries: { listMany: async () => new Map([[task.path, [{ ...record, cwd: task.path, id: 'shared', path: '/disk/shared' }]]]) },
+      archivedLookup: () => new Map(),
+    });
+    const { handler, sent } = createTestHandler('viewer', {
+      userProfiles,
+      taskWorkspaces,
+      workspaceListing,
+      workspaceRegistry: mockWorkspaceRegistry({ list: async () => [primary] }),
+      repoIndex: mockRepoIndex({ roots: ['/'] }),
+      sessionRecords: mockSessionRecords({ listSessionRecords: async () => [record] }),
+    });
+    const index = { type: 'task_workspace', request: { op: 'index', tab: 'active', query: 'Overview' } };
+    await handler.handleMessage(JSON.stringify({ id: 'index', ...index }));
+    expect(findResponse(sent, 'index')?.data).toMatchObject({
+      index: { rows: [{ id: task.id, openSessionCount: 2, openUsers: ['alice', 'bob'], matchedSessions: [{ id: 'shared', openUsers: ['alice', 'bob'] }] }] },
+    });
+    taskWorkspaces.request.mockResolvedValueOnce({ tasks: [{ ...task, sessions: [{ id: 'shared', name: 'Overview', updatedAt: 2, archived: false }] }] });
+    await handler.handleMessage(JSON.stringify({ id: 'expanded', type: 'task_workspace', request: { op: 'list', primary: task.primary, id: task.id } }));
+    expect(findResponse(sent, 'expanded')?.data).toMatchObject({ tasks: [{ sessions: [{ id: 'shared', openUsers: ['alice', 'bob'] }] }] });
+    await handler.handleMessage(JSON.stringify({ id: 'primaries', type: 'list_workspaces' }));
+    expect(findResponse(sent, 'primaries')?.data).toMatchObject({ workspaces: [{ activeSessionCount: 0, openSessionCount: 1, openUsers: ['jan'] }] });
+    await handler.handleMessage(JSON.stringify({ id: 'details', type: 'list_sessions', workspacePath: primary.path }));
+    expect(findResponse(sent, 'details')?.data).toMatchObject({ sessions: [{ id: 'direct', openUsers: ['jan'], liveStatus: null }] });
+    await userProfiles.unlink('alice', 'shared');
+    expect(changed).toHaveBeenLastCalledWith([task.path]);
+    await handler.handleMessage(JSON.stringify({ id: 'updated', ...index }));
+    expect(findResponse(sent, 'updated')?.data).toMatchObject({ index: { rows: [{ openSessionCount: 2, openUsers: ['bob'] }] } });
+    await userProfiles.unlinkAll('direct');
+    expect((await workspaceListing.buildDelta([primary.path], [])).changed).toMatchObject([{ openSessionCount: 0, openUsers: [] }]);
+  });
+
   it('keeps task history even on an explicit session delete', async () => {
     const { handler, sent } = createTestHandler('tab', { taskWorkspaces: taskService() });
     await handler.handleMessage(JSON.stringify({ type: 'delete_session', id: 'delete', sessionId: 'history', workspacePath: '/tasks/change' }));

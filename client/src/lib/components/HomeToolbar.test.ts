@@ -1,194 +1,84 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import type { SessionInfo } from '@pimote/shared';
+import { onRotationLauncherRequest } from '#lib/launcher/rotation-launcher.js';
+import HomeToolbar from './HomeToolbar.svelte';
 
-// bits-ui popper layers expect browser APIs jsdom doesn't ship.
-class TestResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
-Element.prototype.scrollIntoView ??= () => {};
+let destroy: () => Promise<void>;
 
-vi.mock('#lib/stores/connection.svelte.js', () => {
-  // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
-  // time; answer any such call with a no-op spy.
-  const base = {
-    status: 'connected',
-    managerRoot: '/w/manager',
-    send: vi.fn(async () => ({ success: true, data: {} })),
+async function render() {
+  const results = document.createElement('div');
+  const result = document.createElement('button');
+  result.setAttribute('data-home-result', '');
+  result.textContent = 'Offline drafts';
+  result.scrollIntoView = vi.fn();
+  const open = vi.fn();
+  result.onclick = open;
+  results.append(result);
+  document.body.append(results);
+  const launcher = vi.fn();
+  const off = onRotationLauncherRequest(launcher);
+  const ask = vi.fn();
+  const component = mount(HomeToolbar, { target: document.body, props: { results, managerReady: true, onSubmitManager: ask } });
+  destroy = async () => {
+    off();
+    await unmount(component);
   };
-  const connection = new Proxy<Record<string, unknown>>(base, {
-    get(target, prop) {
-      if (typeof prop !== 'string') {
-        return undefined;
-      }
-      if (prop in target) {
-        return target[prop];
-      }
-      const fn = vi.fn();
-      target[prop] = fn;
-      return fn;
-    },
-  });
-  return { connection };
-});
-
-const { default: HomeToolbar } = await import('./HomeToolbar.svelte');
-const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
-
-const managerRoot = '/w/manager';
-
-function makeManagerSession(index: number): SessionInfo {
-  return {
-    id: `manager-${index}`,
-    name: `Manager session ${index}`,
-    created: '2026-01-01T00:00:00.000Z',
-    modified: '2026-01-02T00:00:00.000Z',
-    messageCount: index + 1,
+  await tick();
+  const input = document.querySelector('textarea')!;
+  const type = async (text: string) => {
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
   };
-}
-
-let destroy: (() => void) | null = null;
-
-function render(props: Record<string, unknown> = {}) {
-  const target = document.createElement('div');
-  document.body.append(target);
-  const component = mount(HomeToolbar, { target, props });
-  return () => unmount(component);
-}
-
-function modeToggle(): HTMLButtonElement {
-  const button = document.querySelector('button[aria-label="Switch to the manager"], button[aria-label="Switch to search"]');
-  if (!(button instanceof HTMLButtonElement)) {
-    throw new Error('mode toggle not found');
+  function press(key: string) {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   }
-  return button;
+  return { input, type, press, launcher, open, ask, result };
 }
 
 afterEach(async () => {
-  destroy?.();
-  destroy = null;
-  document.body.innerHTML = '';
-  workspaceStore.sessions.clear();
-  vi.restoreAllMocks();
-  await drainBodyScrollLockCleanup();
+  await destroy();
+  document.body.replaceChildren();
 });
 
-describe('combined search / manager box', () => {
-  it('defaults to search mode with both glyphs visible on one toggle', async () => {
-    destroy = render();
-    await tick();
-
-    expect(document.querySelector('input[aria-label="Search workspaces"]')).not.toBeNull();
-    expect(document.querySelector('textarea[aria-label="Message the manager"]')).toBeNull();
-    // One control, two glyphs: both are always rendered, the active one is highlighted.
-    expect(modeToggle().getAttribute('data-mode')).toBe('search');
-    expect(modeToggle().getAttribute('aria-label')).toBe('Switch to the manager');
-    expect(modeToggle().querySelector('.lucide-search')).not.toBeNull();
-    expect(modeToggle().querySelector('.lucide-sparkles')).not.toBeNull();
+describe('Home search', () => {
+  it('focuses with / and filters in place; only the separate command button opens the launcher', async () => {
+    const { input, type, launcher } = await render();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(input);
+    input.click();
+    await type('offline');
+    expect(launcher).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Command palette"]')!.click();
+    expect(launcher).toHaveBeenCalledWith({ view: 'global' });
+    expect(input.value).toBe('offline');
   });
-
-  it('a single tap anywhere on the pair swaps into manager mode, and back', async () => {
-    destroy = render();
+  it('Enter opens the chosen result; Escape deselects before clearing the search', async () => {
+    const { input, type, press, open, ask } = await render();
+    await type('draft');
+    press('ArrowDown');
+    press('Enter');
+    expect(open).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+    press('Escape');
+    expect(input.value).toBe('draft');
+    press('Enter');
+    expect(ask).toHaveBeenCalledWith('draft');
+    press('Escape');
     await tick();
-
-    modeToggle().click();
-    await tick();
-    expect(document.querySelector('textarea[aria-label="Message the manager"]')).not.toBeNull();
-    expect(document.querySelector('input[aria-label="Search workspaces"]')).toBeNull();
-    expect(modeToggle().getAttribute('data-mode')).toBe('manager');
-    expect(modeToggle().getAttribute('aria-label')).toBe('Switch to search');
-    expect(modeToggle().querySelector('.lucide-search')).not.toBeNull();
-    expect(modeToggle().querySelector('.lucide-sparkles')).not.toBeNull();
-
-    modeToggle().click();
-    await tick();
-    expect(document.querySelector('input[aria-label="Search workspaces"]')).not.toBeNull();
-    expect(document.querySelector('textarea[aria-label="Message the manager"]')).toBeNull();
-    expect(modeToggle().getAttribute('data-mode')).toBe('search');
+    expect(input.value).toBe('');
   });
-
-  it('keeps previous-session rows from shrinking when the dropdown overflows', async () => {
-    const sessions = Array.from({ length: 8 }, (_, index) => makeManagerSession(index));
-    workspaceStore.sessions.set(managerRoot, sessions);
-    vi.spyOn(workspaceStore, 'loadSessions').mockResolvedValue(undefined);
-    destroy = render();
-    await tick();
-
-    modeToggle().click();
-    await tick();
-    const previousSessions = document.querySelector('button[aria-label="Previous sessions"]');
-    if (!(previousSessions instanceof HTMLButtonElement)) {
-      throw new Error('previous sessions button not found');
-    }
-    previousSessions.click();
-    await tick();
-
-    const rowButtons = sessions.map((session) => {
-      const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes(session.name!));
-      if (!button) {
-        throw new Error(`session row not found: ${session.name}`);
-      }
-      return button;
-    });
-    expect(rowButtons).toHaveLength(sessions.length);
-    expect(rowButtons.every((button) => button.closest('div.shrink-0') !== null)).toBe(true);
-  });
-
-  it('the New session button opens the workspace picker', async () => {
-    destroy = render();
-    await tick();
-
-    const button = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('New session'));
-    expect(button).toBeDefined();
-    button!.click();
-    await tick();
-
-    expect(document.body.textContent).toContain('Start a new session');
-  });
-
-  it('Mod+/ toggles between search and manager modes while preserving both drafts and focusing the replacement field', async () => {
-    destroy = render({ managerReady: true });
-    await tick();
-
-    const searchInput = document.querySelector<HTMLInputElement>('input[aria-label="Search workspaces"]')!;
-    searchInput.focus();
-    searchInput.value = 'pimote';
-    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await tick();
-
-    const toManager = new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true });
-    searchInput.dispatchEvent(toManager);
-    await tick();
-    await tick();
-
-    expect(toManager.defaultPrevented).toBe(true);
-    const managerInput = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message the manager"]');
-    expect(managerInput).not.toBeNull();
-    expect(document.activeElement).toBe(managerInput);
-
-    managerInput!.value = 'check release notes';
-    managerInput!.dispatchEvent(new Event('input', { bubbles: true }));
-    await tick();
-
-    const toSearch = new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true });
-    managerInput!.dispatchEvent(toSearch);
-    await tick();
-    await tick();
-
-    expect(toSearch.defaultPrevented).toBe(true);
-    const restoredSearch = document.querySelector<HTMLInputElement>('input[aria-label="Search workspaces"]');
-    expect(restoredSearch).not.toBeNull();
-    expect(document.activeElement).toBe(restoredSearch);
-    expect(restoredSearch!.value).toBe('pimote');
-
-    // Toggle back to verify manager draft also survived.
-    restoredSearch!.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }));
-    await tick();
-    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message the manager"]')?.value).toBe('check release notes');
+  it('never sends a selected result to Manager if a live update removes it', async () => {
+    const { type, press, result, ask, open } = await render();
+    await type('draft');
+    press('ArrowDown');
+    result.remove();
+    press('Enter');
+    expect(ask).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    await type('What needs my attention?');
+    press('Enter');
+    expect(ask).toHaveBeenCalledWith('What needs my attention?');
   });
 });

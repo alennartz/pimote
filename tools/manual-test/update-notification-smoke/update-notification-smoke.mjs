@@ -19,6 +19,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { createServer as createNetServer } from 'node:net';
+import { revealHomeSession } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -312,26 +313,24 @@ async function main() {
     assert(!dismissedText.includes('Update available:'), 'dismissing removes the interrupting update banner');
     assert((await evalBrowser('localStorage.getItem("pimote:dismissedUpdateVersion")')) === NEWER_VERSION, 'dismissal persists the latest version key');
 
-    // WorkspaceList is mounted in both the hidden desktop sidebar and the
-    // mobile landing content, so the accessible 0-message name is duplicated.
-    // Click the visible mobile row in <main> rather than relying on strict
-    // role-name matching across both trees.
-    await browser(['eval', 'Array.from(document.querySelectorAll("main button")).find((button) => button.textContent?.includes("(no messages)"))?.click()']);
-    await browser(['wait', '2500']);
-    const markerPresent = await evalBrowser('Boolean(document.querySelector(\'button[title="Session details"]\')?.parentElement?.querySelector(\'span[aria-hidden="true"]\'))');
-    assert(markerPresent === true, 'session details gear keeps an ambient dot after dismissal');
+    await browser(['click', await revealHomeSession(browser, workspaceDir, '0 msgs')]);
+    const mobileSession = 'button[aria-label="Session"]';
+    await browser(['wait', mobileSession]);
+    const markerPresent = await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`);
+    assert(markerPresent === true, 'the mobile Session button keeps an ambient dot after dismissal');
 
-    await browser(['find', 'title', 'Session details', 'click']);
-    await browser(['wait', '500']);
+    await browser(['click', mobileSession]);
+    await browser(['click', '[role="dialog"] button:has-text("details")']);
+    await browser(['wait', '--text', 'Pimote update']);
     const settingsText = String(await evalBrowser('document.body.innerText'));
     const settingsHref = await evalBrowser(
       'Array.from(document.querySelectorAll(\'a[href^="https://github.com/alennartz/pimote/releases/tag/pimote-v"]\')).at(-1)?.getAttribute("href") ?? null',
     );
     assert(
       settingsText.includes(`Pimote update`) && settingsText.includes(`Running ${CURRENT_VERSION}`) && settingsText.includes(`Available ${NEWER_VERSION}`),
-      'SessionDetailsDialog retains running/available detail after dismissal',
+      'Session details retain running/available detail after dismissal',
     );
-    assert(settingsHref === `https://github.com/alennartz/pimote/releases/tag/pimote-v${NEWER_VERSION}`, 'SessionDetailsDialog keeps the supplied release link');
+    assert(settingsHref === `https://github.com/alennartz/pimote/releases/tag/pimote-v${NEWER_VERSION}`, 'Session details keep the supplied release link');
     await browser(['press', 'Escape']);
 
     section('Desktop StatusBar twin and visual layout');
@@ -382,10 +381,9 @@ async function main() {
     const disabledText = String(await evalBrowser('document.body.innerText'));
     assert(!disabledText.includes('Update available:'), 'updateCheck:false emits no banner');
     assert((await evalBrowser('document.querySelectorAll(\'[title^="Pimote update:"]\').length')) === 0, 'updateCheck:false emits no desktop ambient marker');
-    assert(
-      (await evalBrowser('document.querySelector(\'button[title="Session details"]\')?.parentElement?.querySelector(\'span[aria-hidden="true"]\') ? 1 : 0')) === 0,
-      'updateCheck:false emits no mobile settings dot',
-    );
+    await browser(['set', 'viewport', '360', '760']);
+    await browser(['wait', mobileSession]);
+    assert(!(await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`)), 'updateCheck:false emits no mobile settings dot');
     assert((await fetchCount(fetchLog)) === beforeDisabledFetches, 'updateCheck:false makes no npm registry request');
 
     section('Equal and older registry versions stay silent');

@@ -9,7 +9,7 @@ import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
 
 const { rotation, launcher, mobile } = vi.hoisted(() => ({
-  rotation: { snapshot: {} as RotationSnapshot, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn(), openOverview: vi.fn() },
+  rotation: { snapshot: {} as RotationSnapshot, idle: false, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn(), openOverview: vi.fn() },
   launcher: vi.fn(),
   mobile: vi.fn(() => true),
 }));
@@ -65,6 +65,7 @@ beforeEach(() => {
   mobile.mockReturnValue(true);
   vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
+  rotation.idle = false;
   rotation.snapshot = { autoAdvance: true, rows: [], tasks: [], archives: [] };
 });
 
@@ -350,11 +351,55 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
+  it('keeps the desktop queue, Live and New… available after returning Home via the wordmark', async () => {
+    mobile.mockReturnValue(false);
+    add('Review', 'waiting', 2);
+    sessionRegistry.switchTo('Review');
+    await render((await import('./RotationRail.svelte')).default);
+    await click('Pimote Home');
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+    expect(button('Review').hasAttribute('aria-current')).toBe(false);
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
+    await click('Live overview');
+    expect(rotation.openOverview).toHaveBeenCalledOnce();
+    expect(rotation.select).not.toHaveBeenCalled();
+  });
+
+  it('shows the full mobile queue on Home without a current session or lock', async () => {
+    add('Review', 'waiting', 2, { locked: true });
+    add('Busy', 'working', 1);
+    add('Finished', 'done', 3);
+    sessionRegistry.goHome();
+    await render();
+    expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
+    expect(button('Open rotation').textContent).toContain('1 waiting');
+    await click('Working');
+    expect(document.body.textContent).toContain('Busy');
+    await click('Done');
+    expect(document.body.textContent).toContain('Finished');
+    await click('Open rotation');
+    expect(button('Review').hasAttribute('aria-current')).toBe(false);
+    expect(rotation.select).not.toHaveBeenCalled();
+    await click('Dismiss');
+    await click('Live overview');
+    expect(rotation.openOverview).toHaveBeenCalledOnce();
+  });
+
+  it.each(['desktop', 'mobile'])('omits the Live shortcut when already on the overview on %s', async (screen) => {
+    mobile.mockReturnValue(screen === 'mobile');
+    rotation.idle = true;
+    await render(screen === 'mobile' ? ActiveSessionBar : (await import('./RotationRail.svelte')).default);
+    expect(document.querySelector('[aria-label="Live overview"]')).toBeNull();
+  });
+
   it('keeps parked sessions accessible inline and launches New… when caught up on mobile', async () => {
     add('Busy', 'working', 8);
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
-    expect(document.body.textContent).toMatch(/caught up.*1 working.*Parked.*Later/);
+    expect(document.body.textContent).toContain('You’re caught up');
+    expect(document.body.textContent).toMatch(/1\s+session\b/);
+    expect(document.body.textContent).toMatch(/Parked.*Later/);
     await click('Later');
     expect(rotation.select).toHaveBeenCalledWith('Later');
     await click('New…');

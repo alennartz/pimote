@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { getAbortSignal, untrack } from 'svelte';
+  import { getAbortSignal, tick, untrack } from 'svelte';
   import type { TaskChoice, TaskOverride, TaskRequest, TaskWorkspace } from '@pimote/shared';
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import User from '@lucide/svelte/icons/user';
-  import { Button } from '#lib/components/ui/button/index.js';
-  import { Input } from '#lib/components/ui/input/index.js';
+  import WorkspaceNatureIcon from '#lib/components/WorkspaceNatureIcon.svelte';
   import { taskWorkspace } from '#lib/task-workspaces.js';
   import TaskPicker, { shortRef, type Choice } from './TaskPicker.svelte';
 
@@ -14,11 +12,13 @@
     primary,
     tasks,
     stack,
+    hub = $bindable(false),
     create,
   }: {
     primary: string;
     tasks: Pick<TaskWorkspace, 'id' | 'name'>[];
     stack?: string;
+    hub?: boolean;
     create: (request: Extract<TaskRequest, { op: 'create' }>) => void;
   } = $props();
 
@@ -30,6 +30,7 @@
   let loading = $state(true);
   let error = $state('');
   let retry = $state(0);
+  let customize = $state<HTMLButtonElement>();
 
   const rootBranch = $derived.by(() => {
     const root = overrides.find((pick) => pick.name === choices[0]?.name);
@@ -44,22 +45,31 @@
       hint: 'Start from this task’s committed changes',
     })),
   ]);
+  const validBase = $derived(bases.some((item) => item.value === basedOn));
+  const canCreate = $derived(name.trim() && validBase && !loading && !error && choices.length > 0);
 
   $effect(() => {
     const signal = getAbortSignal();
     void retry;
+    if (!validBase) {
+      error = 'This starting task is no longer available. Choose another starting point.';
+      loading = false;
+      return;
+    }
     loading = true;
     error = '';
     void taskWorkspace({ op: 'choices', primary, ...(basedOn && { basedOn }), ...(rootBranch && { rootBranch }) })
       .then((result) => {
         if (signal.aborted) return;
         const next = result.choices ?? [];
+        if (!next.length) throw new Error('No checkouts are available for this workspace.');
         overrides = overrides.filter((pick) => {
           const member = next.find((row) => row.name === pick.name);
           if (!member || member.persona || member.source !== choices.find((row) => row.name === pick.name)?.source) return false;
           return pick.mode === 'shared' ? member !== next[0] : member.inherited !== pick.branch && member.branches.includes(pick.branch);
         });
         choices = next;
+        if (next.length > 1) hub = true;
         loading = false;
       })
       .catch((reason: unknown) => {
@@ -69,7 +79,6 @@
       });
   });
 
-  const hub = $derived(choices.length > 1);
   const rows = $derived(
     choices
       .map((member, index) => ({
@@ -83,7 +92,7 @@
   function checkoutOptions(member: TaskChoice, root: boolean): Choice[] {
     const options: Choice[] = [];
     if (!root) options.push({ value: '', label: 'Shared', kind: 'shared', hint: 'Use the primary checkout' });
-    options.push({ value: member.inherited, label: shortRef(member.inherited), heading: 'Worktree from', inherited: true });
+    options.push({ value: member.inherited, label: shortRef(member.inherited), inherited: true });
     for (const branch of member.branches) {
       if (branch !== member.inherited) options.push({ value: branch, label: branch });
     }
@@ -94,62 +103,68 @@
     const remaining = overrides.filter((pick) => pick.name !== member.name);
     if (ref !== member.inherited) {
       remaining.push(ref ? { name: member.name, mode: 'worktree', branch: ref } : { name: member.name, mode: 'shared' });
+    } else if (!expanded) {
+      void tick().then(() => customize?.focus({ preventScroll: true }));
     }
     overrides = remaining;
   }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (canCreate) create({ op: 'create', primary, name: name.trim(), ...(basedOn && { basedOn }), overrides });
+  }
 </script>
 
-<h2 class="mb-5 text-2xl font-semibold tracking-tight md:text-3xl">New task</h2>
-<label for="task-name" class="mb-1.5 block font-semibold">Task name</label>
-<Input id="task-name" class="h-11 md:text-base" bind:value={name} maxlength={160} placeholder="e.g. Saved searches" />
-<div class="mt-4 mb-1.5 font-semibold">Start from</div>
-<TaskPicker label="Start from" value={basedOn} choices={bases} onChoose={(id) => (basedOn = id)} />
-{#if basedOn}
-  <p class="text-muted-foreground mt-2">
-    Only committed changes carry over.{#if hub}
-      Repositories shared in the other task use their default branches.{/if}
-  </p>
-{/if}
-{#if loading}
-  <p class="text-muted-foreground my-3" role="status">Loading branches…</p>
-{:else if error}
-  <p role="alert" class="text-destructive my-3">{error}</p>
-  <Button variant="outline" onclick={() => retry++}>Retry</Button>
-  {#if rootBranch}<Button variant="ghost" onclick={() => choose(choices[0], choices[0].inherited)}>Use inherited branch</Button>{/if}
-{:else}
-  <Button variant="ghost" class="text-primary my-1 h-11" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-    {#if expanded}<Check />Done{:else}<ChevronDown />{hub ? 'Customize members' : 'Choose branch'}{/if}
-  </Button>
-  {#if rows.length}
-    <div class="mb-3 divide-y overflow-hidden rounded-xl border">
-      {#each rows as { member, root, override } (member.name)}
-        <div class="flex items-center gap-2 p-3 md:p-4 {expanded && override ? 'bg-primary/10 shadow-[inset_3px_0_var(--primary)]' : ''}">
-          <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <strong class="text-base font-semibold">{member.name}</strong>
-            {#if expanded && override}
-              <div><span class="text-primary bg-primary/10 mt-0.5 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold">Override</span></div>
-            {:else if root && hub}
-              <div class="text-muted-foreground">Hub root</div>
-            {/if}
-            {#if override?.mode === 'shared'}
-              {#if member.sharing.length}
-                <details class="text-muted-foreground">
-                  <summary class="hover:text-foreground cursor-pointer max-md:py-3">{member.sharing.length} session{member.sharing.length === 1 ? '' : 's'}</summary>
-                  <ul class="list-disc space-y-1 pl-4">
-                    {#each member.sharing as session, index (index)}
-                      <li>{session}</li>
-                    {/each}
-                  </ul>
-                </details>
-              {:else}
-                <div class="text-muted-foreground">No sessions</div>
+<form onsubmit={submit}>
+  <div class="fields">
+    <label>Task name<input name="name" bind:value={name} maxlength={160} required placeholder="e.g. Saved searches" /></label>
+    <div>
+      <span>Start from</span>
+      <div class="base"><TaskPicker label="Start from" value={basedOn} choices={bases} onChoose={(id) => (basedOn = id)} /></div>
+    </div>
+  </div>
+  {#if basedOn && validBase}
+    <p class="mt-2">Only commits carry over.{hub ? ' Shared repositories start from their default branches.' : ''}</p>
+  {/if}
+  {#if loading}
+    <p class="mt-2" role="status">Loading branches…</p>
+  {:else if error}
+    <p role="alert" class="mt-2">{error}</p>
+    {#if validBase}
+      <button type="button" onclick={() => retry++}>Retry</button>
+      {#if rootBranch}<button type="button" onclick={() => choose(choices[0], choices[0].inherited)}>Use inherited branch</button>{/if}
+    {/if}
+  {:else}
+    <div class="flex items-baseline justify-between text-[13px] font-medium">
+      {#if expanded}<span>{hub ? 'Members' : 'Checkout'}</span>{/if}
+      <button type="button" class="customize" bind:this={customize} aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+        {#if expanded}<Check />Done{:else}<ChevronDown />{hub ? 'Customize members' : 'Choose branch'}{/if}
+      </button>
+    </div>
+    {#if rows.length}
+      <div class="mb-2.5 border-y">
+        {#each rows as { member, root, override } (member.name)}
+          <div class="member" class:overridden={override}>
+            <div>
+              <strong>{member.name}</strong>{#if override}<em>Override</em>{:else if root && hub}<small>Hub root</small>{/if}
+              {#if override?.mode === 'shared'}
+                {#if member.sharing.length}
+                  <details>
+                    <summary>{member.sharing.length} session{member.sharing.length === 1 ? '' : 's'}</summary>
+                    <ul class="mt-[3px] mb-1 list-disc pl-4">
+                      {#each member.sharing as session, index (index)}
+                        <li>{session}</li>
+                      {/each}
+                    </ul>
+                  </details>
+                {:else}
+                  <small>No sessions</small>
+                {/if}
               {/if}
-            {/if}
-          </div>
-          {#if member.persona}
-            <span class="text-muted-foreground flex items-center gap-1"><User class="size-4" />Shared persona</span>
-          {:else}
-            <div class="w-[57%]">
+            </div>
+            {#if member.persona}
+              <span class="persona"><WorkspaceNatureIcon kind="persona" class="size-3.5 shrink-0" />Shared persona</span>
+            {:else}
               <TaskPicker
                 checkout
                 label="{member.name} checkout"
@@ -157,22 +172,220 @@
                 choices={checkoutOptions(member, root)}
                 onChoose={(ref) => choose(member, ref)}
               />
-            </div>
-          {/if}
-        </div>
-      {/each}
-    </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+    {#if hub && expanded}
+      <p>Worktrees are isolated. Shared members use the primary files.</p>
+    {:else if hub && !rows.length}
+      <p>Each repository gets its own worktree.</p>
+    {/if}
   {/if}
-  {#if hub && expanded}
-    <p class="text-muted-foreground">Worktrees start from the selected commit or branch. Shared members use the primary files. Personas stay shared.</p>
-  {:else if hub && !rows.length}
-    <p class="text-muted-foreground">Each repository gets its own worktree.</p>
-  {/if}
-{/if}
-<Button
-  class="mt-5 h-11 w-full"
-  disabled={!name.trim() || loading || !!error || !choices.length}
-  onclick={() => create({ op: 'create', primary, name: name.trim(), ...(basedOn && { basedOn }), overrides })}
->
-  Create & start session <ArrowRight />
-</Button>
+  <div class="mt-[18px] flex justify-end max-md:mt-5">
+    <button type="submit" disabled={!canCreate}>Create & start session <ArrowRight /></button>
+  </div>
+</form>
+
+<style>
+  .fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 20px;
+    align-items: start;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+  }
+  input {
+    display: block;
+    width: 100%;
+    margin-top: 5px;
+    background: color-mix(in srgb, var(--secondary) 35%, var(--background));
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    min-height: 34px;
+    padding: 6px 9px;
+    font-size: 14px;
+    font-weight: 400;
+  }
+  input:focus-visible {
+    outline: none;
+    border-color: var(--muted-foreground);
+  }
+  .base {
+    margin-top: 5px;
+    border-bottom: 1px solid var(--border);
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 6px;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  button:hover {
+    background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+  button :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  .customize {
+    margin: 8px 0 4px -5px;
+  }
+  .customize[aria-expanded='true'] {
+    margin-right: -6px;
+  }
+  .customize :global(svg),
+  input::placeholder,
+  p,
+  small,
+  details,
+  .persona {
+    color: var(--muted-foreground);
+  }
+  p {
+    font-size: 13px;
+    line-height: 19px;
+  }
+  p[role='alert'] {
+    color: var(--destructive);
+  }
+  .member {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 55%);
+    gap: 8px;
+    align-items: center;
+    min-height: 42px;
+    padding: 4px 0;
+    overflow-wrap: anywhere;
+  }
+  .member + .member {
+    border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  }
+  .overridden {
+    --checkout-icon: color-mix(in srgb, var(--status-active) 65%, var(--foreground));
+  }
+  strong {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  em,
+  small,
+  details {
+    font-size: 12px;
+  }
+  em,
+  small {
+    margin-left: 8px;
+  }
+  em {
+    color: var(--checkout-icon);
+    font-style: normal;
+  }
+  .persona {
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    gap: 5px;
+    padding-right: 26px;
+    font-size: 13px;
+  }
+  summary {
+    padding: 2px 0;
+    cursor: pointer;
+  }
+  summary:hover {
+    color: var(--foreground);
+  }
+  button[type='submit'] {
+    position: relative;
+    min-height: 33px;
+    padding: 0 12px;
+    line-height: 18px;
+    border-radius: 6px;
+    color: var(--primary-foreground);
+    background: var(--primary);
+    outline-color: var(--primary-foreground);
+  }
+  button[type='submit']:hover {
+    filter: brightness(1.1);
+  }
+  button:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+  @media (width < 768px) {
+    .fields {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 6px;
+    }
+    input {
+      font-size: 16px;
+      min-height: 39px;
+      padding: 7px 10px;
+    }
+    .fields > div {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .base {
+      flex: 1;
+      min-width: 0;
+      margin: 0;
+      border: none;
+    }
+    .customize {
+      min-height: 44px;
+      margin: 1px 0 1px -6px;
+    }
+    .member {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 58%);
+      min-height: 46px;
+      padding: 1px 0;
+      gap: 4px;
+    }
+    em,
+    small {
+      display: block;
+      line-height: 16px;
+      margin: 0;
+    }
+    summary {
+      padding: 12px 0;
+      min-height: 44px;
+    }
+    .member:has(details) {
+      padding-top: 6px;
+    }
+    .persona {
+      padding-right: 20px;
+    }
+    button[type='submit'] {
+      min-height: 35px;
+    }
+    button[type='submit']::after {
+      content: '';
+      position: absolute;
+      inset: -5px 0;
+    }
+  }
+  @media (width <= 380px) {
+    .member {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 63%);
+    }
+  }
+</style>

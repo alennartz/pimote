@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { CURRENT_SESSION, HOME_INPUT as SEARCH_INPUT, makeBrowserHelpers } from '../lib/browser.mjs';
 
 const { assert, soft, section, log, stats, softFailures } = makeReporter('fp-smoke');
 const {
@@ -43,6 +43,8 @@ const {
   rowRenderedNow,
   starOnRow,
   clickDialogButton,
+  clickMenuItem,
+  closeRotationSession,
   workspaceScrollTop,
   workspaceScrollStep,
   installSocketProbe,
@@ -56,7 +58,6 @@ const {
 
 const N_FILLERS = Math.max(30, Number(process.env.FP_WORKSPACES ?? 245) || 245);
 const SCUBA_COUNT = Math.min(130, N_FILLERS);
-const SEARCH_INPUT = 'input[aria-label="Search workspaces"]';
 
 const pad3 = (n) => String(n).padStart(3, '0');
 const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000);
@@ -139,7 +140,7 @@ async function dashboardReady(timeoutMs = 15_000) {
   while (Date.now() < deadline) {
     const state = await evalBrowser(`(() => ({
       rows: document.querySelectorAll('[data-workspace-path]').length,
-      home: Boolean(document.querySelector('button[aria-label="New session"]')),
+      home: Boolean(document.querySelector('${SEARCH_INPUT}')),
     }))()`);
     if (state?.rows > 0 && state.home === true) {
       return true;
@@ -151,7 +152,13 @@ async function dashboardReady(timeoutMs = 15_000) {
 
 /** Close a viewed session and return to the dashboard (journey 1 behavior). */
 async function closeSessionToDashboard() {
-  await evalBrowser(`document.querySelector('button.bg-primary span[title="Close session"]')?.click()`);
+  if (await evalBrowser(`Boolean(document.querySelector('${CURRENT_SESSION}'))`)) {
+    await closeRotationSession();
+    await browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
+  }
+  if (await evalBrowser("location.pathname === '/sessions'")) {
+    await browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
+  }
   return dashboardReady();
 }
 
@@ -295,7 +302,9 @@ async function main() {
     );
     const qRoutine = await probeA.listWorkspaces({ limit: 3, query: 'routine standup' });
     assert(
-      qRoutine.data.total === 1 && qRoutine.data.workspaces[0]?.path === alphaAnchor && JSON.stringify(qRoutine.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([routineId]),
+      qRoutine.data.total === 1 &&
+        qRoutine.data.workspaces[0]?.path === alphaAnchor &&
+        JSON.stringify(qRoutine.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([routineId]),
       'sibling session ids are excluded from matchedSessionIds',
     );
     const qName = await probeA.listWorkspaces({ limit: 3, query: 'alpha-anch' });
@@ -326,7 +335,10 @@ async function main() {
     const qArchOff = await probeA.listWorkspaces({ limit: 3, query: 'archived drill' });
     assert(qArchOff.data.total === 0, 'archived rows match nothing without includeArchived');
     const qArchOn = await probeA.listWorkspaces({ limit: 3, query: 'archived drill', includeArchived: true });
-    assert(qArchOn.data.total === 1 && qArchOn.data.workspaces[0]?.path === archAnchor && qArchOn.data.workspaces[0]?.archived === true, 'includeArchived restores archived matches');
+    assert(
+      qArchOn.data.total === 1 && qArchOn.data.workspaces[0]?.path === archAnchor && qArchOn.data.workspaces[0]?.archived === true,
+      'includeArchived restores archived matches',
+    );
     assert(JSON.stringify(qArchOn.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([archId]), 'archived match carries its session id');
 
     // ============================================================
@@ -368,8 +380,7 @@ async function main() {
     await browser(['open', `http://127.0.0.1:${port}/`]);
     await browser(['wait', 3000]);
     await installSocketProbe();
-    const snap = (await browser(['snapshot', '-i'])).stdout;
-    assert(snap.includes('New session'), 'dashboard renders the workspaces surface');
+    assert(await dashboardReady(), 'Home renders the search field and primary workspace rows');
     await browser(['screenshot', join(shotsDir, '01-dashboard.png')], { allowFailure: true });
 
     // ============================================================
@@ -392,6 +403,8 @@ async function main() {
     // ============================================================
     section('B — two-tier search in the UI (authoritative, debounced)');
     // ============================================================
+    await browser(['press', '/']);
+    assert(await evalBrowser(`document.activeElement.matches('${SEARCH_INPUT}')`), '/ focuses Home search');
     await fillSelector(SEARCH_INPUT, 'pager-2');
     await wait(1400);
     const deepText = await rowText(pager(N_FILLERS));
@@ -401,10 +414,17 @@ async function main() {
     await workspaceScrollTop();
     const subText = await rowBlockText(midAnchor);
     assert(subText.includes('submarine repair log'), 'session-tier match renders its matched session');
-    assert(!subText.includes('gardening tips'), 'session-tier match narrows the session list to matchedSessionIds');
-    await fillSelector(SEARCH_INPUT, 'alpha-anch');
-    await wait(1400);
-    await workspaceScrollTop();
+    assert(!subText.includes('gardening tips'), 'session-tier match narrows the preview to matchedSessionIds');
+    await browser(['click', `[data-workspace-path="${midAnchor}"]`]);
+    const expanded = await rowBlockText(midAnchor);
+    assert(expanded.includes('submarine repair log') && !expanded.includes('gardening tips'), 'expanding a session-tier match keeps only matched sessions');
+    await browser(['fill', SEARCH_INPUT, 'alpha-anch']);
+    await browser(['wait', `[data-workspace-path="${alphaAnchor}"]`]);
+    assert(!(await rowBlockText(alphaAnchor)).includes('zebra migration checklist'), 'collapsed workspace-tier matches do not preview unrelated sessions');
+    await browser(['press', 'ArrowDown']);
+    await browser(['wait', `[data-home-selected] [data-workspace-path="${alphaAnchor}"]`]);
+    await browser(['press', 'Enter']);
+    await browser(['wait', 'button[aria-label="New session in alpha-anchor"]']);
     const alphaText = await rowBlockText(alphaAnchor);
     assert(alphaText.includes('zebra migration checklist') && alphaText.includes('routine standup notes'), 'workspace-tier match keeps all its sessions');
     await fillSelector(SEARCH_INPUT, 'Solar Sage');
@@ -420,7 +440,7 @@ async function main() {
       queryReqs.length >= 1 && queryReqs.length <= 2,
       `typing burst coalesces into 1–2 query fetches (saw ${queryReqs.length}: ${JSON.stringify(queryReqs.map((m) => m.query))})`,
     );
-    assert((await rowRenderedNow(alphaAnchor)) === false, 'final query of the burst wins the view');
+    assert((await rowBlockText(midAnchor)).includes('submarine repair log') && !(await rowRenderedNow(alphaAnchor)), 'final query of the burst wins the view');
     await browser(['screenshot', join(shotsDir, '02-search.png')], { allowFailure: true });
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
@@ -439,12 +459,7 @@ async function main() {
     await markSent();
     await browser(['click', 'button[title="More workspace actions"]']);
     await wait(400);
-    const toggled = await evalBrowser(`(() => {
-      const item = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="context-menu-item"], [data-slot="dropdown-menu-item"]')).find((i) => i.textContent?.trim().includes('Show archived'));
-      if (!item) return false;
-      item.click();
-      return true;
-    })()`);
+    const toggled = await clickMenuItem('Show archived');
     await wait(1500);
     assert(toggled === true, 'toolbar exposes Show archived');
     const toggleReqs = await sinceMark('m.type === "list_sessions"');
@@ -479,12 +494,7 @@ async function main() {
     await browser(['screenshot', join(shotsDir, '04-archived.png')], { allowFailure: true });
     await browser(['click', 'button[title="More workspace actions"]']);
     await wait(400);
-    await evalBrowser(`(() => {
-      const item = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="context-menu-item"], [data-slot="dropdown-menu-item"]')).find((i) => i.textContent?.trim().includes('Hide archived'));
-      if (!item) return false;
-      item.click();
-      return true;
-    })()`);
+    assert(await clickMenuItem('Hide archived'), 'directory menu exposes Hide archived');
     await wait(1000);
     assert((await rowRenderedNow(archAnchor)) === false, 'hide-archived removes the archived row again');
 
@@ -585,52 +595,30 @@ async function main() {
     await wait(800);
 
     // ============================================================
-    section('B — explicit refresh (repin) via the create-workspace flow');
+    section('B — workspace creation followed by explicit refresh (repin)');
     // ============================================================
     await markSent();
-    await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="New session"]'); if (!b) return false; b.click(); return true; })()`);
-    await wait(500);
-    await evalBrowser(`(() => {
-      const item = Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.trim() === 'Create new workspace');
-      if (!item) return false;
-      item.click();
-      return true;
-    })()`);
-    await wait(500);
-    await evalBrowser(`(() => {
-      const btns = Array.from(document.querySelectorAll('[role="dialog"] button')).filter((b) => b.textContent?.trim() === ${JSON.stringify(rootA)});
-      if (btns.length) btns[0].click();
-      return true;
-    })()`);
-    await wait(300);
-    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'epsilon-refresh');
-    await wait(200);
-    await clickDialogButton('Create');
-    // The create round-trip (mkdir + git init + delta) can take seconds on a
-    // large fixture; poll for the refresh request the flow fires afterwards.
-    let repinSeen = 0;
-    for (let i = 0; i < 40 && repinSeen === 0; i++) {
-      await wait(500);
-      repinSeen = (await sinceMark('m.type === "list_workspaces" && m.repin === true')).length;
-    }
-    assert(repinSeen === 1, `explicit refresh sends exactly one repin window request (saw ${repinSeen}; ${await pageDiag()})`);
+    await browser(['find', 'role', 'button', 'click', '--name', 'Create workspace']);
+    await browser(['click', '[role="dialog"] button[aria-label="New repository"]']);
+    await browser(['fill', '[role="dialog"] input[placeholder="Workspace name"]', 'epsilon-refresh']);
+    await browser(['click', '[role="dialog"] button:text-is("Next"):not(:disabled)']);
+    assert(await clickDialogButton('Create'), 'repository wizard creates the workspace');
+    await browser(['wait', '#session-composer:not(:disabled)']);
     const epsilonDir = join(rootA, 'epsilon-refresh');
     const epsilonGit = await stat(join(epsilonDir, '.git')).then(
       () => true,
       () => false,
     );
     assert(epsilonGit, 'created workspace exists on disk (mkdir + git init)');
-    // The create flow opens the session AFTER the refresh request; wait for
-    // the session view before closing it, or the close clicks into nothing.
-    for (let i = 0; i < 24; i++) {
-      const composer = await evalBrowser(`Boolean(document.querySelector('textarea:not([aria-label="Message the manager"])'))`);
-      if (composer === true) {
-        break;
-      }
-      await wait(500);
-    }
-    const backToDashboard = await closeSessionToDashboard();
-    assert(backToDashboard === true, 'closing the session returns to the dashboard');
+    assert(await closeSessionToDashboard(), 'Home is reachable after closing the session');
+    assert((await rowText(epsilonDir)).includes('epsilon-refresh'), 'the created workspace appears via delta before refresh');
+    const repins = () => sinceMark('m.type === "list_workspaces" && m.repin === true');
+    assert((await repins()).length === 0, 'creating a workspace preserves the pinned order');
+    await browser(['click', 'button[aria-label="More workspace actions"]']);
+    await browser(['wait', '[role="menuitem"]']);
+    assert(await clickMenuItem('Refresh workspaces'), 'directory menu exposes explicit refresh');
+    const repinSeen = (await repins()).length;
+    assert(repinSeen === 1, `explicit refresh sends exactly one repin window request (saw ${repinSeen}; ${await pageDiag()})`);
     assert((await rowText(epsilonDir)).includes('epsilon-refresh'), `refreshed cache shows the created workspace (${await pageDiag()})`);
     const dupState = await workspaceScrollStep(0);
     assert(new Set(dupState?.paths ?? []).size === (dupState?.paths ?? []).length, 'refreshed cache renders no duplicate rows');

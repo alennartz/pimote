@@ -21,7 +21,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, soft, section, log, stats, softFailures } = makeReporter('session-observers');
@@ -335,23 +335,14 @@ async function main() {
     assert(staleOpen.success === false && staleOpen.error === 'session_archived', 'an archived open rejects with session_archived');
     stale.close();
 
-    // Bring the browser to the session while it is live. The deep link goes
-    // through the real route. The next archive broadcast then leaves a stale
-    // restore entry to exercise the boot rejection path.
+    // Open through primary history so the next archive can leave a stale restore entry.
     await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: false });
     await browserA.browser(['open', baseUrl]);
     await browserA.wait(2500);
     await browserA.installSocketProbe();
-    await browserA.evalBrowser(
-      `(() => { const path = ${JSON.stringify(workspaceDir)}; const row = document.querySelector('[data-workspace-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
-    );
-    await browserA.wait(1000);
-    const dashboardSnapA = await snapshotBrowserRefs(browserA.browser);
-    log('browser A dashboard snapshot:', dashboardSnapA.slice(0, 1800));
-    const sessionRefA = firstRefFor(dashboardSnapA, /Seed observer prompt/);
-    if (sessionRefA) {
-      await browserA.browser(['click', sessionRefA]);
-    }
+    const rowA = await revealHomeSession(browserA.browser, workspaceDir, 'Seed observer prompt');
+    log('browser A dashboard snapshot:', (await snapshotBrowserRefs(browserA.browser)).slice(0, 1800));
+    await browserA.browser(['click', rowA]);
     const browserAReady = await waitFor(() => browserA.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 10_000, 250);
     log('browser A open sends:', JSON.stringify(await browserA.sentLog("m.type === 'open_session'")));
     if (!browserAReady) {
@@ -365,7 +356,7 @@ async function main() {
     if (!browserAReady) {
       log('browser A body:', String(await browserA.evalBrowser('document.body.innerText')).slice(0, 1200));
     }
-    const composerRef = firstRefFor(snapA, /Message/);
+    const composerRef = firstRefFor(snapA, /textbox "Message"/);
     assert(Boolean(composerRef), 'agent-browser snapshot exposes the session composer');
     if (composerRef) {
       await browserA.browser(['fill', composerRef, 'browser observer prompt']);
@@ -375,22 +366,14 @@ async function main() {
     const noOwnershipUi = await browserA.evalBrowser(`!document.body.innerText.match(/Take Over|session owned|remote owner/i)`);
     assert(noOwnershipUi === true, 'PWA has no ownership or takeover UI');
 
-    // Re-open through the protocol so a browser tab can observe the next
-    // archive, then force a stale restore entry and reload.
+    // A second browser observes the same session before the archive.
     await sleep(200);
     await browserB.browser(['open', baseUrl]);
     await browserB.wait(2500);
     await browserB.installSocketProbe();
-    await browserB.evalBrowser(
-      `(() => { const path = ${JSON.stringify(workspaceDir)}; const row = document.querySelector('[data-workspace-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
-    );
-    await browserB.wait(1000);
-    const dashboardSnapB = await snapshotBrowserRefs(browserB.browser);
-    log('browser B dashboard snapshot:', dashboardSnapB.slice(0, 1800));
-    const sessionRefB = firstRefFor(dashboardSnapB, /Seed observer prompt/);
-    if (sessionRefB) {
-      await browserB.browser(['click', sessionRefB]);
-    }
+    const rowB = await revealHomeSession(browserB.browser, workspaceDir, 'Seed observer prompt');
+    log('browser B dashboard snapshot:', (await snapshotBrowserRefs(browserB.browser)).slice(0, 1800));
+    await browserB.browser(['click', rowB]);
     const browserBReady = await waitFor(() => browserB.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 10_000, 250);
     log('browser B open sends:', JSON.stringify(await browserB.sentLog("m.type === 'open_session'")));
     if (!browserBReady) {
@@ -404,7 +387,7 @@ async function main() {
     if (!browserBReady) {
       log('browser B body:', String(await browserB.evalBrowser('document.body.innerText')).slice(0, 1200));
     }
-    const browserBComposer = firstRefFor(snapB, /Message/);
+    const browserBComposer = firstRefFor(snapB, /textbox "Message"/);
     assert(Boolean(browserBComposer), 'second browser observer reaches the session surface');
     if (browserBComposer) {
       await browserB.browser(['fill', browserBComposer, 'browser B prompt']);

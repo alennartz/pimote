@@ -12,7 +12,7 @@ A **slot** is one running session. It holds the pi runtime, a replay buffer, and
 
 ## Session rotation
 
-The web client shows open sessions in a desktop sidebar or the bar above the mobile composer. **Waiting** comes first, then **Done**, oldest first in each. Working sessions and new drafts stay within reach. Reading a question does not resolve it.
+The session queue stays available on Home and in conversations. On desktop, select a row in the left rail and use the Pimote logo to return Home. On a phone, the bar is at the bottom of Home or above the conversation composer. Home stays put when work arrives. **Waiting** comes first, then **Done**, oldest first in each. Working sessions and new drafts stay within reach. Reading a question does not resolve it.
 
 - **Waiting** includes unanswered dialogs and ordinary replies where the agent stopped without declaring completion. The root agent calls `pimote_session_done` when the assignment meets the [completion criteria](settings.md). The session becomes **Done** when the run settles. Send more work to reopen it.
 - With **Settings → User → Auto-advance** on (the default), a countdown starts when the agent receives your message or answer. Steers and follow-ups start the countdown as soon as Pi queues them, even if the agent is still working. The default is 3 seconds; choose 0–60 seconds in User settings. Select **Lock here** to stay. If the agent replies or needs input before you leave, you stay in the current session. A shared countdown or unresolved vote does not advance you. Other people's replies do not move you. **Lock** keeps you here; unlocking advances only after you contributed while locked.
@@ -25,7 +25,7 @@ With no Waiting or Done sessions left, **You’re caught up** shows one tile per
 
 The large number is the session or subagent’s total cost. The average below it uses the last three completed assistant rows, including matching tool-result costs. Rows without reported usage do not count. The default tiers are Low (under $1), Typical ($1 to under $3), Elevated ($3 to under $10), High ($10 to under $30) and Very high ($30 or more). Change the four USD thresholds in **Settings → User → Live overview · Cost colors**. These are color cues, not spending limits. Context colors change above 70% and 90% of the model’s window.
 
-Use the **Live overview** grid icon next to **Sessions** on desktop or at the left of the mobile session bar to return to the grid without stopping work. If you open it yourself, it stays put until you choose a conversation. When auto-advance brings you here, incoming work can still open automatically. Parked sessions stay in a separate list below the grid. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
+Use the **Live overview** grid icon beside the Home logo on desktop or at the left of the mobile session bar to return to the grid without stopping work. If you open it yourself, it stays put until you choose a conversation. When auto-advance brings you here, incoming work can still open automatically. Parked sessions stay in a separate list below the grid. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
 
 ## Session changes
 

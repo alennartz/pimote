@@ -41,7 +41,7 @@ async function absent(path: string) {
   }
 }
 const isOid = (ref: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref);
-const eligible = (row: WorkspaceSource) => row.nature === 'code' && !row.missing && row.hub?.representation !== 'worktree';
+export const isTaskPrimary = (row: WorkspaceSource) => row.nature === 'code' && !row.missing && row.hub?.representation !== 'worktree';
 function childName(name: string) {
   if (!name.trim() || name !== basename(name) || name === '.' || name === '..' || /^\.git$/i.test(name) || /[\\/\0]/.test(name)) {
     throw new Error('Invalid workspace member name');
@@ -156,6 +156,9 @@ export class TaskWorkspaces {
     }
     this.track(t);
   }
+  listTasks() {
+    return [...this.tasks.values()];
+  }
   paths() {
     return [...this.byPath.keys()];
   }
@@ -229,7 +232,7 @@ export class TaskWorkspaces {
       counts.set(t.primary, item);
     }
     for (const row of rows) {
-      if (eligible(row)) {
+      if (isTaskPrimary(row)) {
         Object.assign(row, counts.get(row.path) ?? { taskCount: 0, archivedTaskCount: 0 });
       }
     }
@@ -245,7 +248,7 @@ export class TaskWorkspaces {
   private async primary(path: string) {
     const all = new Map<string, WorkspaceSource>((await this.env.discover()).map((r) => [r.path, r]));
     const row = all.get(path);
-    if (!row || !eligible(row) || this.managed(path) || (await realpath(path)) !== path) {
+    if (!row || !isTaskPrimary(row) || this.managed(path) || (await realpath(path)) !== path) {
       throw new Error('Choose a known primary repository or symlink hub');
     }
     return all;
@@ -316,11 +319,11 @@ export class TaskWorkspaces {
     }
     return { choices, commits };
   }
-  async request(r: TaskRequest): Promise<TaskResult> {
+  async request(r: Exclude<TaskRequest, { op: 'index' }>): Promise<TaskResult> {
     switch (r.op) {
       case 'list': {
         await this.primary(r.primary);
-        const owned = [...this.tasks.values()].filter((t) => t.primary === r.primary);
+        const owned = this.listTasks().filter((t) => t.primary === r.primary && (!r.id || t.id === r.id));
         const tasks = await mapWithConcurrency(owned, 6, async (t) => ({ ...t, sessions: await this.env.sessions(t.path) }));
         return { tasks: tasks.sort((a, b) => b.createdAt - a.createdAt) };
       }
@@ -377,7 +380,7 @@ export class TaskWorkspaces {
       }
     });
   }
-  private async change(r: Exclude<TaskRequest, { op: 'list' | 'choices' | 'transcript' }>): Promise<TaskResult> {
+  private async change(r: Exclude<TaskRequest, { op: 'index' | 'list' | 'choices' | 'transcript' }>): Promise<TaskResult> {
     if (r.op === 'archive') {
       const skipped = [];
       for (const id of new Set(r.ids)) {

@@ -229,6 +229,7 @@ type _UnlistedEventType = AssertNever<Exclude<PimoteEvent['type'], (typeof event
 
 interface PimoteEnvelopeFields {
   action?: unknown;
+  taskCapableOnly?: unknown;
   id?: unknown;
   success?: unknown;
   error?: unknown;
@@ -263,6 +264,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     isEnvelopeObject(value) &&
     isCommandType(value.type) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
+    (value.type !== 'search_launcher' || value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.sessionId === undefined || typeof value.sessionId === 'string')

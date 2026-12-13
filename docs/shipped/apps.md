@@ -1,6 +1,6 @@
 # Durable Apps
 
-Durable **Apps** expose long-lived web applications on dedicated subdomains (for example `https://<slug>.apps.example.com`). Unlike session-scoped static hosts (`/s/<slug>/`), an App outlives the session that registered it. Registered Apps appear on the Home screen as icon tiles, and the Settings dialog has an **Apps** pane for adding, editing, and removing them. When no Apps are registered, the Home screen shows no Apps section at all.
+Durable **Apps** expose long-lived web applications on dedicated subdomains (for example `https://<slug>.apps.example.com`). Unlike session-scoped static hosts (`/s/<slug>/`), an App outlives the session that registered it. Open **Apps** in the Home toolbar to see the registered tiles, or search by title or slug on Home or in **Mod+K**. Apps open in new tabs. Use **Settings → Apps** to add, edit, and remove them. The Home button for Apps appears only when there are registered Apps.
 
 ## Architecture
 
@@ -34,7 +34,7 @@ Add an `apps` block to `$XDG_CONFIG_HOME/pimote/config.json`:
 | `caddyListen`       | No       | `127.0.0.1:8080` | Listen address for the Pimote-managed Caddy HTTP server.                                                 |
 | `caddyServerName`   | No       | `pimote_apps`    | Caddy server key under `/config/apps/http/servers/<name>`.                                               |
 
-When `apps` is omitted, Pimote hides the Home screen Apps section, and new sessions do not load the Apps tools. See [Settings and configuration](settings.md#when-a-change-applies) for when changes apply.
+When `apps` is omitted, Pimote hides Apps on Home, and new sessions do not load the Apps tools. See [Settings and configuration](settings.md#when-a-change-applies) for when changes apply.
 
 ## Target rules
 

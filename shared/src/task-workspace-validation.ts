@@ -1,4 +1,4 @@
-import type { TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from './task-workspaces.js';
+import type { TaskCheckout, TaskChoice, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from './task-workspaces.js';
 
 type Check = (value: unknown) => boolean;
 type Fields<T> = { [Key in keyof T]-?: Check };
@@ -26,6 +26,12 @@ function text(value: unknown): value is string {
 const optionalText: Check = (value) => value === undefined || text(value);
 const string: Check = (value) => typeof value === 'string';
 const boolean: Check = (value) => typeof value === 'boolean';
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const optional =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
+const taskState: Check = (value) => value === 'active' || value === 'ready' || value === 'archived';
 
 function override(value: unknown): boolean {
   return matches(value, { name: text, mode: (mode) => mode === 'shared' }) || matches(value, { name: text, mode: (mode) => mode === 'worktree', branch: text });
@@ -41,8 +47,17 @@ function isTaskRequest(value: unknown): value is TaskRequest {
   }
   const { op, ...params } = value;
   switch (op) {
+    case 'index':
+      return matches(params, {
+        tab: (tab) => taskState(tab) || tab === 'all',
+        primary: optionalText,
+        query: optional(string),
+        offset: optional(count),
+        limit: optional((limit) => count(limit) && limit > 0),
+        includeArchived: optional(boolean),
+      });
     case 'list':
-      return matches(params, { primary: text });
+      return matches(params, { primary: text, id: optionalText });
     case 'choices':
       return matches(params, { primary: text, basedOn: optionalText, rootBranch: optionalText });
     case 'create':
@@ -84,7 +99,7 @@ const workspace: Fields<TaskWorkspace> = {
   primary: text,
   path: text,
   name: text,
-  state: (state) => state === 'active' || state === 'ready' || state === 'archived',
+  state: taskState,
   createdAt: Number.isFinite,
   basedOn: optionalText,
   checkouts: listOf((item) => matches(item, checkout)),
@@ -94,12 +109,39 @@ export function isTaskWorkspace(value: unknown): value is TaskWorkspace {
   return matches(value, workspace);
 }
 
-const session: Fields<TaskSession> = { id: text, name: string, updatedAt: Number.isFinite, archived: boolean };
-const listedTask = { ...workspace, sessions: listOf((item) => matches(item, session)) };
+const session: Fields<TaskSession> = {
+  id: text,
+  name: string,
+  updatedAt: Number.isFinite,
+  archived: boolean,
+  openUsers: optional(listOf(string)),
+  messageCount: optional(count),
+  firstMessage: optional(string),
+  cwd: optionalText,
+};
+const sessions = listOf((item) => matches(item, session));
+const listedTask = { ...workspace, sessions };
+const indexRow: Fields<TaskIndexRow> = {
+  ...workspace,
+  basedOnName: optionalText,
+  lastActivity: Number.isFinite,
+  openSessionCount: count,
+  openUsers: listOf(string),
+  matchedSessionIds: optional(listOf(text)),
+  matchedSessions: optional(sessions),
+};
+const index: Fields<TaskIndex> = {
+  rows: listOf((row) => matches(row, indexRow)),
+  counts: (counts) => matches(counts, { active: count, ready: count, archived: count }),
+  total: count,
+  primaries: listOf((primary) => matches(primary, { path: text, name: text })),
+};
 const choice: Fields<TaskChoice> = { name: text, source: text, persona: boolean, branches: listOf(text), defaultBranch: string, inherited: string, sharing: listOf(string) };
 
 export function isTaskResult(op: TaskRequest['op'], value: unknown): value is TaskResult {
   switch (op) {
+    case 'index':
+      return matches(value, { index: (item) => matches(item, index) });
     case 'list':
       return matches(value, { tasks: listOf((item) => matches(item, listedTask)) });
     case 'choices':

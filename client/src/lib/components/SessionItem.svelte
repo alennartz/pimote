@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { ContextMenu } from 'bits-ui';
+  import { getAbortSignal } from 'svelte';
+  import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
+  import { openUsersLabel } from '#lib/home/open-users.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
+  import { rotationGesture } from './rotation-gesture.js';
+  import { rotationView } from './rotation-view.js';
+  import RotationParking from './RotationParking.svelte';
+  import MessageSquare from '@lucide/svelte/icons/message-square';
+  import Clock from '@lucide/svelte/icons/clock';
   import { resolve } from '$app/paths';
   import type { ChangeHistorySummary, ListChangeHistoriesResponseData, SessionInfo } from '@pimote/shared';
   import { reviewHref } from '#lib/change-history/route.js';
@@ -25,11 +33,24 @@
     session: SessionInfo;
     workspacePath: string;
     onSessionSelect?: () => void;
+    onOpen?: () => void;
+    readOnly?: boolean;
+    hideDelete?: boolean;
   }
 
-  let { session, workspacePath, onSessionSelect }: Props = $props();
+  let { session, workspacePath, onSessionSelect, onOpen, readOnly = false, hideDelete = false }: Props = $props();
 
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
+  const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.sessionId === session.id) : undefined);
+  const status = $derived.by(() => {
+    if (session.archived) return 'Archived';
+    if (readOnly) return 'Read only';
+    const users = openUsersLabel(session.openUsers);
+    if (!isActive && !users && (session.openUsers || !session.liveStatus)) return 'Closed';
+    const phase = queueRow?.park ? 'parked' : queueRow?.phase;
+    return ['Open', users, phase && phase[0].toUpperCase() + phase.slice(1)].filter(Boolean).join(' · ');
+  });
+
   /** Shorten a cwd path to at most the last 2 segments, with … prefix when truncated. */
   function shortenCwd(cwd: string): string {
     const segments = cwd.split('/').filter(Boolean);
@@ -40,7 +61,47 @@
   const cwdLabel = $derived(session.cwd && session.cwd !== workspacePath ? shortenCwd(session.cwd) : null);
 
   let invitees = $state<string[] | null>(null);
+  let menuVisible = $state(false);
+  let rowActions: ActionMenu;
+  let availableInvitees = $state<string[]>([]);
+  let showParking = $state(false);
   let showDeleteDialog = $state(false);
+  let actionError = $state('');
+  $effect(() => {
+    availableInvitees = [];
+    if (!menuVisible || !isActive || readOnly) return;
+    const signal = getAbortSignal();
+    void listSessionInvitees(session.id)
+      .then((users) => {
+        if (!signal.aborted) availableInvitees = users;
+      })
+      .catch(() => {});
+  });
+
+  function sessionActions(rename: () => void): ActionItem[] {
+    const items: ActionItem[] = [];
+    if (!readOnly) items.push({ label: 'Rename session', icon: Pencil, run: rename });
+    items.push({ label: 'View session changes', icon: GitBranch, run: () => void listSessionHistories() });
+    if (!readOnly && isActive) {
+      const users = availableInvitees;
+      if (users.length) items.push({ label: 'Invite to chat', icon: UserPlus, run: () => (invitees = users) });
+      if (queueRow) {
+        items.push(
+          queueRow.park
+            ? { label: 'Unpark session', icon: Clock, run: () => void rotation.act({ op: 'park', sessionId: session.id, park: null }) }
+            : { label: 'Park session…', icon: Clock, run: () => (showParking = true) },
+        );
+      }
+      items.push({ label: 'Close session', icon: X, run: () => closeSession(session.id) });
+    }
+    items.push({
+      label: session.archived ? 'Unarchive session' : 'Archive session',
+      icon: session.archived ? Undo2 : Archive,
+      run: () => void setArchived(!session.archived),
+    });
+    if (!readOnly && !hideDelete) items.push({ label: 'Delete session', icon: Trash2, destructive: true, separator: true, run: () => (showDeleteDialog = true) });
+    return items;
+  }
   let showHistoryDialog = $state(false);
   let historyLoading = $state(false);
   let historyError = $state<string | null>(null);
@@ -77,6 +138,9 @@
   }
 
   async function openSession() {
+    actionError = '';
+    if (onOpen) return onOpen();
+    if (readOnly) return;
     try {
       onSessionSelect?.();
       if (isActive) {
@@ -86,15 +150,16 @@
       // The server rejects a soft open of an archived session (DR-068). A
       // click is an explicit user action: unarchive first, then open.
       if (session.archived && !(await setArchived(false))) return;
-      await openExistingSession(session.id, workspacePath, { switchTo: true });
+      if (!(await openExistingSession(session.id, workspacePath, { switchTo: true }))) actionError = 'Could not open session.';
     } catch (e) {
-      console.error('Failed to open session:', e);
+      actionError = e instanceof Error ? e.message : 'Could not open session.';
     }
   }
 
   /** Send archive_session. Returns whether the server accepted it. Archiving
    *  a session open on this client also closes it. */
   async function setArchived(archived: boolean): Promise<boolean> {
+    actionError = '';
     try {
       const response = await connection.send({
         type: 'archive_session',
@@ -103,7 +168,7 @@
         archived,
       });
       if (!response.success) {
-        console.error('Failed to update archive state:', response.error);
+        actionError = response.error ?? 'Could not update archive state.';
         return false;
       }
       if (archived && isActive) {
@@ -111,17 +176,10 @@
       }
       return true;
     } catch (e) {
-      console.error('Failed to update archive state:', e);
+      actionError = e instanceof Error ? e.message : 'Could not update archive state.';
       return false;
     }
   }
-
-  // --- Swipe actions (mobile) ------------------------------------------------
-  //
-  // A workspace row outlives both actions: closing keeps the session file listed
-  // (the optimistic local removal drops it from the half-open filter), while
-  // archiving flips its badge. Both resolve 'stay', so list reactivity handles
-  // removal.
 
   async function swipeClose(): Promise<SwipeActionOutcome> {
     closeSession(session.id);
@@ -134,17 +192,17 @@
   }
 
   async function deleteSession() {
+    actionError = '';
     try {
-      if (isActive) {
-        closeSession(session.id);
-      }
-      await connection.send({
+      const response = await connection.send({
         type: 'delete_session',
         workspacePath,
         sessionId: session.id,
       });
+      if (!response.success) throw new Error(response.error ?? 'Could not delete session.');
+      if (isActive) closeSession(session.id);
     } catch (e) {
-      console.error('Failed to delete session:', e);
+      actionError = e instanceof Error ? e.message : 'Could not delete session.';
     }
     showDeleteDialog = false;
   }
@@ -158,114 +216,52 @@
   {#snippet children({ openRenameDialog })}
     <SwipeableCard
       contextMenu={false}
-      actionLeft={isActive ? { label: 'Close', icon: X, onAction: swipeClose } : undefined}
+      actionLeft={!readOnly && isActive ? { label: 'Close', icon: X, onAction: swipeClose } : undefined}
       actionRight={{
         label: session.archived ? 'Unarchive' : 'Archive',
         icon: session.archived ? Undo2 : Archive,
         onAction: swipeArchive,
       }}
     >
-      <ContextMenu.Root>
-        <ContextMenu.Trigger class="bg-background w-full">
-          <button
-            class="active:bg-sidebar-accent/80 w-full rounded-md px-3 py-2 text-left transition-colors active:scale-[0.97] max-md:min-h-11 max-md:py-2.5 {isActive
-              ? 'bg-sidebar-accent'
-              : 'hover:bg-sidebar-accent'}"
-            onclick={openSession}
-          >
-            <div class="flex items-center gap-2">
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <div class="text-sidebar-foreground min-w-0 flex-1 truncate text-sm font-medium {session.archived ? 'opacity-70' : ''}">
-                    {displayName()}
-                  </div>
-                  {#if session.archived}
-                    <span class="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase">Archived</span>
-                  {/if}
-                </div>
-                {#if cwdLabel}
-                  <div class="text-muted-foreground mt-0.5 truncate text-xs italic {session.archived ? 'opacity-70' : ''}" title={session.cwd}>
-                    {cwdLabel}
-                  </div>
-                {/if}
-                <div class="text-muted-foreground mt-0.5 flex items-center gap-2 text-xs {session.archived ? 'opacity-70' : ''}">
-                  <span>{session.messageCount} msg{session.messageCount !== 1 ? 's' : ''}</span>
-                  <span>·</span>
-                  <span>{formatRelativeTime(session.modified)}</span>
-                </div>
-              </div>
-              {#if isActive}
-                <div class="bg-status-connected size-2 shrink-0 rounded-full"></div>
-              {/if}
-            </div>
-          </button>
-        </ContextMenu.Trigger>
-        <ContextMenu.Portal>
-          <ContextMenu.Content class="bg-popover text-popover-foreground ring-foreground/10 z-50 min-w-36 overflow-hidden rounded-lg p-1 shadow-md ring-1">
-            <ContextMenu.Item
-              class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
-              onSelect={openRenameDialog}
-            >
-              <Pencil class="size-4" />
-              Rename session
-            </ContextMenu.Item>
-            <ContextMenu.Item
-              class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
-              onSelect={() => void listSessionHistories()}
-            >
-              <GitBranch class="size-4" />
-              View session changes
-            </ContextMenu.Item>
-            {#if isActive}
-              {#await listSessionInvitees(session.id).catch(() => []) then users}
-                {#if users.length}
-                  <ContextMenu.Item
-                    class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
-                    onSelect={() => (invitees = users)}
-                  >
-                    <UserPlus class="size-4" /> Invite to chat
-                  </ContextMenu.Item>
-                {/if}
-              {/await}
-              <ContextMenu.Item
-                class="focus:bg-destructive/10 dark:focus:bg-destructive/20 text-destructive flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
-                onSelect={() => {
-                  void swipeClose();
-                }}
-              >
-                <X class="size-4" />
-                Close session
-              </ContextMenu.Item>
+      <div class="bg-background flex w-full items-center gap-0.5">
+        <button
+          class="hover:bg-accent flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm select-none"
+          data-home-result
+          onclick={openSession}
+          {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
+        >
+          <MessageSquare class="text-muted-foreground size-4 shrink-0" />
+          <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <span class="block font-medium md:truncate" class:opacity-70={session.archived}>{displayName()}</span>
+            {#if cwdLabel}
+              <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
             {/if}
-            <ContextMenu.Item
-              class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
-              onSelect={() => {
-                void setArchived(!session.archived);
-              }}
-            >
-              {#if session.archived}
-                <Undo2 class="size-4" />
-                Unarchive session
-              {:else}
-                <Archive class="size-4" />
-                Archive session
-              {/if}
-            </ContextMenu.Item>
-            <ContextMenu.Item
-              class="focus:bg-destructive/10 dark:focus:bg-destructive/20 text-destructive flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
-              onSelect={() => {
-                showDeleteDialog = true;
-              }}
-            >
-              <Trash2 class="size-4" />
-              Delete session
-            </ContextMenu.Item>
-          </ContextMenu.Content>
-        </ContextMenu.Portal>
-      </ContextMenu.Root>
+            <span class="text-muted-foreground block text-xs">
+              {status} · {session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} · {formatRelativeTime(session.modified)}
+            </span>
+          </span>
+        </button>
+        <ActionMenu bind:this={rowActions} bind:visible={menuVisible} label="Options for {displayName()}" items={sessionActions(openRenameDialog)} />
+      </div>
     </SwipeableCard>
   {/snippet}
 </SessionRenameDialog>
+
+{#if actionError}
+  <p role="alert" class="text-destructive px-2 text-sm">{actionError}</p>
+{/if}
+
+{#if showParking}
+  {@const entry = rotationView().entries.get(session.id)}
+  {#if entry}
+    <Dialog.Root bind:open={showParking}>
+      <Dialog.Content class="gap-2 text-sm max-md:top-auto max-md:bottom-0 max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none">
+        <Dialog.Header><Dialog.Title>Park session</Dialog.Title></Dialog.Header>
+        <RotationParking {entry} dismiss={() => (showParking = false)} />
+      </Dialog.Content>
+    </Dialog.Root>
+  {/if}
+{/if}
 
 <Dialog.Root bind:open={showHistoryDialog}>
   <Dialog.Content>

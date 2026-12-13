@@ -1,3 +1,11 @@
+<script module lang="ts">
+  import type { AppInfo } from '@pimote/shared';
+  export function matchingApps(apps: AppInfo[], search: string) {
+    const term = search.trim().toLowerCase();
+    return term ? apps.filter((app) => `${app.title} ${app.slug}`.toLowerCase().includes(term)) : apps;
+  }
+</script>
+
 <script lang="ts">
   import { appsStore, type AppsStore } from '#lib/stores/apps-store.svelte.js';
   import AppIcon from './AppIcon.svelte';
@@ -9,8 +17,7 @@
 
   let { search = '', store = appsStore }: Props = $props();
 
-  let normalizedQuery = $derived(search.trim().toLowerCase());
-  let filteredApps = $derived(normalizedQuery.length === 0 ? store.apps : store.apps.filter((app) => `${app.title} ${app.slug}`.toLowerCase().includes(normalizedQuery)));
+  const filteredApps = $derived(matchingApps(store.apps, search));
 </script>
 
 {#if filteredApps.length > 0}
@@ -18,6 +25,7 @@
     {#each filteredApps as app (app.slug)}
       <!-- eslint-disable svelte/no-navigation-without-resolve -->
       <a
+        data-home-result
         href={app.url}
         target="_blank"
         rel="noopener noreferrer"

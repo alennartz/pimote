@@ -76,7 +76,7 @@ Node.js process that embeds pi `AgentSession` instances directly via the SDK. Ma
 
 ### Client
 
-Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a workspace dashboard with a manager composer and persisted session list, extension UI, push notifications, and a session StatusBar that surfaces model/thinking controls plus live context-window and session-cost indicators. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
+Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a task-first Home with inline search and Manager access, extension UI, push notifications, and a session StatusBar that surfaces model/thinking controls plus live context-window and session-cost indicators. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
 
 ## Pi documentation
 
@@ -84,13 +84,13 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ## Usage
 
-### Dashboard, Workspaces, and the Manager
+### Home, workspaces, and the Manager
 
-The Dashboard shows discovered workspaces beside the manager composer and persisted session list. On mobile, the workspace list fills the screen and the manager opens as a sheet. The list loads in windows as you scroll. Search matches workspace names, paths, tags, persona names, session names, and first messages.
+Home shows tasks across workspaces beside your session queue. On a phone, the queue sits at the bottom. Use **/** to filter Home in place. Choose a result with the arrow keys and **Enter**, or press **Enter** without a selection to ask Manager. Search includes sessions, first messages, and Apps.
 
-Workspaces come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Use **New session** on a workspace row to start a session.
+Workspaces come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
 
-Use **Tasks** on a repository or hub to start a [task workspace](docs/shipped/tasks.md), stack on another task, or find its active and archived conversations. **New session** works directly in the primary workspace.
+Choose **New task** to start an isolated [task workspace](docs/shipped/tasks.md). From anywhere, **Mod+K** searches workspaces before sessions. Select a workspace and press **Enter** for a new session in that checkout or **→** for actions such as **New task** or **Stack task**.
 
 The manager persona can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 

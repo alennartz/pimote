@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { basename } from 'node:path';
-import type { WorkspaceInfo } from '../../shared/dist/index.js';
+import { isTaskResult } from '../../shared/dist/index.js';
+import type { TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
 import { WorkspaceListing } from './workspace-listing.js';
 import type { WorkspaceListingDeps, LiveSessionRef } from './workspace-listing.js';
 import type { SessionSummary } from './session-summaries.js';
@@ -70,7 +71,127 @@ async function warm(service: WorkspaceListing): Promise<void> {
   await Promise.resolve();
 }
 
+describe('WorkspaceListing.taskIndex', () => {
+  const tasks: Array<TaskWorkspace> = [
+    { id: 'a', path: '/tasks/a', primary: '/w/api', name: 'Sync', state: 'ready', createdAt: 10, checkouts: [] },
+    { id: 'b', path: '/tasks/b', primary: '/w/api', name: 'Offline', state: 'active', createdAt: 20, basedOn: 'a', checkouts: [] },
+    { id: 'c', path: '/tasks/c', primary: '/w/ui', name: 'Themes', state: 'active', createdAt: 30, checkouts: [] },
+    { id: 'd', path: '/tasks/d', primary: '/w/ui', name: 'Colors', state: 'archived', createdAt: 40, checkouts: [] },
+    { id: 'e', path: '/tasks/e', primary: '/w/gone', name: 'Missing', state: 'active', createdAt: 50, checkouts: [] },
+  ];
+  function listing() {
+    const enrichRows = vi.fn(async () => {});
+    const deps = fakeDeps({
+      rows: [row('/w/ui'), row('/w/api', { name: 'Backend' }), row('/w/empty'), row('/w/gone', { missing: true }), row('/w/persona', { nature: 'persona' })],
+      summaries: {
+        '/tasks/a': [summary('first', '2026-03-10', { firstMessage: 'Implement retries' }), summary('hidden', '2026-03-11', { name: 'Retries' })],
+        '/tasks/d': [summary('preview', '2026-03-12', { name: 'Retry colors' })],
+      },
+      archived: ['/sessions/hidden.jsonl', '/sessions/preview.jsonl'],
+      enrichRows,
+    });
+    const scans = vi.spyOn(deps.sessionSummaries, 'listMany');
+    const service = new WorkspaceListing({ ...deps, listTasks: () => tasks });
+    return { service, scans, enrichRows };
+  }
+
+  it('counts before paging, ranks by latest activity and keeps the whole primary filter available', async () => {
+    const { service } = listing();
+    const first = await service.taskIndex({ op: 'index', tab: 'active', limit: 1 });
+    expect(isTaskResult('index', { index: first })).toBe(true);
+    expect(first).toMatchObject({
+      rows: [{ id: 'a', lastActivity: Date.parse('2026-03-11') }],
+      primaries: [{ path: '/w/api' }, { path: '/w/empty' }, { path: '/w/ui' }],
+      counts: { active: 3, ready: 1, archived: 1 },
+      total: 3,
+    });
+    const rest = await service.taskIndex({ op: 'index', tab: 'active', offset: 1 });
+    expect(rest.rows).toMatchObject([{ id: 'c' }, { id: 'b', basedOnName: 'Sync' }]);
+    const filtered = await service.taskIndex({ op: 'index', tab: 'ready', primary: '/w/api' });
+    expect(filtered).toMatchObject({ rows: [{ id: 'a' }], counts: { active: 2, ready: 1, archived: 0 }, total: 1, primaries: first.primaries });
+    expect((await service.taskIndex({ op: 'index', tab: 'archived' })).rows).toMatchObject([{ id: 'd' }]);
+  });
+
+  it('searches the complete cached session tier, task names and owner names without probing Git on keystrokes', async () => {
+    const { service, scans, enrichRows } = listing();
+    const search = (query: string, includeArchived = false) => service.taskIndex({ op: 'index', tab: 'all', query, includeArchived });
+    expect((await search(' RETR ')).rows).toMatchObject([
+      { id: 'a', matchedSessionIds: ['first'], matchedSessions: [{ id: 'first', name: 'Implement retries', messageCount: 1 }] },
+    ]);
+    expect((await search('retr', true)).rows).toMatchObject([
+      { id: 'd', matchedSessionIds: ['preview'] },
+      { id: 'a', matchedSessionIds: ['first', 'hidden'] },
+    ]);
+    expect((await search('backend')).rows.map((task) => task.id)).toEqual(['a', 'b']);
+    expect((await search('offline')).rows.map((task) => task.id)).toEqual(['b']);
+    expect((await search('preview')).rows).toEqual([]);
+    expect(scans).toHaveBeenCalledTimes(1);
+    expect(enrichRows).not.toHaveBeenCalled();
+  });
+});
+
 describe('WorkspaceListing.searchLauncher contract', () => {
+  it('ranks primary names above incidental root matches before paging and only fans out task matches from named owners or deliberate paths', async () => {
+    const root = '/tmp/pimote-preview';
+    const api = row(root + '/api', { favorite: true });
+    const app = row(root + '/pimote');
+    const task: TaskWorkspace = { id: 'a', path: root + '/tasks/a', primary: api.path, name: 'Alpha', createdAt: 1, checkouts: [], state: 'active' };
+    const service = new WorkspaceListing({
+      ...fakeDeps({
+        rows: [api, app, row(root + '/pimote-next'), row(root + '/my-pimote'), row(root + '/tools', { tags: ['pimote'] }), row(root + '/web')],
+        summaries: {
+          [root + '/web']: [summary('web', '2026-03-10', { name: 'Pimote docs' })],
+          [task.path]: [summary('unused', '2026-03-10')],
+        },
+      }),
+      listTasks: () => [task, { ...task, id: 'b', path: root + '/tasks/b', primary: app.path, name: 'Beta' }],
+    });
+    const hits = await service.searchLauncher({ query: 'Pimote', limit: 1 });
+    expect(hits).toMatchObject({ workspaces: [{ path: app.path }], tasks: [{ id: 'b' }], sessions: [{ sessionId: 'web' }] });
+    expect((await service.searchLauncher({ query: 'pimote-preview/api' })).tasks).toMatchObject([{ id: 'a' }]);
+    const page = await service.query({ query: 'Pimote', limit: 5 });
+    expect(page.rows.map((row) => row.name)).toEqual(['pimote', 'pimote-next', 'my-pimote', 'tools', 'web']);
+    expect(page.rows.at(-1)?.matchedSessionIds).toEqual(['web']);
+    expect((await service.query({ query: 'Pimote', offset: 5 })).rows).toMatchObject([{ path: api.path }]);
+  });
+
+  it('limits task destinations only after removing unavailable, retired, persona and legacy worktree hub rows', async () => {
+    const service = new WorkspaceListing(
+      fakeDeps({
+        rows: [
+          row('/w/agent', { nature: 'persona' }),
+          row('/w/archive', { archived: true }),
+          row('/w/hub', { hub: { representation: 'worktree' } }),
+          row('/w/missing', { missing: true }),
+          row('/w/repo', { taskCount: 0 }),
+        ],
+      }),
+    );
+    const hits = await service.searchLauncher({ query: '', taskCapableOnly: true, includeArchived: true, limit: 1 });
+    expect(hits).toMatchObject({ workspaces: [{ path: '/w/repo' }], tasks: [], sessions: [] });
+  });
+
+  it('matches named primaries through to ready tasks and sessions without offering retired checkouts as destinations', async () => {
+    const primary = '/w/a';
+    const ready: TaskWorkspace = { id: 'ready', primary, path: '/tasks/1', name: 'Isolate', state: 'ready', createdAt: 1, checkouts: [] };
+    const service = new WorkspaceListing({
+      ...fakeDeps({
+        rows: [row(primary, { name: 'Project' })],
+        summaries: { '/tasks/1': [summary('live', '2026-03-10')], '/tasks/2': [summary('history', '2026-03-11')] },
+      }),
+      listTasks: () => [ready, { ...ready, id: 'old', path: '/tasks/2', state: 'archived' }],
+    });
+    const hits = await service.searchLauncher({ query: 'project' });
+    expect(hits).toMatchObject({ tasks: [{ id: 'ready', ready: true }], sessions: [{ sessionId: 'live', taskId: 'ready', primary }] });
+    expect((await service.searchLauncher({ query: 'Isolate', scope: 'sessions' })).sessions).toEqual(hits.sessions);
+    const all = await service.searchLauncher({ query: 'project', includeArchived: true });
+    expect(all.tasks).toEqual(hits.tasks);
+    expect(hits.archivedTasks).toBeUndefined();
+    expect(all.archivedTasks).toEqual([{ id: 'old', name: 'Isolate', primary }]);
+    expect((await service.searchLauncher({ query: '', scope: 'workspaces', includeArchived: true })).archivedTasks).toBeUndefined();
+    expect(all.sessions[0]).toMatchObject({ sessionId: 'history', taskId: 'old', taskArchived: true, primary });
+  });
+
   it('finds the Manager workspace and its sessions only in the launcher', async () => {
     const managerPath = '/pimote/manager-root';
     const service = new WorkspaceListing({
@@ -104,7 +225,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
         },
         archived: ['/sessions/old.jsonl'],
       }),
-      launcherTasks: () => [task],
+      listTasks: () => [{ ...task, createdAt: 1, state: 'active', checkouts: [] }],
     });
 
     const hits = await service.searchLauncher({ query: 'alpha', scope: 'workspaces', limit: 1 });

@@ -26,7 +26,7 @@
 <RotationDecision {view} />
 {#if isMobileViewport()}
   <nav aria-label="Sessions" data-rotation-bar class="border-border flex shrink-0 items-center gap-px border-y px-1.5 py-px text-sm font-medium">
-    {#if view.current}
+    {#if !rotation.idle}
       <button type="button" class="text-muted-foreground" aria-label="Live overview" title="Live overview" onclick={() => rotation.openOverview()}>
         <LayoutGrid class="size-[17px]" />
       </button>

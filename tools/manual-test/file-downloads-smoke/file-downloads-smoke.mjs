@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { revealHomeSession } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -312,10 +313,10 @@ async function main() {
     assert(true, `sandbox server listening on ${baseUrl}`);
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
-    await abCmd(['wait', '3000']);
+    const owner = await revealHomeSession(abCmd, workspaceDir, ownerMessage);
     const landing = (await abCmd(['snapshot', '-i'])).stdout;
-    assert(landing.includes(ownerMessage), 'landing snapshot exposes the seeded owner session');
-    await abCmd(['find', 'role', 'button', 'click', '--name', ownerMessage]);
+    assert(landing.includes(ownerMessage), 'expanding the workspace exposes the seeded owner session');
+    await abCmd(['click', owner]);
     await abCmd(['wait', '3000']);
 
     section('Offered toast and fallback inbox');
@@ -386,12 +387,13 @@ async function main() {
     assert(!afterConsumeSnapshot.includes('Downloads 2'), 'consumed update does not leave a stale two-item affordance');
 
     section('Session-local isolation');
-    await abCmd(['find', 'role', 'button', 'click', '--name', otherMessage]);
+    await abCmd(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
+    await abCmd(['click', await revealHomeSession(abCmd, otherWorkspaceDir, otherMessage)]);
     await abCmd(['wait', '1800']);
     const otherSnapshot = (await abCmd(['snapshot', '-i'])).stdout;
     const otherDownloadButtons = Number(await pageEval(`document.querySelectorAll('button[title*="pending download"]').length`));
     assert(otherDownloadButtons === 0 && !/Downloads \d+/.test(otherSnapshot), 'another viewed session has no owner-session download inbox');
-    await abCmd(['find', 'role', 'button', 'click', '--name', ownerMessage]);
+    await abCmd(['click', `[data-rotation-rail] [data-rotation-row][aria-label="${ownerMessage}"]`]);
     await abCmd(['wait', '1500']);
     const ownerAgain = (await abCmd(['snapshot', '-i'])).stdout;
     assert(ownerAgain.includes('Downloads 1'), 'switching back restores only the owner session pending count');
@@ -403,10 +405,10 @@ async function main() {
     child = startPimote({ port, sandboxHome, logPath, emitOffer: false });
     await waitForListening(child, port, logPath);
     await abCmd(['open', `${baseUrl}/`]);
-    await abCmd(['wait', '3000']);
+    const restoredOwner = await revealHomeSession(abCmd, workspaceDir, ownerMessage);
     const reopenedLanding = (await abCmd(['snapshot', '-i'])).stdout;
     assert(reopenedLanding.includes(ownerMessage), 'reopen discovers the persisted owner session');
-    await abCmd(['find', 'role', 'button', 'click', '--name', ownerMessage]);
+    await abCmd(['click', restoredOwner]);
     await abCmd(['wait', '2200']);
     const reopened = (await abCmd(['snapshot', '-i'])).stdout;
     const reopenedToastCount = Number(await pageEval(`document.querySelectorAll('[aria-live="polite"]').length`));

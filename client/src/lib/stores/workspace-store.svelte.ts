@@ -198,8 +198,19 @@ export class WorkspaceStore {
    */
   readonly visibleWorkspaces = $derived.by(() => {
     const showArchived = this.showArchived;
-    const queryMatch = this.activeQuery ? this.queryMatchPaths : null;
-    const list = this.workspaces.filter((workspace) => (showArchived || !workspace.archived) && (!queryMatch || queryMatch.has(workspace.path)));
+    if (this.activeQuery) {
+      // Search ranks before pagination. Keep that order rather than moving
+      // favorites and live rows ahead of a matching workspace name.
+      const matches: Array<WorkspaceInfo> = [];
+      for (const path of this.queryMatchPaths) {
+        const row = this.workspaceByKey.get(path);
+        if (row && (showArchived || !row.archived)) {
+          matches.push(row);
+        }
+      }
+      return matches;
+    }
+    const list = this.workspaces.filter((workspace) => showArchived || !workspace.archived);
     const openActivityByWorkspace = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     for (const session of this.readOpenSessionActivity()) {
       const stamp = session.modified ? toTimestamp(session.modified) : Number.MAX_SAFE_INTEGER;
@@ -372,6 +383,35 @@ export class WorkspaceStore {
       console.error('[WorkspaceStore] Failed to search candidates:', error);
       return rows;
     }
+  }
+
+  /** A launcher hit may be outside Home's fetched prefix. Merge that row into
+   * the directory without changing the current query, pin or paging offsets. */
+  async ensureListed(path: string): Promise<WorkspaceInfo | undefined> {
+    await this.ensureLoaded();
+    const listed = this.workspaces.find((row) => row.path === path);
+    if (listed) {
+      return listed;
+    }
+    const results = await this.fetchCandidates(path, this.candidateSearchGeneration);
+    const match = results.find((row) => row.path === path);
+    if (match) {
+      this.workspaces = mergeWorkspaceRows(this.workspaces, [match]);
+    }
+    return match;
+  }
+
+  /** Collapsed search hits preview only the matching conversations. */
+  matchingSessions(workspacePath: string): Array<SessionInfo> {
+    if (!this.activeQuery) {
+      return [];
+    }
+    const rows = this.visibleSessions(workspacePath);
+    if (this.querySessionMatches.get(workspacePath)) {
+      return rows;
+    }
+    const query = this.activeQuery.toLowerCase();
+    return rows.filter((s) => s.name?.toLowerCase().includes(query) || s.firstMessage?.toLowerCase().includes(query));
   }
 
   /** Workspace-tier matches are unrestricted. Session-tier matches use server ids. */
@@ -787,7 +827,8 @@ export class WorkspaceStore {
       const local = this.sessions.get(workspacePath) ?? [];
       rows = listing.map((row) => {
         const localEntry = touched.has(row.id) ? local.find((s) => s.id === row.id) : undefined;
-        return localEntry ? { ...row, ...localEntry } : row;
+        // Open-set membership comes only from listings, not live slot events.
+        return localEntry ? { ...row, ...localEntry, openUsers: row.openUsers } : row;
       });
       for (const id of touched) {
         if (rows.some((r) => r.id === id)) {
@@ -817,6 +858,12 @@ export class WorkspaceStore {
     } else if (this.orderToken) {
       void this.fetchWorkspaceWindow(0);
     }
+  }
+
+  /** A profile change can race a listing without a session-state event. */
+  refreshSessions(workspacePath: string): Promise<void> {
+    this.bumpStructuralEpoch(workspacePath);
+    return this.loadSessions(workspacePath);
   }
 
   async loadSessions(workspacePath: string): Promise<void> {

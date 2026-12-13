@@ -353,7 +353,10 @@ export class UserProfiles {
   private activePersist: Promise<void> | null = null;
   private queuedPersist: Promise<void> | null = null;
 
-  constructor(private readonly storePath: string) {}
+  constructor(
+    private readonly storePath: string,
+    private readonly openSetsChanged?: (paths: Array<string>) => void,
+  ) {}
 
   /** Read the profile document; a corrupt or missing file degrades to an empty store. */
   async load(): Promise<void> {
@@ -430,6 +433,34 @@ export class UserProfiles {
   /** The user's full open-session set; empty for an unknown user. */
   get(user: string): Array<SessionRef> {
     return (this.document.users[user]?.sessions ?? []).map((s) => ({ ...s }));
+  }
+
+  /** A listing uses one snapshot. Connections and borrowed child views never
+   * contribute additional sessions, and shared roots count only once. */
+  openSessions() {
+    const byWorkspace = new Map<string, Map<string, Set<string>>>();
+    for (const [user, profile] of Object.entries(this.document.users)) {
+      for (const { workspacePath, sessionId } of profile.sessions) {
+        const sessions = byWorkspace.get(workspacePath) ?? new Map<string, Set<string>>();
+        const users = sessions.get(sessionId) ?? new Set<string>();
+        users.add(user);
+        sessions.set(sessionId, users);
+        byWorkspace.set(workspacePath, sessions);
+      }
+    }
+    return {
+      users: (path: string, id: string) => [...(byWorkspace.get(path)?.get(id) ?? [])].sort(),
+      summary: (path: string) => {
+        const sessions = byWorkspace.get(path);
+        const users = new Set<string>();
+        for (const holders of sessions?.values() ?? []) {
+          for (const user of holders) {
+            users.add(user);
+          }
+        }
+        return { openSessionCount: sessions?.size ?? 0, openUsers: [...users].sort() };
+      },
+    };
   }
 
   hasOpenSession(user: string, sessionId: string): boolean {
@@ -556,6 +587,7 @@ export class UserProfiles {
   async link(user: string, ref: SessionRef): Promise<boolean> {
     const profile = this.ensureProfile(user);
     const existing = profile.sessions.find((s) => s.sessionId === ref.sessionId);
+    const previous = existing?.workspacePath;
     if (existing) {
       if (existing.workspacePath === ref.workspacePath) {
         return false;
@@ -567,27 +599,37 @@ export class UserProfiles {
     // A new session appends to the persisted order; the order is never re-sorted.
     profile.order = normalizeOrder(profile.sessions, profile.order);
     await this.persistOrLog();
+    this.openSetsChanged?.(previous ? [previous, ref.workspacePath] : [ref.workspacePath]);
     return true;
   }
 
   async unlink(user: string, sessionId: string): Promise<boolean> {
     const profile = this.document.users[user];
+    const session = profile?.sessions.find((s) => s.sessionId === sessionId);
     if (!profile || !removeSession(profile, sessionId)) {
       return false;
     }
     await this.persistOrLog();
+    if (session) {
+      this.openSetsChanged?.([session.workspacePath]);
+    }
     return true;
   }
 
   /** Remove a session from all users; returns affected user names. */
   async unlinkAll(sessionId: string, reason: 'close' | 'archive' | 'delete' = 'close'): Promise<Array<string>> {
     const affected: Array<string> = [];
+    const paths = new Set<string>();
     let participationPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       if (profile.participation && Object.hasOwn(profile.participation, sessionId)) {
         const { [sessionId]: _removed, ...rest } = profile.participation;
         profile.participation = rest;
         participationPruned = true;
+      }
+      const session = profile.sessions.find((s) => s.sessionId === sessionId);
+      if (session) {
+        paths.add(session.workspacePath);
       }
       const released = reason !== 'close' && releaseDependencies(profile, (id) => id !== sessionId);
       if (removeSession(profile, sessionId) || released) {
@@ -596,6 +638,9 @@ export class UserProfiles {
     }
     if (affected.length > 0 || participationPruned) {
       await this.persistOrLog();
+    }
+    if (paths.size) {
+      this.openSetsChanged?.([...paths]);
     }
     return affected;
   }

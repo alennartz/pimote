@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import { formatForDisplay } from '@tanstack/svelte-hotkeys';
+import { appsStore } from '#lib/stores/apps-store.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import type { WorkspaceInfo, LauncherSessionHit } from '@pimote/shared';
 import type { GlobalLauncherActions, LauncherCommand, LauncherSearchTransport } from '#lib/launcher/contracts.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
@@ -119,10 +120,9 @@ describe('GlobalLauncher contract', () => {
     expect(document.activeElement).toBe(input);
     expect(textarea.value).toBe('keep my draft');
 
-    // Footer advertises the entry points: launcher toggle and this map.
-    const footer = document.body.textContent ?? '';
-    expect(footer).toContain(formatForDisplay('Mod+K'));
-    expect(footer).toContain('?');
+    expect(document.body.textContent).toContain('# workspaces');
+    expect(document.body.textContent).toContain('@ sessions');
+    expect(document.body.textContent).toContain('> commands');
   });
 
   it('closes on Escape and marks the event defaultPrevented so underlying listeners do not fire', async () => {
@@ -152,6 +152,31 @@ describe('GlobalLauncher contract', () => {
       }
     } finally {
       window.removeEventListener('keydown', windowListener);
+    }
+  });
+
+  it('opens matching apps in a separate tab only when Apps are available', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const app = { title: 'Build status', slug: 'ci-runs', url: 'https://apps.example/ci-runs/', target: 'http://localhost:3456', createdAt: '', updatedAt: '' };
+    appsStore.handleEvent({ type: 'apps_changed', apps: [app], sync: { status: 'synced' } });
+    const capabilities = { type: 'server_capabilities' as const, voice: false, tagSnippets: [] };
+    try {
+      renderLauncher();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      const input = findLauncherInput()!;
+      input.value = 'ci-runs';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+      expect(document.body.textContent).not.toContain(app.title);
+      serverCapabilities.handleEvent({ ...capabilities, apps: true });
+      await tick();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes(app.title));
+      item!.click();
+      expect(open).toHaveBeenCalledWith(app.url, '_blank', 'noopener,noreferrer');
+    } finally {
+      serverCapabilities.handleEvent({ ...capabilities, apps: false });
+      appsStore.reset();
     }
   });
 

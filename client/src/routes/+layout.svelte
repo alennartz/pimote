@@ -23,6 +23,7 @@
   import BranchExplorer from '#lib/components/BranchExplorer.svelte';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
+  import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
   import RotationRail from '#lib/components/RotationRail.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
@@ -37,10 +38,8 @@
   import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
   import { getAppName } from '#lib/branding.js';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-  import Settings from '@lucide/svelte/icons/settings';
   import X from '@lucide/svelte/icons/x';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import { syncThemeConnection } from '#lib/stores/theme-store-runtime.svelte.js';
   import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { panelStore } from '#lib/stores/panel-store.svelte.js';
@@ -61,7 +60,8 @@
   let desktopPaneWidth = $state<number>();
   let shellWidth = $state(0);
   let railWidth = $state(0);
-  const sessionRoute = $derived(page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
+  const homeRoute = $derived(page.route.id === '/');
+  const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
   let activeSubagentRoot = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId] : null);
   let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
   let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
@@ -86,7 +86,7 @@
   });
 
   $effect(() => {
-    if (shellWidth > 0) panelStore.setContainerWidth(shellWidth - (sessionRoute ? railWidth : 0));
+    if (shellWidth > 0) panelStore.setContainerWidth(shellWidth - (rotationRoute ? railWidth : 0));
   });
 
   // Report focus state to SW so it can suppress notifications when app is focused.
@@ -320,7 +320,7 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (!navigating.to && (sessionRoute || page.route.id === '/')) sessionHistory.keydown(event);
+    if (!navigating.to && rotationRoute) sessionHistory.keydown(event);
   }}
 />
 
@@ -338,24 +338,13 @@
       <UpdateBanner />
 
       <!-- Mobile header -->
-      {#if !isHistoryReview}
+      {#if !isHistoryReview && !homeRoute}
         <header
           bind:this={mobileHeaderEl}
           data-session-navigation
           data-mobile-session-navigation
           class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
         >
-          {#if page.url.pathname === '/'}
-            <button
-              type="button"
-              class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-              title="Open Settings"
-              aria-label="Open Settings"
-              onclick={() => void globalSettingsStore.loadManifest()}
-            >
-              <Settings class="size-5" />
-            </button>
-          {/if}
           {#if mobileChild}
             <button
               class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
@@ -388,13 +377,16 @@
       {/if}
 
       <div class="flex min-h-0 flex-1">
-        {#if sessionRoute}
+        {#if rotationRoute}
           <div class="flex shrink-0" bind:clientWidth={railWidth}>
             <RotationRail />
           </div>
         {/if}
-        <main class="flex flex-1 flex-col overflow-hidden">
+        <main class={['flex flex-1 flex-col overflow-hidden', homeRoute && 'max-md:pb-[env(safe-area-inset-bottom)]']}>
           {@render children()}
+          {#if homeRoute}
+            <ActiveSessionBar />
+          {/if}
         </main>
       </div>
 

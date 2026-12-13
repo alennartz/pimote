@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { HOME_INPUT, makeBrowserHelpers } from '../lib/browser.mjs';
 import { REPO_ROOT } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
 import { startSandbox } from './sandbox.mjs';
@@ -125,7 +125,7 @@ async function main() {
     browserStarted = true;
     await browser('set', 'viewport', String(width), String(height));
     await browser('open', sandbox.url);
-    await browser('wait', '[data-workspace-path]');
+    await browser('wait', HOME_INPUT);
     async function capture(label) {
       if (label !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(label)) {
         throw new Error('Capture labels must use letters, digits, and hyphens.');

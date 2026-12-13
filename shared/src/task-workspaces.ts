@@ -33,10 +33,45 @@ export interface TaskSession {
   name: string;
   updatedAt: number;
   archived: boolean;
+  openUsers?: Array<string>;
+  messageCount?: number;
+  firstMessage?: string;
+  cwd?: string;
 }
+
+export interface TaskIndexRow extends TaskWorkspace {
+  basedOnName?: string;
+  lastActivity: number;
+  openSessionCount: number;
+  openUsers: Array<string>;
+  /** Present when the search also matched session text. */
+  matchedSessionIds?: Array<string>;
+  matchedSessions?: Array<TaskSession>;
+}
+
+export interface TaskIndex {
+  rows: Array<TaskIndexRow>;
+  /** Counts before tab selection. Active includes ready. */
+  counts: Record<TaskState, number>;
+  total: number;
+  /** Matching primary choices, independent of page and primary selection. */
+  primaries: Array<{ path: string; name: string }>;
+}
+
+export interface TaskIndexRequest {
+  op: 'index';
+  tab: TaskState | 'all';
+  primary?: string;
+  query?: string;
+  offset?: number;
+  limit?: number;
+  includeArchived?: boolean;
+}
+
 export type TaskOverride = { name: string; mode: 'shared' } | { name: string; mode: 'worktree'; branch: string };
 export type TaskRequest =
-  | { op: 'list'; primary: string }
+  | TaskIndexRequest
+  | { op: 'list'; primary: string; id?: string }
   | { op: 'choices'; primary: string; basedOn?: string; rootBranch?: string }
   | { op: 'create'; primary: string; name: string; basedOn?: string; overrides: Array<TaskOverride> }
   | { op: 'isolate'; id: string; name: string; branch: string }
@@ -46,6 +81,7 @@ export type TaskRequest =
   | { op: 'restore'; id: string; replacements: Record<string, string> }
   | { op: 'transcript'; id: string; sessionId: string };
 export interface TaskResult {
+  index?: TaskIndex;
   tasks?: Array<TaskWorkspace & { sessions: Array<TaskSession> }>;
   choices?: Array<TaskChoice>;
   task?: TaskWorkspace;

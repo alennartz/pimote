@@ -8,7 +8,7 @@
 //   const b = makeBrowserHelpers({ session: 'my-smoke-123', log });
 //   await b.browser(['open', url]);          // raw CLI passthrough
 //   await b.evalBrowser('document.title');
-//   await b.fillSelector('input[aria-label="Search workspaces"]', 'query');
+//   await b.fillSelector(HOME_INPUT, 'query');
 //   await b.revealWorkspace('/some/canonical/path');
 //   await b.installSocketProbe();            // then resetSent()/sentLog()
 //
@@ -18,6 +18,17 @@
 
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+
+export const HOME_INPUT = 'textarea[aria-label="Search or ask Manager"]';
+export const CURRENT_SESSION = '[data-rotation-rail] [data-rotation-row][aria-current="true"]';
+
+/** A seeded session in an initially collapsed primary, not its possible duplicate in the rail. */
+export async function revealHomeSession(browser, workspace, title) {
+  await browser(['click', `[data-workspace-path=${JSON.stringify(workspace)}]`]);
+  const selector = `button[data-home-result]:has-text(${JSON.stringify(title)})`;
+  await browser(['wait', selector]);
+  return selector;
+}
 
 function parseEval(stdout) {
   const raw = stdout.trim();
@@ -109,6 +120,19 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       return true;
     })()`;
     return (await evalBrowser(expr)) === true;
+  }
+
+  /** Close one session using the rotation menu on desktop or phone. */
+  async function closeRotationSession(row = CURRENT_SESSION) {
+    const mobile = await evalBrowser('Boolean(document.querySelector("[data-rotation-bar]"))');
+    if (mobile) {
+      await browser(['click', '[data-rotation-bar] [aria-label="Open rotation"]']);
+      await browser(['click', '[data-rotation-menu] [aria-label="Current session actions"]']);
+    } else {
+      await browser(['focus', row]);
+      await browser(['press', 'Shift+F10']);
+    }
+    await browser(['click', '[data-rotation-menu] button:text-is("Close session")']);
   }
 
   // ------------------------------------------------------ workspace-list helpers
@@ -345,6 +369,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     evalBrowser,
     fillSelector,
     typeBurst,
+    closeRotationSession,
     wait,
     revealWorkspace,
     rowText,

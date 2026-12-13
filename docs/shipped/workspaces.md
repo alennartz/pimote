@@ -1,6 +1,14 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On the dashboard, choose **Browse** under **Workspaces**, then select a primary workspace to see its sessions. Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
+Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On Home, expand a row under **Primary workspaces** to see its sessions. Choose **Group by folder** to browse by location in the same list. Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
+
+## Find work on Home
+
+Press **/** or focus **Search or ask Manager**. Typing filters tasks, workspaces, sessions and apps in place. **↑** and **↓** select a result; **Enter** opens the selection. With text but no selection, **Enter** sends your question to Manager, even when there are matches. Use **Shift+Enter** for a newline. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
+
+**Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. The expanded session count includes closed, non-archived conversations too. Primary counts exclude task checkouts. The queue shows only your open sessions.
+
+**Mod+K** opens a separate launcher. Use **#** for workspaces, **@** for sessions, or **>** for commands. Selecting a session resumes it. Selecting a workspace starts a new session there. Use **Actions** or **→** to [start a task](tasks.md#start-a-task) instead.
 
 ## Discovery
 
@@ -10,7 +18,7 @@ Pimote combines a scan of the `roots` in [Settings](settings.md) with entries fr
 - Otherwise, a `.git` file or directory makes it a repository.
 - With neither marker, the scanner keeps looking inside. It retains the directory as a folder only if it leads to a workspace or is itself a scan root.
 
-A repository with members is a **hub**; a persona with members is a **team**. The manager root is excluded from the listing and tree. Use the global launcher (`Mod+K`) to start or find Manager sessions.
+A repository with members is a **hub**; a persona with members is a **team**. The manager root is excluded from the primary directory. Use Home search or the global launcher (**Mod+K**) to find Manager sessions.
 
 When looking inside unmarked directories, the scanner skips these names before classification:
 

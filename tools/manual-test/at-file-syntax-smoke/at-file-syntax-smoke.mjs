@@ -38,7 +38,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { seedSessionDir } from '../lib/session-dir.mjs';
-import { makeBrowserHelpers } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
@@ -513,11 +513,9 @@ async function main() {
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
-    // Open the seeded session (firstMessage "hello there").
-    await abCmd(['find', 'role', 'button', 'click', '--name', 'hello there'], { allowFailure: true });
+    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, 'hello there')]);
     await abCmd(['wait', '2500']);
-    // Confirm the chat textarea is present.
-    const haveTextarea = (await abCmd(['eval', `!!document.querySelector('textarea')`])).stdout.includes('true');
+    const haveTextarea = (await abCmd(['eval', `!!document.querySelector('#session-composer')`])).stdout.includes('true');
     assert(haveTextarea, 'session view renders the chat textarea (InputBar)');
 
     // 1) Typing `@` opens the dropdown with fd-backed suggestions.

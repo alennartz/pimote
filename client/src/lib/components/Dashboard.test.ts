@@ -59,18 +59,16 @@ describe('Dashboard Manager', () => {
     });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const target = await renderDashboard();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Switch to the manager"]')!.click();
-    await tick();
-    const draft = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message the manager"]')!;
+    const draft = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Search or ask Manager"]')!;
     draft.value = '  Check release notes  ';
     draft.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
 
-    const sendButton = () => target.querySelector<HTMLButtonElement>('button[title="Send"]');
+    const sendButton = () => target.querySelector<HTMLButtonElement>('button[aria-label="Ask Manager"]');
     const chatCommand = { type: 'submit_chat_message', sessionId, message: 'Check release notes', delivery: 'steer' };
     sendButton()!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand)));
-    await vi.waitFor(() => expect(sendButton()).not.toBeNull());
+    await vi.waitFor(() => expect(sendButton()?.disabled).toBe(false));
     expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: managerRoot });
     expect(sessionRegistry.viewedSessionId).toBe(sessionId);
     expect(draft.value).toBe('  Check release notes  ');
@@ -100,7 +98,10 @@ describe('Dashboard Apps cleanup warning', () => {
     serverCapabilities.handleEvent({ type: 'server_capabilities', apps: true, voice: false, tagSnippets: [] });
     await tick();
     expect(target.querySelector('[role="alert"]')).toBeNull();
-    expect(target.querySelector('a[href="https://demo.example.com"]')).not.toBeNull();
+    const apps = target.querySelector<HTMLButtonElement>('button[aria-label="Apps"]');
+    expect(apps).not.toBeNull();
+    apps!.click();
+    await vi.waitFor(() => expect(document.querySelector('a[href="https://demo.example.com"]')).not.toBeNull());
 
     serverCapabilities.handleEvent({ type: 'server_capabilities', apps: false, voice: false, tagSnippets: [] });
     appsStore.handleEvent({ type: 'apps_changed', apps: [], sync: { status: 'synced' } });

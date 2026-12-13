@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
-import type { TaskRequest } from '../../../shared/dist/index.js';
+import type { TaskRequest, TaskResult } from '../../../shared/dist/index.js';
 import { raceSignal } from '../concurrency.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
@@ -55,8 +55,13 @@ async function readTasks(tasks: TaskPort, request: Extract<TaskRequest, { op: 'l
   signal?.throwIfAborted();
   try {
     const pending = tasks.request(request);
-    const result = signal ? await raceSignal(pending, signal) : await pending;
+    const response = signal ? await raceSignal(pending, signal) : await pending;
     const list = request.op === 'list';
+    const result: TaskResult = list
+      ? {
+          tasks: response.tasks?.map((task) => ({ ...task, sessions: task.sessions.map(({ id, name, updatedAt, archived }) => ({ id, name, updatedAt, archived })) })),
+        }
+      : response;
     const rows: ReadonlyArray<unknown> | undefined = list ? result.tasks : result.choices;
     if (!rows) {
       return errorToolResult('The requested task information was unavailable.');

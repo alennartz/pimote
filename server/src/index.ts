@@ -25,6 +25,7 @@ import { WorkspaceRegistry } from './workspace-registry.js';
 import type { WorkspaceModelPort } from './workspace-registry.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
+import { taskSession } from './task-index.js';
 import { TaskWorkspaces } from './task-workspaces.js';
 import { readTaskTranscript } from './task-runtime.js';
 import { Rotation } from './rotation.js';
@@ -218,15 +219,16 @@ export async function main(options: StartOptions = {}) {
     sessions: async (path) => {
       const records = await sessionRecords.listSessionRecords(path);
       const archived = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
-      const sessions = records.map((record) => ({
-        id: record.id,
-        name: record.name || record.firstMessage.slice(0, 120) || 'Untitled session',
-        updatedAt: record.modified.getTime(),
-        archived: archived.get(record.path) === true,
-      }));
+      const sessions = records.map((record) => taskSession(record, archived.get(record.path) === true));
       for (const slot of sessionManager.getAllSessions()) {
         if (slot.workspacePath === path && !sessions.some((s) => s.id === slot.sessionState.id)) {
-          sessions.unshift({ id: slot.sessionState.id, name: slot.session.sessionName || 'New session', updatedAt: Date.now(), archived: false });
+          sessions.unshift({
+            id: slot.sessionState.id,
+            name: slot.session.sessionName || 'New session',
+            updatedAt: Date.now(),
+            messageCount: slot.session.messages.length,
+            archived: false,
+          });
         }
       }
       return sessions;
@@ -256,7 +258,11 @@ export async function main(options: StartOptions = {}) {
   // Per-user open-session profiles: load the store, then prune entries naming
   // sessions the boot sweep could not validate (same sweep as the static-host
   // store; a failed sweep keeps every entry).
-  const userProfiles = new UserProfiles(PIMOTE_USER_PROFILES_PATH);
+  const userProfiles = new UserProfiles(PIMOTE_USER_PROFILES_PATH, (paths) => {
+    workspaceListing.invalidateSessionMetadata(paths);
+    const primaries = new Set(paths.map((path) => taskWorkspaces.getByPath(path)?.primary ?? path));
+    WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], managerClientRegistryRef.current);
+  });
   await userProfiles.load();
   if (validSessionIds) {
     await userProfiles.gc(validSessionIds);
@@ -334,13 +340,10 @@ export async function main(options: StartOptions = {}) {
   // registry's rows, fed by the shared per-file session-summary cache and the
   // live in-memory sessions. Rows carry identity facts immediately; git
   // status is enriched for the served rows only (window/delta scoped).
-  const activeTasks = () =>
-    taskWorkspaces.paths().flatMap((path) => {
-      const task = taskWorkspaces.getByPath(path);
-      return task && task.state !== 'archived' ? [{ id: task.id, name: task.name, path, primary: task.primary }] : [];
-    });
+  const activeTasks = () => taskWorkspaces.listTasks().flatMap(({ id, name, path, primary, state }) => (state !== 'archived' ? [{ id, name, path, primary }] : []));
   const workspaceListing = new WorkspaceListing({
-    launcherTasks: activeTasks,
+    listTasks: () => taskWorkspaces.listTasks(),
+    openSessions: () => userProfiles.openSessions(),
     listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
       {
@@ -358,6 +361,7 @@ export async function main(options: StartOptions = {}) {
       },
     ],
     enrichRows: (rows) => workspaceRegistry.enrichRows(rows),
+    requestStatusRefresh: (rows) => workspaceRegistry.requestStatusRefresh(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
     listLiveSessions: () => sessionManager.getAllSessions(),

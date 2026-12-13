@@ -1,12 +1,12 @@
 # Task workspaces
 
-For a separate checkout, choose **Tasks → New task** on a repository or [hub](hubs.md) row. To work in the original files, choose **New session** under **Primary workspace** instead.
+On Home, choose **New task** and pick a repository or [hub](hubs.md) for a separate checkout. If you already expanded a primary workspace, **New task** there skips the picker. **New session** uses the files in the workspace you choose: the original files in a primary or the existing checkout in a task.
 
 Each task belongs to one primary, never to its members. Personas, teams, and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
 
 ## Start a task
 
-From the session view, use **New…** on mobile or **Mod+K** on desktop. Search primary workspaces and select a repository or hub to open task setup. Choose **New session in primary workspace** to skip isolation. Turn on **Include task workspaces** to start a session in an existing task instead. Session search stays available in Mod+K.
+From any view, press **Mod+K** and search by name. Press **↓** to select a primary or a task. **Enter** starts a session in that workspace. Choose **Actions** or press **→** for **New task** on a primary or **Stack task** on an existing task. Use **←** to return to the matches. The **New…** shortcut on the session rail or phone shows workspace results only, with the same **Actions** menu.
 
 Name the task, choose **Start from**, then **Create & start session**. Pimote creates a detached Git worktree for the root, even if every hub member is shared. Task records and worktrees live under `tasks/` in the Pimote state directory, outside discovery.
 
@@ -18,7 +18,7 @@ Pimote does not copy uncommitted edits, stash, create or delete branches, merge,
 
 ## Shared or isolated members
 
-Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Persona members are always shared. To isolate a repository later, close the task’s sessions, choose **Create worktree** on the member, and pick a branch. Only this task switches; edits stay in the shared checkout.
+Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Persona members are always shared. To isolate a repository later, close the task’s sessions, choose **Isolate** for that member in the task’s **…** menu and pick a branch. Only this task switches; edits stay in the shared checkout.
 
 ## Sessions and manager tools
 
@@ -38,13 +38,13 @@ In the [session rotation](sessions.md#session-rotation), **Archive session** acc
 
 Each root agent declares only its own completion with `pimote_session_done`. For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
 
-For manual cleanup from Workspaces, **Mark ready to archive** leaves the task active. **Undo ready** clears the mark.
+For manual cleanup on Home, choose **… → Mark ready for cleanup** on a task. The task remains active and appears under **Cleanup**. **Undo ready** clears the mark.
 
-Choose **Ready → Archive all ready** and review before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
+On the **Cleanup** tab, use the trash icon for one task or **Clean up all** for a group under the same primary. Check the named worktrees before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
 
 - Close active sessions and observers. Replaced links or checkouts, uncommitted changes, and non-ignored untracked files block removal. Archiving deletes Git-ignored files in dedicated checkouts. Back up any you need first.
 - Each dedicated checkout’s tip must be reachable from a local or remote-tracking branch. Alternatively, supply a landed commit reachable from such a branch that contains the tip or matches its Git tree, as after a squash merge. Protect unpublished commits left only in a worktree’s reflog too.
 
-Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup from Workspaces does not change session archive flags.
+Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup from Home does not change session archive flags.
 
-**Restore workspace** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. Restore before resuming a session.
+**Restore task** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. Restore before resuming a session.

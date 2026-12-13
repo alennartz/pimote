@@ -33,6 +33,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { revealHomeSession } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -342,11 +343,7 @@ async function main() {
     // Mandatory-reuse: snapshot + a real find/click against a snapshot element.
     const idxSnap = (await abCmd(['snapshot', '-i'])).stdout;
     log('index snapshot excerpt:\n' + idxSnap.slice(0, 1200));
-    // The dashboard row starts half-open (open sessions only); the fabricated
-    // session is closed, so expand the row to its full history first.
-    await abEval(`(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspaceDir)} + '"]'); s?.closest('button')?.click(); return true; })()`);
-    await abCmd(['wait', '1500']);
-    await abCmd(['find', 'role', 'button', 'click', '--name', FIRST_PROMPT]);
+    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, FIRST_PROMPT)]);
     await abCmd(['wait', '3000']);
 
     // Expand every write block so the CodeBlock bodies mount. Write blocks

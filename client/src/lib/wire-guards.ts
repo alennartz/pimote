@@ -129,6 +129,10 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     typeof value.missing === 'boolean' &&
     'activeSessionCount' in value &&
     typeof value.activeSessionCount === 'number' &&
+    (!('openSessionCount' in value) ||
+      value.openSessionCount === undefined ||
+      (typeof value.openSessionCount === 'number' && Number.isSafeInteger(value.openSessionCount) && value.openSessionCount >= 0)) &&
+    (!('openUsers' in value) || value.openUsers === undefined || isStringArray(value.openUsers)) &&
     'externalProcessCount' in value &&
     typeof value.externalProcessCount === 'number' &&
     (!('persona' in value) || value.persona === undefined || isPersonaInfo(value.persona)) &&
@@ -158,6 +162,7 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
     (!('firstMessage' in value) || value.firstMessage === undefined || typeof value.firstMessage === 'string') &&
     (!('archived' in value) || value.archived === undefined || typeof value.archived === 'boolean') &&
+    (!('openUsers' in value) || value.openUsers === undefined || isStringArray(value.openUsers)) &&
     (!('liveStatus' in value) || value.liveStatus === undefined || value.liveStatus === null || value.liveStatus === 'working' || value.liveStatus === 'idle') &&
     (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string')
   );

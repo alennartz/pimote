@@ -41,11 +41,11 @@
 </script>
 
 {#if member}
-  <h2 class="text-2xl font-semibold tracking-tight">Create worktree for {member}</h2>
-  <p class="bg-primary/10 my-4 rounded-xl p-4 text-base">Only this task will switch to a dedicated worktree. Edits in the shared checkout stay there.</p>
+  <p class="mb-4 leading-relaxed">
+    Create a dedicated worktree for {member} in {task.name}. Edits in the shared checkout stay there.{task.state === 'ready' ? ' This clears the Ready mark.' : ''}
+  </p>
 {:else}
-  <h2 class="text-2xl font-semibold tracking-tight">Restore workspace</h2>
-  <p class="bg-primary/10 my-4 rounded-xl p-4 text-base">
+  <p class="mb-4 leading-relaxed">
     Recreate {task.name} at its saved commits. If a commit is unavailable, choose a replacement. Shared members use today’s primary files.
   </p>
 {/if}
@@ -70,10 +70,10 @@
     <div class="divide-y rounded-xl border">
       {#each task.checkouts as row (row.name)}
         {@const choice = picks.get(row.name) ?? ''}
-        <div class="p-4">
+        <div class="p-3">
           <strong class="font-semibold">{row.name}</strong>
           {#if row.mode === 'worktree'}
-            <div class="mt-2">
+            <div class="mt-1">
               <TaskPicker
                 label="{row.name} replacement"
                 value={choice}
@@ -98,9 +98,7 @@
     </div>
     <div class="mt-5 flex flex-wrap justify-end gap-2">
       <Button variant="ghost" class="h-11" onclick={cancel}>Cancel</Button>
-      <Button class="h-11" disabled={Object.values(replacements).some((value) => !value)} onclick={() => submit({ op: 'restore', id: task.id, replacements })}>
-        Restore workspace
-      </Button>
+      <Button class="h-11" disabled={Object.values(replacements).some((value) => !value)} onclick={() => submit({ op: 'restore', id: task.id, replacements })}>Restore task</Button>
     </div>
   {/if}
 {/await}

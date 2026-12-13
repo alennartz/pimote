@@ -5,9 +5,11 @@ import { loginStore } from '../stores/login-store.js';
 import { recapDialog } from '../stores/recap-dialog.svelte.js';
 import { panelStore } from '../stores/panel-store.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
-import { closeSession, newSessionInWorkspace, sessionRegistry } from '../stores/session-registry.svelte.js';
+import { closeSession, openExistingSession, openNewSession, sessionRegistry, switchToSession } from '../stores/session-registry.svelte.js';
+import { isSessionOpenCancelledResponse } from '../session-open-response.js';
+import { showHome } from '../home/navigation.svelte.js';
 import { rotation } from '../stores/rotation.svelte.js';
-import type { LauncherCommand } from './contracts.js';
+import type { GlobalLauncherActions, LauncherCommand } from './contracts.js';
 import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
 
 function hasPanelsForViewedSession(): boolean {
@@ -17,10 +19,37 @@ function hasPanelsForViewedSession(): boolean {
   return panelStore.hasCards || Boolean(hierarchy?.nodes.length || hierarchy?.boards.teams.length) || pendingResurrection !== null;
 }
 
-function workspaceCommands(): Array<LauncherCommand> {
-  const commands: Array<LauncherCommand> = [
-    { id: 'new-in-primary', label: 'New in a primary workspace…', keywords: ['session', 'task', 'create'], group: 'session', run: openRotationLauncher },
-  ];
+export const defaultActions: GlobalLauncherActions = {
+  async startSessionInWorkspace(path) {
+    const response = await openNewSession(path);
+    if (!response.success && !isSessionOpenCancelledResponse(response)) {
+      throw new Error(response.error ?? 'Could not start a session.');
+    }
+  },
+  async openSession({ sessionId, workspacePath, archived, taskArchived, taskId, primary }) {
+    if (taskArchived) {
+      if (!taskId || !primary) {
+        throw new Error('Could not find this archived task.');
+      }
+      return showHome({ kind: 'task', primary, id: taskId });
+    }
+    if (sessionRegistry.isActiveSession(sessionId)) {
+      return switchToSession(sessionId);
+    }
+    if (archived) {
+      const response = await connection.send({ type: 'archive_session', workspacePath, sessionIds: [sessionId], archived: false });
+      if (!response.success) {
+        throw new Error(response.error ?? 'Could not unarchive the session.');
+      }
+    }
+    if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true }))) {
+      throw new Error('Could not resume this session.');
+    }
+  },
+};
+
+function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherCommand> {
+  const commands: Array<LauncherCommand> = [];
   const current = sessionRegistry.viewed;
   if (current) {
     const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
@@ -30,9 +59,9 @@ function workspaceCommands(): Array<LauncherCommand> {
       label: `New session in ${task?.name ?? current.workspace?.persona?.name ?? current.workspace?.name ?? current.workspaceName}`,
       keywords: ['current workspace', 'start', 'create', 'conversation', 'chat'],
       group: 'session',
-      run: () => void newSessionInWorkspace(current.sessionId),
+      run: () => actions.startSessionInWorkspace(current.workspacePath),
     });
-    if (task || current.workspace?.taskCount !== undefined) {
+    if (task || (current.workspace?.taskCount !== undefined && !current.workspace.archived)) {
       commands.push({
         id: 'new-task',
         label: `New task in ${primary.split('/').at(-1)}`,
@@ -41,27 +70,48 @@ function workspaceCommands(): Array<LauncherCommand> {
       });
     }
     if (task) {
-      commands.push({
-        id: 'stack-task',
-        label: `Stack task on ${task.name}`,
-        group: 'session',
-        run: () => launchWorkspace({ view: 'create', primary, stack: task.id }),
-      });
+      commands.push(
+        {
+          id: 'new-session-parent',
+          label: `New session in ${primary.split('/').at(-1)} (primary)`,
+          group: 'session',
+          run: () => actions.startSessionInWorkspace(primary),
+        },
+        {
+          id: 'stack-task',
+          label: `Stack task on ${task.name}`,
+          group: 'session',
+          run: () => launchWorkspace({ view: 'create', primary, stack: task.id }),
+        },
+      );
     }
   }
-  commands.push({ id: 'browse-workspaces', label: 'Browse workspaces', group: 'navigation', run: () => launchWorkspace({ view: 'browse' }) });
+  commands.push(
+    { id: 'pick-task', label: 'New task…', keywords: ['isolated', 'create'], group: 'session', run: () => launchWorkspace({ view: 'task' }) },
+    { id: 'new-in-primary', label: 'New session in primary…', keywords: ['original files'], group: 'session', run: () => launchWorkspace({ view: 'primary' }) },
+    { id: 'pick-session', label: 'New session in existing workspace…', keywords: ['create', 'chat'], group: 'session', run: openRotationLauncher },
+    { id: 'browse-workspaces', label: 'Show primary workspaces', keywords: ['browse', 'directory', 'folders'], group: 'navigation', run: () => showHome({ kind: 'directory' }) },
+    { id: 'create-workspace', label: 'Create workspace…', keywords: ['repository', 'persona', 'hub', 'team'], group: 'app', run: () => showHome({ kind: 'workspace' }) },
+    { id: 'ask-manager', label: 'Ask Manager', group: 'app', isAvailable: () => !!connection.managerRoot && connection.ready, run: () => showHome({ kind: 'manager' }) },
+  );
+  const next = rotation.snapshot.rows.find(
+    (row) => row.sessionId !== current?.sessionId && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId),
+  );
+  if (next) {
+    commands.push({ id: 'open-next', label: 'Open next', group: 'navigation', run: () => rotation.select(next.sessionId) });
+  }
   return commands;
 }
 
-export function getDefaultLauncherCommands(): Array<LauncherCommand> {
+export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defaultActions): Array<LauncherCommand> {
   return [
-    ...workspaceCommands(),
+    ...workspaceCommands(actions),
     {
       id: 'go-home',
       label: 'Go to Home',
       keywords: ['dashboard', 'workspaces', 'back'],
       group: 'navigation',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null,
+      isAvailable: () => sessionRegistry.viewedSessionId !== null || sessionRegistry.idle,
       run: () => sessionRegistry.goHome(),
     },
     {
