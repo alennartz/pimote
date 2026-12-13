@@ -110,7 +110,7 @@ function queue(groups = phases) {
   );
 }
 function rail() {
-  return `<aside aria-label="Sessions"><div class="brand"><h2 class="grow">Sessions</h2>${glyph('home', 'home', 'Back to dashboard')}${glyph('newSession', 'plus', 'New…')}</div><div class="railbody">${queue()}</div></aside>`;
+  return `<aside aria-label="Sessions"><div class="brand">${btn('home', '<img src="/pwa/icon-192.png" width="32" height="32" alt="">Pimote', 'homeBrand', 'Pimote Home')}${glyph('newSession', 'plus', 'New…')}</div><div class="railbody">${queue()}</div></aside>`;
 }
 function dock() {
   const waiting = group('Waiting').filter((s) => s.id !== current);

@@ -252,13 +252,17 @@ aside {
   border-bottom: 1px solid var(--line);
 }
 .brand {
-  padding: 0 6px 0 16px;
-  gap: 0;
+  padding: 0 6px 0 10px;
+  justify-content: space-between;
 }
-.brand h2 {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: normal;
+.homeBrand {
+  font-size: 21px;
+  font-weight: 680;
+  letter-spacing: -0.05em;
+  padding: 0 8px;
+}
+.homeBrand img {
+  border-radius: 9px;
 }
 .brand .glyph {
   width: 40px;
