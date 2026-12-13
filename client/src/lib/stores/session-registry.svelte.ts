@@ -589,12 +589,13 @@ function appendBoundedBashOutput(current: string, delta: string, maxBytes: numbe
  *  (`{content, details, structuredContent}`) — to the display text plus the
  *  structured payload. Anything else (plain strings) passes through as text
  *  with no data. */
-function reduceEndEventResult(result: unknown) {
+function reduceEndEventResult(toolName: string, result: unknown) {
   if (isObject(result) && 'content' in result && isContentBlockArray(result.content)) {
     const texts = result.content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []));
     const structuredContent = 'structuredContent' in result ? result.structuredContent : undefined;
     const details = 'details' in result ? result.details : undefined;
-    return { text: texts.length > 0 ? texts.join('\n') : undefined, data: structuredContent ?? details };
+    const data = toolName === 'pimote_static_host' ? (details ?? structuredContent) : (structuredContent ?? details);
+    return { text: texts.length > 0 ? texts.join('\n') : undefined, data };
   }
   return { text: result, data: undefined };
 }
@@ -2407,7 +2408,7 @@ export class SessionRegistry {
           // The wire end event carries the full SDK AgentToolResult
           // ({content, details, structuredContent}); reduce it to display text
           // plus the structured payload so live and replayed rendering match.
-          const reduced = reduceEndEventResult(end.result);
+          const reduced = reduceEndEventResult(call.name, end.result);
           call.result = reduced.text;
           if (reduced.data !== undefined) {
             call.data = reduced.data;

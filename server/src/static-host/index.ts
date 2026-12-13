@@ -1,5 +1,5 @@
 import type { ExtensionFactory, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { oneOf, opt, str } from '@earendil-works/pi-schema';
+import { bool, oneOf, opt, str } from '@earendil-works/pi-schema';
 import type { Card } from '../../../shared/dist/index.js';
 import { jsonToolResult } from '../tool-result.js';
 import { toolObject } from '../tool-parameters.js';
@@ -106,6 +106,7 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
         slug: str({ description: 'Requested URL identifier of 1–64 characters, using lowercase letters, digits, and single separating hyphens.' }),
         folder: str({ description: 'Absolute path to a bundle directory containing index.html.' }),
         title: str({ description: 'Title displayed on the panel card.' }),
+        inline: opt(bool({ description: 'Show a sandboxed preview in chat instead of navigating, default false.' })),
         tag: opt(str({ description: 'Short tag beside the title, with no tag displayed when omitted or empty.' })),
         color: opt(
           oneOf(['accent', 'active', 'success', 'warning', 'error', 'muted'], {
@@ -118,7 +119,8 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
       execute: async (_callId, input, _abort, _meta, ctx) => {
         const sessionId = ctx.sessionManager.getSessionId();
         const folder = opts.prepareFolder ? await opts.prepareFolder(input.folder) : input.folder;
-        return jsonToolResult(await executeRegisterTool({ ...input, folder }, toolDeps(pi, sessionId)));
+        const report = await executeRegisterTool({ ...input, folder }, toolDeps(pi, sessionId));
+        return jsonToolResult(report, { details: input.inline ? { inlineReport: report.slug, title: input.title } : undefined });
       },
     });
 

@@ -25,10 +25,14 @@ A slug uses lowercase letters, digits, and single hyphens, with 1 to 64 characte
 A registration does three things:
 
 - It adds a card to the session panel, with the title, optional tag, optional color, and the report as its link.
-- It opens the report in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can stop it. The request reaches the browser only while that session is on screen. The card remains the permanent entry point.
+- Unless `inline: true` is set, it opens the report in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can stop it. The request reaches the browser only while that session is on screen. The card remains the permanent entry point.
 - It persists the registration for the session.
 
 The card keeps the metadata from registration. A later title change reaches only the next registration.
+
+### Inline previews
+
+For a chart, plot, or compact interactive card, call `pimote_static_host` directly with `inline: true`. Chat shows a collapsible preview with a full-page link instead of navigating away. The preview uses the resolved URL, including when reusing an existing registration. It loads the current files, not a snapshot.
 
 ### Already hosted
 

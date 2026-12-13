@@ -331,6 +331,17 @@ describe('createStaticHostExtension', () => {
     expect(navigateEvents()).toEqual([{ url: '/s/demo/' }]);
   });
 
+  it('publishes an inline report with a panel link but no navigation', async () => {
+    const ctx = makeCtx('sess-1');
+    await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, ctx);
+    const tool = pi.toolDefs.find((t) => t.name === 'pimote_static_host')!;
+    const folder = await bundle('plot');
+    const result = await tool.execute('call-1', { slug: 'plot', folder, title: 'Latency', inline: true }, undefined, undefined, ctx);
+    expect(result).toMatchObject({ details: { inlineReport: 'plot', title: 'Latency' } });
+    expect(panelCards().map((card) => card.href)).toContain('/s/plot/');
+    expect(navigateEvents()).toEqual([]);
+  });
+
   it('session_start replay does not emit a navigate event', async () => {
     const folder = await bundle('persisted');
     await store.write('sess-X', {

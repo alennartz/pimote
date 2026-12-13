@@ -50,6 +50,12 @@ Do not shrink a desktop page. Adapt the layout to the space, and check both widt
 
 Check both widths in device emulation, then on a phone. Confirm there is no horizontal page scroll at either width, and no text below 14px.
 
+## Inline charts and cards
+
+For a single compact visual, call `pimote_static_host` directly with `inline: true`. Chat supplies the title and a full-page link. Fit the visual to the available width and height, including narrow phones. Avoid page headers and large margins.
+
+The preview is sandboxed with scripts enabled but no same-origin access. Keep data, CSS and scripts in the HTML; use inline SVG or canvas for plots. Use a fallback palette with `prefers-color-scheme` instead of the theme bridge. Storage, module imports and fetches that work on the full page may fail in the preview.
+
 ## Shared theme bridge
 
 Load the theme helper after the report's fallback CSS by default. Omit it only when the report's visual design is intentional and independent of the Pimote theme:
