@@ -126,6 +126,30 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
+  it('parks immediately even without other sessions or tasks', async () => {
+    add('Review', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render();
+    await swipe('Lock session', 0, -50);
+    await click('Park');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
+  });
+
+  it.each([
+    ['For 1 hour', new Date(2026, 11, 31, 17)],
+    ['Until tomorrow at 9:00', new Date(2027, 0, 1, 9)],
+  ] as const)('parks from the clock shortcut: %s', async (shortcut, expected) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 31, 16));
+    add('Review', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render();
+    await swipe('Lock session', 0, -50);
+    await click('Timed parking');
+    await click(shortcut);
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
+  });
+
   it('parks until another session in the same task is archived', async () => {
     add('Review', 'waiting', 1, { task });
     add('Build', 'working', 2, { task });
@@ -155,7 +179,7 @@ describe('session rotation', () => {
     lock.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await tick();
     expect(rotation.act).toHaveBeenCalledOnce();
-    expect(document.body.textContent).toContain('Until I unpark');
+    expect(button('Park').matches(':disabled')).toBe(false);
     expect(document.body.textContent).not.toContain(task.name);
     for (const label of ['Docs', 'Tests']) {
       const option = [...document.querySelectorAll('label')].find((el) => el.textContent?.includes(label));
@@ -335,7 +359,7 @@ describe('session rotation', () => {
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
     await click('Park session');
-    await click('Until I unpark');
+    await click('Park');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
   });
 

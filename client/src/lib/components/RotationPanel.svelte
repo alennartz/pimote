@@ -66,7 +66,7 @@
       dismiss();
     }
     function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       dismiss();
       if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
@@ -136,6 +136,8 @@
       <button class="absolute inset-0" tabindex="-1" aria-label="Close sheet" onclick={dismiss}></button>
       <div
         class="bg-popover text-popover-foreground border-border motion-safe:animate-in motion-safe:slide-in-from-bottom relative max-h-[96%] w-full overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 p-3 pt-1.5 text-sm shadow-xl outline-none motion-safe:duration-200"
+        class:flex={panel.kind === 'park'}
+        class:flex-col={panel.kind === 'park'}
         role="dialog"
         data-rotation-menu
         aria-label={title}
@@ -176,7 +178,11 @@
     >
       <Dialog.Content data-rotation-menu class="bg-popover gap-2 sm:max-w-[440px]">
         <Dialog.Header><Dialog.Title class="truncate pr-8">{title}</Dialog.Title></Dialog.Header>
-        <div>{@render contents()}</div>
+        {#if panel.kind === 'park'}
+          {@render contents()}
+        {:else}
+          <div>{@render contents()}</div>
+        {/if}
       </Dialog.Content>
     </Dialog.Root>
   {/if}

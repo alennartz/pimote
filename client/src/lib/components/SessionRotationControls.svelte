@@ -2,13 +2,13 @@
   import Clock from '@lucide/svelte/icons/clock';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
-  import * as Popover from '#lib/components/ui/popover/index.js';
+  import RotationPanel from './RotationPanel.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import RotationParking from './RotationParking.svelte';
-  import { rotationView, toggleParking } from './rotation-view.js';
+  import { rotationView, toggleParking, type Panel } from './rotation-view.js';
 
-  const current = $derived(rotationView().current);
-  let open = $state(false);
+  const view = $derived(rotationView());
+  const current = $derived(view.current);
+  let panel = $state<Panel | null>(null);
   const icon =
     'text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring aria-pressed:bg-primary aria-pressed:text-primary-foreground flex size-8 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none';
 </script>
@@ -31,19 +31,8 @@
     {#if row.park}
       <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={() => toggleParking(row)}><Clock size={16} /></button>
     {:else}
-      <Popover.Root bind:open>
-        <Popover.Trigger class={icon} aria-label="Park session" title="Park session"><Clock size={16} /></Popover.Trigger>
-        <Popover.Content
-          side="top"
-          align="end"
-          sideOffset={8}
-          collisionPadding={8}
-          aria-label="Park session"
-          class="max-h-[var(--bits-popover-content-available-height)] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain p-2 text-sm"
-        >
-          <RotationParking {entry} dismiss={() => (open = false)} />
-        </Popover.Content>
-      </Popover.Root>
+      <button type="button" class={icon} aria-label="Park session" title="Park session" onclick={() => (panel = { kind: 'park', id: entry.id })}><Clock size={16} /></button>
     {/if}
   </div>
+  <RotationPanel {view} bind:panel />
 {/if}
