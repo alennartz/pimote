@@ -126,7 +126,8 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
   async function closeRotationSession(row = CURRENT_SESSION) {
     const mobile = await evalBrowser('Boolean(document.querySelector("[data-rotation-bar]"))');
     if (mobile) {
-      await browser(['click', '[data-rotation-bar] [aria-label="Open rotation"]']);
+      await browser(['focus', '[data-rotation-queue]']);
+      await browser(['press', 'ArrowUp']);
       await browser(['click', '[data-rotation-menu] [aria-label="Current session actions"]']);
     } else {
       await browser(['focus', row]);

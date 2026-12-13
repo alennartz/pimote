@@ -93,10 +93,28 @@ describe('session rotation', () => {
     add('Idea', 'draft', 5);
     sessionRegistry.switchTo('Busy');
     await render();
-    expect(button('Open rotation').textContent).toMatch(/1 draft.*Idea/);
-    await click('Open rotation');
-    await click('Idea');
+    expect(button('Next: Idea').textContent).toMatch(/1 draft.*Idea/);
+    await click('Next: Idea');
     expect(rotation.select).toHaveBeenCalledWith('Idea');
+  });
+
+  it('opens New when only the current session is ready', async () => {
+    add('Reading', 'waiting', 10);
+    sessionRegistry.switchTo('Reading');
+    await render();
+    expect(button('New session').textContent).toContain('New…');
+    await click('New session');
+    expect(launcher).toHaveBeenCalledOnce();
+    expect(rotation.select).not.toHaveBeenCalled();
+  });
+
+  it('opens a finished review ahead of a draft', async () => {
+    add('Idea', 'draft', 10);
+    add('Finished', 'done', 3);
+    sessionRegistry.goHome();
+    await render();
+    await click('Next: Finished');
+    expect(rotation.select).toHaveBeenCalledExactlyOnceWith('Finished');
   });
 
   it('previews other waiting work first; switches among sheets without selecting a session', async () => {
@@ -108,8 +126,8 @@ describe('session rotation', () => {
     add('Later', 'waiting', 30, { park: { kind: 'manual' } });
     sessionRegistry.switchTo('Reading');
     await render();
-    expect(button('Open rotation').textContent).toMatch(/12m.*2 waiting.*Oldest/);
-    await swipe('Open rotation', 0, -50);
+    expect(button('Next: Oldest').textContent).toMatch(/12m.*2 waiting.*Oldest/);
+    await swipe('Next: Oldest', 0, -50);
     expect(document.body.textContent).toMatch(/Reading.*Oldest.*Recent.*Later/);
     expect(document.body.textContent).not.toMatch(/Finished|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
@@ -121,7 +139,7 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
     await click('Finished');
     expect(rotation.select).toHaveBeenCalledWith('Finished');
-    await click('Open rotation');
+    await swipe('Next: Oldest', 0, -50);
     await click('New…');
     expect(launcher).toHaveBeenCalledOnce();
   });
@@ -201,7 +219,7 @@ describe('session rotation', () => {
       button('Unlock session').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
       await tick();
     } else {
-      await click('Open rotation');
+      await swipe('New session', 0, -50);
       await click('Current session actions');
       await click('Unpark session');
     }
@@ -409,12 +427,12 @@ describe('session rotation', () => {
     sessionRegistry.goHome();
     await render();
     expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
-    expect(button('Open rotation').textContent).toContain('1 waiting');
+    expect(button('Next: Review').textContent).toContain('1 waiting');
     await click('Working');
     expect(document.body.textContent).toContain('Busy');
     await click('Done');
     expect(document.body.textContent).toContain('Finished');
-    await click('Open rotation');
+    await swipe('Next: Review', 0, -50);
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
     expect(rotation.select).not.toHaveBeenCalled();
     await click('Dismiss');

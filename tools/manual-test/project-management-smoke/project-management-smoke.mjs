@@ -1660,7 +1660,7 @@ async function main() {
     await browser(['reload']);
     await browser(['wait', 2500]);
     assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile Home shows primary workspaces');
-    assert(await evalBrowser(`Boolean(document.querySelector('[data-rotation-bar] button[aria-label="Open rotation"]'))`), 'mobile Home exposes the rotation');
+    assert(await evalBrowser(`Boolean(document.querySelector('[data-rotation-queue]'))`), 'mobile Home exposes the rotation');
     await browser(['fill', HOME_INPUT, 'Reply with exactly: MOBILE']);
     await browser(['wait', 'button[aria-label="Ask Manager"]']);
     if (jetsonUsable) {
