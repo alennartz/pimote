@@ -90,7 +90,7 @@
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
     {:else if mobile}
-      <Button class={count ? 'text-muted-foreground h-11 px-2 text-xs' : 'h-11'} variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
+      <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
     {:else}
       <button type="button" class="shortcut text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md py-2 text-xs" onclick={openRotationLauncher}>
         <kbd class="bg-muted border-border rounded border px-1.5 py-0.5 font-mono">{formatForDisplay('Mod+K')}</kbd> to start something new
