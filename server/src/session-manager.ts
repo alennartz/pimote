@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
+import { inlineVisualExtension } from './inline-visual.js';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import {
@@ -1509,6 +1510,7 @@ export class PimoteSessionManager {
           this.changeHistoryRuntimes.set(eventBus, changeHistoryRuntime);
         }
         const extensionFactories = [
+          inlineVisualExtension,
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
           ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),
           ...(pimoteDocsFactory ? [pimoteDocsFactory] : []),

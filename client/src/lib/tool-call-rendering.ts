@@ -6,18 +6,6 @@ import type { EditEntry } from './edit-diff.js';
 import { imageFromToolData } from './image-content.js';
 import { createWriteContentStreamer } from './write-content.js';
 
-export function inlineReportFromData(data: unknown) {
-  if (!data || typeof data !== 'object' || !('inlineReport' in data)) {
-    return;
-  }
-  const slug = data.inlineReport;
-  if (typeof slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
-    return;
-  }
-  const title = 'title' in data && typeof data.title === 'string' ? data.title.trim() : '';
-  return { url: `/s/${slug}/`, title: title || slug };
-}
-
 type Draft = string | ReadonlyArray<EditEntry>;
 type DraftStream = { write: (delta: string) => void; dispose: () => void; snapshot: () => Draft };
 

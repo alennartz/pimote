@@ -157,7 +157,7 @@ describe('createStaticHostExtension', () => {
     const guidelines = tool.promptGuidelines ?? [];
     const guidance = guidelines.join('\n');
     expect(guidance).toMatch(/roughly 300\+ words.*several paragraphs.*multiple sections/);
-    expect(guidance).toMatch(/visual or interactive answers, including compact reports/);
+    expect(guidance).toMatch(/standalone reports, dashboards, or custom interactions/);
     expect(guidance).toMatch(/brief, unstructured text answers, use chat/);
     expect(guidance).toMatch(/without a separate permission request/);
     expect(guidance).toMatch(/one-to-three-sentence summary plus the card/);
@@ -329,17 +329,6 @@ describe('createStaticHostExtension', () => {
     const tool = pi.toolDefs.find((t) => t.name === 'pimote_static_host')!;
     await tool.execute('call-1', { slug: 'demo', folder, title: 'Demo' }, undefined, undefined, makeCtx('sess-1'));
     expect(navigateEvents()).toEqual([{ url: '/s/demo/' }]);
-  });
-
-  it('publishes an inline report with a panel link but no navigation', async () => {
-    const ctx = makeCtx('sess-1');
-    await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, ctx);
-    const tool = pi.toolDefs.find((t) => t.name === 'pimote_static_host')!;
-    const folder = await bundle('plot');
-    const result = await tool.execute('call-1', { slug: 'plot', folder, title: 'Latency', inline: true }, undefined, undefined, ctx);
-    expect(result).toMatchObject({ details: { inlineReport: 'plot', title: 'Latency' } });
-    expect(panelCards().map((card) => card.href)).toContain('/s/plot/');
-    expect(navigateEvents()).toEqual([]);
   });
 
   it('session_start replay does not emit a navigate event', async () => {
