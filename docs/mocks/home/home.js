@@ -1,39 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
-const paths = {
-  plus: 'M12 5v14M5 12h14',
-  command: 'M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
-  search: 'M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
-  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
-  spark: 'M10 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9M19 2v6m-3-3h6',
-  gear: 'M9 4l1-2h4l1 2 3 2 2 .2 2 4-2 2v2l1.6 2-2 3-3-.2L14 20l-.4 2h-4L9 20l-3-2-2 .2-2-4 2-2v-2l-1.5-2 2-3 3 .2zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
-  arrow: 'M4 12h16m-6-6 6 6-6 6',
-  back: 'M20 12H4m6-6-6 6 6 6',
-  right: 'M9 6l6 6-6 6',
-  down: 'M6 9l6 6 6-6',
-  more: 'M4 12h.5m7.5 0h.5m7.5 0h.5',
-  close: 'M6 6l12 12M18 6 6 18',
-  task: 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
-  stack: 'M6 3v12m12-9q0 8-12 8m3 4a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
-  check: 'M5 12l5 5L20 6',
-  done: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3 3 7-7',
-  Waiting: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v6m0 3v.2',
-  Working: 'M21 12a9 9 0 1 1-9-9m4 1 1 .6m2.5 2 1 1.5',
-  Parked: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v6l4 2',
-  Drafts: 'M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4',
-  session: 'M3 4h18v13H9l-6 4z',
-  repo: 'M5 19V5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M9 3v8l2-2 2 2V3',
-  hub: 'M9 2h6v6H9zM3 16h6v6H3zM15 16h6v6h-6zM12 8v4m-6 4v-4h12v4',
-  persona: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
-  star: 'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
-  archive: 'M2 3h20v5H2zM4 8v13h16V8m-11 4h6',
-  filter: 'M3 6h5m4 0h9M3 18h10m4 0h4M10 3v6m5 6v6',
-  list: 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
-  folder: 'M2 5h7l3 3h10v12H2z',
-  lock: 'M5 10h14v11H5zM8 10V6a4 4 0 0 1 8 0v4',
-};
-paths.Done = paths.done;
 function icon(name) {
-  return `<svg class="i ${name}" aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"></path></svg>`;
+  const symbol = name === 'Done' ? 'done' : name;
+  return `<svg class="i ${name}" aria-hidden="true" viewBox="0 0 24 24"><use href="./icons.svg#i-${symbol}"></use></svg>`;
 }
 function btn(action, label, cls = '', title = '') {
   return `<button type="button" class="${cls}" data-act="${action}" ${title ? `aria-label="${title}" title="${title}"` : ''}>${label}</button>`;
@@ -110,34 +78,56 @@ function notice(text) {
   $('#toast').textContent = text;
   toastTimer = setTimeout(() => ($('#toast').textContent = ''), 3100);
 }
-function queue() {
+const sampleUsage = {
+  review: ['GPT-5.4', '34%', '$1.22'],
+  drafts: ['Sonnet 4.6', '18%', '42.5¢'],
+  files: ['GPT-5.4', '56%', '$2.10'],
+  audit: ['Sonnet 4.6', '24%', '61.0¢'],
+  tests: ['GPT-5.4', '41%', '$1.08'],
+  cache: ['Sonnet 4.6', '12%', '19.4¢'],
+  latency: ['GPT-5.4', '29%', '72.0¢'],
+};
+function queueRow(s, railView) {
+  const workspace = getPrimary(getTask(s.where)?.owner ?? s.where);
+  const [model, context, cost] = sampleUsage[s.id] ?? ['GPT-5.4', '', ''];
+  const usage = railView ? `<span class="usage"><span>${model}</span><span>${context}</span><span>${cost}</span></span>` : '';
+  const face = `<span class="face">${railView ? icon(workspace?.kind ?? 'persona') : ''}<span class="grow"><b>${s.name}</b><small>${s.state === 'Parked' ? 'Until I unpark' : locationName(s.where)}</small></span>${s.locked ? icon('lock') : ''}<time>${s.age}</time></span>${usage}`;
+  return `<div class="qrow ${s.id === current ? 'selected' : ''}">${btn('open:' + s.id, face, 'go', s.name)}${glyph('rotation:' + s.id, 'more', 'Options for ' + s.name)}</div>`;
+}
+function queue(groups = phases) {
+  const railView = groups === phases;
   return (
-    phases
+    groups
       .map((phase) => {
         const rows = group(phase);
-        return rows.length
-          ? `<section class="phase"><div class="line">${icon(phase)}<b>${phase}</b>${count(rows.length)}</div>${rows.map((s) => `<div class="qrow ${s.id === current ? 'selected' : ''}">${btn(`open:${s.id}`, `<span class="grow"><b>${s.name}</b><small>${locationName(s.where)}</small></span><small>${s.age}</small>`, 'go')}${glyph(`options:${s.id}`, 'more', `Options for ${s.name}`)}</div>`).join('')}</section>`
-          : '';
+        if (!rows.length && (railView || phase === 'Drafts')) {
+          return '';
+        }
+        const hint = phase === 'Waiting' && rows.length > 1 ? '<small>Oldest first</small>' : '';
+        return `<section class="phase ${phase}"><div class="line">${icon(phase)}<b>${phase}</b>${count(rows.length)}${hint}</div>${rows.map((s) => queueRow(s, railView)).join('')}</section>`;
       })
       .join('') || '<p>No open sessions</p>'
   );
 }
 function rail() {
-  return `<aside><div class="brand">${btn('home', '<img src="/pwa/icon-192.png" alt="">Pimote', 'logo')}<div class="space"></div>${glyph('newSession', 'plus', 'New session')}</div><div class="railbody"><div class="line"><h3>Your queue</h3></div>${next() ? btn(`open:${next().id}`, `Open next ${icon('arrow')}`, 'next') : '<small>You’re caught up</small>'}${queue()}</div></aside>`;
+  return `<aside aria-label="Sessions"><div class="brand"><h2 class="grow">Sessions</h2>${glyph('home', 'home', 'Back to dashboard')}${glyph('newSession', 'plus', 'New…')}</div><div class="railbody">${queue()}</div></aside>`;
 }
 function dock() {
-  const n = next();
-  return `<footer>${btn('queue', `${icon('list')}<span>Queue<small>${group('Waiting').length} waiting · ${group('Done').length} done</small></span>`)}${n ? btn('open:' + n.id, `<span class="grow"><small>Next · ${n.state}</small><b>${n.name}</b></span>${icon('arrow')}`, 'nextMobile') : '<b class="grow">Caught up</b>'}</footer>`;
+  const waiting = group('Waiting').filter((s) => s.id !== current);
+  const n = waiting[0];
+  const peek = n ? `<small>Next · ${n.age} · ${waiting.length} waiting</small><strong>${n.name}</strong>` : '<strong>Queue</strong>';
+  return `<footer aria-label="Sessions">${btn('working', icon('Working') + group('Working').length, 'Working', 'Working')}${btn('queue', peek, 'peek', 'Open rotation')}${btn('done', icon('Done') + group('Done').length, 'Done', 'Done')}${current ? glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock session' : 'Lock session') : ''}</footer>`;
 }
 let homeQuery = '';
 let filterExpanded = '';
 let homePosition = 0;
 
 function toolbar() {
-  return `<header class="toolbar">${btn('home', '<img src="/pwa/icon-192.png" alt="">Pimote', 'logo phone')}<div class="space phone"></div>
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
+  return `<header class="toolbar">${glyph('settings', 'gear', 'Open Settings', 'phone')}<b class="phone grow">Pimote</b>
   <div class="finder">${icon('search')}<input id="homeQuery" aria-label="Search Home or ask Manager" autocomplete="off" enterkeyhint="send" placeholder="Search or ask Manager…" value="${escapeText(homeQuery)}">
   <kbd class="desktop shortcut">/</kbd>${glyph('clearSearch', 'close', 'Clear search', 'clear')}${btn('askHome', icon('spark') + '<span class="desktop sendKey">↵</span><span class="phone">Ask</span>', 'ask', 'Ask Manager')}</div>
-  ${btn('find', icon('command') + '<span class="desktop">Mod K</span>', 'launcher', 'Command palette')}${glyph('manager', 'Parked', 'Manager history')}${glyph('apps', 'grid', 'Apps')}${glyph('settings', 'gear', 'Settings')}</header>`;
+  ${btn('find', icon('command') + '<kbd class="desktop">' + shortcut + '</kbd>', 'launcher', 'Command palette')}${glyph('manager', 'history', 'Manager history')}${glyph('apps', 'grid', 'Apps')}${glyph('settings', 'gear', 'Open Settings', 'desktop')}</header>`;
 }
 function section(title, entries) {
   return entries.length ? `<section><h2>${title} ${count(entries.length)}</h2><div class="entries">${entries.join('')}</div></section>` : '';
@@ -235,7 +225,19 @@ function homeKeys(event) {
   nextRow.scrollIntoView({ block: 'nearest' });
 }
 function sessionRows(id, rows = historyFor(id).filter((s) => !s.archived || archives || getTask(id)?.archived)) {
-  return `<div class="history">${rows.map((s) => `<div class="line">${btn(`open:${s.id}`, `${icon('session')}<span class="grow">${s.name}</span><small>${s.archived ? 'Archived' : s.state} · ${s.age}</small>`, 'go')}${glyph(`options:${s.id}`, 'more', `Options for ${s.name}`)}</div>`).join('') || '<small>No sessions yet</small>'}</div>`;
+  const task = getTask(id);
+  const history = rows
+    .map((s) => {
+      const live = s.state !== 'Closed';
+      const status = s.archived ? 'Archived' : task?.archived ? 'Read' : s.state;
+      const dot = live ? '<span class="openDot" title="Open"></span>' : '';
+      const face = task
+        ? `${icon('session')}<span class="grow">${s.name}</span>${dot}<small>${status} · ${s.age}</small>`
+        : `<span class="grow"><b>${s.name}</b><small>${s.state === 'Drafts' ? '0 msgs' : s.reply ? '1 msg' : '3 msgs'} · ${s.age}${s.archived ? ' · Archived' : ''}</small></span>${dot}`;
+      return `<div class="line">${btn('open:' + s.id, face, live && !task ? 'go openSession' : 'go')}${glyph('options:' + s.id, 'more', 'Options for ' + s.name)}</div>`;
+    })
+    .join('');
+  return `<div class="history">${history || '<small>No sessions yet</small>'}</div>`;
 }
 function taskDetail(t) {
   const p = getPrimary(t.owner);
@@ -247,14 +249,36 @@ function taskRow(t) {
     open = (homeQuery.trim() ? filterExpanded : expanded) === t.id;
   return `<div id="r-${t.id}" class="entry ${open ? 'selected' : ''}">${btn('expand:' + t.id, `${icon(open ? 'down' : 'right')}<span class="tile">${icon(t.archived ? 'archive' : t.base ? 'stack' : 'task')}</span><span class="grow"><b>${t.name}</b><small>${p.name}${t.archived ? ' · Archived' : ''}${t.base ? ' · Stacked' : t.shared ? ' · Shared member' : ''}</small></span>${t.ready && !t.archived ? '<span class="ready">Ready</span>' : ''}<span class="quantity">${icon('session')}${n}</span><small class="age">${t.age}</small>`, 'taskrow')}${open ? taskDetail(t) : ''}</div>`;
 }
+function workspaceInfo(p) {
+  const chips = [];
+  if (p.archived) {
+    chips.push('<span>Archived</span>');
+  }
+  if (p.kind === 'repo') {
+    chips.push(`<span class="branch ${p.id === 'pi' ? 'dirty' : ''}" title="${p.info}">${p.info.split(' · ')[0]}</span>`);
+  } else if (p.id === 'pl') {
+    chips.push('<span class="branch">API · main</span>', '<span class="branch">Web · main</span>');
+  } else {
+    chips.push(`<small>${p.info}</small>`);
+  }
+  for (const tag of p.tags) {
+    chips.push(`<span>${tag}</span>`);
+  }
+  return `<span class="chips">${chips.join('')}</span>`;
+}
 function primaryRow(p) {
   const open = (homeQuery.trim() ? filterExpanded : expanded) === p.id,
     n = forOwner(p.id).length;
-  return `<div id="r-${p.id}" class="entry ${open ? 'selected' : ''}"><div class="line">${btn('expand:' + p.id, `${icon(open ? 'down' : 'right')}${icon(p.kind === 'team' ? 'hub' : p.kind)}<span class="grow"><b>${p.name} ${p.fav ? icon('star') : ''}</b><small>${p.archived ? 'Archived · ' : ''}${p.info}${n ? ' · ' + n + ' task' + (n === 1 ? '' : 's') : ''}</small></span>`, 'primaryrow')}${capable(p) ? btn('create:' + p.id, icon('plus') + 'New task', 'desktop text') : btn('start:' + p.id, 'New session', 'desktop text')}${glyph('manage:' + p.id, 'more', `Manage ${p.name}`)}</div>${open ? `<div class="detail"><small>${ownerPath(p)} · ${p.kind} ${p.tags.map((tag) => '#' + tag).join(' ')}</small><div class="actions">${capable(p) ? btn('create:' + p.id, 'New task', 'primary phone') : ''}${n ? btn('filter:' + p.id, 'Show tasks (' + n + ')', 'outline') : ''}${btn('start:' + p.id, capable(p) ? 'New session in primary' : 'New session', 'outline')}</div>${sessionRows(p.id)}</div>` : ''}</div>`;
+  const live = historyFor(p.id).filter((s) => s.state !== 'Closed').length;
+  return `<div id="r-${p.id}" class="entry ${open ? 'selected' : ''}"><div class="line">
+  ${btn('expand:' + p.id, `${icon(open ? 'down' : 'right')}${icon(p.kind)}<span class="grow"><b>${p.name}</b>${workspaceInfo(p)}</span>${live ? '<span class="liveCount">' + live + '</span>' : ''}`, 'primaryrow')}
+  ${glyph('favorite:' + p.id, 'star', p.fav ? 'Remove favorite' : 'Favorite', p.fav ? 'favorite' : '')}
+  ${capable(p) ? btn('create:' + p.id, icon('plus') + 'New task', 'desktop text') : btn('start:' + p.id, 'New session', 'desktop text')}${glyph('manage:' + p.id, 'more', `Manage ${p.name}`)}</div>
+  ${open ? `<div class="detail"><small>${ownerPath(p)} · ${p.kind}</small><div class="actions">${capable(p) ? btn('create:' + p.id, 'New task', 'primary phone') : ''}${n ? btn('filter:' + p.id, 'Show tasks (' + n + ')', 'outline') : ''}${btn('start:' + p.id, capable(p) ? 'New session in primary' : 'New session', 'outline')}</div>${sessionRows(p.id)}</div>` : ''}</div>`;
 }
 function directory() {
   const ps = primaries.filter((p) => archives || !p.archived).sort((a, b) => Number(Boolean(b.fav)) - Number(Boolean(a.fav)));
-  return `<section class="directory"><div class="line"><h2>Primary workspaces</h2><div class="space"></div>${glyph('folders', folders ? 'list' : 'folder', folders ? 'Recent first' : 'Group by folder')}${glyph('directory', 'more', 'Workspace actions')}</div><div class="entries">${
+  return `<section class="directory"><div class="line"><h2>Primary workspaces</h2><div class="space"></div>${glyph('folders', folders ? 'list' : 'folder', folders ? 'Recent first' : 'Group by folder')}${glyph('directory', 'vertical', 'Workspace actions')}</div><div class="entries">${
     folders
       ? ['~/repos', '~/repos/people']
           .map(
@@ -286,21 +310,20 @@ function home() {
 }
 function conversation() {
   const s = getSession(current);
-  return `<div class="conversation"><div class="line">${glyph('home', 'back', 'Back to Home')}<div class="grow"><b>${s.name}</b><small>${locationName(s.where)} · ${s.state}</small></div>${glyph('lock', 'lock', locked ? 'Unlock' : 'Lock', locked ? 'on' : '')}${glyph('options:' + s.id, 'more', 'Session options')}</div><div class="messages">${s.message ? `<small>Assistant</small><p>${s.message}</p>` : '<h2>New session</h2>'}${s.reply ? `<small>You</small><p>${s.reply}</p>` : ''}${s.state === 'Done' ? btn('decision:' + s.id, 'Review completion', 'outline') : ''}</div><form data-form="reply" class="line"><input name="text" aria-label="Message" placeholder="Message…" required><button class="primary">Send ${icon('arrow')}</button></form></div>`;
+  return `<div class="conversation"><div class="line">${glyph('home', 'back', 'Back to Home')}<div class="grow"><b>${s.name}</b><small>${locationName(s.where)} · ${s.state}</small></div></div>
+  <div class="messages">${s.message ? `<small>Assistant</small><p>${s.message}</p>` : ''}${s.reply ? `<small>You</small><p>${s.reply}</p>` : ''}${s.state === 'Done' ? btn('decision:' + s.id, 'Review completion', 'outline') : ''}</div>
+  <div class="desktop sessionControls">${glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock session' : 'Lock session', locked ? 'on' : '')}${glyph('park:' + s.id, 'Parked', 'Park session')}</div>${dock()}
+  <form data-form="reply" class="line"><input name="text" aria-label="Message" placeholder="Send a message" required><button aria-label="Send">${icon('send')}</button></form></div>`;
 }
 function render() {
+  $('#preview b').textContent = current ? 'Session preview' : 'Home prototype';
   const prev = $('main');
   if (prev && !prev.querySelector('.conversation')) {
     scroll = prev.scrollTop;
   }
-  $('#app').innerHTML = rail() + `<div class="body">${current ? '' : toolbar()}<main>${current ? conversation() : home()}</main>${dock()}</div>`;
+  $('#app').innerHTML = rail() + `<div class="body">${current ? '' : toolbar()}<main>${current ? conversation() : home()}</main>${current ? '' : dock()}</div>`;
   if (!current) {
     $('main').scrollTop = scroll;
-  }
-  if (location.protocol === 'file:') {
-    document.querySelectorAll('.logo img').forEach((el) => {
-      el.src = '../../../client/static/pwa/icon-192.png';
-    });
   }
   $('#app').inert = !!activeDialog;
 }
@@ -325,13 +348,20 @@ function back() {
   highlight = previous.highlight;
   act(previous.action, true);
   if ($('.sheetbody')) {
-    $('.sheetbody').scrollTop = previous.top;
+    ($('#results') ?? $('.sheetbody')).scrollTop = previous.top;
   }
 }
 function sheet(title, body) {
   $('#app').inert = true;
   $('#overlay').innerHTML =
-    `<div class="shade"><section class="sheet" role="dialog" aria-modal="true" aria-label="${title}"><header>${stack.length ? glyph('back', 'back', 'Back') : ''}<h3>${title}</h3><div class="space"></div>${glyph('dismiss', 'close', 'Close')}</header><div class="sheetbody">${body}</div></section></div>`;
+    `<div class="shade" data-view="${activeDialog.split(':')[0]}"><section class="sheet" role="dialog" aria-modal="true" aria-label="${title}"><header>${stack.length ? glyph('back', 'back', 'Back') : ''}<h3>${title}</h3><div class="space"></div>${glyph('dismiss', 'close', 'Close')}</header><div class="sheetbody">${body}</div></section></div>`;
+  if (['queue', 'done', 'working'].includes(activeDialog)) {
+    const shade = $('.shade');
+    shade.classList.add('rotationSheet');
+    shade.style.bottom = $('#frame').getBoundingClientRect().bottom - $('#app footer').getBoundingClientRect().top + 'px';
+    $('.sheet').insertAdjacentHTML('afterend', dock());
+    $('.rotationSheet footer [data-act="' + activeDialog + '"]').setAttribute('aria-expanded', 'true');
+  }
   ($('.sheet [autofocus]') ?? $('.sheet button'))?.focus();
 }
 function option(action, text, detail = '', symbol = 'right') {
@@ -343,7 +373,7 @@ function form(action, fields, submit) {
 function workspaceHit(row) {
   const task = !!row.owner;
   const detail = task ? locationName(row.owner) + (row.ready ? ' · Ready' : ' · Task') : ownerPath(row) + ' · Original files';
-  const symbol = task ? 'task' : row.kind === 'team' ? 'hub' : row.kind;
+  const symbol = task ? (row.base ? 'stack' : 'task') : row.kind;
   const hit = option('start:' + row.id, row.name, detail, symbol);
   if (mode) {
     return hit;
@@ -429,7 +459,8 @@ function results() {
       ['newSession', 'New session in existing workspace…', 'session'],
       ['workspace', 'Create workspace…', 'folder'],
       ['manager', 'Ask Manager', 'spark'],
-      ['home', 'Go Home', 'back'],
+      ['home', 'Go Home', 'home'],
+      ...(next() ? [['open:' + next().id, 'Open next', 'arrow']] : []),
       ['settings', 'Settings', 'gear'],
     ];
     if (current && prefix === '>') {
@@ -503,9 +534,12 @@ function find(key, returning) {
   }
   mode = key === 'find' ? '' : key;
   const labels = { find: 'Find or start work', pick: 'New task', newSession: 'New session', primary: 'New session in primary' };
+  const hint = mode ? 'Choose a workspace…' : 'Search workspaces, sessions, or commands…';
   sheet(
     labels[key],
-    `<input id="query" aria-label="Search" autofocus placeholder="${mode ? 'Choose a workspace…' : 'Search or type @, #, >'}" value="${escapeText(search)}">${mode ? '' : '<small class="desktop">↑ ↓ Select · Enter Open · → Workspace actions</small><small>@ sessions · # workspaces · &gt; commands</small>'}<div id="results"></div>${mode ? '' : btn('archives', archives ? 'Hide archived' : 'Include archived', 'text')}`,
+    `<div class="paletteSearch">${icon('search')}<input id="query" aria-label="Search" autofocus placeholder="${hint}" value="${escapeText(search)}"></div>
+    <div id="results"></div>
+    ${mode ? '' : `<div class="commandHints"><span class="desktop"><kbd>↑ ↓</kbd> select <kbd>↵</kbd> open <kbd>→</kbd> actions</span><span># workspaces · @ sessions · &gt; commands</span>${btn('archives', archives ? 'Hide archived' : 'Include archived', 'text')}</div>`}`,
   );
   $('#query').setSelectionRange(search.length, search.length);
   results();
@@ -570,7 +604,7 @@ function actionList(key, id) {
     s = getSession(id);
   switch (key) {
     case 'filterMenu':
-      return ['Filter tasks', option('filter:', 'All workspaces') + Array.from(primaries.filter(capable), (w) => option('filter:' + w.id, w.name, ownerPath(w), 'repo')).join('')];
+      return ['Filter tasks', option('filter:', 'All workspaces') + Array.from(primaries.filter(capable), (w) => option('filter:' + w.id, w.name, ownerPath(w), w.kind)).join('')];
     case 'apps':
       return ['Apps', apps.map((a) => option('external', a, 'Open in new tab', 'grid')).join('')];
     case 'settings':
@@ -580,10 +614,25 @@ function actionList(key, id) {
           option('external', 'Appearance, accounts & files', '', 'gear') +
           option('external', 'Manage Apps', '', 'grid'),
       ];
+    case 'rotation': {
+      const task = getTask(s.where);
+      const whole = task && s.state === 'Done' && historyFor(s.where).every((row) => row.archived || row === s);
+      return [
+        s.name,
+        option('external', 'Invite to chat', '', 'invite') +
+          (s.state === 'Parked' ? option('unpark:' + id, 'Unpark session', '', 'Parked') : option('park:' + id, 'Park session', '', 'Parked')) +
+          option('detach:' + id, 'Close session', '', 'close') +
+          option((whole ? 'decision:' : 'archiveSession:') + id, whole ? 'Archive entire task' : 'Archive session', '', 'archive') +
+          '<hr>' +
+          option('external', 'Copy session ID', '', 'copy') +
+          option('external', 'Copy session file', '', 'copy') +
+          (task ? '' : option('external', 'Delete session', '', 'delete')),
+      ];
+    }
     case 'options':
       return [
         s.name,
-        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…') : ''}${option('rename:' + id, 'Rename…')}${option('external', 'View session changes')}${s.state === 'Done' ? option('decision:' + id, 'Review completion') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…')}`,
+        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation', 'close') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…', '', 'invite') : ''}${option('rename:' + id, 'Rename…', '', 'rename')}${option('external', 'View session changes', '', 'branch')}${s.state === 'Done' ? option('decision:' + id, 'Review completion') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…', '', 'delete')}`,
       ];
     case 'park':
       return ['Park session', option('pause:' + id, 'Until I return it') + option('pause:' + id, 'For one hour') + option('external', 'Until selected tasks are archived…')];
@@ -593,12 +642,12 @@ function actionList(key, id) {
         option('workspace', 'Create workspace…', '', 'plus') +
           option('folders', folders ? 'Recent first' : 'Group by folder', '', 'folder') +
           option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') +
-          option('inactive', 'Archive inactive sessions…'),
+          option('inactive', 'Archive inactive sessions…', '', 'archive'),
       ];
     case 'manage':
       return [
         p.name,
-        `${capable(p) ? option('create:' + id, 'New task…', '', 'task') : ''}${option('start:' + id, 'New session in primary', ownerPath(p), 'session')}${option('favorite:' + id, p.fav ? 'Remove favorite' : 'Favorite', '', 'star')}${option('tags:' + id, 'Edit tags…', p.tags.join(', '))}${option('external', 'Edit AGENTS.md…')}${['hub', 'team'].includes(p.kind) ? option('external', 'Manage members…') : ''}${option('archivePrimary:' + id, p.archived ? 'Restore workspace' : 'Archive workspace…', '', 'archive')}`,
+        `${capable(p) ? option('create:' + id, 'New task…', '', 'task') : ''}${option('start:' + id, 'New session in primary', ownerPath(p), 'session')}${option('favorite:' + id, p.fav ? 'Remove favorite' : 'Favorite', '', 'star')}${option('tags:' + id, 'Edit tags…', p.tags.join(', '), 'tag')}${option('external', 'Edit AGENTS.md…', '', 'Drafts')}${['hub', 'team'].includes(p.kind) ? option('external', 'Manage members…', '', 'network') : ''}${option('archivePrimary:' + id, p.archived ? 'Restore workspace' : 'Archive workspace…', '', 'archive')}`,
       ];
   }
 }
@@ -695,7 +744,7 @@ function act(action, returning = false, trigger) {
     return dismiss();
   }
   if (previous && previous !== action) {
-    stack.push({ action: previous, search, highlight, top: $('.sheetbody')?.scrollTop ?? 0 });
+    stack.push({ action: previous, search, highlight, top: ($('#results') ?? $('.sheetbody'))?.scrollTop ?? 0 });
   }
   activeDialog = action;
   if (menu) {
@@ -712,8 +761,12 @@ function act(action, returning = false, trigger) {
     case 'create':
     case 'stack':
       return taskForm(t?.owner ?? id, t?.id);
+    case 'working':
+      return sheet('Working', queue(['Working']));
+    case 'done':
+      return sheet('Done', queue(['Done']));
     case 'queue':
-      return sheet('Your queue', queue() + btn('newSession', 'New session…', 'text'));
+      return sheet('Your rotation', btn('newSession', icon('plus') + 'New…', 'option') + queue(['Waiting', 'Parked', 'Drafts']));
     case 'home':
       current = '';
       break;
@@ -875,6 +928,9 @@ function act(action, returning = false, trigger) {
       getSession(current).locked = locked;
       notice(locked ? 'Locked here' : 'Unlocked');
       break;
+    case 'unpark':
+      s.state = s.was || 'Waiting';
+      break;
     case 'pause':
       s.was = s.state;
       s.state = 'Parked';
@@ -990,6 +1046,13 @@ function submit(event) {
   dismiss();
   render();
 }
+$('#frame').addEventListener('contextmenu', (event) => {
+  const row = event.target.closest('.qrow');
+  if (row) {
+    event.preventDefault();
+    row.querySelector('.glyph').click();
+  }
+});
 $('#frame').addEventListener('click', (event) => {
   if (event.target.closest('.finder') && !event.target.closest('button')) {
     $('#homeQuery').focus();
@@ -1001,6 +1064,13 @@ $('#frame').addEventListener('click', (event) => {
     }
     if (target.matches('#workspaceActions button')) {
       highlight = [...target.parentElement.children].indexOf(target);
+    }
+    if (target.closest('.rotationSheet footer')) {
+      const same = activeDialog === target.dataset.act;
+      dismiss();
+      if (same) {
+        return;
+      }
     }
     act(target.dataset.act, false, target);
   } else if (event.target.matches('.shade')) {
@@ -1016,7 +1086,7 @@ $('#frame').addEventListener('input', (event) => {
   if (el.id === 'query') {
     search = el.value;
     highlight = -1;
-    $('.sheetbody').scrollTop = 0;
+    $('#results').scrollTop = 0;
     results();
   }
   if (el.name === 'base') {
@@ -1036,6 +1106,19 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   const k = event.key;
+  const railRow = event.target.closest('.railbody .qrow');
+  if (railRow && k === 'F10' && event.shiftKey) {
+    event.preventDefault();
+    railRow.querySelector('.glyph').click();
+    return;
+  }
+  if (railRow && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(k)) {
+    event.preventDefault();
+    const rows = [...document.querySelectorAll('.railbody .qrow')];
+    const i = k === 'Home' ? 0 : k === 'End' ? rows.length - 1 : rows.indexOf(railRow) + (k === 'ArrowDown' ? 1 : -1);
+    rows[i]?.querySelector('.go').focus();
+    return;
+  }
   if (menuTrigger && (k === 'Escape' || k === 'Tab')) {
     closeMenu(true);
     if (k === 'Escape') {
