@@ -1,9 +1,8 @@
 import { appendFile, mkdtemp, writeFile, rm, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect, vi, onTestFinished } from 'vitest';
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { createTaskExtension, readTaskTranscript } from './task-runtime.js';
+import { describe, it, expect, onTestFinished } from 'vitest';
+import { readTaskTranscript } from './task-runtime.js';
 
 async function transcriptFile(entries: Array<unknown>) {
   const dir = await mkdtemp(join(tmpdir(), 'task-transcript-'));
@@ -16,17 +15,6 @@ async function transcriptFile(entries: Array<unknown>) {
 }
 
 describe('task agent runtime', () => {
-  it('marks only the task at the calling cwd, with optional landed evidence', async () => {
-    const registerTool = vi.fn(),
-      request = vi.fn().mockResolvedValue({});
-    await createTaskExtension({ getByPath: (path) => (path === '/task' ? { id: 'owned' } : undefined), request })({ registerTool } as unknown as ExtensionAPI);
-    const tool = registerTool.mock.calls[0][0];
-    await tool.execute('call', { landed: [{ name: 'pimote', commit: 'a'.repeat(40) }] }, undefined, undefined, { cwd: '/task' });
-    expect(request).toHaveBeenCalledWith({ op: 'ready', id: 'owned', landed: { pimote: 'a'.repeat(40) } });
-    const blocked = await tool.execute('call', {}, undefined, undefined, { cwd: '/wrong' });
-    expect(blocked.isError).toBe(true);
-    expect(request).toHaveBeenCalledTimes(1);
-  });
   it('reads only the active conversation from disk without running a session or exposing hidden text', async () => {
     const { path, cwd } = await transcriptFile([
       { type: 'message', id: 'a', parentId: null, message: { role: 'user', content: 'Question' } },

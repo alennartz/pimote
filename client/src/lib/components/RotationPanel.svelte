@@ -1,0 +1,198 @@
+<script lang="ts">
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import Plus from '@lucide/svelte/icons/plus';
+  import X from '@lucide/svelte/icons/x';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import InviteToChatDialog from './InviteToChatDialog.svelte';
+  import RotationActions from './RotationActions.svelte';
+  import RotationGroups from './RotationGroups.svelte';
+  import RotationParking from './RotationParking.svelte';
+  import type { Entry, Panel, View } from './rotation-view.js';
+
+  let { view, panel = $bindable(), onBar = false }: { view: View; panel: Panel | null; onBar?: boolean } = $props();
+  let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
+  let deleting = $state.raw<Entry | null>(null);
+  let deleteError = $state('');
+  let busy = $state(false);
+  const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
+  const title = $derived(
+    panel?.kind === 'actions'
+      ? target?.name
+      : panel?.kind === 'park'
+        ? target?.row?.park
+          ? 'Unpark session'
+          : 'Park session'
+        : panel?.kind === 'working'
+          ? 'Working'
+          : panel?.kind === 'done'
+            ? 'Done'
+            : 'Your rotation',
+  );
+
+  $effect(() => {
+    if (panel && 'id' in panel && !target) dismiss();
+  });
+
+  function dismiss() {
+    panel = null;
+  }
+
+  function menu(entry: Entry) {
+    panel = { kind: 'actions', id: entry.id };
+  }
+
+  async function deleteSession(entry: Entry) {
+    busy = true;
+    try {
+      const result = await connection.send({ type: 'delete_session', sessionId: entry.id, workspacePath: entry.session.workspacePath });
+      if (!result.success) throw new Error(result.error || 'Could not delete session.');
+      deleting = null;
+    } catch (error) {
+      deleteError = error instanceof Error ? error.message : 'Could not delete session.';
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** The bar and composer stay outside the sheet, even as the keyboard moves them. */
+  function anchor(sheet: HTMLElement) {
+    const trigger = document.activeElement;
+    const bar = document.querySelector<HTMLElement>('[data-rotation-bar]');
+    const measure = () => {
+      sheet.style.height = `${Math.max(0, bar?.getBoundingClientRect().top ?? innerHeight)}px`;
+    };
+    const observer = new ResizeObserver(measure);
+    for (const el of [bar, bar?.closest('main'), document.querySelector('#session-composer')]) if (el) observer.observe(el);
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    function outside(event: PointerEvent) {
+      if (!(event.target instanceof Node) || sheet.contains(event.target) || (onBar && bar?.contains(event.target))) return;
+      dismiss();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      dismiss();
+      if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+    }
+    window.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', escape);
+    sheet.querySelector<HTMLElement>('[role=dialog]')?.focus({ preventScroll: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+      window.removeEventListener('pointerdown', outside);
+      window.removeEventListener('keydown', escape);
+    };
+  }
+</script>
+
+{#snippet contents()}
+  {#if panel?.kind === 'queue'}
+    <div class="border-border flex items-center border-b pb-1.5">
+      <Button
+        class="h-11 flex-1 justify-start"
+        variant="ghost"
+        onclick={() => {
+          dismiss();
+          openRotationLauncher();
+        }}
+      >
+        <Plus /> New…
+      </Button>
+      {#if view.current}
+        {@const current = view.current}
+        <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
+      {/if}
+    </div>
+    <RotationGroups {view} groups={['waiting', 'parked', 'draft']} {menu} {dismiss} surface="bg-popover" />
+  {:else if panel?.kind === 'done' || panel?.kind === 'working'}
+    <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} surface="bg-popover" />
+  {:else if target}
+    {@const entry = target}
+    {#key entry.id}
+      {#if panel?.kind === 'actions'}
+        <RotationActions
+          {entry}
+          {dismiss}
+          invite={(users) => {
+            invitation = { sessionId: entry.id, users };
+            dismiss();
+          }}
+          confirmDelete={() => {
+            deleteError = '';
+            deleting = entry;
+            dismiss();
+          }}
+          parking={() => (panel = { kind: 'park', id: entry.id })}
+        />
+      {:else}
+        <RotationParking {entry} {dismiss} />
+      {/if}
+    {/key}
+  {/if}
+{/snippet}
+
+{#if panel}
+  {#if isMobileViewport()}
+    <div class="fixed inset-x-0 top-0 z-40 flex items-end overflow-hidden bg-black/45" {@attach anchor}>
+      <button class="absolute inset-0" tabindex="-1" aria-label="Close sheet" onclick={dismiss}></button>
+      <div
+        class="bg-popover text-popover-foreground border-border motion-safe:animate-in motion-safe:slide-in-from-bottom relative max-h-[96%] w-full overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 p-3 pt-1.5 text-sm shadow-xl outline-none motion-safe:duration-200"
+        role="dialog"
+        data-rotation-menu
+        aria-label={title}
+        tabindex="-1"
+      >
+        <div class="flex items-center gap-2 pl-2">
+          <h2 class="min-w-0 flex-1 truncate text-base font-semibold">{title}</h2>
+          <Button variant="ghost" class="text-muted-foreground size-11" aria-label="Dismiss" onclick={dismiss}><X /></Button>
+        </div>
+        {@render contents()}
+      </div>
+    </div>
+  {:else}
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) dismiss();
+      }}
+    >
+      <Dialog.Content data-rotation-menu class="bg-popover gap-2 sm:max-w-[440px]">
+        <Dialog.Header><Dialog.Title class="truncate pr-8">{title}</Dialog.Title></Dialog.Header>
+        <div>{@render contents()}</div>
+      </Dialog.Content>
+    </Dialog.Root>
+  {/if}
+{/if}
+
+{#if invitation}
+  <InviteToChatDialog {...invitation} onClose={() => (invitation = null)} />
+{/if}
+{#if deleting}
+  {@const entry = deleting}
+  <Dialog.Root
+    open
+    onOpenChange={(open) => {
+      if (!open && !busy) deleting = null;
+    }}
+  >
+    <Dialog.Content showCloseButton={false}>
+      <Dialog.Header>
+        <Dialog.Title>Delete session</Dialog.Title>
+        <Dialog.Description>This will permanently delete “{entry.name}”. This cannot be undone.</Dialog.Description>
+      </Dialog.Header>
+      {#if deleteError}<p class="text-destructive" role="alert">{deleteError}</p>{/if}
+      <Dialog.Footer>
+        <Button variant="outline" disabled={busy} onclick={() => (deleting = null)}>Cancel</Button>
+        <Button variant="destructive" disabled={busy} onclick={() => void deleteSession(entry)}>Delete</Button>
+      </Dialog.Footer>
+    </Dialog.Content>
+  </Dialog.Root>
+{/if}

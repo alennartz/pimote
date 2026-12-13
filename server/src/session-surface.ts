@@ -227,6 +227,8 @@ export interface SessionSurfaceOptions {
   capabilities?: SessionSurfaceCapabilities;
   interaction?: SessionInteractionState;
   connectedUsers?: () => ReadonlyArray<string>;
+  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationPending?: (pending: boolean) => void;
   beforeAbort?: () => void;
   sendToClient?: (clientId: string, event: PimoteSurfaceEvent) => boolean;
   /** Share an existing event buffer with a root session slot. */
@@ -721,6 +723,8 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     options.kind === 'root' && typeof manager?.getBranch === 'function' && appendCustomEntry && recall && nativeQueueIds && native.clearQueuedUserMessages
       ? new SessionChat({
           connectedUsers: options.connectedUsers ?? (() => []),
+          rotationDispatch: options.rotationDispatch,
+          rotationPending: options.rotationPending,
           busy: () => Boolean(native.isStreaming || native.isCompacting || navigation.inProgress),
           streaming: () => Boolean(native.isStreaming),
           admit,
@@ -849,26 +853,29 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     return event;
   };
 
+  function syncQueue(input: Extract<IncomingSdkEvent, { type: 'queue_update' }>) {
+    const legacy = chat
+      ? {
+          ...input,
+          steering: native.getSteeringMessages?.({ legacyOnly: true }) ?? input.steering,
+          followUp: native.getFollowUpMessages?.({ legacyOnly: true }) ?? input.followUp,
+        }
+      : input;
+    const users = QUEUE_KINDS.flatMap((kind) => ownership.syncFromPi(kind, legacy[kind]));
+    if (users.length && options.kind === 'root') {
+      options.rotationDispatch?.([...new Set(users)]);
+    }
+    chat?.refreshQueue(input.steering.length + input.followUp.length);
+    return legacy;
+  }
+
   const mapAndReceive = (input: IncomingSdkEvent): void => {
     if (closed) {
       return;
     }
-    const sdkEvent =
-      chat && input.type === 'queue_update'
-        ? {
-            ...input,
-            steering: native.getSteeringMessages?.({ legacyOnly: true }) ?? input.steering,
-            followUp: native.getFollowUpMessages?.({ legacyOnly: true }) ?? input.followUp,
-          }
-        : input;
-    if (sdkEvent.type === 'queue_update') {
-      for (const kind of QUEUE_KINDS) {
-        ownership.syncFromPi(kind, sdkEvent[kind]);
-      }
-      chat?.refreshQueue();
-    }
+    const sdkEvent = input.type === 'queue_update' ? syncQueue(input) : input;
     if (sdkEvent.type === 'queued_user_message_taken') {
-      chat?.refreshQueue();
+      chat?.takeQueuedMessage(sdkEvent.submission.id);
       return;
     }
     if (sdkEvent.type === 'message_persisted') {
@@ -974,7 +981,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       options.beforeAbort?.();
     }
     const queueOptions = chat && !abort ? { preserveSubmissions: true } : undefined;
-    const drained = native.clearQueuedUserMessages?.(queueOptions) ?? options.session.clearQueue(queueOptions);
+    const drained = ownership.discard(() => native.clearQueuedUserMessages?.(queueOptions) ?? options.session.clearQueue(queueOptions));
     const drafts = attributeDrained(owners, drained, clientId, (id) => chat?.queuedDraft(id));
     for (const [sender, texts] of drafts) {
       if (sender !== clientId && !sendDrafts(sender, texts)) {
@@ -1063,6 +1070,32 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         ensure('compact');
         return { result: await session.compact(input.message.trim().slice('/compact'.length).trim() || undefined) };
       }
+      const send = async (images: PromptOptions['images']) => {
+        const sender = options.kind === 'root' ? caller?.username : undefined;
+        const queueKind = input.delivery === 'steer' ? 'steering' : 'followUp';
+        const extension = slash && native.extensionRunner?.getCommand?.(slash);
+        const intent = !extension && (caller?.clientId || sender) ? ownership.intend(queueKind, caller?.clientId, input.message, sender) : undefined;
+        const context = slash ? undefined : chat?.contextForDirectPrompt();
+        let queued = false;
+        try {
+          const outcome = await dispatchPrompt(session, input.message, { images, streamingBehavior: input.delivery, nextTurnMessages: context?.map(userMessageForPost) }, () => {
+            if (chat) {
+              chat.registerStartingPosts(context ?? [], sender);
+            } else if (sender && !closed) {
+              options.rotationDispatch?.([sender]);
+            }
+            if (!slash && input.clientMessageId !== undefined) {
+              eventBuffer.expectPromptEcho(input.clientMessageId);
+            }
+          });
+          queued = outcome === 'queued';
+          return outcome;
+        } finally {
+          if (intent && !queued) {
+            ownership.cancel(intent);
+          }
+        }
+      };
       if (slash) {
         // Extension commands can wait on a dialog after the caller receives its response.
         const release = interaction.promptAdmission.reserve(bytes);
@@ -1070,7 +1103,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           const images = await resolveImageInputs(input.images);
           assertOpen();
           assertCurrentView();
-          void Promise.resolve(session.prompt(input.message, { images, streamingBehavior: input.delivery }))
+          void send(images)
             .catch((error: unknown) => console.error('[SessionSurface] command failed:', error))
             .finally(release);
           return undefined;
@@ -1084,37 +1117,17 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         assertOpen();
         assertCurrentView();
         ensurePrompt();
-        const queueKind = input.delivery === 'steer' ? 'steering' : 'followUp';
-        const intent = caller?.clientId ? ownership.intend(queueKind, caller.clientId, input.message) : undefined;
-        const context = chat?.contextForDirectPrompt();
-        try {
-          const before = participation ? session.sessionManager.getLeafId() : null;
-          const outcome = await dispatchPrompt(session, input.message, { images, streamingBehavior: input.delivery, nextTurnMessages: context?.map(userMessageForPost) }, () => {
-            if (context) {
-              chat?.registerStartingPosts(context);
-            }
-            if (input.clientMessageId !== undefined) {
-              eventBuffer.expectPromptEcho(input.clientMessageId);
-            }
-          });
-          if (intent && outcome !== 'queued') {
-            ownership.cancel(intent);
+        const before = participation ? session.sessionManager.getLeafId() : null;
+        const outcome = await send(images);
+        if (participation) {
+          const branch = outcome === 'started' ? session.sessionManager.getBranch() : [];
+          const after = before ? branch.findIndex((entry) => entry.id === before) + 1 : 0;
+          const entryId = branch.slice(after).find((entry) => entry.type === 'message' && entry.message.role === 'user')?.id ?? before;
+          if (entryId) {
+            await participation.participate(session, entryId);
           }
-          if (participation) {
-            const branch = outcome === 'started' ? session.sessionManager.getBranch() : [];
-            const after = before ? branch.findIndex((entry) => entry.id === before) + 1 : 0;
-            const entryId = branch.slice(after).find((entry) => entry.type === 'message' && entry.message.role === 'user')?.id ?? before;
-            if (entryId) {
-              await participation.participate(session, entryId);
-            }
-          }
-          return { outcome };
-        } catch (error) {
-          if (intent) {
-            ownership.cancel(intent);
-          }
-          throw error;
         }
+        return { outcome };
       }, bytes);
     };
 
@@ -1191,12 +1204,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
 
     switch (command.type) {
-      case 'dequeue_steering':
+      case 'dequeue_steering': {
         ensure('steer');
-        if (command.message !== undefined) {
-          return dequeueSteeringMessage(command.message);
-        }
-        return drainQueues(caller?.clientId ?? '');
+        const { message } = command;
+        return message === undefined ? drainQueues(caller?.clientId ?? '') : ownership.discard(() => dequeueSteeringMessage(message));
+      }
       case 'abort': {
         ensure('stop');
         if (options.kind === 'child' && !options.stop) {

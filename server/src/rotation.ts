@@ -1,0 +1,352 @@
+import { randomUUID } from 'node:crypto';
+import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
+import { mapWithConcurrency } from './concurrency.js';
+import type { UserProfiles } from './user-profiles.js';
+
+type Archive = Extract<RotationAction, { op: 'archive' }>;
+type Advance = Extract<RotationEvent, { type: 'rotation_advance' }>;
+type Tasks = RotationSnapshot['tasks'];
+interface RotationPorts {
+  profiles: UserProfiles;
+  facts: { get(id: string): RotationFact | undefined };
+  tasks(): Tasks;
+  cleanup: {
+    summary(path: string): Promise<RotationRow['task']>;
+    affected(path: string, request: Archive): Promise<Array<string>>;
+    commit(path: string, request: Archive, admit: () => void): Promise<void>;
+  };
+  participants(ids: Array<string>): Array<string>;
+  emit(user: string, event: RotationEvent): void;
+}
+interface Pending {
+  request: Archive;
+  path: string;
+  state: RotationArchive;
+  timer?: NodeJS.Timeout;
+  committing: boolean;
+  admitted: boolean;
+}
+const grace = 15_000;
+const priority = { waiting: 0, done: 1, working: 2, draft: 3 };
+function order(a: RotationRow, b: RotationRow) {
+  return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
+}
+function expired(park: RotationPark, active: ReadonlySet<string>, now: number) {
+  if (park.kind === 'until') {
+    return park.at <= now;
+  }
+  return park.kind === 'tasks' && park.taskIds.every((id) => !active.has(id));
+}
+
+/** Session facts are shared. Navigation receipts and deferrals belong to one profile. */
+export class Rotation {
+  private readonly pending = new Map<string, Pending>();
+  private readonly wakes = new Map<string, NodeJS.Timeout>();
+  private readonly summaries = new Map<string, { read: Promise<RotationRow['task']>; expires: number }>();
+  private readonly users: UserProfiles;
+  constructor(private readonly ports: RotationPorts) {
+    this.users = ports.profiles;
+  }
+
+  private invalidate(user: string) {
+    this.ports.emit(user, { type: 'rotation_changed' });
+  }
+  private advance(user: string, sourceId: string, reason: Advance['reason']) {
+    if (this.users.autoAdvance(user)) {
+      this.ports.emit(user, { type: 'rotation_advance', sourceId, reason });
+    }
+  }
+  private interested(ids: Array<string>, path?: string) {
+    return this.users.holders(new Set(ids), path);
+  }
+  private archivesFor(ids: ReadonlySet<string>) {
+    return Array.from(this.pending.values(), (item) => item.state).filter((a) => a.sessionIds.some((id) => ids.has(id)));
+  }
+  private announce(item: Pending, error?: string) {
+    const recipients = new Set([item.state.by, ...this.interested(item.state.sessionIds)]);
+    for (const user of recipients) {
+      this.ports.emit(user, { type: 'rotation_archives', archives: this.archivesFor(new Set(this.users.order(user))) });
+      this.invalidate(user);
+      if (error) {
+        this.ports.emit(user, { type: 'rotation_error', message: error });
+      }
+    }
+  }
+  changed(id: string, path?: string) {
+    if (path) {
+      this.summaries.delete(path);
+    }
+    for (const item of this.pending.values()) {
+      const scopeChanged = item.state.sessionIds.includes(id) || (item.state.scope === 'task' && item.path === path);
+      if (!item.admitted && scopeChanged) {
+        this.remove(item, 'Archive cancelled because the work changed.');
+      }
+    }
+    for (const user of this.interested([id], path)) {
+      this.invalidate(user);
+    }
+  }
+  async tasksChanged() {
+    this.summaries.clear();
+    const active = new Set(this.ports.tasks().map((t) => t.id));
+    const writes: Array<Promise<void>> = [];
+    for (const { name } of this.users.summaries()) {
+      // Capture a one-shot release even if the task is restored before the next visit.
+      for (const pref of this.users.schedule(name)) {
+        if (pref.park?.kind === 'tasks' && expired(pref.park, active, Date.now())) {
+          writes.push(this.users.scheduleSession(name, { ...pref, park: undefined }));
+        }
+      }
+      this.invalidate(name);
+    }
+    await Promise.all(writes);
+  }
+
+  /** Display only; archive admission always re-reads membership and checks the decision token. */
+  private summary(path: string) {
+    const existing = this.summaries.get(path);
+    if (existing && existing.expires > Date.now()) {
+      return existing.read;
+    }
+    const read = this.ports.cleanup.summary(path).catch((error: unknown) => {
+      if (this.summaries.get(path)?.read === read) {
+        this.summaries.delete(path);
+      }
+      throw error;
+    });
+    this.summaries.set(path, { read, expires: Date.now() + 30_000 });
+    return read;
+  }
+  private scheduleWake(user: string) {
+    clearTimeout(this.wakes.get(user));
+    this.wakes.delete(user);
+    let next = Infinity;
+    for (const { park } of this.users.schedule(user)) {
+      if (park?.kind === 'until') {
+        next = Math.min(next, park.at);
+      }
+    }
+    if (!Number.isFinite(next)) {
+      return;
+    }
+    this.wakes.set(
+      user,
+      setTimeout(
+        () => {
+          this.wakes.delete(user);
+          this.invalidate(user);
+        },
+        Math.min(2_147_483_647, Math.max(0, next - Date.now())),
+      ).unref(),
+    );
+  }
+  async snapshot(user: string): Promise<RotationSnapshot> {
+    const tasks = this.ports.tasks();
+    const active = new Set(tasks.map((t) => t.id));
+    const taskPaths = new Set(tasks.map((t) => t.path));
+    const now = Date.now();
+    const refs = this.users.get(user);
+    const ids = new Set(refs.map((s) => s.sessionId));
+    const preferences = new Map(this.users.schedule(user).map((x) => [x.sessionId, x]));
+    const writes: Array<Promise<void>> = [];
+    for (const [id, pref] of preferences) {
+      if (pref.park && expired(pref.park, active, now)) {
+        const next = { ...pref, park: undefined };
+        preferences.set(id, next);
+        writes.push(this.users.scheduleSession(user, next));
+      }
+    }
+    this.scheduleWake(user);
+    await Promise.all(writes);
+    const summaries = new Map<string, RotationRow['task']>();
+    const paths = new Set(refs.flatMap(({ workspacePath }) => (taskPaths.has(workspacePath) ? [workspacePath] : [])));
+    await mapWithConcurrency([...paths], 4, async (path) => {
+      // A missing or changing checkout must not take the rest of the rotation offline.
+      // A task without a fresh token cannot be archived.
+      try {
+        summaries.set(path, await this.summary(path));
+      } catch {
+        summaries.set(path, undefined);
+      }
+    });
+    const rows = refs.map(({ sessionId, workspacePath }): RotationRow => {
+      const pref = preferences.get(sessionId);
+      const fact = this.ports.facts.get(sessionId);
+      return {
+        sessionId,
+        workspacePath,
+        phase: fact?.phase ?? 'draft',
+        since: fact?.since ?? 0,
+        revision: fact?.revision ?? '',
+        park: pref?.park,
+        locked: pref?.locked,
+        task: summaries.get(workspacePath),
+      };
+    });
+    const archives = this.archivesFor(ids);
+    return { rows: rows.sort(order), archives, tasks, autoAdvance: this.users.autoAdvance(user) };
+  }
+  async dispatch(id: string, users: ReadonlyArray<string>) {
+    await Promise.all(
+      [...new Set(users)].map(async (user) => {
+        if (!this.users.hasOpenSession(user, id) || !this.users.autoAdvance(user)) {
+          return;
+        }
+        const pref = this.users.schedule(user).find((p) => p.sessionId === id);
+        if (pref?.locked) {
+          if (!pref.dispatched) {
+            await this.users.scheduleSession(user, { ...pref, dispatched: true });
+          }
+          return;
+        }
+        this.advance(user, id, 'dispatch');
+      }),
+    );
+  }
+  async action(user: string, action: RotationAction): Promise<void> {
+    if (action.op === 'auto') {
+      await this.users.setAutoAdvance(user, action.enabled);
+      this.invalidate(user);
+      return;
+    }
+    if (action.op === 'control') {
+      return this.control(user, action);
+    }
+    const { sessionId } = action;
+    const ref = this.users.get(user).find((r) => r.sessionId === sessionId);
+    if (!ref) {
+      throw new Error('Open this session first');
+    }
+    if (action.op === 'archive') {
+      return this.archive(user, ref.workspacePath, action);
+    }
+    const pref = this.users.schedule(user).find((p) => p.sessionId === sessionId) ?? { sessionId };
+    if (action.op === 'lock') {
+      if (!!pref.locked === action.locked) {
+        return;
+      }
+      await this.users.scheduleSession(user, { ...pref, locked: action.locked, dispatched: false });
+      this.invalidate(user);
+      if (!action.locked && pref.dispatched) {
+        this.advance(user, sessionId, 'unlock');
+      }
+      return;
+    }
+    const { park } = action;
+    if (park?.kind === 'tasks') {
+      const choices = new Set(
+        this.ports
+          .tasks()
+          .filter((t) => t.path !== ref.workspacePath)
+          .map((t) => t.id),
+      );
+      if (!park.taskIds.every((id) => choices.has(id))) {
+        throw new Error('Choose active tasks other than this session’s task');
+      }
+    }
+    if (park?.kind === 'until' && park.at <= Date.now()) {
+      throw new Error('Choose a time in the future');
+    }
+    await this.users.scheduleSession(user, { ...pref, park: park ?? undefined });
+    this.scheduleWake(user);
+    this.invalidate(user);
+    if (park) {
+      this.advance(user, sessionId, 'park');
+    }
+  }
+
+  /** Older clients and manager tools cannot participate in a shared countdown. */
+  assertManualArchive(id: string, actor?: string) {
+    const shared = this.ports.participants([id]);
+    if ([...this.pending.values()].some((item) => item.state.sessionIds.includes(id)) || shared.some((user) => user !== actor)) {
+      throw new Error('Archive from the session queue so everyone with the session open can respond.');
+    }
+  }
+
+  private async archive(by: string, path: string, request: Archive) {
+    this.summaries.delete(path);
+    const sessionIds = await this.ports.cleanup.affected(path, request);
+    const ids = new Set(sessionIds);
+    if (!ids.has(request.sessionId) || !this.users.hasOpenSession(by, request.sessionId)) {
+      throw new Error('The session changed. Refresh and try again.');
+    }
+    for (const item of this.pending.values()) {
+      if (item.state.sessionIds.some((id) => ids.has(id))) {
+        throw new Error('Archive already in progress');
+      }
+    }
+    const state = { id: randomUUID(), sessionIds, scope: request.scope, by, deadline: Date.now() + grace, held: false };
+    const item: Pending = { state, request, path, committing: false, admitted: false };
+    this.pending.set(state.id, item);
+    if (!this.ports.participants(sessionIds).some((user) => user !== by)) {
+      return this.commit(item, true);
+    }
+    this.arm(item);
+  }
+  private arm(item: Pending) {
+    item.timer = setTimeout(
+      () => {
+        void this.commit(item, false).catch((error: unknown) => this.announce(item, error instanceof Error ? error.message : 'Could not archive'));
+      },
+      Math.max(0, item.state.deadline - Date.now()),
+    ).unref();
+    this.announce(item);
+  }
+  private remove(item: Pending, reason?: string) {
+    clearTimeout(item.timer);
+    if (this.pending.delete(item.state.id)) {
+      this.announce(item, reason);
+    }
+  }
+  private async control(user: string, cmd: Extract<RotationAction, { op: 'control' }>) {
+    const item = this.pending.get(cmd.id);
+    if (!item || item.committing || !this.ports.participants(item.state.sessionIds).includes(user)) {
+      throw new Error('Archive no longer available');
+    }
+    clearTimeout(item.timer);
+    switch (cmd.action) {
+      case 'cancel':
+        this.remove(item);
+        return;
+      case 'now':
+        return this.commit(item, false);
+      case 'hold':
+        item.state = { ...item.state, held: true };
+        this.announce(item);
+        return;
+      case 'resume':
+        if (item.state.held) {
+          item.state = { ...item.state, held: false, deadline: Date.now() + grace };
+        }
+        this.arm(item);
+        return;
+    }
+  }
+  private async commit(item: Pending, solo: boolean) {
+    item.committing = true;
+    try {
+      await this.ports.cleanup.commit(item.path, item.request, () => {
+        if (!this.pending.has(item.state.id)) {
+          throw new Error('Archive cancelled');
+        }
+        if (solo && this.ports.participants(item.state.sessionIds).some((name) => name !== item.state.by)) {
+          throw new Error('Another user joined. Retry to allow coordination.');
+        }
+        item.admitted = true;
+      });
+      this.advance(item.state.by, item.request.sessionId, 'archive');
+    } finally {
+      this.remove(item);
+    }
+  }
+  dispose() {
+    for (const timer of this.wakes.values()) {
+      clearTimeout(timer);
+    }
+    for (const item of this.pending.values()) {
+      clearTimeout(item.timer);
+    }
+    this.wakes.clear();
+    this.pending.clear();
+  }
+}

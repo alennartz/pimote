@@ -36,7 +36,7 @@
   let sessionDisplayName = $derived(getSessionDisplayName(viewed ?? null));
 </script>
 
-<div class="bg-background text-foreground fixed inset-0 z-40 flex flex-col">
+<div data-rotation-protected class="bg-background text-foreground fixed inset-0 z-40 flex flex-col">
   <CallHeader {sessionDisplayName} {workspacePath} startedAt={voiceCallStore.state.startedAt} micMuted={voiceCallStore.state.micMuted} {agentState} {remoteAudioLevel} />
 
   <div class="flex min-h-0 flex-1 flex-col overflow-hidden">

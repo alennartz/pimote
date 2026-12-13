@@ -1,0 +1,359 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PimoteEvent, PimoteResponse, RotationRow, RotationSnapshot } from '@pimote/shared';
+import { connection } from './connection.svelte.js';
+import { sessionRegistry } from './session-registry.svelte.js';
+import { rotation } from './rotation.svelte.js';
+import '../nav.js';
+
+const browser = vi.hoisted(() => ({
+  page: { route: { id: '/' }, params: { sessionId: undefined as string | undefined } },
+  goto: vi.fn(),
+  listeners: new Set<(event: PimoteEvent) => void>(),
+}));
+vi.mock('$app/navigation', () => ({ goto: browser.goto }));
+vi.mock('$app/state', () => ({ page: browser.page, navigating: { to: null } }));
+vi.mock(import('./connection.svelte.js'), async (importOriginal) => {
+  const actual = await importOriginal();
+  vi.spyOn(actual.connection, 'onEvent').mockImplementation((listener) => {
+    browser.listeners.add(listener);
+    return () => browser.listeners.delete(listener);
+  });
+  return actual;
+});
+
+function row(sessionId: string, phase: RotationRow['phase'], since = 1): RotationRow {
+  return { sessionId, phase, since, revision: '1', workspacePath: `/work/${sessionId}` };
+}
+
+function emit(event: PimoteEvent) {
+  for (const listener of browser.listeners) {
+    listener(event);
+  }
+}
+
+const dispatch = { type: 'rotation_advance', reason: 'dispatch', sourceId: 'a' } as const;
+function submitHere() {
+  connection.onSubmission?.('a', Promise.resolve({ id: 'submitted', success: true }));
+}
+
+function dispatchHere() {
+  submitHere();
+  emit(dispatch);
+}
+
+const settle = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+let snapshot: RotationSnapshot;
+const send = vi.spyOn(connection, 'send');
+
+beforeEach(async () => {
+  vi.stubGlobal('document', { querySelector: vi.fn(() => null) });
+  connection.ready = true;
+  snapshot = { autoAdvance: true, rows: [row('a', 'working')], tasks: [], archives: [] };
+  send.mockImplementation(async (command) => ({ id: 'ok', success: true, data: command.type === 'get_rotation' ? snapshot : undefined }));
+  browser.goto.mockImplementation((url: string) => {
+    const id = url.split('/')[2];
+    browser.page.route.id = id ? '/sessions/[sessionId]' : url;
+    browser.page.params.sessionId = id;
+    if (id) {
+      sessionRegistry.adoptRouteView(id);
+    }
+    if (url === '/') {
+      sessionRegistry.adoptHomeRoute();
+    }
+    if (url === '/sessions') {
+      rotation.adoptIdleRoute();
+    }
+  });
+  for (const id of ['a', 'c', 'b', 'd']) {
+    sessionRegistry.addSession(id, `/work/${id}`, id);
+  }
+  rotation.select('a');
+  await rotation.refresh();
+  send.mockClear();
+  browser.goto.mockClear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionRegistry.adoptHomeRoute();
+  for (const session of sessionRegistry.activeSessions) {
+    sessionRegistry.removeSessionQuietly(session.sessionId);
+  }
+  rotation.dismissError();
+});
+
+describe('personal session rotation', () => {
+  it('leaves the reader alone until dispatch, then takes the first open, unparked item in queue order, not chip order', async () => {
+    snapshot.rows = [row('detached', 'waiting'), { ...row('d', 'waiting'), park: { kind: 'manual' } }, row('b', 'waiting', 20), row('c', 'done'), row('a', 'working')];
+    emit({ type: 'rotation_changed' });
+    await settle();
+    expect(rotation.snapshot.rows).toHaveLength(5);
+    expect(browser.goto).not.toHaveBeenCalled();
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+    expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', workspacePath: '/work/b', automatic: true });
+  });
+
+  it('lands on caught up, not Home, and wakes up for Done when no Waiting items are left', async () => {
+    snapshot.rows.push(row('b', 'draft'));
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+    expect(browser.page.route.id).toBe('/sessions');
+    expect(rotation.idle).toBe(true);
+    snapshot.rows = [row('c', 'done'), row('a', 'working')];
+    emit({ type: 'rotation_changed' });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+    expect(rotation.idle).toBe(false);
+  });
+
+  it('does not follow an automatic selection on another device or echo it on a later profile refresh', () => {
+    const facts = { selectedSessionId: 'b', orderVersion: 3, order: ['a', 'c', 'b'] };
+    connection.onUserSessionFacts?.({ ...facts, automatic: true });
+    connection.onUserSessionFacts?.(facts);
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'view_session' }));
+    connection.onUserSessionFacts?.({ ...facts, selectedSessionId: 'c' });
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it('only follows receipts submitted by this tab on this visit, including a delayed shared kickoff', async () => {
+    snapshot.rows.unshift(row('b', 'waiting'));
+    emit(dispatch);
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    submitHere();
+    rotation.select('b');
+    rotation.select('a');
+    emit(dispatch);
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    connection.onSubmission?.('a', Promise.resolve({ id: 'rejected', success: false }));
+    await settle();
+    emit(dispatch);
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('resumes a blocked idle wake after dialog dismissal without another queue event', async () => {
+    const dismiss = vi.fn();
+    vi.stubGlobal(
+      'MutationObserver',
+      class {
+        constructor(callback: () => void) {
+          dismiss.mockImplementation(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    dispatchHere();
+    await settle();
+    expect(rotation.idle).toBe(true);
+    vi.mocked(document.querySelector).mockReturnValue({ role: 'dialog' } as Element);
+    snapshot.rows.unshift(row('b', 'waiting'));
+    emit({ type: 'rotation_changed' });
+    await settle();
+    expect(rotation.idle).toBe(true);
+    vi.mocked(document.querySelector).mockReturnValue(null);
+    dismiss();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('does not act on a stale advance if the user navigated away and back while loading the queue', async () => {
+    const response = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(response.promise);
+    dispatchHere();
+    rotation.select('b');
+    rotation.select('a');
+    response.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+  });
+
+  it('does not displace a draft, an open dialog, or a different conversation', async () => {
+    snapshot.rows.unshift(row('b', 'waiting'));
+    sessionRegistry.setDraftText('a', 'unsent follow-up');
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewed?.draftText).toBe('unsent follow-up');
+    sessionRegistry.setDraftText('a', '');
+    vi.mocked(document.querySelector).mockReturnValue({ role: 'dialog' } as Element);
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    vi.mocked(document.querySelector).mockReturnValue(null);
+    rotation.select('c');
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it('preserves a selected child and discards a locked dispatch until the server confirms the unlock', async () => {
+    snapshot.rows = [row('b', 'waiting'), { ...row('a', 'working'), locked: true }];
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+
+    snapshot.rows = [row('b', 'waiting'), row('a', 'working')];
+    sessionRegistry.selectSubagentView('a', ['designer']);
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(sessionRegistry.getSelectedSubagentPath('a')).toEqual(['designer']);
+
+    sessionRegistry.selectSubagentView('a', null);
+    emit({ type: 'rotation_advance', sourceId: 'a', reason: 'unlock' });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('does not pick a queue head superseded by an invalidation during the dispatch read', async () => {
+    const pending = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(pending.promise);
+    dispatchHere();
+    snapshot = { ...snapshot, rows: [row('c', 'waiting'), row('a', 'working')] };
+    emit({ type: 'rotation_changed' });
+    pending.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('b', 'waiting')] } });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it('publishes and advances during continuous invalidation, but never picks from a read started before dispatch', async () => {
+    const previous = Promise.withResolvers<PimoteResponse>();
+    const current = Promise.withResolvers<PimoteResponse>();
+    const draining = Promise.withResolvers<PimoteResponse>();
+    const reads = [previous, current, draining];
+    send.mockImplementation(async (command) => (command.type === 'get_rotation' ? reads.shift()!.promise : { id: 'ok', success: true }));
+
+    const old = { id: 'before', success: true, data: { ...snapshot, rows: [row('b', 'waiting')] } };
+    const fresh = { id: 'after', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } };
+    try {
+      emit({ type: 'rotation_changed' });
+      dispatchHere();
+      emit({ type: 'rotation_changed' });
+      previous.resolve(old);
+      await settle();
+      expect(sessionRegistry.viewedSessionId).toBe('a');
+
+      emit({ type: 'rotation_changed' });
+      current.resolve(fresh);
+      await settle();
+      expect(rotation.snapshot.rows[0].sessionId).toBe('c');
+      expect(sessionRegistry.viewedSessionId).toBe('c');
+    } finally {
+      draining.resolve(fresh);
+      await settle();
+    }
+  });
+
+  it('applies countdowns immediately and cannot resurrect cancelled archives from a slow snapshot', async () => {
+    const archive = { id: 'request', sessionIds: ['a'], scope: 'session' as const, by: 'Bob', deadline: 20_000, held: false };
+    emit({ type: 'rotation_archives', archives: [archive] });
+    expect(rotation.snapshot.archives).toEqual([archive]);
+    const delayed = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(delayed.promise);
+    const reading = rotation.refresh();
+    emit({ type: 'rotation_archives', archives: [{ ...archive, held: true }] });
+    expect(rotation.snapshot.archives[0]?.held).toBe(true);
+    emit({ type: 'rotation_archives', archives: [] });
+    delayed.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('d', 'done')], archives: [archive] } });
+    await reading;
+    expect(rotation.snapshot.archives).toEqual([]);
+    expect(rotation.snapshot.rows[0].sessionId).toBe('d');
+  });
+
+  it('never treats Home or history as the idle session surface', async () => {
+    browser.page.route.id = '/change-history/[sessionId]/[historyId]';
+    snapshot.rows.unshift(row('c', 'waiting'));
+    dispatchHere();
+    await settle();
+    expect(browser.goto).not.toHaveBeenCalled();
+    sessionRegistry.goHome();
+    connection.onUserSessionFacts?.({ selectedSessionId: 'b', order: ['a', 'b'], orderVersion: 4 });
+    emit({ type: 'rotation_changed' });
+    await settle();
+    expect(browser.page.route.id).toBe('/');
+    expect(rotation.idle).toBe(false);
+  });
+
+  it('detaches a closed session and advances to the queue head, never an unrelated working session', async () => {
+    snapshot.rows = [row('b', 'done'), row('a', 'working'), row('c', 'working')];
+    await rotation.refresh();
+    rotation.close('a');
+    await settle();
+    expect(send).toHaveBeenCalledWith({ type: 'detach_session', sessionId: 'a' });
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('preserves my composer draft across passive archive and reopening', async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    sessionRegistry.setDraftText('a', 'still needed');
+    emit({ type: 'session_closed', sessionId: 'a', reason: 'archived' });
+    await settle();
+    sessionRegistry.addSession('a', '/work/a', 'a', { restoreDraft: true });
+    expect(sessionRegistry.sessions.a.draftText).toBe('still needed');
+  });
+
+  it('handles archival before the advance without selecting a second session or losing the transcript', async () => {
+    snapshot.rows = [row('b', 'waiting'), row('c', 'done')];
+    connection.onSessionArchived?.('a');
+    await settle();
+    emit({ type: 'rotation_advance', reason: 'archive', sourceId: 'a' });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+    expect(sessionRegistry.isActiveSession('a')).toBe(false);
+    expect(sessionRegistry.sessions.a).toBeDefined();
+  });
+
+  it('advances when I explicitly park the current session, preserving its unfinished draft', async () => {
+    sessionRegistry.setDraftText('a', 'still writing');
+    snapshot.rows = [row('b', 'waiting'), { ...row('a', 'waiting'), park: { kind: 'manual' } }];
+    const parked = rotation.act({ op: 'park', sessionId: 'a', park: { kind: 'manual' } });
+    emit({ type: 'rotation_advance', sourceId: 'a', reason: 'park' });
+    await parked;
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+    rotation.select('a');
+    expect(sessionRegistry.viewed?.draftText).toBe('still writing');
+  });
+
+  it('with auto-advance disabled, stays on park and waits for a manual selection after removal', async () => {
+    snapshot = { ...snapshot, autoAdvance: false, rows: [row('b', 'waiting'), { ...row('a', 'working'), park: { kind: 'manual' } }] };
+    await rotation.refresh();
+    emit({ type: 'rotation_advance', reason: 'park', sourceId: 'a' });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    connection.onSessionDropped?.('a');
+    emit({ type: 'rotation_changed' });
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+    expect(rotation.idle).toBe(true);
+    rotation.select('b');
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('surfaces rejected actions and asynchronous archive failures without navigating', async () => {
+    send.mockResolvedValueOnce({ id: 'bad', success: false, error: 'Task membership changed' });
+    expect(await rotation.act({ op: 'archive', sessionId: 'a', scope: 'task', revision: '1', token: 'old' })).toBe(false);
+    expect(rotation.error).toBe('Task membership changed');
+    rotation.dismissError();
+    expect(rotation.error).toBeNull();
+    emit({ type: 'rotation_error', message: 'Unmerged work' });
+    expect(rotation.error).toBe('Unmerged work');
+    expect(browser.goto).not.toHaveBeenCalled();
+  });
+});

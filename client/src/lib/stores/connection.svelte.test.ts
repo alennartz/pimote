@@ -498,6 +498,28 @@ describe('ConnectionStore — replay identities', () => {
     return { socket: next, command };
   }
 
+  it('reports outgoing work and answers, never chat controls or question dismissal', () => {
+    const { store } = setup();
+    const submission = vi.fn();
+    store.onSubmission = submission;
+    const sessionId = 's1';
+    const question = { type: 'extension_ui_response' as const, sessionId, requestId: 'ask' };
+    void store.send({ ...question, questionControl: 'hold' });
+    void store.send({ ...question, cancelled: true });
+    void store.send({ type: 'set_chat_hold', sessionId, held: true });
+    expect(submission).not.toHaveBeenCalled();
+
+    const prompt = store.send({ type: 'submit_chat_message', sessionId, delivery: 'nextTurn', message: 'continue' });
+    const vote = store.send({ ...question, vote: { optionIndex: 2 } });
+    const confirm = store.send({ ...question, confirmed: false });
+    expect(submission.mock.calls).toEqual([
+      [sessionId, prompt],
+      [sessionId, vote],
+      [sessionId, confirm],
+    ]);
+    store.disconnect();
+  });
+
   it('reuses the applied snapshot identity through a confirmed incremental replay', () => {
     const { store, socket } = setup();
     const cursorsDuringSnapshot: Array<number | undefined> = [];

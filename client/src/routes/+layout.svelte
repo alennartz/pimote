@@ -22,6 +22,9 @@
   import '#lib/stores/apps-store.svelte.js';
   import BranchExplorer from '#lib/components/BranchExplorer.svelte';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
+  import GlobalSettings from '#lib/components/GlobalSettings.svelte';
+  import RotationRail from '#lib/components/RotationRail.svelte';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
   import LoginDialog from '#lib/components/LoginDialog.svelte';
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
@@ -55,6 +58,9 @@
   let appHeight = $state('100dvh');
   let mobileSurfaceTop = $state(48);
   let desktopPaneWidth = $state<number>();
+  let shellWidth = $state(0);
+  let railWidth = $state(0);
+  const sessionRoute = $derived(page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
   let activeSubagentRoot = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId] : null);
   let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
   let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
@@ -62,16 +68,22 @@
   const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
   let mobilePaneOpen = $derived(!isHistoryReview && Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
 
-  // The registry drives the URL (lib/nav.ts); this closes the loop the other
-  // way for the home route. Only the session route adopts its param, so
-  // back/forward to '/' would otherwise leave viewedSessionId set — keeping
-  // session-scoped chrome (the extension status bar, mobile header) visible
-  // on the dashboard. Fires after each navigation completes and the new page
-  // is rendered, so the set-then-navigate sequence in switchTo() never races
-  // a clear. (`navigation.url` is absent on the initial 'enter' event — read
-  // the rendered page's URL instead.)
+  // Adopt empty views only once navigation commits: the registry leads the URL
+  // by one tick when a session is opened from either page.
   afterNavigate(() => {
-    if (page.url.pathname === '/') sessionRegistry.adoptHomeRoute();
+    if (page.route.id === '/') sessionRegistry.adoptHomeRoute();
+    if (page.route.id === '/sessions') rotation.adoptIdleRoute();
+    if (page.route.id === '/sessions/[sessionId]' && page.params.sessionId === sessionRegistry.viewedSessionId) sessionRegistry.clearViewNavigation();
+  });
+
+  const openIds = $derived([...connection.subscribedSessions.keys()].join('\0'));
+  $effect(() => {
+    openIds;
+    if (connection.ready) void rotation.refresh();
+  });
+
+  $effect(() => {
+    if (shellWidth > 0) panelStore.setContainerWidth(shellWidth - (sessionRoute ? railWidth : 0));
   });
 
   // Report focus state to SW so it can suppress notifications when app is focused.
@@ -184,14 +196,6 @@
       mobileLayoutMutationObserver.observe(layoutRoot, { childList: true });
     }
 
-    const resizePanelHost = () => {
-      const width = appShellEl?.getBoundingClientRect().width;
-      if (width !== undefined) panelStore.setContainerWidth(width);
-    };
-    resizePanelHost();
-    const panelResizeObserver = typeof ResizeObserver !== 'undefined' && appShellEl ? new ResizeObserver(resizePanelHost) : null;
-    if (panelResizeObserver && appShellEl) panelResizeObserver.observe(appShellEl);
-
     const viewport = window.visualViewport;
     viewport?.addEventListener('resize', scheduleAppHeightUpdate);
     viewport?.addEventListener('scroll', scheduleAppHeightUpdate);
@@ -275,7 +279,6 @@
       observedMobileChrome = [];
       mobileLayoutMutationObserver?.disconnect();
       document.documentElement.style.removeProperty('--pimote-mobile-surface-top');
-      panelResizeObserver?.disconnect();
       window.removeEventListener('focus', sendFocusState);
       window.removeEventListener('blur', sendFocusState);
       document.removeEventListener('visibilitychange', sendFocusState);
@@ -313,7 +316,12 @@
 </script>
 
 <HotkeysProvider>
-  <div bind:this={appShellEl} class="bg-background flex overflow-hidden" style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}>
+  <div
+    bind:this={appShellEl}
+    bind:clientWidth={shellWidth}
+    class="bg-background flex overflow-hidden"
+    style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}
+  >
     <!-- Main content -->
     <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
       {#if !isHistoryReview}<NotificationBanner />{/if}
@@ -348,7 +356,7 @@
             >
               <X class="size-5" />
             </button>
-          {:else if sessionRegistry.viewedSessionId}
+          {:else if sessionRegistry.viewedSessionId || rotation.idle}
             <button
               class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
               title="Back to dashboard"
@@ -370,10 +378,16 @@
         </header>
       {/if}
 
-      <!-- Page content -->
-      <main class="flex flex-1 flex-col overflow-hidden">
-        {@render children()}
-      </main>
+      <div class="flex min-h-0 flex-1">
+        {#if sessionRoute}
+          <div class="flex shrink-0" bind:clientWidth={railWidth}>
+            <RotationRail />
+          </div>
+        {/if}
+        <main class="flex flex-1 flex-col overflow-hidden">
+          {@render children()}
+        </main>
+      </div>
 
       <!-- Extension status bar & widgets -->
       <ExtensionStatus />
@@ -402,6 +416,19 @@
 
     <!-- Global launcher (Mod+K) -->
     <GlobalLauncher />
+    <GlobalSettings />
+
+    {#if rotation.error}
+      <div
+        role="alert"
+        class="bg-popover text-popover-foreground border-destructive fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[100] flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg border py-1 pr-1 pl-3 text-sm shadow-lg"
+      >
+        <span class="min-w-0 break-words">{rotation.error}</span>
+        <button class="hover:bg-accent flex size-10 shrink-0 items-center justify-center rounded" aria-label="Dismiss error" onclick={() => rotation.dismissError()}>
+          <X class="size-4" />
+        </button>
+      </div>
+    {/if}
 
     <!-- Keyboard shortcuts cheat sheet (?) -->
     <ShortcutHelpDialog />

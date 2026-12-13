@@ -268,11 +268,11 @@ export function waitForSlotUiResponse(
               sendObserverEvent(slot, observer, { ...requestEvent, question: question.snapshot(observer.username) });
             }
           },
-          (value, outcome) => {
+          (value, answeredBy, outcome) => {
             if (outcome) {
               questionOptions.captureOutcome(outcome);
             }
-            dismissSlotUi(slot, requestId, value);
+            dismissSlotUi(slot, requestId, value, { answeredBy });
           },
         )
       : undefined;
@@ -285,10 +285,16 @@ export function waitForSlotUiResponse(
         resolve(value);
       },
     });
+    slot.sessionState.rotationInputChanged?.();
   });
 }
 
-export function dismissSlotUi(slot: ManagedSlot, requestId: string, value: ExtensionUiResponseValue, exceptClientId?: string): void {
+export function dismissSlotUi(
+  slot: ManagedSlot,
+  requestId: string,
+  value: ExtensionUiResponseValue,
+  { exceptClientId, answeredBy }: { exceptClientId?: string; answeredBy?: ReadonlyArray<string> } = {},
+): void {
   const pending = slot.sessionState.pendingUiResponses.get(requestId);
   if (!pending) {
     return;
@@ -296,19 +302,34 @@ export function dismissSlotUi(slot: ManagedSlot, requestId: string, value: Exten
   slot.sessionState.pendingUiResponses.delete(requestId);
   pending.resolve(value);
   sendSlotEvent(slot, { type: 'extension_ui_resolved', sessionId: slot.sessionState.id, requestId }, { exceptClientId });
+  if (answeredBy?.length) {
+    slot.sessionState.rotationDispatch?.(answeredBy);
+  }
+  slot.sessionState.rotationInputChanged?.();
 }
 
 export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseCommand, clientId: string, attachedUsername?: string): void {
   const { requestId, cancelled, confirmed, value } = command;
   const pending = slot.sessionState.pendingUiResponses.get(requestId);
-  if (pending?.question) {
-    if (attachedUsername === undefined) {
-      throw new Error('Open the session before responding to this question');
-    }
-    pending.question.respond(command, attachedUsername);
-  } else if (pending) {
-    dismissSlotUi(slot, requestId, cancelled ? undefined : typeof confirmed === 'boolean' ? confirmed : value, clientId);
+  if (!pending) {
+    return;
   }
+  if (attachedUsername === undefined) {
+    throw new Error('Open the session before responding to this question');
+  }
+  if (pending.question) {
+    pending.question.respond(command, attachedUsername);
+    return;
+  }
+  const confirm = pending.event.type === 'extension_ui_request' && pending.event.method === 'confirm';
+  if (cancelled) {
+    dismissSlotUi(slot, requestId, confirm ? false : undefined, { exceptClientId: clientId });
+    return;
+  }
+  if (confirm ? typeof confirmed !== 'boolean' : typeof value !== 'string') {
+    throw new Error('Invalid dialog response');
+  }
+  dismissSlotUi(slot, requestId, confirm ? confirmed : value, { exceptClientId: clientId, answeredBy: [attachedUsername] });
 }
 
 /** Resolve all pending UI responses with undefined. Used on abort, session close, or session reset. */
@@ -318,6 +339,9 @@ export function resolveAllSlotPendingUi(slot: ManagedSlot): void {
     pending.resolve(undefined);
   }
   slot.sessionState.pendingUiResponses.clear();
+  if (requestIds.length) {
+    slot.sessionState.rotationInputChanged?.();
+  }
   for (const requestId of requestIds) {
     sendSlotEvent(slot, { type: 'extension_ui_resolved', sessionId: slot.sessionState.id, requestId });
   }

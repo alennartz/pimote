@@ -11,7 +11,7 @@ import { UserProfiles } from './user-profiles.js';
 import { waitForSlotUiResponse } from './session-slot.js';
 import type { SessionRef } from './user-profiles.js';
 import { WsHandler } from './ws-handler.js';
-import type { ClientRegistry } from './ws-handler.js';
+import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
@@ -260,6 +260,7 @@ function createTestHandler(
     user: string;
     userProfiles: UserProfiles;
     acceptsSessionInvites?: boolean;
+    rotation?: WsServerDependencies['rotation'];
     sessions?: Map<string, ManagedSlot>;
     sessionManager?: PimoteSessionManager;
     clientRegistry?: ClientRegistry;
@@ -289,7 +290,7 @@ function createTestHandler(
     undefined,
     undefined,
     undefined,
-    undefined,
+    opts.rotation ? { rotation: opts.rotation } : undefined,
     opts.userProfiles,
     opts.user,
     undefined,
@@ -818,6 +819,20 @@ describe('user profile wire flows', () => {
 });
 
 describe('chip order wire flows', () => {
+  it('routes rotation operations by the connected user and distinguishes automatic selection from deliberate navigation', async () => {
+    const profiles = aliceTeam();
+    const snapshot = { rows: [], autoAdvance: false, archives: [], tasks: [] };
+    const rotation = { snapshot: vi.fn(async () => snapshot), action: vi.fn(async () => {}) };
+    const ctx = createTestHandler('session-client', { user: 'alex', userProfiles: profiles, rotation });
+    await ctx.handler.handleMessage(JSON.stringify({ id: 'view', type: 'get_rotation', user: 'eve' }));
+    expect(findResponse(ctx.sent, 'view')).toMatchObject({ success: true, data: snapshot });
+    expect(rotation.snapshot).toHaveBeenCalledWith('alex');
+    await ctx.handler.handleMessage(JSON.stringify({ id: 'update', type: 'rotation_action', action: { op: 'auto', enabled: true }, user: 'eve' }));
+    expect(rotation.action).toHaveBeenCalledWith('alex', { op: 'auto', enabled: true });
+    const { aliceA, aliceB } = await openTwo(profiles);
+    await aliceA.handler.handleMessage(JSON.stringify({ id: 'auto', type: 'view_session', sessionId: 'session-1', automatic: true }));
+    expect(profileEvents(aliceB.sent).at(-1)).toMatchObject({ selectedSessionId: 'session-1', automatic: true });
+  });
   function aliceTeam() {
     const store = new UserProfiles(storePath());
     return store;

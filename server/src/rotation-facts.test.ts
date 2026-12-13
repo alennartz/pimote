@@ -1,0 +1,255 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
+import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { parseConfig } from './config.js';
+import type { PushNotificationService } from './push-notification.js';
+import { RotationFacts } from './rotation-facts.js';
+import { PimoteSessionManager } from './session-manager.js';
+import { dismissSlotUi, waitForSlotUiResponse } from './session-slot.js';
+import { SESSION_IDLE_MARKER } from './session-resume.js';
+import type { SubagentHost } from './subagent-host.js';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+async function openRoot(sessionDoneCriteria?: string) {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-rotation-'));
+  const agentDir = join(cwd, 'agent');
+  await mkdir(agentDir);
+  vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
+  const config = parseConfig(JSON.stringify({ roots: [cwd], sessionDoneCriteria }));
+  const faux = fauxProvider();
+  const runtime = await ModelRuntime.create({ authPath: join(cwd, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
+  runtime.registerNativeProvider(faux.provider);
+  vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
+  const changed = vi.fn();
+  const dispatch = vi.fn();
+  const store = join(cwd, 'rotation.json');
+  const managers = new Set<PimoteSessionManager>();
+  onTestFinished(async () => {
+    for (const manager of managers) {
+      await manager.dispose();
+    }
+    await rm(cwd, { recursive: true, force: true });
+  });
+  async function start() {
+    const facts = new RotationFacts(store, changed);
+    await facts.load();
+    const push = { notify: async () => {} } as unknown as PushNotificationService;
+    const manager = await PimoteSessionManager.create(config, push, { rotationFacts: facts, rotationDispatch: dispatch });
+    managers.add(manager);
+    return { facts, manager };
+  }
+  const { facts, manager } = await start();
+  const id = await manager.openSession(cwd);
+  const slot = manager.getSlot(id)!;
+  await slot.session.setModel(faux.getModel());
+  return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store };
+}
+
+const commit = 'a'.repeat(40);
+const declareDone = () => fauxAssistantMessage(fauxToolCall('pimote_session_done', { landed: [{ name: 'project', commit }] }));
+
+it('keeps an empty root out of the queue, waits for all dialogs during work, and never infers Done from prose', async () => {
+  const { facts, manager, slot, faux, id, changed, cwd } = await openRoot();
+  expect(facts.get(id)?.phase).toBe('draft');
+  expect(changed).toHaveBeenCalledWith(id, cwd);
+  const phases: Array<string | undefined> = [];
+  faux.setResponses([
+    async () => {
+      phases.push(facts.get(id)?.phase);
+      const dialogs = ['a', 'b'].map((requestId) => waitForSlotUiResponse(slot, requestId, { type: 'extension_ui_request', requestId, method: 'confirm', title: 'Continue?' }));
+      phases.push(facts.get(id)?.phase);
+      dismissSlotUi(slot, 'a', true);
+      phases.push(facts.get(id)?.phase);
+      dismissSlotUi(slot, 'b', true);
+      await Promise.all(dialogs);
+      phases.push(facts.get(id)?.phase);
+      return fauxAssistantMessage('All requested work is done. Nothing left.');
+    },
+  ]);
+  await slot.session.prompt('Ship it.');
+  await slot.session.waitForIdle();
+  expect(phases).toEqual(['working', 'waiting', 'waiting', 'working']);
+  const waiting = facts.get(id);
+  expect(waiting?.phase).toBe('waiting');
+  const file = slot.session.sessionFile;
+  await manager.closeSession(id);
+  await manager.openSession(slot.workspacePath, file);
+  expect(facts.get(id)).toEqual(waiting);
+});
+
+it('settles an explicit root declaration, preserving the exact Done clock and evidence while detached and across a restart', async () => {
+  const { facts, manager, start, slot, faux, id, cwd } = await openRoot('Finish the acceptance run.');
+  const session = slot.session;
+  const tool = session.getToolDefinition('pimote_session_done');
+  expect([tool?.description, tool?.promptSnippet, ...(tool?.promptGuidelines ?? [])].join(' ')).toContain('Finish the acceptance run.');
+  expect(session.getToolDefinition('pimote_task_ready')).toBeUndefined();
+  const phases: Array<string | undefined> = [];
+  faux.setResponses([
+    declareDone(),
+    () => {
+      phases.push(facts.get(id)?.phase);
+      return fauxAssistantMessage('Acceptance passed.');
+    },
+  ]);
+  await session.prompt('Finish.');
+  await session.waitForIdle();
+  expect(phases).toEqual(['working']);
+  const done = facts.get(id);
+  expect(done?.phase).toBe('done');
+  const file = session.sessionFile!;
+  session.setSessionName('Complete assignment');
+  await manager.dispose();
+  const restarted = await start();
+  expect(restarted.facts.get(id)).toEqual(done);
+  expect(restarted.facts.landed(id)).toEqual({ project: commit });
+  expect(await restarted.facts.matchesFile(id, file)).toBe(true);
+  await restarted.manager.openSession(cwd, file);
+  expect(restarted.facts.get(id)).toEqual(done);
+  const reopened = restarted.manager.getSlot(id)!;
+  await reopened.session.setModel(faux.getModel());
+  faux.setResponses([fauxAssistantMessage('I have a question.')]);
+  await reopened.session.prompt('One more thing.');
+  await reopened.session.waitForIdle();
+  expect(restarted.facts.get(id)?.phase).toBe('waiting');
+  expect(restarted.facts.get(id)?.revision).not.toBe(done?.revision);
+  expect(restarted.facts.landed(id)).toBeUndefined();
+});
+
+it('revokes a declaration on a continuation and invalidates stale approvals as soon as more chat is pending', async () => {
+  const { facts, slot, faux, id, changed, dispatch } = await openRoot();
+  const phases: Array<string | undefined> = [];
+  faux.setResponses([
+    declareDone(),
+    async () => {
+      await slot.session.followUp('Not quite, check again.');
+      return fauxAssistantMessage('Finished.');
+    },
+    () => {
+      phases.push(facts.get(id)?.phase);
+      return fauxAssistantMessage('There is a problem.');
+    },
+  ]);
+  await slot.session.prompt('Check the patch.');
+  await slot.session.waitForIdle();
+  expect(phases).toEqual(['working']);
+  expect(facts.get(id)?.phase).toBe('waiting');
+  faux.setResponses([declareDone(), fauxAssistantMessage('Fixed.')]);
+  await slot.session.prompt('Fix it.');
+  await slot.session.waitForIdle();
+  expect(facts.get(id)?.phase).toBe('done');
+  const submit = (delivery: 'nextTurn' | 'steer', message: string) => slot.sessionSurface!.dispatch({ type: 'submit_chat_message', delivery, message }, { username: 'Sam' });
+  await submit('nextTurn', 'Also look into the timeout.');
+  const staged = facts.get(id);
+  expect(staged?.phase).toBe('waiting');
+  changed.mockClear();
+  await submit('nextTurn', 'And the retries.');
+  expect(facts.get(id)?.revision).not.toBe(staged?.revision);
+  expect(changed).toHaveBeenCalledWith(id, slot.workspacePath);
+  expect(dispatch).not.toHaveBeenCalled();
+  faux.setResponses([fauxAssistantMessage('There is more work to do.')]);
+  await submit('steer', 'Check now.');
+  await slot.session.waitForIdle();
+  expect(dispatch).toHaveBeenCalledWith(id, ['Sam']);
+  expect(facts.get(id)?.phase).toBe('waiting');
+});
+
+it('requires children to be settled both when the root declares completion and when its run ends', async () => {
+  const { facts, slot, faux, id } = await openRoot();
+  const child = { state: 'running', held: false };
+  slot.subagentHost = {
+    snapshot: () => ({ ready: true, nodes: [child] }),
+    shutdown: async () => {},
+  } as unknown as SubagentHost;
+  const run = async (afterDeclaration: () => void) => {
+    faux.setResponses([
+      declareDone(),
+      () => {
+        afterDeclaration();
+        return fauxAssistantMessage('Review finished.');
+      },
+    ]);
+    await slot.session.prompt('Check completion.');
+    await slot.session.waitForIdle();
+    return facts.get(id)?.phase;
+  };
+  expect(
+    await run(() => {
+      child.state = 'idle';
+    }),
+  ).toBe('waiting');
+  expect(
+    await run(() => {
+      child.held = true;
+    }),
+  ).toBe('waiting');
+  child.held = false;
+  expect(await run(() => {})).toBe('done');
+});
+
+it('sweeps orphaned sessions at boot without losing landed evidence for archived records', async () => {
+  const { manager, slot, faux, id, cwd, start } = await openRoot();
+  faux.setResponses([declareDone(), fauxAssistantMessage('Finished.')]);
+  await slot.session.prompt('Finish.');
+  await slot.session.waitForIdle();
+  const orphan = await manager.openSession(cwd);
+  await manager.dispose();
+  const boot = await start();
+  expect(boot.facts.get(orphan)?.phase).toBe('draft');
+  await boot.facts.gc(new Set([id]));
+  const next = await start();
+  expect(next.facts.get(orphan)).toBeUndefined();
+  expect(next.facts.landed(id)).toEqual({ project: commit });
+});
+
+it('retries a failed snapshot without another session event', async () => {
+  const { facts, manager, id, cwd, store } = await openRoot();
+  const removed = await manager.openSession(cwd);
+  await manager.closeSession(removed);
+  await facts.flush();
+  await rm(store);
+  await mkdir(store);
+  try {
+    facts.clear(removed);
+    await expect(facts.flush()).rejects.toThrow();
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+  await vi.waitFor(
+    async () => {
+      const recovered = new RotationFacts(store, () => {});
+      await recovered.load();
+      expect(recovered.get(id)).toEqual(facts.get(id));
+      expect(recovered.get(removed)).toBeUndefined();
+    },
+    { timeout: 3000 },
+  );
+});
+
+it('rejects stale completions after transcript changes or a root replacement', async () => {
+  const { facts, manager, slot, faux, id, cwd } = await openRoot();
+  faux.setResponses([declareDone(), fauxAssistantMessage('Finished.')]);
+  await slot.session.prompt('Finish.');
+  await slot.session.waitForIdle();
+  expect(facts.get(id)?.phase).toBe('done');
+  const file = slot.session.sessionFile!;
+  const oldState = slot.sessionState;
+  await slot.runtime.newSession();
+  const fresh = slot.session.sessionId;
+  oldState.rotationDispatch?.(['Pat']);
+  expect(facts.get(fresh)?.phase).toBe('draft');
+  expect(facts.get(id)?.phase).toBe('done');
+  const external = SessionManager.open(file);
+  external.appendMessage({ role: 'user', content: 'Another question', timestamp: Date.now() });
+  external.appendCustomEntry(SESSION_IDLE_MARKER);
+  expect(await facts.matchesFile(id, file)).toBe(false);
+  await manager.openSession(cwd, file);
+  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.landed(id)).toBeUndefined();
+});

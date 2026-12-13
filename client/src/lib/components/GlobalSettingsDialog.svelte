@@ -6,6 +6,8 @@
   import { connection } from '../stores/connection.svelte.js';
   import { getUser } from '../stores/persistence.js';
   import { userIdentity } from '../stores/user-identity.svelte.js';
+  import { rotation } from '../stores/rotation.svelte.js';
+  import SwitchRow from './SwitchRow.svelte';
   import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
   import { appsStore } from '../stores/apps-store.svelte.js';
   import { inferLanguageFromPath } from '#lib/editor-language.js';
@@ -42,7 +44,7 @@
   let tagName = $state('');
   let tagInputEl = $state<HTMLInputElement | null>(null);
 
-  // User tab — the device's connection identity, a form pane, not a file.
+  // User — device identity and shared profile preferences.
   // State lives here; the server's profile list refreshes from list_users on
   // dialog open and tab select, and after a save once the socket is back.
   let userTabActive = $derived(store.activeBuiltInTab === 'user');
@@ -54,8 +56,13 @@
   let chipsStale = $state(false);
   let themeSaveError = $state<string | null>(null);
 
+  let autoDraft = $state<boolean | null>(null);
+  let savingUser = $state(false);
+  const autoAdvance = $derived(autoDraft ?? rotation.snapshot.autoAdvance);
+  const autoDirty = $derived(autoAdvance !== rotation.snapshot.autoAdvance);
   let trimmedName = $derived(userName.trim());
-  let userDirty = $derived(trimmedName !== '' && trimmedName !== persistedUser);
+  const switchingProfile = $derived(trimmedName !== '' && trimmedName !== persistedUser);
+  let userDirty = $derived(switchingProfile || autoDirty);
   let currentUser = $derived(persistedUser === '' ? 'default' : persistedUser);
   let adoptedProfileKnown = $derived(profiles.some((profile) => profile.name === trimmedName));
   let directFiles = $derived(store.files.slice(0, DIRECT_TAB_LIMIT));
@@ -100,9 +107,14 @@
   });
 
   $effect(() => {
+    if (autoDraft === rotation.snapshot.autoAdvance) autoDraft = null;
+  });
+
+  $effect(() => {
     if (!store.open) {
       cancelThemePreview();
       userName = persistedUser;
+      autoDraft = null;
     }
   });
 
@@ -179,13 +191,24 @@
     }
   }
 
-  /** Persist the name and rebuild the WebSocket so the new user's connect
-   *  burst loads their profile. A deliberate switch starts the chosen
-   *  profile's list on this device: the seed empties first, so a fresh
-   *  profile stays empty instead of adopting the old list. */
-  function saveUser(): void {
-    if (!userDirty) return;
-    const name = trimmedName;
+  async function saveUser(): Promise<void> {
+    if (!userDirty || savingUser) return;
+    if (switchingProfile) return switchProfile(trimmedName);
+    savingUser = true;
+    try {
+      if (await rotation.act({ op: 'auto', enabled: autoAdvance })) {
+        autoDraft = null;
+        if (userTabActive && !store.hasDirtyDrafts()) store.close();
+      }
+    } finally {
+      savingUser = false;
+    }
+  }
+
+  /** Clear the connection's restore seed so a fresh profile cannot adopt
+   * the open-session list from the previous one. */
+  function switchProfile(name: string): void {
+    autoDraft = null;
     userIdentity.setName(name);
     persistedUser = name;
     userName = name;
@@ -216,8 +239,8 @@
   <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:gap-5 sm:p-6">
     <div>
       <div class="mb-2 text-sm font-semibold">User name</div>
-      <Input aria-label="User name" autocomplete="off" spellcheck="false" bind:value={userName} class="sm:max-w-[22rem]" />
-      {#if userDirty}
+      <Input aria-label="User name" autocomplete="off" spellcheck="false" bind:value={userName} disabled={autoDirty || savingUser} class="sm:max-w-[22rem]" />
+      {#if switchingProfile}
         <p class="text-foreground mt-1.5 text-xs leading-normal">
           Switches this device to user <b>{trimmedName}</b>.
           {#if adoptedProfileKnown}Its open-session list replaces the current one.{:else}That profile has no open sessions yet — this device's list starts empty.{/if}
@@ -228,13 +251,26 @@
         </p>
       {/if}
     </div>
+    <div class="border-t pt-4">
+      <div class="text-sm font-semibold">
+        <SwitchRow label="Auto-advance" checked={autoAdvance} disabled={switchingProfile || savingUser} toggle={() => (autoDraft = autoDirty ? null : !autoAdvance)} />
+      </div>
+      <p class="text-muted-foreground text-xs leading-normal">
+        {#if switchingProfile}
+          Save the profile switch before changing Auto-advance.
+        {:else}
+          Move to the next waiting session after you send or answer, then review completed work. Applies to your profile on every device.
+        {/if}
+      </p>
+    </div>
     <div>
       <div class="text-muted-foreground mb-2 text-xs font-medium tracking-wider uppercase">Profiles on this server</div>
       <div class="flex flex-wrap gap-1.5">
         {#each profiles as profile (profile.name)}
           <button
             type="button"
-            class="rounded-full border px-3 py-1 text-[0.8rem] transition-colors {profile.name === currentUser
+            disabled={autoDirty || savingUser}
+            class="rounded-full border px-3 py-1 text-[0.8rem] transition-colors disabled:opacity-50 {profile.name === currentUser
               ? 'border-ring bg-[var(--surface-hover)]'
               : 'border-border bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]'}"
             onclick={() => {
@@ -291,7 +327,7 @@
   subtitle={appearanceTabActive
     ? 'Interface and code palette'
     : userTabActive
-      ? "This device's identity on the server"
+      ? 'Profile and session preferences'
       : appsTabActive
         ? 'Durable web apps on this server'
         : (active?.path ?? null)}
@@ -309,14 +345,14 @@
             ? 'Unsaved changes'
             : null}
   error={appearanceTabActive ? themeSaveError : userTabActive ? null : appsTabActive ? null : (store.error ?? active?.error ?? null)}
-  saving={appearanceTabActive ? false : userTabActive ? false : appsTabActive ? false : (active?.saving ?? false)}
+  saving={appearanceTabActive ? false : userTabActive ? savingUser : appsTabActive ? false : (active?.saving ?? false)}
   saveDisabled={appearanceTabActive ? (themeStore?.saveDisabled ?? true) : userTabActive ? !userDirty : appsTabActive ? true : !presentation.actions.saveEnabled || !active?.loaded}
   saveLabel={appearanceTabActive ? 'Save theme' : 'Save'}
   ready={appearanceTabActive ? true : appsTabActive ? true : (active?.loaded ?? false)}
   editorKey={appearanceTabActive ? 'appearance' : appsTabActive ? 'apps' : (active?.path ?? null)}
   toolbarVisible={tagControlsVisible && viewport !== 'mobile'}
   language={appsTabActive ? null : inferLanguageFromPath(active?.path ?? '')}
-  badge={appearanceTabActive ? 'appearance' : userTabActive ? 'device setting' : appsTabActive ? 'apps' : null}
+  badge={appearanceTabActive ? 'appearance' : userTabActive ? 'user settings' : appsTabActive ? 'apps' : null}
   body={appearanceTabActive && themeStore ? appearancePane : userTabActive ? userPane : appsTabActive ? appsPane : null}
   bind:value={
     () => active?.draft ?? '',
@@ -336,7 +372,7 @@
       return;
     }
     if (userTabActive) {
-      saveUser();
+      void saveUser();
       return;
     }
     if (appsTabActive) {

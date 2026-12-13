@@ -93,6 +93,31 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect((await service.query({})).rows.map((workspace) => workspace.path)).toEqual(['/w/project']);
   });
 
+  it('searches task checkouts and their sessions without displacing primaries or changing Home', async () => {
+    const primary = '/w/alpha';
+    const task = { id: 'release', primary, name: 'Release notes', path: '/tasks/release' };
+    const service = new WorkspaceListing({
+      ...fakeDeps({
+        rows: [row(primary)],
+        summaries: {
+          [task.path]: [summary('live', '2026-01-01', { name: 'Write notes' }), summary('old', '2026-01-02', { name: 'Old notes' })],
+        },
+        archived: ['/sessions/old.jsonl'],
+      }),
+      launcherTasks: () => [task],
+    });
+
+    const hits = await service.searchLauncher({ query: 'alpha', scope: 'workspaces', limit: 1 });
+    expect(hits.workspaces.map((workspace) => workspace.path)).toEqual([primary]);
+    expect(hits.tasks).toEqual([task]);
+    expect((await service.searchLauncher({ query: 'RELEASE' })).tasks).toEqual([task]);
+    expect((await service.searchLauncher({ query: 'unrelated' })).tasks).toEqual([]);
+    const sessions = await service.searchLauncher({ query: 'notes', scope: 'sessions' });
+    expect(sessions.tasks ?? []).toEqual([]);
+    expect(sessions.sessions).toMatchObject([{ sessionId: 'live', workspaceName: task.name, workspacePath: task.path }]);
+    expect((await service.query({})).rows.map((workspace) => workspace.path)).toEqual([primary]);
+  });
+
   it('honors scope isolation across all, workspaces, and sessions', async () => {
     const service = new WorkspaceListing(
       fakeDeps({

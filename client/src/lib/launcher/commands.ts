@@ -6,7 +6,9 @@ import { recapDialog } from '../stores/recap-dialog.svelte.js';
 import { panelStore } from '../stores/panel-store.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
 import { closeSession, newSessionInWorkspace, sessionRegistry } from '../stores/session-registry.svelte.js';
+import { rotation } from '../stores/rotation.svelte.js';
 import type { LauncherCommand } from './contracts.js';
+import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
 
 function hasPanelsForViewedSession(): boolean {
   const viewedId = sessionRegistry.viewedSessionId;
@@ -15,8 +17,45 @@ function hasPanelsForViewedSession(): boolean {
   return panelStore.hasCards || Boolean(hierarchy?.nodes.length || hierarchy?.boards.teams.length) || pendingResurrection !== null;
 }
 
+function workspaceCommands(): Array<LauncherCommand> {
+  const commands: Array<LauncherCommand> = [
+    { id: 'new-in-primary', label: 'New in a primary workspace…', keywords: ['session', 'task', 'create'], group: 'session', run: openRotationLauncher },
+  ];
+  const current = sessionRegistry.viewed;
+  if (current) {
+    const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
+    const primary = task?.primary ?? current.workspacePath;
+    commands.push({
+      id: 'new-session-current-workspace',
+      label: `New session in ${task?.name ?? current.workspace?.persona?.name ?? current.workspace?.name ?? current.workspaceName}`,
+      keywords: ['current workspace', 'start', 'create', 'conversation', 'chat'],
+      group: 'session',
+      run: () => void newSessionInWorkspace(current.sessionId),
+    });
+    if (task || current.workspace?.taskCount !== undefined) {
+      commands.push({
+        id: 'new-task',
+        label: `New task in ${primary.split('/').at(-1)}`,
+        group: 'session',
+        run: () => launchWorkspace({ view: 'create', primary }),
+      });
+    }
+    if (task) {
+      commands.push({
+        id: 'stack-task',
+        label: `Stack task on ${task.name}`,
+        group: 'session',
+        run: () => launchWorkspace({ view: 'create', primary, stack: task.id }),
+      });
+    }
+  }
+  commands.push({ id: 'browse-workspaces', label: 'Browse workspaces', group: 'navigation', run: () => launchWorkspace({ view: 'browse' }) });
+  return commands;
+}
+
 export function getDefaultLauncherCommands(): Array<LauncherCommand> {
   return [
+    ...workspaceCommands(),
     {
       id: 'go-home',
       label: 'Go to Home',
@@ -24,19 +63,6 @@ export function getDefaultLauncherCommands(): Array<LauncherCommand> {
       group: 'navigation',
       isAvailable: () => sessionRegistry.viewedSessionId !== null,
       run: () => sessionRegistry.goHome(),
-    },
-    {
-      id: 'new-session-current-workspace',
-      label: 'New Session in Current Workspace',
-      keywords: ['start', 'create', 'conversation', 'chat'],
-      group: 'session',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null,
-      run: () => {
-        const id = sessionRegistry.viewedSessionId;
-        if (id) {
-          void newSessionInWorkspace(id);
-        }
-      },
     },
     {
       id: 'catch-me-up',

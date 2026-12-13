@@ -27,10 +27,13 @@ beforeEach(() => {
 });
 
 describe('view navigation', () => {
-  it.each(['/change-history/[sessionId]/[historyId]', '/change-history/[sessionId]/[historyId]/transcript/[pointId]'])('does not follow passive session changes on %s', (route) => {
-    navigation.page.route.id = route;
-    expect(navigation.navigator?.followsSelection?.()).toBe(false);
-  });
+  it.each(['/', '/sessions', '/change-history/[sessionId]/[historyId]', '/change-history/[sessionId]/[historyId]/transcript/[pointId]'])(
+    'does not follow passive session changes on %s',
+    (route) => {
+      navigation.page.route.id = route;
+      expect(navigation.navigator?.followsSelection?.()).toBe(false);
+    },
+  );
 
   it('follows passive session changes on a session route', () => {
     navigation.page.route.id = '/sessions/[sessionId]';

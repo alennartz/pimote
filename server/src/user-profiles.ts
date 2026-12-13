@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { isRotationPark } from '../../shared/dist/index.js';
+import type { RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
 /** One open session in a user's profile. */
@@ -23,6 +25,32 @@ export interface ViewRef {
 
 const DOCUMENT_VERSION = 1;
 
+export interface SessionSchedule {
+  sessionId: string;
+  park?: RotationPark;
+  locked?: boolean;
+  dispatched?: boolean;
+}
+
+function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<SessionSchedule> {
+  if (!isProfileJsonArray(input)) {
+    return [];
+  }
+  const members = new Set(sessions.map((s) => s.sessionId));
+  return input.flatMap((row) => {
+    if (!isProfileJsonObject(row)) {
+      return [];
+    }
+    const sessionId = profileProperty(row, 'sessionId');
+    if (typeof sessionId !== 'string' || !members.delete(sessionId)) {
+      return [];
+    }
+    const park = profileProperty(row, 'park');
+    const locked = profileProperty(row, 'locked') === true;
+    return [{ sessionId, park: isRotationPark(park) ? park : undefined, locked, dispatched: locked && profileProperty(row, 'dispatched') === true }];
+  });
+}
+
 /** One user's persisted profile. `order` is always the same members as
  *  `sessions`; `selectedSessionId` is always one of them or null. */
 interface UserProfile {
@@ -34,6 +62,8 @@ interface UserProfile {
   selectedSessionId: string | null;
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
+  autoAdvance?: boolean;
+  schedule?: Array<SessionSchedule>;
   participation?: Record<string, string>;
   /** Epoch of `order`, bumped on every accepted whole-order write. */
   orderVersion: number;
@@ -165,6 +195,8 @@ function parseDocument(raw: string): ProfileDocument {
       const orderVersion = profileProperty(candidate, 'orderVersion');
       users[name] = {
         sessions: rawSessions,
+        autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
+        schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
         views: parseViews(profileProperty(candidate, 'views')),
         participation: parseParticipation(profileProperty(candidate, 'participation')),
         order: normalizeOrder(rawSessions, isStringArray(rawOrder) ? rawOrder : undefined),
@@ -247,6 +279,7 @@ function removeSession(profile: UserProfile, sessionId: string): boolean {
     return false;
   }
   profile.sessions = sessions;
+  profile.schedule = profile.schedule?.filter((row) => row.sessionId !== sessionId);
   profile.views = views;
   profile.order = normalizeOrder(sessions, profile.order);
   profile.selectedSessionId = normalizeSelection(sessions, profile.selectedSessionId);
@@ -327,7 +360,15 @@ export class UserProfiles {
       }
       const order = normalizeOrder(kept, profile.order);
       const selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
-      this.document.users[name] = { ...profile, sessions: kept, views, participation, order, selectedSessionId };
+      this.document.users[name] = {
+        ...profile,
+        sessions: kept,
+        views,
+        participation,
+        order,
+        selectedSessionId,
+        schedule: profile.schedule?.filter((row) => validSessionIds.has(row.sessionId)),
+      };
       pruned = true;
     }
     if (pruned) {
@@ -358,6 +399,54 @@ export class UserProfiles {
 
   hasOpenSession(user: string, sessionId: string): boolean {
     return this.document.users[user]?.sessions.some((session) => session.sessionId === sessionId) ?? false;
+  }
+
+  autoAdvance(user: string): boolean {
+    return this.document.users[user]?.autoAdvance !== false;
+  }
+
+  schedule(user: string): ReadonlyArray<SessionSchedule> {
+    return this.document.users[user]?.schedule ?? [];
+  }
+
+  async setAutoAdvance(user: string, enabled: boolean): Promise<void> {
+    const profile = this.ensureProfile(user);
+    const previous = profile.autoAdvance;
+    profile.autoAdvance = enabled;
+    try {
+      await this.persist();
+    } catch (error) {
+      if (profile.autoAdvance === enabled) {
+        profile.autoAdvance = previous;
+      }
+      throw error;
+    }
+  }
+
+  async scheduleSession(user: string, next: SessionSchedule): Promise<void> {
+    if (!this.hasOpenSession(user, next.sessionId)) {
+      throw new Error('Session is no longer open');
+    }
+    const profile = this.document.users[user];
+    const previous = profile.schedule?.find((row) => row.sessionId === next.sessionId);
+    const rows = profile.schedule?.filter((row) => row.sessionId !== next.sessionId) ?? [];
+    if (next.park || next.locked) {
+      rows.push(next);
+    }
+    profile.schedule = rows;
+    try {
+      await this.persist();
+    } catch (error) {
+      const current = profile.schedule?.find((row) => row.sessionId === next.sessionId);
+      if (this.hasOpenSession(user, next.sessionId) && (current === next || (!current && !rows.includes(next)))) {
+        const restored = profile.schedule.filter((row) => row.sessionId !== next.sessionId);
+        if (previous) {
+          restored.push(previous);
+        }
+        profile.schedule = restored;
+      }
+      throw error;
+    }
   }
 
   /** Every open session id in chip order; empty for an unknown user. */
@@ -557,6 +646,10 @@ export class UserProfiles {
       throw error;
     }
     return true;
+  }
+
+  holders(ids: ReadonlySet<string>, workspacePath?: string): Array<string> {
+    return Object.keys(this.document.users).filter((name) => this.document.users[name].sessions.some((s) => ids.has(s.sessionId) || workspacePath === s.workspacePath));
   }
 
   /** Alphabetical names with counts, for listusers. */

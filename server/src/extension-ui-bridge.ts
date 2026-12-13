@@ -127,50 +127,19 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
   ): Promise<T> {
     const responsePromise = typedUiResponse(requestId, requestEvent, accepts, questionOptions);
 
-    const racers: Array<Promise<T>> = [responsePromise];
-
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    let abortListener: (() => void) | undefined;
+    const dismiss = () => dismissSlotUi(slot, requestId, fallback);
     const signal = opts?.signal;
-
-    if (opts?.timeout) {
-      racers.push(
-        new Promise<T>((resolve) => {
-          timeoutHandle = setTimeout(() => resolve(fallback), opts.timeout);
-        }),
-      );
-    }
-
-    if (signal) {
-      if (signal.aborted) {
-        dismissSlotUi(slot, requestId, fallback);
-        return fallback;
-      }
-      racers.push(
-        new Promise<T>((resolve) => {
-          abortListener = () => resolve(fallback);
-          signal.addEventListener('abort', abortListener, { once: true });
-        }),
-      );
-    }
-
-    if (racers.length === 1) {
+    if (signal?.aborted) {
+      dismiss();
       return responsePromise;
     }
-
+    const timer = opts?.timeout ? setTimeout(dismiss, opts.timeout) : undefined;
+    signal?.addEventListener('abort', dismiss, { once: true });
     try {
-      const result = await Promise.race(racers);
-
-      dismissSlotUi(slot, requestId, result);
-
-      return result;
+      return await responsePromise;
     } finally {
-      if (timeoutHandle !== undefined) {
-        clearTimeout(timeoutHandle);
-      }
-      if (signal && abortListener) {
-        signal.removeEventListener('abort', abortListener);
-      }
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', dismiss);
     }
   }
 

@@ -9,7 +9,6 @@ const KEY_SESSION_DRAFTS = 'pimote:sessionDrafts';
 const KEY_ACTIVE_SESSIONS = 'pimote:activeSessions';
 const KEY_USER = 'pimote:user';
 const KEY_SHOW_ARCHIVED = 'pimote:showArchived';
-const KEY_SESSION_PILL_SWIPE_HINT_SHOWN = 'pimote:sessionPillSwipeHintShown';
 const KEY_DISMISSED_UPDATE_VERSION = 'pimote:dismissedUpdateVersion';
 
 /** Minimal data needed to rehydrate a session tab. */
@@ -235,22 +234,6 @@ export function getShowArchived(): boolean {
 export function setShowArchived(show: boolean): void {
   try {
     localStorage.setItem(KEY_SHOW_ARCHIVED, String(show));
-  } catch {
-    // best-effort
-  }
-}
-
-export function getSessionPillSwipeHintShown(): boolean {
-  try {
-    return localStorage.getItem(KEY_SESSION_PILL_SWIPE_HINT_SHOWN) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-export function setSessionPillSwipeHintShown(shown: boolean): void {
-  try {
-    localStorage.setItem(KEY_SESSION_PILL_SWIPE_HINT_SHOWN, String(shown));
   } catch {
     // best-effort
   }

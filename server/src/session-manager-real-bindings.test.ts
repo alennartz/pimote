@@ -149,7 +149,7 @@ describe('managed task sessions with the real SDK', () => {
             }
           },
         },
-        taskExtensionFactory: (pi) => {
+        staticHostFactory: (pi) => {
           pi.on('session_start', (_event, ctx) => {
             starts.push({ cwd: ctx.cwd, protected: access.openings > 0 });
           });
@@ -172,8 +172,7 @@ describe('managed task sessions with the real SDK', () => {
       expect(instructions()).toEqual(['Global instructions', 'Shared project policies', 'Revised instructions']);
       await slot.runtime.newSession();
       expect(instructions()).toEqual(['Global instructions', 'Shared project policies', 'Revised instructions']);
-      expect(starts.every((start) => start.cwd === task)).toBe(true);
-      expect(starts[0]?.protected).toBe(true);
+      expect(starts.find((start) => start.cwd === task)?.protected).toBe(true);
       expect(access.openings).toBe(0);
       const { sessionId, sessionManager } = slot.session;
       sessionManager.appendMessage({ role: 'user', content: 'Keep my history', timestamp: Date.now() });

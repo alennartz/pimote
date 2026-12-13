@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { WorkspaceInfo } from '@pimote/shared';
   import Folder from '@lucide/svelte/icons/folder';
@@ -12,12 +12,24 @@
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import Workspace from './Workspace.svelte';
 
-  let { initial, onClose, onSessionSelect }: { initial?: WorkspaceInfo; onClose: () => void; onSessionSelect?: () => void } = $props();
-  let selected = $state(untrack(() => initial?.path));
-  let browsing = $state(untrack(() => !initial));
+  let {
+    initial,
+    setup,
+    onClose,
+    onSessionSelect,
+  }: {
+    initial?: WorkspaceInfo;
+    setup?: { primary: string; stack?: string; back: () => void };
+    onClose: () => void;
+    onSessionSelect?: () => void;
+  } = $props();
+  let selected = $state(untrack(() => setup?.primary ?? initial?.path));
+  let browsing = $state(untrack(() => !initial && !setup));
   let busy = $state(false);
   const workspaces = $derived(workspaceStore.visibleWorkspaces);
-  const primary = $derived(workspaces.find((workspace) => workspace.path === selected) ?? workspaces[0]);
+  // A launcher hit can be outside Home’s loaded window or current search.
+  const primary = $derived(workspaces.find((workspace) => workspace.path === selected) ?? (setup ? { path: setup.primary } : workspaces[0]));
+  onMount(() => void workspaceStore.ensureLoaded());
   const closed = new SvelteSet<string>();
 
   interface Directory {
@@ -104,7 +116,14 @@
     interactOutsideBehavior={busy ? 'ignore' : 'close'}
   >
     <header class="flex shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)] md:pl-5">
-      <Button class="size-11 md:hidden" variant="ghost" aria-label="Browse workspaces" aria-expanded={browsing} onclick={() => (browsing = !browsing)}>
+      <Button
+        class="size-11 md:hidden"
+        variant="ghost"
+        aria-label="Browse workspaces"
+        disabled={busy}
+        aria-expanded={browsing}
+        onclick={() => (setup ? setup.back() : (browsing = !browsing))}
+      >
         <Menu class="size-5" />
       </Button>
       <Dialog.Title class="flex-1 py-4 text-lg font-semibold tracking-tight">Workspaces</Dialog.Title>
@@ -128,7 +147,7 @@
       <div class="min-w-0 flex-1 {browsing ? 'max-md:hidden' : ''}">
         {#if primary}
           {#key primary.path}
-            <Workspace {primary} bind:busy onSessionSelect={sessionSelected} />
+            <Workspace {primary} {setup} bind:busy onSessionSelect={sessionSelected} />
           {/key}
         {:else}
           <p class="text-muted-foreground p-5">No workspaces available.</p>

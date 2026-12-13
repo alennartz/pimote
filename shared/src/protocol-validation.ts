@@ -1,4 +1,5 @@
 import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteSessionEvent } from './protocol.js';
+import { isRotationAction } from './rotation.js';
 import { isTaskWorkspaceCommand } from './task-workspace-validation.js';
 
 const commandTypeList = [
@@ -69,6 +70,8 @@ const commandTypeList = [
   'takeover_workspace',
   'view_session',
   'reorder_sessions',
+  'get_rotation',
+  'rotation_action',
   'get_global_settings',
   'get_theme_catalog',
   'set_theme',
@@ -183,6 +186,11 @@ const eventTypeList = [
   'apps_changed',
   'change_history_changed',
   'user_sessions_changed',
+  'rotation_changed',
+  'rotation_archives',
+  'rotation_restore',
+  'rotation_advance',
+  'rotation_error',
   'session_invitation',
   'session_restore',
   'buffered_events',
@@ -218,6 +226,7 @@ type _UnlistedSessionEventType = AssertNever<Exclude<PimoteSessionEvent['type'],
 type _UnlistedEventType = AssertNever<Exclude<PimoteEvent['type'], (typeof eventTypeList)[number]>>;
 
 interface PimoteEnvelopeFields {
+  action?: unknown;
   id?: unknown;
   success?: unknown;
   error?: unknown;
@@ -252,6 +261,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     isEnvelopeObject(value) &&
     isCommandType(value.type) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
+    (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.sessionId === undefined || typeof value.sessionId === 'string')
   );

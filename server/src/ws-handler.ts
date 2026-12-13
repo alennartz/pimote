@@ -38,10 +38,12 @@ import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from 
 import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
+import type { Rotation } from './rotation.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
   createCommandContextActions,
+  isSlotClosing,
   makeDownloadSnapshot,
   replaySlotPendingUiRequests,
   requestSlotPanelResync,
@@ -338,6 +340,7 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
 }
 
 export interface WsSessionManager {
+  canArchive?: PimoteSessionManager['canArchive'];
   applySessionReset: PimoteSessionManager['applySessionReset'];
   attachObserver: PimoteSessionManager['attachObserver'];
   closeSession: PimoteSessionManager['closeSession'];
@@ -403,7 +406,10 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
-  taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action'> & Partial<Pick<Rotation, 'assertManualArchive'>>;
+  onSessionDeleted?: (id: string) => void;
+  refreshRotation?: (id: string, path: string) => void;
+  taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'> & Partial<Pick<TaskWorkspaces, 'decorate'>>;
   manifest?: () => Promise<GetGlobalSettingsResponseData>;
   reloadPimoteExtensions?: () => Promise<void>;
   notifySessionArchived?: (transcriptPath: string) => void;
@@ -453,7 +459,7 @@ async function resolveWorkspaceInfoForSession(
   workspacePath: string,
   sessionManager: WsSessionManager,
   workspaceRegistry: WsWorkspaceRegistry | undefined,
-  taskWorkspaces?: Pick<TaskWorkspaces, 'getByPath'>,
+  taskWorkspaces?: Pick<TaskWorkspaces, 'getByPath'> & Partial<Pick<TaskWorkspaces, 'decorate'>>,
   fallbackOnError = false,
 ): Promise<WorkspaceInfo> {
   const task = taskWorkspaces?.getByPath(workspacePath);
@@ -493,6 +499,7 @@ async function resolveWorkspaceInfoForSession(
   if (listed && workspaceRegistry) {
     void workspaceRegistry.requestStatusRefresh([workspace]).catch(() => {});
   }
+  taskWorkspaces?.decorate?.([workspace]);
   enrichActiveSessionCounts([workspace], sessionManager.getAllSessions());
   return workspace;
 }
@@ -663,6 +670,10 @@ export class WsHandler {
 
     const command = parsed;
     const id = command.id ?? 'unknown';
+    if (command.type === 'rotation_action' && Buffer.byteLength(raw) > 64 * 1024) {
+      this.sendResponse(id, false, undefined, 'Rotation action is too large');
+      return;
+    }
 
     try {
       if (isSubagentCommand(command)) {
@@ -1126,6 +1137,7 @@ export class WsHandler {
               return;
             }
 
+            this.globalSettings?.onSessionDeleted?.(deleteSessionId);
             await this.globalSettings?.changeHistoryRecorder?.delete(deleteSessionId);
             if (deleteSessionPath) {
               await this.sessionMetadataStore.delete(deleteSessionPath);
@@ -1175,6 +1187,12 @@ export class WsHandler {
                 return;
               }
 
+              if (command.archived) {
+                this.globalSettings?.rotation?.assertManualArchive?.(archiveSessionId, this.user);
+                if (archiveSlot && this.sessionManager.canArchive?.(archiveSlot) === false) {
+                  throw new Error('Session is busy; wait for idle before archiving.');
+                }
+              }
               const transcriptPath = command.archived
                 ? await archiveSessionRecord(
                     archiveSessionPath,
@@ -1194,6 +1212,7 @@ export class WsHandler {
                   WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
                 }
               }
+              this.globalSettings?.refreshRotation?.(archiveSessionId, archiveWorkspacePath);
               this.broadcastSessionArchived(archiveSessionId, archiveWorkspacePath, command.archived);
               if (transcriptPath) {
                 this.globalSettings?.notifySessionArchived?.(transcriptPath);
@@ -1353,6 +1372,9 @@ export class WsHandler {
           const uiSessionId = command.sessionId;
           const uiSlot = uiSessionId ? this.sessionManager.getSession(uiSessionId) : undefined;
           if (uiSlot) {
+            if (isSlotClosing(uiSlot)) {
+              throw new Error('Session is closing');
+            }
             const attached = this.isAttachedTo(uiSlot);
             const active = uiSlot.sessionState.pendingUiResponses.has(command.requestId);
             const anchor = active && attached && this.userProfiles ? uiSlot.session.sessionManager.getLeafId() : null;
@@ -1375,11 +1397,26 @@ export class WsHandler {
             this.sendEvent({ type: 'panel_update', sessionId: command.sessionId, cards: getMergedPanelCards(viewedSlot.sessionState.panelState) });
             this.sendSilentDownloadSnapshot(viewedSlot);
           }
-          await this.selectSessionForUser(command.sessionId, command.workspacePath);
+          await this.selectSessionForUser(command.sessionId, command.workspacePath, command.automatic === true);
           this.sendResponse(id, true);
           break;
         }
 
+        case 'get_rotation':
+        case 'rotation_action': {
+          this.assertCurrentConnection();
+          const rotation = this.globalSettings?.rotation;
+          if (!rotation) {
+            throw new Error('Session rotation is not available');
+          }
+          if (command.type === 'get_rotation') {
+            this.sendResponse(id, true, await rotation.snapshot(this.user));
+          } else {
+            await rotation.action(this.user, command.action);
+            this.sendResponse(id, true);
+          }
+          break;
+        }
         case 'reorder_sessions': {
           if (!this.userProfiles) {
             this.sendResponse(id, false, undefined, 'user profiles unavailable');
@@ -1855,6 +1892,9 @@ export class WsHandler {
     if (!slot) {
       throw new Error(`Session not found: ${command.sessionId}`);
     }
+    if (isSlotClosing(slot)) {
+      throw new Error('Session is closing');
+    }
     const host = slot.subagentHost;
 
     if (command.type === 'subagent_open_view') {
@@ -2004,7 +2044,7 @@ export class WsHandler {
     const caller: SessionSurfaceCallerContext = {
       clientId: this.clientId,
       username: this.user,
-      isAttached: () => this.isAttachedTo(slot),
+      isAttached: () => !isSlotClosing(slot) && this.isAttachedTo(slot),
       promptWireBytes,
       recap: this.recapAccess(slot),
     };
@@ -2041,6 +2081,9 @@ export class WsHandler {
     const slot = this.sessionManager.getSession(sessionId);
     if (!slot) {
       throw new Error(`Session not found: ${sessionId}`);
+    }
+    if (isSlotClosing(slot)) {
+      throw new Error('Session is closing');
     }
     if (isChatCommand(command)) {
       if (!isAddressedSessionSurfaceCommand(command)) {
@@ -2201,6 +2244,38 @@ export class WsHandler {
       }
     }
     return { slot, recipients };
+  }
+
+  static finishRetirement(registry: ClientRegistry, id: string, slot: ManagedSlot, committed: boolean) {
+    for (const handler of registry.values()) {
+      handler.forgetClosedSlot(slot);
+      if (!handler.isAttachedTo(slot)) {
+        continue;
+      }
+      if (committed) {
+        handler.sendSessionClosedEvent(id, 'archived');
+      } else {
+        handler.sendToClient({ type: 'rotation_restore', sourceId: id });
+      }
+    }
+  }
+
+  static rotationParticipants(registry: ClientRegistry, ids: ReadonlyArray<string>): Array<string> {
+    const names = new Set<string>();
+    for (const handler of registry.values()) {
+      if (ids.some((id) => handler.userProfiles?.hasOpenSession(handler.user, id)) && handler.isCurrentConnection()) {
+        names.add(handler.user);
+      }
+    }
+    return [...names];
+  }
+
+  static sendToUser(registry: ClientRegistry, user: string, event: PimoteEvent) {
+    for (const handler of registry.values()) {
+      if (handler.user === user && handler.userProfiles && handler.isCurrentConnection()) {
+        handler.sendToClient(event);
+      }
+    }
   }
 
   private isCurrentConnection(): boolean {
@@ -2448,6 +2523,9 @@ export class WsHandler {
       return;
     }
     if (await this.userProfiles.link(this.user, { sessionId, workspacePath })) {
+      if (this.globalSettings?.rotation) {
+        this.sendToClient({ type: 'rotation_changed' });
+      }
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
   }
@@ -2457,7 +2535,7 @@ export class WsHandler {
    *  attention for all of them. Selecting a session the profile does not hold
    *  links it first — selection is never outside the set. The acting
    *  connection applied its own navigation, so it is not echoed. */
-  private async selectSessionForUser(sessionId: string, workspacePath?: string): Promise<void> {
+  private async selectSessionForUser(sessionId: string, workspacePath?: string, automatic = false): Promise<void> {
     if (!this.userProfiles) {
       return;
     }
@@ -2474,7 +2552,7 @@ export class WsHandler {
       changed = true;
     }
     if (changed) {
-      WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
+      WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId, automatic);
     }
   }
 
@@ -2961,7 +3039,13 @@ export class WsHandler {
   /** Broadcast a session_state_changed event to ALL connected clients. */
   /** Push the user's current profile set to their connections, excluding the
    *  given client id (no echo) or every client a predicate rejects. */
-  static broadcastUserSessionsChanged(userProfiles: UserProfiles, clientRegistry: ClientRegistry, user: string, except?: string | ((clientId: string) => boolean)): void {
+  static broadcastUserSessionsChanged(
+    userProfiles: UserProfiles,
+    clientRegistry: ClientRegistry,
+    user: string,
+    except?: string | ((clientId: string) => boolean),
+    automatic = false,
+  ): void {
     let event: UserSessionsChangedEvent | undefined;
     let serialized: string | undefined;
     for (const handler of clientRegistry.values()) {
@@ -2972,6 +3056,9 @@ export class WsHandler {
         continue;
       }
       event ??= WsHandler.userSessionsEvent(userProfiles, user);
+      if (automatic) {
+        event.automatic = true;
+      }
       if (handler.sendToClient === WsHandler.prototype.sendToClient) {
         serialized ??= JSON.stringify(event);
         handler.sendRawToClient(serialized);

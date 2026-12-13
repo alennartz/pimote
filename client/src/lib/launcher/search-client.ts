@@ -12,6 +12,7 @@ function emptySnapshot(): LauncherSnapshot {
     loading: false,
     error: null,
     workspaces: [],
+    tasks: [],
     sessions: [],
     commands: [],
   };
@@ -32,7 +33,7 @@ export function createWsLauncherTransport(): LauncherSearchTransport {
       if (!Array.isArray(data.workspaces) || !Array.isArray(data.sessions)) {
         throw new Error('Malformed search response');
       }
-      return { workspaces: data.workspaces, sessions: data.sessions };
+      return { workspaces: data.workspaces, sessions: data.sessions, tasks: Array.isArray(data.tasks) ? data.tasks : [] };
     },
   };
 }
@@ -73,6 +74,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         loading: false,
         error: null,
         workspaces: scope === 'sessions' ? [] : data.workspaces,
+        tasks: scope === 'sessions' ? [] : (data.tasks ?? []),
         sessions: scope === 'workspaces' ? [] : data.sessions,
       });
     } catch (error) {
@@ -103,6 +105,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         loading: false,
         error: null,
         workspaces: [],
+        tasks: [],
         sessions: [],
         commands,
       });
@@ -114,6 +117,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
       loading: true,
       error: null,
       workspaces: parsed.category === 'sessions' ? [] : snapshot.workspaces,
+      tasks: parsed.category === 'sessions' ? [] : snapshot.tasks,
       sessions: parsed.category === 'workspaces' ? [] : snapshot.sessions,
       commands,
     });
@@ -132,8 +136,8 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
     get snapshot() {
       return snapshot;
     },
-    open() {
-      updateQuery('', true);
+    open(initialQuery = '') {
+      updateQuery(initialQuery, true);
     },
     setQuery(raw: string) {
       updateQuery(raw, false);

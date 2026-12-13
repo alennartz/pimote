@@ -210,6 +210,8 @@ export type SwipeActionOutcome = 'collapse' | 'stay';
 export interface SwipeActionDef {
   label: string;
   icon?: Component<{ class?: string }>;
+  /** A full swipe only reveals the tray; the action needs a separate tap. */
+  requireTap?: boolean;
   /**
    * Perform the action. Resolve 'collapse' when the card should animate out
    * and collapse (the item left its list), 'stay' when the item remains

@@ -336,6 +336,7 @@
       class:collapsed
       tabindex="0"
       role="dialog"
+      data-rotation-prompt={editor ? undefined : true}
       aria-label={current.title ?? 'Select'}
       bind:this={panelEl}
       onkeydown={(e) => handleKeydown(e, normalizedOptions)}
@@ -508,7 +509,16 @@
       {/if}
     </div>
   {:else if current.method === 'confirm'}
-    <div class="inline-select-panel" class:collapsed tabindex="0" role="dialog" aria-label={current.title ?? 'Confirm'} bind:this={panelEl} onkeydown={(e) => handleKeydown(e, [])}>
+    <div
+      class="inline-select-panel"
+      class:collapsed
+      tabindex="0"
+      role="dialog"
+      data-rotation-prompt
+      aria-label={current.title ?? 'Confirm'}
+      bind:this={panelEl}
+      onkeydown={(e) => handleKeydown(e, [])}
+    >
       <div class="panel-header">
         <span class="panel-title">{current.title ?? 'Confirm'}</span>
         <div class="panel-header-actions">

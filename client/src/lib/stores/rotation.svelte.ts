@@ -1,0 +1,262 @@
+import type { RotationAction, RotationEvent, RotationSnapshot } from '@pimote/shared';
+import { isObject } from '../wire-guards.js';
+import { connection } from './connection.svelte.js';
+import { closeSession, sessionRegistry, switchToSession } from './session-registry.svelte.js';
+
+const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
+
+type Advance = Extract<RotationEvent, { type: 'rotation_advance' }> & { visit: number; parkedDraft?: string };
+
+function isSnapshot(data: unknown): data is RotationSnapshot {
+  return (
+    isObject(data) &&
+    'autoAdvance' in data &&
+    typeof data.autoAdvance === 'boolean' &&
+    'rows' in data &&
+    Array.isArray(data.rows) &&
+    'archives' in data &&
+    Array.isArray(data.archives) &&
+    'tasks' in data &&
+    Array.isArray(data.tasks)
+  );
+}
+
+class RotationStore {
+  snapshot = $state.raw<RotationSnapshot>(empty);
+  error = $state<string | null>(null);
+  private advance?: Advance;
+  private submissions?: { visit: number; count: number };
+  private wakeObserver?: MutationObserver;
+  private parking?: { visit: number; draft: string };
+  private reading?: Promise<void>;
+  private dirty = false;
+  private generation = 0;
+  private archiveVersion = 0;
+
+  constructor() {
+    connection.onSessionRestoreComplete(() => {
+      void this.refresh();
+    });
+    connection.onSubmission = (id, outcome) => {
+      if (sessionRegistry.viewedSessionId !== id || sessionRegistry.getSelectedSubagentPath(id)) {
+        return;
+      }
+      const visit = sessionRegistry.viewVersion;
+      const submissions = this.submissions?.visit === visit ? this.submissions : { visit, count: 0 };
+      this.submissions = submissions;
+      submissions.count++;
+      void outcome.then(
+        (response) => {
+          if (!response.success || (isObject(response.data) && 'outcome' in response.data && response.data.outcome === 'handled')) {
+            submissions.count--;
+          }
+        },
+        () => {
+          submissions.count--;
+        },
+      );
+    };
+    connection.onDisconnect(() => {
+      this.generation++;
+      this.submissions = undefined;
+      this.stopWakeObserver();
+      this.reading = undefined;
+      this.advance = undefined;
+      this.parking = undefined;
+      this.snapshot = empty;
+      this.error = null;
+    });
+    connection.onEvent((event) => {
+      switch (event.type) {
+        case 'rotation_archives':
+          this.archiveVersion++;
+          this.snapshot = { ...this.snapshot, archives: event.archives };
+          break;
+        case 'rotation_error':
+          this.error = event.message;
+          break;
+        case 'rotation_advance':
+          if (event.sourceId !== sessionRegistry.viewedSessionId) {
+            return;
+          }
+          // Receipts are profile-wide. Only the tab and visit that submitted
+          // this work may yield its current conversation when the hold ends.
+          if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.count)) {
+            return;
+          }
+          if (event.reason === 'dispatch' || event.reason === 'unlock') {
+            this.submissions = undefined;
+          }
+          this.advance = { ...event, visit: sessionRegistry.viewVersion };
+          if (event.reason === 'park' && this.parking?.visit === this.advance.visit) {
+            this.advance.parkedDraft = this.parking.draft;
+          }
+          void this.refresh();
+          break;
+        case 'rotation_changed':
+          void this.refresh();
+          break;
+        default:
+          return;
+      }
+    });
+  }
+
+  get idle(): boolean {
+    return sessionRegistry.idle;
+  }
+
+  adoptIdleRoute(): void {
+    sessionRegistry.adoptHomeRoute();
+    void this.refresh();
+  }
+
+  select(id: string): void {
+    if (!sessionRegistry.isActiveSession(id)) {
+      return;
+    }
+    sessionRegistry.selectSubagentView(id, null);
+    switchToSession(id);
+  }
+
+  close(id: string): void {
+    closeSession(id);
+  }
+
+  dismissError(): void {
+    this.error = null;
+  }
+
+  async act(action: RotationAction): Promise<boolean> {
+    const generation = this.generation;
+    const parking =
+      action.op === 'park' && action.park && action.sessionId === sessionRegistry.viewedSessionId
+        ? { visit: sessionRegistry.viewVersion, draft: sessionRegistry.viewed?.draftText ?? '' }
+        : undefined;
+    if (parking) {
+      this.parking = parking;
+    }
+    try {
+      const response = await connection.send({ type: 'rotation_action', action });
+      if (generation !== this.generation) {
+        return false;
+      }
+      if (!response.success) {
+        this.error = response.error || 'Could not update session rotation.';
+        void this.refresh();
+        return false;
+      }
+      await (this.reading ?? this.refresh());
+      return true;
+    } catch (error) {
+      if (generation === this.generation) {
+        this.error = error instanceof Error ? error.message : String(error);
+      }
+      return false;
+    } finally {
+      if (parking && this.parking === parking) {
+        this.parking = undefined;
+      }
+    }
+  }
+
+  /** Coalesce invalidations into one trailing read without blocking callers on a quiet queue. */
+  refresh(): Promise<void> {
+    if (!connection.ready) {
+      return Promise.resolve();
+    }
+    if (this.reading) {
+      this.dirty = true;
+      return this.reading;
+    }
+    this.reading = this.readSnapshot(this.generation, false);
+    return this.reading;
+  }
+
+  private async readSnapshot(generation: number, retry: boolean): Promise<void> {
+    this.dirty = false;
+    const advance = this.advance;
+    const visit = sessionRegistry.viewVersion;
+    const archiveVersion = this.archiveVersion;
+    try {
+      const response = await connection.send({ type: 'get_rotation' });
+      // An advance can only use a read that began after its dispatch receipt.
+      if (generation !== this.generation || advance !== this.advance) {
+        return;
+      }
+      if (!response.success || !isSnapshot(response.data)) {
+        throw new Error(response.error || 'Could not load session rotation.');
+      }
+      this.snapshot = archiveVersion === this.archiveVersion ? response.data : { ...response.data, archives: this.snapshot.archives };
+      if (advance && advance.visit !== sessionRegistry.viewVersion) {
+        this.advance = undefined;
+      }
+      // Give an invalidated queue head one retry, not an indefinite veto.
+      if (visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
+        this.navigate(this.advance);
+        this.advance = undefined;
+      }
+    } catch (error) {
+      if (generation === this.generation && advance === this.advance) {
+        this.advance = undefined;
+        this.error = error instanceof Error ? error.message : String(error);
+      }
+    } finally {
+      if (generation === this.generation) {
+        this.reading = this.dirty && connection.ready ? this.readSnapshot(generation, true) : undefined;
+      }
+    }
+  }
+
+  private stopWakeObserver(): void {
+    this.wakeObserver?.disconnect();
+    this.wakeObserver = undefined;
+  }
+
+  private retryAfterDialog(): void {
+    if (typeof MutationObserver === 'undefined') {
+      return;
+    }
+    this.wakeObserver = new MutationObserver(() => {
+      if (!this.idle) {
+        this.stopWakeObserver();
+      } else if (sessionRegistry.canAutoAdvance()) {
+        this.stopWakeObserver();
+        void this.refresh();
+      }
+    });
+    this.wakeObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden', 'data-state'] });
+  }
+
+  private navigate(advance?: Advance): void {
+    this.stopWakeObserver();
+    if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
+      return;
+    }
+    const source = sessionRegistry.viewedSessionId;
+    if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
+      return;
+    }
+    const rows = this.snapshot.rows;
+    if (advance?.reason === 'dispatch' && rows.find((row) => row.sessionId === source)?.locked) {
+      return;
+    }
+    // The server orders the queue. Ignore stale rows while the local open set reconciles.
+    const next = rows.find((row) => row.sessionId !== source && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId));
+    if (!sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
+      if (next && this.idle) {
+        this.retryAfterDialog();
+      }
+      return;
+    }
+    if (next) {
+      sessionRegistry.selectSubagentView(next.sessionId, null);
+      sessionRegistry.switchTo(next.sessionId, { replace: true });
+      sessionRegistry.selectSession(next.sessionId, { automatic: true });
+    } else if (source) {
+      sessionRegistry.goIdle();
+    }
+  }
+}
+
+export const rotation = new RotationStore();

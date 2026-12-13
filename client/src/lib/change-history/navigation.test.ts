@@ -14,7 +14,8 @@ await import('../nav.js');
 beforeEach(() => {
   app.goto.mockClear();
   sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  sessionRegistry.adoptHomeRoute();
+  sessionRegistry.selectedSessionId = null;
   sessionRegistry.addSession('active', '/work', 'work');
 });
 afterEach(() => {
@@ -34,10 +35,13 @@ describe('review route session navigation', () => {
       sessionRegistry.switchTo('active');
       expect(app.goto).toHaveBeenCalledWith('/sessions/active', expect.anything());
       app.goto.mockClear();
-      sessionRegistry.viewedSessionId = null;
       app.page.route.id = '/';
-      sessionRegistry.applyUserSessionFacts({ order: ['active'], selectedSessionId: 'active', orderVersion: 2 });
-      expect(app.goto).toHaveBeenCalledWith('/sessions/active', expect.anything());
+      sessionRegistry.adoptHomeRoute();
+      sessionRegistry.addSession('other', '/work', 'work');
+      sessionRegistry.applyUserSessionFacts({ order: ['active', 'other'], selectedSessionId: 'other', orderVersion: 2 });
+      expect(app.goto).not.toHaveBeenCalled();
+      expect(sessionRegistry.selectedSessionId).toBe('other');
+      expect(sessionRegistry.viewedSessionId).toBeNull();
     },
   );
 });

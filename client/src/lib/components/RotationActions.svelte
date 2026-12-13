@@ -1,0 +1,85 @@
+<script lang="ts">
+  import Archive from '@lucide/svelte/icons/archive';
+  import Check from '@lucide/svelte/icons/check';
+  import Clock from '@lucide/svelte/icons/clock';
+  import Copy from '@lucide/svelte/icons/copy';
+  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import UserPlus from '@lucide/svelte/icons/user-plus';
+  import X from '@lucide/svelte/icons/x';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
+  import { listSessionInvitees } from './session-invitees.js';
+  import type { Entry } from './rotation-view.js';
+
+  let {
+    entry,
+    dismiss,
+    invite,
+    confirmDelete,
+    parking,
+  }: {
+    entry: Entry;
+    dismiss: () => void;
+    invite: (users: string[]) => void;
+    confirmDelete: () => void;
+    parking: () => void;
+  } = $props();
+  const id = $derived(entry.id);
+  const itemClass = 'h-11 w-full justify-start gap-3';
+  let copied = $state('');
+  let error = $state('');
+
+  async function copy(field: string, text: string) {
+    error = '';
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = field;
+    } catch {
+      error = `Could not copy session ${field}.`;
+    }
+  }
+</script>
+
+{#snippet copyField(field: string, text: string)}
+  <Button variant="ghost" class={itemClass} onclick={() => void copy(field, text)}>
+    {#if copied === field}<Check /> Copied session {field}{:else}<Copy /> Copy session {field}{/if}
+  </Button>
+{/snippet}
+
+{#await listSessionInvitees(id).catch(() => []) then users}
+  {#if users.length}
+    <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
+  {/if}
+{/await}
+{#if entry.row}
+  <Button variant="ghost" class={itemClass} onclick={parking}><Clock /> {entry.row.park ? 'Unpark session' : 'Park session'}</Button>
+{/if}
+<Button
+  variant="ghost"
+  class={itemClass}
+  onclick={() => {
+    rotation.close(id);
+    dismiss();
+  }}
+>
+  <X /> Close session
+</Button>
+{#each entry.archives as choice (JSON.stringify(choice.action))}
+  <Button
+    variant="ghost"
+    class={itemClass}
+    onclick={() => {
+      void rotation.act(choice.action);
+      dismiss();
+    }}
+  >
+    <Archive />{choice.label}
+  </Button>
+{/each}
+<div class="border-border my-1 border-t"></div>
+{@render copyField('ID', entry.id)}
+{#if entry.session.sessionFile}{@render copyField('file', entry.session.sessionFile)}{/if}
+{#if error}<p role="alert" class="text-destructive px-2">{error}</p>{/if}
+{#if entry.row && !entry.row.task}
+  <Button variant="ghost" class="{itemClass} text-destructive hover:text-destructive" onclick={confirmDelete}><Trash2 /> Delete session</Button>
+{/if}

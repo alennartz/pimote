@@ -1,0 +1,103 @@
+export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done';
+export type RotationPark = { kind: 'manual' } | { kind: 'until'; at: number } | { kind: 'tasks'; taskIds: Array<string> };
+export interface RotationFact {
+  phase: RotationPhase;
+  since: number;
+  revision: string;
+}
+export interface RotationRow extends RotationFact {
+  sessionId: string;
+  workspacePath: string;
+  park?: RotationPark;
+  locked?: boolean;
+  task?: { id: string; name: string; remaining: number; allDone: boolean; token: string };
+}
+export interface RotationArchive {
+  id: string;
+  sessionIds: Array<string>;
+  scope: 'task' | 'session';
+  by: string;
+  deadline: number;
+  held: boolean;
+}
+export interface RotationSnapshot {
+  autoAdvance: boolean;
+  rows: Array<RotationRow>;
+  archives: Array<RotationArchive>;
+  tasks: Array<{ id: string; name: string; primary: string; path: string }>;
+}
+export type RotationAction =
+  | { op: 'auto'; enabled: boolean }
+  | { op: 'lock'; sessionId: string; locked: boolean }
+  | { op: 'park'; sessionId: string; park: RotationPark | null }
+  | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
+  | { op: 'control'; id: string; action: 'hold' | 'resume' | 'cancel' | 'now' };
+interface RotationFields {
+  kind?: unknown;
+  at?: unknown;
+  taskIds?: unknown;
+  op?: unknown;
+  sessionId?: unknown;
+  id?: unknown;
+  revision?: unknown;
+  scope?: unknown;
+  action?: unknown;
+  enabled?: unknown;
+  locked?: unknown;
+  token?: unknown;
+  park?: unknown;
+}
+function record(value: unknown): value is RotationFields {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function identifier(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 512;
+}
+
+export function isRotationPark(value: unknown): value is RotationPark {
+  if (!record(value)) {
+    return false;
+  }
+  const keys = Object.keys(value).length;
+  switch (value.kind) {
+    case 'manual':
+      return keys === 1;
+    case 'until':
+      return keys === 2 && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at > 0 && value.at <= 8_640_000_000_000_000;
+    case 'tasks':
+      return keys === 2 && Array.isArray(value.taskIds) && value.taskIds.length > 0 && value.taskIds.length <= 100 && value.taskIds.every(identifier);
+    default:
+      return false;
+  }
+}
+export function isRotationAction(value: unknown): value is RotationAction {
+  if (!record(value)) {
+    return false;
+  }
+  switch (value.op) {
+    case 'auto':
+      return typeof value.enabled === 'boolean';
+    case 'lock':
+      return identifier(value.sessionId) && typeof value.locked === 'boolean';
+    case 'park':
+      return identifier(value.sessionId) && (value.park === null || isRotationPark(value.park));
+    case 'control':
+      return identifier(value.id) && (value.action === 'hold' || value.action === 'resume' || value.action === 'cancel' || value.action === 'now');
+    case 'archive':
+      return (
+        identifier(value.sessionId) &&
+        typeof value.revision === 'string' &&
+        value.revision.length <= 512 &&
+        (value.scope === 'task' ? identifier(value.token) : value.scope === 'session' && (value.token === undefined || identifier(value.token)))
+      );
+    default:
+      return false;
+  }
+}
+
+export type RotationEvent =
+  | { type: 'rotation_archives'; archives: Array<RotationArchive> }
+  | { type: 'rotation_restore'; sourceId: string }
+  | { type: 'rotation_changed' }
+  | { type: 'rotation_advance'; sourceId: string; reason: 'dispatch' | 'archive' | 'unlock' | 'park' }
+  | { type: 'rotation_error'; message: string };

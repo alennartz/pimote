@@ -4,40 +4,49 @@ import { contentText } from '@earendil-works/pi-ai';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
 import { arr, obj, opt, str } from '@earendil-works/pi-schema';
-import type { TaskRequest, TaskResult } from '../../shared/dist/index.js';
+import type { TaskResult } from '../../shared/dist/index.js';
 import { checkedBranch } from './session-change-history/transcript.js';
 import { projectChatEntries } from './session-chat-posts.js';
 import { toolObject } from './tool-parameters.js';
 import { errorToolResult, jsonToolResult } from './tool-result.js';
 
-export function createTaskExtension(workspaces: { getByPath(path: string): { id: string } | undefined; request(request: TaskRequest): Promise<TaskResult> }): ExtensionFactory {
+const DEFAULT_DONE_CRITERIA = 'All requested work is finished, all pull requests (if any) are merged, and nothing remains to do.';
+
+export function createSessionDoneExtension(root: SessionManager, declare: (landed: Readonly<Record<string, string>>) => void, criteria = DEFAULT_DONE_CRITERIA): ExtensionFactory {
   return (pi) => {
     pi.registerTool({
-      name: 'pimote_task_ready',
-      label: 'Mark task ready to archive',
-      exposure: 'direct',
-      promptSnippet: 'Mark the current task ready for the user to archive after the work lands.',
-      description:
-        'Mark this task ready for archive review, without removing files. Only mark finished work after all its PRs have merged and no follow-up remains. Supply the resulting commit for each merged checkout, especially after a squash merge.',
+      name: 'pimote_session_done',
+      label: 'Declare session complete',
+      exposure: 'model-only',
+      executionMode: 'sequential',
+      promptSnippet: 'Declare the assignment complete when it meets the session completion criteria.',
+      description: `Completion criteria: ${criteria}\nRecords a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.`,
       parameters: toolObject({
         landed: opt(
           arr(
             obj({
-              name: str({ description: 'Checkout basename in this task, or the primary repository name for the root.' }),
-              commit: str({ description: 'Full SHA of the commit on the target branch.' }),
+              name: str({ minLength: 1, maxLength: 255, description: 'Checkout basename, or the primary repository name for the root.' }),
+              commit: str({ pattern: '^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$', description: 'Full commit ID on the target branch.' }),
             }),
+            { maxItems: 128, description: 'Resulting commits for merged checkouts, especially squash merges.' },
           ),
         ),
       }),
-      execute: async (_id, params, _signal, _onUpdate, ctx) => {
-        const task = workspaces.getByPath(ctx.cwd);
-        if (!task) {
-          return errorToolResult('Not in a task workspace');
+      execute: async (_id, params, signal, _onUpdate, ctx) => {
+        signal?.throwIfAborted();
+        if (ctx.sessionManager !== root) {
+          return errorToolResult('Only the root agent can declare session completion.');
         }
-        const landed = Object.fromEntries((params.landed ?? []).map((item) => [item.name, item.commit]));
+        const landed = new Map<string, string>();
+        for (const { name, commit } of params.landed ?? []) {
+          if (!name.trim() || landed.has(name)) {
+            return errorToolResult('Supply a unique checkout name for each landed commit.');
+          }
+          landed.set(name, commit.toLowerCase());
+        }
         try {
-          await workspaces.request({ op: 'ready', id: task.id, landed });
-          return jsonToolResult({ ready: true });
+          declare(Object.fromEntries(landed));
+          return jsonToolResult({ declared: true });
         } catch (error) {
           return errorToolResult(error instanceof Error ? error.message : String(error));
         }

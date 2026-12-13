@@ -158,7 +158,7 @@
     // only advance state and highlight — never a second buzz.
     const { level, tick } = swipeTickLevel(tickLevel, Math.abs(raw));
     tickLevel = level;
-    armedSide = level >= 2 ? side : null;
+    armedSide = level >= 2 && !actionFor(side)?.requireTap ? side : null;
     if (tick && !hapticSpent && navigator.vibrate) {
       hapticSpent = true;
       navigator.vibrate(8);
@@ -194,13 +194,14 @@
     }
 
     const release = swipeRelease(raw, Math.abs(velocity));
-    if (release.kind === 'fire' && actionFor(release.side)) {
+    const action = release.kind === 'snap-shut' ? undefined : actionFor(release.side);
+    if (release.kind === 'fire' && action && !action.requireTap) {
       // A fast action can settle before the browser emits this gesture's
       // click. Keep the click tied to this gesture, not to suppressClick.
       pendingGestureClick = true;
       void fire(release.side);
-    } else if (release.kind === 'open' && actionFor(release.side)) {
-      pendingGestureClick = false;
+    } else if (release.kind !== 'snap-shut' && action) {
+      pendingGestureClick = true;
       snapTo(release.side === 'left' ? -SWIPE_DEFAULTS.revealWidthPx : SWIPE_DEFAULTS.revealWidthPx);
     } else {
       // snapTo(0) clears the evidence that this gesture moved. Preserve it
@@ -315,9 +316,9 @@
       <div
         class="bg-destructive absolute inset-y-0 right-0 flex w-[80px] items-stretch justify-center rounded-r-xl"
         style={`background-color: color-mix(in oklab, var(--destructive) ${armedSide === 'left' ? '82%' : '100%'}, black)`}
-        aria-hidden={!isOpen}
+        aria-hidden={!isOpen || dx >= 0}
       >
-        <button class="flex flex-col items-center justify-center gap-1 text-white" tabindex={isOpen ? 0 : -1} onclick={() => void fire('left')}>
+        <button class="flex w-full flex-col items-center justify-center gap-1 text-white" tabindex={isOpen && dx < 0 ? 0 : -1} onclick={() => void fire('left')}>
           {#if actionLeft.icon}
             {@const LeftIcon = actionLeft.icon}
             <LeftIcon class="size-5" />
@@ -330,9 +331,16 @@
       <div
         class="bg-status-connected absolute inset-y-0 left-0 flex w-[80px] items-stretch justify-center rounded-l-xl"
         style={`background-color: color-mix(in oklab, var(--status-connected) ${armedSide === 'right' ? '82%' : '100%'}, black)`}
-        aria-hidden={!isOpen}
+        aria-hidden={!isOpen || dx <= 0}
       >
-        <button class="flex flex-col items-center justify-center gap-1 text-white" tabindex={isOpen ? 0 : -1} onclick={() => void fire('right')}>
+        <button
+          class="flex w-full flex-col items-center justify-center gap-1 text-white {actionRight.requireTap
+            ? 'm-1 rounded-lg border border-white/50 bg-black/25 shadow-sm active:scale-95'
+            : ''}"
+          disabled={actionRight.requireTap && !(isOpen && dx > 0)}
+          tabindex={isOpen && dx > 0 ? 0 : -1}
+          onclick={() => void fire('right')}
+        >
           {#if actionRight.icon}
             {@const RightIcon = actionRight.icon}
             <RightIcon class="size-5" />

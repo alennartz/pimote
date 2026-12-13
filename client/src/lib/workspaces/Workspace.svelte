@@ -21,6 +21,7 @@
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { openExistingSession, openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
   import CheckoutForm from './CheckoutForm.svelte';
@@ -36,13 +37,25 @@
     | { view: 'preview'; id: string; sessionId: string }
     | { view: 'review'; tasks: Task[] };
 
-  let { primary, busy = $bindable(false), onSessionSelect }: { primary: WorkspaceInfo; busy: boolean; onSessionSelect: () => void } = $props();
-  const title = $derived(primary.persona?.name ?? primary.name);
-  const kind = $derived(workspaceIconKind(primary));
+  let {
+    primary,
+    setup,
+    busy = $bindable(false),
+    onSessionSelect,
+  }: {
+    primary: WorkspaceInfo | { path: string };
+    setup?: { primary: string; stack?: string; back: () => void };
+    busy: boolean;
+    onSessionSelect: () => void;
+  } = $props();
+  const info = $derived('name' in primary ? primary : null);
+  const title = $derived(info?.persona?.name ?? info?.name ?? primary.path.split('/').at(-1));
+  const kind = $derived(info ? workspaceIconKind(info) : 'repository');
   const parentName = $derived(primary.path.split('/').at(-2));
-  const supportsTasks = $derived(primary.taskCount !== undefined);
+  const supportsTasks = $derived(!info || info.taskCount !== undefined);
   const sessions = $derived(workspaceStore.sessions.get(primary.path) ?? []);
-  let page = $state.raw<Page>({ view: 'home' });
+  let page = $state.raw<Page>(untrack(() => (setup && supportsTasks ? { view: 'create', stack: setup.primary === primary.path ? setup.stack : undefined } : { view: 'home' })));
+  const launching = $derived(setup && page.view === 'create');
   let tab = $state<TaskState>('active');
   let tasks = $state.raw<Task[]>([]);
   let loading = $state(false);
@@ -70,7 +83,7 @@
   $effect(() => {
     void revision;
     const signal = getAbortSignal();
-    if (connection.status !== 'connected') return;
+    if (connection.status !== 'connected' || launching) return;
     const path = primary.path;
     untrack(() => void workspaceStore.loadSessions(path));
     if (!supportsTasks) return;
@@ -91,7 +104,7 @@
 
   onMount(() =>
     connection.onEvent((event) => {
-      if (busy || !supportsTasks) return;
+      if (busy || !supportsTasks || launching) return;
       if (event.type === 'workspaces_changed' && event.changed.some((row) => row.path === primary.path)) revision++;
       if (event.type === 'session_opened' || (event.type === 'session_state_changed' && event.liveStatus !== null)) {
         const path = event.type === 'session_opened' ? event.workspace.path : event.workspacePath;
@@ -234,7 +247,7 @@
   >
     {#if page.view !== 'home'}
       {@const parent = selected && (page.view === 'checkout' || page.view === 'preview') ? selected : null}
-      <Button class="text-muted-foreground mb-2 h-11 max-w-full pl-0" variant="ghost" onclick={() => (parent ? detail(parent) : home())}>
+      <Button class="text-muted-foreground mb-2 h-11 max-w-full pl-0" variant="ghost" onclick={() => (launching ? setup?.back() : parent ? detail(parent) : home())}>
         <ArrowLeft /><span class="truncate">{parent?.name ?? title}</span>
       </Button>
     {/if}
@@ -305,7 +318,7 @@
               <Link class="size-5 shrink-0" />
               <div class="min-w-0 flex-1">
                 <strong class="text-base font-semibold">{title}</strong>
-                <p class="text-muted-foreground">Shared files{primary.repo?.branch ? ` · ${primary.repo.branch}` : kind === 'hub' ? ' · All members linked' : ''}</p>
+                <p class="text-muted-foreground">Shared files{info?.repo?.branch ? ` · ${info.repo.branch}` : kind === 'hub' ? ' · All members linked' : ''}</p>
               </div>
             </div>
           {/if}
@@ -324,7 +337,13 @@
         </div>
       {/if}
     {:else if page.view === 'create'}
-      <CreateTask primary={primary.path} tasks={active} stack={page.stack} create={update} />
+      <CreateTask primary={primary.path} tasks={launching ? rotation.snapshot.tasks.filter((task) => task.primary === primary.path) : active} stack={page.stack} create={update} />
+      {#if launching}
+        <div class="mt-6 border-t pt-4">
+          <p class="text-muted-foreground mb-2 text-sm">No separate worktree needed?</p>
+          <Button variant="outline" class="h-11 w-full" onclick={() => perform(() => start(primary.path))}><Plus />New session in primary workspace</Button>
+        </div>
+      {/if}
     {:else if page.view === 'review'}
       {@const batch = page.tasks}
       <h2 class="text-2xl font-semibold tracking-tight">Archive ready tasks</h2>

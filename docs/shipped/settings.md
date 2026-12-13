@@ -1,6 +1,6 @@
 # Settings and configuration
 
-Pimote's **native config** is its own JSON file. The dashboard's **Settings** dialog contains Appearance and User tabs plus the **global Settings catalog** of instruction and settings files. This page describes the native config and file catalog, plus what each native field changes and when it applies. See [Themes](themes.md) for Appearance and theme files.
+Pimote's **native config** is its own JSON file. The **Settings** dialog contains Appearance and User tabs plus the **global Settings catalog** of instruction and settings files. This page describes the native config and file catalog, plus what each native field changes and when it applies. See [Themes](themes.md) for Appearance and theme files.
 
 Project-scoped pi settings never appear in the catalog. Use pi's own `.pi` files for those.
 
@@ -26,6 +26,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `idleTimeout`                                         | number                          | `1800000`                        | Milliseconds before the reaper closes an idle session.                                                                           |
 | `bufferSize`                                          | number                          | `1000`                           | Events retained per session replay buffer.                                                                                       |
 | `defaultInterpreterModel`                             | string or `{provider, modelId}` | automatic                        | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the session model to pi.        |
+| `sessionDoneCriteria`                                 | nonempty string                 | finish all work, merge any PRs   | Replaces the completion criteria given to the root agent in `pimote_session_done`. Does not bypass archive checks.               |
 | `recapModel`                                          | string or `{provider, modelId}` | current session model            | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the session model. |
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                      |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
@@ -56,6 +57,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 
 | Field                                             | Applies                                                                                                        |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `sessionDoneCriteria`                             | When Pimote creates a session runtime.                                                                         |
 | `recapModel`                                      | On the next recap request, including in open sessions.                                                         |
 | `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
 | `appName`                                         | At once, on the next HTML shell or manifest request.                                                           |

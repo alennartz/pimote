@@ -44,6 +44,8 @@ export interface PimoteConfig {
   /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the session model to pi. */
   defaultInterpreterModel?: string;
   recapModel?: string;
+  /** Criteria presented to the root agent by pimote_session_done. */
+  sessionDoneCriteria?: string;
   /** Voice subsystem config. */
   voice?: VoiceConfig;
   /** Durable global Apps gateway config (external Caddy sidecar + public wildcard origin). */
@@ -81,6 +83,7 @@ interface PimoteConfigInput {
   defaultTheme?: unknown;
   defaultInterpreterModel?: unknown;
   recapModel?: unknown;
+  sessionDoneCriteria?: unknown;
   voice?: unknown;
   apps?: unknown;
   vapidPublicKey?: unknown;
@@ -184,6 +187,10 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     throw new Error(`Config "managerRoot" must be a non-empty string in ${configPath}`);
   }
 
+  if (obj.sessionDoneCriteria !== undefined && (typeof obj.sessionDoneCriteria !== 'string' || !obj.sessionDoneCriteria.trim())) {
+    throw new Error(`Config "sessionDoneCriteria" must be a non-empty string in ${configPath}`);
+  }
+
   const settingsFiles = parseStringArray(obj.settingsFiles, 'settingsFiles', configPath);
   const personaExtensions = parseStringArray(obj.personaExtensions, 'personaExtensions', configPath);
   if (personaExtensions?.some((path) => path.trim() === '')) {
@@ -201,6 +208,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : DEFAULT_THEME_ID),
     defaultInterpreterModel: normalizeModelRef(obj.defaultInterpreterModel),
     recapModel: normalizeModelRef(obj.recapModel)?.trim() || undefined,
+    sessionDoneCriteria: obj.sessionDoneCriteria?.trim(),
     voice: parseVoiceConfig(obj.voice),
     apps: parseAppsConfig(obj.apps, configPath),
     vapidPublicKey: typeof obj.vapidPublicKey === 'string' ? obj.vapidPublicKey : undefined,

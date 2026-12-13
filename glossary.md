@@ -44,6 +44,18 @@ _Avoid_: ephemeral manager session
 A persisted conversation with pi, tied to a workspace. Multiple connected clients can observe and send commands in the same live session.
 _Avoid_: session owner
 
+**Session rotation**:
+A user's open root sessions, with two queues for action: **Waiting** before **Done**, oldest first in each. A session awaiting a human decision or idle after work is Waiting unless it has declared completion. Working sessions and untouched drafts stay accessible outside those queues.
+
+**Done**:
+The root agent declared its assignment complete and its run settled. This is a handoff for review, not permission to remove a checkout.
+
+**Park**:
+Leave a session open but out of one user's rotation until that user returns it, a deadline passes, or all specified tasks are archived.
+
+**Lock**:
+Keep one user on a session after sending. Unlocking releases a deferred advance only if that user's contribution reached the agent during the lock.
+
 **Session identity**:
 The Pi session UUID that identifies one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
 _Avoid_: session name, workspace path
@@ -75,7 +87,7 @@ The internal runtime state for one session's model, thinking level, and auto-com
 _Avoid_: global settings
 
 **Global settings**:
-The home-only settings experience and its manifest of user-level settings files. The web UI labels this experience **Settings**.
+The application-wide settings experience and its manifest of user-level settings files. The web UI labels this experience **Settings**.
 _Avoid_: session settings, agent instructions
 
 **Settings file**:
@@ -130,7 +142,7 @@ A connection identity the client presents on the WebSocket URL (`?user=`) and ke
 _Avoid_: account
 
 **User profile**:
-The server-side per-user open-session set persisted in `user-profiles.json`. A user's connections reconcile against it; a user with no profile yet is fresh.
+The server-side open-session set, selection, session rotation preferences and other per-user state persisted in `user-profiles.json`. A user's connections reconcile against it; a user with no profile yet is fresh.
 
 **Known user**:
 A Pimote username with a persisted user-profile entry. Theme administration accepts only known users; a connection identity alone does not create one.
@@ -342,5 +354,5 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 - "root" was used for both the scan root and the manager working directory — resolved: distinct config settings as **scan root** and **manager root**; the manager root is never scanned.
 - "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
-- "chips" named workspace-row status indicators (repo branch/dirty, missing member, tags) and the active-session bar's open/bound-session buttons — resolved: bare **chips** means the active-session bar's buttons; their order belongs to the user profile. Workspace-row indicators are always qualified (repo chips, tag chips, warning chip).
+- **Chip order** is the profile's saved manual order, not the web session rotation. Workspace-row indicators are qualified (repo chips, tag chips, warning chip).
 - "user" also names pi's conversation message role — resolved: the role stays in message-content contracts, the identity sense stays in connection/profile contracts; they never share a wire type.

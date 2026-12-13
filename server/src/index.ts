@@ -26,7 +26,10 @@ import type { WorkspaceModelPort } from './workspace-registry.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
 import { TaskWorkspaces } from './task-workspaces.js';
-import { createTaskExtension, readTaskTranscript } from './task-runtime.js';
+import { readTaskTranscript } from './task-runtime.js';
+import { Rotation } from './rotation.js';
+import { RotationFacts } from './rotation-facts.js';
+import { RotationCleanup } from './rotation-cleanup.js';
 import { taskHistoryWorkspace } from './task-sessions.js';
 import { listExternalPiWorkingDirectories } from './takeover.js';
 import { createCodeWorkspace } from './workspace-create.js';
@@ -194,13 +197,14 @@ export async function main(options: StartOptions = {}) {
   const sessionMetadataStore = new FileSessionMetadataStore(PIMOTE_SESSION_METADATA_PATH);
   await sessionMetadataStore.initialize();
 
+  const rotationRef: CurrentRef<Rotation | null> = { current: null };
   const activity = new HubActivity({
-    closeIdleSessionsAt: (paths) => sessionManager.closeIdleSessionsAt(paths),
+    closeIdleSessionsAt: (paths, except) => sessionManager.closeIdleSessionsAt(paths, except),
     externalPiWorkingDirectories: listExternalPiWorkingDirectories,
   });
   const taskWorkspaces: TaskWorkspaces = await TaskWorkspaces.load(taskDirectory, {
     discover: () => workspaceRegistry.listLazy(),
-    closeIdle: (paths) => activity.closeIdleSessionsAt(paths),
+    closeIdle: (paths, except) => activity.closeIdleSessionsAt(paths, except),
     sharing: (path, hubs) =>
       sessionManager
         .getAllSessions()
@@ -234,7 +238,10 @@ export async function main(options: StartOptions = {}) {
       }
       return readTaskTranscript(file, path, id);
     },
-    changed: (primary) => WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], managerClientRegistryRef.current),
+    changed: (primary) => {
+      void rotationRef.current?.tasksChanged().catch((error: unknown) => console.error('[rotation] Could not save task returns', error));
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], managerClientRegistryRef.current);
+    },
   });
 
   // Static-host bootstrap: GC orphan persistence files, then construct the
@@ -284,8 +291,13 @@ export async function main(options: StartOptions = {}) {
     },
     isActive: (id) => sessionManagerRef.current?.getSession(id) !== undefined,
   });
-  // Voice is constructed after the session manager. Keep the predicate live so
-  // replacement sessions read their current slot session ID.
+  const rotationFacts = new RotationFacts(join(PIMOTE_STATE_DIR, 'rotation.json'), (id, path) => {
+    rotationRef.current?.changed(id, path && taskWorkspaces.getByPath(path) ? path : undefined);
+  });
+  await rotationFacts.load();
+  if (validSessionIds) {
+    await rotationFacts.gc(validSessionIds);
+  }
   const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
     configSupplier: () => configRuntime.snapshot(),
     staticHostFactory,
@@ -297,7 +309,10 @@ export async function main(options: StartOptions = {}) {
     },
     managerExtensionFactory,
     taskWorkspaces,
-    taskExtensionFactory: createTaskExtension(taskWorkspaces),
+    rotationFacts,
+    rotationDispatch: (id, users) => {
+      void rotationRef.current?.dispatch(id, users).catch((error: unknown) => console.warn('[rotation] dispatch failed', error));
+    },
     changeHistoryRecorder,
     pimoteDocsFactory: createPimoteDocsExtension(),
     isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.sessionState.id) ?? false,
@@ -319,7 +334,13 @@ export async function main(options: StartOptions = {}) {
   // registry's rows, fed by the shared per-file session-summary cache and the
   // live in-memory sessions. Rows carry identity facts immediately; git
   // status is enriched for the served rows only (window/delta scoped).
+  const activeTasks = () =>
+    taskWorkspaces.paths().flatMap((path) => {
+      const task = taskWorkspaces.getByPath(path);
+      return task && task.state !== 'archived' ? [{ id: task.id, name: task.name, path, primary: task.primary }] : [];
+    });
   const workspaceListing = new WorkspaceListing({
+    launcherTasks: activeTasks,
     listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
       {
@@ -348,6 +369,39 @@ export async function main(options: StartOptions = {}) {
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
   const managerClientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
+  const archived = async (sessionId: string, workspacePath: string, transcriptPath?: string) => {
+    for (const user of await userProfiles.unlinkAll(sessionId)) {
+      WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user);
+    }
+    workspaceListing.invalidateSessionMetadata([workspacePath]);
+    for (const handler of managerClientRegistryRef.current.values()) {
+      handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: true });
+    }
+    if (transcriptPath) {
+      pimoteExtensionHost.notifySessionArchived(transcriptPath);
+    }
+    if (taskWorkspaces.getByPath(workspacePath)) {
+      rotationRef.current?.changed(sessionId, workspacePath);
+    }
+  };
+  const rotation = new Rotation({
+    profiles: userProfiles,
+    facts: rotationFacts,
+    tasks: activeTasks,
+    participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
+    emit: (user, event) => WsHandler.sendToUser(managerClientRegistryRef.current, user, event),
+    cleanup: new RotationCleanup({
+      tasks: taskWorkspaces,
+      manager: sessionManager,
+      records: sessionRecords,
+      metadata: sessionMetadataStore,
+      facts: rotationFacts,
+      closed: (id, slot) => WsHandler.finishRetirement(managerClientRegistryRef.current, id, slot, true),
+      recover: async (id, slot) => WsHandler.finishRetirement(managerClientRegistryRef.current, id, slot, false),
+      archived,
+    }),
+  });
+  rotationRef.current = rotation;
   /** Manager mutations share the session manager's lifecycle lock with the
    *  WebSocket archive/open paths. */
   const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);
@@ -426,23 +480,16 @@ export async function main(options: StartOptions = {}) {
                 return { sessionId, outcome: 'not_found' };
               }
 
+              rotation.assertManualArchive(sessionId);
+              if (slot && sessionManager.canArchive?.(slot) === false) {
+                throw new Error('Session is busy; wait for idle before archiving.');
+              }
               const transcriptPath = await archiveSessionRecord(
                 resolved.sessionFilePath,
                 sessionMetadataStore,
                 slot && { slot, close: () => closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, slot, 'archived') },
               );
-              for (const affectedUser of await userProfiles.unlinkAll(sessionId)) {
-                WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, affectedUser);
-              }
-              // Session activity: targeted metadata invalidation for the workspace —
-              // covers archive runs without a live slot — and no workspace delta.
-              workspaceListing.invalidateSessionMetadata([resolved.workspacePath]);
-              for (const [, handler] of managerClientRegistryRef.current) {
-                handler.sendToClient({ type: 'session_archived', sessionId, workspacePath: resolved.workspacePath, archived: true });
-              }
-              if (transcriptPath) {
-                pimoteExtensionHost.notifySessionArchived(transcriptPath);
-              }
+              await archived(sessionId, resolved.workspacePath, transcriptPath);
               return { sessionId, outcome: slot ? 'open_slot_evicted' : 'archived' };
             }),
           ),
@@ -644,6 +691,9 @@ export async function main(options: StartOptions = {}) {
   }
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
+    rotation,
+    onSessionDeleted: (id) => rotationFacts.clear(id),
+    refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),
     taskWorkspaces,
     getAppService: () => appServiceRef.current,
     getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
@@ -837,6 +887,7 @@ export async function main(options: StartOptions = {}) {
       await voiceOrchestratorRef.current?.shutdown();
       await pimoteExtensionHost.shutdown();
       await themeCatalog.close();
+      rotation.dispose();
       await sessionManager.dispose();
       await server.close();
       process.exit(0);

@@ -1756,7 +1756,7 @@ describe('observer command boundary', () => {
       'raced the run start',
       expect.objectContaining({ streamingBehavior: 'steer', images: [expect.objectContaining({ mimeType: 'image/png' })] }),
     );
-    expect(intend).toHaveBeenCalledWith('steering', expect.any(String), 'raced the run start');
+    expect(intend).toHaveBeenCalledWith('steering', expect.any(String), 'raced the run start', expect.any(String));
     expect(expectPromptEcho).not.toHaveBeenCalled();
   });
 
