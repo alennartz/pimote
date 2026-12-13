@@ -565,11 +565,128 @@ function review(ids) {
     `<p>Remove dedicated checkouts in <b>${locationName(rows[0].owner)}</b>? Shared files and conversation history stay. Git-ignored files inside these checkouts will be deleted.</p>${rows.map((t) => `<div class="hint"><b>${t.name}</b><small>${locationName(t.owner)}${getPrimary(t.owner).kind === 'hub' ? ' · API' + (t.shared ? '' : ' · Web') : ''}</small></div>`).join('')}<p>Open sessions or unsafe changes block cleanup.</p>${btn('confirm:' + ids.join(','), `Archive ${ids.length} task${ids.length === 1 ? '' : 's'}`, 'primary submit')}`,
   );
 }
-function act(action, returning = false) {
+function actionList(key, id) {
+  const p = getPrimary(id),
+    s = getSession(id);
+  switch (key) {
+    case 'filterMenu':
+      return ['Filter tasks', option('filter:', 'All workspaces') + Array.from(primaries.filter(capable), (w) => option('filter:' + w.id, w.name, ownerPath(w), 'repo')).join('')];
+    case 'apps':
+      return ['Apps', apps.map((a) => option('external', a, 'Open in new tab', 'grid')).join('')];
+    case 'settings':
+      return [
+        'Settings',
+        option('auto', `Auto-advance · ${auto ? 'On' : 'Off'}`, 'After a reply reaches the agent', 'arrow') +
+          option('external', 'Appearance, accounts & files', '', 'gear') +
+          option('external', 'Manage Apps', '', 'grid'),
+      ];
+    case 'options':
+      return [
+        s.name,
+        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…') : ''}${option('rename:' + id, 'Rename…')}${option('external', 'View session changes')}${s.state === 'Done' ? option('decision:' + id, 'Review completion') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…')}`,
+      ];
+    case 'park':
+      return ['Park session', option('pause:' + id, 'Until I return it') + option('pause:' + id, 'For one hour') + option('external', 'Until selected tasks are archived…')];
+    case 'directory':
+      return [
+        'Primary workspaces',
+        option('workspace', 'Create workspace…', '', 'plus') +
+          option('folders', folders ? 'Recent first' : 'Group by folder', '', 'folder') +
+          option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') +
+          option('inactive', 'Archive inactive sessions…'),
+      ];
+    case 'manage':
+      return [
+        p.name,
+        `${capable(p) ? option('create:' + id, 'New task…', '', 'task') : ''}${option('start:' + id, 'New session in primary', ownerPath(p), 'session')}${option('favorite:' + id, p.fav ? 'Remove favorite' : 'Favorite', '', 'star')}${option('tags:' + id, 'Edit tags…', p.tags.join(', '))}${option('external', 'Edit AGENTS.md…')}${['hub', 'team'].includes(p.kind) ? option('external', 'Manage members…') : ''}${option('archivePrimary:' + id, p.archived ? 'Restore workspace' : 'Archive workspace…', '', 'archive')}`,
+      ];
+  }
+}
+let menuTrigger;
+function closeMenu(restoreFocus = false) {
+  const trigger = menuTrigger;
+  if (!trigger) {
+    return;
+  }
+  menuTrigger = undefined;
+  $('#actionMenu').remove();
+  trigger.removeAttribute('aria-expanded');
+  if (restoreFocus) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+function showMenu(trigger, title, items) {
+  const anchor = trigger.getBoundingClientRect();
+  if (trigger === menuTrigger) {
+    return closeMenu(true);
+  }
+  const origin = trigger.closest('#actionMenu') ? menuTrigger : trigger;
+  closeMenu();
+  menuTrigger = origin;
+  origin.setAttribute('aria-expanded', 'true');
+  const frame = $('#frame');
+  const bounds = frame.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.id = 'actionMenu';
+  menu.setAttribute('role', 'menu');
+  menu.innerHTML = `<div class="menuTitle">${title}</div>${items}`;
+  menu.setAttribute('aria-label', menu.firstElementChild.textContent);
+  const buttons = [...menu.querySelectorAll('button')];
+  buttons.forEach((button) => {
+    button.setAttribute('role', 'menuitem');
+    button.tabIndex = -1;
+  });
+  frame.append(menu);
+  const gap = 4,
+    edge = 8;
+  const width = menu.offsetWidth,
+    height = menu.offsetHeight;
+  const maxLeft = bounds.width - width - edge,
+    maxTop = bounds.height - height - edge;
+  const below = anchor.bottom - bounds.top + gap;
+  const above = anchor.top - bounds.top - height - gap;
+  const right = anchor.right - bounds.left + gap;
+  const left = anchor.left - bounds.left - width - gap;
+  const beside = below > maxTop && above < edge;
+  const x = beside ? (right <= maxLeft ? right : left) : anchor.right - bounds.left - width;
+  const y = beside ? anchor.top - bounds.top : below <= maxTop ? below : above;
+  menu.style.left = Math.max(edge, Math.min(x, maxLeft)) + 'px';
+  menu.style.top = Math.max(edge, Math.min(y, maxTop)) + 'px';
+  buttons[0].focus({ preventScroll: true });
+  menu.onkeydown = (event) => {
+    const index = buttons.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();
+    }
+  };
+}
+document.addEventListener('pointerdown', (event) => {
+  if (menuTrigger && !menuTrigger.contains(event.target) && !event.target.closest('#actionMenu')) {
+    closeMenu();
+  }
+});
+document.addEventListener(
+  'scroll',
+  (event) => {
+    if (menuTrigger && event.target !== $('#actionMenu')) {
+      closeMenu();
+    }
+  },
+  true,
+);
+new ResizeObserver(() => closeMenu()).observe($('#frame'));
+
+function act(action, returning = false, trigger) {
   const [key, id = ''] = action.split(':');
   const t = getTask(id),
     p = getPrimary(id),
     s = getSession(id);
+  const menu = actionList(key, id);
+  if (menu && trigger && $('#frame').clientWidth >= 768) {
+    return showMenu(trigger, ...menu);
+  }
+  closeMenu();
   const previous = activeDialog;
   if (key === 'back') {
     return back();
@@ -581,6 +698,9 @@ function act(action, returning = false) {
     stack.push({ action: previous, search, highlight, top: $('.sheetbody')?.scrollTop ?? 0 });
   }
   activeDialog = action;
+  if (menu) {
+    return sheet(...menu);
+  }
   switch (key) {
     case 'find':
     case 'newSession':
@@ -645,11 +765,6 @@ function act(action, returning = false) {
     case 'all':
       allRows = !allRows;
       break;
-    case 'filterMenu':
-      return sheet(
-        'Filter tasks',
-        option('filter:', 'All workspaces') + Array.from(primaries.filter(capable), (w) => option('filter:' + w.id, w.name, ownerPath(w), 'repo')).join(''),
-      );
     case 'filter':
       homeQuery = '';
       owner = id;
@@ -712,24 +827,10 @@ function act(action, returning = false) {
           '<h4>Previous conversations</h4>' +
           sessionRows('manager'),
       );
-    case 'apps':
-      return sheet('Apps', apps.map((a) => option('external', a, 'Open in new tab', 'grid')).join(''));
-    case 'settings':
-      return sheet(
-        'Settings',
-        option('auto', `Auto-advance · ${auto ? 'On' : 'Off'}`, 'After a reply reaches the agent', 'arrow') +
-          option('external', 'Appearance, accounts & files', '', 'gear') +
-          option('external', 'Manage Apps', '', 'grid'),
-      );
     case 'auto':
       auto = !auto;
       notice(auto ? 'Auto-advance enabled' : 'Auto-advance disabled');
       break;
-    case 'options':
-      return sheet(
-        s.name,
-        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…') : ''}${option('rename:' + id, 'Rename…')}${option('external', 'View session changes')}${s.state === 'Done' ? option('decision:' + id, 'Review completion') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…')}`,
-      );
     case 'rename':
       return sheet('Rename session', form('rename:' + id, `<input name="name" maxlength="120" required autofocus value="${s.name}">`, 'Save'));
     case 'decision':
@@ -774,8 +875,6 @@ function act(action, returning = false) {
       getSession(current).locked = locked;
       notice(locked ? 'Locked here' : 'Unlocked');
       break;
-    case 'park':
-      return sheet('Park session', option('pause:' + id, 'Until I return it') + option('pause:' + id, 'For one hour') + option('external', 'Until selected tasks are archived…'));
     case 'pause':
       s.was = s.state;
       s.state = 'Parked';
@@ -790,14 +889,6 @@ function act(action, returning = false) {
         current = '';
       }
       break;
-    case 'directory':
-      return sheet(
-        'Primary workspaces',
-        option('workspace', 'Create workspace…', '', 'plus') +
-          option('folders', folders ? 'Recent first' : 'Group by folder', '', 'folder') +
-          option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') +
-          option('inactive', 'Archive inactive sessions…'),
-      );
     case 'inactive':
       return sheet(
         'Archive inactive sessions?',
@@ -815,11 +906,6 @@ function act(action, returning = false) {
         return find('find', true);
       }
       break;
-    case 'manage':
-      return sheet(
-        p.name,
-        `${capable(p) ? option('create:' + id, 'New task…', '', 'task') : ''}${option('start:' + id, 'New session in primary', ownerPath(p), 'session')}${option('favorite:' + id, p.fav ? 'Remove favorite' : 'Favorite', '', 'star')}${option('tags:' + id, 'Edit tags…', p.tags.join(', '))}${option('external', 'Edit AGENTS.md…')}${['hub', 'team'].includes(p.kind) ? option('external', 'Manage members…') : ''}${option('archivePrimary:' + id, p.archived ? 'Restore workspace' : 'Archive workspace…', '', 'archive')}`,
-      );
     case 'archivePrimary':
       p.archived = !p.archived;
       notice(p.archived ? 'Primary hidden. Show archived to restore.' : 'Workspace restored');
@@ -916,7 +1002,7 @@ $('#frame').addEventListener('click', (event) => {
     if (target.matches('#workspaceActions button')) {
       highlight = [...target.parentElement.children].indexOf(target);
     }
-    act(target.dataset.act);
+    act(target.dataset.act, false, target);
   } else if (event.target.matches('.shade')) {
     dismiss();
   }
@@ -950,6 +1036,13 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   const k = event.key;
+  if (menuTrigger && (k === 'Escape' || k === 'Tab')) {
+    closeMenu(true);
+    if (k === 'Escape') {
+      event.preventDefault();
+    }
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && ['k', '/'].includes(k.toLowerCase())) {
     event.preventDefault();
     const command = k === '/' ? 'manager' : 'find';
