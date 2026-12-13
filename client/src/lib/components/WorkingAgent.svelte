@@ -242,19 +242,19 @@
     color: color-mix(in oklab, var(--price-color, var(--muted-foreground)) 85%, var(--card-foreground));
   }
   .price[data-band='low'] {
-    --price-color: var(--status-streaming);
+    --price-color: var(--status-connected);
   }
   .price[data-band='typical'] {
-    --price-color: var(--status-active);
+    --price-color: var(--foreground);
   }
   .price[data-band='elevated'] {
-    --price-color: var(--custom-foreground);
+    --price-color: var(--primary);
   }
   .price[data-band='high'] {
-    --price-color: var(--status-reconnecting);
+    --price-color: var(--warning);
   }
   .price[data-band='very-high'] {
-    --price-color: var(--error-foreground);
+    --price-color: var(--destructive);
   }
   .context {
     color: var(--status-streaming);

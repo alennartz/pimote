@@ -73,10 +73,10 @@
   const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
   const preferencesDirty = $derived(autoDirty || bandsDirty);
   const bandLabels = [
-    { name: 'Typical', color: 'bg-status-active' },
-    { name: 'Elevated', color: 'bg-[var(--custom-foreground)]' },
-    { name: 'High', color: 'bg-status-reconnecting' },
-    { name: 'Very high', color: 'bg-[var(--error-foreground)]' },
+    { name: 'Typical', color: 'bg-foreground' },
+    { name: 'Elevated', color: 'bg-primary' },
+    { name: 'High', color: 'bg-warning' },
+    { name: 'Very high', color: 'bg-destructive' },
   ];
   let trimmedName = $derived(userName.trim());
   const switchingProfile = $derived(trimmedName !== '' && trimmedName !== persistedUser);
@@ -327,7 +327,7 @@
         </button>
       </div>
       <p class="text-muted-foreground mt-1 text-xs leading-normal">
-        Set the starting cost for each color in USD. Totals below the first cutoff appear in <span class="text-status-streaming font-medium">green</span>.
+        Set the starting cost for each color in USD. Totals below the first cutoff use the <span class="text-status-connected font-medium">Low</span> color.
       </p>
       <div class="mt-3 grid max-w-md grid-cols-2 gap-3 sm:grid-cols-4">
         {#each bandLabels as band, i (band.name)}
