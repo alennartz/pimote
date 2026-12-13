@@ -76,7 +76,7 @@ Node.js process that embeds pi `AgentSession` instances directly via the SDK. Ma
 
 ### Client
 
-Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, multi-session tabs, a workspace dashboard with a manager composer and persisted session list, extension UI, push notifications, and a session StatusBar that surfaces model/thinking controls plus live context-window and session-cost indicators. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
+Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a workspace dashboard with a manager composer and persisted session list, extension UI, push notifications, and a session StatusBar that surfaces model/thinking controls plus live context-window and session-cost indicators. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
 
 ## Pi documentation
 
@@ -98,7 +98,7 @@ The manager persona can help manage workspaces, hubs, sessions, and themes. See 
 
 Each conversation with pi is a **session**, tied to a workspace. You can:
 
-- **Open multiple sessions** simultaneously across different projects — tabs in the active session bar let you switch instantly
+- **[Work through open sessions](docs/shipped/sessions.md#session-rotation)** across workspaces — unblock waiting agents first, then review completed work
 - **Resume existing sessions** — the session list shows all past conversations with creation date, message count, and a preview of the first message
 - **Rename sessions** for easier identification
 - **Archive sessions** to hide them from the default list without deleting them (toggle "show archived" to see them again); archiving closes the live session for all observers, and unarchiving does not reopen it
@@ -113,7 +113,7 @@ When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.m
 
 On mobile, open the **Session** icon in the chat header to switch conversations, inspect subagents, and reach files and run settings. See the [Mobile Session pane](docs/shipped/sessions.md#mobile-session-pane).
 
-Unarchived session state persists across browser restarts — reopening Pimote restores your open tabs and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
+Unarchived session state persists across browser restarts — reopening Pimote restores your open sessions and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
 
 ### Conversation
 

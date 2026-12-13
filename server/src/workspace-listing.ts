@@ -22,12 +22,16 @@ export interface LiveSessionRef {
   workspacePath: string | null;
 }
 
+type LauncherTaskHit = NonNullable<SearchLauncherResponseData['tasks']>[number];
+
 export interface WorkspaceListingDeps {
   /** The workspace registry's row listing (merged scan + curation): identity
    *  facts and any warm git status — never blocked on git probes. */
   listRows(): Promise<Array<WorkspaceInfo>>;
   /** Additional workspaces and their sessions searchable only in the global launcher. */
   launcherOnlyRows?: ReadonlyArray<WorkspaceInfo>;
+  /** Unarchived task checkouts, independent of the dashboard's primary rows. */
+  launcherTasks?(): ReadonlyArray<LauncherTaskHit>;
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
   enrichRows(rows: Array<WorkspaceInfo>): Promise<void>;
@@ -273,8 +277,24 @@ function normalizeLauncherLimit(limit: number | undefined): number {
   return typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit))) : 10;
 }
 
-function workspaceDisplayName(row: WorkspaceInfo): string {
-  return row.persona?.name ?? row.name;
+function workspaceDisplayName(row: WorkspaceInfo | LauncherTaskHit): string {
+  return 'primary' in row ? row.name : (row.persona?.name ?? row.name);
+}
+
+function launcherMatches<T extends WorkspaceInfo | LauncherTaskHit>(rows: Array<T>, query: string, limit: number, activity: (path: string) => number): Array<T> {
+  const matched = [];
+  for (const row of rows) {
+    const display = workspaceDisplayName(row).toLowerCase();
+    if (query && !display.includes(query) && !row.name.toLowerCase().includes(query) && !row.path.toLowerCase().includes(query)) {
+      const extra = 'primary' in row ? [row.primary] : row.tags;
+      if (!extra.some((text) => text.toLowerCase().includes(query))) {
+        continue;
+      }
+    }
+    matched.push({ row, prefix: Number(display.startsWith(query)), favorite: Number('favorite' in row && row.favorite), activity: activity(row.path) });
+  }
+  matched.sort((a, b) => b.prefix - a.prefix || b.favorite - a.favorite || b.activity - a.activity || a.row.name.localeCompare(b.row.name) || a.row.path.localeCompare(b.row.path));
+  return matched.slice(0, limit).map(({ row }) => row);
 }
 
 function normalizeWindow(offset: number | undefined, limit: number | undefined): NormalizedWindow {
@@ -518,36 +538,17 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
     const eligibleRows = [...rowsByPath.values()].filter((row) => includeArchived || !row.archived);
 
+    const eligibleTasks = (this.deps.launcherTasks?.() ?? []).filter((task) => {
+      const primary = rowsByPath.get(task.primary);
+      return primary && !primary.missing && (includeArchived || !primary.archived);
+    });
     let workspaces: Array<WorkspaceInfo> = [];
+    let tasks: Array<LauncherTaskHit> = [];
     if (scope !== 'sessions') {
       const activePaths = new Set(live.map((session) => session.workspacePath));
-      const matched: Array<{ row: WorkspaceInfo; prefix: number; activity: number }> = [];
-      for (const row of eligibleRows) {
-        const displayNameLower = workspaceDisplayName(row).toLowerCase();
-        if (
-          query &&
-          !displayNameLower.includes(query) &&
-          !row.name.toLowerCase().includes(query) &&
-          !row.path.toLowerCase().includes(query) &&
-          !row.tags.some((tag) => tag.toLowerCase().includes(query))
-        ) {
-          continue;
-        }
-        matched.push({
-          row,
-          prefix: query && displayNameLower.startsWith(query) ? 1 : 0,
-          activity: activePaths.has(row.path) ? Number.MAX_SAFE_INTEGER : (metadata.get(row.path)?.lastActivity ?? 0),
-        });
-      }
-      matched.sort(
-        (a, b) =>
-          b.prefix - a.prefix ||
-          Number(b.row.favorite) - Number(a.row.favorite) ||
-          b.activity - a.activity ||
-          a.row.name.localeCompare(b.row.name) ||
-          a.row.path.localeCompare(b.row.path),
-      );
-      workspaces = matched.slice(0, limit).map(({ row }) => {
+      const activity = (path: string) => (activePaths.has(path) ? Number.MAX_SAFE_INTEGER : (metadata.get(path)?.lastActivity ?? 0));
+      tasks = launcherMatches(eligibleTasks, query, limit, activity);
+      workspaces = launcherMatches(eligibleRows, query, limit, activity).map((row) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
         return lastActivity ? { ...copy, lastActivity } : copy;
@@ -577,7 +578,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     let sessions: Array<LauncherSessionHit> = [];
     if (scope !== 'workspaces') {
       const candidates: Array<{ hit: LauncherSessionHit; nameMatched: boolean }> = [];
-      for (const row of eligibleRows) {
+      for (const row of [...eligibleRows, ...eligibleTasks]) {
         const workspaceMeta = metadata.get(row.path);
         if (!workspaceMeta) {
           continue;
@@ -610,7 +611,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       sessions = candidates.slice(0, limit).map((entry) => entry.hit);
     }
 
-    return { workspaces, sessions };
+    return { workspaces, tasks, sessions };
   }
 
   private sweepOrphans(): void {
@@ -650,7 +651,9 @@ export class WorkspaceListing implements WorkspaceListingService {
     try {
       // Partial refreshes re-read only the invalidated workspaces; the full row
       // listing is needed solely to enumerate the full-scan paths.
-      const paths = full ? [...new Set([...(rows ?? (await this.deps.listRows())), ...(this.deps.launcherOnlyRows ?? [])].map((row) => row.path))] : [...invalidatedPaths];
+      const paths = full
+        ? [...new Set([...(rows ?? (await this.deps.listRows())), ...(this.deps.launcherOnlyRows ?? []), ...(this.deps.launcherTasks?.() ?? [])].map((row) => row.path))]
+        : [...invalidatedPaths];
       const summaries = await this.deps.sessionSummaries.listMany(paths);
       const sessionPaths = [...summaries.values()].flatMap((list) => list.map((session) => session.path));
       const archived = this.deps.archivedLookup(sessionPaths);

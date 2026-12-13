@@ -17,7 +17,7 @@
     create,
   }: {
     primary: string;
-    tasks: TaskWorkspace[];
+    tasks: Pick<TaskWorkspace, 'id' | 'name'>[];
     stack?: string;
     create: (request: Extract<TaskRequest, { op: 'create' }>) => void;
   } = $props();

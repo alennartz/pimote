@@ -6,6 +6,8 @@ Each task belongs to one primary, never to its members. Personas, teams, and leg
 
 ## Start a task
 
+From the session view, use **New…** on mobile or **Mod+K** on desktop. Search primary workspaces and select a repository or hub to open task setup. Choose **New session in primary workspace** to skip isolation. Turn on **Include task workspaces** to start a session in an existing task instead. Session search stays available in Mod+K.
+
 Name the task, choose **Start from**, then **Create & start session**. Pimote creates a detached Git worktree for the root, even if every hub member is shared. Task records and worktrees live under `tasks/` in the Pimote state directory, outside discovery.
 
 - **Default branches** follows `origin/HEAD` when known, otherwise `main`, `master`, or the current branch in each repository. Pimote does not fetch.
@@ -32,13 +34,17 @@ Use checkout names from `pimote_task_choices`. Pass `basedOn` with a task ID to 
 
 ## Ready, archive, and restore
 
-After the work lands, choose **Mark ready to archive**. An agent can call `pimote_task_ready` for its own task with an optional `landed` list of `{ name, commit }` pairs (checkout name and full target commit ID). Ready is a declaration, not proof of a merge. The task remains active. **Undo ready** clears the declaration.
+In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. For the last Done session this is the only completion action. A swipe reveals the task button but never activates it. Closed, unarchived sessions still count.
+
+Each root agent declares only its own completion with `pimote_session_done`. For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
+
+For manual cleanup from Workspaces, **Mark ready to archive** leaves the task active. **Undo ready** clears the mark.
 
 Choose **Ready → Archive all ready** and review before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
 
 - Close active sessions and observers. Replaced links or checkouts and uncommitted, untracked, or ignored files block removal.
 - Each dedicated checkout’s tip must be reachable from a local or remote-tracking branch. Alternatively, supply a landed commit reachable from such a branch that contains the tip or matches its Git tree, as after a squash merge. Protect unpublished commits left only in a worktree’s reflog too.
 
-Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Session archive flags are independent.
+Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup from Workspaces does not change session archive flags.
 
 **Restore workspace** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. Restore before resuming a session.

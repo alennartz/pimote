@@ -1,0 +1,272 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
+import type { RotationAction, RotationFact, RotationRow, TaskWorkspace } from '../../shared/dist/index.js';
+import { mapWithConcurrency } from './concurrency.js';
+import type { RotationFacts } from './rotation-facts.js';
+import { readableTranscriptPath } from './session-archive.js';
+import { runSlotLifecycle } from './session-manager.js';
+import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
+import type { FileSessionMetadataStore } from './session-metadata.js';
+import type { SessionRecords } from './session-records.js';
+import type { RetireTask, TaskWorkspaces } from './task-workspaces.js';
+
+type Archive = Extract<RotationAction, { op: 'archive' }>;
+
+interface Dependencies {
+  tasks: TaskWorkspaces;
+  records: Pick<SessionRecords, 'listSessionRecords' | 'resolveSessionPath'>;
+  metadata: Pick<FileSessionMetadataStore, 'isArchived' | 'setArchivedMany'>;
+  facts: Pick<RotationFacts, 'get' | 'landed' | 'matchesFile'>;
+  manager: Pick<PimoteSessionManager, 'getSession' | 'getAllSessions' | 'withSessionOperation' | 'canArchive' | 'closeSession'>;
+  closed: (id: string, slot: ManagedSlot) => void;
+  recover: (id: string, slot: ManagedSlot) => Promise<void>;
+  archived: (id: string, workspacePath: string, transcriptPath?: string) => Promise<void>;
+}
+
+interface Member {
+  id: string;
+  file: string;
+  archived: boolean;
+  fact?: RotationFact;
+  done: boolean;
+}
+
+const stale = () => new Error('The session or task has changed. Review the archive options again.');
+
+function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<RotationRow['task']> {
+  const remaining = members.filter((member) => !member.archived);
+  const membership = members.map(({ id, file, archived, fact, done }) => [id, file, archived, fact?.revision, done]);
+  return {
+    id: task.id,
+    name: task.name,
+    remaining: remaining.length,
+    allDone: remaining.length > 0 && remaining.every((member) => member.done),
+    token: createHash('sha256')
+      .update(JSON.stringify([task, membership]))
+      .digest('base64url'),
+  };
+}
+
+/** A session-only agreement may have archived the declaration that supplied
+ * a squash commit. Keep the newest evidence per checkout; Git verifies it. */
+function landedCommits(members: Array<Member>, facts: Dependencies['facts']) {
+  const done = members.filter((member) => member.done).sort((a, b) => (a.fact?.since ?? 0) - (b.fact?.since ?? 0));
+  return Object.fromEntries(done.flatMap(({ id }) => Object.entries(facts.landed(id) ?? {})));
+}
+
+export class RotationCleanup {
+  constructor(private readonly deps: Dependencies) {}
+
+  async summary(workspacePath: string): Promise<RotationRow['task']> {
+    const task = this.deps.tasks.getByPath(workspacePath);
+    if (!task) {
+      return undefined;
+    }
+    return describeTask(task, await this.taskMembers(task));
+  }
+
+  async affected(workspacePath: string, action: Archive): Promise<Array<string>> {
+    const { selected } = await this.decision(workspacePath, action);
+    return selected.map(({ id }) => id);
+  }
+
+  async commit(workspacePath: string, action: Archive, admit?: () => void): Promise<void> {
+    const { task, members, selected } = await this.decision(workspacePath, action);
+    const ids = new Set(selected.map(({ id }) => id));
+    const files = selected.map(({ file }) => file);
+    const { tasks, facts, metadata, closed, archived, recover } = this.deps;
+    const stopped = new Map<string, ManagedSlot>();
+    const run = (retire?: RetireTask) =>
+      this.withSessions(members, ids, stopped, async (close) => {
+        let recorded = false;
+        const archiveSessions = async () => {
+          // Re-read the disk membership and all work revisions under admission,
+          // after potentially slow Git and external activity checks.
+          const confirmed = await this.decision(workspacePath, action);
+          if (confirmed.selected.some(({ file }, i) => file !== files[i])) {
+            throw stale();
+          }
+          admit?.();
+          await metadata.setArchivedMany(files, true);
+          recorded = true;
+          this.requireIdle(selected);
+          await close();
+          if (selected.some(({ id }) => this.deps.manager.getSession(id))) {
+            throw stale();
+          }
+        };
+        try {
+          if (action.scope === 'task') {
+            if (!task || !retire || this.deps.manager.getAllSessions().some((slot) => slot.workspacePath === workspacePath && !ids.has(slot.sessionState.id))) {
+              throw stale();
+            }
+            await retire(ids, landedCommits(members, facts), archiveSessions, async () => {
+              const current = await this.taskMembers(task, ids);
+              if (describeTask(task, current).token !== action.token) {
+                throw stale();
+              }
+            });
+          } else {
+            await archiveSessions();
+            const [member] = selected;
+            if (member.done && !(await facts.matchesFile(member.id, member.file))) {
+              throw stale();
+            }
+          }
+        } catch (error) {
+          if (recorded) {
+            await metadata.setArchivedMany(files, false);
+          }
+          throw error;
+        }
+        for (const [id, slot] of stopped) {
+          closed(id, slot);
+        }
+        await Promise.all(selected.map(async ({ id, file }) => archived(id, workspacePath, await readableTranscriptPath(file))));
+      });
+    try {
+      await (task ? tasks.withSessionArchive(task, run) : run());
+    } catch (error) {
+      // Reattach only after the task reservation and per-session locks have
+      // unwound. A post-commit notification failure must not reopen an archive.
+      const failures: Array<unknown> = [];
+      for (const { id, file } of selected) {
+        const slot = stopped.get(id);
+        if (slot && !metadata.isArchived(file)) {
+          try {
+            await recover(id, slot);
+          } catch (recoveryError) {
+            failures.push(recoveryError);
+          }
+        }
+      }
+      if (failures.length) {
+        throw new AggregateError([error, ...failures], 'Archive failed and a session could not be reconnected.', { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  private async decision(path: string, action: Archive) {
+    const { tasks } = this.deps;
+    const task = tasks.getByPath(path);
+    const members = task ? await this.taskMembers(task) : [await this.primaryMember(path, action.sessionId)];
+    const remaining = members.filter((member) => !member.archived);
+    const current = remaining.find(({ id }) => id === action.sessionId);
+    const summary = task && describeTask(task, members);
+    if (!current || (current.fact?.revision ?? '') !== action.revision || summary?.token !== action.token) {
+      throw stale();
+    }
+    if (action.scope === 'task' && !summary?.allDone) {
+      throw new Error('Every remaining session must be Done to archive the task.');
+    }
+    if (action.scope === 'session' && summary?.allDone && summary.remaining === 1) {
+      throw new Error('Confirm archive of the entire task.');
+    }
+    const selected = action.scope === 'task' ? remaining : [current];
+    this.requireIdle(selected);
+    return { task, members, selected };
+  }
+
+  private requireIdle(selected: Array<Member>) {
+    const { manager, facts } = this.deps;
+    for (const member of selected) {
+      const slot = manager.getSession(member.id);
+      if (facts.get(member.id)?.revision !== member.fact?.revision || (member.fact?.phase === 'done' && !member.done)) {
+        throw stale();
+      }
+      if (member.fact?.phase === 'working' || (slot && !manager.canArchive(slot))) {
+        throw new Error('Session is still active. Try again once it is idle.');
+      }
+    }
+  }
+
+  private async primaryMember(path: string, id: string) {
+    const { manager, records } = this.deps;
+    const file = manager.getSession(id)?.session.sessionFile ?? (await records.resolveSessionPath(path, id));
+    if (!file) {
+      throw stale();
+    }
+    return this.member(path, id, file);
+  }
+
+  private async taskMembers(task: TaskWorkspace, committing?: ReadonlySet<string>): Promise<Array<Member>> {
+    if (task.state === 'archived') {
+      throw stale();
+    }
+    const { records, manager } = this.deps;
+    const rows = await records.listSessionRecords(task.path, { failOnError: true, fresh: !!committing });
+    const files = new Map(rows.map(({ id, path }) => [id, path]));
+    if (files.size !== rows.length) {
+      throw stale();
+    }
+    // Even untouched task sessions have a durable header. A live slot absent
+    // from the listing means membership could not be proved, not an empty task.
+    for (const slot of manager.getAllSessions()) {
+      if (slot.workspacePath === task.path && !files.has(slot.sessionState.id)) {
+        throw stale();
+      }
+    }
+    const ordered = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return mapWithConcurrency(ordered, 8, ([id, file]) => this.member(task.path, id, file, committing?.has(id)));
+  }
+
+  private async member(path: string, id: string, file: string, committing = false): Promise<Member> {
+    const { metadata, manager, facts } = this.deps;
+    const slot = manager.getSession(id);
+    // Compare with the agreed set, excluding only this transaction's flags.
+    if (committing && !metadata.isArchived(file)) {
+      throw stale();
+    }
+    const archived = !committing && metadata.isArchived(file);
+    if (slot && (slot.workspacePath !== path || slot.session.sessionFile !== file || archived)) {
+      throw stale();
+    }
+    const fact = facts.get(id);
+    const relevant = !archived || Object.keys(facts.landed(id) ?? {}).length > 0;
+    const done = relevant && fact?.phase === 'done' && (await facts.matchesFile(id, file));
+    return { id, file, archived, fact, done };
+  }
+
+  /** Lock in stable id order, including archived siblings that could be
+   * unarchived. Admit every live close before the first metadata write. */
+  private withSessions(members: Array<Member>, selected: ReadonlySet<string>, stopped: Map<string, ManagedSlot>, run: (close: () => Promise<void>) => Promise<void>) {
+    const { manager } = this.deps;
+    const closes: Array<() => Promise<void>> = [];
+    const lock = (index: number): Promise<void> => {
+      if (index === members.length) {
+        return run(async () => {
+          for (const finish of closes) {
+            await finish();
+          }
+        });
+      }
+      const { id, file, archived } = members[index];
+      return manager.withSessionOperation(id, async () => {
+        const slot = manager.getSession(id);
+        if (this.deps.metadata.isArchived(file) !== archived || (slot && (archived || slot.session.sessionFile !== file))) {
+          throw stale();
+        }
+        if (!slot || !selected.has(id)) {
+          return lock(index + 1);
+        }
+        return runSlotLifecycle(slot, 'close', async () => {
+          // Each close must re-enter its own lifecycle owner, not the last slot's.
+          closes.push(
+            AsyncLocalStorage.bind(async () => {
+              try {
+                await manager.closeSession(id);
+              } finally {
+                if (manager.getSession(id) !== slot) {
+                  stopped.set(id, slot);
+                }
+              }
+            }),
+          );
+          return lock(index + 1);
+        });
+      });
+    };
+    return lock(0);
+  }
+}

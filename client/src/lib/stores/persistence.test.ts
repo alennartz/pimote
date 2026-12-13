@@ -56,8 +56,6 @@ const {
   setUser,
   getShowArchived,
   setShowArchived,
-  getSessionPillSwipeHintShown,
-  setSessionPillSwipeHintShown,
   getSessionDraft,
   setSessionDraft,
   clearSessionDraft,
@@ -234,16 +232,5 @@ describe('Persistence — Sidebar Preferences', () => {
     expect(getShowArchived()).toBe(true);
     setShowArchived(false);
     expect(getShowArchived()).toBe(false);
-  });
-
-  it('defaults swipe hint shown to false', () => {
-    expect(getSessionPillSwipeHintShown()).toBe(false);
-  });
-
-  it('round-trips swipe hint state through localStorage', () => {
-    setSessionPillSwipeHintShown(true);
-    expect(getSessionPillSwipeHintShown()).toBe(true);
-    setSessionPillSwipeHintShown(false);
-    expect(getSessionPillSwipeHintShown()).toBe(false);
   });
 });

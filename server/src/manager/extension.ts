@@ -218,7 +218,7 @@ const SessionRowSchema = Type.Object({
   workspacePath: Type.String(),
   open: Type.Boolean(),
   status: Type.Optional(SESSION_STATUS),
-  needsAttention: Type.Optional(Type.Boolean({ description: 'Present when open: the live slot asks for a decision (permission prompt, dialog).' })),
+  needsAttention: Type.Optional(Type.Boolean({ description: 'Present when open: the session settled and was not subsequently viewed. Not a pending-decision indicator.' })),
   archived: Type.Boolean(),
   messageCount: Type.Integer(),
 });
@@ -586,7 +586,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       exposure: 'direct',
       promptSnippet: 'Hide unwanted conversations without deleting their saved history.',
       description:
-        'Archives saved records without deletion and closes any live runtimes and their observers. ' +
+        'Archives saved records without deletion and closes idle runtimes. Busy sessions and sessions open by connected users require separate review. ' +
         'Returns results with sessionId and outcome for each request: archived, open_slot_evicted, or not_found.',
       parameters: toolObject({
         sessionIds: arr(str(), { description: 'One or more session identifiers to archive.' }),

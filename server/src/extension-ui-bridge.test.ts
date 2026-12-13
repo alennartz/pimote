@@ -1,7 +1,9 @@
 import type { ExtensionUIDialogOptions } from '@earendil-works/pi-coding-agent';
-import { describe, it, expect, beforeEach } from 'vitest';
+import type { QuestionSelectOptions } from '@pimote/sdk';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
-import type { PimoteEvent, ExtensionUiRequestEvent } from '../../shared/dist/index.js';
+import type { PimoteEvent, ExtensionUiRequestEvent, ExtensionUiResponseCommand } from '../../shared/dist/index.js';
+import { respondToSlotUi } from './session-slot.js';
 import type { ManagedSlot, EventSocket, SessionObserver } from './session-manager.js';
 import type { PushNotificationService, PushNotificationPayload } from './push-notification.js';
 import { QueueOwnership } from './queue-ownership.js';
@@ -89,6 +91,83 @@ describe('createExtensionUIBridge', () => {
     const mock = createMockSlot();
     slot = mock.slot;
     sent = mock.sent;
+  });
+
+  describe('rotation', () => {
+    const questionOptions: ExtensionUIDialogOptions & QuestionSelectOptions = { collectVotes: true, allowCustomAnswer: true };
+
+    function interactions(...users: Array<string>) {
+      const observer = slot.observers.get('test-client')!;
+      slot.observers.clear();
+      for (const username of users) {
+        slot.observers.set(username, { ...observer, username, clientId: username });
+      }
+      const dispatch: Array<Array<string>> = [];
+      const outstanding: Array<number> = [];
+      slot.sessionState.rotationDispatch = (users) => dispatch.push([...users].sort());
+      slot.sessionState.rotationInputChanged = () => outstanding.push(slot.sessionState.pendingUiResponses.size);
+      const reply = (username: string, data: Partial<ExtensionUiResponseCommand>) => {
+        const request = sent.findLast((event) => event.type === 'extension_ui_request')!;
+        respondToSlotUi(slot, { type: 'extension_ui_response', requestId: request.requestId, ...data }, username, username);
+      };
+      return { ui: createExtensionUIBridge(slot), reply, outstanding, dispatch };
+    }
+
+    it('credits only voters, once each, after a held question is delivered', async () => {
+      vi.useFakeTimers();
+      try {
+        const { ui, reply, dispatch, outstanding } = interactions('Alice', 'Bob', 'Reader');
+        const answer = ui.select('Which route?', ['North', 'South'], questionOptions);
+        reply('Alice', { vote: { optionIndex: 0 } });
+        reply('Reader', { questionControl: 'hold' });
+        reply('Bob', { vote: { optionIndex: 1 } });
+        reply('Alice', { vote: { optionIndex: 1 } });
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(dispatch).toEqual([]);
+        reply('Reader', { questionControl: 'resume' });
+        await expect(answer).resolves.toContain('South');
+        expect(dispatch).toEqual([['Alice', 'Bob']]);
+        expect(outstanding.at(-1)).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops unsubmitted ballots when a question is aborted, even if Finish arrives immediately', async () => {
+      const { ui, reply, dispatch, outstanding } = interactions('Alice', 'Bob');
+      const controller = new AbortController();
+      const answer = ui.select('Which route?', ['North'], { ...questionOptions, signal: controller.signal });
+      reply('Alice', { vote: { optionIndex: 0 } });
+      controller.abort();
+      reply('Bob', { questionControl: 'finish' });
+      await expect(answer).resolves.toBeUndefined();
+      expect(dispatch).toEqual([]);
+      expect(outstanding.at(-1)).toBe(0);
+    });
+
+    it('credits a solo vote and an explicit No, not aborted, cancelled or duplicate responses', async () => {
+      const { ui, reply, dispatch, outstanding } = interactions('Alice');
+      const controller = new AbortController();
+      const vote = ui.select('Which route?', ['North'], questionOptions);
+      reply('Alice', { vote: { optionIndex: 0 } });
+      await expect(vote).resolves.toBe('North');
+      expect(dispatch).toEqual([['Alice']]);
+      const input = ui.input('Name?', undefined, { signal: controller.signal });
+      const confirm = ui.confirm('Okay?', 'Continue?');
+      expect(outstanding.at(-1)).toBe(2);
+      expect(() => reply('Alice', { value: 'not a confirmation' })).toThrow();
+      reply('Alice', { confirmed: false });
+      reply('Alice', { confirmed: true });
+      await expect(confirm).resolves.toBe(false);
+      expect(outstanding.at(-1)).toBe(1);
+      controller.abort();
+      await expect(input).resolves.toBeUndefined();
+      const edit = ui.editor('Title');
+      reply('Alice', { cancelled: true });
+      await expect(edit).resolves.toBeUndefined();
+      expect(dispatch).toEqual([['Alice'], ['Alice']]);
+      expect(outstanding.at(-1)).toBe(0);
+    });
   });
 
   describe('select()', () => {

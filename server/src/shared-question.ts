@@ -56,7 +56,7 @@ export class SharedQuestion {
     private readonly options: ReadonlyArray<string>,
     private readonly connectedUsers: () => ReadonlyArray<string>,
     private readonly publish: (question: SharedQuestion) => void,
-    private readonly finish: (value: string | undefined, outcome?: QuestionOutcome) => void,
+    private readonly finish: (value: string | undefined, users: ReadonlyArray<string>, outcome?: QuestionOutcome) => void,
   ) {}
 
   snapshot(username?: string): QuestionState {
@@ -91,14 +91,14 @@ export class SharedQuestion {
     const shared = countdown !== undefined || new Set(this.connectedUsers()).size > 1;
     if (command.cancelled) {
       if (!shared) {
-        this.finish(undefined);
+        this.finish(undefined, []);
       }
       return;
     }
     const ballot = readBallot(command, this.options);
     if (!shared) {
       const { choice, optionIndex, annotation } = ballot;
-      this.finish(annotation === undefined ? choice : `${choice}\nAnnotation: ${annotation}`, {
+      this.finish(annotation === undefined ? choice : `${choice}\nAnnotation: ${annotation}`, [username], {
         kind: 'solo',
         answer: choice,
         ...(optionIndex !== undefined && { optionIndex }),
@@ -143,7 +143,7 @@ export class SharedQuestion {
 
   private finishVoting(): void {
     const result = groupVotes(this.votes);
-    this.finish(JSON.stringify({ result }), {
+    this.finish(JSON.stringify({ result }), [...this.votes.keys()], {
       kind: 'shared',
       choices: result.map(({ choice, optionIndex, votes }) => ({
         answer: choice,

@@ -11,6 +11,7 @@ function fixture(kind: 'root' | 'child') {
   let steering: Array<string> = [];
   let followUp: Array<string> = [];
   const delivered: Array<{ clientId: string; event: PimoteEvent }> = [];
+  const dispatched: Array<string> = [];
   const publish = (event: AgentSessionEvent) => {
     for (const listener of listeners) {
       listener(event);
@@ -90,6 +91,7 @@ function fixture(kind: 'root' | 'child') {
     options.incarnation = 'inc';
     options.stop = async () => native.abort();
   }
+  options.rotationDispatch = (users) => dispatched.push(...users);
   options.sendToClient = (clientId: string, event: PimoteEvent) => {
     delivered.push({ clientId, event });
     return true;
@@ -98,6 +100,7 @@ function fixture(kind: 'root' | 'child') {
   return {
     surface,
     delivered,
+    dispatched,
     native,
     setStreaming: (value: boolean) => {
       streaming = value;
@@ -109,8 +112,8 @@ describe.each(['root', 'child'] as const)('%s session interactions', (kind) => {
   it('returns each drained message only to its sender on Abort', async () => {
     const f = fixture(kind);
     await f.surface.initialize();
-    await f.surface.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'my question' }, { clientId: 'first' });
-    await f.surface.dispatch({ type: 'submit_chat_message', delivery: 'followUp', message: 'their question' }, { clientId: 'second' });
+    await f.surface.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'my question' }, { clientId: 'first', username: 'Alice' });
+    await f.surface.dispatch({ type: 'submit_chat_message', delivery: 'followUp', message: 'their question' }, { clientId: 'second', username: 'Bob' });
     const result = await f.surface.dispatch({ type: 'abort' }, { clientId: 'first' });
     expect(result).toEqual({ steering: ['my question'], followUp: [] });
     expect(f.delivered).toEqual([
@@ -125,14 +128,16 @@ describe.each(['root', 'child'] as const)('%s session interactions', (kind) => {
       },
     ]);
     expect(f.native.isStreaming).toBe(false);
+    expect(f.dispatched).toEqual([]);
   });
 
   it('starts an idle follow-up through the ordinary prompt path', async () => {
     const f = fixture(kind);
     f.setStreaming(false);
     await f.surface.initialize();
-    const result = await f.surface.dispatch({ type: 'follow_up', message: 'continue' }, { clientId: 'first' });
+    const result = await f.surface.dispatch({ type: 'follow_up', message: 'continue' }, { clientId: 'first', username: 'Alice' });
     expect(result).toEqual({ outcome: 'started' });
+    expect(f.dispatched).toEqual(kind === 'root' ? ['Alice'] : []);
     expect(f.native.isStreaming).toBe(true);
   });
 });

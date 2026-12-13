@@ -1,0 +1,69 @@
+<script lang="ts">
+  import Archive from '@lucide/svelte/icons/archive';
+  import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import type { View } from './rotation-view.js';
+
+  let { view }: { view: View } = $props();
+  const done = $derived(view.current?.row?.phase === 'done' && !sessionRegistry.viewedSubagentAttachment && view.current.archives.length ? view.current : null);
+  const pending = $derived(
+    rotation.snapshot.archives.flatMap((archive) => {
+      const id = archive.sessionIds.find((id) => view.entries.has(id));
+      const affected = id && view.entries.get(id);
+      return affected ? [{ archive, affected }] : [];
+    }),
+  );
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!pending.some(({ archive }) => !archive.held)) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 500);
+    return () => clearInterval(timer);
+  });
+</script>
+
+{#if done || pending.length}
+  <div class="border-border max-h-[33dvh] shrink-0 overflow-y-auto overscroll-contain border-t px-4 py-3 text-sm">
+    <div class="mx-auto grid max-w-3xl gap-3">
+      {#each pending as { archive, affected } (archive.id)}
+        <section aria-label="Pending archive">
+          <div class="text-status-reconnecting">
+            <strong>{archive.by} · {archive.scope === 'task' ? 'Archiving entire task' : 'Archiving session'}</strong>
+            · <span class="tabular-nums">{archive.held ? 'Held' : `${Math.max(0, Math.ceil((archive.deadline - now) / 1000))}s`}</span>
+          </div>
+          <div class="text-muted-foreground truncate text-xs">{archive.scope === 'task' ? (affected.row?.task?.name ?? affected.name) : affected.name}</div>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <Button variant="outline" class="h-10 max-md:flex-auto" onclick={() => void rotation.act({ op: 'control', id: archive.id, action: archive.held ? 'resume' : 'hold' })}>
+              {archive.held ? 'Resume' : 'Hold'}
+            </Button>
+            <Button variant="outline" class="h-10 max-md:flex-auto" onclick={() => void rotation.act({ op: 'control', id: archive.id, action: 'cancel' })}>Cancel</Button>
+            <Button variant="outline" class="h-10 max-md:flex-auto" onclick={() => void rotation.act({ op: 'control', id: archive.id, action: 'now' })}>Archive now</Button>
+          </div>
+        </section>
+      {/each}
+      {#if done}
+        {@const task = done.row?.task}
+        <section aria-label="Session completion">
+          <p class="text-status-connected mb-1 flex items-center gap-1.5 text-[13px]"><CircleCheck class="size-4" /> Marked done</p>
+          <h2 class="truncate font-semibold">
+            {#if task}
+              {task.name} · {task.allDone ? `${task.remaining} of ${task.remaining} sessions done` : 'Other sessions still open'}
+            {:else}
+              Ready to archive
+            {/if}
+          </h2>
+          {#if task?.allDone}<p class="text-muted-foreground mt-1 text-xs">Archiving the task removes its worktrees and keeps conversation history.</p>{/if}
+          <div class="mt-2.5 flex flex-wrap gap-1.5">
+            {#each done.archives as choice, index (JSON.stringify(choice.action))}
+              <Button variant={index === 0 ? 'default' : 'outline'} class="h-10 max-md:flex-auto" onclick={() => void rotation.act(choice.action)}>
+                {#if index === 0}<Archive />{/if}{choice.label}
+              </Button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+    </div>
+  </div>
+{/if}

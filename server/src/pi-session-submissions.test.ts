@@ -7,7 +7,7 @@ import type { UserMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, createSyntheticSourceInfo, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory, NextTurnUserMessage, PromptTemplate } from '@earendil-works/pi-coding-agent';
 import { createSessionSurface } from './session-surface.js';
-import type { SessionSurface } from './session-surface.js';
+import type { SessionSurface, SessionSurfaceOptions } from './session-surface.js';
 
 const directories = new Set<string>();
 const sessions = new Set<AgentSession>();
@@ -63,8 +63,8 @@ async function openPi(sessionManager?: SessionManager, extension?: ExtensionFact
   return { session, faux };
 }
 
-function openChatSurface(session: AgentSession, users: ReadonlyArray<string>): SessionSurface {
-  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users });
+function openChatSurface(session: AgentSession, users: ReadonlyArray<string>, rotation: Pick<SessionSurfaceOptions, 'rotationDispatch' | 'rotationPending'> = {}): SessionSurface {
+  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users, ...rotation });
   surfaces.add(surface);
   return surface;
 }
@@ -345,6 +345,61 @@ it.each([
     releaseTurn.resolve();
     await run;
   }
+});
+
+it.each(['chat', 'legacy'])('attributes %s input when Pi takes it, never for a recalled steer or a queued follow-up still waiting', async (route) => {
+  const { session, faux } = await openPi();
+  const delivered: Array<string> = [];
+  const pending: Array<boolean> = [];
+  const surface = openChatSurface(session, ['Alice', 'Bob', 'Reader'], {
+    rotationDispatch: (users) => delivered.push(...users),
+    rotationPending: (value) => pending.push(value),
+  });
+  await surface.ensureInitialized();
+  const caller = (username: string) => ({ username, clientId: 'browser-' + username });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const atRequest: Array<Array<string>> = [];
+  faux.setResponses([
+    async () => {
+      started.resolve();
+      await release.promise;
+      return fauxAssistantMessage('First reply.');
+    },
+    () => {
+      atRequest.push([...delivered]);
+      return fauxAssistantMessage('Steer reply.');
+    },
+    () => {
+      atRequest.push([...delivered]);
+      return fauxAssistantMessage('Follow-up reply.');
+    },
+  ]);
+  const steer = (username: string) =>
+    surface.dispatch(route === 'chat' ? { type: 'submit_chat_message', delivery: 'steer', message: 'Same.' } : { type: 'steer', message: 'Same.' }, caller(username));
+  try {
+    await surface.dispatch({ type: 'submit_chat_message', delivery: 'nextTurn', message: 'Context.' }, caller('Bob'));
+    expect(delivered).toEqual([]);
+    await surface.dispatch({ type: 'prompt', message: 'Start.' }, caller('Alice'));
+    await started.promise;
+    await steer('Bob');
+    await steer('Reader');
+    if (route === 'chat') {
+      const submissionId = surface.snapshot().chat!.pending.find((post) => post.username === 'Reader')!.submissionId;
+      await surface.dispatch({ type: 'recall_chat_message', submissionId }, caller('Reader'));
+    } else {
+      await surface.dispatch({ type: 'dequeue_steering', message: 'Same.' }, caller('Reader'));
+    }
+    await surface.dispatch(route === 'chat' ? { type: 'submit_chat_message', delivery: 'followUp', message: 'Same.' } : { type: 'follow_up', message: 'Same.' }, caller('Alice'));
+    expect([...delivered].sort()).toEqual(['Alice', 'Bob']);
+    expect(pending.at(-1)).toBe(true);
+  } finally {
+    release.resolve();
+    await session.waitForIdle();
+  }
+  expect(atRequest.map((users) => users.slice(2))).toEqual([['Bob'], ['Bob', 'Alice']]);
+  expect(delivered).toHaveLength(4);
+  expect(pending.at(-1)).toBe(false);
 });
 
 it('recalls only the chosen native queue item, and stops recall when Pi takes it', async () => {

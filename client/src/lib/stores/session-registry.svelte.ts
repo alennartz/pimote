@@ -436,6 +436,7 @@ export type ViewedSurface =
 interface PendingNewSessionRequest {
   workspacePath: string;
   previousViewedSessionId: string | null;
+  previousIdle: boolean;
   cancelled: boolean;
 }
 
@@ -890,12 +891,20 @@ export interface OptimisticEntry {
   clientMessageId: string;
 }
 
+interface ViewNavigator {
+  toViewed(sessionId: string | null, opts: { replace: boolean }): void;
+  followsSelection?(): boolean;
+  toIdle?(): void;
+  isIdle?(): boolean;
+  canYield?(parking: boolean): boolean;
+}
+
 export class SessionRegistry {
   /** Receives typed updates after their owning session snapshot has been reduced. */
   constructor(private readonly onDownloadUpdate?: (event: DownloadUpdateEvent) => void) {}
 
   /** Client-only URL sync target (see lib/nav.ts). Null in tests/SSR — state changes stay local. */
-  private viewNavigator: { toViewed(sessionId: string | null, opts: { replace: boolean }): void; followsSelection?(): boolean } | null = null;
+  private viewNavigator: ViewNavigator | null = null;
 
   /**
    * In-flight registry→URL navigation: the view the registry chose and is
@@ -909,7 +918,7 @@ export class SessionRegistry {
   private viewNavigation: { target: string | null } | null = null;
 
   /** Called once from lib/nav.ts at app boot to mirror viewed-session changes into the URL. */
-  setViewNavigator(nav: { toViewed(sessionId: string | null, opts: { replace: boolean }): void; followsSelection?(): boolean }): void {
+  setViewNavigator(nav: ViewNavigator): void {
     this.viewNavigator = nav;
   }
 
@@ -943,7 +952,48 @@ export class SessionRegistry {
   }
 
   sessions: Record<string, PerSessionState> = $state({});
-  viewedSessionId: string | null = $state(null);
+  private viewedId = $state<string | null>(null);
+  /** An advance awaiting fresh queue facts belongs to just one visit, even after Back and Forward. */
+  viewVersion = 0;
+
+  get viewedSessionId(): string | null {
+    return this.viewedId;
+  }
+
+  set viewedSessionId(id: string | null) {
+    this.viewVersion++;
+    this.viewedId = id;
+  }
+
+  get idle(): boolean {
+    return this.viewedId === null && this.viewNavigator?.isIdle?.() === true;
+  }
+
+  canAutoAdvance(parkedDraft?: string): boolean {
+    if (this.isViewNavigationPending() || this.viewNavigator?.canYield?.(parkedDraft !== undefined) === false) {
+      return false;
+    }
+    const id = this.viewedId;
+    if (id === null) {
+      return this.idle;
+    }
+    return (
+      this.viewNavigator?.followsSelection?.() !== false &&
+      !this.getSelectedSubagentPath(id) &&
+      this.viewed?.draftText === (parkedDraft ?? '') &&
+      !this.viewed.chatDraftImages?.length
+    );
+  }
+
+  goIdle(): void {
+    this.viewedSessionId = null;
+    this.syncViewedPanelStore();
+    if (this.viewNavigator?.toIdle) {
+      this.viewNavigation = { target: null };
+      this.viewNavigator.toIdle();
+    }
+  }
+
   /** The server's chip order. `activeSessions` projects through it, so a new
    *  session appends without a re-sort (D6). */
   sessionOrder: Array<string> = $state([]);
@@ -1073,12 +1123,17 @@ export class SessionRegistry {
   applyUserSessionFacts(facts: UserSessionFacts): void {
     this.sessionOrder = [...facts.order];
     this.orderVersion = facts.orderVersion;
+    const selectionChanged = this.selectedSessionId !== facts.selectedSessionId;
     this.selectedSessionId = facts.selectedSessionId;
     const selected = facts.selectedSessionId ? this.sessions[facts.selectedSessionId] : undefined;
     if (selected) {
       selected.needsAttention = false;
     }
-    this.followSelection();
+    // A selection made by another device's queue is shared, but is not an
+    // instruction to move this reader. Later order-only updates must not replay it.
+    if (selectionChanged && !facts.automatic) {
+      this.followSelection();
+    }
   }
 
   /**
@@ -1088,7 +1143,7 @@ export class SessionRegistry {
    */
   private followSelection(): void {
     const target = this.selectedSessionId;
-    if (!target || this.viewNavigator?.followsSelection?.() === false) {
+    if (!target || this.viewNavigator?.followsSelection?.() === false || (this.viewedSessionId && !this.canAutoAdvance())) {
       return;
     }
     const decision = followDecision({
@@ -1106,7 +1161,7 @@ export class SessionRegistry {
   /** Record this connection's chosen session as the user's selection. The
    *  server clears its attention for every connection of the user (D3) and
    *  turns the others' views to it (D1). */
-  selectSession(sessionId: string): void {
+  selectSession(sessionId: string, options?: { automatic: boolean }): void {
     this.selectedSessionId = sessionId;
     const session = this.sessions[sessionId];
     if (session) {
@@ -1114,6 +1169,9 @@ export class SessionRegistry {
     }
     const workspacePath = session?.workspacePath;
     const command: ViewSessionCommand = { type: 'view_session', sessionId };
+    if (options?.automatic) {
+      command.automatic = true;
+    }
     if (workspacePath) {
       command.workspacePath = workspacePath;
     }
@@ -1274,6 +1332,9 @@ export class SessionRegistry {
   }
 
   selectSubagentView(rootSessionId: string, path: AgentPath | null): void {
+    if (this.viewedSessionId === rootSessionId) {
+      this.viewVersion++;
+    }
     this.selectedSubagentPaths[rootSessionId] = path ? copyAgentPath(path) : null;
   }
 
@@ -2575,6 +2636,9 @@ export class SessionRegistry {
       return;
     }
     session.restorable = restorable;
+    if (!restorable && this.viewedSessionId === sessionId && this.viewNavigator?.toIdle && this.viewNavigator.followsSelection?.() !== false) {
+      this.goIdle();
+    }
   }
 
   /** Record the workspace path resolved by the server for a session deep link. */
@@ -2632,7 +2696,11 @@ export class SessionRegistry {
     const wasViewed = this.viewedSessionId === sessionId;
     this.removeSessionEntry(sessionId);
     if (wasViewed) {
-      // Switch to another active session if one exists, otherwise go to landing
+      if (this.viewNavigator?.toIdle && this.viewNavigator.followsSelection?.() !== false) {
+        this.goIdle();
+        return;
+      }
+      // Non-queue hosts retain the first active session as their fallback.
       const remaining = this.activeSessions.map((session) => session.sessionId);
       this.viewedSessionId = remaining.length > 0 ? remaining[0] : null;
       this.syncViewedPanelStore();
@@ -3622,6 +3690,8 @@ function cleanupFailedNewSession(placeholderId: string, request: PendingNewSessi
   const previousId = request.previousViewedSessionId;
   if (previousId !== null && sessionRegistry.sessions[previousId]) {
     sessionRegistry.switchTo(previousId, { replace: true });
+  } else if (request.previousIdle) {
+    sessionRegistry.goIdle();
   } else {
     sessionRegistry.goHome({ replace: true });
   }
@@ -3744,11 +3814,13 @@ export async function openNewSession(workspacePath: string): Promise<PimoteRespo
   const placeholderId = `pending-${crypto.randomUUID()}`;
   const workspaceName = workspacePath.split('/').pop() || 'Unknown';
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
+  const previousIdle = sessionRegistry.idle;
   sessionRegistry.addSession(placeholderId, workspacePath, workspaceName);
   sessionRegistry.switchTo(placeholderId);
   const request: PendingNewSessionRequest = {
     workspacePath,
     previousViewedSessionId,
+    previousIdle,
     cancelled: false,
   };
   pendingNewSessionRequests.set(placeholderId, request);
@@ -3803,7 +3875,9 @@ connection.onEvent((event) => {
       break;
     }
     case 'session_closed': {
-      clearSessionDraft(event.sessionId);
+      if (event.reason !== 'archived') {
+        clearSessionDraft(event.sessionId);
+      }
       removeSessionLocally(event.sessionId, true);
       // The ordered close push is authoritative. A later legitimate session
       // with this identity can now attach normally.

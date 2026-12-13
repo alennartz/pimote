@@ -1,22 +1,10 @@
 <script lang="ts">
-  import { untrack, onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
-  import { themeRuntime } from '#lib/stores/theme-store-runtime.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import Settings from '@lucide/svelte/icons/settings';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
-
-  let viewport = $state<'desktop' | 'mobile'>('desktop');
-  onMount(() => {
-    const query = window.matchMedia('(max-width: 767px)');
-    const updateViewport = () => {
-      viewport = query.matches ? 'mobile' : 'desktop';
-    };
-    updateViewport();
-    query.addEventListener('change', updateViewport);
-    return () => query.removeEventListener('change', updateViewport);
-  });
   import HomeToolbar from '#lib/components/HomeToolbar.svelte';
   import AppTiles from '#lib/components/AppTiles.svelte';
   import WorkspaceList from '#lib/components/WorkspaceList.svelte';
@@ -33,23 +21,6 @@
   let managerDraft = $state('');
   let managerBusy = $state(false);
   let managerReady = $derived(connection.ready && connection.managerRoot !== null);
-  let globalSettingsDialogModule = $state<typeof import('./GlobalSettingsDialog.svelte') | null>(null);
-  let globalSettingsDialogLoading = false;
-
-  $effect(() => {
-    if (!globalSettingsStore.open || globalSettingsDialogModule || globalSettingsDialogLoading) return;
-    globalSettingsDialogLoading = true;
-    void import('./GlobalSettingsDialog.svelte')
-      .then((mod) => {
-        globalSettingsDialogModule = mod;
-      })
-      .catch((error: unknown) => {
-        console.error('Failed to load GlobalSettingsDialog:', error);
-      })
-      .finally(() => {
-        globalSettingsDialogLoading = false;
-      });
-  });
 
   const managerPorts: ManagerSubmitPorts = {
     openManagerSession: async (managerRoot) => {
@@ -97,10 +68,6 @@
     }
   });
 </script>
-
-{#if globalSettingsDialogModule}
-  <globalSettingsDialogModule.default store={globalSettingsStore} {viewport} themeStore={themeRuntime.store} />
-{/if}
 
 <Button
   variant="ghost"

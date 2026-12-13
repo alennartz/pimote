@@ -27,6 +27,8 @@ import type {
 import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
+import { createSessionDoneExtension } from './task-runtime.js';
+import type { RotationFacts } from './rotation-facts.js';
 import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
@@ -96,8 +98,9 @@ export interface SessionManagerOptions {
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
-  taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'>;
-  taskExtensionFactory?: ExtensionFactory;
+  taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'> & Partial<Pick<TaskWorkspaces, 'getByPath'>>;
+  rotationFacts?: RotationFacts;
+  rotationDispatch?: (sessionId: string, users: ReadonlyArray<string>) => void;
   /** Returns whether the current slot is owned by an active voice call. */
   isVoiceModeActive?: (slot: ManagedSlot) => boolean;
   changeHistoryRecorder?: SessionChangeRecorder;
@@ -151,6 +154,10 @@ export interface SessionState {
   idleSince: number | null;
   unsubscribe: () => void;
   pendingUiResponses: Map<string, PendingUiEntry>;
+  rotationPending?: (pending: boolean) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationInputChanged?: () => void;
+  rotationReset?: () => void;
   extensionsBound: boolean;
   panelState: Map<string, Array<Card>>;
   /** Current pending file-download snapshot for this session. */
@@ -259,6 +266,15 @@ function lifecycleStateFor(slot: ManagedSlot): SlotLifecycleState {
 function sameLifecycleOwner(slot: ManagedSlot, active: NonNullable<SlotLifecycleState['active']> | undefined): boolean {
   const context = slotLifecycleContext.getStore();
   return active !== undefined && context?.slot === slot && context.owner === active.owner;
+}
+
+function hasPendingChildren(slot: ManagedSlot): boolean {
+  const topology = slot.subagentHost?.snapshot();
+  return !!topology && (!topology.ready || topology.nodes.some((child) => child.state === 'running' || child.state === 'waiting' || child.held));
+}
+
+export function isSlotClosing(slot: ManagedSlot): boolean {
+  return lifecycleStateFor(slot).active?.kind === 'close';
 }
 
 /** Return true while the current async call owns this slot's lifecycle guard. */
@@ -712,6 +728,8 @@ export function createSessionState(
     sendEvent: (event: PimoteEvent) => void;
     notify: (payload: PushNotificationPayload) => Promise<void>;
     getSessionMeta?: () => SessionMeta | undefined;
+    rotationFacts?: RotationFacts;
+    rotationDispatch?: SessionManagerOptions['rotationDispatch'];
   },
   slotRef: { slot: ManagedSlot | null },
   workspacePath: string,
@@ -750,8 +768,24 @@ export function createSessionState(
     interaction: createSessionInteractionState(),
   };
 
+  const rotation = callbacks.rotationFacts?.bind(session, {
+    replaced: slotRef.slot?.sessionState.id === sessionId,
+    hasPendingChildren: () => !slotRef.slot || hasPendingChildren(slotRef.slot),
+  });
+  if (rotation) {
+    state.rotationPending = rotation.pending;
+    state.rotationInputChanged = () => rotation.input(state.pendingUiResponses.size > 0);
+    state.rotationReset = rotation.reset;
+    state.rotationDispatch = (users) => {
+      if (rotation.dispatch()) {
+        callbacks.rotationDispatch?.(sessionId, users);
+      }
+    };
+  }
+
   // Subscribe to session events
   const unsubscribe = session.subscribe((event) => {
+    rotation?.event(event);
     if (event.type === 'agent_start' && state.status !== 'working') {
       state.status = 'working';
       state.idleSince = null;
@@ -779,7 +813,10 @@ export function createSessionState(
     }
   });
 
-  state.unsubscribe = unsubscribe;
+  state.unsubscribe = () => {
+    unsubscribe();
+    rotation?.close();
+  };
 
   // Bind feature EventBus listeners after the state holder exists.
   state.panelListenerUnsubs = setupSlotPanelListeners(eventBus, state, sessionId, callbacks.sendEvent);
@@ -947,7 +984,8 @@ export class PimoteSessionManager {
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
-  private readonly taskExtensionFactory?: ExtensionFactory;
+  private readonly rotationFacts?: RotationFacts;
+  private readonly rotationDispatch?: SessionManagerOptions['rotationDispatch'];
   private readonly pimoteDocsFactory?: ExtensionFactory;
   private readonly isVoiceModeActive?: (slot: ManagedSlot) => boolean;
   private readonly configSupplier: () => PimoteConfig;
@@ -966,7 +1004,8 @@ export class PimoteSessionManager {
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
     this.taskWorkspaces = options.taskWorkspaces;
-    this.taskExtensionFactory = options.taskExtensionFactory;
+    this.rotationFacts = options.rotationFacts;
+    this.rotationDispatch = options.rotationDispatch;
     this.pimoteDocsFactory = options.pimoteDocsFactory;
     this.isVoiceModeActive = options.isVoiceModeActive;
     this.configSupplier = options.configSupplier ?? (() => this.config);
@@ -1184,6 +1223,8 @@ export class PimoteSessionManager {
       kind: 'root',
       eventBuffer: slot.sessionState.eventBuffer,
       interaction: slot.sessionState.interaction,
+      rotationPending: slot.sessionState.rotationPending,
+      rotationDispatch: slot.sessionState.rotationDispatch,
       connectedUsers: () => connectedSlotUsers(slot),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
@@ -1442,6 +1483,24 @@ export class PimoteSessionManager {
             await this.taskWorkspaces.verify(original);
           }
         }
+        const facts = this.rotationFacts;
+        const completion = facts
+          ? createSessionDoneExtension(
+              sessionManager,
+              (landed) => {
+                const task = this.taskWorkspaces?.getByPath?.(cwd);
+                if (task) {
+                  for (const name of Object.keys(landed)) {
+                    if (!task.checkouts.some((checkout) => checkout.name === name && checkout.mode === 'worktree')) {
+                      throw new Error(`Unknown worktree: ${name}`);
+                    }
+                  }
+                }
+                facts.declare(sessionManager, landed);
+              },
+              this.currentConfig().sessionDoneCriteria,
+            )
+          : undefined;
         const appsFactory = this.appsFactorySupplier();
         const eventBus = createEventBus();
         eventBusRef.current = eventBus;
@@ -1457,7 +1516,7 @@ export class PimoteSessionManager {
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
           ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory] : []),
-          ...(taskPrimary && this.taskExtensionFactory ? [this.taskExtensionFactory] : []),
+          ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and
           // tool-search stay inactive until settings or MCP exposure activates
@@ -1558,6 +1617,8 @@ export class PimoteSessionManager {
           eventBus,
           this.currentConfig(),
           {
+            rotationFacts: this.rotationFacts,
+            rotationDispatch: this.rotationDispatch,
             onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
             onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
             sendEvent: (e) => {
@@ -1820,6 +1881,7 @@ export class PimoteSessionManager {
     // navigateTree keeps the same AgentSession. It still emits the historical
     // unchanged reset notification, but it does not rebuild or bind anything.
     if (newId === oldId && !sessionChanged) {
+      slot.sessionState.rotationReset?.();
       slot.sessionState.eventBuffer.invalidateReplay();
       // Navigation mutates the branch without session events, so the surface
       // projection still holds the abandoned branch. Rebuild it from the new
@@ -1951,6 +2013,8 @@ export class PimoteSessionManager {
       eventBus,
       this.currentConfig(),
       {
+        rotationFacts: this.rotationFacts,
+        rotationDispatch: this.rotationDispatch,
         onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
         onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
         sendEvent: (e) => sendSlotEvent(slot, e),
@@ -2106,9 +2170,21 @@ export class PimoteSessionManager {
    *  be closed. One lifecycle rule holds for the idle reaper and for explicit
    *  close-at requests alike. */
   private isSlotBusy(slot: ManagedSlot, isCallActive: boolean): boolean {
+    return slot.observers.size > 0 || this.hasActiveWork(slot, isCallActive);
+  }
+
+  /** An agreed archive can detach observers but never interrupt active work. */
+  canArchive(slot: ManagedSlot): boolean {
+    return !hasPendingChildren(slot) && !this.hasActiveWork(slot, this.callActiveCheck?.(slot.sessionState.id) === true) && !this.slotReportsActivity(slot);
+  }
+
+  private hasActiveWork(slot: ManagedSlot, isCallActive: boolean): boolean {
     return (
-      slot.observers.size > 0 ||
       isCallActive ||
+      this.isVoiceModeActive?.(slot) === true ||
+      slot.sessionState.pendingUiResponses.size > 0 ||
+      slot.session.isIdle === false ||
+      slot.session.pendingMessageCount > 0 ||
       slot.session.isBashRunning ||
       slot.sessionSurface?.isBashDispatching === true ||
       slot.sessionSurface?.hasUncommittedChat === true ||
@@ -2145,14 +2221,14 @@ export class PimoteSessionManager {
    * instead of after the idle timeout; hub disband uses it to retire hub
    * sessions the way archiving does.
    */
-  async closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+  async closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
     const bases = paths.map((path) => resolve(path));
     const hosted = (workspacePath: string) => bases.some((base) => isWithin(resolve(workspacePath), base));
     const stillHosted = new Set<string>();
     const snapshot = [...this.sessions];
     await Promise.all(
       snapshot.map(async ([sessionId, candidate]) => {
-        if (!hosted(candidate.workspacePath)) {
+        if (except?.has(sessionId) || !hosted(candidate.workspacePath)) {
           return;
         }
         await this.withSessionOperation(sessionId, async () => {
@@ -2185,6 +2261,9 @@ export class PimoteSessionManager {
     // An idle root closes its own children. Surviving roots anywhere can
     // still own a child here, even when it is idle or held without a view.
     for (const slot of this.sessions.values()) {
+      if (except?.has(slot.sessionState.id)) {
+        continue;
+      }
       const topology = slot.subagentHost?.snapshot();
       if (!topology) {
         continue;
@@ -2212,5 +2291,6 @@ export class PimoteSessionManager {
     this.stopIdleCheck();
     const sessionIds = Array.from(this.sessions.keys());
     await Promise.all(sessionIds.map((id) => this.closeSession(id)));
+    await this.rotationFacts?.flush();
   }
 }

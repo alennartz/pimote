@@ -862,7 +862,10 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="border-border bg-background relative shrink-0 border-t px-3 pt-2 pb-[max(env(safe-area-inset-bottom),8px)]">
+<div
+  data-rotation-protected={stagedImages.length || dragOver ? true : undefined}
+  class="border-border bg-background relative shrink-0 border-t px-3 pt-2 pb-[max(env(safe-area-inset-bottom),8px)]"
+>
   <div class="mx-auto flex max-w-3xl items-end gap-2">
     <!-- Abort button (desktop only, visible when streaming) -->
     {#if surfaceStreaming()}

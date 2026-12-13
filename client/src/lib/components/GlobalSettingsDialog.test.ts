@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
+
+const rotation = vi.hoisted(() => ({ snapshot: { autoAdvance: false }, act: vi.fn(async () => true) }));
+vi.mock('../stores/rotation.svelte.js', () => ({ rotation }));
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
@@ -77,6 +80,23 @@ async function choosePane(label: string): Promise<void> {
 }
 
 describe('Settings dialog rendering', () => {
+  it('edits the current profile’s Auto-advance in User and only applies it on Save', async () => {
+    const store = await render();
+    await store.loadManifest();
+    button('User').click();
+    await tick();
+    const toggle = button('Auto-advance');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(button('Save').disabled).toBe(true);
+    toggle.click();
+    await tick();
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(rotation.act).not.toHaveBeenCalled();
+    button('Save').click();
+    await tick();
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true });
+  });
+
   it('does not render a floating trigger', async () => {
     await render();
     expect(document.querySelector('[aria-label="Open Settings"]')).toBeNull();

@@ -1,560 +1,294 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PimoteResponse } from '@pimote/shared';
 import { mount, tick, unmount } from 'svelte';
+import type { Component } from 'svelte';
+import type { RotationRow, RotationSnapshot } from '@pimote/shared';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import ActiveSessionBar from './ActiveSessionBar.svelte';
 
-class TestResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
-/** Drives the app's viewport breakpoint, so a test can stand where a phone or a
- *  desktop stands. `mobile-viewport` subscribes once at module load. */
-let mobileListener: ((event: { matches: boolean }) => void) | null = null;
+const { rotation, launcher, mobile } = vi.hoisted(() => ({
+  rotation: { snapshot: {} as RotationSnapshot, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn() },
+  launcher: vi.fn(),
+  mobile: vi.fn(() => true),
+}));
+vi.mock('#lib/stores/rotation.svelte.js', () => ({ rotation }));
+vi.mock('#lib/launcher/rotation-launcher.js', () => ({ openRotationLauncher: launcher }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: mobile }));
 
-Object.defineProperty(window, 'matchMedia', {
-  writable: true,
-  configurable: true,
-  value: vi.fn((query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => {
-      if (query.includes('max-width: 767px')) {
-        mobileListener = listener;
-      }
-    },
-    removeEventListener: () => {},
-  })),
-});
+const task = { id: 'export', name: 'History export', token: 'all-unarchived', allDone: true, remaining: 2 };
+const mounted: Array<ReturnType<typeof mount>> = [];
 
-vi.mock('#lib/stores/connection.svelte.js', () => {
-  const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
-  const connection = new Proxy<Record<string, unknown>>(base, {
-    get(target, prop) {
-      if (typeof prop !== 'string') {
-        return undefined;
-      }
-      if (prop in target) {
-        return target[prop];
-      }
-      const fn = vi.fn();
-      target[prop] = fn;
-      return fn;
-    },
-  });
-  return { connection };
-});
-
-const { connection } = await import('#lib/stores/connection.svelte.js');
-const { default: ActiveSessionBar } = await import('./ActiveSessionBar.svelte');
-const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
-
-const id = 'touch-session';
-
-/** Fake rail geometry: chip `index` sits `gap` past the previous chip. */
-function stubChipGeometry(width: number, gap = 6): void {
-  for (const [index, element] of [...document.querySelectorAll<HTMLElement>('[data-session-chip]')].entries()) {
-    element.getBoundingClientRect = () => ({ left: index * (width + gap), width, height: 24, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
-  }
+function add(sessionId: string, phase: RotationRow['phase'], minutes: number, options: Partial<RotationRow> = {}) {
+  const workspacePath = `/w/${sessionId}`;
+  sessionRegistry.addSession(sessionId, workspacePath, 'Workspace');
+  sessionRegistry.sessions[sessionId].sessionName = sessionId;
+  rotation.snapshot.rows.push({ sessionId, workspacePath, phase, revision: 'observed', since: Date.now() - minutes * 60_000, ...options });
 }
 
-function chipPointer(type: string, clientX: number, clientY: number): PointerEvent {
-  return new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX, clientY });
+async function render(component: Component = ActiveSessionBar) {
+  rotation.snapshot.rows.sort((a, b) => a.since - b.since);
+  mounted.push(mount(component, { target: document.body }));
+  await tick();
 }
 
-function mousePointer(type: string, clientX: number, clientY: number): PointerEvent {
-  return new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 2, pointerType: 'mouse', button: 0, clientX, clientY });
-}
-
-function railChips(): Array<HTMLElement> {
-  return [...target.querySelectorAll<HTMLElement>('[data-session-chip]')];
-}
-
-/** The registry is one singleton: give a reorder test exactly its own chips in
- *  its own order, and leave the shared session behind. */
-function isolateChips(sessionIds: Array<string>): void {
-  sessionRegistry.removeSession(id);
-  sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
-  for (const sessionId of sessionIds) {
-    sessionRegistry.addSession(sessionId, `/w/${sessionId}`, sessionId);
-  }
-  sessionRegistry.applyUserSessionFacts({ order: sessionIds, selectedSessionId: null, orderVersion: 0 });
-  sessionRegistry.switchTo(sessionIds[0]);
-}
-
-function releaseChips(sessionIds: Array<string>): void {
-  for (const sessionId of sessionIds) {
-    sessionRegistry.removeSession(sessionId);
-  }
-  sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
-}
-
-/** The one gesture that opens the tray: a short upward pointer swipe. */
-function swipeUp(element: HTMLElement, fromY = 100, toY = 60): void {
-  element.dispatchEvent(chipPointer('pointerdown', 100, fromY));
-  element.dispatchEvent(chipPointer('pointermove', 100, toY));
-  element.dispatchEvent(chipPointer('pointerup', 100, toY));
-}
-
-let target: HTMLDivElement;
-let destroy: (() => void) | null = null;
-
-function chip() {
-  const found = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('alpha'));
-  if (!(found instanceof HTMLButtonElement)) {
-    throw new Error('chip not found');
+function button(name: string, root: ParentNode = document.body) {
+  const found = [...root.querySelectorAll<HTMLElement>('button, [role=menuitem]')].find(
+    (el) => !el.closest('[aria-hidden=true]') && (el.getAttribute('aria-label') === name || el.textContent?.trim() === name),
+  );
+  if (!found) {
+    throw new Error(`No action “${name}” in ${root.textContent}`);
   }
   return found;
 }
 
-function render() {
-  target = document.createElement('div');
-  document.body.append(target);
-  const component = mount(ActiveSessionBar, { target });
-  destroy = () => unmount(component);
+async function click(name: string) {
+  button(name).click();
+  await tick();
 }
 
-function holdResponses() {
-  vi.mocked(connection.send).mockImplementation(() => new Promise<PimoteResponse>(() => {}));
+function pointer(el: HTMLElement, type: string, x = 150, y = 100) {
+  el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'touch', clientX: x, clientY: y }));
 }
 
-function menuItem(label: string): HTMLElement {
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [data-slot="context-menu-item"]')].find((candidate) => candidate.textContent?.trim() === label);
-  if (!item) {
-    throw new Error(`menu item not found: ${label}`);
-  }
-  return item;
-}
-
-async function openDesktopMenu() {
-  chip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+async function swipe(name: string, dx: number, dy = 0) {
+  const el = button(name);
+  pointer(el, 'pointerdown');
+  pointer(el, 'pointermove', 150 + dx, 100 + dy);
+  pointer(el, 'pointerup', 150 + dx, 100 + dy);
   await tick();
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: {} });
-  vi.useFakeTimers();
-  sessionRegistry.addSession(id, '/w/alpha', 'alpha');
-  sessionRegistry.switchTo(id);
+  mobile.mockReturnValue(true);
+  vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
+  vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
+  rotation.snapshot = { autoAdvance: true, rows: [], tasks: [], archives: [] };
 });
 
 afterEach(async () => {
   vi.useRealTimers();
-  mobileListener?.({ matches: false });
-  destroy?.();
-  destroy = null;
-  sessionRegistry.removeSession(id);
-  document.body.innerHTML = '';
+  for (const instance of mounted.splice(0)) {
+    await unmount(instance);
+  }
+  for (const sessionId of Object.keys(sessionRegistry.sessions)) {
+    sessionRegistry.clearSubagentRoot(sessionId);
+    sessionRegistry.removeSession(sessionId);
+    connection.removeSubscribedSession(sessionId);
+  }
+  sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await drainBodyScrollLockCleanup();
 });
 
-describe('active session bar behavior', () => {
-  it.each([
-    { gesture: 'an upward swipe', x: 100, y: 60, claimed: true },
-    { gesture: 'a sideways swipe', x: 60, y: 100, claimed: false },
-    { gesture: 'a tap with slight movement', x: 100, y: 98, claimed: false },
-  ])('sets native gesture ownership for $gesture on a phone chip', async ({ x, y, claimed }) => {
-    mobileListener?.({ matches: true });
-    render();
-    await tick();
-    const sessionChip = chip();
-    const touch: Touch = {
-      identifier: 1,
-      target: sessionChip,
-      clientX: x,
-      clientY: y,
-      pageX: x,
-      pageY: y,
-      screenX: x,
-      screenY: y,
-      radiusX: 1,
-      radiusY: 1,
-      rotationAngle: 0,
-      force: 0.5,
-    };
-    const move = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] });
-
-    sessionChip.dispatchEvent(chipPointer('pointerdown', 100, 100));
-    sessionChip.dispatchEvent(chipPointer('pointermove', x, y));
-    sessionChip.dispatchEvent(move);
-
-    expect(move.defaultPrevented).toBe(claimed);
+describe('session rotation', () => {
+  it('previews only other waiting work; switches among sheets without selecting a session', async () => {
+    add('Reading', 'waiting', 25);
+    add('Recent', 'waiting', 3);
+    add('Oldest', 'waiting', 12);
+    add('Finished', 'done', 16);
+    add('Busy', 'working', 4);
+    add('Later', 'waiting', 30, { park: { kind: 'manual' } });
+    sessionRegistry.switchTo('Reading');
+    await render();
+    expect(button('Open rotation').textContent).toMatch(/12m.*2 waiting.*Oldest/);
+    await swipe('Open rotation', 0, -50);
+    expect(document.body.textContent).toMatch(/Reading.*Oldest.*Recent.*Later/);
+    expect(document.body.textContent).not.toMatch(/Finished|Busy/);
+    expect(button('Reading').getAttribute('aria-current')).toBe('true');
+    await click('Working');
+    expect(document.body.textContent).toContain('Busy');
+    await swipe('Done', 0, -50);
+    expect(document.body.textContent).toContain('Finished');
+    expect(document.body.textContent).not.toContain('Busy');
+    expect(rotation.select).not.toHaveBeenCalled();
+    await click('Finished');
+    expect(rotation.select).toHaveBeenCalledWith('Finished');
+    await click('Open rotation');
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
   });
 
-  it('switches on the first tap after a swipe-opened tray is dismissed', async () => {
-    render();
+  it('locks on tap but parks on hold, excluding its own task and allowing multiple dependencies', async () => {
+    vi.useFakeTimers();
+    add('Review', 'waiting', 1, { task });
+    sessionRegistry.switchTo('Review');
+    rotation.snapshot.tasks = [task, { id: 'docs', name: 'Docs' }, { id: 'test', name: 'Tests' }].map(({ id, name }) => ({ id, name, primary: '/repo', path: `/repo/${id}` }));
+    await render();
+    await click('Lock session');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
+    const lock = button('Lock session');
+    pointer(lock, 'pointerdown');
+    await vi.advanceTimersByTimeAsync(650);
+    pointer(lock, 'pointerup');
+    lock.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await tick();
-    const sessionChip = chip();
-
-    swipeUp(sessionChip);
-    await tick();
-    expect(target.textContent).toContain('Session actions');
-
-    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
-    await tick();
-    expect(target.textContent).not.toContain('Session actions');
-
-    chip().click();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'view_session', sessionId: id, workspacePath: '/w/alpha' });
-  });
-
-  it('reorders on a mouse drag and keeps the trailing click out of selection', async () => {
-    const dragSessions = ['drag-alpha', 'drag-beta', 'drag-gamma'];
-    try {
-      isolateChips(dragSessions);
-      render();
+    expect(rotation.act).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain('Until I unpark');
+    expect(document.body.textContent).not.toContain(task.name);
+    for (const label of ['Docs', 'Tests']) {
+      const option = [...document.querySelectorAll('label')].find((el) => el.textContent?.includes(label));
+      expect(option).toBeDefined();
+      option!.click();
       await tick();
-      stubChipGeometry(80);
-
-      const [, second] = railChips();
-      second.dispatchEvent(mousePointer('pointerdown', 100, 100));
-      second.dispatchEvent(mousePointer('pointermove', 10, 100));
-      second.dispatchEvent(mousePointer('pointerup', 10, 100));
-      // The browser follows a mouse press and release with a click.
-      second.click();
-      await tick();
-
-      expect(connection.send).toHaveBeenCalledWith({ type: 'reorder_sessions', order: [dragSessions[1], dragSessions[0], dragSessions[2]], baseVersion: 0 });
-      expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'view_session', sessionId: dragSessions[1] }));
-      expect(railChips().map((element) => element.dataset.sessionChip)).toEqual([dragSessions[1], dragSessions[0], dragSessions[2]]);
-    } finally {
-      releaseChips(dragSessions);
     }
+    await click('Park until archived');
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'tasks', taskIds: ['docs', 'test'] } });
   });
 
-  it('leaves a press on the chip close control with the close control', async () => {
-    const setPointerCapture = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, writable: true, value: setPointerCapture });
-    try {
-      render();
-      await tick();
-      const closeControl = chip().querySelector<HTMLElement>('[title="Close session"]');
-      expect(closeControl).toBeInstanceOf(HTMLElement);
-
-      closeControl!.dispatchEvent(mousePointer('pointerdown', 100, 100));
-      closeControl!.dispatchEvent(mousePointer('pointerup', 100, 100));
-      expect(setPointerCapture).not.toHaveBeenCalled();
-
-      // The reorder drag still holds the pointer once it is armed.
-      const [first] = railChips();
-      first.dispatchEvent(mousePointer('pointerdown', 100, 100));
-      first.dispatchEvent(mousePointer('pointermove', 20, 100));
-      expect(setPointerCapture).toHaveBeenCalledTimes(1);
-    } finally {
-      delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
-    }
+  it('opens parking by swipe or keyboard without toggling the lock, and returns a parked session', async () => {
+    add('Later', 'working', 3, { park: { kind: 'manual' }, locked: true });
+    sessionRegistry.switchTo('Later');
+    await render();
+    await swipe('Unlock session', 0, -36);
+    expect(document.body.textContent).toContain('Return to rotation');
+    await click('Dismiss');
+    button('Unlock session').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    await tick();
+    await click('Return to rotation');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Later', park: null });
   });
 
-  it('flows the row one chip per half width while the tray is open and pushes one order', async () => {
-    const flowSessions = ['flow-alpha', 'flow-beta', 'flow-gamma'];
-    try {
-      isolateChips(flowSessions);
-      render();
-      await tick();
-      stubChipGeometry(80);
-
-      const [first] = railChips();
-      // A sideways swipe with the tray closed scrolls the rail; the tray opens
-      // from an upward swipe on the chip.
-      swipeUp(first);
-      await tick();
-      expect(target.textContent).toContain('Session actions');
-
-      first.dispatchEvent(chipPointer('pointerdown', 40, 100));
-      first.dispatchEvent(chipPointer('pointermove', -60, 100));
-      first.dispatchEvent(chipPointer('pointerup', -60, 100));
-      await tick();
-
-      expect(connection.send).toHaveBeenCalledWith({
-        type: 'reorder_sessions',
-        order: [flowSessions[1], flowSessions[2], flowSessions[0]],
-        baseVersion: 0,
-      });
-    } finally {
-      releaseChips(flowSessions);
-    }
-  });
-
-  it('scrolls instead of reordering on a sideways swipe while the tray is closed', async () => {
-    const scrollSessions = ['scroll-alpha', 'scroll-beta', 'scroll-gamma'];
-    try {
-      isolateChips(scrollSessions);
-      render();
-      await tick();
-      stubChipGeometry(80);
-
-      const [first] = railChips();
-      first.dispatchEvent(chipPointer('pointerdown', 120, 100));
-      first.dispatchEvent(chipPointer('pointermove', 60, 100));
-      first.dispatchEvent(chipPointer('pointerup', 60, 100));
-      await tick();
-
-      expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'reorder_sessions' }));
-      expect(railChips().map((element) => element.dataset.sessionChip)).toEqual(scrollSessions);
-    } finally {
-      releaseChips(scrollSessions);
-    }
-  });
-
-  it('opens the swipe action tray on a phone long press without a chip menu', async () => {
-    mobileListener?.({ matches: true });
-    await tick();
-    render();
-    await tick();
-    const sessionChip = chip();
-
-    sessionChip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 100, clientY: 100 }));
-    await vi.advanceTimersByTimeAsync(700);
-    await tick();
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-
-    sessionChip.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', clientX: 100, clientY: 100 }));
-    swipeUp(sessionChip);
-    await tick();
-
-    expect(target.textContent).toContain('Session actions');
-  });
-
-  it('removes the chip before the archive response in the swipe action tray', async () => {
-    render();
-    await tick();
-    const sessionChip = chip();
-
-    swipeUp(sessionChip);
-    await tick();
-
-    const archive = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Archive');
-    expect(archive).toBeInstanceOf(HTMLButtonElement);
-    holdResponses();
-    (archive as HTMLButtonElement).click();
-    await tick();
-
-    expect(sessionRegistry.sessions[id]).toBeUndefined();
-    expect(connection.send).toHaveBeenCalledWith({
-      type: 'archive_session',
-      workspacePath: '/w/alpha',
-      sessionIds: [id],
-      archived: true,
-    });
-  });
-
-  it.each(['desktop', 'mobile'])('hides the invite action in the %s menu when nobody is available', async (surface) => {
-    mobileListener?.({ matches: surface === 'mobile' });
-    vi.mocked(connection.send).mockResolvedValue({ id: 'response', success: true, data: { users: [] } });
-    render();
-    await tick();
-    if (surface === 'mobile') {
-      swipeUp(chip());
-    } else {
-      await openDesktopMenu();
-    }
-    await vi.advanceTimersByTimeAsync(0);
-    expect(document.body.textContent).toContain('Archive');
+  it('offers Close without an empty invite action on a long-pressed row', async () => {
+    vi.useFakeTimers();
+    vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { users: [] } });
+    add('Busy', 'working', 2);
+    await render();
+    await click('Working');
+    pointer(button('Busy'), 'pointerdown');
+    await vi.advanceTimersByTimeAsync(650);
+    expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: 'Busy' });
     expect(document.body.textContent).not.toContain('Invite to chat');
+    await click('Close session');
+    expect(rotation.close).toHaveBeenCalledWith('Busy');
+    expect(rotation.act).not.toHaveBeenCalled();
   });
 
-  it.each(['desktop', 'mobile'])('invites a connected user from the %s session menu', async (surface) => {
-    mobileListener?.({ matches: surface === 'mobile' });
-    vi.mocked(connection.send).mockImplementation(async (command) => ({
-      id: 'response',
-      success: true,
-      data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {},
-    }));
-    render();
-    await tick();
-    if (surface === 'mobile') {
-      swipeUp(chip());
-      await vi.advanceTimersByTimeAsync(0);
-      const action = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Invite to chat');
-      expect(action).toBeDefined();
-      action!.click();
-    } else {
-      await openDesktopMenu();
-      await vi.advanceTimersByTimeAsync(0);
-      menuItem('Invite to chat').click();
-    }
-    await tick();
-    await tick();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: id });
-    const invite = document.querySelector<HTMLButtonElement>('button[aria-label="Invite Ada"]');
-    expect(invite).not.toBeNull();
-    invite!.click();
-    await tick();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'invite_to_session', sessionId: id, user: 'Ada' });
-    await vi.waitFor(() => expect(invite!.textContent).toContain('Invited'));
+  it('detaches on left swipes; archives a single session on right swipes but requires a tap for an entire task', async () => {
+    add('Detach', 'done', 3);
+    add('Archive one', 'done', 2);
+    add('Last', 'done', 1, { task: { ...task, remaining: 1 } });
+    await render();
+    await click('Done');
+    await swipe('Detach', -130);
+    expect(rotation.close).toHaveBeenCalledWith('Detach');
+    await swipe('Archive one', 130);
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'archive', sessionId: 'Archive one', scope: 'session', revision: 'observed' });
+    await swipe('Last', 130);
+    expect(rotation.act).toHaveBeenCalledOnce();
+    await click('Archive task');
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'archive', sessionId: 'Last', scope: 'task', revision: 'observed', token: task.token });
+    expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it('removes the chip before the close response from the desktop context menu', async () => {
-    render();
-    await tick();
-    holdResponses();
-    await openDesktopMenu();
-
-    menuItem('Close session').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await tick();
-
-    expect(sessionRegistry.sessions[id]).toBeUndefined();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'detach_session', sessionId: id });
-  });
-
-  it('removes the chip before the archive response from the desktop context menu', async () => {
-    render();
-    await tick();
-    holdResponses();
-    await openDesktopMenu();
-
-    menuItem('Archive session').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await tick();
-
-    expect(sessionRegistry.sessions[id]).toBeUndefined();
-    expect(connection.send).toHaveBeenCalledWith({
-      type: 'archive_session',
-      workspacePath: '/w/alpha',
-      sessionIds: [id],
-      archived: true,
+  it.each([
+    [false, 2, ['Archive session']],
+    [true, 2, ['Archive session', 'Archive entire task (2 sessions)']],
+    [true, 1, ['Archive entire task']],
+  ] as const)('offers safe completion choices for allDone=%s with %s remaining, even when siblings are not open', async (allDone, remaining, expected) => {
+    add('Finished', 'done', 4, { task: { ...task, allDone, remaining } });
+    sessionRegistry.switchTo('Finished');
+    await render();
+    const choices = [...document.querySelectorAll('button')].flatMap((el) => {
+      const text = el.textContent.trim();
+      return text.startsWith('Archive') ? [text] : [];
     });
+    expect(choices).toEqual(expected);
+    await click(expected.at(-1)!);
+    expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', sessionId: 'Finished', scope: allDone ? 'task' : 'session', token: task.token }));
   });
 
-  it('copies the session file path from the desktop context menu', async () => {
+  it.each([false, true])('shows and controls a shared task countdown from a sibling, held=%s', async (held) => {
+    add('Sibling', 'done', 5, { task });
+    sessionRegistry.switchTo('Sibling');
+    rotation.snapshot.archives.push({ id: 'countdown', sessionIds: ['Other', 'Sibling'], by: 'Sam', scope: 'task', held, deadline: Date.now() + 12_000 });
+    await render();
+    expect(document.body.textContent).toMatch(/Sam.*Archiving entire task/);
+    expect(document.body.textContent).not.toContain('Archive session');
+    await click(held ? 'Resume' : 'Hold');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: held ? 'resume' : 'hold' });
+    await click('Cancel');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'cancel' });
+    await click('Archive now');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });
+  });
+
+  it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {
+    mobile.mockReturnValue(false);
+    add('Finished', 'done', 20);
+    add('Root', 'waiting', 1);
+    sessionRegistry.switchTo('Root');
+    for (const child of ['scout', 'worker']) {
+      sessionRegistry.handleEvent({
+        type: 'subagent_view_snapshot',
+        sessionId: 'Root',
+        childSessionId: `child-${child}`,
+        path: [child],
+        incarnation: child,
+        viewCursor: 1,
+        state: {
+          sessionId: `child-${child}`,
+          sessionFile: undefined,
+          model: null,
+          thinkingLevel: 'off',
+          availableThinkingLevels: [],
+          isStreaming: false,
+          isCompacting: false,
+          autoCompactionEnabled: true,
+          messageCount: 1,
+        },
+        messages: [],
+      });
+    }
+    await render((await import('./RotationRail.svelte')).default);
+    expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished.*Working.*Parked/);
+    await click('worker');
+    expect(sessionRegistry.getSelectedSubagentPath('Root')).toEqual(['worker']);
+    await click('Root');
+    expect(sessionRegistry.getSelectedSubagentPath('Root')).toBeNull();
+    await click('Close view: scout');
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_close_view', sessionId: 'Root', path: ['scout'] }));
+    expect(rotation.close).not.toHaveBeenCalled();
+  });
+
+  it('copies a session file from its desktop menu', async () => {
+    mobile.mockReturnValue(false);
+    add('Root', 'working', 4);
+    sessionRegistry.sessions.Root.sessionFile = '/w/root.jsonl';
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    render();
+    await render((await import('./RotationRail.svelte')).default);
+    button('Root').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await tick();
-    sessionRegistry.sessions[id].sessionFile = '/w/alpha/2026-11-16T22-31-44_alpha.jsonl';
-    await tick();
-    await openDesktopMenu();
-
-    menuItem('Copy session file').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await tick();
-
-    expect(writeText).toHaveBeenCalledWith('/w/alpha/2026-11-16T22-31-44_alpha.jsonl');
-  });
-});
-
-describe('open subagent view lobes', () => {
-  const rootId = 'lobe-session';
-
-  function openChildView(path: Array<string>, childSessionId: string): void {
-    sessionRegistry.handleEvent({
-      type: 'subagent_view_snapshot',
-      sessionId: rootId,
-      childSessionId,
-      path,
-      incarnation: `inc-${path.join('-')}`,
-      viewCursor: 1,
-      state: {
-        sessionId: childSessionId,
-        sessionFile: undefined,
-        model: null,
-        thinkingLevel: 'off',
-        availableThinkingLevels: [],
-        isStreaming: false,
-        isCompacting: false,
-        autoCompactionEnabled: true,
-        messageCount: 1,
-      },
-      messages: [],
-    });
-  }
-
-  function lobeGroup(): HTMLElement {
-    const found = target.querySelector<HTMLElement>('.lobe-group');
-    if (!found) {
-      throw new Error('lobe group not found');
-    }
-    return found;
-  }
-
-  function childLobe(label: string): HTMLButtonElement {
-    const found = [...lobeGroup().querySelectorAll<HTMLButtonElement>('.lobe.childl')].find((lobe) => lobe.textContent?.includes(label));
-    if (!found) {
-      throw new Error(`child lobe not found: ${label}`);
-    }
-    return found;
-  }
-
-  beforeEach(() => {
-    sessionRegistry.addSession(rootId, '/w/lobe', 'lobe');
-    sessionRegistry.switchTo(rootId);
+    await click('Copy session file');
+    expect(writeText).toHaveBeenCalledWith('/w/root.jsonl');
   });
 
-  afterEach(() => {
-    sessionRegistry.clearSubagentRoot(rootId);
-    sessionRegistry.removeSession(rootId);
+  it('keeps parked sessions accessible inline and launches New… when caught up on mobile', async () => {
+    add('Busy', 'working', 8);
+    add('Later', 'waiting', 2, { park: { kind: 'manual' } });
+    await render((await import('./RotationIdle.svelte')).default);
+    expect(document.body.textContent).toMatch(/caught up.*1 working.*Parked.*Later/);
+    await click('Later');
+    expect(rotation.select).toHaveBeenCalledWith('Later');
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
   });
 
-  it('renders open child views as lobes attached to the parent chip', async () => {
-    openChildView(['scout'], 'child-scout');
-    openChildView(['worker'], 'child-worker');
-    render();
-    await tick();
-
-    expect(lobeGroup().dataset.sessionChip).toBe(rootId);
-    expect(lobeGroup().querySelectorAll('.lobe.childl')).toHaveLength(2);
-    expect(lobeGroup().textContent).toContain('scout');
-    expect(lobeGroup().textContent).toContain('worker');
-  });
-
-  it('marks the selected child lobe and switches views on click', async () => {
-    openChildView(['scout'], 'child-scout');
-    openChildView(['worker'], 'child-worker');
-    sessionRegistry.selectSubagentView(rootId, ['worker']);
-    render();
-    await tick();
-
-    expect(childLobe('worker').className).toContain('viewed');
-    expect(childLobe('scout').className).not.toContain('viewed');
-
-    childLobe('scout').click();
-    await tick();
-    expect(sessionRegistry.getSelectedSubagentPath(rootId)).toEqual(['scout']);
-  });
-
-  it('closes only the view from a lobe dismiss button', async () => {
-    openChildView(['scout'], 'child-scout');
-    sessionRegistry.selectSubagentView(rootId, ['scout']);
-    render();
-    await tick();
-
-    const dismiss = childLobe('scout').querySelector<HTMLElement>('[title="Close view"]');
-    expect(dismiss).not.toBeNull();
-    dismiss!.click();
-    await tick();
-
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_close_view', sessionId: rootId, path: ['scout'] }));
-    expect(sessionRegistry.getSelectedSubagentPath(rootId)).toBeNull();
-  });
-
-  it('returns to the root conversation when the parent lobe is clicked', async () => {
-    openChildView(['scout'], 'child-scout');
-    openChildView(['worker'], 'child-worker');
-    sessionRegistry.selectSubagentView(rootId, ['scout']);
-    render();
-    await tick();
-
-    const rootLobe = lobeGroup().querySelector<HTMLButtonElement>('.lobe.root');
-    rootLobe!.click();
-    await tick();
-
-    expect(sessionRegistry.getSelectedSubagentPath(rootId)).toBeNull();
-    expect(sessionRegistry.viewedSessionId).toBe(rootId);
-  });
-
-  it('keeps every attachment open while switching between child lobes', async () => {
-    openChildView(['scout'], 'child-scout');
-    openChildView(['worker'], 'child-worker');
-    sessionRegistry.selectSubagentView(rootId, ['scout']);
-    render();
-    await tick();
-
-    childLobe('worker').click();
-    await tick();
-
-    expect(sessionRegistry.getSelectedSubagentPath(rootId)).toEqual(['worker']);
-    expect(sessionRegistry.getSubagentAttachment(rootId, ['scout'])?.closed).toBe(false);
-    expect(sessionRegistry.getSubagentAttachment(rootId, ['worker'])?.closed).toBe(false);
+  it('invites a connected user from a row context menu, not from the selected session', async () => {
+    add('Busy', 'working', 3);
+    add('Review', 'waiting', 2);
+    sessionRegistry.switchTo('Review');
+    await render();
+    await click('Working');
+    button('Busy').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Invite to chat'));
+    await click('Invite to chat');
+    await click('Invite Ada');
+    expect(connection.send).toHaveBeenCalledWith({ type: 'invite_to_session', sessionId: 'Busy', user: 'Ada' });
   });
 });

@@ -10,6 +10,18 @@ A session file normally starts with the first user or assistant message or the f
 
 A **slot** is one running session. It holds the pi runtime, a replay buffer, and its observers. A second browser that opens the same session attaches an observer to the existing slot. It does not start a second runtime.
 
+## Session rotation
+
+The web client shows open sessions in a desktop sidebar or the bar above the mobile composer. **Waiting** comes first, then **Done**, oldest first in each. Working sessions and new drafts stay within reach. Reading a question does not resolve it.
+
+- **Waiting** includes unanswered dialogs and ordinary replies where the agent stopped without declaring completion. The root agent calls `pimote_session_done` when the assignment meets the [completion criteria](settings.md). The session becomes **Done** when the run settles. Send more work to reopen it.
+- With **Settings → User → Auto-advance** on (the default), your next session opens when the agent receives your message or answer. A shared countdown or unresolved vote does not advance you. Other people's replies do not move you. **Lock** keeps you here; unlocking advances only after you contributed while locked.
+- **Park** takes a session out of your rotation without stopping work. Bring it back manually, at a time, or when all selected tasks are archived. On mobile, swipe up on Lock or hold it to park. Tap or swipe up on the counts or center preview to open the lists.
+- **Close** removes a session from your open set. **Archive session** removes it for everyone but keeps its record. Swipe a mobile row left to close or right to archive. Long-press for other actions. Check the scope before [archiving a whole task](tasks.md#ready-archive-and-restore).
+- If someone else has an affected session open and is connected, a 15-second countdown allows either of you to hold, resume, cancel or archive now. New work cancels the pending archive.
+
+With no Waiting or Done sessions left, **You’re caught up** shows parked sessions. Auto-advance can open incoming work here, not over another conversation or Home. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
+
 ## Session changes
 
 Pimote records Git working-tree observations associated with a root session. It attempts a root baseline at the first root or managed-child turn start. At an outside child's first turn start, it also attempts that checkout's baseline. If a checkout becomes available later, its history starts with the first eligible observation. The baseline is the working tree as observed then. It does not describe earlier changes.
@@ -36,7 +48,7 @@ A source-listed workspace can be marked `missing: true`. Pimote attempts to crea
 
 The WebSocket `open_session` command can also open a directory outside the listing, such as the manager root. Managed task storage accepts only available task roots, not arbitrary nested paths.
 
-Archiving a primary workspace or a task does not archive its sessions. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
+Archiving a workspace from Home leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
 
 ## Mobile Session pane
 
@@ -112,10 +124,10 @@ Session cost updates as Pi records usage, even while the conversation is idle. I
 
 `pimote_find_sessions` searches saved records in primary and task workspaces, including archived tasks. Use `workspacePath` to limit it to one exact path and `includeArchived` to include archived sessions. For open sessions in the results, it reports `status` and `needsAttention`. An open session without a saved record does not appear.
 
-| Field            | Meaning                                                                      |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `status`         | `working` while a turn runs, `idle` between turns.                           |
-| `needsAttention` | A decision waits: a permission prompt, a dialog, or an extension UI request. |
+| Field            | Meaning                                                                        |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `status`         | `working` while a turn runs, `idle` between turns.                             |
+| `needsAttention` | Legacy activity flag set on settling and cleared on view. Not the queue phase. |
 
 ## Codemode calls
 
@@ -129,7 +141,7 @@ After a session reopens from its file, the call summaries remain. The individual
 
 `pimote_resume_session` reopens the original record and clears its archive flag. It returns `resumed`, `already_open`, or `not_found`, and it never creates a replacement session.
 
-`pimote_archive_sessions` marks records archived without deleting them, then closes any live runtimes and their observers. Archiving stops a running turn. Outcomes are `archived`, `open_slot_evicted`, and `not_found`.
+`pimote_archive_sessions` marks records archived without deleting them, then closes idle runtimes. Use the session queue for conversations open by connected users. Busy sessions cannot be archived this way. Outcomes are `archived`, `open_slot_evicted`, and `not_found`.
 
 ## Fork from a message
 

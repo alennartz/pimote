@@ -1,3 +1,4 @@
+import type { RotationAction, RotationEvent } from './rotation.js';
 import type {
   AgentPath,
   SubagentBoard,
@@ -909,6 +910,7 @@ export interface LauncherSessionHit {
 }
 
 export interface SearchLauncherResponseData {
+  tasks?: Array<{ id: string; name: string; path: string; primary: string }>;
   workspaces: Array<WorkspaceInfo>;
   sessions: Array<LauncherSessionHit>;
 }
@@ -1117,6 +1119,7 @@ export interface TakeoverWorkspaceCommand extends CommandBase {
 
 export interface ViewSessionCommand extends CommandBase {
   type: 'view_session';
+  automatic?: boolean;
   sessionId: string;
   /** Workspace the client believes holds the session. Lets the server link a
    *  session the user's profile does not hold yet without scanning every
@@ -1585,6 +1588,8 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 >;
 
 export type PimoteCommand =
+  | (CommandBase & { type: 'get_rotation' })
+  | (CommandBase & { type: 'rotation_action'; action: RotationAction })
   | PimoteSessionSurfaceCommand
   | ClientLogCommand
   | GetChangeHistoryPreviewCommand
@@ -2104,6 +2109,7 @@ export interface UserOpenViewRef {
  *  user's profile. Recipients replace their local view with `sessions`. */
 export interface UserSessionsChangedEvent {
   type: 'user_sessions_changed';
+  automatic?: boolean;
   /** The user's full open-session set — server truth, not a delta. */
   sessions: Array<{ sessionId: string; workspacePath: string }>;
   /** The user's open child views. Addressed by root and path, never chips. */
@@ -2496,6 +2502,7 @@ export interface VersionMismatchEvent {
 }
 
 export type PimoteEvent =
+  | RotationEvent
   | PimoteSessionEvent
   | EventBatchEvent
   | ExtensionUiRequestEvent

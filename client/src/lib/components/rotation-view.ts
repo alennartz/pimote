@@ -1,0 +1,100 @@
+import { readable } from 'svelte/store';
+import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
+import { getSessionDisplayName } from '#lib/session-summary.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
+import { rotation } from '#lib/stores/rotation.svelte.js';
+
+export type Group = RotationPhase | 'parked';
+export type Panel = { kind: 'working' | 'queue' | 'done' } | { kind: 'park' | 'actions'; id: string };
+export interface Entry {
+  id: string;
+  name: string;
+  subtitle: string;
+  session: PerSessionState;
+  row?: RotationRow;
+  archives: Array<{ label: string; action: Extract<RotationAction, { op: 'archive' }> }>;
+}
+
+function archiveChoices(row: RotationRow): Entry['archives'] {
+  const { sessionId, revision, task } = row;
+  const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
+  const choices: Entry['archives'] = [];
+  const complete = row.phase === 'done' && task?.allDone;
+  if (!complete || task.remaining > 1) {
+    choices.push({ label: 'Archive session', action: { ...base, scope: 'session' } });
+  }
+  if (complete) {
+    choices.push({ label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`, action: { ...base, scope: 'task' } });
+  }
+  return choices;
+}
+
+/** Snapshot order is FIFO, independent of the registry's profile order. A
+ * locally opening session stays reachable but isn't actionable until synced. */
+export function rotationView() {
+  const { rows, archives, tasks } = rotation.snapshot;
+  const pending = new Set(archives.flatMap((archive) => archive.sessionIds));
+  const sessions = new Map(sessionRegistry.activeSessions.map((session) => [session.sessionId, session]));
+  const taskNames = new Map(tasks.map((task) => [task.id, task.name]));
+  const groups: Record<Group, Array<Entry>> = { waiting: [], done: [], working: [], parked: [], draft: [] };
+  const entries = new Map<string, Entry>();
+  function add(session: PerSessionState, row?: RotationRow) {
+    const id = session.sessionId;
+    const park = row?.park;
+    let subtitle = row?.task?.name ?? session.workspaceName;
+    if (park?.kind === 'manual') {
+      subtitle = 'Until I unpark';
+    }
+    if (park?.kind === 'until') {
+      subtitle = `Until ${new Date(park.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`;
+    }
+    if (park?.kind === 'tasks') {
+      subtitle = `Until archived: ${park.taskIds
+        .map((taskId) => taskNames.get(taskId))
+        .filter(Boolean)
+        .join(', ')}`;
+    }
+    const entry: Entry = {
+      id,
+      session,
+      name: getSessionDisplayName(session) ?? session.workspaceName,
+      subtitle,
+      row,
+      archives: row && !pending.has(id) ? archiveChoices(row) : [],
+    };
+    groups[park ? 'parked' : (row?.phase ?? 'draft')].push(entry);
+    entries.set(id, entry);
+  }
+  for (const row of rows) {
+    const session = sessions.get(row.sessionId);
+    if (session) {
+      add(session, row);
+    }
+  }
+  for (const [id, session] of sessions) {
+    if (!entries.has(id)) {
+      add(session);
+    }
+  }
+  return { entries, groups, current: entries.get(sessionRegistry.viewedSessionId ?? '') };
+}
+
+export type View = ReturnType<typeof rotationView>;
+
+export const rotationClock = readable(Date.now(), (set) => {
+  set(Date.now());
+  const timer = setInterval(() => set(Date.now()), 15_000);
+  return () => clearInterval(timer);
+});
+
+export function elapsed(since: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000));
+  if (minutes < 60) {
+    return `${minutes}m`;
+  }
+  if (minutes < 1440) {
+    return `${Math.floor(minutes / 60)}h`;
+  }
+  return `${Math.floor(minutes / 1440)}d`;
+}

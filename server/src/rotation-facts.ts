@@ -1,0 +1,381 @@
+import { randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import type { Stats } from 'node:fs';
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
+import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
+import { CHAT_POST, stagedChatPosts } from './session-chat-posts.js';
+
+const SAVE_RETRY_MS = [100, 500, 2000, 5000, 15_000];
+
+type Landed = Readonly<Record<string, string>>;
+
+interface SavedWork {
+  fact: RotationFact;
+  file?: string;
+  stamp?: string;
+  anchor: string;
+  landed?: Landed;
+}
+
+interface LiveWork {
+  id: string;
+  session: AgentSession;
+  anchor: string;
+  started: boolean;
+  running: boolean;
+  awaitingInput: boolean;
+  pending: boolean;
+  hasPendingChildren: () => boolean;
+  declaration?: Landed;
+}
+
+function phase(work: LiveWork): RotationPhase {
+  if (work.awaitingInput) {
+    return 'waiting';
+  }
+  if (work.running) {
+    return 'working';
+  }
+  if (work.pending) {
+    return 'waiting';
+  }
+  if (!work.started) {
+    return 'draft';
+  }
+  return work.declaration ? 'done' : 'waiting';
+}
+
+// Identity, model and extension metadata can change without changing the assignment.
+function branchWork(manager: SessionManager) {
+  let last = manager.getLeafEntry();
+  while (last) {
+    const message = last.type === 'message' && (last.message.role === 'user' || last.message.role === 'assistant');
+    if (message || (last.type === 'custom' && last.customType === CHAT_POST)) {
+      break;
+    }
+    last = last.parentId ? manager.getEntry(last.parentId) : undefined;
+  }
+  const created = manager.getHeader()?.timestamp;
+  const anchor = JSON.stringify([manager.getCwd(), created, last?.id, last?.timestamp]);
+  const since = Date.parse(last?.timestamp ?? created ?? '') || Date.now();
+  return { anchor, since, started: !!last };
+}
+
+function stamp(info: Stats | undefined): string | undefined {
+  return info?.isFile() ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}` : undefined;
+}
+
+function currentStamp(file: string | undefined): string | undefined {
+  try {
+    return file && stamp(lstatSync(file, { throwIfNoEntry: false }));
+  } catch {
+    return undefined;
+  }
+}
+
+function object(value: unknown): value is object {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function savedWork(value: unknown): value is SavedWork {
+  if (!object(value) || !('fact' in value) || !object(value.fact)) {
+    return false;
+  }
+  const { fact } = value;
+  return (
+    'anchor' in value &&
+    typeof value.anchor === 'string' &&
+    (!('file' in value) || typeof value.file === 'string') &&
+    (!('stamp' in value) || typeof value.stamp === 'string') &&
+    'phase' in fact &&
+    (fact.phase === 'draft' || fact.phase === 'working' || fact.phase === 'waiting' || fact.phase === 'done') &&
+    'revision' in fact &&
+    typeof fact.revision === 'string' &&
+    'since' in fact &&
+    Number.isSafeInteger(fact.since) &&
+    (!('landed' in value) || (object(value.landed) && Object.values(value.landed).every((sha: unknown) => typeof sha === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))))
+  );
+}
+
+/** Work belongs to a root conversation, never a viewer or an observer connection. */
+export class RotationFacts {
+  private readonly saved = new Map<string, SavedWork>();
+  private readonly live = new Map<string, LiveWork>();
+  private dirty = false;
+  private writing?: Promise<void>;
+  private scheduled?: ReturnType<typeof setTimeout>;
+  private retries = 0;
+
+  constructor(
+    private readonly file: string,
+    private readonly changed: (id: string, workspacePath?: string) => void,
+  ) {}
+
+  async load(): Promise<void> {
+    let raw: string;
+    try {
+      raw = await readFile(this.file, 'utf8');
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return;
+      }
+      throw error;
+    }
+    const entries: unknown = JSON.parse(raw);
+    if (!object(entries)) {
+      throw new Error('Invalid rotation facts');
+    }
+    for (const [id, entry] of Object.entries(entries)) {
+      if (!savedWork(entry)) {
+        continue;
+      }
+      // No run survived process exit. Pi may resume it when the session is opened.
+      if (entry.fact.phase === 'working') {
+        entry.fact = { phase: 'waiting', since: Date.now(), revision: randomUUID() };
+        this.dirty = true;
+      }
+      this.saved.set(id, entry);
+    }
+    await this.flush();
+  }
+
+  /** Boot sweep uses the complete session inventory, including archived records. */
+  async gc(validSessionIds: ReadonlySet<string>): Promise<void> {
+    for (const id of this.saved.keys()) {
+      if (!validSessionIds.has(id) && !this.live.has(id)) {
+        this.saved.delete(id);
+        this.dirty = true;
+      }
+    }
+    await this.flush();
+  }
+
+  get(id: string): RotationFact | undefined {
+    return this.saved.get(id)?.fact;
+  }
+
+  landed(id: string): Landed | undefined {
+    const saved = this.saved.get(id);
+    return saved?.fact.phase === 'done' ? saved.landed : undefined;
+  }
+
+  /** Fail closed if a detached Pi file has changed since its assignment settled. */
+  async matchesFile(id: string, path: string): Promise<boolean> {
+    const saved = this.saved.get(id);
+    if (!saved?.stamp || saved.file !== path) {
+      return false;
+    }
+    const actual = await lstat(path).catch(() => undefined);
+    return saved === this.saved.get(id) && saved.stamp === stamp(actual);
+  }
+
+  clear(id: string): void {
+    const path = this.live.get(id)?.session.sessionManager.getCwd();
+    this.live.delete(id);
+    if (this.saved.delete(id)) {
+      this.invalidate(id, path);
+    }
+  }
+
+  declare(manager: SessionManager, landed: Landed): void {
+    const id = manager.getSessionId();
+    const work = this.live.get(id);
+    if (!work || work.session.sessionManager !== manager || !work.running) {
+      throw new Error('Only the running root session can declare completion.');
+    }
+    if (work.awaitingInput || work.pending || work.session.pendingMessageCount) {
+      throw new Error('Resolve pending input before declaring completion.');
+    }
+    if (work.hasPendingChildren()) {
+      throw new Error('Wait for all child agents and resolve held results before declaring completion.');
+    }
+    work.declaration = landed;
+    this.publish(work, true);
+  }
+
+  bind(session: AgentSession, { replaced, hasPendingChildren }: { replaced: boolean; hasPendingChildren: () => boolean }) {
+    const id = session.sessionId;
+    const branch = branchWork(session.sessionManager);
+    const saved = this.saved.get(id);
+    const same = !replaced && saved && saved.anchor === branch.anchor && saved.file === session.sessionFile;
+    const pending = stagedChatPosts(session.sessionManager.getBranch()).length > 0;
+    const work: LiveWork = {
+      id,
+      session,
+      running: session.isStreaming,
+      started: branch.started || session.isStreaming,
+      anchor: branch.anchor,
+      awaitingInput: false,
+      pending,
+      hasPendingChildren,
+      declaration: same && saved.fact.phase === 'done' && !pending && !session.isStreaming ? (saved.landed ?? {}) : undefined,
+    };
+    this.live.set(id, work);
+    this.publish(work, !same, same ? undefined : branch.since);
+    this.refreshStamp(id);
+
+    const current = () => this.live.get(id) === work;
+    const newWork = () => {
+      work.started = true;
+      work.declaration = undefined;
+      this.publish(work, true);
+    };
+    return {
+      event: (event: AgentSessionEvent) => {
+        if (!current()) {
+          return;
+        }
+        if (event.type === 'agent_start' && !work.running) {
+          work.running = true;
+          newWork();
+        } else if (event.type === 'message_start' && event.message.role === 'user' && work.declaration) {
+          newWork();
+        } else if (event.type === 'session_info_changed' || event.type === 'thinking_level_changed' || event.type === 'entry_appended') {
+          this.refreshStamp(id);
+        } else if (event.type === 'agent_settled') {
+          work.running = false;
+          work.anchor = branchWork(session.sessionManager).anchor;
+          if (work.declaration && (event.aborted || work.awaitingInput || work.pending || session.pendingMessageCount || work.hasPendingChildren())) {
+            work.declaration = undefined;
+          }
+          this.publish(work);
+        }
+      },
+      input: (waiting: boolean) => {
+        if (!current()) {
+          return;
+        }
+        work.awaitingInput = waiting;
+        this.publish(work, true);
+      },
+      pending: (pending: boolean) => {
+        if (!current()) {
+          return;
+        }
+        work.pending = pending;
+        if (pending) {
+          work.anchor = branchWork(session.sessionManager).anchor;
+          newWork();
+        } else {
+          this.publish(work);
+        }
+      },
+      dispatch: () => {
+        if (!current()) {
+          return false;
+        }
+        work.running ||= session.isStreaming;
+        newWork();
+        return true;
+      },
+      reset: () => {
+        if (!current()) {
+          return;
+        }
+        const next = branchWork(session.sessionManager);
+        work.anchor = next.anchor;
+        work.pending = stagedChatPosts(session.sessionManager.getBranch()).length > 0;
+        work.started = next.started;
+        work.declaration = undefined;
+        this.publish(work, true, next.since);
+      },
+      close: () => {
+        if (!current()) {
+          return;
+        }
+        if (work.running || work.awaitingInput) {
+          work.running = false;
+          work.declaration = undefined;
+          this.publish(work);
+        }
+        this.live.delete(id);
+      },
+    };
+  }
+
+  private publish(work: LiveWork, revise = false, initialSince?: number): void {
+    const { id, session } = work;
+    const previous = this.saved.get(id)?.fact;
+    const next = phase(work);
+    if (!revise && previous?.phase === next) {
+      return;
+    }
+    const since = initialSince ?? (previous?.phase === next ? previous.since : Date.now());
+    const file = session.sessionFile;
+    this.saved.set(id, {
+      fact: { phase: next, revision: randomUUID(), since },
+      anchor: work.anchor,
+      file,
+      landed: next === 'done' ? work.declaration : undefined,
+      stamp: next === 'done' ? currentStamp(file) : undefined,
+    });
+    this.invalidate(id, session.sessionManager.getCwd());
+  }
+
+  private refreshStamp(id: string): void {
+    const saved = this.saved.get(id);
+    if (saved?.fact.phase === 'done') {
+      const current = currentStamp(saved.file);
+      if (current !== saved.stamp) {
+        saved.stamp = current;
+        this.scheduleSave();
+      }
+    }
+  }
+
+  private invalidate(id: string, path?: string): void {
+    this.scheduleSave();
+    this.changed(id, path);
+  }
+
+  private scheduleSave(): void {
+    this.dirty = true;
+    if (!this.writing && !this.scheduled) {
+      this.retries = 0;
+      this.scheduleFlush(25);
+    }
+  }
+
+  private scheduleFlush(delay: number): void {
+    this.scheduled = setTimeout(() => {
+      void this.flush().catch((error: unknown) => console.error('[rotation] Could not save work state:', error));
+    }, delay);
+    this.scheduled.unref();
+  }
+
+  /** Drain pending changes now, including changes received during the previous write. */
+  flush(): Promise<void> {
+    clearTimeout(this.scheduled);
+    this.scheduled = undefined;
+    if (!this.dirty) {
+      return this.writing ?? Promise.resolve();
+    }
+    this.writing ??= this.save();
+    return this.writing;
+  }
+
+  private async save(): Promise<void> {
+    const temp = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      await mkdir(dirname(this.file), { recursive: true });
+      while (this.dirty) {
+        this.dirty = false;
+        await writeFile(temp, JSON.stringify(Object.fromEntries(this.saved)), { mode: 0o600 });
+        await rename(temp, this.file);
+        this.retries = 0;
+      }
+    } catch (error) {
+      this.dirty = true;
+      await unlink(temp).catch(() => undefined);
+      const delay = SAVE_RETRY_MS[this.retries++];
+      if (delay !== undefined) {
+        this.scheduleFlush(delay);
+      }
+      throw error;
+    } finally {
+      this.writing = undefined;
+    }
+  }
+}

@@ -11,12 +11,19 @@ import { addWorktree, checkRemoval, inspectRepo, readHead, removeWorktree, resol
 
 interface TaskEnvironment {
   discover(): Promise<Array<WorkspaceSource>>;
-  closeIdle(paths: Array<string>): Promise<ReadonlyArray<string>>;
+  closeIdle(paths: Array<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>>;
   sharing(path: string, hubs: ReadonlySet<string>): Array<string>;
   sessions(path: string): Promise<Array<TaskSession>>;
   transcript(path: string, sessionId: string): Promise<NonNullable<TaskResult['transcript']>>;
   changed?(primary: string): void;
 }
+
+export type RetireTask = (
+  sessionIds: ReadonlySet<string>,
+  landed: Record<string, string>,
+  archiveSessions: () => Promise<void>,
+  verifyMembership: () => Promise<void>,
+) => Promise<void>;
 
 type Start = Extract<TaskRequest, { op: 'create' }>;
 type WorkspaceSource = Pick<WorkspaceInfo, 'path' | 'nature'> & Partial<Pick<WorkspaceInfo, 'missing' | 'hub' | 'members'>>;
@@ -61,6 +68,18 @@ function verifyRecord(t: TaskWorkspace, root: string, id: string) {
       throw new Error(`Invalid checkout: ${c.name}`);
     }
     names.add(c.name);
+  }
+}
+function recordLanded(checkouts: Array<TaskCheckout>, landed: Record<string, string>) {
+  for (const [name, sha] of Object.entries(landed)) {
+    const checkout = checkouts.find((c) => c.name === name && c.mode === 'worktree');
+    if (!checkout) {
+      throw new Error(`Unknown worktree: ${name}`);
+    }
+    if (!isOid(sha)) {
+      throw new Error('Supply the full landed commit ID');
+    }
+    checkout.landedCommit = sha.toLowerCase();
   }
 }
 async function verifyLink(path: string, source: string) {
@@ -112,7 +131,7 @@ export class TaskWorkspaces {
       if (prepared) {
         service.prepared.add(t.id);
       }
-      if (t.state === 'ready' && prepared && (await absent(t.path))) {
+      if (prepared && (await absent(t.path))) {
         await service.save({ ...t, state: 'archived' });
       } else {
         service.track(t);
@@ -314,16 +333,49 @@ export class TaskWorkspaces {
         }
         return { transcript: await this.env.transcript(t.path, r.sessionId) };
       }
-      default: {
-        // A single writer also serializes different hubs that share a Git repository.
-        const next = this.writes.then(() => this.change(r));
-        this.writes = next.then(
-          () => {},
-          () => {},
-        );
-        return next;
-      }
+      default:
+        return this.write(() => this.change(r));
     }
+  }
+  // A single writer also serializes different hubs that share a Git repository.
+  private write<T>(run: () => Promise<T>) {
+    const next = this.writes.then(run);
+    this.writes = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  /** Reserve membership before locking individual sessions. Only an explicit
+   * whole-task decision retires checkouts, after the normal archive guards. */
+  withSessionArchive(task: TaskWorkspace, run: (retire: RetireTask) => Promise<void>): Promise<void> {
+    return this.write(async () => {
+      if (this.require(task.id) !== task || task.state === 'archived') {
+        throw new Error('Task changed. Review the archive options again.');
+      }
+      const retire: RetireTask = async (ids, landed, archiveSessions, verifyMembership) => {
+        const next = { ...task, checkouts: task.checkouts.map((c) => ({ ...c })) };
+        recordLanded(next.checkouts, landed);
+        if (this.prepared.has(task.id)) {
+          await this.requireIdle(task, ids);
+        }
+        await this.validateSources(next);
+        await this.archive(next, async () => {
+          await this.requireIdle(task, ids);
+          await archiveSessions();
+          await this.requireIdle(task);
+          await verifyMembership();
+        });
+      };
+      try {
+        await this.reserve(task, () => run(retire));
+      } finally {
+        if (this.isArchived(task.path)) {
+          this.env.changed?.(task.primary);
+        }
+      }
+    });
   }
   private async change(r: Exclude<TaskRequest, { op: 'list' | 'choices' | 'transcript' }>): Promise<TaskResult> {
     if (r.op === 'archive') {
@@ -366,16 +418,7 @@ export class TaskWorkspaces {
           delete c.landedCommit;
         }
       }
-      for (const [name, sha] of Object.entries(r.landed ?? {})) {
-        const c = next.checkouts.find((c) => c.name === name && c.mode === 'worktree');
-        if (!c) {
-          throw new Error(`Unknown worktree: ${name}`);
-        }
-        if (!isOid(sha)) {
-          throw new Error('Supply the full landed commit ID');
-        }
-        c.landedCommit = sha.toLowerCase();
-      }
+      recordLanded(next.checkouts, r.landed ?? {});
     }
     if (r.op === 'reopen') {
       for (const c of next.checkouts) {
@@ -386,20 +429,28 @@ export class TaskWorkspaces {
     await this.save(next);
     return next;
   }
-  private async exclusive<T>(t: TaskWorkspace, op: () => Promise<T>) {
+  private async reserve<T>(t: TaskWorkspace, op: () => Promise<T>) {
     if (this.openings.has(t.path)) {
       throw new Error('Session is opening');
     }
     this.busy.add(t.path);
     try {
-      if ((await this.env.closeIdle([t.path])).length) {
-        throw new Error('Close active sessions and observers first');
-      }
-      await this.validateSources(t);
       return await op();
     } finally {
       this.busy.delete(t.path);
     }
+  }
+  private async requireIdle(t: TaskWorkspace, except?: ReadonlySet<string>) {
+    if ((await this.env.closeIdle([t.path], except)).length) {
+      throw new Error('Close active sessions and observers first');
+    }
+  }
+  private async exclusive<T>(t: TaskWorkspace, op: () => Promise<T>) {
+    return this.reserve(t, async () => {
+      await this.requireIdle(t);
+      await this.validateSources(t);
+      return op();
+    });
   }
   private async create(r: Start) {
     const name = r.name.trim();
@@ -506,7 +557,7 @@ export class TaskWorkspaces {
     }
     return next;
   }
-  private async archive(t: TaskWorkspace) {
+  private async archive(t: TaskWorkspace, archiveSessions?: () => Promise<void>) {
     const next: TaskWorkspace = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
     // A crash can leave a prepared archive partway through removing members.
     // Reconstruct absent members from the saved tips before repeating every guard.
@@ -535,14 +586,17 @@ export class TaskWorkspaces {
       }
       c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, i === 0 ? next.checkouts.slice(1).map((m) => m.name) : [], c.checkoutId);
     }
+    await archiveSessions?.();
+    // An interrupted retirement is retryable from manual task management.
     // Durably record every tip before removing even the first checkout.
-    await this.save(next, true);
+    await this.save({ ...next, state: 'ready' }, true);
     const removed: Array<TaskCheckout> = [];
     try {
       for (const c of [...next.checkouts].reverse()) {
         await this.remove(next, c, c.finalCommit);
         removed.push(c);
       }
+      await this.save({ ...next, state: 'archived' });
     } catch (error) {
       for (const c of removed.reverse()) {
         if (c.mode === 'worktree') {
@@ -558,7 +612,6 @@ export class TaskWorkspaces {
       await this.save(next);
       throw error;
     }
-    await this.save({ ...next, state: 'archived' });
   }
   private async restore(t: TaskWorkspace, replacements: Record<string, string>) {
     const refs = new Map(Object.entries(replacements));

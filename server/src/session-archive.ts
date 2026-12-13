@@ -14,19 +14,20 @@ export async function archiveSessionRecord(
     const wasArchived = metadata.isArchived(sessionFilePath);
     await metadata.setArchived(sessionFilePath, true);
     await live?.close();
-    if (wasArchived) {
-      return undefined;
-    }
-    try {
-      if (!(await stat(sessionFilePath)).isFile()) {
-        return undefined;
-      }
-      await access(sessionFilePath, constants.R_OK);
-      return resolve(sessionFilePath);
-    } catch {
-      return undefined;
-    }
+    return wasArchived ? undefined : readableTranscriptPath(sessionFilePath);
   };
   // Admit the close before writing the flag. A reset must not leave a half-archived record.
   return live ? runSlotLifecycle(live.slot, 'close', archive) : archive();
+}
+
+export async function readableTranscriptPath(sessionFilePath: string): Promise<string | undefined> {
+  try {
+    if (!(await stat(sessionFilePath)).isFile()) {
+      return undefined;
+    }
+    await access(sessionFilePath, constants.R_OK);
+    return resolve(sessionFilePath);
+  } catch {
+    return undefined;
+  }
 }

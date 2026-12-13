@@ -5,7 +5,7 @@ export interface HubActivitySources {
   /** Close idle, observerless session slots rooted at or below any requested
    *  path through the canonical session lifecycle; return the requested paths
    *  that still host a live session. */
-  closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>>;
+  closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>>;
   externalPiWorkingDirectories(): Promise<ReadonlyArray<string>>;
 }
 
@@ -21,8 +21,8 @@ export class HubActivity implements HubActivityPort {
    *  requested paths that remain busy: a session that kept working or kept
    *  its observers, and external pi processes. Either source failing rejects:
    *  a disband guard must fail closed, never wave the hub through. */
-  async closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
-    const [sessions, external] = await Promise.all([this.sources.closeIdleSessionsAt(paths), this.sources.externalPiWorkingDirectories()]);
+  async closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
+    const [sessions, external] = await Promise.all([this.sources.closeIdleSessionsAt(paths, except), this.sources.externalPiWorkingDirectories()]);
     const workingDirectories = [...sessions, ...external].map((directory) => resolve(directory));
     const busy: Array<string> = [];
     for (const requested of paths) {

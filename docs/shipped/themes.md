@@ -33,7 +33,7 @@ This example extends a built-in theme. A standalone theme must state every manda
 
 A token is mandatory or falls back to another token. Every fallback chain ends at a mandatory token. See the [token definitions](../../shared/src/design-tokens.ts) for the complete graph. Depth counts the edges between a token and its nearest mandatory token. A theme's level is the deepest token it states, reported per namespace.
 
-The `ui` map controls the dashboard. Use `status-connected` and `status-streaming` for success, `status-reconnecting` and `warning` for attention, `status-error` and `destructive` for errors, and `status-active` for the active accent. The `*-on-primary` roles color status icons on selected session chips. These roles are separate from the editor's ANSI palette. Themes can reuse palette swatches across them.
+The `ui` map controls the dashboard. Use `status-connected` and `status-streaming` for success, `status-reconnecting` and `warning` for attention, `status-error` and `destructive` for errors, and `status-active` for the active accent. The `*-on-primary` roles color status icons on primary surfaces. These roles are separate from the editor's ANSI palette. Themes can reuse palette swatches across them.
 
 The `editor.surface` map controls editor surfaces and states. The `editor.syntax` map uses TextMate scopes. Unstated child scopes fall back through their parents. The `meta` scope carries structure rather than paint. It defaults to the editor foreground. The scopes `markup.heading.1` to `.6` refine `markup.heading`, and `markup.punctuation` covers prose marks such as list bullets and link brackets.
 

@@ -12,6 +12,8 @@ export interface UserSessionFacts {
   order: ReadonlyArray<string>;
   /** The user's selected session, or null when none is selected. */
   selectedSessionId: string | null;
+  /** An automatic queue selection is not a navigation request to other tabs. */
+  automatic?: boolean;
   /** Epoch of `order`, echoed as `baseVersion` on the next whole-order write. */
   orderVersion: number;
 }

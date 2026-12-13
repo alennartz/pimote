@@ -3654,6 +3654,34 @@ describe('reconnect restore attachment cache', () => {
     expect(toViewed).not.toHaveBeenCalled();
   });
 
+  it('silently reattaches a subscribed session after archive rollback without replacing its draft', async () => {
+    const sessionId = 'cache-hydrated';
+    sessionRegistry.addSession(sessionId, workspace.path, workspace.name);
+    connection.addSubscribedSession(sessionId, workspace.path);
+    connection.connect();
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+    burst(ws);
+    const result = { success: true, data: { sessionId, workspacePath: workspace.path } };
+    respondToOpen(ws, result);
+    await flush();
+
+    sessionRegistry.setDraftText(sessionId, 'unsent note');
+    ws.sent = [];
+    const restore = { data: JSON.stringify({ type: 'rotation_restore', sourceId: sessionId }) };
+    ws.onmessage!(restore);
+    expect(openCommands(ws)).toEqual([expect.objectContaining({ sessionId, workspacePath: workspace.path })]);
+    respondToOpen(ws, result);
+    await flush();
+    expect(sessionRegistry.sessions[sessionId].draftText).toBe('unsent note');
+    expect(commands(ws).some((command) => command.type === 'view_session')).toBe(false);
+
+    connection.removeSubscribedSession(sessionId);
+    ws.onmessage!(restore);
+    expect(openCommands(ws)).toHaveLength(1);
+  });
+
   it('caches a hydrated restore before duplicate manager lifecycle pushes', async () => {
     const sessionId = 'cache-hydrated';
     sessionRegistry.addSession(sessionId, workspace.path, workspace.name);

@@ -311,6 +311,8 @@ async function summarizeTail(filePath: string, previous: CacheEntry & { summary:
 
 /** Options for `SessionSummaryIndex.list`. */
 export interface SessionSummaryListOptions {
+  /** Wait out an older in-flight scan before checking the directory again. */
+  fresh?: boolean;
   /** Throw when any session file failed to read/parse instead of returning the
    *  partial listing — callers whose completeness is safety-critical (the boot
    *  GC allow-list) must never see a silently incomplete result. */
@@ -372,6 +374,10 @@ export class SessionSummaryIndex {
   async list(workspacePath: string, options: SessionSummaryListOptions = {}): Promise<Array<SessionSummary>> {
     options.signal?.throwIfAborted();
     let promise = this.inFlight.get(workspacePath);
+    if (options.fresh && promise) {
+      await (options.signal ? raceSignal(promise, options.signal) : promise);
+      promise = this.inFlight.get(workspacePath);
+    }
     if (!promise) {
       promise = this.listWorkspace(workspacePath).finally(() => this.inFlight.delete(workspacePath));
       this.inFlight.set(workspacePath, promise);

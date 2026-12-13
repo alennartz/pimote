@@ -1,0 +1,334 @@
+import { execFileSync } from 'node:child_process';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RotationAction, RotationFact } from '../../shared/dist/index.js';
+import { RotationCleanup } from './rotation-cleanup.js';
+import { runSlotLifecycle } from './session-manager.js';
+import type { ManagedSlot } from './session-manager.js';
+import { FileSessionMetadataStore } from './session-metadata.js';
+import { SessionRecords } from './session-records.js';
+import { sessionDirFor, SessionSummaryIndex } from './session-summaries.js';
+import { TaskWorkspaces } from './task-workspaces.js';
+
+const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+type Archive = Extract<RotationAction, { op: 'archive' }>;
+
+describe('archiving from session rotation', () => {
+  let root: string, primary: string, tasks: TaskWorkspaces, metadata: FileSessionMetadataStore, cleanup: RotationCleanup;
+  const facts = new Map<string, RotationFact>();
+  const landed = new Map<string, Record<string, string>>();
+  const live = new Map<string, ManagedSlot>();
+  const busy = new Set<string>();
+  const external = new Set<string>();
+  const archived = new Map<string, string | undefined>();
+  const notified = new Set<string>();
+  const evidence = new Map<string, string>();
+  const shutdown = new Map<string, () => Promise<void>>();
+  const recovered = new Set<string>();
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'rotation-')));
+    primary = join(root, 'repo');
+    await mkdir(primary);
+    git(primary, 'init', '-q', '-b', 'main');
+    git(primary, 'config', 'user.name', 'Test');
+    git(primary, 'config', 'user.email', 'test@example.org');
+    await writeFile(join(primary, 'file'), 'base');
+    git(primary, 'add', '.');
+    git(primary, 'commit', '-qm', 'base');
+    tasks = await TaskWorkspaces.load(join(root, 'tasks'), {
+      discover: async () => [{ path: primary, nature: 'code' }],
+      closeIdle: async (paths, except) =>
+        paths.filter((path) => external.has(path) || [...live.values()].some((slot) => slot.workspacePath === path && !except?.has(slot.sessionState.id))),
+      sharing: () => [],
+      sessions: async () => [],
+      transcript: async () => [],
+    });
+    metadata = new FileSessionMetadataStore(join(root, 'metadata.json'));
+    cleanup = new RotationCleanup({
+      tasks,
+      metadata,
+      records: new SessionRecords(new SessionSummaryIndex(root, (path) => !!tasks.getByPath(path))),
+      facts: { get: (id) => facts.get(id), landed: (id) => landed.get(id), matchesFile: async (id, file) => evidence.get(id) === (await readFile(file, 'utf8')) },
+      manager: {
+        getSession: (id) => live.get(id),
+        getAllSessions: () => [...live.values()],
+        canArchive: (slot) => !busy.has(slot.sessionState.id),
+        withSessionOperation: (_, run) => run(),
+        closeSession: (id) =>
+          runSlotLifecycle(live.get(id)!, 'close', async () => {
+            try {
+              await shutdown.get(id)?.();
+            } finally {
+              live.delete(id);
+            }
+          }),
+      },
+      closed: (id, slot) => {
+        for (const client of slot.observers.keys()) {
+          notified.add(`${client}:${id}:archived`);
+        }
+      },
+      recover: async (id, slot) => {
+        expect(tasks.isBusy(slot.workspacePath)).toBe(false);
+        expect(metadata.isArchived(slot.session.sessionFile!)).toBe(false);
+        for (const client of slot.observers.keys()) {
+          recovered.add(`${client}:${id}`);
+        }
+        live.set(id, slot);
+      },
+      archived: async (id, _path, file) => {
+        archived.set(id, file);
+      },
+    });
+  });
+  afterEach(async () => {
+    for (const data of [facts, landed, live, busy, external, archived, notified, recovered, evidence, shutdown]) {
+      data.clear();
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const create = async () => (await tasks.request({ op: 'create', primary, name: 'Ticket', overrides: [] })).task!;
+  async function record(cwd: string, id: string, phase?: RotationFact['phase'], open = false) {
+    const dir = sessionDirFor(cwd, root);
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, `${id}.jsonl`);
+    const header = JSON.stringify({ type: 'session', version: 3, id, timestamp: new Date().toISOString(), cwd }) + '\n';
+    await writeFile(file, header);
+    evidence.set(id, header);
+    if (phase) {
+      facts.set(id, { phase, since: 1, revision: 'first' });
+    }
+    if (open) {
+      live.set(id, {
+        workspacePath: cwd,
+        observers: new Map([
+          ['alice', {}],
+          ['bob', {}],
+        ]),
+        sessionState: { id, pendingUiResponses: new Map() },
+        session: { sessionFile: file },
+      } as unknown as ManagedSlot);
+    }
+    return file;
+  }
+  const action = async (path: string, scope: Archive['scope'] = 'task'): Promise<Archive> => ({
+    op: 'archive',
+    sessionId: 'one',
+    scope,
+    revision: 'first',
+    token: (await cleanup.summary(path))?.token,
+  });
+
+  it('archives only the selected session in a primary workspace, never the repository or its tasks', async () => {
+    const task = await create();
+    const first = await record(primary, 'one', 'done', true);
+    const second = await record(primary, 'two', 'done');
+    expect(await cleanup.summary(primary)).toBeUndefined();
+    await expect(cleanup.commit(primary, await action(primary))).rejects.toThrow();
+    await cleanup.commit(primary, await action(primary, 'session'));
+    expect(metadata.isArchived(first)).toBe(true);
+    expect(metadata.isArchived(second)).toBe(false);
+    expect(archived).toEqual(new Map([['one', first]]));
+    expect(live.size).toBe(0);
+    await tasks.verify(task.path);
+  });
+
+  it('counts detached and unknown sessions but not archived records, leaving unfinished siblings alone', async () => {
+    const { path } = await create();
+    const first = await record(path, 'one', 'done', true);
+    const second = await record(path, 'two');
+    await metadata.setArchived(await record(path, 'old', 'waiting'), true);
+    expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
+    await expect(cleanup.affected(path, await action(path))).rejects.toThrow();
+    await cleanup.commit(path, await action(path, 'session'));
+    expect(metadata.isArchived(first)).toBe(true);
+    expect(metadata.isArchived(second)).toBe(false);
+    expect(await cleanup.summary(path)).toMatchObject({ remaining: 1, allDone: false });
+    await tasks.verify(path);
+  });
+
+  it('requires explicit whole-task scope for the last Done session and retains records across checkout removal and restore', async () => {
+    const { path, id } = await create();
+    const first = await record(path, 'one', 'done', true);
+    const second = await record(path, 'two', 'done');
+    expect(await cleanup.summary(path)).toMatchObject({ id, name: 'Ticket', remaining: 2, allDone: true });
+    expect(await cleanup.affected(path, await action(path, 'session'))).toEqual(['one']);
+    const request = await action(path);
+    expect((await cleanup.affected(path, request)).sort()).toEqual(['one', 'two']);
+    await metadata.setArchived(second, true);
+    await expect(cleanup.commit(path, request)).rejects.toThrow();
+    await expect(cleanup.commit(path, await action(path, 'session'))).rejects.toThrow();
+    await metadata.setArchived(second, false);
+    await cleanup.commit(path, await action(path));
+    expect(archived).toEqual(
+      new Map([
+        ['one', first],
+        ['two', second],
+      ]),
+    );
+    expect(tasks.isArchived(path)).toBe(true);
+    await expect(realpath(path)).rejects.toThrow();
+    const saved = new FileSessionMetadataStore(join(root, 'metadata.json'));
+    await saved.initialize();
+    for (const file of [first, second]) {
+      expect(saved.isArchived(file)).toBe(true);
+      expect(await readFile(file, 'utf8')).toContain(path);
+    }
+    await tasks.request({ op: 'restore', id, replacements: {} });
+    await tasks.verify(path);
+  });
+
+  it('refuses a stale decision after new work or a new sibling even if every session is Done again', async () => {
+    const { path } = await create();
+    await record(path, 'one', 'done', true);
+    const file = await record(path, 'two', 'done');
+    const original = await action(path);
+    await appendFile(file, '{"type":"message","message":{"role":"user","content":"more work"}}\n');
+    expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
+    await expect(cleanup.commit(path, original)).rejects.toThrow();
+    evidence.set('two', await readFile(file, 'utf8'));
+    facts.set('two', { phase: 'done', since: 2, revision: 'second' });
+    await expect(cleanup.commit(path, original)).rejects.toThrow();
+    const updated = await action(path);
+    await record(path, 'new', 'done');
+    await expect(cleanup.commit(path, updated)).rejects.toThrow();
+    await expect(cleanup.commit(path, { ...(await action(path)), revision: 'stale' })).rejects.toThrow();
+    expect(live.has('one')).toBe(true);
+    expect(archived.size).toBe(0);
+    await tasks.verify(path);
+  });
+
+  it('admits the entire set before closing any slot; respects checkout, liveness, reset and last-moment consent guards', async () => {
+    const { path } = await create();
+    const first = await record(path, 'one', 'done', true);
+    const second = await record(path, 'two', 'done', true);
+    const request = await action(path);
+    const attempt = () => cleanup.commit(path, request);
+    const release = tasks.beginOpen(path);
+    await expect(attempt()).rejects.toThrow();
+    release();
+    external.add(path);
+    await expect(attempt()).rejects.toThrow();
+    external.clear();
+    busy.add('two');
+    await expect(attempt()).rejects.toThrow();
+    busy.clear();
+    await runSlotLifecycle(live.get('two')!, 'reset', async () => {
+      await expect(attempt()).rejects.toThrow();
+    });
+    await writeFile(join(path, 'local'), 'unpublished');
+    await expect(attempt()).rejects.toThrow(/untracked/i);
+    await rm(join(path, 'local'));
+    await expect(
+      cleanup.commit(path, request, () => {
+        throw new Error('Cancelled');
+      }),
+    ).rejects.toThrow('Cancelled');
+    expect(live.size).toBe(2);
+    expect(archived.size).toBe(0);
+    expect([first, second].some((file) => metadata.isArchived(file))).toBe(false);
+    expect(tasks.getByPath(path)?.state).toBe('active');
+    await tasks.verify(path);
+    expect(notified.size).toBe(0);
+    await attempt();
+    expect(live.size).toBe(0);
+    expect(notified).toEqual(new Set(['alice:one:archived', 'bob:one:archived', 'alice:two:archived', 'bob:two:archived']));
+    expect(tasks.isArchived(path)).toBe(true);
+  });
+
+  it('does not trust a live slot after another Pi changed the settled transcript', async () => {
+    const { path } = await create();
+    const file = await record(path, 'one', 'done', true);
+    const request = await action(path);
+    await appendFile(file, '{"type":"message","message":{"role":"user","content":"more work"}}\n');
+    expect(await cleanup.summary(path)).toMatchObject({ allDone: false });
+    await expect(cleanup.commit(path, request)).rejects.toThrow();
+    expect(live.has('one')).toBe(true);
+    expect(metadata.isArchived(file)).toBe(false);
+    await tasks.verify(path);
+  });
+
+  it.each(['new sibling', 'changed transcript'])('rechecks after shutdown and reconciles both observers on a %s', async (change) => {
+    const { path } = await create();
+    const first = await record(path, 'one', 'done', true);
+    const second = await record(path, 'two', 'done', true);
+    shutdown.set('two', async () => {
+      if (change === 'new sibling') {
+        await record(path, 'new', 'waiting');
+      } else {
+        await appendFile(first, '{"type":"message","message":{"role":"user","content":"new work"}}\n');
+      }
+    });
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow();
+    expect(notified.size).toBe(0);
+    expect(archived.size).toBe(0);
+    expect(recovered).toEqual(new Set(['alice:one', 'bob:one', 'alice:two', 'bob:two']));
+    expect([first, second].some((file) => metadata.isArchived(file))).toBe(false);
+    await tasks.verify(path);
+  });
+
+  it('reconciles only the stopped runtimes if disposal fails midway through a task', async () => {
+    const { path } = await create();
+    const ids = ['one', 'two', 'three'];
+    const files = await Promise.all(ids.map((id) => record(path, id, 'done', true)));
+    const disposed: Array<string> = [];
+    for (const id of ids) {
+      shutdown.set(id, async () => {
+        disposed.push(id);
+        if (disposed.length === 2) {
+          throw new Error('Failed disposal');
+        }
+      });
+    }
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow('Failed disposal');
+    expect(notified.size).toBe(0);
+    expect(recovered).toEqual(new Set(disposed.flatMap((id) => [`alice:${id}`, `bob:${id}`])));
+    expect(live.size).toBe(3);
+    expect(files.some((file) => metadata.isArchived(file))).toBe(false);
+    await tasks.verify(path);
+  });
+
+  it('preserves a late checkout edit and rolls back all flags if Git refuses removal after shutdown', async () => {
+    const { path } = await create();
+    const first = await record(path, 'one', 'done', true);
+    const second = await record(path, 'two', 'done');
+    shutdown.set('one', () => writeFile(join(path, 'late'), 'do not lose'));
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/untracked/i);
+    expect(await readFile(join(path, 'late'), 'utf8')).toBe('do not lose');
+    expect(notified.size).toBe(0);
+    expect(recovered).toEqual(new Set(['alice:one', 'bob:one']));
+    expect(live.has('one')).toBe(true);
+    expect([first, second].some((file) => metadata.isArchived(file))).toBe(false);
+    expect(archived.size).toBe(0);
+    await tasks.verify(path);
+  });
+
+  it('does not retire the task if the archive flags cannot be persisted', async () => {
+    const { path } = await create();
+    const first = await record(path, 'one', 'done', true);
+    await mkdir(join(root, 'metadata.json'));
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow();
+    expect(metadata.isArchived(first)).toBe(false);
+    expect(live.has('one')).toBe(true);
+    expect(archived.size).toBe(0);
+    await tasks.verify(path);
+  });
+
+  it('verifies squash evidence retained from individually archived sessions instead of trusting detached HEAD', async () => {
+    const { path } = await create();
+    await record(path, 'one', 'done', true);
+    const file = await record(path, 'merged', 'done');
+    await metadata.setArchived(file, true);
+    await writeFile(join(path, 'file'), 'change');
+    git(path, 'commit', '-qam', 'detached work');
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/protected/i);
+    await writeFile(join(primary, 'file'), 'change');
+    git(primary, 'commit', '-qam', 'squashed');
+    landed.set('merged', { repo: git(primary, 'rev-parse', 'HEAD') });
+    await cleanup.commit(path, await action(path));
+    expect(tasks.isArchived(path)).toBe(true);
+  });
+});

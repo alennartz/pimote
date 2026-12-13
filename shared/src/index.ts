@@ -1,4 +1,5 @@
 export * from './protocol.js';
+export * from './rotation.js';
 export * from './task-workspaces.js';
 export { isTaskResult, isTaskWorkspace } from './task-workspace-validation.js';
 export * from './protocol-validation.js';

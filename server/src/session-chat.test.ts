@@ -197,6 +197,37 @@ describe('chat typing hold', () => {
 });
 
 describe('chat kickoff', () => {
+  it('dispatches once per author when Pi starts the shared batch, not on post, hold release or failed preflight', async () => {
+    vi.useFakeTimers();
+    const rotationDispatch = vi.fn<(users: ReadonlyArray<string>) => void>();
+    const rotationPending = vi.fn();
+    const { chat, submit, start, runNow } = openChat(undefined, ['alice', 'bob', 'reader'], { rotationDispatch, rotationPending });
+    await submit('Background.', 'nextTurn', 'bob');
+    expect(rotationPending).toHaveBeenLastCalledWith(true);
+    await submit('Start.');
+    chat.hold(true, 'reader');
+    await submit('One more detail.', 'nextTurn');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(rotationDispatch).not.toHaveBeenCalled();
+
+    start.mockRejectedValueOnce(new Error('No model'));
+    chat.hold(false, 'reader');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.snapshot().kickoff?.error).toBe('No model');
+    expect(rotationDispatch).not.toHaveBeenCalled();
+    expect(rotationPending).toHaveBeenLastCalledWith(true);
+
+    await submit('For later.', 'nextTurn', 'reader');
+    await runNow();
+    expect(rotationDispatch).toHaveBeenCalledTimes(1);
+    expect([...rotationDispatch.mock.calls[0][0]].sort()).toEqual(['alice', 'bob']);
+    expect(rotationPending).toHaveBeenLastCalledWith(true);
+    await submit('Next batch.', 'steer', 'reader');
+    await runNow();
+    expect(rotationDispatch).toHaveBeenLastCalledWith(['reader']);
+    expect(rotationPending).toHaveBeenLastCalledWith(false);
+  });
+
   it('freezes a failed batch for explicit retry and stages later posts separately', async () => {
     vi.useFakeTimers();
     const { chat, submit, start, requests, runNow } = openChat();
@@ -237,16 +268,19 @@ describe('chat kickoff', () => {
     if (!file) {
       throw new Error('Expected a session file');
     }
-    const reopened = openChat(SessionManager.open(file));
+    const rotationDispatch = vi.fn();
+    const reopened = openChat(SessionManager.open(file), undefined, { rotationDispatch });
     reopened.start.mockResolvedValueOnce('handled');
     expect(reopened.chat.snapshot().kickoff).toMatchObject({ held: true, manualHeld: true, autoHeld: false });
     await vi.advanceTimersByTimeAsync(30_000);
     expect(reopened.start).not.toHaveBeenCalled();
 
     await reopened.runNow();
+    expect(rotationDispatch).not.toHaveBeenCalled();
     expect(reopened.chat.snapshot().kickoff?.held).toBe(true);
     await reopened.runNow();
     expect(reopened.requests).toEqual([['Second start.', 'Waiting context.']]);
+    expect(rotationDispatch).toHaveBeenCalledExactlyOnceWith(['alice']);
   });
 
   it('starts a solo send immediately after rewind and includes waiting context', async () => {

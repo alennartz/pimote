@@ -563,6 +563,13 @@ export class ConnectionStore {
       this.handleUserSessionsChanged(event, ws);
       return;
     }
+    if (event.type === 'rotation_restore') {
+      const path = this.subscribedSessions.get(event.sourceId);
+      if (path !== undefined && this.ws === ws) {
+        void this.restoreSession(event.sourceId, path, ws);
+      }
+      return;
+    }
     if (event.type === 'session_archived' && event.archived) {
       this.removeSubscribedSession(event.sessionId);
       this.onSessionArchived?.(event.sessionId);
@@ -913,6 +920,7 @@ export class ConnectionStore {
     this.onUserSessionFacts?.({
       order: Array.isArray(event.order) ? event.order : [],
       selectedSessionId: event.selectedSessionId ?? null,
+      ...(event.automatic && { automatic: true }),
       orderVersion: typeof event.orderVersion === 'number' ? event.orderVersion : 0,
     });
     this.onUserViews?.(Array.isArray(event.views) ? event.views : []);
@@ -1174,11 +1182,14 @@ export class ConnectionStore {
     }
   }
 
+  /** Local work intent, before the server can acknowledge or dispatch it. */
+  onSubmission?: (sessionId: string, outcome: Promise<PimoteResponse>) => void;
+
   send(command: PimoteCommand): Promise<PimoteResponse> {
     const id = command.id ?? `cmd-${nextId++}`;
     const withId = { ...command, id };
 
-    return new Promise<PimoteResponse>((resolve, reject) => {
+    const outcome = new Promise<PimoteResponse>((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         reject(new Error('WebSocket not connected'));
         return;
@@ -1196,6 +1207,20 @@ export class ConnectionStore {
       }
       return response;
     });
+    if (
+      (command.type === 'submit_chat_message' ||
+        command.type === 'prompt' ||
+        command.type === 'steer' ||
+        command.type === 'follow_up' ||
+        (command.type === 'extension_ui_response' &&
+          !command.cancelled &&
+          !command.questionControl &&
+          (command.value !== undefined || command.confirmed !== undefined || command.vote !== undefined))) &&
+      command.sessionId
+    ) {
+      this.onSubmission?.(command.sessionId, outcome);
+    }
+    return outcome;
   }
 
   onEvent(listener: EventListener): () => void {

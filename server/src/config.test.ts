@@ -36,6 +36,14 @@ function documentedVoiceConfig(): Record<string, unknown> {
   return JSON.parse(voiceJson) as Record<string, unknown>;
 }
 
+it('accepts session completion criteria and rejects unusable overrides', () => {
+  const sessionDoneCriteria = 'Finish the acceptance run.';
+  expect(parseConfig(configJson({ sessionDoneCriteria })).sessionDoneCriteria).toBe(sessionDoneCriteria);
+  for (const invalid of [null, false, 5, {}, '   ']) {
+    expect(() => parseConfig(configJson({ sessionDoneCriteria: invalid }))).toThrow(/sessionDoneCriteria/);
+  }
+});
+
 describe('loadConfig — voice model references', () => {
   beforeEach(() => {
     fs.readFile.mockReset();

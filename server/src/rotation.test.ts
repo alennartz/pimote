@@ -1,0 +1,152 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RotationEvent, RotationFact } from '../../shared/dist/index.js';
+import { isPimoteCommandEnvelope } from '../../shared/dist/index.js';
+import { UserProfiles } from './user-profiles.js';
+import { Rotation } from './rotation.js';
+
+let directory: string;
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'rotation-'));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await rm(directory, { recursive: true, force: true });
+});
+async function fixture() {
+  const profiles = new UserProfiles(join(directory, 'profiles.json'));
+  await profiles.load();
+  const rows = new Map<string, RotationFact>([
+    ['a', { phase: 'done', revision: 'a1', since: 1 }],
+    ['b', { phase: 'waiting', revision: 'b1', since: 5 }],
+    ['c', { phase: 'waiting', revision: 'c1', since: 3 }],
+  ]);
+  for (const id of rows.keys()) {
+    await profiles.link('Alice', { sessionId: id, workspacePath: '/repo' });
+  }
+  await profiles.link('Bob', { sessionId: 'b', workspacePath: '/repo' });
+  const events: Array<{ user: string; event: RotationEvent }> = [];
+  const commit = vi.fn(async (_path: string, _action: unknown, admit?: () => void) => {
+    admit?.();
+  });
+  const activeTasks = [{ id: 'other', name: 'Other', path: '/other', primary: '/base' }];
+  const connected = new Set(['Alice', 'Bob']);
+  const rotation = new Rotation({
+    profiles,
+    facts: rows,
+    tasks: () => activeTasks,
+    cleanup: { summary: async () => undefined, affected: async (_path, action) => (action.scope === 'task' ? ['a', 'b'] : [action.sessionId]), commit },
+    participants: (ids) => [...connected].filter((user) => ids.some((id) => profiles.hasOpenSession(user, id))),
+    emit: (user, event) => events.push({ user, event }),
+  });
+  return { rotation, profiles, events, commit, connected, activeTasks };
+}
+const archive = { op: 'archive', scope: 'session', sessionId: 'a', revision: 'a1' } as const;
+
+describe('session rotation', () => {
+  it('orders both queues by the work handoff, not selection; parking is personal and survives restart', async () => {
+    const { rotation } = await fixture();
+    await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'manual' } });
+    const { rotation: after } = await fixture();
+    const snapshot = await after.snapshot('Alice');
+    expect(snapshot.rows.map((x) => x.sessionId)).toEqual(['c', 'b', 'a']);
+    expect(snapshot.rows[1].park).toEqual({ kind: 'manual' });
+    expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
+    await expect(after.action('Bob', { op: 'lock', sessionId: 'a', locked: true })).rejects.toThrow();
+  });
+  it('reports rejected preference writes without leaving the session parked or advancing', async () => {
+    const { rotation, events } = await fixture();
+    const path = join(directory, 'profiles.json');
+    await rm(path);
+    await mkdir(path);
+    await expect(rotation.action('Alice', { op: 'auto', enabled: false })).rejects.toThrow();
+    await expect(rotation.action('Alice', { op: 'park', sessionId: 'a', park: { kind: 'manual' } })).rejects.toThrow();
+    expect(events).toEqual([]);
+    const snapshot = await rotation.snapshot('Alice');
+    expect(snapshot.autoAdvance).toBe(true);
+    expect(snapshot.rows.some((x) => x.park)).toBe(false);
+  });
+  it('wakes for elapsed time or after the final selected task is archived', async () => {
+    const { rotation, events, activeTasks } = await fixture();
+    await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'until', at: Date.now() + 1000 } });
+    await rotation.action('Alice', { op: 'park', sessionId: 'a', park: { kind: 'tasks', taskIds: ['other'] } });
+    events.length = 0;
+    await vi.advanceTimersByTimeAsync(1010);
+    expect(events).toContainEqual({ user: 'Alice', event: { type: 'rotation_changed' } });
+    expect((await rotation.snapshot('Alice')).rows.filter((x) => x.park).map((x) => x.sessionId)).toEqual(['a']);
+    const old = activeTasks.splice(0);
+    await rotation.tasksChanged();
+    activeTasks.push(...old);
+    expect((await rotation.snapshot('Alice')).rows.some((x) => x.park)).toBe(false);
+  });
+  it('only advances contributors, and consumes exactly one delivery per lock interval', async () => {
+    const { rotation, events } = await fixture();
+    const setLock = (locked: boolean) => rotation.action('Alice', { op: 'lock', sessionId: 'b', locked });
+    const advances = () => events.filter((x) => x.event.type === 'rotation_advance').map((x) => x.user);
+    await setLock(true);
+    await setLock(false);
+    expect(advances()).toEqual([]);
+    await setLock(true);
+    await rotation.dispatch('b', ['Bob']);
+    expect(advances()).toEqual(['Bob']);
+    await rotation.dispatch('b', ['Alice']);
+    await rotation.dispatch('b', ['Alice']);
+    expect(advances()).toEqual(['Bob']);
+    await setLock(false);
+    await setLock(false);
+    expect(advances()).toEqual(['Bob', 'Alice']);
+    await rotation.action('Alice', { op: 'auto', enabled: false });
+    const { rotation: after, events: result } = await fixture();
+    await after.dispatch('b', ['Alice', 'Bob']);
+    expect(result.filter((x) => x.event.type === 'rotation_advance').map((x) => x.user)).toEqual(['Bob']);
+  });
+  it('archives immediately when alone, including when others are offline', async () => {
+    const { rotation, commit, connected } = await fixture();
+    connected.delete('Bob');
+    await rotation.action('Alice', { ...archive, scope: 'task', token: 'token' });
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+  it('lets another affected participant hold, resume or cancel the whole scope; new work cancels too', async () => {
+    const { rotation, commit, events } = await fixture();
+    const request = { ...archive, scope: 'task' as const, token: 'token' };
+    await rotation.action('Alice', request);
+    expect(events).toContainEqual({ user: 'Bob', event: { type: 'rotation_archives', archives: [expect.objectContaining({ scope: 'task', by: 'Alice' })] } });
+    const [pending] = (await rotation.snapshot('Bob')).archives;
+    expect(() => rotation.assertManualArchive('b', 'Bob')).toThrow();
+    expect(() => rotation.assertManualArchive('a')).toThrow();
+    await expect(rotation.action('Outsider', { op: 'control', id: pending.id, action: 'now' })).rejects.toThrow();
+    await rotation.action('Bob', { op: 'control', id: pending.id, action: 'hold' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(commit).not.toHaveBeenCalled();
+    await rotation.action('Alice', { op: 'control', id: pending.id, action: 'resume' });
+    await rotation.action('Bob', { op: 'control', id: pending.id, action: 'cancel' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(commit).not.toHaveBeenCalled();
+    await rotation.action('Alice', request);
+    rotation.changed('b');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(commit).not.toHaveBeenCalled();
+    expect((await rotation.snapshot('Alice')).archives).toEqual([]);
+    await rotation.action('Alice', request);
+    rotation.changed('late-sibling', '/repo');
+    expect((await rotation.snapshot('Bob')).archives).toEqual([]);
+    await rotation.action('Alice', request);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+  it('rejects unsupported or ambiguous operations on the wire', () => {
+    for (const action of [
+      { op: 'archive', scope: 'task', sessionId: 'a', revision: 'a1' },
+      { op: 'auto', enabled: 'false' },
+      { op: 'park', sessionId: 'b', park: { kind: 'manual', surplus: { ignored: true } } },
+      { op: 'park', sessionId: 'b', park: { kind: 'tasks', taskIds: [] } },
+      { op: 'lock', sessionId: 'a', locked: 1 },
+      null,
+    ]) {
+      expect(isPimoteCommandEnvelope({ type: 'rotation_action', action })).toBe(false);
+    }
+  });
+});

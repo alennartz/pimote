@@ -140,6 +140,8 @@ async function appendSessionInfoAsync(sessionPath: string, name: string): Promis
  */
 
 export interface SessionRecordOptions {
+  /** Do not reuse a scan started before a lifecycle transition. */
+  fresh?: boolean;
   /** Throw on an I/O error instead of returning a partial result. */
   failOnError?: boolean;
   /** Caller's interruption hook: an aborted listing rejects — it never
@@ -175,7 +177,7 @@ export class SessionRecords {
    */
   async listSessionRecords(workspacePath: string, options: SessionRecordOptions = {}): Promise<Array<SessionSummary>> {
     try {
-      const records = await this.summaries.list(workspacePath, { failOnError: options.failOnError, signal: options.signal });
+      const records = await this.summaries.list(workspacePath, options);
       for (const record of records) {
         this.sessionIdCache.set(record.id, { workspacePath, sessionFilePath: record.path });
       }

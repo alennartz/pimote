@@ -29,6 +29,7 @@ export interface LauncherSnapshot {
   readonly loading: boolean;
   readonly error: string | null;
   readonly workspaces: ReadonlyArray<WorkspaceInfo>;
+  readonly tasks: NonNullable<SearchLauncherResponseData['tasks']>;
   readonly sessions: ReadonlyArray<LauncherSessionHit>;
   readonly commands: ReadonlyArray<LauncherCommand>;
 }
@@ -43,7 +44,7 @@ export interface CreateLauncherSearchOptions {
 
 export interface LauncherSearchController {
   readonly snapshot: LauncherSnapshot;
-  open(): void;
+  open(initialQuery?: string): void;
   setQuery(raw: string): void;
   reset(): void;
   dispose(): void;

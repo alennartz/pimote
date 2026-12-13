@@ -39,6 +39,8 @@ interface ChatOptions {
   queue: (post: ChatPost, delivery: ChatPendingMessage['delivery']) => Promise<RunningOutcome>;
   nativeQueueIds: () => ReadonlyArray<string>;
   recall: (submissionId: string) => boolean;
+  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationPending?: (pending: boolean) => void;
   publishChat: (chat: SessionChatSnapshot) => void;
   publishMessage: (message: PimoteAgentMessage, clientMessageId?: string) => void;
 }
@@ -67,6 +69,7 @@ export class SessionChat {
   private staged: ReadonlyArray<ChatPost>;
   private running = new Map<string, RunningSubmission>();
   private pending: ReadonlyArray<ChatPendingMessage> = [];
+  private queueSize = 0;
   private postedInRun = new Map<string, ChatPost>();
   private kickoff?: Kickoff;
   private committing = false;
@@ -229,7 +232,22 @@ export class SessionChat {
     await this.commit({ ...kickoff, held: false, heldBy: undefined, pausedAtMs: undefined, deadlineMs: Date.now(), error: undefined });
   }
 
-  refreshQueue(): void {
+  takeQueuedMessage(submissionId: string): void {
+    const submission = this.running.get(submissionId);
+    if (submission) {
+      this.options.rotationDispatch?.([submission.pending.username]);
+    }
+    this.refreshQueue();
+  }
+
+  refreshQueue(size = this.queueSize): void {
+    const previous = this.queueSize;
+    this.queueSize = size;
+    if (size > previous) {
+      this.options.rotationPending?.(true);
+    } else if (size < previous) {
+      this.clearPendingIfEmpty();
+    }
     this.pending = this.options.nativeQueueIds().flatMap((id) => {
       const submission = this.running.get(id);
       if (!submission) {
@@ -245,7 +263,7 @@ export class SessionChat {
     const posted = this.postedInRun.get(submission.id);
     if (posted) {
       this.postedInRun.delete(submission.id);
-      this.staged = this.staged.filter((post) => post !== posted);
+      this.removePost(posted);
       this.options.publishMessage(postedRow(posted, entryId));
       return;
     }
@@ -279,15 +297,27 @@ export class SessionChat {
     return available.length ? available : undefined;
   }
 
-  registerStartingPosts(posts: ReadonlyArray<ChatPost>): void {
+  registerStartingPosts(posts: ReadonlyArray<ChatPost>, directSender?: string): void {
+    if (this.closed) {
+      return;
+    }
+    const users = new Set<string>(directSender ? [directSender] : []);
     for (const post of posts) {
       this.postedInRun.set(post.submission.id, post);
+      users.add(post.submission.username);
     }
+    this.options.rotationDispatch?.([...users]);
   }
 
   resetBranch(): void {
     this.cancelTimer();
+    const hadPosts = this.staged.length > 0;
     this.staged = stagedChatPosts(this.options.readBranch());
+    if (this.staged.length) {
+      this.options.rotationPending?.(true);
+    } else if (hadPosts) {
+      this.clearPendingIfEmpty();
+    }
     this.restoreHeldStarter();
     this.publishSnapshot();
   }
@@ -359,8 +389,20 @@ export class SessionChat {
     }
     const entryId = this.options.savePost(post);
     this.staged = [...this.staged, post];
+    this.options.rotationPending?.(true);
     this.options.publishMessage(postedRow(post, entryId), clientMessageId);
     return entryId;
+  }
+
+  private removePost(post: ChatPost): void {
+    this.staged = this.staged.filter((item) => item !== post);
+    this.clearPendingIfEmpty();
+  }
+
+  private clearPendingIfEmpty(): void {
+    if (!this.staged.length && !this.queueSize) {
+      this.options.rotationPending?.(false);
+    }
   }
 
   private restoreHeldStarter(): void {
@@ -426,7 +468,7 @@ export class SessionChat {
       }
       if (outcome === 'handled') {
         this.options.markHandled(kickoff.starter.submission.id);
-        this.staged = this.staged.filter((post) => post !== kickoff.starter);
+        this.removePost(kickoff.starter);
       } else if (outcome !== 'started') {
         throw new Error('Chat kickoff did not start a fresh run');
       }

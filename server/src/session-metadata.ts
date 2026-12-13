@@ -88,22 +88,25 @@ export class FileSessionMetadataStore {
   }
 
   setArchived(path: string, archived: boolean): Promise<void> {
-    const key = resolve(path);
+    return this.setArchivedMany([path], archived);
+  }
+
+  /** A task's archive flags move together in one metadata-file replacement. */
+  setArchivedMany(paths: ReadonlyArray<string>, archived: boolean): Promise<void> {
+    const keys = paths.map((path) => resolve(path));
     return this.enqueueMutation((sessions) => {
-      const existing = sessions.get(key) ?? {};
-      if (archived) {
-        sessions.set(key, {
-          ...existing,
-          archived: true,
-          archivedAt: existing.archivedAt ?? new Date().toISOString(),
-        });
-        return true;
+      const now = new Date().toISOString();
+      let dirty = false;
+      for (const key of keys) {
+        if (archived) {
+          const existing = sessions.get(key);
+          sessions.set(key, { ...existing, archived: true, archivedAt: existing?.archivedAt ?? now });
+          dirty = true;
+        } else if (sessions.delete(key)) {
+          dirty = true;
+        }
       }
-      if (Object.keys(existing).length === 0) {
-        return false;
-      }
-      sessions.delete(key);
-      return true;
+      return dirty;
     });
   }
 

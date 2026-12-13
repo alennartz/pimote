@@ -118,7 +118,7 @@
   });
 
   // Mobile mounts extension editors inside this page's scroll flow, ahead of
-  // the chip rail. Desktop keeps them as global session surfaces in
+  // the session bar. Desktop keeps them as global session surfaces in
   // ExtensionDialog.
   let sessionColumnEl = $state<HTMLElement | null>(null);
   let activeEditorKey = $derived.by(() => {
@@ -129,7 +129,7 @@
   let mobileEditorActive = $derived(isMobileViewport() && activeEditorKey !== null);
 
   // A newly active editor must own the first screen, even when the column was
-  // last left scrolled down at the chip rail.
+  // last left scrolled down at the session bar.
   $effect(() => {
     if (!mobileEditorActive || activeEditorKey === null) return;
     sessionColumnEl?.scrollTo({ top: 0 });
@@ -138,8 +138,7 @@
   let statusBarWrapEl = $state<HTMLElement | null>(null);
   let sessionFooterEl = $state<HTMLElement | null>(null);
 
-  // The composer can move the chip rail without changing the rail's height.
-  // Measure the shared footer to keep the desktop editor above both.
+  // Keep the desktop editor between the status bar and the shared footer.
   $effect(() => {
     if (isMobileViewport()) return;
     const column = sessionColumnEl;
@@ -194,11 +193,11 @@
 {:else}
   <!-- Active session view -->
   <!-- While a mobile extension editor is active, this column becomes the
-       scroll container: the editor fills the first screen and the chip rail
+       scroll container: the editor fills the first screen and the session bar
        plus composer sit below the fold, reachable by scrolling to the
        bottom. -->
   <div bind:this={sessionColumnEl} class="flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
-    <div class="hidden md:block" bind:this={statusBarWrapEl}>
+    <div class="pan-x hidden min-w-0 shrink-0 md:block" bind:this={statusBarWrapEl}>
       <StatusBar />
     </div>
     <div class={mobileEditorActive ? 'hidden' : 'contents'}>
@@ -214,7 +213,7 @@
       </div>
     {/if}
     {#if mobileEditorActive}
-      <div class="h-full w-full shrink-0">
+      <div data-rotation-protected class="h-full w-full shrink-0">
         <ExtensionEditorWorkspaces flow />
       </div>
     {/if}
