@@ -768,13 +768,13 @@ export class WorkspaceStore {
   }
 
   applySessionFeatures(sessionId: string, features: ReadonlyArray<SessionFeature>): void {
-    for (const [folderPath, sessions] of this.sessions) {
+    for (const [workspacePath, sessions] of this.sessions) {
       if (!sessions.some((session) => session.id === sessionId)) {
         continue;
       }
-      this.touchSession(folderPath, sessionId);
+      this.touchSession(workspacePath, sessionId);
       this.sessions.set(
-        folderPath,
+        workspacePath,
         sessions.map((session) => (session.id === sessionId ? { ...session, features: [...features] } : session)),
       );
     }
@@ -846,7 +846,17 @@ export class WorkspaceStore {
       rows = listing.map((row) => {
         const localEntry = touched.has(row.id) ? local.find((s) => s.id === row.id) : undefined;
         // Open-set membership comes only from listings, not live slot events.
-        return localEntry ? { ...row, ...localEntry, openUsers: row.openUsers } : row;
+        if (!localEntry) {
+          return row;
+        }
+        return {
+          ...row,
+          ...localEntry,
+          openUsers: row.openUsers,
+          harnessId: localEntry.harnessId ?? row.harnessId,
+          harnessLabel: localEntry.harnessLabel ?? row.harnessLabel,
+          features: localEntry.features ?? row.features,
+        };
       });
       for (const id of touched) {
         if (rows.some((r) => r.id === id)) {
@@ -955,6 +965,11 @@ connection.onEvent((event: PimoteEvent) => {
     workspaceStore.applyWorkspacesChanged(event);
   } else if (event.type === 'session_state_changed') {
     workspaceStore.applySessionStateChange(event, connection.clientId);
+  } else if (
+    (event.type === 'session_opened' || event.type === 'session_settings_changed' || event.type === 'session_context_usage' || event.type === 'session_prompt_commands') &&
+    event.features !== undefined
+  ) {
+    workspaceStore.applySessionFeatures(event.sessionId, event.features);
   } else if (event.type === 'session_deleted') {
     workspaceStore.applySessionDeleted(event);
   } else if (event.type === 'session_renamed') {

@@ -284,7 +284,7 @@ describe('WorkspaceStore', () => {
     });
 
     it('keeps advertised session features until another update replaces them', () => {
-      const store = new FolderStore();
+      const store = new WorkspaceStore();
       store.applySessionStateChange(makeSessionStateChange({ harnessId: 'registered-tool', harnessLabel: 'Registered Tool', features: ['imageInput', 'cancel'] }), 'test-client');
       store.applySessionStateChange(makeSessionStateChange({ liveStatus: 'idle' }), 'test-client');
 
@@ -439,7 +439,15 @@ describe('WorkspaceStore', () => {
         success: true,
         data: {
           sessions: [
-            { ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Stale name', firstMessage: 'Stale message', liveStatus: null },
+            {
+              ...makeSession('live', '2024-01-02T00:00:00.000Z'),
+              name: 'Stale name',
+              firstMessage: 'Stale message',
+              liveStatus: null,
+              harnessId: 'registered-tool',
+              harnessLabel: 'Registered Tool',
+              features: ['cancel'],
+            },
             makeSession('listing-only', '2024-01-01T00:00:00.000Z'),
           ],
         },
@@ -453,6 +461,9 @@ describe('WorkspaceStore', () => {
         firstMessage: 'Live message',
         messageCount: 5,
         liveStatus: 'working',
+        harnessId: 'registered-tool',
+        harnessLabel: 'Registered Tool',
+        features: ['cancel'],
       });
     });
 

@@ -32,6 +32,7 @@
   import { onMount } from 'svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
+  import HarnessPicker from './HarnessPicker.svelte';
   import type { SessionHarness } from '#lib/session-harness.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
@@ -44,6 +45,7 @@
 
   type WizardStep = 'identity' | 'members' | 'text';
 
+  let harness = $state<SessionHarness>();
   const textId = $props.id();
   let codeKind = $state<(typeof KIND_ROW)[number] | null>(null);
   const kind = $derived(fixedKind ?? codeKind);
@@ -161,7 +163,7 @@
         workspacePath = (response.data as { workspacePath: string }).workspacePath;
         createdWorkspacePath = workspacePath;
       }
-      const openResponse = await openNewSession(workspacePath);
+      const openResponse = await openNewSession(workspacePath, selectedHarness);
       if (!openResponse.success) {
         if (!isSessionOpenCancelledResponse(openResponse)) error = openResponse.error ?? 'Failed to open session';
         return;
@@ -179,24 +181,24 @@
 
 {#if workspaceStore.roots.length > 0}
   <div class="flex flex-col gap-4">
-    {#if !fixedKind}
-      <div class="flex flex-wrap gap-2">
-        {#each KIND_ROW as entry (entry)}
-          <button
-            type="button"
-            class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
-              ? 'bg-accent text-accent-foreground'
-              : ''}"
-            aria-label="New {workspaceKindLabels[entry].toLowerCase()}"
-            title="New {workspaceKindLabels[entry].toLowerCase()}"
-            onclick={() => selectKind(entry)}
-          >
-            <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
-            <span class="text-xs">{workspaceKindLabels[entry]}</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
+    <HarnessPicker bind:harness disabled={creating} />
+    <!-- Kind icon row: visible on every step, selected kind highlighted. -->
+    <div class="flex flex-wrap gap-2">
+      {#each KIND_ROW as entry (entry)}
+        <button
+          type="button"
+          class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
+            ? 'bg-accent text-accent-foreground'
+            : ''}"
+          aria-label="New {entry}"
+          title="New {entry}"
+          onclick={() => selectKind(entry)}
+        >
+          <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
+          <span class="text-xs">{workspaceKindLabels[entry]}</span>
+        </button>
+      {/each}
+    </div>
 
     {#if kind !== null}
       {#if step === 'identity'}

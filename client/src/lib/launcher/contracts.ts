@@ -1,3 +1,4 @@
+import type { SessionHarness } from '../session-harness.js';
 import type { LauncherMode } from './rotation-launcher.js';
 import type { LauncherContextRow, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
 
@@ -63,7 +64,7 @@ export interface LauncherSearchController {
 }
 
 export interface GlobalLauncherActions {
-  startSessionInWorkspace(workspacePath: string): void | Promise<void>;
+  startSessionInWorkspace(workspacePath: string, harness?: SessionHarness): void | Promise<void>;
   openSession(hit: LauncherSessionHit): void | Promise<void>;
 }
 

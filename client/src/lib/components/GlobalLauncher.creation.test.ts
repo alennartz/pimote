@@ -5,6 +5,7 @@ import type { PimoteResponse, WorkspaceInfo } from '@pimote/shared';
 import { homeNavigation } from '#lib/home/navigation.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
 import GlobalLauncher from './GlobalLauncher.svelte';
@@ -362,8 +363,12 @@ describe('creating a session from the launcher', () => {
     expect(operations.indexOf('archive_session')).toBeLessThan(operations.indexOf('open_session'));
   });
 
-  it('offers current-workspace commands and stacks on the right task, starting in the newly created checkout', async () => {
-    sessionRegistry.addSession(session.sessionId, task.path, task.name);
+  it.each([undefined, 'external'])('starts in the newly stacked checkout using the current harness (%s)', async (harnessId) => {
+    vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([
+      { id: 'default', label: 'Default', default: true },
+      { id: 'external', label: 'External' },
+    ]);
+    sessionRegistry.addSession(session.sessionId, task.path, task.name, { harnessId });
     sessionRegistry.switchTo(session.sessionId);
     const send = await launch();
     expect(option('New session in Offline drafts')).toBeDefined();
@@ -379,7 +384,7 @@ describe('creating a session from the launcher', () => {
     name.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     button('Create & start session')!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/created' }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/created', ...(harnessId && { harnessId }) }));
     expect(send).toHaveBeenCalledWith({
       type: 'task_workspace',
       request: { op: 'create', primary: primary.path, basedOn: task.id, name: 'Export presets', overrides: [] },

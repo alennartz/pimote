@@ -28,13 +28,17 @@ export function launcherSessionWeight(modified: number, archived: boolean, now: 
   return (archived ? 0.5 : 1) * decay(modified, now);
 }
 
-function activityScore(metadata: SessionMetadata | undefined, now: number): number {
+export function launcherActivityWeight(metadata: SessionMetadata | undefined, now: number): number {
   if (!metadata) {
     return 0;
   }
   // Exponential decay applies equally to the sum and to each individual session.
   const { weight, measuredAt } = metadata.launcherActivity;
-  const total = weight * decay(measuredAt, now);
+  return weight * decay(measuredAt, now);
+}
+
+function activityScore(metadata: SessionMetadata | undefined, now: number): number {
+  const total = launcherActivityWeight(metadata, now);
   return (75 * total) / (1 + total);
 }
 

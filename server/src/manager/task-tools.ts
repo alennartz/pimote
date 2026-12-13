@@ -39,7 +39,7 @@ export const taskFields = {
   basedOn: opt(str()),
   checkouts: arr(checkout),
 };
-const sessionFields = { id: str(), name: str(), updatedAt: int(), archived: bool() };
+const sessionFields = { id: str(), name: str(), updatedAt: int(), archived: bool(), harnessId: opt(str()), harnessLabel: opt(str()) };
 const indexedTask = obj({
   ...taskFields,
   basedOnName: opt(str()),
@@ -47,7 +47,7 @@ const indexedTask = obj({
   openSessionCount: int(),
   openUsers: arr(str()),
   matchedSessionIds: opt(arr(str())),
-  matchedSessions: opt(arr(obj({ ...sessionFields, openUsers: opt(arr(str())), messageCount: opt(int()), firstMessage: opt(str()) }))),
+  matchedSessions: opt(arr(obj({ ...sessionFields, features: opt(arr(str())), openUsers: opt(arr(str())), messageCount: opt(int()), firstMessage: opt(str()) }))),
 });
 const choice = obj({
   name: str(),
@@ -187,7 +187,14 @@ export function registerManagerTaskTools(
             'tasks',
             response.tasks?.map((task) => ({
               ...task,
-              sessions: task.sessions.map(({ id, name, updatedAt, archived }) => ({ id: qualifyId(serverId, id), name, updatedAt, archived })),
+              sessions: task.sessions.map(({ id, name, updatedAt, archived, harnessId, harnessLabel }) => ({
+                id: qualifyId(serverId, id),
+                name,
+                updatedAt,
+                archived,
+                harnessId,
+                harnessLabel,
+              })),
             })),
             signal,
           ),
@@ -248,6 +255,7 @@ export function registerManagerTaskTools(
       goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all sessions in the task, default no goal.' })),
       overrides: opt(arr(override, { description: 'One choice per changed checkout; code is isolated by default, hub members may be shared, and Agents are always shared.' })),
       firstMessage: opt(str({ description: 'Initial user message dispatched in the background, default no message.' })),
+      harnessId: opt(str({ description: 'Registered harness ID from pimote_find_sessions. Omit or leave blank to use Pi.' })),
     }),
     prepareArguments: omitBlank('goal'),
     outputSchema: obj({ task: obj(taskFields), sessionId: opt(str()), firstMessageSent: opt(bool()), error: opt(str()) }),
@@ -266,7 +274,10 @@ export function registerManagerTaskTools(
         signal?.throwIfAborted();
         const modelTask = { ...task, checkouts: view.rows };
         try {
-          const sessionId = remote ? await startQueueSession(queue.peers, task.path, message) : qualifyId(serverId, await sessions.openSession(task.path, message));
+          const harnessId = params.harnessId?.trim() || undefined;
+          const sessionId = remote
+            ? await startQueueSession(queue.peers, task.path, message, harnessId)
+            : qualifyId(serverId, harnessId ? await sessions.openSession(task.path, message, harnessId) : await sessions.openSession(task.path, message));
           const opened = { sessionId, firstMessageSent: message !== undefined };
           return jsonToolResult({ task, ...opened }, { modelView: { task: modelTask, ...opened, spill: view.spill, warning: view.warning } });
         } catch (error) {

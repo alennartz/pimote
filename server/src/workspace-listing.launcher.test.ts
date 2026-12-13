@@ -203,6 +203,35 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     }
   });
 
+  it('combines cached Pi activity with current external activity while counting only non-archived sessions', async () => {
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      const at = new Date(start).toISOString();
+      const service = new WorkspaceListing({
+        ...fakeDeps({ rows: [row('/mixed'), row('/external')], summaries: { '/mixed': [summary('pi', at)] } }),
+        listExternalSessions: () => {
+          const modified = new Date().toISOString();
+          return [
+            { id: 'retired', cwd: '/mixed', archived: true, messageCount: 1, created: at, modified },
+            { id: 'current', cwd: '/external', messageCount: 1, created: at, modified },
+          ];
+        },
+      });
+      const opening = await service.searchLauncher({ query: '' });
+      expect(opening.workspaces).toMatchObject([
+        { path: '/mixed', unarchivedSessionCount: 1 },
+        { path: '/external', unarchivedSessionCount: 1 },
+      ]);
+      expect(opening.sessions.map((hit) => hit.sessionId).sort()).toEqual(['current', 'pi']);
+
+      vi.setSystemTime(start + 12 * 3_600_000);
+      expect((await service.searchLauncher({ query: '' })).workspaceOrder).toEqual(['/external', '/mixed']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('puts frequent use today above stale waiting work, but a busy week ago below one session today', async () => {
     const today = new Date().toISOString();
     const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
@@ -466,12 +495,27 @@ describe('WorkspaceListing.searchLauncher contract', () => {
         firstMessage: 'hello',
         modified: new Date('2026-02-01T10:00:00Z').getTime(),
         archived: false,
+        features: expect.arrayContaining(['treeNavigation']),
       },
     ]);
 
     const byFirstMessage = await service.searchLauncher({ query: 'FLAKY CI', scope: 'sessions' });
     expect(byFirstMessage.sessions.map((s) => s.sessionId)).toEqual(['s-msg']);
     expect(byFirstMessage.sessions[0].firstMessage).toBe('Investigate flaky CI timeout');
+  });
+
+  it('keeps a saved session’s advertised controls in launcher results', async () => {
+    const cwd = '/w/app';
+    const at = '2026-02-01T10:00:00Z';
+    const service = new WorkspaceListing({
+      ...fakeDeps({ rows: [row('/w/project')] }),
+      listTasks: () => [{ id: 'task', primary: '/w/project', name: 'Design', path: cwd, state: 'active', createdAt: 1, checkouts: [] }],
+      listExternalSessions: () => [{ id: 'external', harnessId: 'acp', name: 'Inspect images', cwd, created: at, modified: at, messageCount: 0, features: ['imageInput'] }],
+    });
+    const result = await service.searchLauncher({ query: 'inspect', scope: 'sessions' });
+    expect(result.sessions).toMatchObject([{ sessionId: 'external', taskId: 'task', harnessId: 'acp', features: ['imageInput'] }]);
+    const index = await service.taskIndex({ op: 'index', tab: 'active', query: 'inspect' });
+    expect(index.rows).toMatchObject([{ id: 'task', matchedSessions: [{ id: 'external', harnessId: 'acp', features: ['imageInput'] }] }]);
   });
 
   it('includes workspace identity and only other open users in session-only searches, without coloring closed history', async () => {

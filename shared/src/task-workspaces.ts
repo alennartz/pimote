@@ -1,3 +1,4 @@
+import type { SessionInfo } from './protocol.js';
 export const MAX_TASK_GOAL_LENGTH = 8000;
 
 export type TaskState = 'active' | 'ready' | 'archived';
@@ -32,7 +33,7 @@ export interface TaskChoice {
   inherited: string;
   sharing: Array<string>;
 }
-export interface TaskSession {
+export interface TaskSession extends Pick<SessionInfo, 'harnessId' | 'harnessLabel' | 'features'> {
   id: string;
   name: string;
   updatedAt: number;

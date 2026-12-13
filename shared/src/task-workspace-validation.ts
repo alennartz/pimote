@@ -132,6 +132,9 @@ const session: Fields<TaskSession> = {
   messageCount: optional(count),
   firstMessage: optional(string),
   cwd: optionalText,
+  harnessId: optionalText,
+  harnessLabel: optionalText,
+  features: optional(listOf(text)),
 };
 const sessions = listOf((item) => matches(item, session));
 const listedTask = { ...workspace, sessions };

@@ -34,6 +34,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: WorkspaceCreatorWizard } = await import('./WorkspaceCreatorWizard.svelte');
+const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
 const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 
 function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
@@ -143,6 +144,7 @@ beforeEach(() => {
 afterEach(() => {
   destroy?.();
   destroy = null;
+  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
   document.body.innerHTML = '';
 });
 
@@ -375,6 +377,29 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     button('Create').click();
     await vi.waitFor(() => expect(openCount).toBe(2));
     expect(createCount).toBe(1);
+  });
+
+  it('opens the created workspace with the selected harness', async () => {
+    serverCapabilities.handleEvent({
+      type: 'server_capabilities',
+      voice: false,
+      tagSnippets: [],
+      harnesses: [
+        { id: 'pi', label: 'Pi', default: true },
+        { id: 'external', label: 'External' },
+      ],
+    });
+    destroy = render();
+    await tick();
+    const select = document.querySelector<HTMLSelectElement>('select')!;
+    select.value = 'external';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await startCreation('repository');
+    fillName('beta');
+    button('Next').click();
+    await tick();
+    button('Create').click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/roots/beta', harnessId: 'external' }));
   });
 
   it('the repository flow seeds the text as the AGENTS.md body, then opens the session', async () => {

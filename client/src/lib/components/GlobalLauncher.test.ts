@@ -247,6 +247,44 @@ describe('GlobalLauncher contract', () => {
     }
   });
 
+  it('starts a workspace session with the inline harness choice and resets it on the next launch', async () => {
+    const pi = { id: 'pi', label: 'Pi', default: true };
+    const other = { id: 'external', label: 'External' };
+    vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([pi, other]);
+    const { actions } = renderLauncher();
+    async function open() {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      return document.querySelector<HTMLSelectElement>('[role="dialog"] select')!;
+    }
+
+    const picker = await open();
+    expect(picker.value).toBe(pi.id);
+    picker.value = other.id;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick();
+    document.querySelector<HTMLElement>('[role="listbox"] [role="option"]')!.click();
+    await settle();
+    expect(actions.startSessionInWorkspace).toHaveBeenCalledWith('/w/pimote', other);
+    expect(findLauncherInput()).toBeNull();
+    expect((await open()).value).toBe(pi.id);
+  });
+
+  it('shows each session result with its harness label', async () => {
+    const sessions: Array<LauncherSessionHit> = [
+      makeSession('pi-run', 'Native conversation'),
+      { ...makeSession('external-run', 'External conversation'), harnessId: 'registered-tool', harnessLabel: 'Registered Tool' },
+    ];
+    renderLauncher({ transport: { search: async () => ({ workspaces: [], sessions }) } });
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+
+    const options = [...document.querySelectorAll('[role="option"]')];
+    expect(options.find((option) => option.textContent?.includes('Native conversation'))?.textContent).toContain('Pi');
+    expect(options.find((option) => option.textContent?.includes('External conversation'))?.textContent).toContain('Registered Tool');
+  });
+
   it('opens matching apps in a separate tab only when Apps are available', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const app = { title: 'Build status', slug: 'ci-runs', url: 'https://apps.example/ci-runs/', target: 'http://localhost:3456', createdAt: '', updatedAt: '' };

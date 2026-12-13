@@ -28,7 +28,8 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { openExistingSession, openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
+  import { startSessionInWorkspace } from '#lib/stores/new-session-dialog.svelte.js';
+  import { openExistingSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
   import CheckoutForm from './CheckoutForm.svelte';
@@ -264,7 +265,7 @@
       revision++;
     }
     if (sessionRegistry.isActiveSession(session.id)) switchToSession(session.id);
-    else if (!(await openExistingSession(session.id, task.path, { switchTo: true }))) throw new Error('Could not resume this session.');
+    else if (!(await openExistingSession(session.id, task.path, { switchTo: true, harness: session }))) throw new Error('Could not resume this session.');
     sessionRegistry.stageWorkspaceShare(session.id);
   }
 
@@ -278,9 +279,9 @@
       if (session) {
         await resumeSession(task, session);
       } else {
-        const response = await openNewSession(task.path);
-        if (isSessionOpenCancelledResponse(response)) return;
-        if (!response.success) throw new Error(response.error ?? 'Could not start a session.');
+        const response = await startSessionInWorkspace(task.path);
+        if (response && isSessionOpenCancelledResponse(response)) return;
+        if (response && !response.success) throw new Error(response.error ?? 'Could not start a session.');
       }
       closeDialog();
     });

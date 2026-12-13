@@ -13,15 +13,17 @@ import { homeNavigation, showWorkspaces } from '../home/navigation.svelte.js';
 import { rotation } from '../stores/rotation.svelte.js';
 import type { GlobalLauncherActions, LauncherCommand } from './contracts.js';
 import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
+import { hasSessionFeature } from '../session-harness.js';
 
 export const defaultActions: GlobalLauncherActions = {
-  async startSessionInWorkspace(path) {
-    const response = await openNewSession(path);
+  async startSessionInWorkspace(path, harness) {
+    const response = await openNewSession(path, harness);
     if (!response.success && !isSessionOpenCancelledResponse(response)) {
       throw new Error(response.error ?? 'Could not start a session.');
     }
   },
-  async openSession({ sessionId, workspacePath, archived, taskArchived, taskId, primary }) {
+  async openSession(hit) {
+    const { sessionId, workspacePath, archived, taskArchived, taskId, primary } = hit;
     if (taskArchived) {
       if (!taskId || !primary) {
         throw new Error('Could not find this archived task.');
@@ -37,7 +39,7 @@ export const defaultActions: GlobalLauncherActions = {
         throw new Error(response.error ?? 'Could not unarchive the session.');
       }
     }
-    if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true }))) {
+    if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true, harness: hit }))) {
       throw new Error('Could not resume this session.');
     }
   },
@@ -46,7 +48,7 @@ export const defaultActions: GlobalLauncherActions = {
 function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherCommand> {
   const commands: Array<LauncherCommand> = [];
   const current = sessionRegistry.viewed;
-  if (current && !current.durable) {
+  if (current?.workspacePath) {
     const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
     const primary = task?.primary ?? current.workspacePath;
     commands.push({

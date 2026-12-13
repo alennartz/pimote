@@ -1,6 +1,5 @@
 import type { AppInfo, LauncherSessionHit, WorkspaceInfo } from '@pimote/shared';
-import { matches, subtitle } from '../agents/directory.js';
-import type { DirectoryEntry } from '../agents/directory.js';
+import { getHarnessLabel } from '../session-harness.js';
 import type { LauncherCommand, LauncherSnapshot } from './contracts.js';
 import type { LauncherMode } from './rotation-launcher.js';
 
@@ -130,6 +129,7 @@ export function launcherResults(
       continue;
     }
     const workspaceName = labels.get(session.workspacePath) ?? session.workspaceName;
+    const detail = `${workspaceName} · ${getHarnessLabel(session)}`;
     rows.push({
       kind: 'session',
       session,
@@ -137,11 +137,7 @@ export function launcherResults(
       heading: snapshot.includeArchived ? 'Sessions' : 'Sessions · Resume',
       hint: session.phase && phases[session.phase],
       title: session.name?.trim() || session.firstMessage.trim() || session.sessionId,
-      detail: session.taskArchived
-        ? `${workspaceName} · Archived task · Show in Workspaces`
-        : session.archived
-          ? `${workspaceName} · Archived · Unarchive & resume`
-          : workspaceName,
+      detail: session.taskArchived ? `${detail} · Archived task · Show in Workspaces` : session.archived ? `${detail} · Archived · Unarchive & resume` : detail,
     });
   }
   for (const command of snapshot.commands) {
