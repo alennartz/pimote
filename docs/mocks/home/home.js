@@ -41,7 +41,7 @@ const sessions = [
   ['colors', 'Adjust code contrast', 'theme', 'Closed', '1h', 'Checked the code samples in both themes.'],
   ['save', 'Add markdown download', 'export', 'Closed', '4d', 'Transcripts now export as Markdown.'],
   ['build', 'Review build times', 'pi', 'Closed', '2d', 'The client build takes 16 seconds.'],
-  ['roadmap', 'Plan the week', 'manager', 'Closed', '3d', 'Two tasks are ready for review.'],
+  ['roadmap', 'Plan the week', 'manager', 'Closed', '3d', 'Two tasks are ready for cleanup.'],
 ].map(([id, name, where, state, age, message]) => ({ id, name, where, state, age, message }));
 const getTask = (id) => tasks.find((t) => t.id === id);
 const getPrimary = (id) => primaries.find((p) => p.id === id);
@@ -127,7 +127,7 @@ function toolbar() {
   return `<header class="toolbar">${glyph('settings', 'gear', 'Open Settings', 'phone')}<b class="phone grow">Pimote</b>
   <div class="finder">${icon('search')}<input id="homeQuery" aria-label="Search Home or ask Manager" autocomplete="off" enterkeyhint="send" placeholder="Search or ask Manager…" value="${escapeText(homeQuery)}">
   <kbd class="desktop shortcut">/</kbd>${glyph('clearSearch', 'close', 'Clear search', 'clear')}${btn('askHome', icon('spark') + '<span class="desktop sendKey">↵</span><span class="phone">Ask</span>', 'ask', 'Ask Manager')}</div>
-  ${btn('find', icon('command') + '<kbd class="desktop">' + shortcut + '</kbd>', 'launcher', 'Command palette')}${glyph('manager', 'history', 'Manager history')}${glyph('apps', 'grid', 'Apps')}${glyph('settings', 'gear', 'Open Settings', 'desktop')}</header>`;
+  ${btn('find', icon('command') + '<kbd class="desktop">' + shortcut + '</kbd>', 'launcher', 'Command palette')}${glyph('apps', 'grid', 'Apps')}${glyph('settings', 'gear', 'Open Settings', 'desktop')}</header>`;
 }
 function section(title, entries) {
   return entries.length ? `<section><h2>${title} ${count(entries.length)}</h2><div class="entries">${entries.join('')}</div></section>` : '';
@@ -156,7 +156,7 @@ function filterHome() {
     primaryRow,
     (p) => matches(p.name, ownerPath(p), p.kind, ...p.tags),
   );
-  const managers = matchingSessions('manager');
+  const managers = matches('Manager') ? historyFor('manager').filter((s) => archives || !s.archived) : matchingSessions('manager');
   const appMatches = Array.from(
     apps.filter((a) => matches(a, a.replaceAll(' ', '-'))),
     (a) => btn('external', icon('grid') + a, 'appMatch outline'),
@@ -224,30 +224,68 @@ function homeKeys(event) {
   nextRow.classList.add('highlight');
   nextRow.scrollIntoView({ block: 'nearest' });
 }
+const otherUsers = { drafts: ['Mira'], cache: ['Mira', 'Jon'], build: ['Jon'], latency: ['Mira'] };
+function openUsers(s) {
+  if (s.archived || getTask(s.where)?.archived) {
+    return [];
+  }
+  return [...(s.state === 'Closed' ? [] : ['You']), ...(otherUsers[s.id] ?? [])];
+}
+function activity(id) {
+  const open = historyFor(id).filter((s) => openUsers(s).length);
+  if (!open.length) {
+    return '';
+  }
+  const users = [...new Set(open.flatMap(openUsers))].sort((a, b) => (a === 'You' ? -1 : b === 'You' ? 1 : a.localeCompare(b)));
+  const people = users.length > 3 ? users.slice(0, 2).join(', ') + ' +' + (users.length - 2) : users.join(', ');
+  return `<span class="activity" title="${open.length} open session${open.length > 1 ? 's' : ''} in ${locationName(id)}: ${users.join(', ')}"><span>${icon('session')}${open.length} open</span><span class="desktop">${people}</span></span>`;
+}
 function sessionRows(id, rows = historyFor(id).filter((s) => !s.archived || archives || getTask(id)?.archived)) {
-  const task = getTask(id);
   const history = rows
     .map((s) => {
-      const live = s.state !== 'Closed';
-      const status = s.archived ? 'Archived' : task?.archived ? 'Read' : s.state;
-      const dot = live ? '<span class="openDot" title="Open"></span>' : '';
-      const face = task
-        ? `${icon('session')}<span class="grow">${s.name}</span>${dot}<small>${status} · ${s.age}</small>`
-        : `<span class="grow"><b>${s.name}</b><small>${s.state === 'Drafts' ? '0 msgs' : s.reply ? '1 msg' : '3 msgs'} · ${s.age}${s.archived ? ' · Archived' : ''}</small></span>${dot}`;
-      return `<div class="line">${btn('open:' + s.id, face, live && !task ? 'go openSession' : 'go')}${glyph('options:' + s.id, 'more', 'Options for ' + s.name)}</div>`;
+      const names = openUsers(s);
+      const status = s.archived ? 'Archived' : getTask(id)?.archived ? 'Read only' : names.length ? 'Open · ' + names.join(', ') : 'Closed';
+      const face = `${icon('session')}<span class="grow"><b>${s.name}</b><small>${status}${names.length && s.state !== 'Closed' ? ' · ' + s.state : ''} · ${s.age}</small></span>`;
+      return `<div class="line">${btn('open:' + s.id, face, 'go')}${glyph('options:' + s.id, 'more', 'Options for ' + s.name)}</div>`;
     })
     .join('');
   return `<div class="history">${history || '<small>No sessions yet</small>'}</div>`;
 }
+function listTitle(label, total, action, link, title) {
+  return `<div class="listTitle"><h3>${label} ${count(total)}</h3>${action ? btn(action, icon('plus') + link, 'listLink', title) : ''}</div>`;
+}
+function sessionList(row) {
+  const primary = !row.owner && capable(row);
+  const title = primary ? 'New session in ' + row.name + ' · original files' : 'New session in ' + row.name;
+  const saved = historyFor(row.id).filter((s) => !s.archived);
+  const archived = historyFor(row.id).length - saved.length;
+  const extra = archived && (archives || getTask(row.id)?.archived) ? `<small>Also showing ${archived} archived</small>` : '';
+  return `<div class="related">${listTitle(primary ? 'Primary sessions' : 'Sessions', saved.length, row.archived ? null : 'start:' + row.id, 'New session', title)}${extra}${sessionRows(row.id)}</div>`;
+}
 function taskDetail(t) {
   const p = getPrimary(t.owner);
-  return `<div class="detail">${t.base ? btn('reveal:' + t.base, `${icon('stack')} Based on ${locationName(t.base)}`, 'text') : ''}<div class="meta">${t.archived ? 'Checkouts removed · Final 7e02c9d' : `${p.name} · Dedicated worktree`}${p.kind === 'hub' ? `<br>API · Dedicated &nbsp; Web · ${t.shared ? 'Shared' : 'Dedicated'} &nbsp; Designer · Shared` : ''}</div><div class="actions">${t.archived ? btn(`restore:${t.id}`, 'Restore task…', 'primary') : btn('start:' + t.id, icon('plus') + 'New session', 'outline') + btn('stack:' + t.id, icon('stack') + 'Stack task…', 'outline') + btn('ready:' + t.id, t.ready ? 'Undo ready' : 'Mark ready to archive', 'outline') + (t.ready ? btn('review:' + t.id, 'Review cleanup', 'outline') : '') + (t.shared ? btn('isolate:' + t.id, 'Isolate Web…', 'outline') : '')}</div>${sessionRows(t.id)}</div>`;
+  const base = t.base ? btn('reveal:' + t.base, icon('stack') + 'Based on ' + locationName(t.base), 'baseLink') : '';
+  const members = p.kind === 'hub' ? `<span>API · Dedicated</span><span>Web · ${t.shared ? 'Shared' : 'Dedicated'}</span><span>Designer · Shared</span>` : '';
+  const checkouts = t.archived ? '<span>Checkouts removed · Final 7e02c9d</span>' : `<span>${p.name} · Dedicated worktree</span>${members}`;
+  return `<div class="detail"><div class="checkoutLine">${base}${checkouts}</div>${sessionList(t)}</div>`;
 }
 function taskRow(t) {
-  const p = getPrimary(t.owner),
-    n = historyFor(t.id).length,
-    open = (homeQuery.trim() ? filterExpanded : expanded) === t.id;
-  return `<div id="r-${t.id}" class="entry ${open ? 'selected' : ''}">${btn('expand:' + t.id, `${icon(open ? 'down' : 'right')}<span class="tile">${icon(t.archived ? 'archive' : t.base ? 'stack' : 'task')}</span><span class="grow"><b>${t.name}</b><small>${p.name}${t.archived ? ' · Archived' : ''}${t.base ? ' · Stacked' : t.shared ? ' · Shared member' : ''}</small></span>${t.ready && !t.archived ? '<span class="ready">Ready</span>' : ''}<span class="quantity">${icon('session')}${n}</span><small class="age">${t.age}</small>`, 'taskrow')}${open ? taskDetail(t) : ''}</div>`;
+  const p = getPrimary(t.owner);
+  const open = (homeQuery.trim() ? filterExpanded : expanded) === t.id;
+  const ready = t.ready && !t.archived;
+  const subtitle = p.name + (t.archived ? ' · Archived' : t.base ? ' · Stacked' : t.shared ? ' · Shared member' : '');
+  const face = `${icon(open ? 'down' : 'right')}<span class="tile">${icon(t.archived ? 'archive' : t.base ? 'stack' : 'task')}</span>
+    <span class="grow"><b>${t.name}</b><small>${subtitle}${ready ? '<span class="ready">Ready</span>' : ''}</small></span>
+    ${activity(t.id)}<small class="age">${t.age}</small>`;
+  const clean =
+    ready && tab === 'Cleanup' && !homeQuery.trim()
+      ? btn('cleanup:' + t.id, icon('delete') + '<span class="desktop">Cleanup</span>', 'listLink cleanupIcon', 'Cleanup · ' + t.name)
+      : '';
+  const actions = t.archived
+    ? btn('restore:' + t.id, icon('restore') + 'Restore', 'listLink', 'Restore ' + t.name)
+    : glyph('taskMenu:' + t.id, 'more', 'Task actions for ' + t.name);
+  return `<div id="r-${t.id}" class="entry ${open ? 'selected' : ''}"><div class="line rowHead">
+    ${btn('expand:' + t.id, face, 'taskrow')}${clean}${actions}</div>${open ? taskDetail(t) : ''}</div>`;
 }
 function workspaceInfo(p) {
   const chips = [];
@@ -262,19 +300,33 @@ function workspaceInfo(p) {
     chips.push(`<small>${p.info}</small>`);
   }
   for (const tag of p.tags) {
-    chips.push(`<span>${tag}</span>`);
+    chips.push(`<span class="workspaceTag">${tag}</span>`);
   }
   return `<span class="chips">${chips.join('')}</span>`;
 }
+function primaryTasks(p, rows) {
+  const links = rows
+    .map((t) =>
+      btn(
+        'reveal:' + t.id,
+        `${icon(t.base ? 'stack' : 'task')}<span class="grow">${t.name}</span>${t.ready ? '<span class="ready">Ready</span>' : ''}${icon('arrow')}`,
+        'taskLink',
+        'Open ' + t.name + ' in Tasks',
+      ),
+    )
+    .join('');
+  return `<div class="related">${listTitle('Active tasks', rows.length, 'create:' + p.id, 'New task', 'New task in ' + p.name)}${links || '<small>No active tasks</small>'}</div>`;
+}
 function primaryRow(p) {
-  const open = (homeQuery.trim() ? filterExpanded : expanded) === p.id,
-    n = forOwner(p.id).length;
-  const live = historyFor(p.id).filter((s) => s.state !== 'Closed').length;
-  return `<div id="r-${p.id}" class="entry ${open ? 'selected' : ''}"><div class="line">
-  ${btn('expand:' + p.id, `${icon(open ? 'down' : 'right')}${icon(p.kind)}<span class="grow"><b>${p.name}</b>${workspaceInfo(p)}</span>${live ? '<span class="liveCount">' + live + '</span>' : ''}`, 'primaryrow')}
-  ${glyph('favorite:' + p.id, 'star', p.fav ? 'Remove favorite' : 'Favorite', p.fav ? 'favorite' : '')}
-  ${capable(p) ? btn('create:' + p.id, icon('plus') + 'New task', 'desktop text') : btn('start:' + p.id, 'New session', 'desktop text')}${glyph('manage:' + p.id, 'more', `Manage ${p.name}`)}</div>
-  ${open ? `<div class="detail"><small>${ownerPath(p)} · ${p.kind}</small><div class="actions">${capable(p) ? btn('create:' + p.id, 'New task', 'primary phone') : ''}${n ? btn('filter:' + p.id, 'Show tasks (' + n + ')', 'outline') : ''}${btn('start:' + p.id, capable(p) ? 'New session in primary' : 'New session', 'outline')}</div>${sessionRows(p.id)}</div>` : ''}</div>`;
+  const open = (homeQuery.trim() ? filterExpanded : expanded) === p.id;
+  const owned = forOwner(p.id);
+  const summary = owned.length ? `<span class="ownedCount">${owned.length} ${owned.length === 1 ? 'task' : 'tasks'}</span>` : '';
+  const face = `${icon(open ? 'down' : 'right')}${icon(p.kind)}<span class="grow"><b>${p.name}${summary}</b>${workspaceInfo(p)}</span>${activity(p.id)}`;
+  return `<div id="r-${p.id}" class="entry ${open ? 'selected' : ''}"><div class="line rowHead">
+    ${btn('expand:' + p.id, face, 'primaryrow')}
+    ${glyph('favorite:' + p.id, 'star', p.fav ? 'Remove favorite' : 'Favorite', p.fav ? 'favorite' : '')}
+    ${glyph('manage:' + p.id, 'more', 'Manage ' + p.name)}</div>
+    ${open ? `<div class="detail"><small class="path">${ownerPath(p)}</small><div class="relatedLists">${capable(p) ? primaryTasks(p, owned) : ''}${sessionList(p)}</div></div>` : ''}</div>`;
 }
 function directory() {
   const ps = primaries.filter((p) => archives || !p.archived).sort((a, b) => Number(Boolean(b.fav)) - Number(Boolean(a.fav)));
@@ -292,26 +344,52 @@ function directory() {
       : ps.map(primaryRow).join('')
   }</div>${btn('workspace', icon('plus') + 'Create workspace', 'text')}</section>`;
 }
+function cleanupGroups(rows) {
+  const owners = [...new Set(rows.map((t) => t.owner))];
+  const grouped = owners.length < rows.length;
+  return owners
+    .map((id) => {
+      const batch = rows.filter((t) => t.owner === id);
+      const action =
+        batch.length > 1 ? btn('bulk:' + id, icon('delete') + 'Clean up all (' + batch.length + ')', 'listLink', 'Clean up all ready tasks in ' + locationName(id)) : '';
+      const groupTitle = grouped ? `<div class="listTitle"><h3>${locationName(id)}</h3>${action}</div>` : '';
+      return `<div class="cleanupGroup">${groupTitle}${batch.map(taskRow).join('')}</div>`;
+    })
+    .join('');
+}
 function home() {
   if (homeQuery.trim()) {
     return filterHome();
   }
   const owned = tasks.filter((t) => !owner || owner === t.owner);
-  const lists = { Active: owned.filter((t) => !t.archived), Ready: owned.filter((t) => t.ready && !t.archived), Archived: owned.filter((t) => t.archived) };
+  const active = owned.filter((t) => !t.archived);
+  const lists = { Active: active, Cleanup: active.filter((t) => t.ready), Archived: owned.filter((t) => t.archived) };
+  const tabs = Object.entries(lists)
+    .map(([key, list]) => btn('tab:' + key, (key === 'Cleanup' ? icon('delete') : '') + key + count(list.length), key === tab ? 'on' : ''))
+    .join('');
+  const filter = btn('filterMenu', icon('filter') + '<span class="desktop">' + (owner ? locationName(owner) : 'All workspaces') + '</span>', 'filter', 'Filter by workspace');
   const rows = lists[tab];
-  const owners = [...new Set(rows.map((t) => t.owner))];
-  return `<div class="content"><div class="line"><h1>Tasks</h1><div class="space"></div>${btn('newSession', 'New session', 'desktop outline')}${btn(owner ? 'create:' + owner : 'pick', icon('plus') + 'New task', 'primary')}</div><div class="tabs line">${Object.entries(
-    lists,
-  )
-    .map(([key, list]) => btn('tab:' + key, key + count(list.length), key === tab ? 'on' : ''))
-    .join(
-      '',
-    )}<div class="space"></div>${btn('filterMenu', `${icon('filter')}<span class="desktop">${owner ? locationName(owner) : 'All workspaces'}</span>`, 'filter', 'Filter by workspace')}</div>${owner ? btn('filter:', locationName(owner) + icon('close'), 'tag') : ''}${tab === 'Ready' && rows.length ? `<div class="hint">Ready tasks are still active. Review before removing checkouts.${owners.map((id) => btn('bulk:' + id, `Review ${locationName(id)} (${rows.filter((t) => t.owner === id).length})`, 'text')).join('')}</div>` : ''}<div class="entries">${(allRows ? rows : rows.slice(0, 6)).map(taskRow).join('') || `<div class="empty">${tab === 'Active' ? 'No active tasks. Start a task to work in an isolated checkout.' : tab === 'Ready' ? 'No tasks marked ready for cleanup.' : 'No archived tasks.'}</div>`}</div>${rows.length > 6 ? btn('all', allRows ? 'Show fewer' : 'Show all ' + rows.length + ' tasks', 'text') : ''}${directory()}</div>`;
+  const empty = {
+    Active: 'No active tasks. Start a task to work in an isolated checkout.',
+    Cleanup: 'No tasks ready for cleanup. Choose “Mark ready for cleanup” from a task’s … menu.',
+    Archived: 'No archived tasks.',
+  };
+  const more = tab !== 'Cleanup' && rows.length > 6;
+  const list = tab === 'Cleanup' ? cleanupGroups(rows) : (allRows ? rows : rows.slice(0, 6)).map(taskRow).join('');
+  return `<div class="content"><div class="line"><h1>Tasks</h1><div class="space"></div>${btn(owner ? 'create:' + owner : 'pick', icon('plus') + 'New task', 'primary')}</div>
+  <div class="tabs line">${tabs}<div class="space"></div>${filter}</div>
+  ${owner ? btn('filter:', locationName(owner) + icon('close'), 'tag') : ''}
+  <div class="entries">${list || '<div class="empty">' + empty[tab] + '</div>'}</div>
+  ${more ? btn('all', allRows ? 'Show fewer' : 'Show all ' + rows.length + ' tasks', 'text') : ''}${directory()}</div>`;
+}
+function completionButton(s) {
+  const last = getTask(s.where) && historyFor(s.where).every((row) => row.archived || row.id === s.id);
+  return last ? btn('decision:' + s.id, icon('delete') + 'Cleanup…', 'listLink') : btn('archiveSession:' + s.id, icon('archive') + 'Archive session…', 'listLink');
 }
 function conversation() {
   const s = getSession(current);
   return `<div class="conversation"><div class="line">${glyph('home', 'back', 'Back to Home')}<div class="grow"><b>${s.name}</b><small>${locationName(s.where)} · ${s.state}</small></div></div>
-  <div class="messages">${s.message ? `<small>Assistant</small><p>${s.message}</p>` : ''}${s.reply ? `<small>You</small><p>${s.reply}</p>` : ''}${s.state === 'Done' ? btn('decision:' + s.id, 'Review completion', 'outline') : ''}</div>
+  <div class="messages">${s.message ? `<small>Assistant</small><p>${s.message}</p>` : ''}${s.reply ? `<small>You</small><p>${s.reply}</p>` : ''}${s.state === 'Done' ? completionButton(s) : ''}</div>
   <div class="desktop sessionControls">${glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock session' : 'Lock session', locked ? 'on' : '')}${glyph('park:' + s.id, 'Parked', 'Park session')}</div>${dock()}
   <form data-form="reply" class="line"><input name="text" aria-label="Message" placeholder="Send a message" required><button aria-label="Send">${icon('send')}</button></form></div>`;
 }
@@ -388,9 +466,9 @@ function workspaceActions(row, returning) {
   if (task) {
     actions.push(option('stack:' + id, 'Stack task…', 'Start from this task’s commits', 'stack'));
     if (row.ready) {
-      actions.push(option('review:' + id, 'Review & archive task…', 'Check for open sessions and unsafe changes', 'archive'));
+      actions.push(option('cleanup:' + id, 'Cleanup…', 'Archive this task and remove dedicated worktrees', 'delete'));
     }
-    actions.push(option('ready:' + id, row.ready ? 'Undo ready' : 'Mark ready to archive', '', 'done'));
+    actions.push(option('ready:' + id, row.ready ? 'Undo ready' : 'Mark ready for cleanup', '', 'done'));
   } else if (capable(row)) {
     actions.push(option('create:' + id, 'New task…', 'Start in an isolated checkout', 'task'));
   }
@@ -590,13 +668,42 @@ function jump(id) {
     allRows = true;
   }
   render();
-  $('#r-' + id)?.scrollIntoView({ block: 'nearest' });
+  const target = $('#r-' + id);
+  target?.scrollIntoView({ block: 'nearest' });
+  target?.querySelector('button')?.focus({ preventScroll: true });
 }
-function review(ids) {
+function openInTask(t) {
+  return historyFor(t.id).filter((s) => openUsers(s).length);
+}
+function cleanup(ids) {
   const rows = ids.map(getTask);
+  const primary = getPrimary(rows[0].owner);
+  const eligible = rows.filter((t) => !openInTask(t).length);
+  const items = rows
+    .map((t) => {
+      const open = openInTask(t);
+      const dedicated = [primary.name];
+      if (primary.kind === 'hub') {
+        dedicated.push('API');
+        if (!t.shared) {
+          dedicated.push('Web');
+        }
+      }
+      const info = open.length
+        ? `<small class="blocked">Close ${open.map((s) => `${s.name} (${openUsers(s).join(', ')})`).join(' and ')} first.</small>`
+        : `<small>Task worktrees: ${dedicated.join(', ')}</small>`;
+      return `<li><b>${t.name}</b>${info}</li>`;
+    })
+    .join('');
+  const confirm = eligible.length
+    ? btn('confirm:' + eligible.map((t) => t.id).join(','), icon('delete') + `Clean up ${eligible.length} task${eligible.length === 1 ? '' : 's'}`, 'primary')
+    : '';
   sheet(
-    'Review cleanup',
-    `<p>Remove dedicated checkouts in <b>${locationName(rows[0].owner)}</b>? Shared files and conversation history stay. Git-ignored files inside these checkouts will be deleted.</p>${rows.map((t) => `<div class="hint"><b>${t.name}</b><small>${locationName(t.owner)}${getPrimary(t.owner).kind === 'hub' ? ' · API' + (t.shared ? '' : ' · Web') : ''}</small></div>`).join('')}<p>Open sessions or unsafe changes block cleanup.</p>${btn('confirm:' + ids.join(','), `Archive ${ids.length} task${ids.length === 1 ? '' : 's'}`, 'primary submit')}`,
+    'Cleanup',
+    `<div class="cleanupBody"><p>${eligible.length ? `Archive ${rows.length === 1 ? 'this task' : 'eligible tasks'} in <b>${primary.name}</b> and remove ${rows.length === 1 ? 'its' : 'their'} dedicated worktrees?` : 'Cleanup is blocked by open sessions.'}</p>
+  <ul>${items}</ul>
+  ${eligible.length ? '<p>Primary files, shared files and conversation history stay. Git-ignored files in removed worktrees will be deleted. Unsafe tasks are skipped.</p>' : '<p>No files have been removed.</p>'}
+  <div class="confirmLine">${btn('back', eligible.length ? 'Cancel' : 'Close')}${confirm}</div></div>`,
   );
 }
 function actionList(key, id) {
@@ -632,22 +739,35 @@ function actionList(key, id) {
     case 'options':
       return [
         s.name,
-        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation', 'close') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…', '', 'invite') : ''}${option('rename:' + id, 'Rename…', '', 'rename')}${option('external', 'View session changes', '', 'branch')}${s.state === 'Done' ? option('decision:' + id, 'Review completion') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…', '', 'delete')}`,
+        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation', 'close') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…', '', 'invite') : ''}${option('rename:' + id, 'Rename…', '', 'rename')}${option('external', 'View session changes', '', 'branch')}${s.state === 'Done' && getTask(s.where) && historyFor(s.where).every((row) => row.archived || row === s) ? option('decision:' + id, 'Cleanup…', '', 'delete') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…', '', 'delete')}`,
       ];
     case 'park':
       return ['Park session', option('pause:' + id, 'Until I return it') + option('pause:' + id, 'For one hour') + option('external', 'Until selected tasks are archived…')];
     case 'directory':
       return [
         'Primary workspaces',
-        option('workspace', 'Create workspace…', '', 'plus') +
-          option('folders', folders ? 'Recent first' : 'Group by folder', '', 'folder') +
-          option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') +
-          option('inactive', 'Archive inactive sessions…', '', 'archive'),
+        option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') + option('inactive', 'Archive inactive sessions…', '', 'archive'),
       ];
+    case 'taskMenu': {
+      const task = getTask(id);
+      const cleanupLink = task.ready && (tab !== 'Cleanup' || homeQuery.trim()) ? option('cleanup:' + id, 'Cleanup…', '', 'delete') : '';
+      return [
+        task.name,
+        option('stack:' + id, 'Stack task…', '', 'stack') +
+          (task.shared ? option('isolate:' + id, 'Isolate Web…', '', 'repo') : '') +
+          '<hr>' +
+          option('ready:' + id, task.ready ? 'Undo ready' : 'Mark ready for cleanup', '', 'done') +
+          cleanupLink,
+      ];
+    }
     case 'manage':
       return [
         p.name,
-        `${capable(p) ? option('create:' + id, 'New task…', '', 'task') : ''}${option('start:' + id, 'New session in primary', ownerPath(p), 'session')}${option('favorite:' + id, p.fav ? 'Remove favorite' : 'Favorite', '', 'star')}${option('tags:' + id, 'Edit tags…', p.tags.join(', '), 'tag')}${option('external', 'Edit AGENTS.md…', '', 'Drafts')}${['hub', 'team'].includes(p.kind) ? option('external', 'Manage members…', '', 'network') : ''}${option('archivePrimary:' + id, p.archived ? 'Restore workspace' : 'Archive workspace…', '', 'archive')}`,
+        option('tags:' + id, 'Edit tags…', p.tags.join(', '), 'tag') +
+          option('external', 'Edit AGENTS.md…', '', 'Drafts') +
+          (['hub', 'team'].includes(p.kind) ? option('external', 'Manage members…', '', 'network') : '') +
+          '<hr>' +
+          option('archivePrimary:' + id, p.archived ? 'Restore workspace' : 'Archive workspace…', '', p.archived ? 'restore' : 'archive'),
       ];
   }
 }
@@ -829,12 +949,12 @@ function act(action, returning = false, trigger) {
       break;
     case 'ready':
       t.ready = !t.ready;
-      notice(t.ready ? 'Marked ready. No files removed.' : 'Ready mark removed');
+      notice(t.ready ? 'Ready for cleanup. No files removed.' : 'Ready mark removed');
       break;
-    case 'review':
-      return review([id]);
+    case 'cleanup':
+      return cleanup([id]);
     case 'bulk':
-      return review(
+      return cleanup(
         Array.from(
           forOwner(id).filter((r) => r.ready),
           (r) => r.id,
@@ -845,7 +965,7 @@ function act(action, returning = false, trigger) {
       let n = 0;
       for (const target of id.split(',')) {
         const row = getTask(target);
-        if (historyFor(target).some((a) => a.state !== 'Closed')) {
+        if (!row.ready || row.archived || openInTask(row).length) {
           skipped.push(row.name);
         } else {
           row.archived = true;
@@ -867,7 +987,7 @@ function act(action, returning = false, trigger) {
         ),
       );
     case 'isolate':
-      if (historyFor(id).some((a) => a.state !== 'Closed')) {
+      if (openInTask(t).length) {
         return sheet('Isolate Web', '<p>Close this task’s sessions before creating a dedicated checkout. Shared edits will stay in the primary.</p>');
       }
       t.shared = false;
@@ -889,12 +1009,12 @@ function act(action, returning = false, trigger) {
     case 'decision':
       if (getTask(s.where) && historyFor(s.where).every((row) => row.archived || row.id === id)) {
         return sheet(
-          'Review completion',
-          `<p><b>${locationName(s.where)}</b> · ${s.name}</p><p>This is the last unarchived session. Archiving the task closes it for everyone and removes the dedicated checkout, including Git-ignored files. History stays available.</p>${btn('finish:' + id, 'Archive entire task', 'primary submit')}`,
+          'Cleanup',
+          `<p><b>${locationName(s.where)}</b> · ${s.name}</p><p>This is the last unarchived session. Archiving the task closes it for everyone and removes the dedicated checkout, including Git-ignored files. History stays available.</p>${btn('finish:' + id, icon('delete') + 'Archive entire task', 'primary submit')}`,
         );
       }
       return sheet(
-        'Review completion',
+        'Archive session',
         `<p>${s.name} · ${locationName(s.where)}</p>` + option('archiveSession:' + id, 'Archive session…', 'Keep the conversation in history', 'archive'),
       );
     case 'finish':
@@ -990,6 +1110,9 @@ function act(action, returning = false, trigger) {
   render();
   if (key === 'filter') {
     $('main').scrollTop = 0;
+  }
+  if (key === 'expand' && expanded) {
+    $('#r-' + id)?.scrollIntoView({ block: 'nearest' });
   }
 }
 function submit(event) {

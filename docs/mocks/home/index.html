@@ -44,16 +44,30 @@
           <b>Sessions</b> keeps its current rail and phone bar. The change is that they remain available on Home. <b>Live</b> still shows working sessions and subagents when you’re
           caught up. A session preview here lets you try opening and replying; the chat, right pane and Live layout are unchanged.
         </p>
+        <h2>What the numbers mean</h2>
+        <p>
+          <b>2 open</b> means two distinct conversations in this checkout, across everyone. A shared session counts once. Desktop also lists the people who have them open. On a
+          phone, expand the row to see their names under each session. Open does not imply someone is looking at it now.
+        </p>
+        <p>
+          Expand <b>Offline drafts</b>: three non-archived sessions, two open, three people. Expand <b>Pimote</b>: Jon has a conversation open in the primary itself. Its task
+          sessions count only on their own rows. The queue still shows only your sessions.
+        </p>
+        <h2>Where actions live</h2>
+        <p>
+          <b>New task</b> at the top asks for a primary unless you’ve filtered to one. Inside a primary it already knows where. Each list has its own small creation link. The star
+          controls favorites. Workspace menus manage tags, instructions, members and archiving. Task menus handle stacking, isolation and readiness.
+        </p>
         <h2>Try a working day</h2>
         <ol>
           <li>
             Open <b>Review retry policy</b>. Send a reply. Once delivered, the queue advances. Go Home; the task is still there. Park a session to leave the task intact but take
             the conversation out of rotation.
           </li>
-          <li>Choose <b>New task</b> → <b>Platform</b>. Inspect the member defaults. Or expand <b>Offline drafts</b> and stack on it. Neither path asks for the owner twice.</li>
+          <li>Choose <b>New task</b> → <b>Platform</b>. Inspect the member defaults. Or choose <b>Offline drafts → … → Stack task</b>. Neither path asks for the owner twice.</li>
           <li>
-            Compare <b>Done</b> on the queue with <b>Ready</b> on Tasks. Review ready work, then look in Archived. Preview a conversation without recreating files, or restore the
-            task without automatically resuming it.
+            Compare <b>Done</b> on the queue with <b>Ready</b> on a task. Open <b>Cleanup</b> and try the trash icon for Dark mode for docs. Then open <b>Archived</b> to read its
+            history or restore it. Faster file search has an open session, so cleanup pauses there.
           </li>
           <li>
             Press <b>/</b> and type <b>draft</b>. Home filters as you type. Use ↓ and Enter to open a result, or Esc to deselect it. Try <b>Which repos have open PRs?</b> and press
@@ -107,10 +121,10 @@
             requires the whole-task decision. Never trigger it by swiping.
           </p>
           <p>
-            <b>From Home:</b> Ready is a reversible mark inside Active. Review one or all ready tasks for a named primary. Show the checkout names and scope. Recheck live users,
-            paths, dirty and untracked files, Git operations and protected commits. Warn that Git-ignored files in dedicated checkouts will be removed. Never force; report skips
-            individually. Manual cleanup keeps session flags, shared files, final and landed commits. Preview archived text without checkout. Restore each checkout from final,
-            landed, branch or custom ID, with the original layout and today’s shared files. Don’t implicitly unarchive sessions.
+            <b>From Home:</b> Ready is a reversible mark inside Active. Cleanup asks for confirmation for one task or all ready tasks under one primary. Show the checkout names and
+            scope. Recheck live users, paths, dirty and untracked files, Git operations and protected commits. Warn that Git-ignored files in dedicated checkouts will be removed.
+            Never force; report skips individually. Manual cleanup keeps session flags, shared files, final and landed commits. Preview archived text without checkout. Restore each
+            checkout from final, landed, branch or custom ID, with the original layout and today’s shared files. Don’t implicitly unarchive sessions.
           </p>
         </details>
         <details>
@@ -132,7 +146,7 @@
         <details>
           <summary>Primary actions and workspace creation</summary>
           <p>
-            Workspace menu: favorite, add or remove user tags (source tags read-only), edit or create AGENTS.md with dirty-close protection, manage member paths and representation,
+            Workspace menu: add or remove user tags (source tags read-only), edit or create AGENTS.md with dirty-close protection, manage member paths and representation,
             archive/restore, disband only eligible legacy worktree hubs with explicit safety checks. Keep right-click and long-press shortcuts. Directory settings: persistent
             archived visibility and counted confirmation for Archive all inactive, naming the cached set rather than implying every session on disk.
           </p>
@@ -150,7 +164,7 @@
             checkout changes without opening a session.
           </p>
           <p>
-            On Home, Enter with text and no selection asks Manager, whether or not anything matches. The history icon opens previous Manager conversations. Mod+/ still opens the
+            On Home, Enter with text and no selection asks Manager, whether or not anything matches. Search for “Manager” to find previous conversations. Mod+/ still opens the
             dedicated composer from any view. Apps retain a searchable launcher opening in new tabs and management in Settings. Keep route errors, capability gates, invitations,
             updates, reconnect and notification banners, status widgets, downloads and the existing editor and settings surfaces.
           </p>
@@ -158,9 +172,11 @@
         <details>
           <summary>What the real implementation needs</summary>
           <p>
-            Keep the personal rotation snapshot independent of the global list. Today the launcher indexes active tasks, while full task history is loaded per primary. Add a paged
-            cross-primary task index with owner, state, base, activity and session summaries; load checkout and conversation detail on expansion. Don’t walk every repo or fake a
-            global count from loaded rows. Keep server revalidation for mutation, session and archive scope. Reuse task forms and session menus, not the two nested browser shells.
+            Keep the personal rotation snapshot independent of the global list. The existing live runtime count cannot tell us who has a session open. Use distinct session IDs from
+            users’ open sets, including parked sessions, and only expose user names the viewer is allowed to see. Today the launcher indexes active tasks, while full task history
+            is loaded per primary. Add a paged cross-primary task index with owner, state, base, activity and session summaries; load checkout and conversation detail on expansion.
+            Don’t walk every repo or fake a global count from loaded rows. Keep server revalidation for mutation, session and archive scope. Reuse task forms and session menus, not
+            the two nested browser shells.
           </p>
           <p>
             Keep the list stable as work changes; update counts without moving the reader’s selection. A large task set gets a bounded preview with Show all, and a workspace
