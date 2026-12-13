@@ -20,6 +20,8 @@
   import BashExecution from './BashExecution.svelte';
   import StreamingIndicator from './StreamingIndicator.svelte';
   import ChatKickoff from './ChatKickoff.svelte';
+  import SessionRotationControls from './SessionRotationControls.svelte';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
 
@@ -884,6 +886,14 @@
     </Dialog.Content>
   </Dialog.Root>
 
+  {#if !source && !readOnly && !isMobileViewport()}
+    <div class="absolute right-3 z-10 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-14' : 'bottom-3'}">
+      {#key sessionRegistry.viewedSessionId}
+        <SessionRotationControls />
+      {/key}
+    </div>
+  {/if}
+
   <!-- Scroll to bottom button -->
   {#if showJumpToLatest}
     <button class="scroll-to-bottom" aria-label="Jump to latest" onclick={scrollToBottom}>
@@ -982,6 +992,10 @@
     max-width: 884px;
     margin: 0 auto;
     padding: 16px 16px 24px;
+  }
+
+  .message-list-wrapper:has(:global([data-rotation-controls])) .message-list-inner {
+    padding-bottom: 60px;
   }
 
   .empty-state {

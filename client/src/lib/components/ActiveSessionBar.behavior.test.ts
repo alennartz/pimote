@@ -272,6 +272,24 @@ describe('session rotation', () => {
     expect(rotation.close).not.toHaveBeenCalled();
   });
 
+  it('keeps desktop navigation available and targets the current session from the floating controls', async () => {
+    mobile.mockReturnValue(false);
+    add('Review', 'waiting', 1);
+    add('Other', 'working', 2);
+    sessionRegistry.switchTo('Review');
+    await render((await import('./RotationRail.svelte')).default);
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
+    expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
+
+    await render((await import('./SessionRotationControls.svelte')).default);
+    await click('Lock session');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
+    await click('Park session');
+    await click('Until I unpark');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
+  });
+
   it('copies a session file from its desktop menu', async () => {
     mobile.mockReturnValue(false);
     add('Root', 'working', 4);
