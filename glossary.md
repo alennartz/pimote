@@ -45,7 +45,7 @@ A persisted conversation with pi, tied to a workspace. Multiple connected client
 _Avoid_: session owner
 
 **Session rotation**:
-A user's open root sessions, with two queues for action: **Waiting** before **Done**, oldest first in each. A session awaiting a human decision or idle after work is Waiting unless it has declared completion. Working sessions and untouched drafts stay accessible outside those queues.
+A user's open root sessions, with three queues for action: **Waiting**, then **Done**, then **Drafts**, oldest first in each. A session awaiting a human decision or idle after work is Waiting unless it has declared completion. Drafts are sessions where work has not started. Working and parked sessions stay outside those queues.
 
 **Done**:
 The root agent declared its assignment complete and its run settled. This is a handoff for review, not permission to remove a checkout.

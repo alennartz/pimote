@@ -94,9 +94,7 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
     { id: 'create-workspace', label: 'Create workspace…', keywords: ['repository', 'persona', 'hub', 'team'], group: 'app', run: () => showHome({ kind: 'workspace' }) },
     { id: 'ask-manager', label: 'Ask Manager', group: 'app', isAvailable: () => !!connection.managerRoot && connection.ready, run: () => showHome({ kind: 'manager' }) },
   );
-  const next = rotation.snapshot.rows.find(
-    (row) => row.sessionId !== current?.sessionId && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId),
-  );
+  const next = rotation.readyRows[0];
   if (next) {
     commands.push({ id: 'open-next', label: 'Open next', group: 'navigation', run: () => rotation.select(next.sessionId) });
   }

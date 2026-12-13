@@ -31,6 +31,7 @@ const session = { sessionId: 'existing', name: 'Investigate cache', workspacePat
 
 vi.mock('#lib/stores/rotation.svelte.js', () => ({
   rotation: {
+    readyRows: [],
     get snapshot() {
       return { rows: [{ sessionId: session.sessionId, workspacePath: task.path, task }], tasks: [task] };
     },

@@ -15,7 +15,9 @@
   const id = $props.id();
   const view = $derived(rotationView());
   const waiting = $derived(view.groups.waiting.filter((entry) => entry !== view.current));
-  const next = $derived(waiting[0]);
+  const drafts = $derived(view.groups.draft.filter((entry) => entry !== view.current && entry.row));
+  const next = $derived(waiting[0] ?? (view.groups.done.some((entry) => entry !== view.current) ? undefined : drafts[0]));
+  const queueLabel = $derived(waiting.length ? `${waiting.length} waiting` : `${drafts.length} ${drafts.length === 1 ? 'draft' : 'drafts'}`);
   let panel = $state<Panel | null>(null);
 
   function toggle(kind: 'working' | 'queue' | 'done') {
@@ -54,7 +56,7 @@
       {@attach rotationGesture('bar', () => (panel = { kind: 'queue' }))}
     >
       {#if next?.row}
-        <span id="{id}-waiting" class="text-status-reconnecting max-w-full truncate text-xs">Next · {elapsed(next.row.since, $rotationClock)} · {waiting.length} waiting</span>
+        <span id="{id}-waiting" class="text-status-reconnecting max-w-full truncate text-xs">Next · {elapsed(next.row.since, $rotationClock)} · {queueLabel}</span>
         <strong id="{id}-next" class="max-w-full truncate">{next.name}</strong>
       {:else}<strong>Queue</strong>{/if}
     </button>

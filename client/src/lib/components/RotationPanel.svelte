@@ -102,7 +102,7 @@
         <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
       {/if}
     </div>
-    <RotationGroups {view} groups={['waiting', 'parked', 'draft']} {menu} {dismiss} surface="bg-popover" />
+    <RotationGroups {view} groups={['waiting', 'draft', 'parked']} {menu} {dismiss} surface="bg-popover" />
   {:else if panel?.kind === 'done' || panel?.kind === 'working'}
     <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} surface="bg-popover" />
   {:else if target}

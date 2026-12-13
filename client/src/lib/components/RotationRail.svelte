@@ -55,7 +55,7 @@
       {#if !view.entries.size}<p class="text-muted-foreground px-2.5 py-4 text-sm">No open sessions</p>{/if}
       <RotationGroups
         {view}
-        groups={['waiting', 'done', 'working', 'parked', 'draft']}
+        groups={['waiting', 'done', 'draft', 'working', 'parked']}
         surface="bg-sidebar"
         menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })}
       />

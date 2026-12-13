@@ -87,7 +87,19 @@ afterEach(async () => {
 });
 
 describe('session rotation', () => {
-  it('previews only other waiting work; switches among sheets without selecting a session', async () => {
+  it('previews the next unparked draft when reviews are cleared', async () => {
+    add('Busy', 'working', 4);
+    add('Later', 'draft', 30, { park: { kind: 'manual' } });
+    add('Idea', 'draft', 5);
+    sessionRegistry.switchTo('Busy');
+    await render();
+    expect(button('Open rotation').textContent).toMatch(/1 draft.*Idea/);
+    await click('Open rotation');
+    await click('Idea');
+    expect(rotation.select).toHaveBeenCalledWith('Idea');
+  });
+
+  it('previews other waiting work first; switches among sheets without selecting a session', async () => {
     add('Reading', 'waiting', 25);
     add('Recent', 'waiting', 3);
     add('Oldest', 'waiting', 12);

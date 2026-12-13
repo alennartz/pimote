@@ -140,6 +140,15 @@ class RotationStore {
     return this.deadline !== undefined && this.advance?.visit === sessionRegistry.viewVersion && this.advance.sourceId === sessionRegistry.viewedSessionId;
   }
 
+  private get otherRows() {
+    const source = sessionRegistry.viewedSessionId;
+    return this.snapshot.rows.filter((row) => row.sessionId !== source && !row.park && sessionRegistry.isActiveSession(row.sessionId));
+  }
+
+  get readyRows() {
+    return this.otherRows.filter((row) => row.phase !== 'working');
+  }
+
   get idle(): boolean {
     return sessionRegistry.idle;
   }
@@ -245,9 +254,12 @@ class RotationStore {
       if (advance && advance.visit !== sessionRegistry.viewVersion) {
         this.cancelAdvance();
       }
+      if ((this.advance?.reason === 'dispatch' || this.advance?.reason === 'unlock') && !this.otherRows.length) {
+        this.cancelAdvance();
+      }
       if (this.advance?.reason === 'dispatch') {
         const current = this.snapshot.rows.find((row) => row.sessionId === advance?.sourceId);
-        if (sessionRegistry.activeSessions.length <= 1 || !this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
+        if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
           this.cancelAdvance();
         }
       }
@@ -297,16 +309,15 @@ class RotationStore {
     if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
       return;
     }
-    // The server orders the queue. Ignore stale rows while the local open set reconciles.
-    const ready = this.snapshot.rows.filter(
-      (row) => row.sessionId !== source && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId),
-    );
+    const ready = this.readyRows;
     const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
     if (manual && Date.now() < manual.until) {
       manual.ignored = new Map(ready.map((row) => [row.sessionId, row.since]));
       return;
     }
-    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
+    const remaining = this.otherRows;
+    const lastWorking = this.idle && !manual && remaining.length === 1 && remaining[0]?.phase === 'working' ? remaining[0] : undefined;
+    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since) ?? lastWorking;
     if (!sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();

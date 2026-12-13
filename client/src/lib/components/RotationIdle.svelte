@@ -16,7 +16,7 @@
 
   let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
-  const next = $derived(view.groups.waiting[0] ?? view.groups.done[0]);
+  const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? view.groups.draft.find((entry) => entry.row));
   const agents = $derived.by(() => {
     const active: { entry: Entry; nodes: SubagentNodeSnapshot[] }[] = [];
     for (const entry of view.entries.values()) {

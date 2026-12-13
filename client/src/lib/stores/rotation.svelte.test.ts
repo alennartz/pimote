@@ -118,7 +118,7 @@ describe('personal session rotation', () => {
 
   it.each(['before sending', 'during the countdown'])('stays in the conversation when other sessions close %s', async (when) => {
     vi.useFakeTimers();
-    snapshot = { ...snapshot, delaySeconds: 3 };
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'working'), row('b', 'draft')] };
     await rotation.refresh();
     if (when === 'during the countdown') {
       dispatchHere();
@@ -139,7 +139,7 @@ describe('personal session rotation', () => {
 
   it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
     vi.useFakeTimers();
-    snapshot = { ...snapshot, delaySeconds: undefined };
+    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'working')] };
     await rotation.refresh();
     dispatchHere();
     await vi.advanceTimersByTimeAsync(2999);
@@ -198,8 +198,29 @@ describe('personal session rotation', () => {
     expect(sessionRegistry.viewedSessionId).toBe('a');
   });
 
+  it('opens the oldest unparked draft before Live, but only after Done', async () => {
+    snapshot.rows.push({ ...row('d', 'draft'), park: { kind: 'manual' } }, row('b', 'draft', 2));
+    snapshot.rows.unshift(row('c', 'done'));
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+    rotation.select('a');
+    snapshot.rows.shift();
+    snapshot.rows.push(row('c', 'draft', 3));
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('stays in chat when only parked or detached sessions remain', async () => {
+    snapshot.rows.push({ ...row('b', 'draft'), park: { kind: 'manual' } }, row('detached', 'working'));
+    dispatchHere();
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+  });
+
   it('lands on caught up, not Home, and wakes up for Done when no Waiting items are left', async () => {
-    snapshot.rows.push(row('b', 'draft'));
+    snapshot.rows.push(row('b', 'working'));
     dispatchHere();
     await settle();
     expect(sessionRegistry.viewedSessionId).toBeNull();
@@ -255,6 +276,7 @@ describe('personal session rotation', () => {
         disconnect() {}
       },
     );
+    snapshot.rows.push(row('c', 'working'));
     dispatchHere();
     await settle();
     expect(rotation.idle).toBe(true);
@@ -393,6 +415,28 @@ describe('personal session rotation', () => {
     await settle();
     expect(send).toHaveBeenCalledWith({ type: 'detach_session', sessionId: 'a' });
     expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it.each(['close', 'archive'])('returns to the last working session after %s', async (action) => {
+    sessionRegistry.removeSessionQuietly('c');
+    sessionRegistry.removeSessionQuietly('d');
+    snapshot.rows.push(row('b', 'working'));
+    await rotation.refresh();
+    if (action === 'close') {
+      rotation.close('a');
+    } else {
+      connection.onSessionArchived?.('a');
+    }
+    await settle();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('keeps a manually opened Live overview even with one working session', async () => {
+    vi.useFakeTimers();
+    rotation.openOverview();
+    await vi.advanceTimersByTimeAsync(6000);
+    await rotation.refresh();
+    expect(rotation.idle).toBe(true);
   });
 
   it('preserves my composer draft across passive archive and reopening', async () => {
