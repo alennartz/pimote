@@ -1,3 +1,5 @@
+export const MAX_LINE_POINTS = 512;
+
 interface VisualItem {
   label: string;
   value: number | string;
@@ -28,7 +30,7 @@ export function isInlineVisual(value: unknown): value is InlineVisual {
   if (type !== 'metrics' && type !== 'bar' && type !== 'line') {
     return false;
   }
-  if (!Array.isArray(items) || items.length < (type === 'line' ? 2 : 1) || items.length > (type === 'metrics' ? 6 : 24)) {
+  if (!Array.isArray(items) || items.length < (type === 'line' ? 2 : 1) || items.length > (type === 'metrics' ? 6 : type === 'line' ? MAX_LINE_POINTS : 24)) {
     return false;
   }
   return items.every((item: unknown) => {

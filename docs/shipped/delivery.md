@@ -22,7 +22,7 @@ Prefer inline visuals over standalone reports. Pimote draws them from data in th
 }
 ```
 
-Use `bar` for up to 24 categories or `line` for 2–24 equally spaced points in display order. Both take a single numeric series. Use `metrics` for 1–6 cards with numeric or short text values and optional `delta` text. For example:
+Use `bar` for up to 24 categories or `line` for 2–512 equally spaced points in display order. Both take a single numeric series. Use `metrics` for 1–6 cards with numeric or short text values and optional `delta` text. For example:
 
 ```json
 {
@@ -34,6 +34,21 @@ Use `bar` for up to 24 categories or `line` for 2–24 equally spaced points in 
   ]
 }
 ```
+
+### Load data from a file
+
+For existing or generated data, pass `source` instead of `items`. Use a UTF-8 CSV with a unique header row or a JSON array of objects, up to 1 MiB. Paths may be absolute or relative to the workspace. Map the exact column names or object keys:
+
+```json
+{
+  "type": "line",
+  "title": "API latency",
+  "unit": "ms",
+  "source": { "path": "benchmarks.csv", "label": "timestamp", "value": "p95" }
+}
+```
+
+For metrics, `source.delta` can name a change column. Pimote snapshots just the mapped values in file order. Editing or deleting the source does not change the chart. The same item limits apply; filter or aggregate larger datasets before rendering.
 
 ## Host a report
 

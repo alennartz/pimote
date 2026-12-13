@@ -72,25 +72,39 @@
                 fill="none"
               />
             </svg>
-            {#each chart.points as point, i (i)}
-              <button
-                type="button"
-                aria-label={`${point.label}: ${format(point.value)}`}
-                aria-pressed={point === active}
-                onclick={() => (selected = i)}
-                class="point"
-                style:left={`${point.x}%`}
-                style:top={`${point.y}%`}
-                style:width={`min(32px, ${100 / (chart.points.length - 1)}%)`}
-              ></button>
-            {/each}
+            {#if chart.points.length > 24}
+              <span class="point pointer-events-none" aria-hidden="true" style:left={`${active.x}%`} style:top={`${active.y}%`}></span>
+              <input
+                type="range"
+                class="absolute inset-0 h-full w-full cursor-crosshair opacity-0"
+                aria-label="Inspect data point"
+                aria-valuetext={`${active.label}: ${format(active.value)}`}
+                min="0"
+                max={chart.points.length - 1}
+                value={selected ?? chart.points.length - 1}
+                oninput={(event) => (selected = event.currentTarget.valueAsNumber)}
+              />
+            {:else}
+              {#each chart.points as point, i (i)}
+                <button
+                  type="button"
+                  aria-label={`${point.label}: ${format(point.value)}`}
+                  aria-pressed={point === active}
+                  onclick={() => (selected = i)}
+                  class="point"
+                  style:left={`${point.x}%`}
+                  style:top={`${point.y}%`}
+                  style:width={`min(32px, ${100 / (chart.points.length - 1)}%)`}
+                ></button>
+              {/each}
+            {/if}
           </div>
           <div class="text-muted-foreground col-start-2 flex justify-between gap-3 text-xs">
             <span>{chart.points[0].label}</span><span class="text-right">{chart.points[chart.points.length - 1].label}</span>
           </div>
         </div>
       {:else if chart}
-        <dl class="grid gap-3">
+        <dl class="grid max-h-96 gap-3 overflow-y-auto">
           {#each chart.points as point, i (i)}
             <div class="grid grid-cols-[1fr_auto] items-baseline gap-x-2 gap-y-1">
               <dt>{point.label}</dt>
@@ -111,6 +125,9 @@
 </figure>
 
 <style>
+  .plot:has(input:focus-visible) {
+    outline: 2px solid var(--ring);
+  }
   .metrics {
     grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
   }
