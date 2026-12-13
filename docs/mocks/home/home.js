@@ -1,6 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const paths = {
   plus: 'M12 5v14M5 12h14',
+  command: 'M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
   search: 'M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   spark: 'M10 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9M19 2v6m-3-3h6',
@@ -128,11 +129,112 @@ function dock() {
   const n = next();
   return `<footer>${btn('queue', `${icon('list')}<span>Queue<small>${group('Waiting').length} waiting · ${group('Done').length} done</small></span>`)}${n ? btn('open:' + n.id, `<span class="grow"><small>Next · ${n.state}</small><b>${n.name}</b></span>${icon('arrow')}`, 'nextMobile') : '<b class="grow">Caught up</b>'}</footer>`;
 }
+let homeQuery = '';
+let filterExpanded = '';
+let homePosition = 0;
+
 function toolbar() {
-  return `<header class="toolbar">${btn('home', '<img src="/pwa/icon-192.png" alt="">Pimote', 'logo phone')}<div class="space phone"></div>${btn('find', `${icon('search')}<span class="desktop grow">Find tasks, sessions, workspaces…</span><kbd class="desktop">Mod K</kbd>`, 'finder', 'Search')}${btn('manager', `${icon('spark')}<span class="desktop">Manager</span>`, '', 'Manager')}${glyph('apps', 'grid', 'Apps')}${glyph('settings', 'gear', 'Settings')}</header>`;
+  return `<header class="toolbar">${btn('home', '<img src="/pwa/icon-192.png" alt="">Pimote', 'logo phone')}<div class="space phone"></div>
+  <div class="finder">${icon('search')}<input id="homeQuery" aria-label="Search Home or ask Manager" autocomplete="off" enterkeyhint="send" placeholder="Search or ask Manager…" value="${escapeText(homeQuery)}">
+  <kbd class="desktop shortcut">/</kbd>${glyph('clearSearch', 'close', 'Clear search', 'clear')}${btn('askHome', icon('spark') + '<span class="desktop sendKey">↵</span><span class="phone">Ask</span>', 'ask', 'Ask Manager')}</div>
+  ${btn('find', icon('command') + '<span class="desktop">Mod K</span>', 'launcher', 'Command palette')}${glyph('manager', 'Parked', 'Manager history')}${glyph('apps', 'grid', 'Apps')}${glyph('settings', 'gear', 'Settings')}</header>`;
 }
-function sessionRows(id) {
-  const rows = historyFor(id).filter((s) => !s.archived || archives || getTask(id)?.archived);
+function section(title, entries) {
+  return entries.length ? `<section><h2>${title} ${count(entries.length)}</h2><div class="entries">${entries.join('')}</div></section>` : '';
+}
+function filterHome() {
+  const term = escapeText(homeQuery.trim()).toLowerCase();
+  const matches = (...values) => values.some((v) => v?.toLowerCase().includes(term));
+  const matchingSessions = (id) => historyFor(id).filter((s) => (archives || !s.archived || getTask(id)?.archived) && matches(s.name, s.message));
+  function groups(rows, renderRow, matchesRow) {
+    return rows.flatMap((row) => {
+      const conversations = matchingSessions(row.id);
+      if (!conversations.length && !matchesRow(row)) {
+        return [];
+      }
+      const history = conversations.length && filterExpanded !== row.id ? sessionRows(row.id, conversations) : '';
+      return [renderRow(row) + history];
+    });
+  }
+  const taskMatches = groups(
+    tasks.filter((t) => !t.archived || archives || tab === 'Archived'),
+    taskRow,
+    (t) => matches(t.name, locationName(t.owner)),
+  );
+  const primaryMatches = groups(
+    primaries.filter((p) => !p.archived || archives),
+    primaryRow,
+    (p) => matches(p.name, ownerPath(p), p.kind, ...p.tags),
+  );
+  const managers = matchingSessions('manager');
+  const appMatches = Array.from(
+    apps.filter((a) => matches(a, a.replaceAll(' ', '-'))),
+    (a) => btn('external', icon('grid') + a, 'appMatch outline'),
+  );
+  const content =
+    section('Tasks', taskMatches) +
+    section('Primary workspaces', primaryMatches) +
+    (managers.length ? `<section><h2>Manager</h2>${sessionRows('manager', managers)}</section>` : '') +
+    section('Apps', appMatches);
+  return `<div class="content filtered">${
+    content ||
+    `<div class="nothing"><p role="status">No matching tasks, workspaces, sessions or apps.</p>
+  ${btn('askHome', icon('spark') + '<span>Ask Manager “' + escapeText(homeQuery.trim()) + '”</span><kbd class="desktop">↵</kbd>', 'invitation')}</div>`
+  }</div>`;
+}
+function updateHome(value) {
+  const main = $('main');
+  if (!homeQuery.trim()) {
+    homePosition = main.scrollTop;
+  }
+  homeQuery = value;
+  filterExpanded = '';
+  if ($('#homeQuery').value !== value) {
+    $('#homeQuery').value = value;
+  }
+  main.innerHTML = home();
+  main.scrollTop = value.trim() ? 0 : homePosition;
+}
+function homeKeys(event) {
+  const key = event.key;
+  if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(key)) {
+    return;
+  }
+  event.preventDefault();
+  const selected = $('.filtered .highlight');
+  if (key === 'Escape') {
+    if (selected) {
+      selected.classList.remove('highlight');
+    } else if (homeQuery) {
+      updateHome('');
+    } else {
+      event.target.blur();
+    }
+    return;
+  }
+  if (!homeQuery.trim()) {
+    return;
+  }
+  if (key === 'Enter') {
+    if (selected) {
+      selected.click();
+    } else {
+      act('askHome');
+    }
+    return;
+  }
+  const rows = [...document.querySelectorAll('.filtered .taskrow,.filtered .primaryrow,.filtered .history .go,.filtered .appMatch')];
+  if (!rows.length) {
+    return;
+  }
+  const step = key === 'ArrowDown' ? 1 : -1;
+  const index = selected ? rows.indexOf(selected) + step : step === 1 ? 0 : rows.length - 1;
+  selected?.classList.remove('highlight');
+  const nextRow = rows[(index + rows.length) % rows.length];
+  nextRow.classList.add('highlight');
+  nextRow.scrollIntoView({ block: 'nearest' });
+}
+function sessionRows(id, rows = historyFor(id).filter((s) => !s.archived || archives || getTask(id)?.archived)) {
   return `<div class="history">${rows.map((s) => `<div class="line">${btn(`open:${s.id}`, `${icon('session')}<span class="grow">${s.name}</span><small>${s.archived ? 'Archived' : s.state} · ${s.age}</small>`, 'go')}${glyph(`options:${s.id}`, 'more', `Options for ${s.name}`)}</div>`).join('') || '<small>No sessions yet</small>'}</div>`;
 }
 function taskDetail(t) {
@@ -142,11 +244,11 @@ function taskDetail(t) {
 function taskRow(t) {
   const p = getPrimary(t.owner),
     n = historyFor(t.id).length,
-    open = expanded === t.id;
-  return `<div id="r-${t.id}" class="entry ${open ? 'selected' : ''}">${btn('expand:' + t.id, `${icon(open ? 'down' : 'right')}<span class="tile">${icon(t.archived ? 'archive' : t.base ? 'stack' : 'task')}</span><span class="grow"><b>${t.name}</b><small>${p.name}${t.base ? ' · Stacked' : t.shared ? ' · Shared member' : ''}</small></span>${t.ready && !t.archived ? '<span class="ready">Ready</span>' : ''}<span class="quantity">${icon('session')}${n}</span><small class="age">${t.age}</small>`, 'taskrow')}${open ? taskDetail(t) : ''}</div>`;
+    open = (homeQuery.trim() ? filterExpanded : expanded) === t.id;
+  return `<div id="r-${t.id}" class="entry ${open ? 'selected' : ''}">${btn('expand:' + t.id, `${icon(open ? 'down' : 'right')}<span class="tile">${icon(t.archived ? 'archive' : t.base ? 'stack' : 'task')}</span><span class="grow"><b>${t.name}</b><small>${p.name}${t.archived ? ' · Archived' : ''}${t.base ? ' · Stacked' : t.shared ? ' · Shared member' : ''}</small></span>${t.ready && !t.archived ? '<span class="ready">Ready</span>' : ''}<span class="quantity">${icon('session')}${n}</span><small class="age">${t.age}</small>`, 'taskrow')}${open ? taskDetail(t) : ''}</div>`;
 }
 function primaryRow(p) {
-  const open = expanded === p.id,
+  const open = (homeQuery.trim() ? filterExpanded : expanded) === p.id,
     n = forOwner(p.id).length;
   return `<div id="r-${p.id}" class="entry ${open ? 'selected' : ''}"><div class="line">${btn('expand:' + p.id, `${icon(open ? 'down' : 'right')}${icon(p.kind === 'team' ? 'hub' : p.kind)}<span class="grow"><b>${p.name} ${p.fav ? icon('star') : ''}</b><small>${p.archived ? 'Archived · ' : ''}${p.info}${n ? ' · ' + n + ' task' + (n === 1 ? '' : 's') : ''}</small></span>`, 'primaryrow')}${capable(p) ? btn('create:' + p.id, icon('plus') + 'New task', 'desktop text') : btn('start:' + p.id, 'New session', 'desktop text')}${glyph('manage:' + p.id, 'more', `Manage ${p.name}`)}</div>${open ? `<div class="detail"><small>${ownerPath(p)} · ${p.kind} ${p.tags.map((tag) => '#' + tag).join(' ')}</small><div class="actions">${capable(p) ? btn('create:' + p.id, 'New task', 'primary phone') : ''}${n ? btn('filter:' + p.id, 'Show tasks (' + n + ')', 'outline') : ''}${btn('start:' + p.id, capable(p) ? 'New session in primary' : 'New session', 'outline')}</div>${sessionRows(p.id)}</div>` : ''}</div>`;
 }
@@ -167,6 +269,9 @@ function directory() {
   }</div>${btn('workspace', icon('plus') + 'Create workspace', 'text')}</section>`;
 }
 function home() {
+  if (homeQuery.trim()) {
+    return filterHome();
+  }
   const owned = tasks.filter((t) => !owner || owner === t.owner);
   const lists = { Active: owned.filter((t) => !t.archived), Ready: owned.filter((t) => t.ready && !t.archived), Archived: owned.filter((t) => t.archived) };
   const rows = lists[tab];
@@ -201,10 +306,14 @@ function render() {
 }
 
 function dismiss() {
+  const returnToFilter = activeDialog === 'find' && homeQuery;
   activeDialog = '';
   stack = [];
   $('#overlay').replaceChildren();
   $('#app').inert = false;
+  if (returnToFilter) {
+    $('#homeQuery')?.focus();
+  }
 }
 function back() {
   const previous = stack.pop();
@@ -436,6 +545,7 @@ function start(id, message = '') {
   openSession(s);
 }
 function jump(id) {
+  homeQuery = '';
   dismiss();
   current = '';
   expanded = id;
@@ -497,7 +607,32 @@ function act(action, returning = false) {
       return openSession(s);
     case 'start':
       return start(id);
+    case 'clearSearch':
+      dismiss();
+      updateHome('');
+      $('#homeQuery').focus();
+      return;
+    case 'askHome': {
+      const text = escapeText(homeQuery.trim());
+      if (!text) {
+        return dismiss();
+      }
+      updateHome('');
+      return start('manager', text);
+    }
     case 'expand':
+      if (homeQuery.trim()) {
+        dismiss();
+        filterExpanded = filterExpanded === id ? '' : id;
+        const selected = $('.filtered .highlight');
+        $('main').innerHTML = home();
+        const row = $('#r-' + id + ' button');
+        if (selected) {
+          row.classList.add('highlight');
+        }
+        row.scrollIntoView({ block: 'nearest' });
+        return;
+      }
       expanded = expanded === id ? '' : id;
       break;
     case 'reveal':
@@ -516,6 +651,7 @@ function act(action, returning = false) {
         option('filter:', 'All workspaces') + Array.from(primaries.filter(capable), (w) => option('filter:' + w.id, w.name, ownerPath(w), 'repo')).join(''),
       );
     case 'filter':
+      homeQuery = '';
       owner = id;
       expanded = '';
       tab = 'Active';
@@ -769,6 +905,9 @@ function submit(event) {
   render();
 }
 $('#frame').addEventListener('click', (event) => {
+  if (event.target.closest('.finder') && !event.target.closest('button')) {
+    $('#homeQuery').focus();
+  }
   const target = event.target.closest('[data-act]');
   if (target) {
     if (target.matches('.moreActions')) {
@@ -785,6 +924,9 @@ $('#frame').addEventListener('click', (event) => {
 $('#frame').addEventListener('submit', submit);
 $('#frame').addEventListener('input', (event) => {
   const el = event.target;
+  if (el.id === 'homeQuery') {
+    return updateHome(el.value);
+  }
   if (el.id === 'query') {
     search = el.value;
     highlight = -1;
@@ -817,6 +959,16 @@ document.addEventListener('keydown', (event) => {
       act(command);
     }
     return;
+  }
+  if (!activeDialog && !current && !event.isComposing) {
+    if (event.target.id === 'homeQuery') {
+      return homeKeys(event);
+    }
+    if (k === '/' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.target.matches('input,textarea,select,[contenteditable]')) {
+      event.preventDefault();
+      $('#homeQuery').focus();
+      return;
+    }
   }
   if (k === 'Escape' && activeDialog) {
     event.preventDefault();
