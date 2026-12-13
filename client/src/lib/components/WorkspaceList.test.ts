@@ -4,6 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { listWorkspacesData } from '../../test/workspace-fixtures.js';
 import { onRotationLauncherRequest } from '#lib/launcher/rotation-launcher.js';
+import { homeNavigation } from '#lib/home/navigation.svelte.js';
 import type { HomeTarget } from '#lib/home/navigation.svelte.js';
 import type { WorkspaceInfo, RepoInfo, SessionInfo } from '@pimote/shared';
 
@@ -336,29 +337,22 @@ describe('workspace rows', () => {
     expect(target.querySelector('[title="1 open session"]')).not.toBeNull();
   });
 
-  it('opens directly to primary history and filters to open sessions on request', async () => {
+  it('keeps open sessions ahead of history even when they are older than the preview', async () => {
     const other = { ...idleSession, id: 'other', name: 'Other session', openUsers: ['Sam'] };
-    workspaceStore.sessions.set(alpha.path, [idleSession, activeSession, other]);
+    const history = Array.from({ length: 10 }, (_, i) => ({ ...idleSession, id: String(i), name: 'Past ' + i }));
+    workspaceStore.sessions.set(alpha.path, [...history, activeSession, other]);
     destroy = render();
     await tick();
-    expect(shows('Active session')).toBe(false);
     nameButton(alpha.path).click();
     await tick();
     expect(shows('Active session')).toBe(true);
-    expect(shows('Idle session')).toBe(true);
     expect(shows('Open · Sam')).toBe(true);
-    const openOnly = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Open only')!;
-    openOnly.click();
+    expect(target.textContent.indexOf('Other session')).toBeLessThan(target.textContent.indexOf('Past 0'));
+    expect(shows('Past 9')).toBe(false);
+    const more = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('more sessions'))!;
+    more.click();
     await tick();
-    expect(shows('Idle session')).toBe(false);
-    expect(shows('Active session')).toBe(true);
-    expect(shows('Other session')).toBe(true);
-    openOnly.click();
-    await tick();
-    expect(shows('Idle session')).toBe(true);
-    nameButton(alpha.path).click();
-    await tick();
-    expect(shows('Active session')).toBe(false);
+    expect(shows('Past 9')).toBe(true);
   });
 
   it('does not advertise archived tasks on primary workspaces', async () => {
@@ -376,12 +370,15 @@ describe('workspace rows', () => {
       destroy = render();
       await tick();
       expect(shows('2 tasks')).toBe(true);
+      target.querySelector<HTMLButtonElement>('button[aria-label="View 2 tasks in alpha"]')!.click();
+      await tick();
+      expect(homeNavigation.target).toEqual({ kind: 'tasks', primary: alpha.path });
+      homeNavigation.target = undefined;
       expect(shows('New task')).toBe(false);
       nameButton(alpha.path).click();
       await tick();
       expect(shows('Active tasks')).toBe(false);
-      expect(shows('Primary sessions')).toBe(true);
-      expect(shows('Original files')).toBe(true);
+      expect(shows('Active session')).toBe(true);
       target.querySelector<HTMLButtonElement>('button[aria-label="New task in alpha"]')!.click();
       expect(launch).toHaveBeenCalledWith({ view: 'create', primary: alpha.path });
       target.querySelector<HTMLButtonElement>('button[aria-label="New session in alpha"]')!.click();

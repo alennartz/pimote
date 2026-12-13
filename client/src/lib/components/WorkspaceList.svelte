@@ -53,7 +53,6 @@
   const searchExpanded = new SvelteSet<string>();
   const expandedPaths = $derived(searching ? searchExpanded : expanded);
   const expandedSessionLists = new SvelteSet<string>();
-  const openOnly = new SvelteSet<string>();
   const closedFolders = new SvelteSet<string>();
   let grouped = $state(false);
   let rowMenuPath = $state<string | null>(null);
@@ -273,12 +272,6 @@
     return activeSessionIds.has(session.id) || (session.openUsers ? session.openUsers.length > 0 : session.liveStatus != null);
   }
 
-  function listSessions(path: string, showDetails: boolean) {
-    if (!showDetails) return searching ? workspaceStore.matchingSessions(path) : [];
-    const sessions = workspaceStore.visibleSessions(path);
-    return !searching && openOnly.has(path) ? sessions.filter(isOpenSession) : sessions;
-  }
-
   let actionsMenuOpen = $state(false);
   let showArchiveAllDialog = $state(false);
 
@@ -423,9 +416,11 @@
   {@const name = displayName(workspace)}
   {@const details = !workspace.missing && expandedPaths.has(path)}
   {@const capable = workspace.taskCount !== undefined}
-  {@const sessions = listSessions(path, details)}
+  {@const sessions = details ? workspaceStore.visibleSessions(path) : searching ? workspaceStore.matchingSessions(path) : []}
+  {@const open = searching ? [] : sessions.filter(isOpenSession)}
+  {@const history = searching ? sessions : sessions.filter((session) => !isOpenSession(session))}
   {@const showAll = expandedSessionLists.has(path)}
-  {@const hiddenCount = sessions.length - MAX_SESSIONS_SHOWN}
+  {@const hiddenCount = history.length - MAX_SESSIONS_SHOWN}
   <div class="border-border/70 border-b {details ? 'bg-sidebar/70 rounded-[10px]' : ''}">
     <PrimaryWorkspaceHeader
       {workspace}
@@ -445,61 +440,51 @@
     />
     {#if details || sessions.length}
       <div class="pr-3 pb-3 pl-8 max-md:pr-2.5 max-md:pl-3">
-        {#if details}
-          <div class="flex items-center justify-between gap-2 pb-1">
-            <span class="text-muted-foreground min-w-0 text-xs wrap-anywhere">{path}</span>
-            {#if capable && !workspace.archived}
-              <button
-                class={link}
+        {#if details && !workspace.archived}
+          <div class="mb-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              class="max-md:h-11 max-md:flex-1"
+              title={`New session in ${name}${capable ? ' · original files' : ''}`}
+              aria-label="New session in {name}"
+              disabled={connection.status !== 'connected'}
+              onclick={() => void startSession(workspace)}
+            >
+              <Plus class="size-3.5" /> New session
+            </Button>
+            {#if capable}
+              <Button
+                variant="outline"
+                size="sm"
+                class="max-md:h-11 max-md:flex-1"
                 title="New task in {name}"
                 aria-label="New task in {name}"
                 disabled={connection.status !== 'connected'}
                 onclick={() => launchWorkspace({ view: 'create', primary: path })}
               >
                 <Plus class="size-3.5" /> New task
-              </button>
+              </Button>
             {/if}
           </div>
-          <div class="flex min-h-9 flex-wrap items-center gap-x-1.5 border-b max-md:min-h-11">
-            <div class="mr-auto py-1">
-              <h3 class="text-[13px] font-semibold">
-                {capable ? 'Primary sessions' : 'Sessions'}
-                <span class="text-muted-foreground ml-1 text-xs font-normal">{sessions.filter((session) => !session.archived).length}</span>
-              </h3>
-              {#if capable}<span class="text-muted-foreground block text-xs">Original files</span>{/if}
-            </div>
-            {#if !searching && (openOnly.has(path) || (sessions.some(isOpenSession) && sessions.some((s) => !isOpenSession(s))))}
-              <button
-                class="text-muted-foreground hover:bg-accent min-h-8 cursor-pointer rounded-md px-1.5 text-xs max-md:min-h-11"
-                aria-pressed={openOnly.has(path)}
-                onclick={() => toggle(openOnly, path)}
-              >
-                {openOnly.has(path) ? 'Show all' : 'Open only'}
-              </button>
-            {/if}
-            {#if !workspace.archived}
-              <button
-                class={link}
-                title={`New session in ${name}${capable ? ' · original files' : ''}`}
-                aria-label="New session in {name}"
-                disabled={connection.status !== 'connected'}
-                onclick={() => void startSession(workspace)}
-              >
-                <Plus class="size-3.5" /> New session
-              </button>
-            {/if}
-          </div>
-          {@const archivedCount = sessions.filter((session) => session.archived).length}
-          {#if archivedCount}<p class="text-muted-foreground py-1 text-xs">Also showing {archivedCount} archived</p>{/if}
         {/if}
-        <div class="mt-1 grid gap-1">
-          {#each showAll ? sessions : sessions.slice(0, MAX_SESSIONS_SHOWN) as session (session.id)}
-            <SessionItem {session} workspacePath={path} {onSessionSelect} />
-          {:else}
-            <p class="text-muted-foreground py-1 text-[13px]">{!searching && openOnly.has(path) ? 'No open sessions' : 'No sessions yet'}</p>
+        <div class="grid min-w-0 gap-1">
+          {#each open as session (session.id)}
+            <SessionItem {session} workspacePath={path} {onSessionSelect} compact />
           {/each}
+          {#if open.length && history.length}
+            <h3 class="text-muted-foreground px-2 pt-2 pb-1 text-xs font-medium">History</h3>
+          {/if}
+          {#each showAll ? history : history.slice(0, MAX_SESSIONS_SHOWN) as session (session.id)}
+            <SessionItem {session} workspacePath={path} {onSessionSelect} compact />
+          {/each}
+          {#if !sessions.length}
+            <p class="text-muted-foreground px-2 py-1 text-[13px]">{searching ? 'No matching sessions' : 'No sessions yet'}</p>
+          {/if}
           {#if hiddenCount > 0}
-            <button class="text-muted-foreground hover:bg-accent cursor-pointer rounded-md px-3 py-1.5 text-xs max-md:min-h-11" onclick={() => toggle(expandedSessionLists, path)}>
+            <button
+              class="text-primary hover:bg-accent cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium max-md:min-h-11"
+              onclick={() => toggle(expandedSessionLists, path)}
+            >
               {showAll ? 'Show fewer sessions' : `Show ${hiddenCount} more session${hiddenCount !== 1 ? 's' : ''}`}
             </button>
           {/if}
