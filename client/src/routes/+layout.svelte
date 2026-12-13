@@ -49,8 +49,9 @@
   import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
   import { resolveAppViewportHeight } from '#lib/app-viewport.js';
   import { onMount } from 'svelte';
+  import { createSessionHistory } from '#lib/session-navigation-history.js';
   import { afterNavigate } from '$app/navigation';
-  import { page } from '$app/state';
+  import { navigating, page } from '$app/state';
 
   let { children } = $props();
   let appShellEl: HTMLDivElement | undefined = $state();
@@ -70,7 +71,9 @@
 
   // Adopt empty views only once navigation commits: the registry leads the URL
   // by one tick when a session is opened from either page.
+  const sessionHistory = createSessionHistory();
   afterNavigate(() => {
+    sessionHistory.record(page.route.id, page.params.sessionId);
     if (page.route.id === '/') sessionRegistry.adoptHomeRoute();
     if (page.route.id === '/sessions') rotation.adoptIdleRoute();
     if (page.route.id === '/sessions/[sessionId]' && page.params.sessionId === sessionRegistry.viewedSessionId) sessionRegistry.clearViewNavigation();
@@ -314,6 +317,12 @@
     document.title = browserTitle;
   });
 </script>
+
+<svelte:window
+  onkeydown={(event) => {
+    if (!navigating.to && (sessionRoute || page.route.id === '/')) sessionHistory.keydown(event);
+  }}
+/>
 
 <HotkeysProvider>
   <div

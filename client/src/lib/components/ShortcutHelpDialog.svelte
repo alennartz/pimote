@@ -28,6 +28,8 @@
       title: 'Global',
       rows: [
         { keys: 'Mod+K', label: 'Open or close the launcher' },
+        { keys: 'ArrowLeft', label: 'Back in session history (desktop)' },
+        { keys: 'ArrowRight', label: 'Forward in session history (desktop)' },
         { keys: '?', label: 'Show or hide this shortcut map' },
       ],
     },
