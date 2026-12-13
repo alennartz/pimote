@@ -9,7 +9,7 @@
 // symlinks + `git init` + `.gitignore` + generated AGENTS.md).
 //
 // Covers, hard and without an LLM: the manager toolset registers by name
-// (nine direct tools plus two deferred theme tools, including the restored `pimote_disband_hub`; no `*_projects`
+// (workspace and session tools plus theme tools, including the restored `pimote_disband_hub`; no `*_projects`
 // or retired persona/search/repo/tree names survive),
 // pimote_find_workspaces returns complete WorkspaceInfo rows with schema defaults
 // (and the nature filter serves the team view; hub rows carry their member
@@ -269,9 +269,9 @@ async function main() {
     assert(tools.has(name), `tool registered: ${name}`);
   }
   assert(tools.get('pimote_set_theme')?.exposure === 'deferred', 'theme assignment is deferred');
-  assert(tools.get('pimote_theme_demo')?.exposure === 'deferred', 'theme demo is deferred');
-  assert(names.length === 11, `the toolset registers nine direct and two deferred tools (got: ${names.length})`);
-  assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === 9, 'the direct manager toolset remains nine tools');
+  assert(tools.get('pimote_theme_demo')?.exposure === 'model-only', 'theme demo is model-only');
+  assert(names.length === 11, `the fixture registers nine direct tools plus theme tools (got: ${names.length})`);
+  assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === 9, 'the fixture exposes the direct workspace and session tools');
   assert(!names.some((name) => name.includes('project')), `no registered tool name contains "project" (got: ${names.join(', ')})`);
   assert(
     !['pimote_list_projects', 'pimote_project_tree', 'pimote_create_persona', 'pimote_list_personas', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_workspace_tree'].some(
@@ -434,7 +434,7 @@ async function main() {
   const removeDirty = await tools.get('pimote_update_hub_members').execute('call-wt6', { hubPath: wtHubC, remove: [codeAC] });
   const dirtyOutcome = removeDirty.structuredContent?.results?.[0];
   assert(
-    removeDirty.isError !== true && dirtyOutcome?.outcome === 'error' && String(dirtyOutcome?.error ?? '').includes('uncommitted changes'),
+    removeDirty.isError === true && dirtyOutcome?.outcome === 'error' && String(dirtyOutcome?.error ?? '').includes('uncommitted changes'),
     'removing a dirty worktree member reports the clean-state error',
   );
   assert((await isWorktreeCheckout(checkout)) === true, 'the dirty member keeps its checkout on disk');

@@ -413,8 +413,57 @@ export async function main(options: StartOptions = {}) {
    *  WebSocket archive/open paths. */
   const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);
 
+  const resolveManagerRecord = async (sessionId: string, signal?: AbortSignal) => {
+    const slot = sessionManager.getSession(sessionId);
+    if (slot?.session.sessionFile) {
+      return { workspacePath: slot.workspacePath, sessionFilePath: slot.session.sessionFile };
+    }
+    const paths = [...(await workspaceRegistry.listLazy(signal)).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
+    const record = await resolveSessionAcrossWorkspaces(sessionRecords, paths, config.managerRoot, sessionId);
+    if (!record) {
+      throw new Error('Session record not found.');
+    }
+    return record;
+  };
+  const completionPath = async (sessionId: string, signal?: AbortSignal) => {
+    const record = await resolveManagerRecord(sessionId, signal);
+    if (sessionMetadataStore.isArchived(record.sessionFilePath)) {
+      throw new Error('The session is already archived.');
+    }
+    return record.workspacePath;
+  };
+  const notifyUnarchived = (sessionId: string, workspacePath: string, originalPath = workspacePath) => {
+    workspaceListing.invalidateSessionMetadata([...new Set([originalPath, workspacePath])]);
+    if (taskWorkspaces.getByPath(workspacePath)) {
+      rotation.changed(sessionId, workspacePath);
+    }
+    for (const handler of managerClientRegistryRef.current.values()) {
+      handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: false });
+    }
+  };
   const managerContext: ManagerToolContext = {
     taskWorkspaces,
+    taskIndex: (request) => workspaceListing.taskIndex(request),
+    completion: {
+      inspect: async (sessionId, signal) => rotation.inspectCompletion(await completionPath(sessionId, signal), sessionId),
+      accept: async ({ sessionId, scope, reviewToken }, signal) => rotation.acceptCompletion(await completionPath(sessionId, signal), sessionId, scope, reviewToken, signal),
+      unarchive: (sessionId, signal) =>
+        runManagerSessionOperation(sessionId, async () => {
+          const { workspacePath, sessionFilePath } = await resolveManagerRecord(sessionId, signal);
+          signal?.throwIfAborted();
+          const release = taskWorkspaces.beginOpen(workspacePath);
+          try {
+            const changed = sessionMetadataStore.isArchived(sessionFilePath);
+            if (changed) {
+              await sessionMetadataStore.setArchived(sessionFilePath, false);
+              notifyUnarchived(sessionId, workspacePath);
+            }
+            return { sessionId, workspacePath, changed };
+          } finally {
+            release();
+          }
+        }),
+    },
     sessions: {
       getAllSessions: () =>
         sessionManager.getAllSessions().map((slot) => ({
@@ -498,6 +547,11 @@ export async function main(options: StartOptions = {}) {
               );
               await archived(sessionId, resolved.workspacePath, transcriptPath);
               return { sessionId, outcome: slot ? 'open_slot_evicted' : 'archived' };
+            }).catch((error: unknown): SessionArchiveOutcome => {
+              if (sessionIds.length === 1) {
+                throw error;
+              }
+              return { sessionId, outcome: 'error', error: error instanceof Error ? error.message : String(error) };
             }),
           ),
         );
@@ -597,10 +651,7 @@ export async function main(options: StartOptions = {}) {
               }
               throw error;
             }
-            workspaceListing.invalidateSessionMetadata([...new Set([resolved.workspacePath, workspacePath])]);
-            for (const [, handler] of managerClientRegistryRef.current) {
-              handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: false });
-            }
+            notifyUnarchived(sessionId, workspacePath, resolved.workspacePath);
           }
           if (slot) {
             await WsHandler.broadcastSessionOpened(openedId, workspacePath, sessionManager, workspaceRegistry, managerClientRegistryRef.current, undefined, taskWorkspaces);

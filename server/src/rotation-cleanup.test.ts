@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RotationAction, RotationFact } from '../../shared/dist/index.js';
 import { RotationCleanup } from './rotation-cleanup.js';
+import { Rotation } from './rotation.js';
+import { UserProfiles } from './user-profiles.js';
 import { runSlotLifecycle } from './session-manager.js';
 import type { ManagedSlot } from './session-manager.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
@@ -118,6 +120,56 @@ describe('archiving from session rotation', () => {
     scope,
     revision: 'first',
     token: (await cleanup.summary(path))?.token,
+  });
+
+  it('accepts only reviewed Done work and guards the entire selected scope through final admission', async () => {
+    const { path } = await create();
+    const one = await record(path, 'one', 'done');
+    const two = await record(path, 'two', 'waiting');
+    const profiles = new UserProfiles(join(root, 'profiles.json'));
+    await profiles.load();
+    let participant: string | undefined;
+    const rotation = new Rotation({
+      profiles,
+      facts,
+      tasks: () => [],
+      emit: () => {},
+      participants: (ids) => (participant && ids.includes(participant) ? ['Alice'] : []),
+      cleanup,
+    });
+    const options = async () => (await rotation.inspectCompletion(path, 'one')).options;
+    expect((await rotation.inspectCompletion(path, 'two')).options).toEqual([
+      { scope: 'session', blocked: expect.any(String) },
+      { scope: 'task', blocked: expect.any(String) },
+    ]);
+    const [session, task] = await options();
+    expect(task.blocked).toMatch(/Done/);
+    facts.set('two', { phase: 'done', since: 2, revision: 'second' });
+    await expect(rotation.acceptCompletion(path, 'one', 'session', session.reviewToken!)).rejects.toThrow(/changed/);
+    participant = 'two';
+    const [allowed, denied] = await options();
+    expect(denied.blocked).toMatch(/queue/);
+    await rotation.acceptCompletion(path, 'one', 'session', allowed.reviewToken!);
+    expect(metadata.isArchived(one)).toBe(true);
+    expect(metadata.isArchived(two)).toBe(false);
+    participant = undefined;
+    const [last, whole] = (await rotation.inspectCompletion(path, 'two')).options;
+    expect(last.blocked).toMatch(/entire task/);
+    const accept = () => rotation.acceptCompletion(path, 'two', 'task', whole.reviewToken!);
+    const commit = cleanup.commit.bind(cleanup);
+    cleanup.commit = (...args) => {
+      participant = 'two';
+      return commit(...args);
+    };
+    await expect(accept()).rejects.toThrow(/queue/);
+    expect(metadata.isArchived(two)).toBe(false);
+    await tasks.verify(path);
+    participant = undefined;
+    cleanup.commit = commit;
+    await accept();
+    expect(metadata.isArchived(two)).toBe(true);
+    expect(tasks.isArchived(path)).toBe(true);
+    expect(profiles.summaries()).toHaveLength(0);
   });
 
   it('archives only the selected session in a primary workspace, never the repository or its tasks', async () => {

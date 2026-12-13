@@ -61,7 +61,7 @@ Sources supply their own `path`. Use canonical paths: a source that lists a syml
 
 ## Finding and curating workspaces
 
-`pimote_find_workspaces` searches names, persona display names, paths, and tags. Filter by `nature` (`code` or `persona`) and `hub` independently: `nature: "persona", hub: true` selects teams. The dashboard also searches session names and first messages. In the manager, use `pimote_find_sessions` for those and `pimote_find_tasks` for tasks under a primary.
+`pimote_find_workspaces` searches names, persona display names, paths, and tags. Filter by `nature` (`code` or `persona`) and `hub` independently: `nature: "persona", hub: true` selects teams. The dashboard also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 

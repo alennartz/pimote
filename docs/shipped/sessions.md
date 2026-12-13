@@ -154,7 +154,11 @@ After a session reopens from its file, the call summaries remain. The individual
 
 `pimote_resume_session` reopens the original record and clears its archive flag. It returns `resumed`, `already_open`, or `not_found`, and it never creates a replacement session.
 
-`pimote_archive_sessions` marks records archived without deleting them, then closes idle runtimes. Use the session queue for conversations open by connected users. Busy sessions cannot be archived this way. Outcomes are `archived`, `open_slot_evicted`, and `not_found`.
+`pimote_archive_sessions` marks records archived without deleting them, then closes idle runtimes. Use the session queue for conversations open by connected users. Busy sessions cannot be archived this way. Outcomes are `archived`, `open_slot_evicted`, and `not_found`. A batch can also return `error` for individual sessions without undoing successful archives. This does not retire task checkouts.
+
+`pimote_unarchive_session { sessionId }` clears the archive flag without opening a runtime or adding the session to anyone’s rotation. Restore an archived task first.
+
+To accept Done work, call `pimote_inspect_completion { sessionId }`. Review the remaining task sessions and choose an available scope. Pass that option’s `scope` (`session` or `task`) and `reviewToken` with `sessionId` to `pimote_accept_completion`. Task scope archives all remaining sessions and removes dedicated worktrees, including ignored files. If work changes, inspect again. Connected participants or pending shared archives require the session queue.
 
 ## Fork from a message
 

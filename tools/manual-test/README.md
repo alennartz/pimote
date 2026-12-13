@@ -486,7 +486,7 @@ stub pi `ExtensionAPI`, then executes the tools through a real
 and activity guard, and hubs built by the real `createHub` (symlink hub:
 mkdir + absolute member symlinks + `git init` + root-anchored `.gitignore` +
 generated `AGENTS.md`). Asserts, without any LLM: the registered names include
-the nine direct tools and two deferred theme tools, including `pimote_disband_hub`
+the workspace and session tools, including `pimote_disband_hub`, plus deferred theme assignment and model-only preview
 (no `*_projects`, no retired
 persona/search/repo/tree names), `pimote_find_workspaces` returns complete
 WorkspaceInfo rows with schema defaults (hub rows carry their member repos and

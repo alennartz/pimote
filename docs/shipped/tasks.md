@@ -32,6 +32,10 @@ pimote_find_tasks { primary: "/srv/repos/platform" }
 
 Use checkout names from `pimote_task_choices`. Pass `basedOn` with a task ID to preview or create a stack. If the first session fails to open, the task remains available. Pass its `path` as `workspacePath` to `pimote_start_session`, or a saved `sessionId` to `pimote_resume_session`.
 
+Use `pimote_search_tasks` across primaries. Filter with `query`, `primary`, or `tab` (`active` includes ready tasks, `ready` shows cleanup candidates, `archived` shows retired tasks). Set `includeArchived: true` to include archived results in a general search. If `truncated` is true, pass `nextOffset` as `offset` for the next page.
+
+For checkout details and session IDs, pass `primary` and an optional `taskId` to `pimote_find_tasks`. Read a conversation with `pimote_task_transcript { taskId, sessionId }` without reopening it, even after cleanup.
+
 ## Ready, archive, and restore
 
 In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. For the last Done session this is the only completion action. A swipe reveals the task button but never activates it. Closed, unarchived sessions still count.
@@ -48,3 +52,10 @@ On the **Cleanup** tab, use the trash icon for one task or **Clean up all** for 
 Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup from Home does not change session archive flags.
 
 **Restore task** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. Restore before resuming a session.
+
+### Manager actions
+
+- `pimote_isolate_task_checkout { taskId, name, branch }` gives one shared repository its own checkout. Close the task’s sessions first.
+- `pimote_mark_task_ready { taskId }` queues manual cleanup. Supply `landed: [{ name, commit }]` for squash merges. `pimote_reopen_task { taskId }` undoes readiness and clears recorded landed commits.
+- `pimote_archive_tasks { primary, taskIds }` removes dedicated worktrees for the selected ready tasks. Review each result: a skipped task has a reason, and successful removals are not rolled back. To accept Done work and archive its sessions together, use [session completion](sessions.md#start-resume-archive) instead.
+- `pimote_restore_task { taskId }` recreates an archived task without opening a session. For unavailable commits, supply `replacements: [{ name, ref }]` with a branch or full commit ID.

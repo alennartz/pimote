@@ -1,33 +1,15 @@
+import { compile } from '@earendil-works/pi-schema';
+import type { JsonSchema } from '@earendil-works/pi-schema';
 import { describe, expect, it, vi } from 'vitest';
 import { createManagerExtension } from './extension.js';
-import type { ManagerToolContext } from './types.js';
-
-type UserSummary = { name: string; sessionCount: number };
-type ThemeAssignment = {
-  user: string;
-  selectedThemeId: string | null;
-  activeThemeId: string;
-  themeName: string;
-  colorScheme: 'light' | 'dark';
-  source: 'builtin' | 'extension' | 'user';
-};
-type ThemeDemoBundle = {
-  folderPath: string;
-  title: string;
-  themeIds: Array<string>;
-  diagnostics: Array<{ path: string; message: string; themeId?: string; source?: 'builtin' | 'extension' | 'user' }>;
-};
-
-type ThemePort = {
-  listKnownUsers: () => Array<UserSummary>;
-  setKnownUserTheme: (user: string, themeId: string | null) => Promise<ThemeAssignment>;
-  prepareDemo: (themeFile: string) => Promise<ThemeDemoBundle>;
-};
+import type { ManagerThemeAssignment as ThemeAssignment, ManagerThemeDemoBundle as ThemeDemoBundle, ManagerThemePort as ThemePort, ManagerToolContext } from './types.js';
 
 type FakeTool = {
   name: string;
   exposure?: string;
-  parameters: { additionalProperties?: boolean; properties?: Record<string, unknown> };
+  parameters: JsonSchema;
+  prepareArguments: (args: unknown) => object;
+  outputSchema: JsonSchema;
   execute: (...args: Array<unknown>) => Promise<{ structuredContent: any; isError?: boolean }>;
 };
 
@@ -86,7 +68,7 @@ function assignment(user: string, selectedThemeId: string | null): ThemeAssignme
 }
 
 describe('manager theme tools', () => {
-  it('registers theme tools as deferred and activates tool search after all extensions load', async () => {
+  it('keeps assignment discoverable and restricts preview orchestration to the model', async () => {
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => []),
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
@@ -95,7 +77,7 @@ describe('manager theme tools', () => {
     const fake = registerThemeTools(themePort);
 
     expect(toolNamed(fake.tools, 'pimote_set_theme').exposure).toBe('deferred');
-    expect(toolNamed(fake.tools, 'pimote_theme_demo').exposure).toBe('deferred');
+    expect(toolNamed(fake.tools, 'pimote_theme_demo').exposure).toBe('model-only');
     expect(fake.sessionStart).toBeDefined();
 
     await fake.sessionStart?.();
@@ -113,7 +95,8 @@ describe('manager theme tools', () => {
     const result = await tool.execute('call-1', { user: 'alice', themeId: 'pimote/dark' }, undefined, undefined, {});
 
     expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('alice', 'pimote/dark');
-    expect(result.structuredContent).toEqual(assignment('alice', 'pimote/dark'));
+    expect(result.structuredContent).toMatchObject(assignment('alice', 'pimote/dark'));
+    expect(compile(tool.outputSchema).errors(result.structuredContent)).toEqual([]);
     expect(result.isError).toBeUndefined();
   });
 
@@ -125,9 +108,27 @@ describe('manager theme tools', () => {
     };
     const tool = toolNamed(registerThemeTools(themePort).tools, 'pimote_set_theme');
 
-    await tool.execute('call-1', { themeId: 'pimote/dark' }, undefined, undefined, {});
+    const args = tool.prepareArguments({ themeId: 'pimote/dark' });
+    expect(compile(tool.parameters).errors(args)).toEqual([]);
+    await tool.execute('call-1', args, undefined, undefined, {});
 
     expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('default', 'pimote/dark');
+  });
+
+  it('only clears a saved preference for an explicit null ID', async () => {
+    const themePort: ThemePort = {
+      listKnownUsers: () => [{ name: 'default', sessionCount: 1 }],
+      setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
+      prepareDemo: vi.fn(),
+    };
+    const tool = toolNamed(registerThemeTools(themePort).tools, 'pimote_set_theme');
+    expect(() => tool.prepareArguments({ user: null, themeId: '' })).toThrow();
+    expect(() => tool.prepareArguments({ user: null })).toThrow();
+    expect(() => tool.prepareArguments({ user: '', themeId: null })).toThrow();
+    const args = tool.prepareArguments({ user: null, themeId: null });
+    const result = await tool.execute('clear', args);
+    expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('default', null);
+    expect(result.structuredContent).toMatchObject({ selectedThemeId: null, activeThemeId: 'pimote/light', error: null });
   });
 
   it('rejects an explicitly blank user even when default is the sole known user', async () => {
@@ -203,6 +204,57 @@ describe('manager theme tools', () => {
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ users, error: expect.stringMatching(/unknown theme/i) });
+    expect(compile(tool.outputSchema).errors(result.structuredContent)).toEqual([]);
+  });
+
+  it('does not start a mutation on an aborted turn or host a cancelled preview', async () => {
+    const abort = new AbortController();
+    const themePort: ThemePort = {
+      listKnownUsers: vi.fn(),
+      setKnownUserTheme: vi.fn(),
+      prepareDemo: vi.fn(async () => {
+        abort.abort('cancelled');
+        return { folderPath: '/tmp/demo', title: 'Demo', themeIds: ['draft'], diagnostics: [] };
+      }),
+    };
+    const { tools } = registerThemeTools(themePort);
+    const executeTool = vi.fn();
+    await expect(toolNamed(tools, 'pimote_theme_demo').execute('preview', { path: '/tmp/draft.json' }, abort.signal, undefined, { executeTool })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await expect(toolNamed(tools, 'pimote_set_theme').execute('clear', { user: 'alice', themeId: null }, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(themePort.listKnownUsers).not.toHaveBeenCalled();
+    expect(themePort.setKnownUserTheme).not.toHaveBeenCalled();
+  });
+
+  it('reports a committed preference even if the turn was cancelled during the write', async () => {
+    const abort = new AbortController();
+    const { tools } = registerThemeTools({
+      listKnownUsers: () => [{ name: 'alice', sessionCount: 1 }],
+      setKnownUserTheme: async (user, themeId) => {
+        abort.abort();
+        return assignment(user, themeId);
+      },
+      prepareDemo: vi.fn(),
+    });
+    const result = await toolNamed(tools, 'pimote_set_theme').execute('save', { user: 'alice', themeId: 'pimote/dark' }, abort.signal);
+    expect(result.structuredContent).toMatchObject({ user: 'alice', selectedThemeId: 'pimote/dark', error: null });
+  });
+
+  it('preserves draft diagnostics and valid theme IDs when hosting fails', async () => {
+    const diagnostic = { path: '/tmp/draft.json', message: 'Invalid palette' };
+    const { tools } = registerThemeTools({
+      listKnownUsers: vi.fn(),
+      setKnownUserTheme: vi.fn(),
+      prepareDemo: async () => ({ folderPath: '/tmp/demo', title: 'Demo', themeIds: ['draft'], diagnostics: [diagnostic] }),
+    });
+    const executeTool = async () => ({ isError: true, result: { structuredContent: { error: 'Host unavailable' } } });
+    const tool = toolNamed(tools, 'pimote_theme_demo');
+    const result = await tool.execute('preview', { path: '/tmp/draft.json' }, undefined, undefined, { executeTool });
+    expect(result.isError).toBe(true);
+    expect(compile(tool.outputSchema).errors(result.structuredContent)).toEqual([]);
+    expect(result.structuredContent).toMatchObject({ error: expect.stringContaining('Host unavailable'), diagnostics: [diagnostic], themeIds: ['draft'] });
   });
 
   it('prepares a theme demo and delegates bundle hosting to the existing static-host tool', async () => {
@@ -229,7 +281,9 @@ describe('manager theme tools', () => {
 
     expect(themePort.prepareDemo).toHaveBeenCalledWith('/tmp/draft.json', undefined);
     expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(compile(tool.outputSchema).errors(result.structuredContent)).toEqual([]);
     expect(result.structuredContent).toEqual({
+      error: null,
       slug: 'theme-demo',
       url: '/s/theme-demo/',
       themeIds: bundle.themeIds,

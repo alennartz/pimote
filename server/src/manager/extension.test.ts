@@ -49,6 +49,16 @@ const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_find_tasks',
   'pimote_task_choices',
   'pimote_create_task',
+  'pimote_search_tasks',
+  'pimote_task_transcript',
+  'pimote_isolate_task_checkout',
+  'pimote_mark_task_ready',
+  'pimote_reopen_task',
+  'pimote_archive_tasks',
+  'pimote_restore_task',
+  'pimote_inspect_completion',
+  'pimote_accept_completion',
+  'pimote_unarchive_session',
   'pimote_create_workspace',
   'pimote_update_workspace',
   'pimote_update_hub_members',
@@ -58,6 +68,8 @@ const MANAGER_TOOL_NAMES = [...MANAGER_DIRECT_TOOL_NAMES, 'pimote_set_theme', 'p
 
 function spyPorts() {
   return {
+    completion: { inspect: vi.fn(), accept: vi.fn(), unarchive: vi.fn() },
+    taskIndex: vi.fn(),
     taskWorkspaces: {
       request: vi.fn(async (_request: TaskRequest): Promise<TaskResult> => ({})),
       paths: (): Array<string> => [],
@@ -212,13 +224,10 @@ describe('createManagerExtension()', () => {
 });
 
 describe('pimote_find_workspaces', () => {
-  it('declares the complete WorkspaceInfo schema: all fields, defaults on the defaulted ones', () => {
+  it('declares the complete WorkspaceInfo schema', () => {
     const toolDefs = register(spyPorts());
     const schema = toolNamed(toolDefs, 'pimote_find_workspaces').outputSchema;
 
-    // Every WorkspaceInfo field is declared, and the defaulted fields are marked
-    // `default` so the wire row is self-describing. The payload is the spill
-    // envelope: `workspaces` rows plus the optional spill pointer.
     const properties = schema.properties.workspaces.items.properties;
     for (const field of [
       'path',
@@ -671,7 +680,7 @@ describe('pimote_archive_sessions', () => {
   it('rejects an empty id list before calling the session port', async () => {
     const ports = spyPorts();
     const tool = toolNamed(register(ports), 'pimote_archive_sessions');
-    expect(tool.parameters.properties.sessionIds).not.toHaveProperty('minItems');
+    expect(Value.Check(tool.parameters, { sessionIds: [] })).toBe(false);
 
     const result = (await tool.execute('call-1', { sessionIds: [] }, undefined, undefined, {})) as ToolResult;
 
@@ -999,6 +1008,7 @@ describe('pimote_update_hub_members', () => {
       {},
     )) as ToolResult;
 
+    expect(result.isError).toBe(true);
     // Removals first, then additions — a same-name swap works in one call.
     expect(calls).toEqual(['remove:/w/old', 'add:/w/api', 'add:/w/ghost']);
     expect(result.structuredContent.results).toEqual([
@@ -1070,7 +1080,7 @@ describe('list tool spill guard', () => {
     expect(Value.Check(toolNamed(register(ports), 'pimote_find_workspaces').outputSchema, result.structuredContent)).toBe(true);
   });
 
-  it('spills rows past the inline budget: inline prefix, JSONL remainder, path and jq hint in the payload', async () => {
+  it('spills rows past the inline budget: inline prefix, complete JSONL, path and jq hint in the payload', async () => {
     const ports = spyPorts();
     ports.workspaces.list.mockResolvedValue(bulkWorkspaces(30));
 
@@ -1084,15 +1094,14 @@ describe('list tool spill guard', () => {
     expect(inline.length).toBeLessThan(30);
     const spill = view.spill!;
     expect(spill.file).toContain('pimote_find_workspaces');
-    expect(spill.rows).toBe(30 - inline.length);
+    expect(spill.rows).toBe(30);
     expect(spill.hint).toContain('jq');
     expect(spill.hint).toContain(spill.file);
     const contents = await readFile(spill.file, 'utf8');
     expect(spill).toHaveProperty('bytes', Buffer.byteLength(contents));
     const lines = contents.trim().split('\n');
     expect(lines).toHaveLength(spill.rows);
-    // The remainder continues exactly where the inline prefix stopped.
-    expect(JSON.parse(lines[0]).path).toBe(`/w/bulk-${inline.length}`);
+    expect(lines.map((line) => JSON.parse(line))).toEqual(result.structuredContent.workspaces);
     // details carries the truncation metadata, never a row copy.
     expect(result.details).toEqual({ totalRows: 30, inlineRows: inline.length, spill: { file: spill.file, rows: spill.rows } });
     expect(Value.Check(toolNamed(register(ports), 'pimote_find_workspaces').outputSchema, result.structuredContent)).toBe(true);
@@ -1108,9 +1117,9 @@ describe('list tool spill guard', () => {
     expect(result.structuredContent.sessions).toHaveLength(60);
     const view = JSON.parse(result.content[0].text) as { sessions: Array<unknown>; spill?: { file: string; rows: number } };
     expect(view.sessions.length).toBeLessThan(60);
-    expect(view.spill!.rows).toBe(60 - view.sessions.length);
+    expect(view.spill!.rows).toBe(60);
     const lines = (await readFile(view.spill!.file, 'utf8')).trim().split('\n');
-    expect(JSON.parse(lines[0]).id).toBe(`s${view.sessions.length}`);
+    expect(lines.map((line) => JSON.parse(line))).toEqual(result.structuredContent.sessions);
     expect(result.details).toEqual({ totalRows: 60, inlineRows: view.sessions.length, spill: { file: view.spill!.file, rows: view.spill!.rows } });
   });
 
@@ -1142,20 +1151,31 @@ describe('list tool spill guard', () => {
     }
   });
 
-  it('keeps a single oversized row inline with no spill file', async () => {
+  it('bounds even a single oversized row while preserving the full result', async () => {
     const ports = spyPorts();
     ports.workspaces.list.mockResolvedValue(bulkWorkspaces(1, 20_000));
 
     const result = await executeWorkspaces(ports);
 
     expect(result.structuredContent.workspaces).toHaveLength(1);
-    // A single monster row stays fully inline: no spill pointer; details reports the counts.
-    expect(JSON.parse(result.content[0].text).spill).toBeUndefined();
-    expect(result.details).toEqual({ totalRows: 1, inlineRows: 1 });
+    const view = JSON.parse(result.content[0].text);
+    expect(view.workspaces).toEqual([]);
+    expect(JSON.parse(await readFile(view.spill.file, 'utf8'))).toEqual(result.structuredContent.workspaces[0]);
+    expect(result.details).toMatchObject({ totalRows: 1, inlineRows: 0 });
   });
 });
 
 describe('list tool interruption', () => {
+  it('does not start a mutation after the caller cancels', async () => {
+    const ports = spyPorts();
+    const tools = register(ports);
+    const cancelled = AbortSignal.abort();
+    await expect(toolNamed(tools, 'pimote_archive_sessions').execute('c', { sessionIds: ['s1'] }, cancelled)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(toolNamed(tools, 'pimote_update_workspace').execute('c', { workspacePath: '/w/a', archived: true }, cancelled)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(ports.sessions.archiveSessions).not.toHaveBeenCalled();
+    expect(ports.workspaces.update).not.toHaveBeenCalled();
+  });
+
   it('threads the tool signal into the workspace listing port', async () => {
     const ports = spyPorts();
     const controller = new AbortController();

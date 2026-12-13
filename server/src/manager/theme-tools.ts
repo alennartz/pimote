@@ -1,303 +1,171 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { nullable, opt, str } from '@earendil-works/pi-schema';
-import { Type } from 'typebox';
-import type { ThemeDiagnostic, UserSummary } from '../../../shared/dist/index.js';
-import { jsonToolResult, errorToolResult } from '../tool-result.js';
-import type { JsonToolResult } from '../tool-result.js';
+import { arr, compile, int, nullable, obj, oneOf, str } from '@earendil-works/pi-schema';
+import type { Static } from '@earendil-works/pi-schema';
+import type { UserSummary } from '../../../shared/dist/index.js';
 import { toolObject } from '../tool-parameters.js';
+import { jsonToolResult } from '../tool-result.js';
+import type { JsonToolResult } from '../tool-result.js';
+import { spillRows } from './spill.js';
 import type { ManagerThemeAssignment, ManagerThemeDemoBundle, ManagerToolContext } from './types.js';
 
-const UserSummarySchema = Type.Object({
-  name: Type.String(),
-  sessionCount: Type.Integer({ minimum: 0 }),
+const SetThemeParameters = toolObject({
+  user: nullable(str({ minLength: 1 }), { description: 'Known Pimote username; null selects “default” only if no other user exists.' }),
+  themeId: nullable(str({ minLength: 1 }), { description: 'Available theme ID, or null to clear the override and follow the server default.' }),
 });
 
-const ThemeAssignmentSchema = Type.Object({
-  user: Type.String(),
-  selectedThemeId: Type.Union([Type.String(), Type.Null()]),
-  activeThemeId: Type.String(),
-  themeName: Type.String(),
-  colorScheme: Type.Union([Type.Literal('light'), Type.Literal('dark')]),
-  source: Type.Union([Type.Literal('builtin'), Type.Literal('extension'), Type.Literal('user')]),
+const ThemeSource = oneOf(['builtin', 'extension', 'user']);
+const SetThemeOutput = obj({
+  user: nullable(str()),
+  selectedThemeId: nullable(str()),
+  activeThemeId: nullable(str()),
+  themeName: nullable(str()),
+  colorScheme: nullable(oneOf(['light', 'dark'])),
+  source: nullable(ThemeSource),
+  error: nullable(str()),
+  users: arr(obj({ name: str(), sessionCount: int({ minimum: 0 }) })),
 });
 
-const ThemeUserErrorSchema = Type.Object({
-  error: Type.String(),
-  users: Type.Array(UserSummarySchema),
+const DemoOutput = obj({
+  slug: nullable(str()),
+  url: nullable(str()),
+  themeIds: arr(str()),
+  diagnostics: arr(obj({ path: str(), message: str(), themeId: nullable(str()), source: nullable(ThemeSource) })),
+  error: nullable(str()),
 });
 
-const ThemeDiagnosticSchema = Type.Object({
-  path: Type.String(),
-  message: Type.String(),
-  themeId: Type.Optional(Type.String()),
-  source: Type.Optional(Type.Union([Type.Literal('builtin'), Type.Literal('extension'), Type.Literal('user')])),
-});
+const themeArguments = compile(SetThemeParameters);
 
-const ThemeDemoSuccessSchema = Type.Object({
-  slug: Type.String(),
-  url: Type.String(),
-  themeIds: Type.Array(Type.String()),
-  diagnostics: Type.Array(ThemeDiagnosticSchema),
-});
-
-const ThemeDemoErrorSchema = Type.Object({
-  error: Type.String(),
-  diagnostics: Type.Optional(Type.Array(ThemeDiagnosticSchema)),
-});
-
-const SetThemeParametersSchema = toolObject({
-  user: opt(str({ description: 'Known Pimote username. Omit only when the known-user list contains exactly the default user.' })),
-  themeId: nullable(str({ description: 'Available theme ID to save for the user; null clears the saved override and follows the server default.' })),
-});
-
-const ThemeDemoParametersSchema = toolObject({
-  path: str({ description: 'Absolute or ~-prefixed path to a version 1 theme file. Every valid theme in the file appears in the hosted preview.' }),
-});
-
-const MAX_MODEL_USERS = 100;
-const MAX_MODEL_DIAGNOSTICS = 50;
-const MAX_MODEL_THEME_IDS = 100;
-
-interface UserErrorInlinePayload {
-  error: string;
-  users: Array<UserSummary>;
-  warning?: string;
-}
-
-interface ThemeErrorInlinePayload {
-  error: string;
-  diagnostics: Array<ThemeDiagnostic>;
-  warning?: string;
-}
-
-interface ThemeDemoRegistration {
-  slug: string;
-  url: string;
-}
-
-interface ThemeDemoModelView extends ThemeDemoRegistration {
-  themeIds: Array<string>;
-  diagnostics: Array<ThemeDiagnostic>;
-  warning?: string;
-}
-
-interface ThemeDemoArguments {
-  slug: string;
-  folder: string;
-  title: string;
-  tag: string;
-  color: string;
-}
-
-type NestedToolResult = {
-  isError?: boolean;
-  result?: {
-    isError?: boolean;
-    structuredContent?: unknown;
-    content?: Array<{ type?: string; text?: string }>;
-  };
-  structuredContent?: unknown;
-  content?: Array<{ type?: string; text?: string }>;
-};
-
-type ToolExecutionContext = {
-  executeTool?: (name: string, args: unknown, options?: { signal?: AbortSignal }) => Promise<NestedToolResult>;
-};
-
-function knownUserError(message: string, users: ReadonlyArray<UserSummary>): JsonToolResult {
-  const payload = { error: message, users: users.map((user) => ({ ...user })) };
-  const inlineUsers = payload.users.slice(0, MAX_MODEL_USERS);
-  const inlinePayload: UserErrorInlinePayload = { error: message, users: inlineUsers };
-  if (inlineUsers.length < payload.users.length) {
-    inlinePayload.warning = `Showing ${inlineUsers.length} of ${payload.users.length} known users.`;
+function prepareThemeArguments(args: unknown): Static<typeof SetThemeParameters> {
+  const input = args && typeof args === 'object' && !Array.isArray(args) ? { user: null, ...args } : args;
+  // Coercing an empty ID to null would clear the user's saved preference.
+  if (!themeArguments.check(input)) {
+    throw new Error('Expected a nonempty themeId or null and a nonempty username or null.');
   }
-  return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify(inlinePayload),
-      },
-    ],
-    details: { totalUsers: payload.users.length, inlineUsers: inlineUsers.length },
-    structuredContent: payload,
-    isError: true,
-  };
+  return input;
 }
 
-function resolveKnownUser(requested: unknown, users: ReadonlyArray<UserSummary>): { user: string } | { error: string; users: Array<UserSummary> } {
-  const snapshot = users.map((user) => ({ ...user }));
-  if (requested !== undefined) {
-    const name = typeof requested === 'string' ? requested.trim() : '';
-    if (name !== '' && users.some((user) => user.name === name)) {
-      return { user: name };
-    }
-    return { error: `Unknown user ${JSON.stringify(name)}. Specify a known user.`, users: snapshot };
+function checkAbort(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Theme operation aborted', 'AbortError');
   }
-  if (users.length === 1 && users[0]?.name === 'default') {
-    return { user: 'default' };
+}
+
+function failureMessage(error: unknown, signal?: AbortSignal): string {
+  checkAbort(signal);
+  if (error instanceof Error && error.name === 'AbortError') {
+    throw error;
   }
-  return {
-    error: users.length === 0 ? 'No known users are available. Specify a known user.' : 'Specify a known user because the target is ambiguous.',
-    users: snapshot,
-  };
+  return error instanceof Error ? error.message : String(error);
 }
 
-function nestedResult(result: NestedToolResult): NonNullable<NestedToolResult['result']> | NestedToolResult {
-  return result.result ?? result;
+async function themeResult(payload: Static<typeof SetThemeOutput> | Static<typeof DemoOutput>): Promise<JsonToolResult> {
+  const tool = 'users' in payload ? 'pimote_set_theme' : 'pimote_theme_demo';
+  const { spill, warning } = await spillRows(tool, [payload]);
+  const modelView = spill || warning ? { success: payload.error === null, spill, warning } : payload;
+  const result = jsonToolResult(payload, { modelView, details: spill });
+  return payload.error === null ? result : { ...result, isError: true };
 }
 
-function isPlainObject(value: unknown): value is object {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function userError(error: string, users: Array<UserSummary>): Promise<JsonToolResult> {
+  return themeResult({ user: null, selectedThemeId: null, activeThemeId: null, themeName: null, colorScheme: null, source: null, error, users });
 }
 
-function nestedErrorMessage(result: NestedToolResult): string {
-  const nested = nestedResult(result);
-  const structured: unknown = nested.structuredContent;
-  if (isPlainObject(structured) && 'error' in structured && typeof structured.error === 'string') {
-    return structured.error;
-  }
-  const text = nested.content?.find((item) => item.type === 'text')?.text;
-  return text ?? 'static host rejected the bundle';
+function demoResult(error: string | null, bundle?: ManagerThemeDemoBundle, registration?: { slug: string; url: string }): Promise<JsonToolResult> {
+  return themeResult({
+    slug: registration?.slug ?? null,
+    url: registration?.url ?? null,
+    themeIds: bundle?.themeIds ?? [],
+    diagnostics: (bundle?.diagnostics ?? []).map(({ path, message, themeId, source }) => ({ path, message, themeId: themeId ?? null, source: source ?? null })),
+    error,
+  });
 }
 
-function hostedRegistration(value: unknown): ThemeDemoRegistration | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-  const candidate = value as { slug?: unknown; url?: unknown };
-  if (typeof candidate.slug !== 'string' || typeof candidate.url !== 'string') {
-    return undefined;
-  }
-  return { slug: candidate.slug, url: candidate.url };
-}
-
-function prepareThemeDemoArgs(bundle: ManagerThemeDemoBundle): ThemeDemoArguments {
-  return {
-    slug: 'theme-demo',
-    folder: bundle.folderPath,
-    title: bundle.title,
-    tag: 'theme',
-    color: 'accent',
-  };
-}
-
-function themeDemoError(message: string, diagnostics: ReadonlyArray<ThemeDiagnostic>): JsonToolResult {
-  const payload = { error: message, diagnostics: diagnostics.map((diagnostic) => ({ ...diagnostic })) };
-  const inlineDiagnostics = payload.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
-  const inlinePayload: ThemeErrorInlinePayload = { error: message, diagnostics: inlineDiagnostics };
-  if (inlineDiagnostics.length < payload.diagnostics.length) {
-    inlinePayload.warning = `Showing ${inlineDiagnostics.length} of ${payload.diagnostics.length} diagnostics.`;
-  }
-  return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify(inlinePayload),
-      },
-    ],
-    details: { totalDiagnostics: payload.diagnostics.length, inlineDiagnostics: inlineDiagnostics.length },
-    structuredContent: payload,
-    isError: true,
-  };
-}
-
-/** Register the manager's deferred theme tools and the discovery tool they need. */
 export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerToolContext): void {
   pi.registerTool({
     name: 'pimote_set_theme',
     label: 'Set user theme',
     exposure: 'deferred',
-    promptSnippet: "Assign a known user's active Pimote appearance theme.",
+    executionMode: 'sequential',
+    promptSnippet: "Change an existing user's saved Pimote appearance.",
     description:
-      'Saves an available theme ID for one existing Pimote user, or clears the saved override with null. ' +
-      'When user is omitted, the call succeeds only when default is the sole known user; ambiguous or unknown targets return the known-user list without changing any profile.',
-    parameters: SetThemeParametersSchema,
-    annotations: { idempotentHint: true },
-    outputSchema: Type.Union([ThemeAssignmentSchema, ThemeUserErrorSchema]),
-    execute: async (_callId, params): Promise<JsonToolResult> => {
-      const input = params;
-      const themePort = context.themes;
+      'Saves the theme preference and notifies the user’s connected clients. Returns user, selectedThemeId, activeThemeId, themeName, colorScheme and source, or error and known users on failure. Oversized results show a spill file or warning.',
+    parameters: SetThemeParameters,
+    prepareArguments: prepareThemeArguments,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    outputSchema: SetThemeOutput,
+    execute: async (_callId, params, signal) => {
+      checkAbort(signal);
       let users: Array<UserSummary>;
       try {
-        users = themePort.listKnownUsers();
+        users = context.themes.listKnownUsers();
       } catch (error) {
-        return knownUserError(`Failed to list known users: ${error instanceof Error ? error.message : String(error)}`, []);
+        return userError(`Failed to list known users: ${failureMessage(error, signal)}`, []);
       }
-      const target = resolveKnownUser(input.user, users);
-      if ('error' in target) {
-        return knownUserError(target.error, target.users);
+      checkAbort(signal);
+      const user = params.user?.trim() ?? (users.length === 1 && users[0].name === 'default' ? 'default' : null);
+      if (user === null) {
+        return userError(users.length === 0 ? 'No known users are available. Specify a known user.' : 'Specify a known user because the target is ambiguous.', users);
       }
+      if (!user || !users.some((candidate) => candidate.name === user)) {
+        return userError(`Unknown user ${JSON.stringify(user)}. Specify a known user.`, users);
+      }
+      let assignment: ManagerThemeAssignment;
       try {
-        const result: ManagerThemeAssignment = await themePort.setKnownUserTheme(target.user, input.themeId);
-        return jsonToolResult(result);
+        assignment = await context.themes.setKnownUserTheme(user, params.themeId);
       } catch (error) {
-        return knownUserError(`Failed to set theme for ${target.user}: ${error instanceof Error ? error.message : String(error)}`, users);
+        return userError(`Failed to set theme for ${user}: ${failureMessage(error, signal)}`, users);
       }
+      return themeResult({ ...assignment, error: null, users: [] });
     },
   });
 
   pi.registerTool({
     name: 'pimote_theme_demo',
     label: 'Preview theme file',
-    exposure: 'deferred',
-    promptSnippet: 'Open a visual static preview for a draft theme file.',
+    exposure: 'model-only',
+    executionMode: 'sequential',
+    promptSnippet: 'Preview draft Pimote themes without changing user preferences.',
     description:
-      'Builds a static visual preview containing every valid theme in the supplied file, then registers it with the existing static host. ' +
-      'The result includes the hosted slug and URL, theme IDs, and diagnostics for invalid entries; the source file is not changed.',
-    parameters: ThemeDemoParametersSchema,
+      'Publishes a static preview of every valid theme and opens its panel without editing the source file. Returns slug, url, themeIds and diagnostics, retaining available IDs and diagnostics alongside error on failure. Oversized results show a spill file or warning.',
+    parameters: toolObject({
+      path: str({ minLength: 1, description: 'Absolute or ~-prefixed path to a version 1 theme file.' }),
+    }),
     reachesTools: () => ['pimote_static_host'],
-    annotations: { idempotentHint: true },
-    outputSchema: Type.Union([ThemeDemoSuccessSchema, ThemeDemoErrorSchema]),
-    execute: async (_callId, params, signal, _onUpdate, rawContext): Promise<JsonToolResult> => {
-      signal?.throwIfAborted();
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    outputSchema: DemoOutput,
+    execute: async (_callId, params, signal, _onUpdate, ctx) => {
+      checkAbort(signal);
       let bundle: ManagerThemeDemoBundle;
       try {
         bundle = await context.themes.prepareDemo(params.path, signal);
       } catch (error) {
-        return errorToolResult(`failed to prepare theme demo: ${error instanceof Error ? error.message : String(error)}`);
+        return demoResult(`Failed to prepare theme demo: ${failureMessage(error, signal)}`);
       }
+      checkAbort(signal);
       if (bundle.themeIds.length === 0) {
-        return themeDemoError('Theme file contains no valid themes.', bundle.diagnostics);
+        return demoResult('Theme file contains no valid themes.', bundle);
       }
-
-      const executeTool = (rawContext as ToolExecutionContext | undefined)?.executeTool;
-      if (!executeTool) {
-        return errorToolResult('static host is unavailable in this manager session');
+      if (!ctx?.executeTool) {
+        return demoResult('Static host is unavailable in this manager session.', bundle);
       }
-      let hosted: NestedToolResult;
+      let hosted: Awaited<ReturnType<typeof ctx.executeTool>>;
       try {
-        hosted = await executeTool('pimote_static_host', prepareThemeDemoArgs(bundle), { signal });
+        hosted = await ctx.executeTool('pimote_static_host', { slug: 'theme-demo', folder: bundle.folderPath, title: bundle.title, tag: 'theme', color: 'accent' }, { signal });
       } catch (error) {
-        return errorToolResult(`failed to host theme demo: ${error instanceof Error ? error.message : String(error)}`);
+        return demoResult(`Failed to host theme demo: ${failureMessage(error, signal)}`, bundle);
       }
-      const nested = nestedResult(hosted);
-      if (hosted.isError || nested.isError) {
-        return errorToolResult(`failed to host theme demo: ${nestedErrorMessage(hosted)}`);
+      const data = hosted.result.structuredContent;
+      const registration = data && typeof data === 'object' && !Array.isArray(data) ? data : undefined;
+      if (hosted.isError || hosted.result.isError) {
+        checkAbort(signal);
+        const reason =
+          registration && 'error' in registration && typeof registration.error === 'string' ? registration.error : hosted.result.content.find((item) => item.type === 'text')?.text;
+        return demoResult(`Failed to host theme demo: ${reason ?? 'static host rejected the bundle'}`, bundle);
       }
-      const registration = hostedRegistration(nested.structuredContent);
-      if (!registration) {
-        return errorToolResult('static host returned an invalid registration');
+      if (!registration || !('slug' in registration) || typeof registration.slug !== 'string' || !('url' in registration) || typeof registration.url !== 'string') {
+        return demoResult('Static host returned an invalid registration.', bundle);
       }
-      const payload = { ...registration, themeIds: bundle.themeIds, diagnostics: bundle.diagnostics };
-      const inlineDiagnostics = bundle.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
-      const inlineThemeIds = bundle.themeIds.slice(0, MAX_MODEL_THEME_IDS);
-      const modelView: ThemeDemoModelView = {
-        ...registration,
-        themeIds: inlineThemeIds,
-        diagnostics: inlineDiagnostics,
-      };
-      if (inlineThemeIds.length < bundle.themeIds.length || inlineDiagnostics.length < bundle.diagnostics.length) {
-        modelView.warning = 'The structured result contains additional theme IDs or diagnostics.';
-      }
-      return jsonToolResult(payload, {
-        modelView,
-        details: {
-          totalThemeIds: bundle.themeIds.length,
-          inlineThemeIds: inlineThemeIds.length,
-          totalDiagnostics: bundle.diagnostics.length,
-          inlineDiagnostics: inlineDiagnostics.length,
-        },
-      });
+      return demoResult(null, bundle, { slug: registration.slug, url: registration.url });
     },
   });
 

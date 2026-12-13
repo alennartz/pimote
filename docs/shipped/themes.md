@@ -62,7 +62,7 @@ The ten built-ins are `pimote/light`, `pimote/dark`, `pimote/dracula`, `pimote/t
 
 ## Manager workflows
 
-A manager can discover `pimote_set_theme` to change a known user's saved selection. The tool rejects an unknown or ambiguous user and never creates a profile. A manager can discover `pimote_theme_demo` to host every valid theme in a draft file as a static visual preview.
+A manager can discover `pimote_set_theme` to change a known user's saved selection. The tool rejects an unknown or ambiguous user and never creates a profile. A manager can use `pimote_theme_demo` to host every valid theme in a draft file as a static visual preview.
 
 Audit and normalization remain package scripts. Run them from any working directory with the installed package root:
 

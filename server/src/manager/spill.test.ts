@@ -39,13 +39,13 @@ describe('spillRows', () => {
     const result = await spillRows('find', rows);
     const [file, contents] = fs.writeFile.mock.calls[0] as [string, string];
 
-    expect(result.spill).toMatchObject({ file, bytes: Buffer.byteLength(contents), rows: rows.length - result.rows.length });
+    expect(result.spill).toMatchObject({ file, bytes: Buffer.byteLength(contents), rows: rows.length });
     expect(
       contents
         .trimEnd()
         .split('\n')
         .map((line) => JSON.parse(line)),
-    ).toEqual(rows.slice(result.rows.length));
+    ).toEqual(rows);
     expect(result.spill?.hint).toContain(`${result.spill?.bytes} bytes`);
     expect(result.spill?.hint).toContain(`${result.spill?.rows} lines`);
     expect(result.spill?.hint).toContain('jq');
@@ -96,9 +96,11 @@ describe('spillRows', () => {
     await expect(spillRows('find', wideRows(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
 
-  it('keeps an oversized first row without claiming a hard inline bound', async () => {
-    const rows = [{ name: 'large', text: 'x'.repeat(SPILL_INLINE_BYTES + 1) }];
-    expect(await spillRows('find', rows)).toEqual({ rows });
-    expect(fs.writeFile).not.toHaveBeenCalled();
+  it('saves an oversized first row without exceeding the inline budget', async () => {
+    const rows = [{ name: 'large', text: 'é'.repeat(SPILL_INLINE_BYTES) }];
+    const result = await spillRows('find', rows);
+    expect(result.rows).toEqual([]);
+    expect(result.spill?.rows).toBe(1);
+    expect(JSON.parse(fs.writeFile.mock.calls[0][1])).toEqual(rows[0]);
   });
 });

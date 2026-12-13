@@ -3,24 +3,13 @@ import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PIMOTE_TOOL_SPILL_DIR } from '../paths.js';
 
-/**
- * Spill guard for the manager find tools (pimote_find_workspaces,
- * pimote_find_sessions). A result whose serialized rows exceed the inline
- * budget keeps its first rows in the tool result and spills the rest to a
- * JSONL file under the pimote state dir; the payload carries the file path
- * plus a jq/grep hint, so the agent searches the remainder with CLI tools
- * instead of holding it in context. Byte-based on the serialized rows —
- * workspace rows vary 13x (plain row ~390B, 20-member hub ~5KB), so row counts
- * are the wrong unit.
- */
-
-/** Target inline budget for serialized rows. An oversized first row stays inline. */
+/** Maximum UTF-8 bytes of complete JSONL rows in the model view. */
 export const SPILL_INLINE_BYTES = 16 * 1024;
 
 /** Spill files older than this are pruned (best-effort) on the next spill. */
 const SPILL_TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Pointer to the spilled remainder, embedded in the tool payload. */
+/** Pointer to the complete result, embedded in the tool payload. */
 export interface SpillInfo {
   /** Absolute path of the spill file; one JSON row per line, same order. */
   file: string;
@@ -40,52 +29,37 @@ export interface SpillOutcome<T> {
   warning?: string;
 }
 
-/** Pack rows under the inline budget and spill the rest to a JSONL file.
- *  The optional signal is the caller's interruption hook: checked at entry
- *  and before the file write, so an aborted turn neither serializes nor
- *  spills. Pure measuring aside, the one write is the module's whole side
- *  effect. Always keeps at least one row inline, even when a single row
- *  exceeds the budget — an empty inline result would tell the agent nothing. */
+/** Keep a bounded prefix for the model and save the entire list on overflow. */
 export async function spillRows<T>(tool: string, rows: ReadonlyArray<T>, signal?: AbortSignal): Promise<SpillOutcome<T>> {
   signal?.throwIfAborted();
   const serialized = rows.map((row) => JSON.stringify(row));
-  const totalBytes = serialized.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-  if (totalBytes <= SPILL_INLINE_BYTES) {
-    return { rows: [...rows] };
-  }
-
   let cut = 0;
   let used = 0;
-  while (cut < serialized.length) {
-    const lineBytes = Buffer.byteLength(serialized[cut]) + 1;
-    if (cut > 0 && used + lineBytes > SPILL_INLINE_BYTES) {
+  for (const line of serialized) {
+    used += Buffer.byteLength(line) + 1;
+    if (used > SPILL_INLINE_BYTES) {
       break;
     }
-    used += lineBytes;
-    cut += 1;
+    cut++;
   }
-  // The whole result fits after all — possible when a single monster row
-  // passes the total check but nothing remains behind it. Keep it inline;
-  // an empty spill file would point the agent at nothing.
-  if (cut === serialized.length) {
+  if (cut === rows.length) {
     return { rows: [...rows] };
   }
 
-  const spilled = serialized.slice(cut);
   const file = join(PIMOTE_TOOL_SPILL_DIR, `${tool}-${stamp()}.jsonl`);
   signal?.throwIfAborted();
-  const contents = `${spilled.join('\n')}\n`;
+  const contents = `${serialized.join('\n')}\n`;
   const bytes = Buffer.byteLength(contents);
   try {
-    await mkdir(PIMOTE_TOOL_SPILL_DIR, { recursive: true });
-    await writeFile(file, contents);
+    await mkdir(PIMOTE_TOOL_SPILL_DIR, { recursive: true, mode: 0o700 });
+    await writeFile(file, contents, { mode: 0o600, signal });
   } catch (error) {
-    signal?.throwIfAborted();
     await unlink(file).catch(() => {});
+    signal?.throwIfAborted();
     const reason = truncateTail(error instanceof Error ? error.message : String(error), { maxLines: 3, maxBytes: 512 });
     return {
       rows: rows.slice(0, cut),
-      warning: `Full output is unavailable because the spill file could not be saved: ${reason.content}${reason.truncated ? ' (error truncated)' : ''}. ${spilled.length} rows are omitted from this view. Use tighter filters to retrieve them.`,
+      warning: `Full output is unavailable because the spill file could not be saved: ${reason.content}${reason.truncated ? ' (error truncated)' : ''}. ${rows.length - cut} rows are omitted from this view.`,
     };
   }
   await pruneOldSpills();
@@ -94,10 +68,10 @@ export async function spillRows<T>(tool: string, rows: ReadonlyArray<T>, signal?
     rows: rows.slice(0, cut),
     spill: {
       file,
-      rows: spilled.length,
+      rows: rows.length,
       bytes,
       hint:
-        `${spilled.length} of ${rows.length} rows were saved to ${file} (${bytes} bytes, ${spilled.length} lines). ` +
+        `All ${rows.length} rows were saved to ${file} (${bytes} bytes, ${rows.length} lines). ` +
         `The file contains JSONL rows in result order. Search it with jq or grep, for example: ` +
         `jq -c 'select(.name // .id | test("PATTERN"; "i"))' ${file}.`,
     },

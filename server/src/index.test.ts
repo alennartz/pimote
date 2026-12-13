@@ -764,6 +764,16 @@ describe('main — manager toolset port wiring', () => {
         'pimote_find_tasks',
         'pimote_task_choices',
         'pimote_create_task',
+        'pimote_search_tasks',
+        'pimote_task_transcript',
+        'pimote_isolate_task_checkout',
+        'pimote_mark_task_ready',
+        'pimote_reopen_task',
+        'pimote_archive_tasks',
+        'pimote_restore_task',
+        'pimote_inspect_completion',
+        'pimote_accept_completion',
+        'pimote_unarchive_session',
         'pimote_find_sessions',
         'pimote_start_session',
         'pimote_resume_session',
@@ -900,6 +910,21 @@ describe('main — manager toolset port wiring', () => {
     expect(tools.map((tool) => tool.name)).toContain('pimote_create_task');
   });
 
+  it('unarchives a session without opening it or publishing an open event', async () => {
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
+    mocks.sessionRecords.resolveSessionPath.mockResolvedValue('/sessions/s3.jsonl');
+    mocks.sessionMetadataStore.isArchived.mockReturnValue(true);
+    const sendToClient = vi.fn();
+    mocks.server.clientRegistry.set('client', { sendToClient });
+    const tools = await registeredManagerTools();
+    const result = await toolNamed(tools, 'pimote_unarchive_session').execute('call', { sessionId: 's3' });
+    expect(result.structuredContent).toEqual({ sessionId: 's3', workspacePath: alphaWorkspace.path, changed: true });
+    expect(mocks.sessionMetadataStore.setArchived).toHaveBeenCalledWith('/sessions/s3.jsonl', false);
+    expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
+    expect(sendToClient).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's3', workspacePath: alphaWorkspace.path, archived: false });
+    expect(sendToClient).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened' }));
+  });
+
   it('broadcasts an already-open manager resume to every client', async () => {
     mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
     mocks.sessionManager.getSession.mockReturnValue({ session: {}, workspacePath: '/workspace/alpha' });
@@ -945,6 +970,26 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionRecords.resolveSessionPath).not.toHaveBeenCalled();
     expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's1', workspacePath: '/workspace/alpha', archived: true });
     expect(result.structuredContent.results).toEqual([{ sessionId: 's1', outcome: 'open_slot_evicted' }]);
+  });
+
+  it('reports failed and successful archives in the same manager batch', async () => {
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
+    mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_path: string, id: string) => `/sessions/${id}.jsonl`);
+    mocks.sessionMetadataStore.setArchived.mockImplementation(async (path: string) => {
+      if (path === '/sessions/failed.jsonl') {
+        throw new Error('Metadata unavailable');
+      }
+    });
+    const result = await toolNamed(await registeredManagerTools(), 'pimote_archive_sessions').execute('archive', { sessionIds: ['failed', 'saved'] }, undefined, undefined, {});
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        results: [
+          { sessionId: 'failed', outcome: 'error', error: 'Metadata unavailable' },
+          { sessionId: 'saved', outcome: 'archived' },
+        ],
+      },
+    });
   });
 
   it('wires archiveSessions for a closed session: resolves the record across workspaces, archives on disk, leaves no slot to evict', async () => {

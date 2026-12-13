@@ -1,4 +1,6 @@
 import type { WorkspaceInfo, HubMemberRepresentation, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
+import type { CompletionPort } from './completion-tools.js';
+import type { WorkspaceListingService } from '../workspace-listing.js';
 import type { PimoteConfig } from '../config.js';
 import type { TaskWorkspaces } from '../task-workspaces.js';
 
@@ -32,7 +34,8 @@ export interface SessionArchiveOutcome {
    *  - `open_slot_evicted`: the session was live; its slot was closed and the
    *    on-disk record marked archived.
    *  - `not_found`: no live slot and no on-disk record in any workspace. */
-  outcome: 'archived' | 'open_slot_evicted' | 'not_found';
+  outcome: 'archived' | 'open_slot_evicted' | 'not_found' | 'error';
+  error?: string;
 }
 
 /** Outcome of explicitly resuming one existing session by id. */
@@ -201,6 +204,8 @@ export interface ManagerThemePort {
  */
 export interface ManagerToolContext {
   sessions: SessionManagerPort;
+  completion?: CompletionPort;
+  taskIndex?: WorkspaceListingService['taskIndex'];
   taskWorkspaces?: Pick<TaskWorkspaces, 'paths' | 'primaryFor' | 'request' | 'decorate'>;
   workspaces: WorkspaceRegistryPort;
   repos: RepoIndexPort;

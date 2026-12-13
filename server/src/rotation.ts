@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -283,6 +283,62 @@ export class Rotation {
     if ([...this.pending.values()].some((item) => item.state.sessionIds.includes(id)) || shared.some((user) => user !== actor)) {
       throw new Error('Archive from the session queue so everyone with the session open can respond.');
     }
+  }
+
+  async inspectCompletion(path: string, sessionId: string) {
+    const task = await this.ports.cleanup.summary(path);
+    const fact = this.ports.facts.get(sessionId);
+    const scopes: Array<Archive['scope']> = task ? ['session', 'task'] : ['session'];
+    const options = await Promise.all(
+      scopes.map(async (scope) => {
+        try {
+          const { reviewToken } = await this.reviewCompletion(path, sessionId, scope, fact, task);
+          return { scope, reviewToken };
+        } catch (error) {
+          return { scope, blocked: error instanceof Error ? error.message : String(error) };
+        }
+      }),
+    );
+    return {
+      sessionId,
+      workspacePath: path,
+      phase: fact?.phase ?? 'draft',
+      since: fact?.since ?? 0,
+      task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone },
+      options,
+    };
+  }
+
+  private async reviewCompletion(path: string, sessionId: string, scope: Archive['scope'], fact: RotationFact | undefined, task: RotationRow['task']) {
+    if (fact?.phase !== 'done') {
+      throw new Error('The session has not declared and settled Done.');
+    }
+    const request: Archive = { op: 'archive', sessionId, scope, revision: fact.revision, token: task?.token };
+    const ids = await this.ports.cleanup.affected(path, request);
+    for (const id of ids) {
+      this.assertManualArchive(id);
+    }
+    const reviewToken = createHash('sha256')
+      .update(JSON.stringify([path, request]))
+      .digest('base64url');
+    return { ids, request, reviewToken };
+  }
+
+  async acceptCompletion(path: string, sessionId: string, scope: Archive['scope'], reviewToken: string, signal?: AbortSignal) {
+    const task = await this.ports.cleanup.summary(path);
+    const review = await this.reviewCompletion(path, sessionId, scope, this.ports.facts.get(sessionId), task);
+    if (review.reviewToken !== reviewToken) {
+      throw new Error('The completion or scope changed. Inspect completion again.');
+    }
+    signal?.throwIfAborted();
+    await this.ports.cleanup.commit(path, review.request, () => {
+      signal?.throwIfAborted();
+      // A participant or shared countdown may have arrived during Git checks.
+      for (const id of review.ids) {
+        this.assertManualArchive(id);
+      }
+    });
+    return { sessionId, scope, archivedCount: review.ids.length, taskId: task?.id };
   }
 
   private async archive(by: string, path: string, request: Archive) {
