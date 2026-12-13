@@ -107,7 +107,7 @@
 
 <style>
   .arrival {
-    animation: fade 5s ease-in forwards;
+    animation: fade 1s ease-in 4s forwards;
   }
   @keyframes fade {
     to {
