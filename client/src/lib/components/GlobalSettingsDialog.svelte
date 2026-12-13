@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
+  import { defaultAdvanceDelay, isAdvanceDelay } from '@pimote/shared';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
   import type { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import { connection } from '../stores/connection.svelte.js';
@@ -59,7 +60,10 @@
   let autoDraft = $state<boolean | null>(null);
   let savingUser = $state(false);
   const autoAdvance = $derived(autoDraft ?? rotation.snapshot.autoAdvance);
-  const autoDirty = $derived(autoAdvance !== rotation.snapshot.autoAdvance);
+  const savedDelay = $derived(rotation.snapshot.delaySeconds ?? defaultAdvanceDelay);
+  let delayDraft = $state<number | null>(null);
+  const delay = $derived(delayDraft ?? savedDelay);
+  const autoDirty = $derived(autoAdvance !== rotation.snapshot.autoAdvance || delay !== savedDelay);
   let trimmedName = $derived(userName.trim());
   const switchingProfile = $derived(trimmedName !== '' && trimmedName !== persistedUser);
   let userDirty = $derived(switchingProfile || autoDirty);
@@ -108,6 +112,7 @@
 
   $effect(() => {
     if (autoDraft === rotation.snapshot.autoAdvance) autoDraft = null;
+    if (delayDraft === savedDelay) delayDraft = null;
   });
 
   $effect(() => {
@@ -115,6 +120,7 @@
       cancelThemePreview();
       userName = persistedUser;
       autoDraft = null;
+      delayDraft = null;
     }
   });
 
@@ -192,11 +198,12 @@
   }
 
   async function saveUser(): Promise<void> {
-    if (!userDirty || savingUser) return;
+    if (!userDirty || savingUser || !isAdvanceDelay(delay)) return;
     if (switchingProfile) return switchProfile(trimmedName);
     savingUser = true;
     try {
-      if (await rotation.act({ op: 'auto', enabled: autoAdvance })) {
+      if (await rotation.act({ op: 'auto', enabled: autoAdvance, delaySeconds: delay })) {
+        delayDraft = null;
         autoDraft = null;
         if (userTabActive && !store.hasDirtyDrafts()) store.close();
       }
@@ -253,7 +260,7 @@
     </div>
     <div class="border-t pt-4">
       <div class="text-sm font-semibold">
-        <SwitchRow label="Auto-advance" checked={autoAdvance} disabled={switchingProfile || savingUser} toggle={() => (autoDraft = autoDirty ? null : !autoAdvance)} />
+        <SwitchRow label="Auto-advance" checked={autoAdvance} disabled={switchingProfile || savingUser} toggle={() => (autoDraft = !autoAdvance)} />
       </div>
       <p class="text-muted-foreground text-xs leading-normal">
         {#if switchingProfile}
@@ -262,6 +269,22 @@
           Move to the next waiting session after you send or answer, then review completed work. Applies to your profile on every device.
         {/if}
       </p>
+      <label class="mt-3 flex items-center gap-2 text-sm">
+        Switch after
+        <input
+          type="number"
+          min="0"
+          max="60"
+          step="1"
+          aria-label="Auto-advance delay in seconds"
+          class="border-input bg-background w-20 rounded-md border px-2 py-1"
+          value={delay}
+          disabled={switchingProfile || savingUser}
+          oninput={(event) => (delayDraft = event.currentTarget.valueAsNumber)}
+        />
+        seconds
+      </label>
+      <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. Set 0 to switch immediately.</p>
     </div>
     <div>
       <div class="text-muted-foreground mb-2 text-xs font-medium tracking-wider uppercase">Profiles on this server</div>
@@ -346,7 +369,13 @@
             : null}
   error={appearanceTabActive ? themeSaveError : userTabActive ? null : appsTabActive ? null : (store.error ?? active?.error ?? null)}
   saving={appearanceTabActive ? false : userTabActive ? savingUser : appsTabActive ? false : (active?.saving ?? false)}
-  saveDisabled={appearanceTabActive ? (themeStore?.saveDisabled ?? true) : userTabActive ? !userDirty : appsTabActive ? true : !presentation.actions.saveEnabled || !active?.loaded}
+  saveDisabled={appearanceTabActive
+    ? (themeStore?.saveDisabled ?? true)
+    : userTabActive
+      ? !userDirty || !isAdvanceDelay(delay)
+      : appsTabActive
+        ? true
+        : !presentation.actions.saveEnabled || !active?.loaded}
   saveLabel={appearanceTabActive ? 'Save theme' : 'Save'}
   ready={appearanceTabActive ? true : appsTabActive ? true : (active?.loaded ?? false)}
   editorKey={appearanceTabActive ? 'appearance' : appsTabActive ? 'apps' : (active?.path ?? null)}

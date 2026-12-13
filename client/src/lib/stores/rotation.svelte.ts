@@ -1,3 +1,4 @@
+import { defaultAdvanceDelay } from '@pimote/shared';
 import type { RotationAction, RotationEvent, RotationSnapshot } from '@pimote/shared';
 import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
@@ -24,7 +25,9 @@ function isSnapshot(data: unknown): data is RotationSnapshot {
 class RotationStore {
   snapshot = $state.raw<RotationSnapshot>(empty);
   error = $state<string | null>(null);
-  private advance?: Advance;
+  private advance = $state.raw<Advance>();
+  private timer?: ReturnType<typeof setTimeout>;
+  deadline = $state<number>();
   private submissions?: { visit: number; count: number };
   private wakeObserver?: MutationObserver;
   private parking?: { visit: number; draft: string };
@@ -61,7 +64,7 @@ class RotationStore {
       this.submissions = undefined;
       this.stopWakeObserver();
       this.reading = undefined;
-      this.advance = undefined;
+      this.cancelAdvance();
       this.parking = undefined;
       this.snapshot = empty;
       this.error = null;
@@ -75,7 +78,7 @@ class RotationStore {
         case 'rotation_error':
           this.error = event.message;
           break;
-        case 'rotation_advance':
+        case 'rotation_advance': {
           if (event.sourceId !== sessionRegistry.viewedSessionId) {
             return;
           }
@@ -87,12 +90,25 @@ class RotationStore {
           if (event.reason === 'dispatch' || event.reason === 'unlock') {
             this.submissions = undefined;
           }
-          this.advance = { ...event, visit: sessionRegistry.viewVersion };
-          if (event.reason === 'park' && this.parking?.visit === this.advance.visit) {
-            this.advance.parkedDraft = this.parking.draft;
+          this.cancelAdvance();
+          const advance: Advance = { ...event, visit: sessionRegistry.viewVersion };
+          if (event.reason === 'park' && this.parking?.visit === advance.visit) {
+            advance.parkedDraft = this.parking.draft;
+          }
+          this.advance = advance;
+          const delay = this.snapshot.delaySeconds ?? defaultAdvanceDelay;
+          if (event.reason === 'dispatch' && delay > 0) {
+            this.deadline = Date.now() + delay * 1000;
+            this.timer = setTimeout(() => {
+              this.deadline = undefined;
+              // Require a new queue read even if an older request is still in flight.
+              this.advance = { ...advance };
+              void this.refresh();
+            }, delay * 1000);
           }
           void this.refresh();
           break;
+        }
         case 'rotation_changed':
           void this.refresh();
           break;
@@ -100,6 +116,16 @@ class RotationStore {
           return;
       }
     });
+  }
+
+  private cancelAdvance(): void {
+    clearTimeout(this.timer);
+    this.deadline = undefined;
+    this.advance = undefined;
+  }
+
+  get countingDown(): boolean {
+    return this.deadline !== undefined && this.advance?.visit === sessionRegistry.viewVersion && this.advance.sourceId === sessionRegistry.viewedSessionId;
   }
 
   get idle(): boolean {
@@ -129,6 +155,9 @@ class RotationStore {
 
   async act(action: RotationAction): Promise<boolean> {
     const generation = this.generation;
+    if (action.op === 'lock' && action.locked && this.advance?.sourceId === action.sessionId) {
+      this.cancelAdvance();
+    }
     const parking =
       action.op === 'park' && action.park && action.sessionId === sessionRegistry.viewedSessionId
         ? { visit: sessionRegistry.viewVersion, draft: sessionRegistry.viewed?.draftText ?? '' }
@@ -189,16 +218,22 @@ class RotationStore {
       }
       this.snapshot = archiveVersion === this.archiveVersion ? response.data : { ...response.data, archives: this.snapshot.archives };
       if (advance && advance.visit !== sessionRegistry.viewVersion) {
-        this.advance = undefined;
+        this.cancelAdvance();
+      }
+      if (this.advance?.reason === 'dispatch') {
+        const current = this.snapshot.rows.find((row) => row.sessionId === advance?.sourceId);
+        if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
+          this.cancelAdvance();
+        }
       }
       // Give an invalidated queue head one retry, not an indefinite veto.
-      if (visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
+      if (!this.deadline && visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
         this.navigate(this.advance);
-        this.advance = undefined;
+        this.cancelAdvance();
       }
     } catch (error) {
       if (generation === this.generation && advance === this.advance) {
-        this.advance = undefined;
+        this.cancelAdvance();
         this.error = error instanceof Error ? error.message : String(error);
       }
     } finally {
@@ -238,9 +273,6 @@ class RotationStore {
       return;
     }
     const rows = this.snapshot.rows;
-    if (advance?.reason === 'dispatch' && rows.find((row) => row.sessionId === source)?.locked) {
-      return;
-    }
     // The server orders the queue. Ignore stale rows while the local open set reconciles.
     const next = rows.find((row) => row.sessionId !== source && !row.park && (row.phase === 'waiting' || row.phase === 'done') && sessionRegistry.isActiveSession(row.sessionId));
     if (!sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
@@ -251,7 +283,7 @@ class RotationStore {
     }
     if (next) {
       sessionRegistry.selectSubagentView(next.sessionId, null);
-      sessionRegistry.switchTo(next.sessionId, { replace: true });
+      sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
       sessionRegistry.selectSession(next.sessionId, { automatic: true });
     } else if (source) {
       sessionRegistry.goIdle();

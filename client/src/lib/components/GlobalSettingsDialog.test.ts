@@ -91,10 +91,15 @@ describe('Settings dialog rendering', () => {
     toggle.click();
     await tick();
     expect(toggle.getAttribute('aria-checked')).toBe('true');
+    const delay = document.querySelector<HTMLInputElement>('[aria-label="Auto-advance delay in seconds"]')!;
+    expect(delay.value).toBe('3');
+    delay.value = '6';
+    delay.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
     expect(rotation.act).not.toHaveBeenCalled();
     button('Save').click();
     await tick();
-    expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true });
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true, delaySeconds: 6 });
   });
 
   it('does not render a floating trigger', async () => {

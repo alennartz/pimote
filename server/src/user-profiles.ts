@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { isRotationPark } from '../../shared/dist/index.js';
+import { defaultAdvanceDelay, isAdvanceDelay, isRotationPark } from '../../shared/dist/index.js';
 import type { RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
@@ -80,6 +80,7 @@ interface UserProfile {
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
   autoAdvance?: boolean;
+  delaySeconds?: number;
   schedule?: Array<SessionSchedule>;
   participation?: Record<string, string>;
   /** Epoch of `order`, bumped on every accepted whole-order write. */
@@ -210,8 +211,10 @@ function parseDocument(raw: string): ProfileDocument {
       const selectedSessionId = profileProperty(candidate, 'selectedSessionId');
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
       const orderVersion = profileProperty(candidate, 'orderVersion');
+      const delay = profileProperty(candidate, 'delaySeconds');
       users[name] = {
         sessions: rawSessions,
+        delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
         autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
         schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
         views: parseViews(profileProperty(candidate, 'views')),
@@ -427,14 +430,21 @@ export class UserProfiles {
     return this.document.users[user]?.schedule ?? [];
   }
 
-  async setAutoAdvance(user: string, enabled: boolean): Promise<void> {
+  advanceDelay(user: string): number {
+    return this.document.users[user]?.delaySeconds ?? defaultAdvanceDelay;
+  }
+
+  async setAutoAdvance(user: string, enabled: boolean, delaySeconds = this.advanceDelay(user)): Promise<void> {
     const profile = this.ensureProfile(user);
     const previous = profile.autoAdvance;
+    const previousDelay = profile.delaySeconds;
     profile.autoAdvance = enabled;
+    profile.delaySeconds = delaySeconds;
     try {
       await this.persist();
     } catch (error) {
-      if (profile.autoAdvance === enabled) {
+      if (profile.autoAdvance === enabled && profile.delaySeconds === delaySeconds) {
+        profile.delaySeconds = previousDelay;
         profile.autoAdvance = previous;
       }
       throw error;

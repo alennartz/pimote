@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RotationTransition from '#lib/components/RotationTransition.svelte';
   import MessageList from '#lib/components/MessageList.svelte';
   import CatchMeUp from '#lib/components/CatchMeUp.svelte';
   import InlineSelect from '#lib/components/InlineSelect.svelte';
@@ -217,8 +218,9 @@
         <ExtensionEditorWorkspaces flow />
       </div>
     {/if}
-    <div class={mobileEditorActive ? 'hidden' : 'contents'}>
+    <div class={mobileEditorActive ? 'hidden' : 'relative flex min-h-0 flex-1 flex-col'}>
       <MessageList child={sessionRegistry.viewedSubagentAttachment} />
+      <RotationTransition />
     </div>
     <InlineSelect />
     <PendingSteeringMessages />

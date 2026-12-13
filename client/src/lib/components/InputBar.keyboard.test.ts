@@ -303,6 +303,52 @@ describe('composer focus on session navigation', () => {
     expect(document.activeElement).toBe(composer(target));
   });
 
+  it('gives the composer focus through an automatic arrival and dismisses context on the first keystroke', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    setupSession();
+    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.sessions.s2.sessionName = 'Write CSV';
+    sessionRegistry.sessions.s2.messages = [
+      { role: 'user', content: [{ type: 'text', text: 'Include dates' }] },
+      { role: 'user', username: 'Other', content: [{ type: 'text', text: 'Not my message' }] },
+    ];
+    rotation.snapshot = { ...rotation.snapshot, tasks: [{ id: 'export', name: 'Export', path: '/tasks/export', primary: '/repos/reports' }] };
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    const archive = document.createElement('button');
+    archive.id = 'archive-session-s2';
+    document.body.append(archive);
+    sessionRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    expect(document.activeElement).toBe(composer(target));
+    expect(target.textContent).toMatch(/Export.*reports.*Write CSV.*Include dates/s);
+    expect(target.textContent).not.toContain('Not my message');
+    keydown(composer(target), 'a');
+    await settle();
+    expect(target.textContent).not.toContain('Include dates');
+  });
+
+  it('fades automatic context after five seconds and skips it when a question is open', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    vi.useFakeTimers();
+    setupSession();
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(target.textContent).toContain('Export');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(target.textContent).not.toContain('Export');
+    requests.add('s1');
+    sessionRegistry.sessions.s1.sessionName = 'Pending question';
+    sessionRegistry.switchTo('s1', { automatic: true });
+    await settle();
+    expect(target.textContent).not.toContain('Pending question');
+  });
+
   it('does not focus the composer over an extension question', async () => {
     setupSession();
     requests.add('s1');

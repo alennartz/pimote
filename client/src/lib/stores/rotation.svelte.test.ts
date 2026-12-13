@@ -51,7 +51,7 @@ const send = vi.spyOn(connection, 'send');
 beforeEach(async () => {
   vi.stubGlobal('document', { querySelector: vi.fn(() => null) });
   connection.ready = true;
-  snapshot = { autoAdvance: true, rows: [row('a', 'working')], tasks: [], archives: [] };
+  snapshot = { autoAdvance: true, delaySeconds: 0, rows: [row('a', 'working')], tasks: [], archives: [] };
   send.mockImplementation(async (command) => ({ id: 'ok', success: true, data: command.type === 'get_rotation' ? snapshot : undefined }));
   browser.goto.mockImplementation((url: string) => {
     const id = url.split('/')[2];
@@ -77,6 +77,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionRegistry.adoptHomeRoute();
   for (const session of sessionRegistry.activeSessions) {
@@ -86,6 +87,38 @@ afterEach(() => {
 });
 
 describe('personal session rotation', () => {
+  it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
+    vi.useFakeTimers();
+    snapshot = { ...snapshot, delaySeconds: undefined };
+    await rotation.refresh();
+    dispatchHere();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(rotation.countingDown).toBe(true);
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    snapshot.rows.unshift(row('c', 'waiting'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+    expect(sessionRegistry.automaticVisit).toBe(sessionRegistry.viewVersion);
+  });
+
+  it.each(['waiting', 'done', 'lock'] as const)('stays here when the countdown is interrupted by %s', async (reason) => {
+    vi.useFakeTimers();
+    snapshot = { ...snapshot, delaySeconds: 5, rows: [row('c', 'waiting'), row('a', 'working')] };
+    await rotation.refresh();
+    dispatchHere();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(rotation.countingDown).toBe(true);
+    if (reason === 'lock') {
+      await rotation.act({ op: 'lock', sessionId: 'a', locked: true });
+    } else {
+      snapshot = { ...snapshot, rows: [row('c', 'waiting'), row('a', reason)] };
+      emit({ type: 'rotation_changed' });
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(rotation.countingDown).toBe(false);
+  });
+
   it('leaves the reader alone until dispatch, then takes the first open, unparked item in queue order, not chip order', async () => {
     snapshot.rows = [row('detached', 'waiting'), { ...row('d', 'waiting'), park: { kind: 'manual' } }, row('b', 'waiting', 20), row('c', 'done'), row('a', 'working')];
     emit({ type: 'rotation_changed' });

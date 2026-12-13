@@ -184,7 +184,7 @@ export class Rotation {
       };
     });
     const archives = this.archivesFor(ids);
-    return { rows: rows.sort(order), archives, tasks, autoAdvance: this.users.autoAdvance(user) };
+    return { rows: rows.sort(order), archives, tasks, autoAdvance: this.users.autoAdvance(user), delaySeconds: this.users.advanceDelay(user) };
   }
   async messageSent(user: string, sessionId: string) {
     if (this.users.schedule(user).some((pref) => pref.sessionId === sessionId && pref.park)) {
@@ -210,7 +210,7 @@ export class Rotation {
   }
   async action(user: string, action: RotationAction): Promise<void> {
     if (action.op === 'auto') {
-      await this.users.setAutoAdvance(user, action.enabled);
+      await this.users.setAutoAdvance(user, action.enabled, action.delaySeconds);
       this.invalidate(user);
       return;
     }

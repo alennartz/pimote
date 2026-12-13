@@ -968,6 +968,7 @@ export class SessionRegistry {
   private viewedId = $state<string | null>(null);
   /** An advance awaiting fresh queue facts belongs to just one visit, even after Back and Forward. */
   viewVersion = 0;
+  automaticVisit = $state<number>();
 
   get viewedSessionId(): string | null {
     return this.viewedId;
@@ -975,6 +976,7 @@ export class SessionRegistry {
 
   set viewedSessionId(id: string | null) {
     this.viewVersion++;
+    this.automaticVisit = undefined;
     this.viewedId = id;
   }
 
@@ -1347,6 +1349,7 @@ export class SessionRegistry {
   selectSubagentView(rootSessionId: string, path: AgentPath | null): void {
     if (this.viewedSessionId === rootSessionId) {
       this.viewVersion++;
+      this.automaticVisit = undefined;
     }
     this.selectedSubagentPaths[rootSessionId] = path ? copyAgentPath(path) : null;
   }
@@ -2768,8 +2771,11 @@ export class SessionRegistry {
   }
 
   /** Switch viewed session, clears needsAttention for target */
-  switchTo(sessionId: string, opts?: { replace?: boolean }): void {
+  switchTo(sessionId: string, opts?: { replace?: boolean; automatic?: boolean }): void {
     this.viewedSessionId = sessionId;
+    if (opts?.automatic) {
+      this.automaticVisit = this.viewVersion;
+    }
     const session = this.sessions[sessionId];
     if (session) {
       session.needsAttention = false;

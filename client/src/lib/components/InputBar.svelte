@@ -370,14 +370,15 @@
   }
 
   function focusOnSessionOpen(sessionId: string, origin: Element | null) {
-    if (untrack(isMobileViewport)) return;
+    const automatic = untrack(() => sessionRegistry.automaticVisit !== undefined);
+    if (!automatic && untrack(isMobileViewport)) return;
     const focused = document.activeElement;
     if (focused !== document.body && focused !== origin) return;
 
     void tick().then(() => {
       if (
         (sessionRegistry.viewedSessionId !== sessionId && activeSurfaceKey !== sessionId) ||
-        untrack(isMobileViewport) ||
+        (!automatic && untrack(isMobileViewport)) ||
         uiQueue.hasRequestForSession(sessionId) ||
         branchTreeStore.state.open ||
         loginStore.state.flow !== 'idle' ||
@@ -385,7 +386,7 @@
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      const archive = document.getElementById(`archive-session-${sessionId}`);
+      const archive = !automatic ? document.getElementById(`archive-session-${sessionId}`) : null;
       (archive ?? textareaEl)?.focus({ preventScroll: true });
     });
   }

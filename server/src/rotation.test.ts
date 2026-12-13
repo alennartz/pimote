@@ -57,6 +57,13 @@ describe('session rotation', () => {
     expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
     await expect(after.action('Bob', { op: 'lock', sessionId: 'a', locked: true })).rejects.toThrow();
   });
+  it('persists the advance delay per profile and accepts zero for immediate switching', async () => {
+    const { rotation } = await fixture();
+    await rotation.action('Alice', { op: 'auto', enabled: true, delaySeconds: 0 });
+    const { rotation: after } = await fixture();
+    expect((await after.snapshot('Alice')).delaySeconds).toBe(0);
+    expect((await after.snapshot('Bob')).delaySeconds).toBe(3);
+  });
   it('returns only the sender to rotation even with auto-advance disabled and the session locked', async () => {
     const { rotation } = await fixture();
     await rotation.action('Alice', { op: 'auto', enabled: false });
@@ -171,6 +178,7 @@ describe('session rotation', () => {
     for (const action of [
       { op: 'archive', scope: 'task', sessionId: 'a', revision: 'a1' },
       { op: 'auto', enabled: 'false' },
+      { op: 'auto', enabled: true, delaySeconds: -1 },
       { op: 'park', sessionId: 'b', park: { kind: 'manual', surplus: { ignored: true } } },
       { op: 'park', sessionId: 'b', park: { kind: 'tasks', taskIds: [] } },
       { op: 'lock', sessionId: 'a', locked: 1 },

@@ -20,14 +20,20 @@ export interface RotationArchive {
   deadline: number;
   held: boolean;
 }
+export const defaultAdvanceDelay = 3;
+export function isAdvanceDelay(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 60;
+}
+
 export interface RotationSnapshot {
+  delaySeconds?: number;
   autoAdvance: boolean;
   rows: Array<RotationRow>;
   archives: Array<RotationArchive>;
   tasks: Array<{ id: string; name: string; primary: string; path: string }>;
 }
 export type RotationAction =
-  | { op: 'auto'; enabled: boolean }
+  | { op: 'auto'; enabled: boolean; delaySeconds?: number }
   | { op: 'lock'; sessionId: string; locked: boolean }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
   | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
@@ -44,6 +50,7 @@ interface RotationFields {
   scope?: unknown;
   action?: unknown;
   enabled?: unknown;
+  delaySeconds?: unknown;
   locked?: unknown;
   token?: unknown;
   park?: unknown;
@@ -80,7 +87,7 @@ export function isRotationAction(value: unknown): value is RotationAction {
   }
   switch (value.op) {
     case 'auto':
-      return typeof value.enabled === 'boolean';
+      return typeof value.enabled === 'boolean' && (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds));
     case 'lock':
       return identifier(value.sessionId) && typeof value.locked === 'boolean';
     case 'park':
