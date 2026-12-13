@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { RotationAction, RotationFact, RotationRow, TaskWorkspace } from '../../shared/dist/index.js';
-import { mapWithConcurrency } from './concurrency.js';
 import type { RotationFacts } from './rotation-facts.js';
 import { readableTranscriptPath } from './session-archive.js';
 import { runSlotLifecycle } from './session-manager.js';
@@ -16,7 +15,7 @@ interface Dependencies {
   tasks: TaskWorkspaces;
   records: Pick<SessionRecords, 'listSessionRecords' | 'resolveSessionPath'>;
   metadata: Pick<FileSessionMetadataStore, 'isArchived' | 'setArchivedMany'>;
-  facts: Pick<RotationFacts, 'get' | 'landed' | 'matchesFile'>;
+  facts: Pick<RotationFacts, 'get' | 'landed'>;
   manager: Pick<PimoteSessionManager, 'getSession' | 'getAllSessions' | 'withSessionOperation' | 'canArchive' | 'closeSession'>;
   closed: (id: string, slot: ManagedSlot) => void;
   recover: (id: string, slot: ManagedSlot) => Promise<void>;
@@ -28,19 +27,18 @@ interface Member {
   file: string;
   archived: boolean;
   fact?: RotationFact;
-  done: boolean;
 }
 
 const stale = () => new Error('The session or task has changed. Review the archive options again.');
 
 function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<RotationRow['task']> {
   const remaining = members.filter((member) => !member.archived);
-  const membership = members.map(({ id, file, archived, fact, done }) => [id, file, archived, fact?.revision, done]);
+  const membership = members.map(({ id, file, archived, fact }) => [id, file, archived, fact?.revision]);
   return {
     id: task.id,
     name: task.name,
     remaining: remaining.length,
-    allDone: remaining.length > 0 && remaining.every((member) => member.done),
+    allDone: remaining.length > 0 && remaining.every((member) => member.fact?.phase === 'done'),
     token: createHash('sha256')
       .update(JSON.stringify([task, membership]))
       .digest('base64url'),
@@ -50,7 +48,7 @@ function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<
 /** A session-only agreement may have archived the declaration that supplied
  * a squash commit. Keep the newest evidence per checkout; Git verifies it. */
 function landedCommits(members: Array<Member>, facts: Dependencies['facts']) {
-  const done = members.filter((member) => member.done).sort((a, b) => (a.fact?.since ?? 0) - (b.fact?.since ?? 0));
+  const done = members.filter((member) => member.fact?.phase === 'done').sort((a, b) => (a.fact?.since ?? 0) - (b.fact?.since ?? 0));
   return Object.fromEntries(done.flatMap(({ id }) => Object.entries(facts.landed(id) ?? {})));
 }
 
@@ -108,10 +106,6 @@ export class RotationCleanup {
             });
           } else {
             await archiveSessions();
-            const [member] = selected;
-            if (member.done && !(await facts.matchesFile(member.id, member.file))) {
-              throw stale();
-            }
           }
         } catch (error) {
           if (recorded) {
@@ -172,7 +166,7 @@ export class RotationCleanup {
     const { manager, facts } = this.deps;
     for (const member of selected) {
       const slot = manager.getSession(member.id);
-      if (facts.get(member.id)?.revision !== member.fact?.revision || (member.fact?.phase === 'done' && !member.done)) {
+      if (facts.get(member.id)?.revision !== member.fact?.revision) {
         throw stale();
       }
       if (member.fact?.phase === 'working' || (slot && !manager.canArchive(slot))) {
@@ -208,10 +202,10 @@ export class RotationCleanup {
       }
     }
     const ordered = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return mapWithConcurrency(ordered, 8, ([id, file]) => this.member(task.path, id, file, committing?.has(id)));
+    return ordered.map(([id, file]) => this.member(task.path, id, file, committing?.has(id)));
   }
 
-  private async member(path: string, id: string, file: string, committing = false): Promise<Member> {
+  private member(path: string, id: string, file: string, committing = false): Member {
     const { metadata, manager, facts } = this.deps;
     const slot = manager.getSession(id);
     // Compare with the agreed set, excluding only this transaction's flags.
@@ -222,10 +216,7 @@ export class RotationCleanup {
     if (slot && (slot.workspacePath !== path || slot.session.sessionFile !== file || archived)) {
       throw stale();
     }
-    const fact = facts.get(id);
-    const relevant = !archived || Object.keys(facts.landed(id) ?? {}).length > 0;
-    const done = relevant && fact?.phase === 'done' && (await facts.matchesFile(id, file));
-    return { id, file, archived, fact, done };
+    return { id, file, archived, fact: facts.get(id) };
   }
 
   /** Lock in stable id order, including archived siblings that could be

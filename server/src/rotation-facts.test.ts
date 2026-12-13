@@ -109,7 +109,6 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   const restarted = await start();
   expect(restarted.facts.get(id)).toEqual(done);
   expect(restarted.facts.landed(id)).toEqual({ project: commit });
-  expect(await restarted.facts.matchesFile(id, file)).toBe(true);
   await restarted.manager.openSession(cwd, file);
   expect(restarted.facts.get(id)).toEqual(done);
   const reopened = restarted.manager.getSlot(id)!;
@@ -248,7 +247,6 @@ it('rejects stale completions after transcript changes or a root replacement', a
   const external = SessionManager.open(file);
   external.appendMessage({ role: 'user', content: 'Another question', timestamp: Date.now() });
   external.appendCustomEntry(SESSION_IDLE_MARKER);
-  expect(await facts.matchesFile(id, file)).toBe(false);
   await manager.openSession(cwd, file);
   expect(facts.get(id)?.phase).toBe('waiting');
   expect(facts.landed(id)).toBeUndefined();

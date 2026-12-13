@@ -24,7 +24,6 @@ describe('archiving from session rotation', () => {
   const external = new Set<string>();
   const archived = new Map<string, string | undefined>();
   const notified = new Set<string>();
-  const evidence = new Map<string, string>();
   const shutdown = new Map<string, () => Promise<void>>();
   const recovered = new Set<string>();
   beforeEach(async () => {
@@ -50,7 +49,7 @@ describe('archiving from session rotation', () => {
       tasks,
       metadata,
       records: new SessionRecords(new SessionSummaryIndex(root, (path) => !!tasks.getByPath(path))),
-      facts: { get: (id) => facts.get(id), landed: (id) => landed.get(id), matchesFile: async (id, file) => evidence.get(id) === (await readFile(file, 'utf8')) },
+      facts: { get: (id) => facts.get(id), landed: (id) => landed.get(id) },
       manager: {
         getSession: (id) => live.get(id),
         getAllSessions: () => [...live.values()],
@@ -84,7 +83,7 @@ describe('archiving from session rotation', () => {
     });
   });
   afterEach(async () => {
-    for (const data of [facts, landed, live, busy, external, archived, notified, recovered, evidence, shutdown]) {
+    for (const data of [facts, landed, live, busy, external, archived, notified, recovered, shutdown]) {
       data.clear();
     }
     await rm(root, { recursive: true, force: true });
@@ -97,7 +96,6 @@ describe('archiving from session rotation', () => {
     const file = join(dir, `${id}.jsonl`);
     const header = JSON.stringify({ type: 'session', version: 3, id, timestamp: new Date().toISOString(), cwd }) + '\n';
     await writeFile(file, header);
-    evidence.set(id, header);
     if (phase) {
       facts.set(id, { phase, since: 1, revision: 'first' });
     }
@@ -184,12 +182,11 @@ describe('archiving from session rotation', () => {
   it('refuses a stale decision after new work or a new sibling even if every session is Done again', async () => {
     const { path } = await create();
     await record(path, 'one', 'done', true);
-    const file = await record(path, 'two', 'done');
+    await record(path, 'two', 'done');
     const original = await action(path);
-    await appendFile(file, '{"type":"message","message":{"role":"user","content":"more work"}}\n');
+    facts.set('two', { phase: 'working', since: 2, revision: 'running' });
     expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
     await expect(cleanup.commit(path, original)).rejects.toThrow();
-    evidence.set('two', await readFile(file, 'utf8'));
     facts.set('two', { phase: 'done', since: 2, revision: 'second' });
     await expect(cleanup.commit(path, original)).rejects.toThrow();
     const updated = await action(path);
@@ -239,19 +236,16 @@ describe('archiving from session rotation', () => {
     expect(tasks.isArchived(path)).toBe(true);
   });
 
-  it('does not trust a live slot after another Pi changed the settled transcript', async () => {
+  it('keeps a Done session archivable after an out-of-context shell command', async () => {
     const { path } = await create();
     const file = await record(path, 'one', 'done', true);
     const request = await action(path);
-    await appendFile(file, '{"type":"message","message":{"role":"user","content":"more work"}}\n');
-    expect(await cleanup.summary(path)).toMatchObject({ allDone: false });
-    await expect(cleanup.commit(path, request)).rejects.toThrow();
-    expect(live.has('one')).toBe(true);
-    expect(metadata.isArchived(file)).toBe(false);
-    await tasks.verify(path);
+    await appendFile(file, '{"type":"message","message":{"role":"bashExecution","command":"pwd","excludeFromContext":true}}\n');
+    await cleanup.commit(path, request);
+    expect(metadata.isArchived(file)).toBe(true);
   });
 
-  it.each(['new sibling', 'changed transcript'])('rechecks after shutdown and reconciles both observers on a %s', async (change) => {
+  it.each(['new sibling', 'new revision'])('rechecks after shutdown and reconciles both observers on a %s', async (change) => {
     const { path } = await create();
     const first = await record(path, 'one', 'done', true);
     const second = await record(path, 'two', 'done', true);
@@ -259,7 +253,7 @@ describe('archiving from session rotation', () => {
       if (change === 'new sibling') {
         await record(path, 'new', 'waiting');
       } else {
-        await appendFile(first, '{"type":"message","message":{"role":"user","content":"new work"}}\n');
+        facts.set('one', { phase: 'waiting', since: 2, revision: 'new' });
       }
     });
     await expect(cleanup.commit(path, await action(path))).rejects.toThrow();

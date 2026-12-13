@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
-import type { Stats } from 'node:fs';
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
@@ -14,7 +12,6 @@ type Landed = Readonly<Record<string, string>>;
 interface SavedWork {
   fact: RotationFact;
   file?: string;
-  stamp?: string;
   anchor: string;
   landed?: Landed;
 }
@@ -63,18 +60,6 @@ function branchWork(manager: SessionManager) {
   return { anchor, since, started: !!last };
 }
 
-function stamp(info: Stats | undefined): string | undefined {
-  return info?.isFile() ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}` : undefined;
-}
-
-function currentStamp(file: string | undefined): string | undefined {
-  try {
-    return file && stamp(lstatSync(file, { throwIfNoEntry: false }));
-  } catch {
-    return undefined;
-  }
-}
-
 function object(value: unknown): value is object {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -88,7 +73,6 @@ function savedWork(value: unknown): value is SavedWork {
     'anchor' in value &&
     typeof value.anchor === 'string' &&
     (!('file' in value) || typeof value.file === 'string') &&
-    (!('stamp' in value) || typeof value.stamp === 'string') &&
     'phase' in fact &&
     (fact.phase === 'draft' || fact.phase === 'working' || fact.phase === 'waiting' || fact.phase === 'done') &&
     'revision' in fact &&
@@ -161,16 +145,6 @@ export class RotationFacts {
     return saved?.fact.phase === 'done' ? saved.landed : undefined;
   }
 
-  /** Fail closed if a detached Pi file has changed since its assignment settled. */
-  async matchesFile(id: string, path: string): Promise<boolean> {
-    const saved = this.saved.get(id);
-    if (!saved?.stamp || saved.file !== path) {
-      return false;
-    }
-    const actual = await lstat(path).catch(() => undefined);
-    return saved === this.saved.get(id) && saved.stamp === stamp(actual);
-  }
-
   clear(id: string): void {
     const path = this.live.get(id)?.session.sessionManager.getCwd();
     this.live.delete(id);
@@ -214,7 +188,6 @@ export class RotationFacts {
     };
     this.live.set(id, work);
     this.publish(work, !same, same ? undefined : branch.since);
-    this.refreshStamp(id);
 
     const current = () => this.live.get(id) === work;
     const newWork = () => {
@@ -232,8 +205,6 @@ export class RotationFacts {
           newWork();
         } else if (event.type === 'message_start' && event.message.role === 'user' && work.declaration) {
           newWork();
-        } else if (event.type === 'session_info_changed' || event.type === 'thinking_level_changed' || event.type === 'entry_appended') {
-          this.refreshStamp(id);
         } else if (event.type === 'agent_settled') {
           work.running = false;
           work.anchor = branchWork(session.sessionManager).anchor;
@@ -303,26 +274,13 @@ export class RotationFacts {
       return;
     }
     const since = initialSince ?? (previous?.phase === next ? previous.since : Date.now());
-    const file = session.sessionFile;
     this.saved.set(id, {
       fact: { phase: next, revision: randomUUID(), since },
       anchor: work.anchor,
-      file,
+      file: session.sessionFile,
       landed: next === 'done' ? work.declaration : undefined,
-      stamp: next === 'done' ? currentStamp(file) : undefined,
     });
     this.invalidate(id, session.sessionManager.getCwd());
-  }
-
-  private refreshStamp(id: string): void {
-    const saved = this.saved.get(id);
-    if (saved?.fact.phase === 'done') {
-      const current = currentStamp(saved.file);
-      if (current !== saved.stamp) {
-        saved.stamp = current;
-        this.scheduleSave();
-      }
-    }
   }
 
   private invalidate(id: string, path?: string): void {
