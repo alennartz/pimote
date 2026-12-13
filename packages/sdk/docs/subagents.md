@@ -138,7 +138,7 @@ The data comes from pi's own channels:
 - **Aborted calls.** A call in an assistant message that ended without a result arrives as `execution: { state: 'aborted' }`.
 - **Custom messages.** A message whose `customType` is listed arrives through `presentMessage`. One message can carry several operations.
 
-Board tools use `board_read`, `board_post` and `board_wait` cards. Include the resolved board on successful reads and posts, even when the caller omitted it. Member names are relative to the board, not the caller. A delivered mention is a separate `board_mention` card in the custom message. Return mentions and child completions in delivery order.
+Board reads and posts use `board_read` and `board_post` cards. Present `wait` without targets as a `board_wait` card and `wait` for named children or all children as an `await` card. Include the resolved board on successful reads and posts, even when the caller omitted it. Member names are relative to the board, not the caller. A delivered mention is a separate `board_mention` card in the custom message. Return mentions and child completions in delivery order.
 
 `runningToolProgress` returns the latest progress of a call that still runs, so a view that opens late shows current state.
 

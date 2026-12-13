@@ -147,7 +147,7 @@ function toolResult(msg: Extract<Message, { role: 'toolResult' }>, args: ToolCal
   if (msg.toolName === 'send') {
     add(`From ${agentName(args?.to)}`, field(result, 'response') ?? field(msg.details, 'response'));
   }
-  if (msg.toolName === 'await_agents' || msg.toolName === 'teardown') {
+  if (msg.toolName === 'wait' || msg.toolName === 'await_agents' || msg.toolName === 'teardown') {
     for (const status of items(field(result, 'statuses') ?? field(result, 'affectedAgents') ?? field(msg.details, 'agents'))) {
       report(status);
     }
@@ -219,7 +219,10 @@ export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anc
           if (block.type === 'text') {
             add('Assistant', block.text);
           }
-          if (block.type === 'toolCall' && ['ask_user', 'board_post', 'send', 'respond', 'fork', 'subagent', 'resurrect', 'await_agents', 'teardown'].includes(block.name)) {
+          if (
+            block.type === 'toolCall' &&
+            ['ask_user', 'board_post', 'send', 'respond', 'fork', 'subagent', 'resurrect', 'wait', 'await_agents', 'teardown'].includes(block.name)
+          ) {
             const args = block.arguments;
             calls.set(block.id, { entryId: entry.id, args });
             const answerIndex = answeredAt.get(block.id);

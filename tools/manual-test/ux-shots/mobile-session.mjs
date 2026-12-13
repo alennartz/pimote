@@ -77,7 +77,7 @@ export default async function ({ turn, browser, capture }) {
     [
       `tool subagent ${JSON.stringify({ agents })}`,
       'next',
-      'tool await_agents {}',
+      'tool wait {"agents":"all"}',
       'next',
       `tool pimote_send_file ${JSON.stringify({ path: report })}`,
       'next',

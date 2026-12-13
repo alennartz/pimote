@@ -689,7 +689,7 @@ const ROOT_SCRIPTS = {
             ],
           }),
       },
-      { gate: 'J2.await', call: () => call('await_agents', { agents: ['j2a', 'j2b'] }) },
+      { gate: 'J2.await', call: () => call('wait', { agents: ['j2a', 'j2b'] }) },
     ],
     final: 'J2 complete.',
   },
@@ -720,12 +720,12 @@ const ROOT_SCRIPTS = {
             ],
           }),
       },
-      { call: () => call('await_agents', { agents: ['j4a', 'j4b'] }) },
+      { call: () => call('wait', { agents: ['j4a', 'j4b'] }) },
     ],
     final: 'J4 complete.',
   },
   J6: {
-    steps: [{ call: () => call('subagent', { agents: [{ id: 'j6w', task: 'Report the result when ready.' }] }) }, { call: () => call('await_agents', { agents: ['j6w'] }) }],
+    steps: [{ call: () => call('subagent', { agents: [{ id: 'j6w', task: 'Report the result when ready.' }] }) }, { call: () => call('wait', { agents: ['j6w'] }) }],
     final: 'J6 complete.',
   },
 };
@@ -770,7 +770,7 @@ async function childReply(id, body) {
   if (id === 'j1w') {
     const calls = toolCallsOf(body.messages);
     if (!calls.length) {
-      return call('board_wait', {});
+      return call('wait', {});
     }
     const notices = body.messages.filter((message) => message.role === 'user').map(textOf);
     const replies = calls.filter((block) => block.name === 'board_post').length;
@@ -1269,7 +1269,7 @@ async function main() {
     ctx.server = await bootServer(sandbox);
     const journeys = [
       ['J1', 'team board, wake on mention and human follow-up', journeyBoard],
-      ['J2', 'await_agents after settlement', journeyAwait],
+      ['J2', 'wait after settlement', journeyAwait],
       ['J3', 'completion batch', journeyBatch],
       ['J4', 'reconnect during progress', journeyReconnect],
       ['J5', 'reopen saved sessions after a server restart', journeyReopen],

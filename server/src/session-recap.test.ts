@@ -62,6 +62,13 @@ describe('recap transcript', () => {
     expect(update).not.toMatch(/private|secret|irrelevant|credential|raw notification/i);
   });
 
+  it.each(['wait', 'await_agents'])('includes child results collected through %s without a separate notice', (name) => {
+    const manager = SessionManager.inMemory();
+    const report = { path: ['api'], state: 'idle', output: 'The schema is ready.' };
+    result(manager, name, { subagent: { data: { result: { statuses: [report] } } } });
+    expect(recapTranscript(manager.getBranch(), -1, 10_000).update).toContain(report.output);
+  });
+
   it('includes question answers and participant notes once, but not arbitrary result fields', () => {
     const manager = SessionManager.inMemory();
     manager.appendMessage(fauxAssistantMessage(fauxToolCall('ask_user', { title: 'Which release?', options: [{ label: 'Alpha' }, { label: 'Beta' }] }, { id: 'ask_user' })));
