@@ -5,7 +5,7 @@
    * commands.
    *
    *   - `code`     — syntax-highlighted `<pre><code>` via `code-highlight.ts`
-   *                  (plain text while streaming, highlighted when settled).
+   *                  (coalesced per animation frame while streaming).
    *   - `markdown` — rendered through `TextBlock` (which inherits incremental
    *                  fenced-code highlighting for free).
    *
@@ -98,19 +98,42 @@
     return gutterText;
   }
 
-  let lineCount = $derived(countLinesIncremental(content));
+  // Use one source snapshot for highlighting, line numbers and collapse height.
+  // Render the first chunk and the final value without waiting for a frame.
+  let frameText = $state('');
+  const liveCode = $derived(mode === 'code' && streaming);
+  const source = $derived(liveCode ? frameText : content);
+  $effect(() => {
+    if (!liveCode) return;
+    let frame: number | undefined;
+    frameText = '';
+    $effect(() => {
+      if (!frameText) {
+        frameText = content;
+        return;
+      }
+      if (content === frameText || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        frameText = content;
+      });
+    });
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  });
+
+  let lineCount = $derived(countLinesIncremental(source));
   let needsCollapse = $derived(lineCount > MAX_COLLAPSED_LINES);
   let compactCode = $derived(heading !== undefined || lineNumbers);
   let gutter = $derived(lineNumbers ? buildGutter(lineCount) : '');
 
-  // Render incoming lines and their numbers together. Highlight only settled
-  // source so a growing gutter never scrolls past the last rendered line.
+  const highlighter = createIncrementalHighlighter();
+  $effect(() => () => highlighter.dispose());
   $effect(() => {
     if (!codeEl) return;
-    const highlighter = createIncrementalHighlighter();
-    highlighter.schedule(codeEl, content, language);
+    highlighter.schedule(codeEl, source, language);
     highlighter.flush();
-    return () => highlighter.dispose();
   });
 
   $effect(() => {
@@ -178,7 +201,7 @@
         <pre class="code-block-body code-block-code" class:compact-code={compactCode} class:numbered={lineNumbers} class:streaming>{#if lineNumbers}<span
               class="code-gutter"
               aria-hidden="true">{gutter}</span
-            >{/if}{#if streaming}<code class="hljs">{content}</code>{:else}<code class="hljs" bind:this={codeEl}></code>{/if}</pre>
+            >{/if}<code class="hljs" bind:this={codeEl}></code></pre>
       {:else}
         <div class="code-block-body code-block-markdown">
           <TextBlock text={content} {streaming} decorate={decorateMarkdown} />

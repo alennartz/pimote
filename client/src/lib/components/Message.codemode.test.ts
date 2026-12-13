@@ -134,10 +134,20 @@ describe('codemode transcript', () => {
     expect(header.textContent).toContain('Writing script');
     expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(target.querySelector('pre code')?.textContent).toBe(scriptStart);
+    expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-');
     expect(target.textContent).not.toContain('Tool calls');
 
-    await update({ message: assistant({ args: undefined, text, streaming: false }) });
-    expect(target.querySelector('pre code')?.textContent).toBe(scriptStart);
+    const next = scriptStart + '  { path: "config.json" }\n';
+    const draft = '{"code":' + JSON.stringify(next).slice(0, -1);
+    await update({ message: assistant({ args: undefined, text: draft, streaming: true }), streaming: true });
+    await new Promise(requestAnimationFrame);
+    await tick();
+    expect(target.querySelector('pre code')?.textContent).toBe(next);
+    expect(target.querySelector('.code-gutter')?.textContent).toBe('1\n2\n3');
+    expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-string');
+
+    await update({ message: assistant({ args: undefined, text: draft, streaming: false }) });
+    expect(target.querySelector('pre code')?.textContent).toBe(next);
 
     const call = { ...liveCall('read', 'config.json', { args: { path: 'config.json' } }), status: 'running' } as const;
     await update({ message: assistant(), toolExecutions: execution([call]) });
