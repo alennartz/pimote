@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Pimote Home · Tasks and queue</title>
+    <link rel="stylesheet" href="home.css" />
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+  </head>
+  <body>
+    <div id="preview">
+      <b>Home prototype</b><span class="wide">Sample data</span>
+      <div class="space"></div>
+      <button id="size" class="wide">Phone layout</button><button id="reset">Reset</button><button id="notes">Design notes</button>
+    </div>
+    <div id="frame">
+      <div id="app"></div>
+      <div id="overlay"></div>
+      <div id="toast" role="status"></div>
+    </div>
+    <dialog id="guide" aria-label="Home design notes">
+      <header>
+        <strong>Home / Design notes</strong>
+        <div class="space"></div>
+        <button onclick="this.closest('dialog').close()">Close ×</button>
+      </header>
+      <article>
+        <h1>Two questions, one Home</h1>
+        <p>
+          <b>Who needs me?</b> The queue knows. <b>Where does this work live?</b> The task knows. Today Home answers neither until you dig into a primary. It also has two competing
+          workspace lists and two different meanings for New.
+        </p>
+        <ul>
+          <li>Keep the same personal queue within reach on both sides of the conversation. Home never pulls you away when a session changes state.</li>
+          <li>Put isolated work across all primaries first, even a task with no open conversation. A task expands in the list, never into a workspace page.</li>
+          <li>Keep primaries below as the durable directory. Folders reorganize these same rows. There’s no Browse window or second selection tree.</li>
+        </ul>
+        <h2>Try a working day</h2>
+        <ol>
+          <li>
+            Open <b>Review retry policy</b>. Send a reply. Once delivered, the queue advances. Go Home; the task is still there. Park a session to leave the task intact but take
+            the conversation out of rotation.
+          </li>
+          <li>Choose <b>New task</b> → <b>Platform</b>. Inspect the member defaults. Or expand <b>Offline drafts</b> and stack on it. Neither path asks for the owner twice.</li>
+          <li>
+            Compare <b>Done</b> on the queue with <b>Ready</b> on Tasks. Review ready work, then look in Archived. Preview a conversation without recreating files, or restore the
+            task without automatically resuming it.
+          </li>
+          <li>Search <b>pimote</b> or use Mod+K. Compare creating isolated work with starting in the original files. Try <b>@</b>, <b>#</b>, <b>&gt;</b> or Mod+/ for Manager.</li>
+        </ol>
+        <h2>What changes with the device</h2>
+        <p>
+          <b>Desktop:</b> the existing conversation rail continues onto Home. One scrollable work list replaces the splash, workspace picker and browser. Keyboard search is always
+          visible. Row actions are labeled; the context menu is an accelerator, not the only way in.
+        </p>
+        <p>
+          <b>Phone:</b> no rail or compressed table. The next session stays under your thumb as you scroll. Tap its name to enter, or the counts to see the complete queue. Session
+          views retain their own bar, lock, hold and swipe gestures. A full-width row discloses details; actions use the same space as a bottom sheet. Keep the keyboard clear of
+          the commit button. Return to the exact row and scroll position.
+        </p>
+        <h2>What stays, and where</h2>
+        <p>
+          These are the requirements for the live product. The prototype simulates the main flows in memory. It does not run Git, connect to agents, or replace existing editors,
+          settings, conversations, or shared-user dialogs.
+        </p>
+        <details open>
+          <summary>Personal queue and shared decisions</summary>
+          <p>
+            Use the same open roots, child links, phase ages and personal park/lock state as the session view. Waiting before Done, oldest first. Opening is not answering. Working,
+            Drafts and Parked are manual picks. Keep Open next distinct from following an idle queue: Home is passive, idle rotation can wake up. Never declare caught up while
+            reconnecting.
+          </p>
+          <p>
+            Advance only after your contribution reaches the agent, respecting auto-advance, lock, drafts, child views, calls and dialogs. Retain manual, timed and task-dependent
+            park. Close is personal; archive is shared. Keep pending archive controls visible across Home, including the 15-second hold/resume/cancel/now decision. A change in work
+            cancels it.
+          </p>
+        </details>
+        <details>
+          <summary>Isolation, stacking and sharing</summary>
+          <p>
+            New task starts a detached root. Default branches or same-primary stack, plus branch overrides. No uncommitted changes or ongoing sync. Keep Based on links even after
+            archive. A managed hub’s root revision determines members; refresh choices and discard invalid overrides on change. Show who uses each shared checkout. Personas stay
+            shared. A later Create worktree needs idle sessions, leaves shared edits behind and resets Ready. Never silently fall back to primary or change a missing base. If
+            opening fails, retry the session, not creation.
+          </p>
+        </details>
+        <details>
+          <summary>Two paths to archive</summary>
+          <p>
+            <b>From a conversation:</b> accept the session result or, if every remaining unarchived sibling is Done, accept the entire task. Include closed sessions. Last Done
+            requires the whole-task decision. Never trigger it by swiping.
+          </p>
+          <p>
+            <b>From Home:</b> Ready is a reversible mark inside Active. Review one or all ready tasks for a named primary. Show the checkout names and scope. Recheck live users,
+            paths, dirty and untracked files, Git operations and protected commits. Warn that Git-ignored files in dedicated checkouts will be removed. Never force; report skips
+            individually. Manual cleanup keeps session flags, shared files, final and landed commits. Preview archived text without checkout. Restore each checkout from final,
+            landed, branch or custom ID, with the original layout and today’s shared files. Don’t implicitly unarchive sessions.
+          </p>
+        </details>
+        <details>
+          <summary>Find, browse and organize</summary>
+          <p>
+            One result list for Home and the launcher. Plain search spans apps by title/slug, workspace name, persona, path, tags, tasks and conversation name/first message.
+            Include task workspaces by default. Search the full set, not the loaded window. Workspace matches expose their history; conversation-only matches surface directly.
+            Include archived on request. Esc steps back with selection, query and scope intact.
+          </p>
+          <p>
+            Keep favorite-first and live/recent ordering, roots and collapsible folder paths, counts, incremental loading, refresh, empty and error states. Show repository,
+            persona, hub or team, description, location, worktree and archive status, user/source tags, branch, dirty, ahead/behind, missing and member warnings. A source-provided
+            workspace may need preparation on open.
+          </p>
+        </details>
+        <details>
+          <summary>Primary actions and workspace creation</summary>
+          <p>
+            Workspace menu: favorite, add or remove user tags (source tags read-only), edit or create AGENTS.md with dirty-close protection, manage member paths and representation,
+            archive/restore, disband only eligible legacy worktree hubs with explicit safety checks. Keep right-click and long-press shortcuts. Directory settings: persistent
+            archived visibility and counted confirmation for Archive all inactive, naming the cached set rather than implying every session on disk.
+          </p>
+          <p>
+            New workspace keeps repository, persona, hub and team; scanned parent and destination preview; description, Vision or Persona instructions; searchable members with
+            shared or dedicated representation where supported. Retain validation, duplicate protection and retry-open. Ordinary primary conversations are explicit, never a
+            fallback for isolation.
+          </p>
+        </details>
+        <details>
+          <summary>Conversation history, Manager, Apps and settings</summary>
+          <p>
+            Expand a row for open here or elsewhere, all and closed sessions. Page long histories; preserve title fallback, activity, counts, alternate paths, archive and live
+            markers. Resume or switch, rename, invite, close, archive/unarchive and confirm permanent deletion. Keep mobile swipe, direct menus and review of named/root/outside
+            checkout changes without opening a session.
+          </p>
+          <p>
+            Manager has a dedicated composer, independent draft, Mod+/ and previous sessions. Apps retain a searchable launcher opening in new tabs and management in Settings. Keep
+            route errors, capability gates, invitations, updates, reconnect and notification banners, status widgets, downloads and the existing editor and settings surfaces.
+          </p>
+        </details>
+        <details>
+          <summary>What the real implementation needs</summary>
+          <p>
+            Keep the personal rotation snapshot independent of the global list. Today the launcher indexes active tasks, while full task history is loaded per primary. Add a paged
+            cross-primary task index with owner, state, base, activity and session summaries; load checkout and conversation detail on expansion. Don’t walk every repo or fake a
+            global count from loaded rows. Keep server revalidation for mutation, session and archive scope. Reuse task forms and session menus, not the two nested browser shells.
+          </p>
+          <p>
+            Keep the list stable as work changes; update counts without moving the reader’s selection. A large task set gets a bounded preview with Show all, and a workspace
+            filter. Empty Home offers New task for eligible primaries, or Create workspace and Manager if there are none. Disconnected reads stay distinct from empty results;
+            mutations wait for reconnection.
+          </p>
+        </details>
+      </article>
+    </dialog>
+    <script src="home.js"></script>
+  </body>
+</html>
