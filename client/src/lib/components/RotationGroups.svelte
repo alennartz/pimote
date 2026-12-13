@@ -90,7 +90,7 @@
           {#if entry.session.workspace}
             {@const kind = workspaceIconKind(entry.session.workspace)}
             <span title={`${workspaceKindLabels[kind]} · ${entry.session.workspaceName}`}>
-              <WorkspaceNatureIcon {kind} class="text-muted-foreground size-3.5" />
+              <WorkspaceNatureIcon {kind} class="size-4 {status.color}" />
             </span>
           {/if}
         </span>
@@ -131,9 +131,9 @@
   {@const entries = view.groups[group]}
   {#if entries.length || (!rail && group !== 'draft')}
     {#if rail}
-      <h3 class="text-muted-foreground flex items-baseline gap-1.5 px-2.5 pt-3 pb-1 text-xs font-medium">
-        {header.title} <span class="font-normal tabular-nums">{entries.length}</span>
-        {#if group === 'waiting' && entries.length > 1}<span class="ml-auto font-normal">Oldest first</span>{/if}
+      <h3 class="flex items-center gap-2 px-2.5 pt-3 pb-1 text-[13px] font-semibold {header.color}">
+        <header.icon class="size-4" />{header.title} <span class="font-normal tabular-nums">{entries.length}</span>
+        {#if group === 'waiting' && entries.length > 1}<span class="text-muted-foreground ml-auto text-xs font-normal">Oldest first</span>{/if}
       </h3>
     {:else}
       <h3 class="flex items-center gap-1.5 px-2.5 pt-3.5 pb-1.5 text-[13px] font-semibold {header.color}">
