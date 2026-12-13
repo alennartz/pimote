@@ -73,13 +73,9 @@
         <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
         <span class="min-w-0 leading-5 wrap-anywhere">
           <span class="font-medium" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
-          {#if workspace.taskCount || workspace.archivedTaskCount}
-            {@const count = workspace.taskCount || workspace.archivedTaskCount || 0}
-            <span
-              class="text-muted-foreground ml-2.5 text-xs whitespace-nowrap max-md:ml-1.5 max-md:text-[11px]"
-              title="{workspace.taskCount ?? 0} active · {workspace.archivedTaskCount ?? 0} archived"
-            >
-              {`${count} ${workspace.taskCount ? '' : 'archived '}task${count === 1 ? '' : 's'}`}
+          {#if workspace.taskCount}
+            <span class="text-muted-foreground ml-2.5 text-xs whitespace-nowrap max-md:ml-1.5 max-md:text-[11px]">
+              {`${workspace.taskCount} task${workspace.taskCount === 1 ? '' : 's'}`}
             </span>
           {/if}
         </span>

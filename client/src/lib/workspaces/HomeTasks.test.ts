@@ -168,6 +168,7 @@ describe('Home tasks', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain(other.name));
     expect(document.body.textContent).toContain(ready.name);
     expect(document.body.textContent).not.toContain(archived.name);
+    expect(document.body.textContent).not.toContain('Archived');
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'list' }));
     await press(/^Search filters/);
     await press(/^Rank results/);
@@ -281,7 +282,9 @@ describe('Home tasks', () => {
 
   it('resumes without changing the session flag after another client restores the task and conversation', async () => {
     render();
-    await press(/^Archived\s*1$/);
+    await vi.waitFor(() => control(/^Active\s*3$/));
+    await press(/^Filter by workspace$/);
+    await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));
@@ -295,7 +298,9 @@ describe('Home tasks', () => {
 
   it('reads archived conversations without opening or restoring, then explicitly chooses a landed commit', async () => {
     render();
-    await press(/^Archived\s*1$/);
+    await vi.waitFor(() => control(/^Active\s*3$/));
+    await press(/^Filter by workspace$/);
+    await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));

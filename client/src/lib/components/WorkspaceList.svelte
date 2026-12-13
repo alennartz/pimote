@@ -118,6 +118,9 @@
   });
   const virtualItems = $derived($virtualizer.getVirtualItems().filter((item) => rows[item.index] !== undefined));
 
+  const paddingTop = $derived(Math.max(0, (virtualItems[0]?.start ?? scrollMargin) - scrollMargin));
+  const paddingBottom = $derived(Math.max(0, $virtualizer.getTotalSize() - ((virtualItems.at(-1)?.end ?? scrollMargin) - scrollMargin)));
+
   $effect(() => {
     const element = scrollElement;
     const entries = rows;
@@ -569,10 +572,10 @@
       </div>
     {:else}
       <div class="border-t">
-        <div class="relative w-full" style:height={`${$virtualizer.getTotalSize()}px`} bind:this={rowsEl}>
+        <div class="w-full" style:padding-top={`${paddingTop}px`} style:padding-bottom={`${paddingBottom}px`} bind:this={rowsEl}>
           {#each virtualItems as item (rows[item.index].key)}
             {@const row = rows[item.index]}
-            <div class="absolute top-0 left-0 w-full" data-index={item.index} style:transform={`translateY(${item.start - scrollMargin}px)`} use:measureRow={$virtualizer}>
+            <div data-index={item.index} use:measureRow={$virtualizer}>
               {#if 'folder' in row}
                 {@const closed = closedFolders.has(row.folder)}
                 <button

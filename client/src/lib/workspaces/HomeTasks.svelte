@@ -40,7 +40,6 @@
     | { view: 'checkout'; task: TaskWorkspace; member?: string; openUsers?: string[] }
     | { view: 'preview'; task: TaskWorkspace; sessionId: string };
 
-  const tabs: TaskState[] = ['active', 'ready', 'archived'];
   const createStyle = 'relative h-[33px] rounded-[6px] px-3 text-[13px] leading-[18px] max-md:h-[35px] max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[5px]';
   const labels = { active: 'Active', ready: 'Cleanup', archived: 'Archived' };
   const empty = {
@@ -49,6 +48,7 @@
     archived: 'No archived tasks.',
   };
   let tab = $state<TaskState>('active');
+  const tabs = $derived<TaskState[]>(tab === 'archived' ? ['active', 'ready', 'archived'] : ['active', 'ready']);
   let primary = $state<string>();
   let all = $state(false);
   let focused = $state.raw<TaskWorkspace>();
@@ -79,6 +79,7 @@
   const groups = $derived(cleanup ? Map.groupBy(visible, (task) => task.primary) : new Map([['', visible]]));
   const names = $derived(new Map(index?.primaries.map((p) => [p.path, p.name])));
   const filters = $derived([
+    { label: 'Archived tasks', run: () => selectTab('archived', primary) },
     { label: 'All workspaces', run: () => selectTab(tab) },
     ...(index?.primaries ?? []).map(({ path, name }) => ({ label: name, detail: path, run: () => selectTab(tab, path) })),
   ]);

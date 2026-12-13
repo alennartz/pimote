@@ -361,6 +361,13 @@ describe('workspace rows', () => {
     expect(shows('Active session')).toBe(false);
   });
 
+  it('does not advertise archived tasks on primary workspaces', async () => {
+    workspaceStore.workspaces = [{ ...alpha, taskCount: 0, archivedTaskCount: 3 }];
+    destroy = render();
+    await tick();
+    expect(nameButton(alpha.path).textContent).not.toMatch(/archived/i);
+  });
+
   it('keeps the task count inline, with scoped creation and original-file sessions in the expander', async () => {
     workspaceStore.workspaces = [{ ...alpha, taskCount: 2 }];
     const launch = vi.fn();
