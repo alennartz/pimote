@@ -561,6 +561,22 @@ dialog header {
 .option svg {
   color: var(--muted);
 }
+.workspaceHit {
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+}
+.workspaceHit .option {
+  flex: 1;
+  min-width: 0;
+}
+.workspaceHit .moreActions {
+  padding: 0 7px;
+  gap: 2px;
+  color: var(--muted);
+}
+.workspaceHit:has(.highlight),
+#workspaceActions .option:focus,
 .option.highlight {
   background: var(--wash);
   color: var(--accent);
@@ -615,6 +631,12 @@ summary {
 }
 details {
   margin-top: 8px;
+}
+#workspaceActions {
+  margin: 12px 0;
+}
+#results .option {
+  scroll-margin-top: 60px;
 }
 #query {
   position: sticky;

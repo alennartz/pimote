@@ -231,19 +231,88 @@ function option(action, text, detail = '', symbol = 'right') {
 function form(action, fields, submit) {
   return `<form data-form="${action}">${fields}<button class="primary submit">${submit}</button></form>`;
 }
+function workspaceHit(row) {
+  const task = !!row.owner;
+  const detail = task ? locationName(row.owner) + (row.ready ? ' · Ready' : ' · Task') : ownerPath(row) + ' · Original files';
+  const symbol = task ? 'task' : row.kind === 'team' ? 'hub' : row.kind;
+  const hit = option('start:' + row.id, row.name, detail, symbol);
+  if (mode) {
+    return hit;
+  }
+  return `<div class="workspaceHit">${hit}${btn('actions:' + row.id, 'Actions ' + icon('right'), 'moreActions', 'Actions for ' + row.name)}</div>`;
+}
+
+function workspaceActions(row, returning) {
+  const id = row.id;
+  const task = !!row.owner;
+  const actions = [];
+  if (task) {
+    actions.push(option('stack:' + id, 'Stack task…', 'Start from this task’s commits', 'stack'));
+    if (row.ready) {
+      actions.push(option('review:' + id, 'Review & archive task…', 'Check for open sessions and unsafe changes', 'archive'));
+    }
+    actions.push(option('ready:' + id, row.ready ? 'Undo ready' : 'Mark ready to archive', '', 'done'));
+  } else if (capable(row)) {
+    actions.push(option('create:' + id, 'New task…', 'Start in an isolated checkout', 'task'));
+  }
+  actions.push(
+    option('start:' + id, 'New session', task ? 'Use this task’s checkout' : 'Use the original files', 'session'),
+    option('reveal:' + id, 'Show on Home', 'View sessions and details', 'list'),
+  );
+  if (!task) {
+    actions.push(option('manage:' + id, 'Manage workspace…', '', 'gear'));
+  }
+  sheet(
+    row.name,
+    `<small>${task ? locationName(row.owner) + ' · Task workspace' : ownerPath(row) + ' · Primary workspace'}</small><div id="workspaceActions">${actions.join('')}</div><small class="desktop">← Back · ↑ ↓ Choose · Enter Run</small>`,
+  );
+  const choices = document.querySelectorAll('#workspaceActions button');
+  choices[returning ? highlight : 0].focus();
+}
 function results() {
   const q = search.trim().toLowerCase();
   const prefix = mode ? '' : q.match(/^[@#>]/)?.[0];
   const term = prefix ? q.slice(1).trim() : q;
   const match = (...words) => words.join(' ').toLowerCase().includes(term);
-  const ps = primaries.filter((p) => (archives || !p.archived) && match(p.name, ownerPath(p), p.tags, p.kind));
-  const ts = tasks.filter((t) => !t.archived && match(t.name, locationName(t.owner)));
+
+  const nameRank = ({ name }) => (name.toLowerCase() === term ? 0 : name.toLowerCase().startsWith(term) ? 1 : 2);
+  const byName = (a, b) => nameRank(a) - nameRank(b);
+  const ps = primaries.filter((p) => (archives || !p.archived) && match(p.name, ownerPath(p), p.tags, p.kind)).sort(byName);
+  const ts = tasks.filter((t) => !t.archived && match(t.name, locationName(t.owner))).sort(byName);
   let html = '';
   function add(title, list) {
     if (list.length) {
       html += `<h4>${title}</h4>${list.join('')}`;
     }
   }
+
+  if (!prefix || prefix === '#') {
+    if (mode === 'pick') {
+      add(
+        'Primary workspaces · isolated checkout',
+        Array.from(ps.filter(capable), (p) => option('create:' + p.id, p.name, ownerPath(p), 'task')),
+      );
+    } else {
+      add('Primary workspaces · New session', ps.map(workspaceHit));
+      if (mode !== 'primary') {
+        add('Task workspaces · New session', ts.map(workspaceHit));
+      }
+    }
+  }
+  if (!mode && (!prefix || prefix === '@')) {
+    add(
+      'Conversations',
+      Array.from(
+        sessions.filter(
+          (s) =>
+            (archives || (!s.archived && !getTask(s.where)?.archived && !getPrimary(s.where)?.archived)) &&
+            match(s.name, s.message, locationName(s.where), getTask(s.where) ? locationName(getTask(s.where).owner) : ''),
+        ),
+        (s) => option('open:' + s.id, s.name, `${locationName(s.where)} · ${s.state}`, 'session'),
+      ),
+    );
+  }
+
   if (!mode && (!prefix || prefix === '>')) {
     const commands = [
       ['pick', 'New task…', 'task'],
@@ -254,7 +323,7 @@ function results() {
       ['home', 'Go Home', 'back'],
       ['settings', 'Settings', 'gear'],
     ];
-    if (current) {
+    if (current && prefix === '>') {
       const id = getSession(current).where;
       const t = getTask(id);
       const p = getPrimary(t?.owner ?? id);
@@ -274,41 +343,7 @@ function results() {
       ),
     );
   }
-  if (!prefix || prefix === '#') {
-    if (!mode || mode === 'pick') {
-      add(
-        'New task · isolated checkout',
-        Array.from(ps.filter(capable), (p) => option('create:' + p.id, mode ? p.name : `New task in ${p.name}…`, ownerPath(p), 'task')),
-      );
-    }
-    if (!mode || mode === 'newSession') {
-      add(
-        'Existing tasks',
-        ts.map((t) => option('start:' + t.id, `New session in ${t.name}`, locationName(t.owner) + ' · existing task', 'session')),
-      );
-    }
-    if (mode !== 'pick') {
-      add(
-        'Primary workspaces',
-        ps.map((p) => option('start:' + p.id, mode ? p.name : `New session in ${p.name}`, `${ownerPath(p)} · original files`, p.kind === 'team' ? 'hub' : p.kind)),
-      );
-    }
-    if (!mode && term) {
-      add('Show on Home', [
-        ...ts.map((t) => option('reveal:' + t.id, t.name, locationName(t.owner) + ' · Task', 'task')),
-        ...ps.map((p) => option('reveal:' + p.id, p.name, 'Primary workspace', 'repo')),
-      ]);
-    }
-  }
-  if (!mode && (!prefix || prefix === '@')) {
-    add(
-      'Conversations',
-      Array.from(
-        sessions.filter((s) => (archives || (!s.archived && !getTask(s.where)?.archived && !getPrimary(s.where)?.archived)) && match(s.name, s.message, locationName(s.where))),
-        (s) => option('open:' + s.id, s.name, `${locationName(s.where)} · ${s.state}`, 'session'),
-      ),
-    );
-  }
+
   if (!mode && !prefix) {
     add(
       'Apps',
@@ -328,16 +363,25 @@ function results() {
     }
   }
   $('#results').innerHTML = html || '<p>No matches. Try a different name.</p>';
-  const options = $('#results').children;
-  highlight = Math.min(highlight, Math.max(0, options.length - 1));
+
   selectHit(0);
 }
+function hits() {
+  return [...document.querySelectorAll('#results .option')];
+}
 function selectHit(delta) {
-  const rows = [...document.querySelectorAll('#results button')];
+  const rows = hits();
   if (!rows.length) {
     return;
   }
-  highlight = (highlight + delta + rows.length) % rows.length;
+  if (highlight < 0) {
+    if (!delta) {
+      return;
+    }
+    highlight = delta > 0 ? 0 : rows.length - 1;
+  } else {
+    highlight = (highlight + delta + rows.length) % rows.length;
+  }
   rows.forEach((row, i) => row.classList.toggle('highlight', i === highlight));
   if (delta) {
     rows[highlight].scrollIntoView({ block: 'nearest' });
@@ -346,14 +390,15 @@ function selectHit(delta) {
 function find(key, returning) {
   if (!returning) {
     search = '';
-    highlight = 0;
+    highlight = -1;
   }
   mode = key === 'find' ? '' : key;
   const labels = { find: 'Find or start work', pick: 'New task', newSession: 'New session', primary: 'New session in primary' };
   sheet(
     labels[key],
-    `<input id="query" aria-label="Search" autofocus placeholder="${mode ? 'Choose a workspace…' : 'Search or type @, #, >'}" value="${escapeText(search)}">${mode ? '' : '<small>@ sessions · # workspaces · > commands</small>'}<div id="results"></div>${mode ? '' : btn('archives', archives ? 'Hide archived' : 'Include archived', 'text')}`,
+    `<input id="query" aria-label="Search" autofocus placeholder="${mode ? 'Choose a workspace…' : 'Search or type @, #, >'}" value="${escapeText(search)}">${mode ? '' : '<small class="desktop">↑ ↓ Select · Enter Open · → Workspace actions</small><small>@ sessions · # workspaces · &gt; commands</small>'}<div id="results"></div>${mode ? '' : btn('archives', archives ? 'Hide archived' : 'Include archived', 'text')}`,
   );
+  $('#query').setSelectionRange(search.length, search.length);
   results();
 }
 function taskForm(id, base) {
@@ -432,6 +477,8 @@ function act(action, returning = false) {
     case 'primary':
     case 'pick':
       return find(key, returning);
+    case 'actions':
+      return workspaceActions(t ?? p, returning);
     case 'create':
     case 'stack':
       return taskForm(t?.owner ?? id, t?.id);
@@ -724,6 +771,12 @@ function submit(event) {
 $('#frame').addEventListener('click', (event) => {
   const target = event.target.closest('[data-act]');
   if (target) {
+    if (target.matches('.moreActions')) {
+      highlight = hits().indexOf(target.previousElementSibling);
+    }
+    if (target.matches('#workspaceActions button')) {
+      highlight = [...target.parentElement.children].indexOf(target);
+    }
     act(target.dataset.act);
   } else if (event.target.matches('.shade')) {
     dismiss();
@@ -734,7 +787,8 @@ $('#frame').addEventListener('input', (event) => {
   const el = event.target;
   if (el.id === 'query') {
     search = el.value;
-    highlight = 0;
+    highlight = -1;
+    $('.sheetbody').scrollTop = 0;
     results();
   }
   if (el.name === 'base') {
@@ -772,13 +826,32 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     event.target.form.requestSubmit();
   }
+  if (event.isComposing) {
+    return;
+  }
+  if (event.target.matches('#workspaceActions button')) {
+    const choices = [...event.target.parentElement.children];
+    if (k === 'ArrowLeft') {
+      event.preventDefault();
+      back();
+    } else if (k === 'ArrowUp' || k === 'ArrowDown') {
+      event.preventDefault();
+      choices[(choices.indexOf(event.target) + (k === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length].focus();
+    }
+  }
   if (event.target.id === 'query') {
     if (['ArrowUp', 'ArrowDown'].includes(k)) {
       event.preventDefault();
       selectHit(k === 'ArrowUp' ? -1 : 1);
     }
+    const hit = hits()[Math.max(0, highlight)];
     if (k === 'Enter') {
-      $('#results .highlight')?.click();
+      event.preventDefault();
+      hit?.click();
+    }
+    if (k === 'ArrowRight' && !event.shiftKey && (highlight >= 0 || event.target.selectionStart === search.length) && hit?.parentElement.matches('.workspaceHit')) {
+      event.preventDefault();
+      hit.nextElementSibling.click();
     }
   }
 });
