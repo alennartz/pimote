@@ -28,6 +28,7 @@
     codemodeCalls,
     rootSessionId = '',
     readOnly = false,
+    snapshot = false,
   }: {
     content: PimoteMessageContent;
     streaming?: boolean;
@@ -42,9 +43,10 @@
     codemodeCalls?: ReadonlyArray<PimoteCodemodeCall>;
     rootSessionId?: string;
     readOnly?: boolean;
+    snapshot?: boolean;
   } = $props();
 
-  let expanded = $state(untrack(() => content.toolName === 'codemode' && !!codemodeCalls?.length));
+  let expanded = $state(untrack(() => snapshot || (content.toolName === 'codemode' && !!codemodeCalls?.length)));
   let rootEl: HTMLDivElement | undefined = $state();
 
   let toolName = $derived(content.toolName ?? 'unknown');
@@ -72,7 +74,7 @@
 
   // Keep the settled preview open until it scrolls fully out of view.
   $effect(() => {
-    if (!specialized || streaming || inProgress || !expanded || !rootEl) return;
+    if (snapshot || !specialized || streaming || inProgress || !expanded || !rootEl) return;
     return observeFullyOffscreen(rootEl, () => (expanded = false));
   });
 

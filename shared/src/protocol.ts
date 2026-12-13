@@ -1337,6 +1337,14 @@ interface SubagentCommandBase extends CommandBase {
   incarnation: string;
 }
 
+/** Watch one running step on this connection without opening a child conversation. */
+export interface SubagentWatchStepCommand extends SubagentCommandBase {
+  type: 'subagent_watch_step';
+  expectedSessionId: string;
+  watchId: string;
+  enabled: boolean;
+}
+
 export interface SubagentOpenViewCommand extends CommandBase {
   type: 'subagent_open_view';
   sessionId: string;
@@ -1647,6 +1655,7 @@ export type PimoteCommand =
   | LoginInputCommand
   | LoginCancelCommand
   | LogoutCommand
+  | SubagentWatchStepCommand
   | SubagentOpenViewCommand
   | SubagentCloseViewCommand
   | SubagentStopCommand
@@ -1815,6 +1824,8 @@ export interface ToolExecutionUpdateEvent extends SessionEventBase {
   type: 'tool_execution_update';
   toolCallId: string;
   content: string;
+  /** Cumulative tool output replaces the prior snapshot; string deltas append. */
+  replace?: boolean;
 }
 
 export interface ToolExecutionEndEvent extends SessionEventBase {
@@ -2268,6 +2279,19 @@ export interface SubagentBoardPostEvent extends SessionEventBase {
 }
 
 /** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
+/** Only the current block. No replay cursor or child-view state. */
+export interface SubagentStepEvent {
+  type: 'subagent_step';
+  sessionId: string;
+  watchId: string;
+  step: {
+    block: PimoteMessageContent;
+    status?: 'running' | 'completed';
+    output?: string;
+    failed?: boolean;
+  } | null;
+}
+
 export type SubagentSnapshotEvent = { type: 'subagent_snapshot'; sessionId: string } & SubagentTopologySnapshot;
 
 /**
@@ -2533,6 +2557,7 @@ export type PimoteEvent =
   | FullResyncBranchChunkEvent
   | FullResyncJsonChunkEvent
   | FullResyncDataChunkEvent
+  | SubagentStepEvent
   | SubagentSnapshotEvent
   | SubagentBoardsEvent
   | SubagentViewSnapshot

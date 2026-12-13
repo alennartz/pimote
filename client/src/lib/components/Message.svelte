@@ -53,6 +53,7 @@
     manager = false,
     showUsernames = false,
     readOnly = false,
+    snapshot = false,
     historyBusy = false,
     store,
     onRedo,
@@ -72,6 +73,7 @@
     manager?: boolean;
     showUsernames?: boolean;
     readOnly?: boolean;
+    snapshot?: boolean;
     historyBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
@@ -437,6 +439,7 @@
             {@const exec = toolExecution(block.toolCallId)}
             <ToolCall
               content={block}
+              {snapshot}
               streaming={blockStreaming}
               inProgress={exec?.status === 'running'}
               completed={exec?.status === 'completed'}

@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { formatForDisplay } from '@tanstack/svelte-hotkeys';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
   import { Button } from '#lib/components/ui/button/index.js';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry, type ObservedSubagent } from '#lib/stores/session-registry.svelte.js';
+  import type { SubagentNodeSnapshot } from '@pimote/shared';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { rotationView, type Entry, type Panel } from './rotation-view.js';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
@@ -15,7 +17,7 @@
   const view = $derived(rotationView());
   const next = $derived(view.groups.waiting[0] ?? view.groups.done[0]);
   const agents = $derived.by(() => {
-    const active: { entry: Entry; node?: ObservedSubagent }[] = [];
+    const active: { entry: Entry; node?: SubagentNodeSnapshot }[] = [];
     for (const entry of view.entries.values()) {
       if (entry.row?.park) continue;
       if (entry.row?.phase === 'working') active.push({ entry });
@@ -56,12 +58,16 @@
     <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
     <p class="text-muted-foreground">
       {count} working
-      {#if children}<span class="max-md:hidden">({children} {children === 1 ? 'subagent' : 'subagents'})</span>{/if}
+      {#if children}<span class="max-[960px]:hidden">({children} {children === 1 ? 'subagent' : 'subagents'})</span>{/if}
     </p>
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
     {:else if isMobileViewport()}
       <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
+    {:else}
+      <button type="button" class="shortcut text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md py-2 text-xs" onclick={openRotationLauncher}>
+        <kbd class="bg-muted border-border rounded border px-1.5 py-0.5 font-mono">{formatForDisplay('Mod+K')}</kbd> to start something new
+      </button>
     {/if}
   </div>
   {#if count}
@@ -117,9 +123,14 @@
     border-bottom: 1px solid var(--border);
   }
   .monitor p {
-    flex: 1;
     font-size: 12px;
     white-space: nowrap;
+  }
+  .monitor .queue :global(button:not(.shortcut)) {
+    margin-left: auto;
+  }
+  .monitor .shortcut {
+    margin-left: 12px;
   }
   .agents {
     display: grid;

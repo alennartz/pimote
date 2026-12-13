@@ -587,6 +587,7 @@ export class WsHandler {
   private readonly workspaceConnectionId = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
+  private readonly stepWatches = new Map<string, { slot: ManagedSlot; id: string; controller: AbortController }>();
   /** Open child-view path keys tracked per root slot so empty observers are pruned. */
   private readonly openViewPaths = new Map<ManagedSlot, Set<string>>();
   /** Slots with a `/reload` waiting for their next idle boundary. */
@@ -1799,16 +1800,26 @@ export class WsHandler {
 
   /** Drop strong references to a closed/archived/deleted root slot. */
   forgetClosedSlot(slot: ManagedSlot): void {
+    for (const [key, watch] of this.stepWatches) {
+      if (watch.slot === slot) {
+        watch.controller.abort();
+        this.stepWatches.delete(key);
+      }
+    }
     this.viewObservers.delete(slot);
     this.openViewPaths.delete(slot);
   }
 
   private forgetClosedSessionId(sessionId: string): void {
-    for (const slot of Array.from(this.viewObservers.keys())) {
+    for (const slot of this.observedSlots()) {
       if (slot.sessionState?.id === sessionId) {
         this.forgetClosedSlot(slot);
       }
     }
+  }
+
+  private observedSlots(): Set<ManagedSlot> {
+    return new Set([...this.viewObservers.keys(), ...Array.from(this.stepWatches.values(), (watch) => watch.slot)]);
   }
 
   /** Detach this connection's child views on one root. */
@@ -1898,6 +1909,45 @@ export class WsHandler {
       throw new Error('Session is closing');
     }
     const host = slot.subagentHost;
+
+    if (command.type === 'subagent_watch_step') {
+      if (
+        !this.isAttachedTo(slot) ||
+        !Array.isArray(command.path) ||
+        typeof command.watchId !== 'string' ||
+        !command.watchId ||
+        command.watchId.length > 128 ||
+        typeof command.enabled !== 'boolean'
+      ) {
+        throw new Error('Invalid subagent step watch');
+      }
+      const key = JSON.stringify([command.sessionId, command.path]);
+      const previous = this.stepWatches.get(key);
+      if (previous && (command.enabled || previous.id === command.watchId)) {
+        previous.controller.abort();
+        this.stepWatches.delete(key);
+      }
+      if (command.enabled && host) {
+        const controller = new AbortController();
+        const watch = { slot, id: command.watchId, controller };
+        this.stepWatches.set(key, watch);
+        try {
+          await host.watchStep(command, controller.signal, (step) => {
+            if (this.stepWatches.get(key) === watch && this.isAttachedTo(slot)) {
+              this.sendEvent({ type: 'subagent_step', sessionId: command.sessionId, watchId: watch.id, step });
+            }
+          });
+        } catch (error) {
+          controller.abort();
+          if (this.stepWatches.get(key) === watch) {
+            this.stepWatches.delete(key);
+          }
+          throw error;
+        }
+      }
+      this.sendResponse(id, true);
+      return;
+    }
 
     if (command.type === 'subagent_open_view') {
       let opened: SubagentOpenViewResponseData;
@@ -3173,7 +3223,7 @@ export class WsHandler {
     }
     this.subscribedSessions.clear();
     // Every root this connection opened a view on, subscribed or not.
-    for (const slot of Array.from(this.viewObservers.keys())) {
+    for (const slot of this.observedSlots()) {
       void this.detachViewObserver(slot).catch(() => undefined);
     }
     this.viewedSessionId = null;

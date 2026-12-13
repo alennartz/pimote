@@ -407,23 +407,10 @@ function makeSubagentSurfaceCommand(command: PimoteSessionSurfaceCommand, child:
   return relay;
 }
 
-export type ObservedSubagent = SubagentNodeSnapshot & { previousActivities?: ReadonlyArray<string> };
-
-/** The provider sends just the latest activity. Keep a short trail without opening child chats. */
-function previousActivities(previous: ObservedSubagent, next: SubagentNodeSnapshot): ReadonlyArray<string> | undefined {
-  if (previous.incarnation !== next.incarnation || previous.sessionId !== next.sessionId || (previous.state !== 'running' && previous.state !== 'waiting')) {
-    return;
-  }
-  if (!previous.activity || previous.activity === next.activity) {
-    return previous.previousActivities;
-  }
-  return [previous.activity, ...(previous.previousActivities ?? [])].slice(0, 24);
-}
-
 export interface SubagentRootState {
   readonly rootSessionId: string;
   rootCwd?: string;
-  nodes: Array<ObservedSubagent>;
+  nodes: Array<SubagentNodeSnapshot>;
   readonly boards: TeamBoards;
   /** Provider sequence of the last applied snapshot or event. Null before the first snapshot. */
   sequence: number | null;
@@ -1761,7 +1748,7 @@ export class SessionRegistry {
         const copy = copyNode(event.node);
         const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, copy.path));
         if (index >= 0) {
-          root.nodes[index] = { ...copy, previousActivities: previousActivities(root.nodes[index], copy) };
+          root.nodes[index] = copy;
         } else {
           root.nodes = [...root.nodes, copy];
         }
@@ -1781,7 +1768,7 @@ export class SessionRegistry {
       case 'runtime_replaced': {
         const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, event.path) && candidate.incarnation === event.incarnation);
         if (index >= 0) {
-          root.nodes[index] = { ...root.nodes[index], sessionId: event.newSessionId, previousActivities: undefined };
+          root.nodes[index] = { ...root.nodes[index], sessionId: event.newSessionId };
         }
         const attachment = root.attachments[subagentPathKey(event.path)];
         if (
@@ -2014,6 +2001,9 @@ export class SessionRegistry {
     }
     if (event.type === 'subagent_board_post') {
       this.subagentRoots[event.sessionId]?.boards.receive(event.post);
+      return;
+    }
+    if (event.type === 'subagent_step') {
       return;
     }
     if (event.type === 'subagent_snapshot') {
@@ -2391,7 +2381,9 @@ export class SessionRegistry {
       case 'tool_execution_update': {
         const upd = event;
         const call = Object.hasOwn(session.toolExecutions, upd.toolCallId) ? session.toolExecutions[upd.toolCallId] : undefined;
-        if (call && call.partialResult.length < MAX_TOOL_PARTIAL_CHARS) {
+        if (call && upd.replace) {
+          call.partialResult = upd.content.slice(-MAX_TOOL_PARTIAL_CHARS);
+        } else if (call && call.partialResult.length < MAX_TOOL_PARTIAL_CHARS) {
           const remaining = MAX_TOOL_PARTIAL_CHARS - call.partialResult.length;
           call.partialResult += upd.content.slice(0, remaining);
         }

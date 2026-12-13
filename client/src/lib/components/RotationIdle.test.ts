@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { RotationRow, SubagentNodeSnapshot } from '@pimote/shared';
+import { formatForDisplay } from '@tanstack/svelte-hotkeys';
+import { onRotationLauncherRequest } from '#lib/launcher/rotation-launcher.js';
+import type { PimoteEvent, RotationRow, SubagentNodeSnapshot } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -24,11 +26,28 @@ afterEach(async () => {
   sessionRegistry.clearSubagentRoot(root);
   sessionRegistry.removeSession(root);
   connection.status = 'disconnected';
+  connection.ready = false;
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
   vi.restoreAllMocks();
 });
 
-it('follows the active request and nested tool calls without exposing hidden messages or tool output', async () => {
+it('offers the desktop launcher shortcut only while caught up', async () => {
+  const launch = vi.fn();
+  const off = onRotationLauncherRequest(launch);
+  try {
+    const hint = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.includes('start something new'));
+    expect(hint?.textContent).toContain(formatForDisplay('Mod+K'));
+    hint?.click();
+    expect(launch).toHaveBeenCalledWith({ view: 'pick' });
+    rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'waiting' }] };
+    await tick();
+    expect(document.body.textContent).not.toContain('start something new');
+  } finally {
+    off();
+  }
+});
+
+it('keeps the request above just the current step as new text and nested calls replace each other', async () => {
   const session = sessionRegistry.sessions[root];
   session.messages = [
     { role: 'assistant', content: [{ type: 'text', text: 'Earlier request' }] },
@@ -39,15 +58,16 @@ it('follows the active request and nested tool calls without exposing hidden mes
   ];
   session.streamingMessage = { role: 'assistant', content: [{ type: 'thinking', text: 'internal' }] };
   await tick();
-  const tile = document.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout"]')!;
-  expect(tile.textContent).toMatch(/prices\.ts.*Check the totals/);
+  const tile = document.querySelector('article')!;
+  expect(tile.textContent).toMatch(/Check the totals.*prices\.ts/);
   expect(tile.textContent).not.toMatch(/Earlier request|internal|raw output|hidden/);
 
   sessionRegistry.handleEvent({ type: 'message_start', role: 'assistant', cursor: 1, sessionId: root });
   sessionRegistry.handleEvent({ type: 'message_update', subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' }, cursor: 2, sessionId: root });
   sessionRegistry.handleEvent({ type: 'message_update', subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'Checking rounding' }, cursor: 3, sessionId: root });
   await tick();
-  expect(tile.textContent).toMatch(/Checking rounding.*prices\.ts/);
+  expect(tile.textContent).toMatch(/Check the totals.*Checking rounding/);
+  expect(tile.textContent).not.toContain('prices.ts');
   sessionRegistry.handleEvent({
     type: 'message_update',
     subtype: 'start',
@@ -76,15 +96,45 @@ it('follows the active request and nested tool calls without exposing hidden mes
     sessionId: root,
   });
   await tick();
-  expect(tile.textContent).toMatch(/npm test.*Checking rounding/);
+  expect(tile.textContent).toMatch(/Check the totals.*npm test/);
+  expect(tile.textContent).not.toMatch(/Checking rounding|await tools.bash/);
   const select = vi.spyOn(rotation, 'select').mockImplementation(() => {});
-  tile.click();
+  tile.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout"]')!.click();
   expect(select).toHaveBeenCalledWith(root);
 
   rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };
   await tick();
   expect(document.body.textContent).not.toContain('npm test');
   expect(document.body.textContent).toContain('Open next');
+});
+
+it('replaces a rendered edit diff with the live Bash output without repeating cumulative snapshots', async () => {
+  rotation.snapshot = { ...rotation.snapshot, rows: [] };
+  await tick();
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(610);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(420);
+  const session = sessionRegistry.sessions[root];
+  session.messages = [
+    { role: 'user', content: [{ type: 'text', text: 'Fix the rounding' }] },
+    {
+      role: 'assistant',
+      content: [{ type: 'tool_call', toolName: 'edit', toolCallId: 'edit', args: { path: 'totals.ts', edits: [{ oldText: 'roundDown()', newText: 'roundToNearest()' }] } }],
+    },
+  ];
+  rotation.snapshot = { ...rotation.snapshot, rows: [row] };
+  await tick();
+  expect(document.querySelector('[aria-label="Edit preview"]')?.textContent).toContain('roundToNearest()');
+  const args = { command: 'npm test' };
+  session.messages.push({ role: 'assistant', content: [{ type: 'tool_call', toolName: 'bash', toolCallId: 'test', args }] });
+  sessionRegistry.handleEvent({ type: 'tool_execution_start', sessionId: root, cursor: 1, toolCallId: 'test', toolName: 'bash', args });
+  for (const [i, content] of ['Running tests', 'Running tests\nAll passed'].entries()) {
+    sessionRegistry.handleEvent({ type: 'tool_execution_update', sessionId: root, cursor: i + 2, toolCallId: 'test', content, replace: true });
+    await tick();
+  }
+  await vi.waitFor(() => expect(document.body.textContent).toContain('All passed'));
+  expect(document.body.textContent?.match(/Running tests/g)).toHaveLength(1);
+  expect(document.body.textContent).toContain('Fix the rounding');
+  expect(document.body.textContent).not.toContain('roundToNearest');
 });
 
 it('adds recorded changes and usage in a large tile without reloading Git data as the agent streams', async () => {
@@ -139,7 +189,34 @@ it('monitors active descendants without opening them and keeps activity scoped t
     held: false,
   };
   const open = vi.spyOn(sessionRegistry, 'openSubagentView').mockResolvedValue(null);
+  const listeners = new Set<(event: PimoteEvent) => void>();
+  vi.spyOn(connection, 'onEvent').mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
+  connection.ready = true;
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(560);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(400);
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node] });
+  await tick();
+  const watch = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'subagent_watch_step')?.[0];
+  if (watch?.type !== 'subagent_watch_step') {
+    throw new Error('Expected a passive child watch');
+  }
+  for (const listener of listeners) {
+    listener({
+      type: 'subagent_step',
+      sessionId: root,
+      watchId: watch.watchId,
+      step: {
+        block: { type: 'tool_call', toolName: 'bash', toolCallId: 'id', args: { command: 'npm test' } },
+        status: 'running',
+        output: 'Refund tests passed',
+      },
+    });
+  }
+  await tick();
+  expect(document.body.textContent).toMatch(/Test refunds.*Refund tests passed/s);
   function update(sequence: number, change: Partial<SubagentNodeSnapshot>) {
     sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, ...change } });
   }
@@ -147,12 +224,14 @@ it('monitors active descendants without opening them and keeps activity scoped t
   update(3, { state: 'waiting', waitingFor: [['review']], activity: 'bash(npm test)' });
   await tick();
   const child = () => document.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout / review / tests"]');
-  expect(child()?.textContent).toMatch(/Waiting for.*review.*npm test.*refunds\.ts/);
+  expect(child()?.closest('article')?.textContent).toMatch(/Test refunds.*Waiting for review/);
+  expect(document.body.textContent).not.toMatch(/npm test|refunds\.ts|Refund tests passed/);
+  expect(connection.send).toHaveBeenCalledWith({ ...watch, enabled: false });
   expect(open).not.toHaveBeenCalled();
   update(4, { incarnation: 'second', sessionId: 'replacement', activity: 'Checking cancellation' });
   await tick();
-  expect(child()?.textContent).toContain('Checking cancellation');
-  expect(child()?.textContent).not.toContain('npm test');
+  expect(child()?.closest('article')?.textContent).toContain('Checking cancellation');
+  expect(document.body.textContent).not.toContain('Waiting for review');
   vi.spyOn(rotation, 'select').mockImplementation(() => {});
   child()?.click();
   expect(rotation.select).toHaveBeenCalledWith(root);

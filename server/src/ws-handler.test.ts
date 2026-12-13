@@ -274,6 +274,7 @@ function createMockSubagentHost(overrides: Partial<MockSubagentHost>): MockSubag
   };
   return {
     start: unimplemented,
+    watchStep: unimplemented,
     openView: unimplemented,
     closeView: unimplemented,
     readViewBranch: () => undefined,
@@ -848,6 +849,35 @@ describe('child view open set', () => {
 });
 
 describe('root-scoped subagent commands', () => {
+  it('scopes step watches to attached clients and never persists a child chat', async () => {
+    const slot = createMockSlot({ id: 'root' });
+    const signals: Array<AbortSignal> = [];
+    const host = createMockSubagentHost({
+      watchStep: async (_ref, signal, publish) => {
+        signals.push(signal);
+        publish({ block: { type: 'text', text: 'Testing changes' } });
+      },
+      snapshot: () => ({ sequence: 1, ready: true, nodes: [] }),
+    });
+    slot.subagentHost = host;
+    const { handler, sent } = createTestHandler('monitor', { sessions: new Map([['root', slot]]) });
+    const watch = (watchId: string, enabled = true) =>
+      handler.handleMessage(
+        JSON.stringify({ type: 'subagent_watch_step', id: watchId, sessionId: 'root', path: ['worker'], incarnation: 'one', expectedSessionId: 'child', watchId, enabled }),
+      );
+    await watch('before');
+    expect(findResponse(sent, 'before')).toMatchObject({ success: false });
+    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId: 'root', workspacePath: '/home/user/project' }));
+    await watch('a');
+    expect(findEvents(sent, 'subagent_step')).toContainEqual(expect.objectContaining({ watchId: 'a', step: { block: { type: 'text', text: 'Testing changes' } } }));
+    expect(findEvents(sent, 'subagent_view_snapshot')).toHaveLength(0);
+    await watch('b');
+    await watch('a', false);
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+    handler.cleanup();
+    expect(signals[1].aborted).toBe(true);
+  });
+
   it('routes commands only to the observed child incarnation and runtime', async () => {
     const slot = createMockSlot({ id: 'root' });
     const child = createMockSlot({ id: 'child' });

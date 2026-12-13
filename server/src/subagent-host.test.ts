@@ -354,6 +354,45 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('passive subagent snapshots', () => {
+  it('follows only the current step and releases the child without opening a view', async () => {
+    vi.useFakeTimers();
+    const { fake, host } = await started();
+    const runtime = fake.session(worker);
+    runtime.say('Not part of the snapshot');
+    runtime.say('Checking totals');
+    fake.emit({ kind: 'node_updated', node: { ...node(worker, 'worker-1'), state: 'running' } });
+    const watch = new AbortController();
+    const publish = vi.fn();
+    await host.watchStep(view(fake, worker), watch.signal, publish);
+    expect(publish).toHaveBeenCalledWith({ block: { type: 'text', text: 'Checking totals' } });
+    runtime.say('First draft');
+    runtime.say('Reviewing changes');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(publish).toHaveBeenLastCalledWith({ block: { type: 'text', text: 'Reviewing changes' } });
+    watch.abort();
+    expect(fake.liveLeases(worker)).toBe(0);
+    runtime.say('Not watching');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(publish).toHaveBeenCalledTimes(2);
+    await host.shutdown();
+  });
+
+  it('cannot follow a replacement runtime through a previous watch', async () => {
+    const { fake, host } = await started();
+    fake.emit({ kind: 'node_updated', node: { ...node(worker, 'worker-1'), state: 'running' } });
+    const watch = new AbortController();
+    const publish = vi.fn();
+    const target = view(fake, worker);
+    await host.watchStep(target, watch.signal, publish);
+    fake.replace(worker, 'worker-2');
+    expect(fake.liveLeases(worker)).toBe(0);
+    expect(publish).toHaveBeenLastCalledWith(null);
+    await expect(host.watchStep(target, watch.signal, publish)).rejects.toThrow();
+    await host.shutdown();
+  });
+});
+
 describe('SubagentHost topology', () => {
   it('delivers every topology event after the snapshot once and none it already includes', async () => {
     const { fake, host, parentEvents } = setup();

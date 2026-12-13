@@ -1,38 +1,140 @@
-import type { PimoteMessageContent, StreamingMessage } from '@pimote/shared';
+import type { PimoteAgentMessage, PimoteCodemodeCall, PimoteMessageContent, StreamingMessage, SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
+import type { PerSessionState } from './stores/session-registry.svelte.js';
 import { subagentCardDetail, subagentCardReferences, subagentCardTitle } from './subagent-card.js';
-import type { ObservedSubagent, PerSessionState } from './stores/session-registry.svelte.js';
 import { createToolArgumentStream } from './tool-argument-stream.js';
 
-const detailKeys = ['command', 'path', 'query', 'url', 'title', 'message', 'pattern', 'code'];
+type Execution = PerSessionState['toolExecutions'][string];
 
-export interface Activity {
-  action: string;
-  detail: string;
-  failed?: boolean;
-  durationMs?: number;
+export interface AgentStep {
+  key: string;
+  block: PimoteMessageContent;
+  execution?: Execution;
+}
+
+export function lastRequest(session: PerSessionState): PimoteAgentMessage | undefined {
+  return session.messages.findLast((item) => item.role === 'user' && item.display !== false);
+}
+
+export function textMessage(text: string): PimoteAgentMessage {
+  return { role: 'user', content: [{ type: 'text', text }] };
+}
+
+function nestedStep(call: PimoteCodemodeCall): AgentStep {
+  const args = call.details?.args;
+  const running = call.status === 'running';
+  const result = call.details?.result;
+  return {
+    key: call.id,
+    block: { type: 'tool_call', toolName: call.name, toolCallId: call.id, args, text: args === undefined ? call.argsPreview : undefined, presentation: call.details?.presentation },
+    execution: {
+      name: call.name,
+      args,
+      result,
+      status: running ? 'running' : 'completed',
+      partialResult: running && typeof result === 'string' ? result : '',
+      images: call.details?.images,
+      data: call.details?.data,
+      durationMs: call.durationMs,
+      isError: call.status === 'error',
+    },
+  };
+}
+
+function assistantStep(session: PerSessionState, message: StreamingMessage, key: string): AgentStep | undefined {
+  let latest: AgentStep | undefined;
+  for (let i = message.content.length - 1; i >= 0; i--) {
+    const block = message.content[i];
+    if (!block || block.type === 'tool_result') {
+      continue;
+    }
+    if (block.type === 'thinking') {
+      if (block.streaming && !latest) {
+        return { key, block: { type: 'thinking' } };
+      }
+      continue;
+    }
+    if (block.type === 'text' && !block.text) {
+      continue;
+    }
+    const id = block.toolCallId;
+    const execution = id && Object.hasOwn(session.toolExecutions, id) ? session.toolExecutions[id] : undefined;
+    const calls = execution?.codemodeCallsByMessageKey?.[key] ?? execution?.codemodeCalls;
+    const call = calls?.findLast((item) => item.status === 'running') ?? calls?.at(-1);
+    const step = call ? nestedStep(call) : { key: `${key}:${i}`, block, execution };
+    // With parallel calls, prefer one still executing over a later, settled sibling.
+    if (block.streaming || step.execution?.status === 'running') {
+      return step;
+    }
+    latest ??= step;
+  }
+  return latest;
+}
+
+export function currentStep(session: PerSessionState): AgentStep | undefined {
+  if (session.isCompacting) {
+    return { key: 'compaction', block: { type: 'text', text: 'Compacting context…' } };
+  }
+  const live = session.streamingMessage;
+  if (live?.role === 'assistant' && live.display !== false) {
+    const step = assistantStep(session, live, session.streamingKey ?? 'stream');
+    if (step) {
+      return step;
+    }
+  }
+  for (let i = session.messages.length - 1; i >= 0; i--) {
+    const message = session.messages[i];
+    if (message.display === false) {
+      continue;
+    }
+    if (message.role === 'user') {
+      break;
+    }
+    if (message.role === 'assistant') {
+      return assistantStep(session, message, session.messageKeys[i] ?? String(i));
+    }
+  }
+  return undefined;
+}
+
+export function childStep(step: NonNullable<SubagentStepEvent['step']>): AgentStep {
+  const { block, status, output, failed } = step;
+  const execution =
+    status && block.toolName
+      ? {
+          name: block.toolName,
+          args: block.args,
+          status,
+          partialResult: output ?? '',
+          result: status === 'completed' ? output : undefined,
+          isError: failed,
+        }
+      : undefined;
+  return { key: block.toolCallId ?? block.type, block, execution };
 }
 
 function preview(text: string): string {
-  const line = text.slice(0, 480).replaceAll(/\s+/g, ' ').trim();
-  return text.length > 480 ? `${line}…` : line;
+  return text.slice(0, 480).replaceAll(/\s+/g, ' ').trim();
 }
+
+const detailKeys = ['command', 'path', 'query', 'url', 'title', 'message', 'pattern', 'code'];
 
 function toolDetail(block: PimoteMessageContent): string {
   if (block.type === 'tool_call' && block.presentation) {
     const references = subagentCardReferences(block.presentation).map((ref) => ('path' in ref ? ref.path.join('/') : ref.label));
     return preview(references.join(', ') || subagentCardDetail(block.presentation));
   }
-  const args = block.args;
-  if (typeof args === 'object' && args) {
-    for (const [key, value] of Object.entries(args)) {
+  if (typeof block.args === 'object' && block.args) {
+    for (const [key, value] of Object.entries(block.args)) {
       if (detailKeys.includes(key) && typeof value === 'string') {
         return preview(value);
       }
     }
   }
-  // Writes and edits can stream for minutes after the path has arrived.
   if (!block.text) {
     return '';
+  }
+  if (!block.streaming) {
+    return preview(block.text);
   }
   let detail = '';
   const stream = createToolArgumentStream(
@@ -48,84 +150,23 @@ function toolDetail(block: PimoteMessageContent): string {
   return preview(detail);
 }
 
-function addAssistantActivity(trail: Array<Activity>, session: PerSessionState, message: StreamingMessage, key: string | null, maxActivities: number) {
-  for (let i = message.content.length - 1; i >= 0 && trail.length < maxActivities; i--) {
-    const block = message.content[i];
-    if (block?.type === 'text' && block.text) {
-      const detail = preview(block.text);
-      if (detail) {
-        trail.push({ action: 'Reply', detail });
-      }
-    }
-    if (block?.type !== 'tool_call' || !block.toolName) {
-      continue;
-    }
-    const execution = block.toolCallId ? session.toolExecutions[block.toolCallId] : undefined;
-    const calls = (key ? execution?.codemodeCallsByMessageKey?.[key] : undefined) ?? execution?.codemodeCalls;
-    if (calls?.length) {
-      for (let j = calls.length - 1; j >= 0 && trail.length < maxActivities; j--) {
-        const call = calls[j];
-        trail.push({ action: call.name, detail: preview(call.argsPreview), failed: call.status === 'error', durationMs: call.durationMs });
-      }
-    } else {
-      const action = block.presentation ? subagentCardTitle(block.presentation) : block.toolName;
-      trail.push({ action, detail: toolDetail(block), failed: execution?.isError, durationMs: execution?.durationMs });
-    }
+export function describeStep(step?: AgentStep, node?: SubagentNodeSnapshot): string {
+  if (node?.state === 'waiting' && node.waitingFor.length) {
+    return `Waiting for ${node.waitingFor.map((path) => path.join('/') || 'Root session').join(', ')}`;
   }
-}
-
-export function lastRequest(session: PerSessionState): string | undefined {
-  const message = session.messages.findLast((item) => item.role === 'user' && item.display !== false);
-  return message?.content.find((block) => block.type === 'text')?.text;
-}
-
-/** Newest first, back to the latest request. Tool outputs and thinking are not activity previews. */
-export function sessionActivity(session: PerSessionState, maxActivities: number): Array<Activity> {
-  const trail: Array<Activity> = [];
-  const streaming = session.streamingMessage;
-  if (session.isCompacting) {
-    trail.push({ action: 'Compaction', detail: 'Compacting context' });
+  if (!step) {
+    return node?.activity || (node?.state === 'waiting' ? 'Waiting…' : 'Starting…');
   }
-  if (streaming?.role === 'assistant' && streaming.display !== false) {
-    addAssistantActivity(trail, session, streaming, session.streamingKey, maxActivities);
+  const { block, execution } = step;
+  if (block.type === 'thinking') {
+    return 'Thinking…';
   }
-  for (let i = session.messages.length - 1; i >= 0 && trail.length < maxActivities; i--) {
-    const message = session.messages[i];
-    if (message.display === false) {
-      continue;
-    }
-    if (message.role === 'user') {
-      const request = message.content.find((block) => block.type === 'text')?.text;
-      if (request) {
-        trail.push({ action: 'Request', detail: preview(request) });
-      }
-      break;
-    }
-    if (message.role === 'assistant') {
-      addAssistantActivity(trail, session, message, session.messageKeys[i], maxActivities);
-    }
+  if (block.type === 'image') {
+    return 'Image';
   }
-  return trail;
-}
-
-function activityLine(line: string): Activity {
-  const call = /^(\w+)\((.*)\)$/.exec(line);
-  return call ? { action: call[1], detail: preview(call[2]) } : { action: 'Update', detail: preview(line) };
-}
-
-export function subagentActivity(node: ObservedSubagent, maxActivities: number): Array<Activity> {
-  const trail: Array<Activity> = [];
-  if (node.state === 'waiting' && node.waitingFor.length) {
-    trail.push({ action: 'Waiting for', detail: node.waitingFor.map((path) => path.join('/') || 'Root session').join(', ') });
+  if (block.type !== 'tool_call') {
+    return preview(block.text ?? '');
   }
-  if (node.activity) {
-    trail.push(activityLine(node.activity));
-  }
-  for (const line of node.previousActivities ?? []) {
-    trail.push(activityLine(line));
-  }
-  if (node.task) {
-    trail.push({ action: 'Task', detail: preview(node.task) });
-  }
-  return trail.slice(0, maxActivities);
+  const name = block.presentation ? subagentCardTitle(block.presentation) : block.toolName;
+  return `${execution?.isError ? 'Failed · ' : ''}${name} ${toolDetail(block)}`.trim();
 }

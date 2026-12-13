@@ -1,5 +1,7 @@
 <script lang="ts">
   import House from '@lucide/svelte/icons/house';
+  import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import Plus from '@lucide/svelte/icons/plus';
   import { Button } from '#lib/components/ui/button/index.js';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
@@ -34,6 +36,9 @@
   <aside data-rotation-rail aria-label="Sessions" class="bg-sidebar border-border flex w-[clamp(232px,22vw,294px)] shrink-0 flex-col border-r max-[960px]:w-[214px]">
     <div class="border-border flex min-h-12 items-center border-b py-1 pr-1.5 pl-4">
       <h2 class="flex-1 text-sm font-semibold">Sessions</h2>
+      {#if sessionRegistry.viewedSessionId}
+        <Button variant="ghost" size="icon" class={icon} aria-label="Live overview" title="Live overview" onclick={() => rotation.openOverview()}><LayoutGrid /></Button>
+      {/if}
       <Button variant="ghost" size="icon" class={icon} aria-label="Back to dashboard" title="Back to dashboard" onclick={() => sessionRegistry.goHome()}><House /></Button>
       <Button variant="ghost" size="icon" class={icon} aria-label="New…" title="New…" onclick={openRotationLauncher}><Plus /></Button>
     </div>

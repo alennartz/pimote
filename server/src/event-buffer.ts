@@ -3,7 +3,7 @@ import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentBoardEvent, SubagentTopologyEvent } from '@pimote/sdk/subagents';
 import type { MessageEndEvent, PimoteCodemodeCall, PimoteSessionEvent, PimoteUsage, SessionChatEvent, SessionChatSnapshot, SessionMeta } from '../../shared/dist/index.js';
-import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry } from './message-mapper.js';
+import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry, toolOutputText } from './message-mapper.js';
 import type { CustomEntryVisibility } from './message-mapper.js';
 
 export interface TreeNavigationStartEvent {
@@ -407,13 +407,15 @@ export class EventBuffer {
           args: sdkEvent.args,
         };
 
-      case 'tool_execution_update':
-        return {
-          ...base,
-          type: 'tool_execution_update',
-          toolCallId: sdkEvent.toolCallId,
-          content: typeof sdkEvent.partialResult === 'string' ? sdkEvent.partialResult : '',
-        };
+      case 'tool_execution_update': {
+        const partial: unknown = sdkEvent.partialResult;
+        const update = { ...base, type: 'tool_execution_update' as const, toolCallId: sdkEvent.toolCallId };
+        if (typeof partial === 'string') {
+          return { ...update, content: partial };
+        }
+        // Native Bash publishes the current output buffer, not a delta.
+        return { ...update, content: toolOutputText(partial).slice(-64 * 1024), replace: true };
+      }
 
       case 'tool_execution_end': {
         const result = {

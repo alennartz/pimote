@@ -21,7 +21,8 @@ import type {
 } from '@pimote/sdk/subagents';
 import { SessionEventGate } from './session-resync.js';
 import { SUBAGENT_BOARD_MESSAGE_LIMIT } from '../../shared/dist/index.js';
-import type { PimoteSurfaceEvent, SubagentOpenViewErrorCode, SubagentOpenViewResponseData } from '../../shared/dist/index.js';
+import type { PimoteSurfaceEvent, SubagentOpenViewErrorCode, SubagentOpenViewResponseData, SubagentStepEvent } from '../../shared/dist/index.js';
+import { followStep } from './subagent-step.js';
 import { createSessionSurface, createSessionCapabilities, createSessionInteractionState } from './session-surface.js';
 import type {
   SessionInteractionState,
@@ -92,6 +93,7 @@ export interface SubagentHost {
   readonly boards?: Pick<SubagentBoards, 'list' | 'read' | 'post'>;
   /** Subscribe, then take the topology and board snapshots. Retry after a failure. */
   start(): Promise<SubagentTopologySnapshot>;
+  watchStep(ref: SubagentViewReference, signal: AbortSignal, publish: (step: SubagentStepEvent['step']) => void): Promise<void>;
   /** Attach one connection to a child surface and replay from its cursor. */
   openView(
     observer: SubagentViewObserver,
@@ -193,6 +195,7 @@ function providerCapabilities(leaseCapabilities: SubagentCapabilities, localCapa
  */
 export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const { provider } = options;
+  const stepLifetime = new AbortController();
   const lingerMs = options.lingerMs ?? DEFAULT_LINGER_MS;
   const interactions = new WeakMap<BorrowedAgentSession, SessionInteractionState>();
   const interactionFor = (session: BorrowedAgentSession): SessionInteractionState => {
@@ -730,6 +733,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       return;
     }
     closed = true;
+    stepLifetime.abort();
     unsubscribe?.();
     unsubscribe = undefined;
     for (const record of Array.from(views.values())) {
@@ -761,6 +765,25 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       },
     },
     start,
+    async watchStep(ref, signal, publish) {
+      assertOpen();
+      const node = nodes.get(pathKey(ref.path));
+      if (!node || node.incarnation !== ref.incarnation || node.sessionId !== ref.expectedSessionId || (node.state !== 'running' && node.state !== 'waiting')) {
+        throw new Error('No matching active subagent');
+      }
+      const lifetime = AbortSignal.any([signal, stepLifetime.signal]);
+      const lease = await provider.acquire({ path: clonePath(ref.path), incarnation: node.incarnation });
+      try {
+        if (lifetime.aborted || lease.session.sessionId !== ref.expectedSessionId) {
+          lease.release();
+          return;
+        }
+        followStep(lease, lifetime, publish);
+      } catch (error) {
+        lease.release();
+        throw error;
+      }
+    },
     openView,
     closeView,
     readViewBranch(path, sessionId, sessionFile) {

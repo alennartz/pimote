@@ -9,7 +9,7 @@ import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
 
 const { rotation, launcher, mobile } = vi.hoisted(() => ({
-  rotation: { snapshot: {} as RotationSnapshot, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn() },
+  rotation: { snapshot: {} as RotationSnapshot, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn(), openOverview: vi.fn() },
   launcher: vi.fn(),
   mobile: vi.fn(() => true),
 }));
@@ -338,6 +338,16 @@ describe('session rotation', () => {
     expect(document.querySelector('[data-dialog-overlay]')).toBeNull();
     await click('Copy session file');
     expect(writeText).toHaveBeenCalledWith('/w/root.jsonl');
+  });
+
+  it.each(['desktop', 'mobile'])('returns directly to the live overview from a working session on %s', async (screen) => {
+    mobile.mockReturnValue(screen === 'mobile');
+    add('Busy', 'working', 2);
+    sessionRegistry.switchTo('Busy');
+    await render(screen === 'mobile' ? ActiveSessionBar : (await import('./RotationRail.svelte')).default);
+    await click('Live overview');
+    expect(rotation.openOverview).toHaveBeenCalledOnce();
+    expect(rotation.act).not.toHaveBeenCalled();
   });
 
   it('keeps parked sessions accessible inline and launches New… when caught up on mobile', async () => {

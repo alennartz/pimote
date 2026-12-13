@@ -2,6 +2,7 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+  import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -25,6 +26,11 @@
 <RotationDecision {view} />
 {#if isMobileViewport()}
   <nav aria-label="Sessions" data-rotation-bar class="border-border flex shrink-0 items-center gap-px border-y px-1.5 py-px text-sm font-medium">
+    {#if view.current}
+      <button type="button" class="text-muted-foreground" aria-label="Live overview" title="Live overview" onclick={() => rotation.openOverview()}>
+        <LayoutGrid class="size-[17px]" />
+      </button>
+    {/if}
     <button
       type="button"
       class="text-status-active"

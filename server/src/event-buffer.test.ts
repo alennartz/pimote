@@ -813,7 +813,22 @@ describe('EventBuffer', () => {
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('tool_execution_update', { toolCallId: 'tc-1', partialResult: 'output line\n' }), SESSION_ID, sendLive);
-      expect((liveEvents[0] as any).content).toBe('output line\n');
+      expect(liveEvents[0]).toMatchObject({ content: 'output line\n' });
+      buffer.onEvent(
+        makeSdkEvent('tool_execution_update', {
+          toolCallId: 'tc-1',
+          toolName: 'bash',
+          partialResult: {
+            content: [
+              { type: 'text', text: 'running tests' },
+              { type: 'text', text: '3 passed' },
+            ],
+          },
+        }),
+        SESSION_ID,
+        sendLive,
+      );
+      expect(liveEvents[1]).toMatchObject({ content: 'running tests\n3 passed', replace: true });
     });
 
     it('maps text_start with subtype start', () => {

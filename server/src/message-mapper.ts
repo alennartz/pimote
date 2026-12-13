@@ -379,6 +379,22 @@ function mapContentBlocks(content: string | ReadonlyArray<AgentContentItem>): Ar
   return out;
 }
 
+export function toolOutputText(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (!isRecord(value) || !isUnknownArray(value.content)) {
+    return '';
+  }
+  const parts: Array<string> = [];
+  for (const item of value.content) {
+    if (isRecord(item) && item.type === 'text' && typeof item.text === 'string') {
+      parts.push(item.text);
+    }
+  }
+  return parts.join('\n');
+}
+
 export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
   switch (msg.role) {
     case 'toolResult': {

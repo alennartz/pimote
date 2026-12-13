@@ -7,20 +7,16 @@
   import { gitLabel } from '#lib/change-history/git-label.js';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
-  import { sessionRegistry, type ObservedSubagent } from '#lib/stores/session-registry.svelte.js';
+  import type { SubagentNodeSnapshot } from '@pimote/shared';
+  import { sessionRegistry, type PerSessionState } from '#lib/stores/session-registry.svelte.js';
   import { formatCacheHitRate, usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import type { Entry } from './rotation-view.js';
 
-  let { entry, node }: { entry: Entry; node?: ObservedSubagent } = $props();
+  let { entry, node, conversation }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState } = $props();
   const rootId = $derived(entry.id);
   const childId = $derived(node?.sessionId);
   const root = $derived(sessionRegistry.subagentRoots[rootId]);
-  const conversation = $derived.by(() => {
-    if (!node) return entry.session;
-    const child = sessionRegistry.getSubagentAttachment(rootId, node.path);
-    if (child && !child.closed && child.sessionId === childId && child.incarnation === node.incarnation) return child;
-  });
   const cwd = $derived(node?.cwd ?? conversation?.cwd ?? conversation?.workspacePath);
   const model = $derived(conversation?.model?.name ?? node?.model);
   const thinking = $derived(conversation?.thinkingLevel ?? node?.thinkingLevel);
@@ -158,7 +154,7 @@
       grid-column: 2;
       grid-row: 3;
       border-top: none;
-      margin-top: 0;
+      margin-top: clamp(5px, 2.5cqh, 24px);
       border-left: 1px solid var(--border);
       padding: 0 0 0 var(--pad);
       gap: 26px;
