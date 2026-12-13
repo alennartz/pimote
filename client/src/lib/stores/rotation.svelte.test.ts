@@ -116,6 +116,27 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'rotation_action', action: { op: 'lock', sessionId: 'a', locked: false, leaving: true } });
   });
 
+  it.each(['before sending', 'during the countdown'])('stays in the conversation when other sessions close %s', async (when) => {
+    vi.useFakeTimers();
+    snapshot = { ...snapshot, delaySeconds: 3 };
+    await rotation.refresh();
+    if (when === 'during the countdown') {
+      dispatchHere();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(rotation.countingDown).toBe(true);
+    }
+    for (const id of ['b', 'c', 'd']) {
+      sessionRegistry.removeSessionQuietly(id);
+    }
+    if (when === 'before sending') {
+      dispatchHere();
+      expect(rotation.countingDown).toBe(false);
+    }
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(rotation.idle).toBe(false);
+  });
+
   it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
     vi.useFakeTimers();
     snapshot = { ...snapshot, delaySeconds: undefined };

@@ -94,10 +94,14 @@ class RotationStore {
           if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.count)) {
             return;
           }
+          this.cancelAdvance();
           if (event.reason === 'dispatch' || event.reason === 'unlock') {
             this.submissions = undefined;
+            if (sessionRegistry.activeSessions.length <= 1) {
+              void this.refresh();
+              return;
+            }
           }
-          this.cancelAdvance();
           const advance: Advance = { ...event, visit: sessionRegistry.viewVersion };
           if (event.reason === 'park' && this.parking?.visit === advance.visit) {
             advance.parkedDraft = this.parking.draft;
@@ -241,7 +245,7 @@ class RotationStore {
       }
       if (this.advance?.reason === 'dispatch') {
         const current = this.snapshot.rows.find((row) => row.sessionId === advance?.sourceId);
-        if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
+        if (sessionRegistry.activeSessions.length <= 1 || !this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
           this.cancelAdvance();
         }
       }
