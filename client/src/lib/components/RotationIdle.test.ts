@@ -197,6 +197,47 @@ it('adds recorded changes and usage in a large tile without reloading Git data a
   expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', sessionId: root }]]);
 });
 
+it('keeps a labeled task conversation and the chips that fit when another subagent starts on a phone', async () => {
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(210);
+  const task = { id: 'refunds', name: 'Refunds', path: row.workspacePath, primary: '/repos/Shop' };
+  rotation.snapshot = { ...rotation.snapshot, tasks: [task] };
+  sessionRegistry.sessions[root].messages = [
+    { role: 'user', content: [{ type: 'text', text: 'Check refunds' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Checking invoices' }] },
+  ];
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(document.body.textContent).toMatch(/Shop\s*›\s*Refunds/);
+  expect(document.body.textContent).toMatch(/You\s*Check refunds\s*Agent\s*Checking invoices/);
+
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(272);
+  component = mount(RotationIdle, { target: document.body });
+  const nodes = ['tests', 'review', 'docs'].map((name): SubagentNodeSnapshot => ({
+    path: [name],
+    incarnation: name,
+    sessionId: name,
+    state: 'running',
+    task: name,
+    activity: 'Checking changes',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0, cost: 0 },
+    channels: [],
+    waitingFor: [],
+    hasSubgroup: false,
+    held: false,
+  }));
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: nodes.slice(0, 2) });
+  await tick();
+  const chips = () => document.querySelectorAll('[aria-label="Subagents of Checkout"] article');
+  expect(chips()).toHaveLength(2);
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes });
+  await tick();
+  expect(chips()).toHaveLength(2);
+  expect(document.querySelector('[aria-label="1 subagent"]')).not.toBeNull();
+});
+
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {
   const node: SubagentNodeSnapshot = {
     path: ['tests'],

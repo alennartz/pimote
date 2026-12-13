@@ -34,6 +34,9 @@
   // Aim for landscape tiles. Give busier rows proportionally more height so
   // every agent gets the same area, even when the last row has fewer tiles.
   const layout = $derived.by(() => {
+    if (width < 560) {
+      return { tracks: `repeat(${count}, minmax(150px, 1fr)) / minmax(0, 1fr)`, spans: agents.map(() => 1) };
+    }
     const minWidth = height / count >= 96 ? 224 : 168;
     const minRows = Math.ceil(count / Math.max(1, Math.floor(width / minWidth)));
     const idealRows = count === 2 && width >= height ? 1 : Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
