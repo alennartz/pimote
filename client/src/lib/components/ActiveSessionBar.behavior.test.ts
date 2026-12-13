@@ -393,6 +393,17 @@ describe('session rotation', () => {
     expect(document.querySelector('[aria-label="Live overview"]')).toBeNull();
   });
 
+  it('keeps the empty Live prompt and New action outside mobile navigation', async () => {
+    await render((await import('./RotationIdle.svelte')).default);
+    const navigation = document.querySelector('[data-mobile-session-navigation]')!;
+    expect(navigation.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('You’re caught up');
+    expect(navigation.textContent).not.toContain('You’re caught up');
+    expect(navigation.contains(button('New…'))).toBe(false);
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
+  });
+
   it('keeps parked sessions accessible inline and launches New… when caught up on mobile', async () => {
     add('Busy', 'working', 8);
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });

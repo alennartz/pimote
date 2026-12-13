@@ -31,6 +31,7 @@
   let height = $state(0);
   const mobile = $derived(isMobileViewport());
   const count = $derived(agents.length);
+  const mobileQueue = $derived(mobile && (count > 0 || !!next));
   const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
 
   // Aim for landscape tiles. Give busier rows proportionally more height so
@@ -55,17 +56,26 @@
   });
 </script>
 
-<div class:monitor={count > 0 || mobile} class="rotation-idle min-h-0 flex-1 text-sm">
-  <header class="queue" data-session-navigation={mobile || undefined} data-mobile-session-navigation={mobile || undefined}>
-    {#if mobile}
-      <button
-        type="button"
-        class="back text-muted-foreground hover:text-foreground grid size-11 shrink-0 place-items-center"
-        aria-label="Back to dashboard"
-        onclick={() => sessionRegistry.goHome()}
-      >
-        <ArrowLeft class="size-5" />
-      </button>
+{#snippet backButton()}
+  <button
+    type="button"
+    class="back text-muted-foreground hover:text-foreground grid size-11 shrink-0 place-items-center"
+    aria-label="Back to dashboard"
+    onclick={() => sessionRegistry.goHome()}
+  >
+    <ArrowLeft class="size-5" />
+  </button>
+{/snippet}
+
+{#if mobile && !mobileQueue}
+  <header data-session-navigation data-mobile-session-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
+    {@render backButton()}
+  </header>
+{/if}
+<div class:monitor={count > 0 || mobileQueue} class="rotation-idle min-h-0 flex-1 text-sm">
+  <header class="queue" data-session-navigation={mobileQueue || undefined} data-mobile-session-navigation={mobileQueue || undefined}>
+    {#if mobileQueue}
+      {@render backButton()}
     {:else}
       <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     {/if}
@@ -80,7 +90,7 @@
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
     {:else if mobile}
-      <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
+      <Button class={count ? 'text-muted-foreground h-11 px-2 text-xs' : 'h-11'} variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
     {:else}
       <button type="button" class="shortcut text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md py-2 text-xs" onclick={openRotationLauncher}>
         <kbd class="bg-muted border-border rounded border px-1.5 py-0.5 font-mono">{formatForDisplay('Mod+K')}</kbd> to start something new
