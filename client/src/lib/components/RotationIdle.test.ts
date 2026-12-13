@@ -137,6 +137,20 @@ it('replaces a rendered edit diff with the live Bash output without repeating cu
   expect(document.body.textContent).not.toContain('roundToNearest');
 });
 
+it('updates total cost and its color band when spending or profile preferences change', async () => {
+  const session = sessionRegistry.sessions[root];
+  session.lifetimeCostUsd = 3;
+  rotation.snapshot = { ...rotation.snapshot, costBands: [1, 2, 5] };
+  await tick();
+  expect(document.querySelector('[aria-label="Total cost: $3.00"]')?.getAttribute('data-band')).toBe('elevated');
+  session.lifetimeCostUsd = 5;
+  await tick();
+  expect(document.querySelector('[aria-label="Total cost: $5.00"]')?.getAttribute('data-band')).toBe('high');
+  rotation.snapshot = { ...rotation.snapshot, costBands: [10, 20, 50] };
+  await tick();
+  expect(document.querySelector('[aria-label="Total cost: $5.00"]')?.getAttribute('data-band')).toBe('low');
+});
+
 it('adds recorded changes and usage in a large tile without reloading Git data as the agent streams', async () => {
   const send = vi.mocked(connection.send);
   send.mockResolvedValue({

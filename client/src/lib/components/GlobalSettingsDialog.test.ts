@@ -102,6 +102,27 @@ describe('Settings dialog rendering', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true, delaySeconds: 6 });
   });
 
+  it('validates and resets cost thresholds before saving the profile', async () => {
+    const store = await render('mobile');
+    await store.loadManifest();
+    await choosePane('User');
+    const high = document.querySelector<HTMLInputElement>('[aria-label="High cost in USD"]')!;
+    const initial = high.value;
+    high.value = '0.01';
+    high.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Save').disabled).toBe(true);
+    button('Reset to defaults').click();
+    await tick();
+    expect(high.value).toBe(initial);
+    high.value = '50';
+    high.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    button('Save').click();
+    await tick();
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'preferences', costBands: [expect.any(Number), expect.any(Number), 50] });
+  });
+
   it('does not render a floating trigger', async () => {
     await render();
     expect(document.querySelector('[aria-label="Open Settings"]')).toBeNull();

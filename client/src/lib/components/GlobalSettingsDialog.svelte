@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
-  import { defaultAdvanceDelay, isAdvanceDelay } from '@pimote/shared';
+  import { defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, type RotationAction } from '@pimote/shared';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
   import type { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import { connection } from '../stores/connection.svelte.js';
@@ -64,9 +64,19 @@
   let delayDraft = $state<number | null>(null);
   const delay = $derived(delayDraft ?? savedDelay);
   const autoDirty = $derived(autoAdvance !== rotation.snapshot.autoAdvance || delay !== savedDelay);
+  const savedBands = $derived(rotation.snapshot.costBands ?? defaultCostBands);
+  let bandDraft = $state.raw<readonly number[] | null>(null);
+  const bands = $derived(bandDraft ?? savedBands);
+  const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
+  const preferencesDirty = $derived(autoDirty || bandsDirty);
+  const bandLabels = [
+    { name: 'Typical', color: 'bg-status-active' },
+    { name: 'Elevated', color: 'bg-status-reconnecting' },
+    { name: 'High', color: 'bg-[var(--error-foreground)]' },
+  ];
   let trimmedName = $derived(userName.trim());
   const switchingProfile = $derived(trimmedName !== '' && trimmedName !== persistedUser);
-  let userDirty = $derived(switchingProfile || autoDirty);
+  let userDirty = $derived(switchingProfile || preferencesDirty);
   let currentUser = $derived(persistedUser === '' ? 'default' : persistedUser);
   let adoptedProfileKnown = $derived(profiles.some((profile) => profile.name === trimmedName));
   let directFiles = $derived(store.files.slice(0, DIRECT_TAB_LIMIT));
@@ -113,6 +123,7 @@
   $effect(() => {
     if (autoDraft === rotation.snapshot.autoAdvance) autoDraft = null;
     if (delayDraft === savedDelay) delayDraft = null;
+    if (!bandsDirty) bandDraft = null;
   });
 
   $effect(() => {
@@ -121,6 +132,7 @@
       userName = persistedUser;
       autoDraft = null;
       delayDraft = null;
+      bandDraft = null;
     }
   });
 
@@ -197,12 +209,22 @@
     }
   }
 
+  function editBand(index: number, amount: number) {
+    bandDraft = bands.map((value, i) => (i === index ? amount : value));
+  }
+
   async function saveUser(): Promise<void> {
-    if (!userDirty || savingUser || !isAdvanceDelay(delay)) return;
+    if (!userDirty || savingUser || !isAdvanceDelay(delay) || !isCostBands(bands)) return;
     if (switchingProfile) return switchProfile(trimmedName);
+    const action: RotationAction = bandsDirty ? { op: 'preferences', costBands: bands } : { op: 'auto', enabled: autoAdvance };
+    if (autoDirty) {
+      action.enabled = autoAdvance;
+      action.delaySeconds = delay;
+    }
     savingUser = true;
     try {
-      if (await rotation.act({ op: 'auto', enabled: autoAdvance, delaySeconds: delay })) {
+      if (await rotation.act(action)) {
+        bandDraft = null;
         delayDraft = null;
         autoDraft = null;
         if (userTabActive && !store.hasDirtyDrafts()) store.close();
@@ -246,7 +268,7 @@
   <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:gap-5 sm:p-6">
     <div>
       <div class="mb-2 text-sm font-semibold">User name</div>
-      <Input aria-label="User name" autocomplete="off" spellcheck="false" bind:value={userName} disabled={autoDirty || savingUser} class="sm:max-w-[22rem]" />
+      <Input aria-label="User name" autocomplete="off" spellcheck="false" bind:value={userName} disabled={preferencesDirty || savingUser} class="sm:max-w-[22rem]" />
       {#if switchingProfile}
         <p class="text-foreground mt-1.5 text-xs leading-normal">
           Switches this device to user <b>{trimmedName}</b>.
@@ -286,13 +308,42 @@
       </label>
       <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. Set 0 to switch immediately.</p>
     </div>
+    <fieldset class="border-t pt-4" disabled={switchingProfile || savingUser}>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-semibold">Live overview · Cost colors</span>
+        <button type="button" class="text-muted-foreground hover:text-foreground text-xs underline underline-offset-2" onclick={() => (bandDraft = defaultCostBands)}>
+          Reset to defaults
+        </button>
+      </div>
+      <p class="text-muted-foreground mt-1 text-xs leading-normal">
+        Set the starting cost for each color in USD. Totals below the first cutoff appear in <span class="text-status-streaming font-medium">green</span>.
+      </p>
+      <div class="mt-3 grid max-w-sm grid-cols-3 gap-3">
+        {#each bandLabels as band, i (band.name)}
+          <label class="min-w-0 text-xs font-medium">
+            <span class="mb-1.5 flex items-center gap-1.5"><span class="size-2 rounded-full {band.color}"></span>{band.name}</span>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputmode="decimal"
+              aria-label={`${band.name} cost in USD`}
+              class="border-input bg-background w-full rounded-md border px-2 py-1.5 text-base tabular-nums sm:text-sm"
+              value={bands[i]}
+              oninput={(event) => editBand(i, event.currentTarget.valueAsNumber)}
+            />
+          </label>
+        {/each}
+      </div>
+      {#if !isCostBands(bands)}<p class="text-destructive mt-2 text-xs">Enter three positive amounts in increasing order.</p>{/if}
+    </fieldset>
     <div>
       <div class="text-muted-foreground mb-2 text-xs font-medium tracking-wider uppercase">Profiles on this server</div>
       <div class="flex flex-wrap gap-1.5">
         {#each profiles as profile (profile.name)}
           <button
             type="button"
-            disabled={autoDirty || savingUser}
+            disabled={preferencesDirty || savingUser}
             class="rounded-full border px-3 py-1 text-[0.8rem] transition-colors disabled:opacity-50 {profile.name === currentUser
               ? 'border-ring bg-[var(--surface-hover)]'
               : 'border-border bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]'}"
@@ -372,7 +423,7 @@
   saveDisabled={appearanceTabActive
     ? (themeStore?.saveDisabled ?? true)
     : userTabActive
-      ? !userDirty || !isAdvanceDelay(delay)
+      ? !userDirty || !isAdvanceDelay(delay) || !isCostBands(bands)
       : appsTabActive
         ? true
         : !presentation.actions.saveEnabled || !active?.loaded}

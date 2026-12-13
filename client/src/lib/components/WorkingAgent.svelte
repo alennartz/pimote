@@ -4,7 +4,7 @@
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
-  import type { SubagentNodeSnapshot } from '@pimote/shared';
+  import { defaultCostBands, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentSnapshot from './AgentSnapshot.svelte';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
@@ -33,6 +33,12 @@
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
   const context = $derived(node ? node.contextFill : session.contextUsage?.percent);
   const cost = $derived(node ? node.usage?.cost : session.lifetimeCostUsd);
+  const price = $derived(cost == null ? null : formatCostUsd(cost));
+  const band = $derived.by(() => {
+    if (!cost) return 'none';
+    const [low, mid, high] = rotation.snapshot.costBands ?? defaultCostBands;
+    return cost < low ? 'low' : cost < mid ? 'typical' : cost < high ? 'elevated' : 'high';
+  });
   const tokens = $derived(node ? node.usage : session.usageBreakdown?.tokens);
 
   function open() {
@@ -55,6 +61,7 @@
       {#if !node && entry.row}
         <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
       {/if}
+      {#if price}<span class="price" data-band={band} title="Total cost" aria-label={`Total cost: ${price}`}>{price}</span>{/if}
       <ArrowUpRight class="open size-4 shrink-0" />
     </div>
     <div class="lineage">
@@ -73,7 +80,7 @@
     <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} />
     {#if roomy}
       <WorkingAgentDetails {entry} {node} {conversation} />
-    {:else if model || context != null || cost != null}
+    {:else if model || context != null}
       <span class="stats">
         <span class="model truncate" title={model}>
           {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
@@ -86,7 +93,6 @@
             <span class="meter"><span style:width={`${Math.min(context, 100)}%`}></span></span>{Math.round(context)}%
           </span>
         {/if}
-        {#if cost != null}<span title="Session cost">{formatCostUsd(cost)}</span>{/if}
       </span>
     {/if}
   </div>
@@ -203,11 +209,36 @@
     flex: 1;
     gap: 5px;
   }
+  .price {
+    flex: none;
+    font-size: clamp(18px, 5.5cqmin, 42px);
+    font-weight: 640;
+    letter-spacing: -0.045em;
+    line-height: 1.05;
+    color: color-mix(in oklab, var(--price-color, var(--muted-foreground)) 85%, var(--card-foreground));
+  }
+  .price[data-band='low'] {
+    --price-color: var(--status-streaming);
+  }
+  .price[data-band='typical'] {
+    --price-color: var(--status-active);
+  }
+  .price[data-band='elevated'] {
+    --price-color: var(--status-reconnecting);
+  }
+  .price[data-band='high'] {
+    --price-color: var(--error-foreground);
+  }
+  .context {
+    color: var(--status-streaming);
+    font-size: 14px;
+    font-weight: 600;
+  }
   .context[data-tone='warning'] {
     color: var(--status-reconnecting);
   }
   .context[data-tone='critical'] {
-    color: var(--status-error);
+    color: var(--error-foreground);
   }
   .meter {
     overflow: hidden;
@@ -289,7 +320,15 @@
       display: inline;
     }
   }
+  @container (width < 230px) {
+    .price {
+      font-size: 15px;
+    }
+  }
   @container (height < 130px) {
+    .price {
+      font-size: 15px;
+    }
     .panel {
       --pad: 8px;
     }

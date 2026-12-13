@@ -5,7 +5,6 @@
   import Users from '@lucide/svelte/icons/users';
   import { watchBranchPreview } from '#lib/change-history/branch-preview.svelte.js';
   import { gitLabel } from '#lib/change-history/git-label.js';
-  import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
   import { sessionRegistry, type PerSessionState } from '#lib/stores/session-registry.svelte.js';
@@ -81,20 +80,21 @@
     {/if}
     {#if percent != null}
       <span class="context" data-tone={getContextTone(percent)}>
-        <span class="flex items-baseline justify-between gap-1"><span>Context</span><span>{Math.round(percent)}%{capacity ? ` of ${formatTokenCount(capacity)}` : ''}</span></span>
+        <span class="flex items-baseline justify-between gap-1">
+          <span class="text-muted-foreground">Context</span><span class="text-base font-semibold">{Math.round(percent)}%{capacity ? ` of ${formatTokenCount(capacity)}` : ''}</span>
+        </span>
         <span class="bg-border block h-1.5 overflow-hidden rounded-full">
           <span class="block h-full rounded-full bg-current" style:width={`${Math.min(percent, 100)}%`}></span>
         </span>
       </span>
     {/if}
   </span>
-  {#if tokens || total != null}
+  {#if tokens}
     <span class="min-w-0">
       <span class="caption">
         Usage {#if cache}<span>{cache} cache hit</span>{/if}
       </span>
-      {#if tokens}<CostBreakdownDetails totalCostUsd={total} {breakdown} tokenBreakdown={tokens} />
-      {:else if total != null}<span>Session cost · {formatCostUsd(total)}</span>{/if}
+      <CostBreakdownDetails totalCostUsd={total} {breakdown} tokenBreakdown={tokens} />
     </span>
   {/if}
 </span>
@@ -139,13 +139,13 @@
     display: grid;
     gap: 6px;
     margin-top: 14px;
-    color: var(--quiet);
+    color: var(--status-streaming);
   }
   .context[data-tone='warning'] {
     color: var(--status-reconnecting);
   }
   .context[data-tone='critical'] {
-    color: var(--status-error);
+    color: var(--error-foreground);
   }
   @container (width >= 940px) {
     .facts {

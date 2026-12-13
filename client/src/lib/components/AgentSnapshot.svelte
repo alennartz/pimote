@@ -148,6 +148,10 @@
   .current :global(.tool-header) {
     flex: none;
   }
+  .current :global(.bounded-output .collapsible-body[data-state='capped']),
+  .current :global(.bounded-output .collapsible-body[data-state='expanded']) {
+    max-height: max(160px, 50cqh);
+  }
   .current :global(.bounded-output.copyable .bounded-output-text) {
     padding-right: 0;
   }
@@ -183,14 +187,16 @@
       flex-direction: row;
       gap: 9px;
     }
-    .current[data-tool='bash'] :global(.tool-section-code:has(+ .tool-section)) {
-      display: none;
-    }
     .pair :global(.assistant-meta) {
       align-self: flex-start;
     }
     .pair :global(.user-body) {
       padding: 7px 10px;
+    }
+  }
+  @container (height < 370px) {
+    .current[data-tool='bash'] :global(.tool-section-code:has(+ .tool-section)) {
+      display: none;
     }
   }
   @container (height < 260px) {

@@ -64,6 +64,15 @@ describe('session rotation', () => {
     expect((await after.snapshot('Alice')).delaySeconds).toBe(0);
     expect((await after.snapshot('Bob')).delaySeconds).toBe(3);
   });
+  it('keeps personal cost colors across restarts and independent auto-advance edits', async () => {
+    const { rotation } = await fixture();
+    const costBands = [0.5, 2, 10] as const;
+    await rotation.action('Alice', { op: 'preferences', costBands, enabled: false, delaySeconds: 5 });
+    await rotation.action('Alice', { op: 'auto', enabled: true });
+    const { rotation: after } = await fixture();
+    expect(await after.snapshot('Alice')).toMatchObject({ costBands, autoAdvance: true, delaySeconds: 5 });
+    expect((await after.snapshot('Bob')).costBands).toBeUndefined();
+  });
   it('returns only the sender to rotation even with auto-advance disabled and the session locked', async () => {
     const { rotation } = await fixture();
     await rotation.action('Alice', { op: 'auto', enabled: false });
@@ -179,6 +188,10 @@ describe('session rotation', () => {
       { op: 'archive', scope: 'task', sessionId: 'a', revision: 'a1' },
       { op: 'auto', enabled: 'false' },
       { op: 'auto', enabled: true, delaySeconds: -1 },
+      { op: 'preferences', costBands: [1, 2] },
+      { op: 'preferences', costBands: [0, 2, 3] },
+      { op: 'preferences', costBands: [1, 2, 2] },
+      { op: 'preferences', costBands: [3, 2, 4] },
       { op: 'park', sessionId: 'b', park: { kind: 'manual', surplus: { ignored: true } } },
       { op: 'park', sessionId: 'b', park: { kind: 'tasks', taskIds: [] } },
       { op: 'lock', sessionId: 'a', locked: 1 },

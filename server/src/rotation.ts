@@ -184,7 +184,14 @@ export class Rotation {
       };
     });
     const archives = this.archivesFor(ids);
-    return { rows: rows.sort(order), archives, tasks, autoAdvance: this.users.autoAdvance(user), delaySeconds: this.users.advanceDelay(user) };
+    return {
+      rows: rows.sort(order),
+      archives,
+      tasks,
+      autoAdvance: this.users.autoAdvance(user),
+      delaySeconds: this.users.advanceDelay(user),
+      costBands: this.users.costBands(user),
+    };
   }
   async messageSent(user: string, sessionId: string) {
     if (this.users.schedule(user).some((pref) => pref.sessionId === sessionId && pref.park)) {
@@ -209,8 +216,12 @@ export class Rotation {
     );
   }
   async action(user: string, action: RotationAction): Promise<void> {
-    if (action.op === 'auto') {
-      await this.users.setAutoAdvance(user, action.enabled, action.delaySeconds);
+    if (action.op === 'auto' || action.op === 'preferences') {
+      await this.users.setRotationPreferences(user, {
+        autoAdvance: action.enabled,
+        delaySeconds: action.delaySeconds,
+        costBands: action.op === 'preferences' ? action.costBands : undefined,
+      });
       this.invalidate(user);
       return;
     }

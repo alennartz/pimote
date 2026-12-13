@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { defaultAdvanceDelay, isAdvanceDelay, isRotationPark } from '../../shared/dist/index.js';
-import type { RotationPark } from '../../shared/dist/index.js';
+import { defaultAdvanceDelay, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
+import type { CostBands, RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
 /** One open session in a user's profile. */
@@ -81,6 +81,7 @@ interface UserProfile {
   selectedThemeId?: string | null;
   autoAdvance?: boolean;
   delaySeconds?: number;
+  costBands?: CostBands;
   schedule?: Array<SessionSchedule>;
   participation?: Record<string, string>;
   /** Epoch of `order`, bumped on every accepted whole-order write. */
@@ -212,9 +213,11 @@ function parseDocument(raw: string): ProfileDocument {
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
+      const costBands = profileProperty(candidate, 'costBands');
       users[name] = {
         sessions: rawSessions,
         delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
+        costBands: isCostBands(costBands) ? costBands : undefined,
         autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
         schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
         views: parseViews(profileProperty(candidate, 'views')),
@@ -434,18 +437,22 @@ export class UserProfiles {
     return this.document.users[user]?.delaySeconds ?? defaultAdvanceDelay;
   }
 
-  async setAutoAdvance(user: string, enabled: boolean, delaySeconds = this.advanceDelay(user)): Promise<void> {
+  costBands(user: string): CostBands | undefined {
+    return this.document.users[user]?.costBands;
+  }
+
+  async setRotationPreferences(user: string, changes: Pick<UserProfile, 'autoAdvance' | 'delaySeconds' | 'costBands'>): Promise<void> {
     const profile = this.ensureProfile(user);
-    const previous = profile.autoAdvance;
-    const previousDelay = profile.delaySeconds;
-    profile.autoAdvance = enabled;
-    profile.delaySeconds = delaySeconds;
+    const previous = { autoAdvance: profile.autoAdvance, delaySeconds: profile.delaySeconds, costBands: profile.costBands };
+    const autoAdvance = changes.autoAdvance ?? profile.autoAdvance;
+    const delaySeconds = changes.delaySeconds ?? profile.delaySeconds;
+    const costBands = changes.costBands ?? profile.costBands;
+    Object.assign(profile, { autoAdvance, delaySeconds, costBands });
     try {
       await this.persist();
     } catch (error) {
-      if (profile.autoAdvance === enabled && profile.delaySeconds === delaySeconds) {
-        profile.delaySeconds = previousDelay;
-        profile.autoAdvance = previous;
+      if (profile.autoAdvance === autoAdvance && profile.delaySeconds === delaySeconds && profile.costBands === costBands) {
+        Object.assign(profile, previous);
       }
       throw error;
     }

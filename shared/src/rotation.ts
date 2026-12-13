@@ -25,7 +25,25 @@ export function isAdvanceDelay(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 60;
 }
 
+export type CostBands = readonly [number, number, number];
+export const defaultCostBands: CostBands = [0.07, 0.33, 1.64];
+
+export function isCostBands(value: unknown): value is CostBands {
+  if (!Array.isArray(value) || value.length !== 3) {
+    return false;
+  }
+  let previous = 0;
+  for (const threshold of value) {
+    if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold <= previous) {
+      return false;
+    }
+    previous = threshold;
+  }
+  return true;
+}
+
 export interface RotationSnapshot {
+  costBands?: CostBands;
   delaySeconds?: number;
   autoAdvance: boolean;
   rows: Array<RotationRow>;
@@ -34,6 +52,7 @@ export interface RotationSnapshot {
 }
 export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
+  | { op: 'preferences'; costBands: CostBands; enabled?: boolean; delaySeconds?: number }
   | { op: 'lock'; sessionId: string; locked: boolean }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
   | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
@@ -51,6 +70,7 @@ interface RotationFields {
   action?: unknown;
   enabled?: unknown;
   delaySeconds?: unknown;
+  costBands?: unknown;
   locked?: unknown;
   token?: unknown;
   park?: unknown;
@@ -86,6 +106,12 @@ export function isRotationAction(value: unknown): value is RotationAction {
     return false;
   }
   switch (value.op) {
+    case 'preferences':
+      return (
+        isCostBands(value.costBands) &&
+        (value.enabled === undefined || typeof value.enabled === 'boolean') &&
+        (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds))
+      );
     case 'auto':
       return typeof value.enabled === 'boolean' && (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds));
     case 'lock':
