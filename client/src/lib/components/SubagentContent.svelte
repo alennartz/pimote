@@ -9,6 +9,7 @@
   import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import {
     agentPathFromId,
+    boardMemberPath,
     lifecycleAgents,
     outcomeLabel,
     subagentCardDetail,
@@ -75,7 +76,9 @@
   let status = $derived(subagentCardStatus(presentation));
   let headerOutcome = $derived(data.operation === 'completion' ? data.result.state : undefined);
   let references = $derived(subagentCardReferences(presentation));
-  let messageRoute = $derived(data.operation === 'send' || data.operation === 'message_received' || data.operation === 'respond');
+  let messageRoute = $derived(
+    data.operation === 'board_post' || data.operation === 'board_mention' || data.operation === 'send' || data.operation === 'message_received' || data.operation === 'respond',
+  );
   let headerReferences = $derived(references.slice(0, 2));
   let extraReferenceCount = $derived(Math.max(0, references.length - headerReferences.length));
   let resultError = $derived(subagentCardError(presentation));
@@ -261,6 +264,18 @@
   {@render agentIdentity({ path, rootSessionId, persona, name: path.length === 0 ? 'Root' : undefined, leading: path.length === 0 ? 'bot' : 'status' }, canOpenAgentView(path))}
 {/snippet}
 
+{#snippet boardMember(board: 'local' | 'downstream', member: string)}
+  {#if member === 'user'}
+    <AgentChip path={[]} leading="user" name="User" title="User" />
+  {:else}
+    {@render messageIdentity(boardMemberPath(presentation.path, board, member))}
+  {/if}
+{/snippet}
+
+{#snippet boardLabel(board: 'local' | 'downstream' | undefined, sequence?: number)}
+  <span class="route-label">{board === 'local' ? 'Local board' : board === 'downstream' ? 'Downstream board' : 'Team board'}{sequence ? ` · #${sequence}` : ''}</span>
+{/snippet}
+
 {#snippet awaitIdentity(agent: AwaitedAgent)}
   {@render agentIdentity(
     { path: agent.path, rootSessionId: activeAwait ? agent.chipRootSessionId : '', persona: agent.persona, personaIcon: agent.personaIcon, state: agent.state },
@@ -358,6 +373,71 @@
               <SubagentMarkdown text={agent.task || undefined} streaming={active} />
             </div>
           {/each}
+        {/if}
+      {:else if data.operation === 'board_post'}
+        {@const board = data.parameters.board}
+        <div class="subagent-agent-row subagent-message-route">
+          {@render boardLabel(board, data.result.sequence)}
+          {#if board && data.result.mentions?.length}
+            <span class="route-label">Mentioned</span>
+            {#each data.result.mentions as member, index (index)}
+              {@render boardMember(board, member)}
+            {/each}
+          {/if}
+        </div>
+        <SubagentMarkdown label="Message" text={data.parameters.message || undefined} streaming={active} />
+      {:else if data.operation === 'board_mention'}
+        <div class="subagent-agent-row subagent-message-route">
+          {@render boardLabel(data.parameters.board, data.parameters.sequence)}
+          <span class="route-label">From</span>
+          {@render boardMember(data.parameters.board, data.parameters.author)}
+        </div>
+        <SubagentMarkdown label="Message" text={data.parameters.message} />
+      {:else if data.operation === 'board_wait'}
+        {#if active}
+          <div class="subagent-meta">Waiting for a board mention or a child notice.</div>
+        {:else if aborted && !data.result.explanation}
+          <div class="subagent-meta">Wait interrupted.</div>
+        {:else if data.result.explanation}
+          <div class="subagent-meta">{data.result.explanation}</div>
+        {/if}
+      {:else if data.operation === 'board_read'}
+        {@const board = data.parameters.board}
+        <div class="subagent-agent-row subagent-message-route">
+          {@render boardLabel(board)}
+          {#if data.parameters.before}<span class="route-label">Before #{data.parameters.before}</span>{/if}
+          {#if data.parameters.limit}<span class="route-label">Limit {data.parameters.limit}</span>{/if}
+          {#if data.result.latest}<span class="route-label">Latest #{data.result.latest}</span>{/if}
+        </div>
+        {#if board && data.result.members?.length}
+          <div class="subagent-agent-row subagent-message-route">
+            <span class="route-label">Members</span>
+            {#each data.result.members as member, index (index)}
+              {@render boardMember(board, member)}
+            {/each}
+          </div>
+        {/if}
+        {#if board && data.result.posts.length}
+          {#if data.result.nextBefore}<div class="subagent-meta">Earlier posts available before #{data.result.nextBefore}</div>{/if}
+          <ol class="subagent-board-posts" aria-label="Board posts">
+            {#each data.result.posts as post, index (index)}
+              <li class="subagent-agent-block">
+                <div class="subagent-agent-row subagent-message-route">
+                  <span class="route-label">#{post.sequence}</span>
+                  {@render boardMember(board, post.author)}
+                  {#if post.kind === 'assignment'}
+                    <span class="route-label">Assigned to</span>
+                    {#each post.mentions as member, i (i)}
+                      {@render boardMember(board, member)}
+                    {/each}
+                  {/if}
+                </div>
+                <SubagentMarkdown text={post.message} />
+              </li>
+            {/each}
+          </ol>
+        {:else if presentation.state === 'complete'}
+          <div class="subagent-meta">{data.parameters.before ? 'No earlier posts.' : 'No posts yet.'}</div>
         {/if}
       {:else if data.operation === 'message_received'}
         <div class="subagent-agent-row subagent-message-route">
@@ -541,6 +621,8 @@
 
   .subagent-identity-button {
     display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
     padding: 0;
     border: 0;
     border-radius: 999px;
@@ -741,6 +823,13 @@
     flex-wrap: wrap;
   }
 
+  .subagent-board-posts {
+    max-height: min(55dvh, 32rem);
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .subagent-board-posts,
   .subagent-await-list {
     min-width: 0;
     margin: 0;

@@ -1,5 +1,6 @@
 import type {
   AgentPath,
+  SubagentBoardPost,
   SubagentBoards,
   SubagentProviderControls,
   SubagentSettlementState,
@@ -19,7 +20,7 @@ import type {
  * saved entries, so a live card and a reloaded card cannot differ.
  */
 
-export type SubagentOperationKind = 'send' | 'message_received' | 'respond' | 'await' | 'delegation' | 'completion' | 'interrupt' | 'teardown' | 'resurrect';
+export type SubagentOperationKind = SubagentPresentationData['operation'];
 
 export type SubagentPresentationState = 'active' | 'complete' | 'error' | 'aborted';
 
@@ -80,8 +81,31 @@ export type SubagentResurrectItem = Readonly<{
 /** Who started a lifecycle operation: the model through a tool, or the user through Pimote. */
 export type SubagentOperationSource = 'model' | 'user';
 
+type BoardScope = 'local' | 'downstream';
+type BoardEntry = Pick<SubagentBoardPost, 'sequence' | 'kind' | 'author' | 'message' | 'mentions'>;
+
 /** Typed card data, one variant per operation kind. */
 export type SubagentPresentationData =
+  | Readonly<{
+      operation: 'board_read';
+      parameters: Readonly<{ board?: BoardScope; before?: number; limit?: number }>;
+      result: Readonly<{ members?: ReadonlyArray<string>; posts: ReadonlyArray<BoardEntry>; latest?: number; nextBefore?: number; error?: string }>;
+    }>
+  | Readonly<{
+      operation: 'board_post';
+      parameters: Readonly<{ board?: BoardScope; message: string }>;
+      result: Readonly<{ sequence?: number; mentions?: ReadonlyArray<string>; error?: string }>;
+    }>
+  | Readonly<{
+      operation: 'board_mention';
+      parameters: Readonly<{ board: BoardScope; sequence: number; author: string; message: string }>;
+      result: Readonly<{ error?: string }>;
+    }>
+  | Readonly<{
+      operation: 'board_wait';
+      parameters: Readonly<Record<never, never>>;
+      result: Readonly<{ reason?: 'notice' | 'stalled' | 'refused'; explanation?: string; error?: string }>;
+    }>
   | Readonly<{
       operation: 'delegation';
       parameters: Readonly<{ agents: ReadonlyArray<SubagentDelegatedAgent>; fork: boolean }>;

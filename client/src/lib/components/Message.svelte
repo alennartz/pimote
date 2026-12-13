@@ -191,6 +191,8 @@
     if (message.role !== 'custom') return [];
     const cards = message.presentations ?? [];
     if (streaming || message.customType !== 'subagents' || !('details' in message)) return cards;
+    // Only older presenters leave board posts out of the ordered cards.
+    if (cards.some((card) => card.kind === 'board_mention')) return cards;
     const details = message.details;
     if (!details || typeof details !== 'object' || !('boardPosts' in details) || !Array.isArray(details.boardPosts) || !details.boardPosts.length) return cards;
 

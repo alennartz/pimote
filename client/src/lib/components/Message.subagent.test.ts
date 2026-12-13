@@ -449,6 +449,88 @@ describe('subagent cards on tool calls', () => {
   });
 });
 
+describe('team board cards', () => {
+  it('links resolved local mentions to the parent and siblings, not the worker’s children', async () => {
+    attachMessageViews(['lead']);
+    const { target, update } = await renderToolCard(
+      presentation({ operation: 'board_post', parameters: { message: '@all **Ready**' }, result: {} }, 'active', ['lead', 'worker']),
+      { rootSessionId: messageRoot },
+    );
+    expect(statusText(card(target, 'board_post'))).toContain('posting…');
+    await update(
+      presentation(
+        {
+          operation: 'board_post',
+          parameters: { board: 'local', message: '@all **Ready**' },
+          result: { sequence: 9, mentions: ['parent', 'api'] },
+        },
+        'complete',
+        ['lead', 'worker'],
+      ),
+    );
+    const posted = card(target, 'board_post');
+    expect(statusText(posted)).toContain('posted');
+    expect(posted.textContent).toContain('Local board · #9');
+    expect(section(posted, 'Message').textContent).toContain('Ready');
+    agentRow(posted, 'lead/api');
+    posted.querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
+    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(['lead']);
+  });
+
+  it('shows the returned page in order, including assignments, user posts and earlier history', async () => {
+    const { target, update } = await renderToolCard(
+      presentation({
+        operation: 'board_read',
+        parameters: { board: 'downstream', limit: 2 },
+        result: {
+          latest: 4,
+          nextBefore: 3,
+          members: ['parent', 'worker'],
+          posts: [
+            { kind: 'assignment', sequence: 3, author: 'parent', mentions: ['worker'], message: 'Test the build.' },
+            { kind: 'post', sequence: 4, author: 'user', mentions: ['worker'], message: '@worker Try mobile.' },
+          ],
+        },
+      }),
+    );
+    const read = card(target, 'board_read');
+    expect(statusText(read)).toContain('2 posts');
+    expect(read.textContent).toContain('Earlier posts available before #3');
+    const posts = section(read, 'Board posts');
+    expect(posts.textContent).toMatch(/#3.*Assigned to.*Test the build\..*#4.*User.*Try mobile\./s);
+    expect(posts.querySelector('[data-agent-path="team/worker"]')).not.toBeNull();
+    await update(presentation({ operation: 'board_read', parameters: { board: 'downstream', before: 1 }, result: { latest: 4, posts: [] } }));
+    expect(read.textContent).toContain('No earlier posts.');
+  });
+
+  it('distinguishes a stalled or refused wait from a notice', async () => {
+    const { target, update } = await renderToolCard(presentation({ operation: 'board_wait', parameters: {}, result: {} }, 'active'));
+    const wait = card(target, 'board_wait');
+    expect(statusText(wait)).toContain('waiting…');
+    await update(presentation({ operation: 'board_wait', parameters: {}, result: { reason: 'stalled', explanation: 'Possible deadlock.' } }));
+    expect(statusText(wait)).toContain('stalled');
+    expect(wait.textContent).toContain('Possible deadlock.');
+    await update(presentation({ operation: 'board_wait', parameters: {}, result: { reason: 'refused', error: 'No one is working.' } }, 'error'));
+    expect(statusText(wait)).toContain('refused');
+    expect(section(wait, 'Error').textContent).toContain('No one is working.');
+    await update(presentation({ operation: 'board_wait', parameters: {}, result: { reason: 'notice' } }));
+    expect(statusText(wait)).toContain('notified');
+  });
+
+  it('renders a presented mention once, in order with the completion in the same notice', async () => {
+    const post = { board: 'downstream', sequence: 5, author: 'worker', message: '@parent Review this.' } as const;
+    const row = customWith([
+      presentation({ operation: 'completion', parameters: {}, result: { path: ['team', 'api'], state: 'idle', output: 'API done.' } }),
+      presentation({ operation: 'board_mention', parameters: post, result: {} }),
+    ]);
+    const { target } = await renderMessage({ ...row, details: { boardPosts: [{ ...post, noticeIndex: 1 }], noticeCount: 2 } });
+    expect(target.textContent).toMatch(/API done\..*Downstream board · #5/s);
+    expect(target.querySelectorAll('[data-subagent-kind="board_mention"]')).toHaveLength(1);
+    agentRow(card(target, 'board_mention'), 'team/worker');
+    expect(target.textContent).not.toContain('[subagents]');
+  });
+});
+
 describe('subagent cards on custom rows', () => {
   it('renders one card per presentation, in order', async () => {
     const { target } = await renderCustomCards([

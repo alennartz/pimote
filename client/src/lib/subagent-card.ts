@@ -35,6 +35,11 @@ export function agentPathFromId(owner: AgentPath, id: string): AgentPath {
   return [...owner, ...id.split('/').filter((part) => part.length > 0)];
 }
 
+export function boardMemberPath(owner: AgentPath, board: 'local' | 'downstream', member: string): AgentPath {
+  const parent = board === 'local' ? owner.slice(0, -1) : owner;
+  return member === 'parent' ? parent : [...parent, member];
+}
+
 export function outcomeLabel(outcome: SubagentAgentOutcome): string {
   return OUTCOME_LABELS[outcome];
 }
@@ -57,7 +62,10 @@ export function subagentCardTitle(presentation: PimoteSubagentPresentation): str
   if (data.operation === 'respond') {
     return 'response';
   }
-  return data.operation;
+  if (data.operation === 'board_mention') {
+    return 'mention';
+  }
+  return data.operation.replace('board_', 'board ');
 }
 
 export function subagentCardError(presentation: PimoteSubagentPresentation): string | undefined {
@@ -67,7 +75,9 @@ export function subagentCardError(presentation: PimoteSubagentPresentation): str
 
 export function subagentCardInterrupted(presentation: PimoteSubagentPresentation): boolean {
   const data = presentation.data;
-  return presentation.state === 'aborted' || (data.operation === 'await' && data.result.interrupted === true);
+  return (
+    presentation.state === 'aborted' || (data.operation === 'await' && data.result.interrupted === true) || (data.operation === 'board_wait' && data.result.reason === 'stalled')
+  );
 }
 
 export function subagentCardFailed(presentation: PimoteSubagentPresentation): boolean {
@@ -90,7 +100,13 @@ export function subagentCardStatus(presentation: PimoteSubagentPresentation): st
     if (data.operation === 'send') {
       return `${data.result.phase}…`;
     }
-    if (data.operation === 'await') {
+    if (data.operation === 'board_read') {
+      return 'reading…';
+    }
+    if (data.operation === 'board_post') {
+      return 'posting…';
+    }
+    if (data.operation === 'await' || data.operation === 'board_wait') {
       return 'waiting…';
     }
     if (data.operation === 'delegation') {
@@ -99,12 +115,20 @@ export function subagentCardStatus(presentation: PimoteSubagentPresentation): st
     return 'running…';
   }
   if (presentation.state === 'aborted') {
-    return data.operation === 'await' ? 'interrupted' : 'aborted';
+    return data.operation === 'await' || data.operation === 'board_wait' ? 'interrupted' : 'aborted';
   }
   if (presentation.state === 'error') {
-    return 'failed';
+    return data.operation === 'board_wait' && data.result.reason === 'refused' ? 'refused' : 'failed';
   }
   switch (data.operation) {
+    case 'board_post':
+      return 'posted';
+    case 'board_mention':
+      return 'received';
+    case 'board_read':
+      return `${data.result.posts.length} ${data.result.posts.length === 1 ? 'post' : 'posts'}`;
+    case 'board_wait':
+      return data.result.reason === 'stalled' ? 'stalled' : data.result.reason === 'notice' ? 'notified' : 'completed';
     case 'completion':
       return outcomeLabel(data.result.state).toLowerCase();
     case 'delegation':
@@ -155,6 +179,17 @@ function nonRoot(paths: ReadonlyArray<SubagentCardReference>): Array<SubagentCar
 export function subagentCardReferences(presentation: PimoteSubagentPresentation): Array<SubagentCardReference> {
   const data = presentation.data;
   switch (data.operation) {
+    case 'board_wait':
+    case 'board_read':
+      return [];
+    case 'board_mention': {
+      const { board, author } = data.parameters;
+      return [author === 'user' ? { label: 'User' } : { path: boardMemberPath(presentation.path, board, author) }];
+    }
+    case 'board_post': {
+      const board = data.parameters.board;
+      return board ? (data.result.mentions ?? []).map((id) => ({ path: boardMemberPath(presentation.path, board, id) })) : [];
+    }
     case 'delegation':
       return nonRoot(data.result.children.map(({ path, persona }) => (persona === undefined ? { path } : { path, persona })));
     case 'send': {
@@ -183,6 +218,23 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
 export function subagentCardDetail(presentation: PimoteSubagentPresentation): string {
   const data = presentation.data;
   switch (data.operation) {
+    case 'board_read': {
+      const { board, before, limit } = data.parameters;
+      const posts = data.result.posts;
+      const last = posts.at(-1)?.sequence;
+      if (last === undefined) {
+        return [board, before && `before #${before}`, limit && `limit ${limit}`].filter(Boolean).join(' · ');
+      }
+      const first = posts[0].sequence;
+      return [board, first === last ? `#${first}` : `#${first}–${last}`].filter(Boolean).join(' · ');
+    }
+    case 'board_mention':
+    case 'board_post': {
+      const sequence = data.operation === 'board_post' ? data.result.sequence : data.parameters.sequence;
+      return [data.parameters.board, sequence && `#${sequence}`, data.parameters.message].filter(Boolean).join(' · ');
+    }
+    case 'board_wait':
+      return presentation.state === 'active' ? 'Mention or child notice' : (data.result.error ?? data.result.explanation ?? '');
     case 'delegation':
       return data.result.children[0]?.task ?? data.parameters.agents[0]?.task ?? '';
     case 'send':
