@@ -5,7 +5,7 @@
   import { createRenderer } from '#lib/smd-renderer.js';
   import '#lib/highlight-theme.css';
 
-  let { text, streaming = false }: { text: string; streaming?: boolean } = $props();
+  let { text, streaming = false, decorate }: { text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
 
   let container: HTMLDivElement;
 
@@ -27,6 +27,8 @@
   $effect(() => {
     if (!container) return;
 
+    const decorateSettled = decorate;
+    let cleanup: (() => void) | undefined;
     let renderer = createRenderer(container, mountScrollArea);
     let parser = smd.parser(renderer);
     let writtenText = '';
@@ -40,6 +42,8 @@
 
       if (replaced) {
         if (!ended) smd.parser_end(parser);
+        cleanup?.();
+        cleanup = undefined;
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
@@ -58,6 +62,7 @@
       if (!isStreaming) {
         smd.parser_end(parser);
         ended = true;
+        cleanup = decorateSettled?.(container);
       }
     });
 
@@ -65,6 +70,7 @@
       if (!ended) {
         smd.parser_end(parser);
       }
+      cleanup?.();
       // Cancel the renderer's pending highlight timer so it can't fire into the
       // detached container after teardown.
       renderer.dispose();

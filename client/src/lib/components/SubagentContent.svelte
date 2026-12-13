@@ -378,21 +378,15 @@
         {@const board = data.parameters.board}
         <div class="subagent-agent-row subagent-message-route">
           {@render boardLabel(board, data.result.sequence)}
-          {#if board && data.result.mentions?.length}
-            <span class="route-label">Mentioned</span>
-            {#each data.result.mentions as member, index (index)}
-              {@render boardMember(board, member)}
-            {/each}
-          {/if}
         </div>
-        <SubagentMarkdown label="Message" text={data.parameters.message || undefined} streaming={active} />
+        <SubagentMarkdown label="Message" text={data.parameters.message || undefined} streaming={active} {board} mentions={data.result.mentions ?? []} identity={boardMember} />
       {:else if data.operation === 'board_mention'}
         <div class="subagent-agent-row subagent-message-route">
           {@render boardLabel(data.parameters.board, data.parameters.sequence)}
           <span class="route-label">From</span>
           {@render boardMember(data.parameters.board, data.parameters.author)}
         </div>
-        <SubagentMarkdown label="Message" text={data.parameters.message} />
+        <SubagentMarkdown label="Message" text={data.parameters.message} board={data.parameters.board} identity={boardMember} />
       {:else if data.operation === 'board_wait'}
         {#if active}
           <div class="subagent-meta">Waiting for a board mention or a child notice.</div>
@@ -432,7 +426,7 @@
                     {/each}
                   {/if}
                 </div>
-                <SubagentMarkdown text={post.message} />
+                <SubagentMarkdown text={post.message} board={post.kind === 'post' ? board : undefined} mentions={post.mentions} identity={boardMember} />
               </li>
             {/each}
           </ol>

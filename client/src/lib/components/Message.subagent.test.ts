@@ -471,9 +471,12 @@ describe('team board cards', () => {
     const posted = card(target, 'board_post');
     expect(statusText(posted)).toContain('posted');
     expect(posted.textContent).toContain('Local board · #9');
-    expect(section(posted, 'Message').textContent).toContain('Ready');
-    agentRow(posted, 'lead/api');
-    posted.querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
+    const message = section(posted, 'Message');
+    expect(message.querySelector('strong')?.textContent).toBe('Ready');
+    expect(posted.textContent).not.toContain('Mentioned');
+    expect(posted.querySelector('.subagent-header [data-agent-path="lead/api"]')).not.toBeNull();
+    expect(message.querySelector('[data-agent-path="lead/api"]')).not.toBeNull();
+    message.querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
     expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(['lead']);
   });
 
@@ -498,7 +501,8 @@ describe('team board cards', () => {
     expect(read.textContent).toContain('Earlier posts available before #3');
     const posts = section(read, 'Board posts');
     expect(posts.textContent).toMatch(/#3.*Assigned to.*Test the build\..*#4.*User.*Try mobile\./s);
-    expect(posts.querySelector('[data-agent-path="team/worker"]')).not.toBeNull();
+    expect(posts.querySelector('li:last-child [data-agent-path="team/worker"]')).not.toBeNull();
+    expect(posts.textContent).not.toContain('@worker');
     await update(presentation({ operation: 'board_read', parameters: { board: 'downstream', before: 1 }, result: { latest: 4, posts: [] } }));
     expect(read.textContent).toContain('No earlier posts.');
   });
@@ -526,7 +530,11 @@ describe('team board cards', () => {
     const { target } = await renderMessage({ ...row, details: { boardPosts: [{ ...post, noticeIndex: 1 }], noticeCount: 2 } });
     expect(target.textContent).toMatch(/API done\..*Downstream board · #5/s);
     expect(target.querySelectorAll('[data-subagent-kind="board_mention"]')).toHaveLength(1);
-    agentRow(card(target, 'board_mention'), 'team/worker');
+    const mention = card(target, 'board_mention');
+    agentRow(mention, 'team/worker');
+    const message = section(mention, 'Message');
+    expect(message.querySelector('[data-agent-path="team"]')).not.toBeNull();
+    expect(message.textContent).not.toContain('@parent');
     expect(target.textContent).not.toContain('[subagents]');
   });
 });

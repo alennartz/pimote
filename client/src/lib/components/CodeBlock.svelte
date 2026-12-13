@@ -28,6 +28,7 @@
     mode,
     language,
     streaming = false,
+    decorateMarkdown,
     copyable = true,
     copyLabel = 'Copy contents',
     heading,
@@ -41,6 +42,7 @@
     language: string | null;
     /** Drives throttled highlight + auto-scroll while true. */
     streaming?: boolean;
+    decorateMarkdown?: (node: HTMLElement) => () => void;
     copyable?: boolean;
     /** Accessible name and tooltip for the copy button. */
     copyLabel?: string;
@@ -194,7 +196,7 @@
             >{/if}<code class="hljs" bind:this={codeEl}></code></pre>
       {:else}
         <div class="code-block-body code-block-markdown">
-          <TextBlock text={content} {streaming} />
+          <TextBlock text={content} {streaming} decorate={decorateMarkdown} />
         </div>
       {/if}
     {/snippet}

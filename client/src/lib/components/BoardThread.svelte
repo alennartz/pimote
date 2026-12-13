@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { ArrowDown, ArrowRight, MessagesSquare, SendHorizontal } from '@lucide/svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
+  import { boardMention } from '#lib/board-mentions.js';
   import type { SubagentBoardPost } from '@pimote/shared';
   import type { TeamBoard } from '#lib/stores/team-boards.svelte.js';
   import AgentChip from './AgentChip.svelte';
@@ -73,7 +74,7 @@
 
 {#snippet message(post: SubagentBoardPost)}
   {#if post.kind === 'post' && post.mentions.length}
-    {#each post.message.split(/(?<!\S)(@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*)(?=$|\s|[,:;!?)\]}]|\.(?:$|\s))/gu) as part, index (index)}
+    {#each post.message.split(boardMention) as part, index (index)}
       {#if index % 2 && (part === '@all' || post.mentions.includes(part.slice(1)))}<mark class="rounded px-0.5 font-medium">{part}</mark>{:else}{part}{/if}
     {/each}
   {:else}
