@@ -16,6 +16,22 @@
 
   const view = $derived(rotationView());
   let panel = $state<Panel | null>(null);
+  function navigateRows(list: HTMLElement) {
+    function move(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLButtonElement)) return;
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      const rows = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-rotation-row]'));
+      const row = event.target.parentElement?.querySelector<HTMLButtonElement>('[data-rotation-row]');
+      if (!row) return;
+      event.preventDefault();
+      const index = rows.indexOf(row);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : index + (event.key === 'ArrowDown' ? 1 : -1);
+      rows[next]?.focus();
+    }
+    list.addEventListener('keydown', move);
+    return () => list.removeEventListener('keydown', move);
+  }
+
   const icon = 'text-muted-foreground size-10 max-[960px]:size-8 aria-pressed:bg-secondary aria-pressed:text-foreground';
 </script>
 
@@ -70,7 +86,8 @@
         <Button variant="ghost" size="icon" class={icon} aria-label="New…" title="New…" onclick={openRotationLauncher}><Plus /></Button>
       {/if}
     </div>
-    <div class="min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto px-2 pb-3">
+    <div {@attach navigateRows} class="min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto px-2 pb-3">
+      {#if !view.entries.size}<p class="text-muted-foreground px-2.5 py-4 text-sm">No open sessions</p>{/if}
       <RotationGroups
         {view}
         groups={['waiting', 'done', 'working', 'parked', 'draft']}
@@ -81,3 +98,17 @@
     <RotationPanel {view} bind:panel />
   </aside>
 {/if}
+
+<style>
+  aside :global(button:not(:disabled)) {
+    cursor: pointer;
+    transition:
+      background-color 120ms,
+      color 120ms;
+  }
+
+  aside :global(button:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+</style>

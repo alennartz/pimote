@@ -4,16 +4,19 @@
   import Bot from '@lucide/svelte/icons/bot';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Clock from '@lucide/svelte/icons/clock';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import FilePen from '@lucide/svelte/icons/file-pen';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Lock from '@lucide/svelte/icons/lock';
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
   import X from '@lucide/svelte/icons/x';
+  import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
   import { rotationGesture, type MenuAnchor } from './rotation-gesture.js';
+  import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
   import SwipeableCard from './SwipeableCard.svelte';
 
   let {
@@ -30,6 +33,7 @@
     surface: 'bg-popover' | 'bg-background' | 'bg-sidebar';
   } = $props();
 
+  const rail = $derived(surface === 'bg-sidebar');
   const headers = {
     waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: 'text-status-reconnecting' },
     done: { title: 'Done', icon: CircleCheck, color: 'text-status-connected' },
@@ -60,30 +64,64 @@
   }
 </script>
 
-{#snippet face(entry: Entry)}
+{#snippet face(entry: Entry, group: Group)}
+  {@const status = headers[group]}
   {@const current = entry === view.current && !sessionRegistry.viewedSubagentAttachment}
   <button
     type="button"
-    class="hover:bg-accent active:bg-accent flex min-h-12 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm select-none [-webkit-touch-callout:none] {current
-      ? 'bg-secondary'
-      : surface}"
+    data-rotation-row
+    class="flex min-h-12 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-sm select-none [-webkit-touch-callout:none] {rail
+      ? 'group-hover:bg-foreground/10 focus-visible:bg-foreground/10 aria-current:bg-sidebar-accent aria-current:inset-ring-foreground/10 aria-current:inset-ring-1'
+      : `hover:bg-accent active:bg-accent ${current ? 'bg-secondary' : surface}`}"
     aria-label={entry.name}
     aria-current={current ? 'true' : undefined}
     aria-keyshortcuts="Shift+F10"
-    title={`${entry.name} · ${entry.subtitle}`}
+    title={`${rail ? `${status.title} · ` : ''}${entry.name} · ${entry.subtitle}`}
     onclick={() => select(entry.id)}
     onauxclick={(event) => {
       if (event.button === 1) void close(entry.id);
     }}
     {@attach rotationGesture('row', (anchor) => menu(entry, anchor))}
   >
-    <span class="min-w-0 flex-1">
-      <span class="block truncate font-medium">{entry.name}</span>
-      <span class="text-muted-foreground mt-0.5 block truncate text-xs">{entry.subtitle}</span>
+    <span class="flex w-full items-center gap-2">
+      {#if rail}
+        <span class="flex shrink-0 flex-col items-center gap-1">
+          <status.icon class="size-4 {status.color}" />
+          {#if entry.session.workspace}
+            {@const kind = workspaceIconKind(entry.session.workspace)}
+            <span title={`${workspaceKindLabels[kind]} · ${entry.session.workspaceName}`}>
+              <WorkspaceNatureIcon {kind} class="text-muted-foreground size-3.5" />
+            </span>
+          {/if}
+        </span>
+      {/if}
+      <span class="min-w-0 flex-1">
+        <span class="block truncate font-medium">{entry.name}</span>
+        <span class="text-muted-foreground mt-0.5 block truncate text-xs">{entry.subtitle}</span>
+      </span>
+      {#if entry.row?.locked}<Lock class="text-muted-foreground size-3.5" />{/if}
+      {#if entry.row}
+        <time
+          class="text-muted-foreground text-xs tabular-nums {rail ? 'min-w-7 text-right group-focus-within:opacity-0 group-hover:opacity-0' : ''}"
+          datetime={new Date(entry.row.since).toISOString()}
+        >
+          {elapsed(entry.row.since, $rotationClock)}
+        </time>
+      {:else if rail}
+        <span class="w-7 shrink-0"></span>
+      {/if}
     </span>
-    {#if entry.row?.locked}<Lock class="text-muted-foreground size-3.5" />{/if}
-    {#if entry.row}
-      <time class="text-muted-foreground text-xs tabular-nums" datetime={new Date(entry.row.since).toISOString()}>{elapsed(entry.row.since, $rotationClock)}</time>
+    {#if rail}
+      {@const { model, contextUsage, lifetimeCostUsd } = entry.session}
+      {@const percent = contextUsage?.percent}
+      {@const cost = lifetimeCostUsd == null ? null : formatCostUsd(lifetimeCostUsd)}
+      {#if model || percent != null || cost}
+        <span class="text-muted-foreground flex w-full items-baseline gap-2 pl-6 text-[11px] leading-4 tabular-nums">
+          <span class="flex-1 truncate" title={model?.name}>{model?.name ?? ''}</span>
+          {#if percent != null}<span title="Context used">{Math.round(percent)}%</span>{/if}
+          {#if cost}<span title="Session cost">{cost}</span>{/if}
+        </span>
+      {/if}
     {/if}
   </button>
 {/snippet}
@@ -91,11 +129,18 @@
 {#each groups as group (group)}
   {@const header = headers[group]}
   {@const entries = view.groups[group]}
-  {#if group !== 'draft' || entries.length}
-    <h3 class="flex items-center gap-1.5 px-2.5 pt-3.5 pb-1.5 text-[13px] font-semibold {header.color}">
-      <header.icon class="size-4" />{header.title} · {entries.length}
-      {#if group === 'waiting'}<span class="text-muted-foreground ml-auto text-xs font-normal">Oldest first</span>{/if}
-    </h3>
+  {#if entries.length || (!rail && group !== 'draft')}
+    {#if rail}
+      <h3 class="text-muted-foreground flex items-baseline gap-1.5 px-2.5 pt-3 pb-1 text-xs font-medium">
+        {header.title} <span class="font-normal tabular-nums">{entries.length}</span>
+        {#if group === 'waiting' && entries.length > 1}<span class="ml-auto font-normal">Oldest first</span>{/if}
+      </h3>
+    {:else}
+      <h3 class="flex items-center gap-1.5 px-2.5 pt-3.5 pb-1.5 text-[13px] font-semibold {header.color}">
+        <header.icon class="size-4" />{header.title} · {entries.length}
+        {#if group === 'waiting'}<span class="text-muted-foreground ml-auto text-xs font-normal">Oldest first</span>{/if}
+      </h3>
+    {/if}
     {#each entries as entry (entry.id)}
       {@const first = entry.archives[0]}
       {@const task = first?.action.scope === 'task'}
@@ -111,11 +156,25 @@
               onAction: () => archive(entry),
             }}
           >
-            {@render face(entry)}
+            {@render face(entry, group)}
           </SwipeableCard>
         {/key}
+      {:else if rail}
+        <div class="group relative">
+          {@render face(entry, group)}
+          <button
+            type="button"
+            class="text-muted-foreground hover:text-foreground hover:bg-foreground/10 pointer-events-none absolute top-2 right-1.5 grid size-8 place-items-center rounded-md opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
+            aria-label={`Options for ${entry.name}`}
+            aria-haspopup="dialog"
+            title="Session options (Shift+F10)"
+            onclick={(event) => menu(entry, event.currentTarget)}
+          >
+            <Ellipsis class="size-4" />
+          </button>
+        </div>
       {:else}
-        {@render face(entry)}
+        {@render face(entry, group)}
       {/if}
       {#each sessionRegistry.getSubagentAttachments(entry.id).filter((view) => !view.closed) as child (subagentPathKey(child.path))}
         {@const name = child.path.join(' / ')}
@@ -123,6 +182,7 @@
         <div class="ml-3 flex items-center rounded-lg {active ? 'bg-secondary' : ''}">
           <button
             type="button"
+            data-rotation-row
             class="hover:bg-accent flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-xs max-md:min-h-11"
             aria-current={active ? 'true' : undefined}
             title={name}

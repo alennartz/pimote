@@ -25,7 +25,7 @@
     parking: () => void;
   } = $props();
   const id = $derived(entry.id);
-  const itemClass = 'h-11 w-full justify-start gap-3';
+  const itemClass = 'h-11 w-full cursor-pointer justify-start gap-3 hover:bg-popover-foreground/12 focus-visible:bg-popover-foreground/12';
   let copied = $state('');
   let error = $state('');
 

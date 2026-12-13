@@ -245,7 +245,19 @@ describe('session rotation', () => {
       });
     }
     await render((await import('./RotationRail.svelte')).default);
-    expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished.*Working.*Parked/);
+    expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);
+    expect(document.body.textContent).not.toMatch(/Working|Parked|Drafts/);
+    button('Root').focus();
+    const press = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(button('scout'));
+    press('End');
+    expect(document.activeElement).toBe(button('Finished'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(button('worker'));
+    press('Home');
+    expect(document.activeElement).toBe(button('Root'));
+    expect(rotation.select).not.toHaveBeenCalled();
     await click('worker');
     expect(sessionRegistry.getSelectedSubagentPath('Root')).toEqual(['worker']);
     await click('Root');
