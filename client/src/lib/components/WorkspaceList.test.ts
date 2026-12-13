@@ -253,6 +253,23 @@ describe('workspace row identity', () => {
 });
 
 describe('workspace search', () => {
+  it('removes session matches when the next search narrows the directory', async () => {
+    vi.mocked(connection.send).mockImplementation(async (command) => ({
+      id: '1',
+      success: true,
+      data:
+        command.type === 'list_workspaces'
+          ? listWorkspacesData(command.query === 'ada' ? [persona] : [persona, { ...alpha, matchedSessionIds: [idleSession.id] }])
+          : { sessions: [idleSession] },
+    }));
+    destroy = render({ search: 'a' });
+    await vi.waitFor(() => expect(shows('Idle session')).toBe(true));
+    await workspaceStore.search('ada');
+    await tick();
+    expect(shows('Idle session')).toBe(false);
+    expect(shows('Ada')).toBe(true);
+  });
+
   it('persona display names are discoverable in the homepage search', async () => {
     workspaceStore.workspaces = [persona, alpha];
     workspaceStore.sessions.set(persona.path, [idleSession]);
