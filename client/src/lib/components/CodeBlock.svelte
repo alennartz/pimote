@@ -5,7 +5,7 @@
    * commands.
    *
    *   - `code`     — syntax-highlighted `<pre><code>` via `code-highlight.ts`
-   *                  (throttled while `streaming`, flushed when it ends).
+   *                  (plain text while streaming, highlighted when settled).
    *   - `markdown` — rendered through `TextBlock` (which inherits incremental
    *                  fenced-code highlighting for free).
    *
@@ -40,7 +40,7 @@
     mode: 'code' | 'markdown';
     /** hljs language id used in 'code' mode. */
     language: string | null;
-    /** Drives throttled highlight + auto-scroll while true. */
+    /** Follow incoming source while true. */
     streaming?: boolean;
     decorateMarkdown?: (node: HTMLElement) => () => void;
     copyable?: boolean;
@@ -103,31 +103,16 @@
   let compactCode = $derived(heading !== undefined || lineNumbers);
   let gutter = $derived(lineNumbers ? buildGutter(lineCount) : '');
 
-  // Code mode: drive the <code> element via the throttled highlighter.
-  const highlighter = createIncrementalHighlighter();
-  $effect(() => () => highlighter.dispose());
-
+  // Render incoming lines and their numbers together. Highlight only settled
+  // source so a growing gutter never scrolls past the last rendered line.
   $effect(() => {
-    if (mode !== 'code') return;
-    const el = codeEl;
-    if (!el) return;
-    el.classList.add('hljs');
-    // Track reactive deps explicitly.
-    const text = content;
-    const lang = language;
-    if (streaming) {
-      highlighter.schedule(el, text, lang);
-    } else {
-      // Final synchronous render.
-      highlighter.schedule(el, text, lang);
-      highlighter.flush();
-    }
+    if (!codeEl) return;
+    const highlighter = createIncrementalHighlighter();
+    highlighter.schedule(codeEl, content, language);
+    highlighter.flush();
+    return () => highlighter.dispose();
   });
 
-  // Auto-scroll the body to the bottom while streaming. Reacting to `content`
-  // is not enough: in code mode the DOM update is deferred by the throttled
-  // highlighter, so we'd scroll against a stale height. Observe the rendered
-  // content's actual size instead and pin to the bottom whenever it grows.
   $effect(() => {
     if (!streaming || !bodyEl) return;
     if (typeof ResizeObserver === 'undefined') return;
@@ -193,7 +178,7 @@
         <pre class="code-block-body code-block-code" class:compact-code={compactCode} class:numbered={lineNumbers} class:streaming>{#if lineNumbers}<span
               class="code-gutter"
               aria-hidden="true">{gutter}</span
-            >{/if}<code class="hljs" bind:this={codeEl}></code></pre>
+            >{/if}{#if streaming}<code class="hljs">{content}</code>{:else}<code class="hljs" bind:this={codeEl}></code>{/if}</pre>
       {:else}
         <div class="code-block-body code-block-markdown">
           <TextBlock text={content} {streaming} decorate={decorateMarkdown} />

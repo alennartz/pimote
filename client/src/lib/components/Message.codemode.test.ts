@@ -123,17 +123,13 @@ describe('codemode transcript', () => {
 
   it('keeps the streamed script open through the handoff to running calls', async () => {
     await ensureHljs();
-    vi.useFakeTimers();
-    const scriptStart = 'const config = await tools.read(';
+    const scriptStart = 'const config = await tools.read(\n';
     const text = '{"code":' + JSON.stringify(scriptStart).slice(0, -1);
     const { target, update } = await render({
       message: assistant({ args: undefined, text, streaming: true }),
       streaming: true,
       toolExecutions: execution([], { status: 'pending' }),
     });
-    await vi.runOnlyPendingTimersAsync();
-    await tick();
-
     const header = disclosure(target, 'codemode');
     expect(header.textContent).toContain('Writing script');
     expect(header.getAttribute('aria-expanded')).toBe('true');
@@ -148,6 +144,7 @@ describe('codemode transcript', () => {
 
     expect(disclosure(target, 'codemode').textContent).toContain('Running');
     expect(target.querySelector('pre code')?.textContent).toBe(script);
+    expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-');
     expect(target.textContent).toContain('1 running');
     expect(disclosure(toolCalls(target), 'config.json').getAttribute('aria-expanded')).toBe('false');
   });
