@@ -4,6 +4,7 @@
   import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type SnapshotRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Message from './Message.svelte';
 
   let {
@@ -24,8 +25,9 @@
   let tailHeight = $state(0);
   let contentHeight = $state(0);
   let scrollTop = $state(0);
-  const detailed = $derived(height >= 230 && width >= 230);
-  const labeled = $derived(!node && height >= 54 && width >= 230 && width < 540);
+  const mobile = $derived(isMobileViewport());
+  const detailed = $derived(!mobile && height >= 230 && width >= 230);
+  const labeled = $derived(!node && !detailed && height >= 54 && width >= 230 && (mobile || width < 540));
   const request = $derived(node ? (node.task ? textMessage(node.task) : undefined) : session && lastRequest(session));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
@@ -69,11 +71,9 @@
   {#if detailed}
     {#if request}
       <div class="request">
-        {#if labeled}<span class="speaker">You</span>{/if}
         <Message message={request} readOnly hideSpeaker />
       </div>
     {/if}
-    {#if labeled}<span class="speaker">Agent</span>{/if}
     <div
       class="tail"
       class:clipped
@@ -140,29 +140,26 @@
     justify-content: center;
   }
   .speaker {
-    color: var(--quiet);
+    display: block;
+    color: var(--muted-foreground);
     font-size: 10px;
     font-weight: 600;
-    line-height: 18px;
+    line-height: 14px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
-  .question {
+  .snapshot:not(.labeled) .question {
     color: var(--muted-foreground);
   }
-  .labeled .preview {
-    display: grid;
-    grid-template-columns: 46px minmax(0, 1fr);
-    padding: 3px 6px;
+  .labeled .compact {
+    justify-content: flex-start;
   }
-  .labeled :is(.question, .request) {
-    background: color-mix(in oklab, var(--muted) 65%, transparent);
-    border-radius: var(--radius);
-    color: var(--card-foreground);
-  }
-  .labeled .request {
-    padding: 4px 8px;
-    margin-bottom: 8px;
+  @container (height < 76px) {
+    .labeled .preview {
+      display: grid;
+      grid-template-columns: 46px minmax(0, 1fr);
+      align-items: center;
+    }
   }
   .excerpt {
     display: -webkit-box;
@@ -172,17 +169,17 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
-  @container (height >= 100px) {
+  @container (height >= 112px) {
     .labeled .excerpt {
       --lines: 2;
     }
   }
-  @container (height >= 145px) {
+  @container (height >= 150px) {
     .labeled .excerpt {
       --lines: 3;
     }
   }
-  @container (height >= 180px) {
+  @container (height >= 188px) {
     .labeled .excerpt {
       --lines: 4;
     }

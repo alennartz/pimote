@@ -108,6 +108,24 @@ it('keeps the request above only the current step in a compact tile', async () =
   expect(document.body.textContent).toContain('Open next');
 });
 
+it('keeps tall mobile tiles on the latest plain-text step instead of the tool transcript', async () => {
+  await unmount(component);
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(520);
+  sessionRegistry.sessions[root].messages = [
+    { role: 'user', content: [{ type: 'text', text: 'Check the totals' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Earlier step' }] },
+    { role: 'assistant', content: [{ type: 'tool_call', toolName: 'bash', toolCallId: 'test', args: { command: 'npm test' } }] },
+  ];
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  const tile = document.querySelector('article')!;
+  expect(tile.textContent).toMatch(/You\s*Check the totals\s*Agent.*npm test/s);
+  expect(tile.textContent).not.toContain('Earlier step');
+  expect(tile.querySelector('[aria-expanded]')).toBeNull();
+});
+
 it('keeps normal tool controls and earlier steps in order above live Bash output when space permits', async () => {
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
   await tick();
