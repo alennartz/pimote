@@ -20,7 +20,7 @@ The web client shows open sessions in a desktop sidebar or the bar above the mob
 - **Close** removes a session from your open set. **Archive session** removes it for everyone but keeps its record. Swipe a mobile row left to close or right to archive. Long-press for other actions. Check the scope before [archiving a whole task](tasks.md#ready-archive-and-restore).
 - If someone else has an affected session open and is connected, a 15-second countdown allows either of you to hold, resume, cancel or archive now. New work cancels the pending archive.
 
-With no Waiting or Done sessions left, **You’re caught up** shows parked sessions. Auto-advance can open incoming work here, not over another conversation or Home. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
+With no Waiting or Done sessions left, **You’re caught up** shows a live tile for each working session and each running or waiting subagent. The latest activity stays visible as the grid fills up. Larger tiles show earlier activity and usage. Select a tile to open its conversation. Parked sessions stay in a separate list below the grid. Auto-advance can open incoming work here, not over another conversation or Home. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
 
 ## Session changes
 

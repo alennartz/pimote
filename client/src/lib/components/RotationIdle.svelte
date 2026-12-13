@@ -5,30 +5,150 @@
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { rotationView, type Panel } from './rotation-view.js';
+  import { sessionRegistry, type ObservedSubagent } from '#lib/stores/session-registry.svelte.js';
+  import { rotationView, type Entry, type Panel } from './rotation-view.js';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
+  import WorkingAgent from './WorkingAgent.svelte';
 
   let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
   const next = $derived(view.groups.waiting[0] ?? view.groups.done[0]);
+  const agents = $derived.by(() => {
+    const active: { entry: Entry; node?: ObservedSubagent }[] = [];
+    for (const entry of view.entries.values()) {
+      if (entry.row?.park) continue;
+      if (entry.row?.phase === 'working') active.push({ entry });
+      for (const node of sessionRegistry.subagentRoots[entry.id]?.nodes ?? []) {
+        if (node.state === 'running' || node.state === 'waiting') active.push({ entry, node });
+      }
+    }
+    return active;
+  });
+
+  let width = $state(0);
+  let height = $state(0);
+  const count = $derived(agents.length);
+  const children = $derived(count - view.groups.working.length);
+
+  // Aim for landscape tiles. Give busier rows proportionally more height so
+  // every agent gets the same area, even when the last row has fewer tiles.
+  const layout = $derived.by(() => {
+    const minWidth = height / count >= 96 ? 224 : 168;
+    const minRows = Math.ceil(count / Math.max(1, Math.floor(width / minWidth)));
+    const idealRows = Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
+    const rows = Math.max(1, minRows, Math.min(count, idealRows, Math.floor(height / 84)));
+    const short = Math.floor(count / rows);
+    const long = Math.ceil(count / rows);
+    const sizes = Array.from({ length: rows }, (_, i) => (i < count % rows ? long : short));
+    // A common column grid keeps tiles keyed (and focused) across resizes.
+    const columns = short === long ? long : short * long;
+    return {
+      tracks: `${sizes.map((n) => `minmax(84px, ${n}fr)`).join(' ')} / repeat(${columns}, minmax(0, 1fr))`,
+      spans: sizes.flatMap((size) => Array<number>(size).fill(columns / size)),
+    };
+  });
 </script>
 
-<div class="flex min-h-0 flex-1 overflow-y-auto px-3.5 py-5 text-center text-sm">
-  <div class="m-auto w-full max-w-[440px]">
-    <CircleCheck class="text-status-connected mx-auto size-9" />
-    <h1 class="mt-3 mb-1 text-xl font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
-    <p class="text-muted-foreground mb-4">{view.groups.working.length} working</p>
+<div class:monitor={count > 0} class="rotation-idle min-h-0 flex-1 text-sm">
+  <div class="queue">
+    <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
+    <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
+    <p class="text-muted-foreground">
+      {count} working
+      {#if children}<span class="max-md:hidden">({children} {children === 1 ? 'subagent' : 'subagents'})</span>{/if}
+    </p>
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
     {:else if isMobileViewport()}
-      <Button class="h-11" onclick={openRotationLauncher}><Plus /> New…</Button>
-    {/if}
-    {#if view.groups.parked.length}
-      <div class="border-border mt-5 border-t text-left">
-        <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
-      </div>
+      <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
     {/if}
   </div>
+  {#if count}
+    <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
+      {#each agents as { entry, node }, i (JSON.stringify([entry.id, node?.path, node?.incarnation]))}
+        <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
+          <WorkingAgent {entry} {node} />
+        </div>
+      {/each}
+    </section>
+  {/if}
+  {#if view.groups.parked.length}
+    <div class="parked border-border border-t text-left">
+      <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
+    </div>
+  {/if}
 </div>
 <RotationPanel {view} bind:panel />
+
+<style>
+  .rotation-idle {
+    overflow-y: auto;
+    text-align: center;
+  }
+  .rotation-idle:not(.monitor) {
+    width: min(100%, 468px);
+    margin: auto;
+    padding: 20px 14px;
+    flex: 0 1 auto;
+  }
+  .rotation-idle:not(.monitor) h1 {
+    margin: 12px 0 4px;
+    font-size: 20px;
+    line-height: 28px;
+  }
+  .rotation-idle:not(.monitor) p {
+    margin-bottom: 16px;
+  }
+  .parked {
+    margin-top: 20px;
+  }
+  .monitor {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+  }
+  .monitor .queue {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .monitor p {
+    flex: 1;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .agents {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: color-mix(in oklab, var(--surface-sunken) 55%, var(--background));
+    border: 6px solid transparent;
+    scrollbar-width: thin;
+  }
+  .tile {
+    padding: 5px;
+  }
+  .monitor .parked {
+    margin: 0;
+    padding: 0 8px 8px;
+    max-height: 24%;
+    overflow-y: auto;
+  }
+  @media (width < 768px) {
+    .monitor .queue {
+      padding: 0 2px 0 12px;
+      gap: 6px;
+    }
+    .agents {
+      border-width: 4px;
+    }
+    .tile {
+      padding: 3px;
+    }
+  }
+</style>
