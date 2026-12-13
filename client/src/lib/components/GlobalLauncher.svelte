@@ -142,6 +142,7 @@
       if (operation === token) close();
     } catch (reason) {
       if (operation !== token) return;
+      open = true;
       error = reason instanceof Error ? reason.message : 'Launcher action failed.';
       if (!workspace) void focusSearch();
     } finally {
@@ -150,6 +151,7 @@
   }
 
   function start(path: string) {
+    open = false;
     void perform(() => actions.startSessionInWorkspace(path));
   }
 
@@ -219,6 +221,9 @@
   <Dialog.Content
     showCloseButton={false}
     class="bg-popover text-popover-foreground flex flex-col gap-0 overflow-hidden p-0 max-md:top-auto max-md:bottom-0 max-md:max-h-[92dvh] max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[env(safe-area-inset-bottom)] sm:max-w-lg"
+    onCloseAutoFocus={(event) => {
+      if (busy) event.preventDefault();
+    }}
     onOpenAutoFocus={(event) => {
       event.preventDefault();
       if (!workspace) input?.focus();

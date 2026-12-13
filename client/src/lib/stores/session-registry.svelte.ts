@@ -443,6 +443,8 @@ interface PendingNewSessionRequest {
 // parallel opens or preserve the session that each caller is viewing.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request reconciliation registry, not reactive UI state
 const pendingNewSessionRequests = new Map<string, PendingNewSessionRequest>();
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- picked up only on retry
+const failedOpenDrafts = new Map<string, string>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- cancellation bookkeeping, not reactive UI state
 const cancelledNewSessionIds = new Set<string>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight lifecycle attachment registry, not reactive UI state
@@ -1648,7 +1650,9 @@ export class SessionRegistry {
   }
 
   private persistDraft(session: PerSessionState): void {
-    setSessionDraft(session.sessionId, { text: session.draftText });
+    if (!session.sessionId.startsWith('pending-')) {
+      setSessionDraft(session.sessionId, { text: session.draftText });
+    }
   }
 
   /** Restore client-owned composer state when a session is adopted after a
@@ -3696,7 +3700,11 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
  * this request. Missing history intentionally falls back to the dashboard. */
 function cleanupFailedNewSession(placeholderId: string, request: PendingNewSessionRequest): void {
   const placeholderWasViewed = sessionRegistry.viewedSessionId === placeholderId;
-  if (sessionRegistry.sessions[placeholderId]) {
+  const placeholder = sessionRegistry.sessions[placeholderId];
+  if (placeholder) {
+    if (!request.cancelled && placeholder.draftText) {
+      failedOpenDrafts.set(request.workspacePath, placeholder.draftText);
+    }
     sessionRegistry.removeSessionQuietly(placeholderId);
   }
   if (!placeholderWasViewed || request.cancelled) {
@@ -3751,6 +3759,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   registerCreatedSession(realId, data, request.workspacePath);
   const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
   if (placeholder) {
+    if (placeholder.draftText) {
+      sessionRegistry.setDraftText(realId, placeholder.draftText, { notify: false });
+    }
     sessionRegistry.removeSessionQuietly(tempId);
   }
   if (placeholderWasViewed) {
@@ -3832,6 +3843,11 @@ export async function openNewSession(workspacePath: string): Promise<PimoteRespo
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
   const previousIdle = sessionRegistry.idle;
   sessionRegistry.addSession(placeholderId, workspacePath, workspaceName);
+  const retryDraft = failedOpenDrafts.get(workspacePath);
+  if (retryDraft) {
+    failedOpenDrafts.delete(workspacePath);
+    sessionRegistry.setDraftText(placeholderId, retryDraft, { notify: false });
+  }
   sessionRegistry.switchTo(placeholderId);
   const request: PendingNewSessionRequest = {
     workspacePath,

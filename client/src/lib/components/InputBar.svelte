@@ -182,6 +182,7 @@
     if (sessionId.startsWith('pending-')) {
       if (!previousId?.startsWith('pending-')) sessionBeforePending = previousId ?? null;
       pendingFocusOrigin = document.activeElement;
+      focusOnSessionOpen(sessionId, pendingFocusOrigin);
       return;
     }
 
@@ -386,7 +387,7 @@
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      const archive = !automatic ? document.getElementById(`archive-session-${sessionId}`) : null;
+      const archive = !automatic && !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
       (archive ?? textareaEl)?.focus({ preventScroll: true });
     });
   }
@@ -953,7 +954,7 @@
         onkeydown={handleKeydown}
         onclick={updateAutocomplete}
         onpaste={handlePaste}
-        disabled={noSession || isPending}
+        disabled={noSession}
         tabindex={isBangCommand ? -1 : 0}
         aria-hidden={isBangCommand}
         rows={1}
@@ -974,7 +975,7 @@
         onkeydown={handleKeydown}
         onclick={updateAutocomplete}
         onpaste={handlePaste}
-        disabled={noSession || isPending}
+        disabled={noSession}
         tabindex={isBangCommand ? 0 : -1}
         aria-hidden={!isBangCommand}
         rows={1}

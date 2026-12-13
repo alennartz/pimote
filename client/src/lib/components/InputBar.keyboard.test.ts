@@ -423,7 +423,8 @@ describe('composer focus on session navigation', () => {
 
     const opening = openNewSession('/workspace/new');
     await settle();
-    expect(composer(target).disabled).toBe(true);
+    expect(document.activeElement).toBe(composer(target));
+    await enter(target, 'draft while starting');
     if (moved) {
       other.focus();
     }
@@ -432,7 +433,29 @@ describe('composer focus on session navigation', () => {
     await settle();
 
     expect(composer(target).disabled).toBe(false);
+    expect(composer(target).value).toBe('draft while starting');
     expect(document.activeElement).toBe(moved ? other : composer(target));
+  });
+
+  it('recovers typing on retry without overwriting the previous session draft', async () => {
+    setupSession();
+    const target = await render();
+    await enter(target, 'previous session');
+    const first = deferred<PimoteResponse>();
+    vi.spyOn(connection, 'send')
+      .mockResolvedValue({ id: 'retry', success: true, data: { sessionId: 'retry' } })
+      .mockReturnValueOnce(first.promise);
+    const opening = openNewSession('/workspace/new');
+    await settle();
+    await enter(target, 'new session');
+    first.resolve({ id: 'open', success: false, error: 'failed' });
+    await opening;
+    await settle();
+    expect(composer(target).value).toBe('previous session');
+
+    await openNewSession('/workspace/new');
+    await settle();
+    expect(composer(target).value).toBe('new session');
   });
 
   it('focuses an existing session when switching away from a pending session', async () => {

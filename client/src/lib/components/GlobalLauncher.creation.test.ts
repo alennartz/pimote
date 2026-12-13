@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { WorkspaceInfo } from '@pimote/shared';
+import type { PimoteResponse, WorkspaceInfo } from '@pimote/shared';
 import { homeNavigation } from '#lib/home/navigation.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
 import GlobalLauncher from './GlobalLauncher.svelte';
+import InputBar from './InputBar.svelte';
 
 Element.prototype.scrollIntoView ??= () => {};
 const primary: WorkspaceInfo = {
@@ -246,6 +247,27 @@ describe('creating a session from the launcher', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: primary.path }));
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
     expect(document.body.textContent).not.toContain('session_open_cancelled');
+  });
+
+  it('hands focus to the composer before the primary workspace responds', async () => {
+    const send = await launch();
+    openRotationLauncher();
+    await vi.waitFor(() => expect(option(session.name)).toBeUndefined());
+    const bar = mount(InputBar, { target: document.body });
+    const opening = Promise.withResolvers<PimoteResponse>();
+    try {
+      send.mockReturnValueOnce(opening.promise);
+      option(primary.path)!.click();
+      await vi.waitFor(() => {
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        expect(sessionRegistry.viewedSessionId).toMatch(/^pending-/);
+        expect(document.activeElement?.id).toBe('session-composer');
+      });
+    } finally {
+      opening.resolve({ id: 'ack', success: true, data: { sessionId: 'started' } });
+      await tick();
+      await unmount(bar);
+    }
   });
 
   it('keeps a failed open retryable in the same checkout', async () => {
