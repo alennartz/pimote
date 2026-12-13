@@ -512,7 +512,7 @@ function results() {
     if (mode === 'pick') {
       add(
         'Primary workspaces · isolated checkout',
-        Array.from(ps.filter(capable), (p) => option('create:' + p.id, p.name, ownerPath(p), 'task')),
+        Array.from(ps.filter(capable), (p) => option('create:' + p.id, p.name, ownerPath(p), p.kind)),
       );
     } else {
       add('Primary workspaces · New session', ps.map(workspaceHit));

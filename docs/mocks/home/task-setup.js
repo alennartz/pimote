@@ -97,8 +97,8 @@ function openPicker(trigger, title, options, value, icon, choose) {
     const above = anchor.top - frame.top - 16;
     const below = frame.bottom - anchor.bottom - 16;
     const flip = below < picker.offsetHeight && above > below;
-    picker.style.maxHeight = `${Math.min(380, flip ? above : below)}px`;
-    picker.style.left = `${Math.max(12, Math.min(anchor.left - frame.left, frame.width - picker.offsetWidth - 12))}px`;
+    picker.style.maxHeight = `${Math.min(320, flip ? above : below)}px`;
+    picker.style.left = `${Math.max(12, Math.min(anchor.right - frame.left - picker.offsetWidth, frame.width - picker.offsetWidth - 12))}px`;
     if (flip) {
       picker.style.bottom = `${frame.bottom - anchor.top + 4}px`;
     } else {
@@ -178,13 +178,16 @@ export function taskSetup({ primary, tasks, stack, sharing, icon, sheet, create 
   sheet(
     stack ? 'Stack task' : 'New task',
     `<form class="taskSetup">
-    <div class="taskOwner">${icon(primary.kind)}${primary.name}</div>
     <div class="taskFields"><label>Task name<input name="name" maxlength="160" required autofocus placeholder="e.g. Saved searches"></label>
       <div><span class="startLabel">Start from</span><div class="basePicker"></div></div></div>
     <div class="taskOptions"></div>
     <div class="taskSubmit"><button class="primary" disabled>Create &amp; start session ${icon('arrow')}</button></div></form>`,
   );
   const form = document.querySelector('.taskSetup');
+  form
+    .closest('.sheet')
+    .querySelector('h3')
+    .insertAdjacentHTML('afterend', `<span class="taskOwner">${icon(primary.kind)}<span>${primary.name}</span></span>`);
   const name = form.elements.name;
   const submit = form.querySelector('.taskSubmit button');
   const options = form.querySelector('.taskOptions');
@@ -208,8 +211,8 @@ export function taskSetup({ primary, tasks, stack, sharing, icon, sheet, create 
       }
     }
   }
-  function field(key, label, caption) {
-    return `<button class="checkoutField" type="button" data-pick="${key}" aria-label="${label}: ${caption}" aria-haspopup="dialog" aria-expanded="false"><span>${caption}</span>${icon('down')}</button>`;
+  function field(key, label, caption, symbol) {
+    return `<button class="checkoutField" type="button" data-pick="${key}" aria-label="${label}: ${caption}" aria-haspopup="dialog" aria-expanded="false">${icon(symbol)}<span>${caption}</span>${icon('down')}</button>`;
   }
   function sharedInfo(row) {
     const sessions = sharing(row);
@@ -219,25 +222,21 @@ export function taskSetup({ primary, tasks, stack, sharing, icon, sheet, create 
     return `<details><summary>${sessions.length} session${sessions.length === 1 ? '' : 's'}</summary><ul>${sessions.map((title) => `<li>${title}</li>`).join('')}</ul></details>`;
   }
   function memberRow(row) {
-    const changed = expanded && overrides.has(row.key);
+    const changed = overrides.has(row.key);
     const annotation = changed ? '<em>Override</em>' : hub && row.key === 'root' ? '<small>Hub root</small>' : '';
     const picker = row.persona
       ? `<span class="sharedPersona">${icon('persona')}Shared persona</span>`
-      : field(row.key, `${row.name} checkout`, row.ref ? `Worktree · ${row.ref}` : 'Shared');
+      : field(row.key, `${row.name} checkout`, row.ref ? `Worktree · ${row.ref}` : 'Shared', row.ref ? 'branch' : 'link');
     return `<div class="memberRow ${changed ? 'overridden' : ''}"><div><strong>${row.name}</strong>${annotation}${!row.ref && !row.persona ? sharedInfo(row) : ''}</div>${picker}</div>`;
   }
   function draw(focusKey) {
     choices();
     const visible = expanded ? rows : rows.filter((row) => overrides.has(row.key));
     const toggle = expanded ? icon('check') + 'Done' : icon('down') + (hub ? 'Customize members' : 'Choose branch');
-    const help = expanded
-      ? 'Worktrees start from the selected commit or branch. Shared members use the primary files. Personas stay shared.'
-      : !visible.length
-        ? 'Each repository gets its own worktree.'
-        : '';
-    basePicker.innerHTML = field('base', 'Start from', bases.find((item) => item.value === basedOn).label);
-    options.innerHTML = `${basedOn ? `<p>Only committed changes carry over.${hub ? ' Repositories shared in the other task use their default branches.' : ''}</p>` : ''}
-      <button type="button" class="customize" aria-expanded="${expanded}">${toggle}</button>
+    const help = expanded ? 'Worktrees are isolated. Shared members use the primary files.' : !visible.length ? 'Each repository gets its own worktree.' : '';
+    basePicker.innerHTML = field('base', 'Start from', bases.find((item) => item.value === basedOn).label, basedOn ? 'stack' : 'branch');
+    options.innerHTML = `${basedOn ? `<p>Only commits carry over.${hub ? ' Shared repositories start from their default branches.' : ''}</p>` : ''}
+      <div class="memberToggle">${expanded ? `<span>${hub ? 'Members' : 'Checkout'}</span>` : ''}<button type="button" class="customize" aria-expanded="${expanded}">${toggle}</button></div>
       ${visible.length ? `<div class="memberRows">${visible.map(memberRow).join('')}</div>` : ''}
       ${hub && help ? `<p>${help}</p>` : ''}`;
     if (focusKey) {
