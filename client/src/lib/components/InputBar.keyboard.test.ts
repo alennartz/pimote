@@ -329,6 +329,22 @@ describe('composer focus on session navigation', () => {
     expect(target.textContent).not.toContain('Include dates');
   });
 
+  it('dismisses the session reminder without typing and shows the next automatic arrival', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    setupSession();
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss session reminder"]')!.click();
+    await settle();
+    expect(target.textContent).not.toContain('Export');
+    sessionRegistry.switchTo('s1', { automatic: true });
+    await settle();
+    expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).not.toBeNull();
+  });
+
   it('fades automatic context after five seconds and skips it when a question is open', async () => {
     const { default: Transition } = await import('./RotationTransition.svelte');
     vi.useFakeTimers();

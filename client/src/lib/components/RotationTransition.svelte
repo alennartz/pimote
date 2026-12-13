@@ -1,5 +1,6 @@
 <script lang="ts">
   import Lock from '@lucide/svelte/icons/lock';
+  import X from '@lucide/svelte/icons/x';
   import { getSessionDisplayName } from '#lib/session-summary.js';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -88,13 +89,21 @@
       <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden p-4">
         <div
           role="status"
-          class="arrival border-border bg-popover/95 text-popover-foreground max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
+          class="arrival border-border bg-popover/95 text-popover-foreground relative max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
         >
-          <p class="text-muted-foreground truncate text-sm">
+          <button
+            type="button"
+            aria-label="Dismiss session reminder"
+            class="text-muted-foreground hover:bg-accent hover:text-foreground pointer-events-auto absolute top-1 right-1 grid size-11 place-items-center rounded-full"
+            onclick={dismiss}
+          >
+            <X size={18} />
+          </button>
+          <p class="text-muted-foreground truncate pr-8 text-sm">
             {task?.name ?? session.workspaceName}{#if task}
               · from {task.primary.split('/').at(-1)}{/if}
           </p>
-          <p class="mt-1 truncate text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled session'}</p>
+          <p class="mt-1 truncate pr-8 text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled session'}</p>
           {#if interaction}
             <p class="text-muted-foreground mt-4 text-xs font-medium">Your last interaction</p>
             <p class="mt-1 line-clamp-3 text-sm break-words">{interaction}</p>
