@@ -116,7 +116,12 @@
     measureElement: (node, entry) => entry?.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height,
     overscan: 5,
   });
-  const virtualItems = $derived($virtualizer.getVirtualItems().filter((item) => rows[item.index] !== undefined));
+  const virtualItems = $derived(
+    $virtualizer.getVirtualItems().flatMap((item) => {
+      const row = rows[item.index];
+      return row ? [{ ...item, row }] : [];
+    }),
+  );
 
   const paddingTop = $derived(Math.max(0, (virtualItems[0]?.start ?? scrollMargin) - scrollMargin));
   const paddingBottom = $derived(Math.max(0, $virtualizer.getTotalSize() - ((virtualItems.at(-1)?.end ?? scrollMargin) - scrollMargin)));
@@ -169,16 +174,11 @@
   });
 
   $effect(() => {
-    if (rowMenuPath && !virtualItems.some((item) => rows[item.index].key === rowMenuPath)) rowMenuPath = null;
+    if (rowMenuPath && !virtualItems.some(({ row }) => row.key === rowMenuPath)) rowMenuPath = null;
   });
 
   const requestedSessionLists = new SvelteSet<string>();
-  const renderedPaths = $derived(
-    virtualItems.flatMap(({ index }) => {
-      const row = rows[index];
-      return 'workspace' in row && !row.workspace.missing ? [row.workspace.path] : [];
-    }),
-  );
+  const renderedPaths = $derived(virtualItems.flatMap(({ row }) => ('workspace' in row && !row.workspace.missing ? [row.workspace.path] : [])));
 
   $effect(() => {
     if (connection.status !== 'connected') {
@@ -240,7 +240,7 @@
   $effect(() => {
     if (!pendingReveal || !rowsEl) return;
     const { path, action } = pendingReveal;
-    const item = virtualItems.find(({ index }) => rows[index].key === path);
+    const item = virtualItems.find(({ row }) => row.key === path);
     if (!item) return;
     const button = rowsEl.querySelector<HTMLButtonElement>('[data-index="' + item.index + '"] [data-home-result]');
     if (!button) return;
@@ -508,9 +508,8 @@
     {:else}
       <div class="border-t">
         <div class="w-full" style:padding-top={`${paddingTop}px`} style:padding-bottom={`${paddingBottom}px`} bind:this={rowsEl}>
-          {#each virtualItems as item (rows[item.index].key)}
-            {@const row = rows[item.index]}
-            <div data-index={item.index} use:measureRow={$virtualizer}>
+          {#each virtualItems as { row, index } (row.key)}
+            <div data-index={index} use:measureRow={$virtualizer}>
               {#if 'folder' in row}
                 {@const closed = closedFolders.has(row.folder)}
                 <button

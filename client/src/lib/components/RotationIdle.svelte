@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatForDisplay } from '@tanstack/svelte-hotkeys';
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -28,12 +29,16 @@
 
   let width = $state(0);
   let height = $state(0);
+  const mobile = $derived(isMobileViewport());
   const count = $derived(agents.length);
   const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
 
   // Aim for landscape tiles. Give busier rows proportionally more height so
   // every agent gets the same area, even when the last row has fewer tiles.
   const layout = $derived.by(() => {
+    if (width < 560) {
+      return { tracks: `repeat(${count}, minmax(150px, 1fr)) / minmax(0, 1fr)`, spans: agents.map(() => 1) };
+    }
     const minWidth = height / count >= 96 ? 224 : 168;
     const minRows = Math.ceil(count / Math.max(1, Math.floor(width / minWidth)));
     const idealRows = count === 2 && width >= height ? 1 : Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
@@ -50,25 +55,38 @@
   });
 </script>
 
-<div class:monitor={count > 0} class="rotation-idle min-h-0 flex-1 text-sm">
-  <div class="queue">
-    <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
-    <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
-    <p class="text-muted-foreground">
-      {count}
-      {count === 1 ? 'session' : 'sessions'}
-      {#if children}<span class="max-[960px]:hidden">· {children} {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
-    </p>
+<div class:monitor={count > 0 || mobile} class="rotation-idle min-h-0 flex-1 text-sm">
+  <header class="queue" data-session-navigation={mobile || undefined} data-mobile-session-navigation={mobile || undefined}>
+    {#if mobile}
+      <button
+        type="button"
+        class="back text-muted-foreground hover:text-foreground grid size-11 shrink-0 place-items-center"
+        aria-label="Back to dashboard"
+        onclick={() => sessionRegistry.goHome()}
+      >
+        <ArrowLeft class="size-5" />
+      </button>
+    {:else}
+      <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
+    {/if}
+    <div class="min-w-0 max-md:mr-auto md:contents">
+      <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
+      <p class="text-muted-foreground">
+        {count}
+        {count === 1 ? 'session' : 'sessions'}
+        {#if children}<span class="max-[960px]:hidden">· {children} {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
+      </p>
+    </div>
     {#if next}
       <Button class="h-11" onclick={() => rotation.select(next.id)}>Open next</Button>
-    {:else if isMobileViewport()}
+    {:else if mobile}
       <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
     {:else}
       <button type="button" class="shortcut text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md py-2 text-xs" onclick={openRotationLauncher}>
         <kbd class="bg-muted border-border rounded border px-1.5 py-0.5 font-mono">{formatForDisplay('Mod+K')}</kbd> to start something new
       </button>
     {/if}
-  </div>
+  </header>
   {#if count}
     <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
       {#each agents as { entry, nodes }, i (entry.id)}
@@ -125,8 +143,10 @@
     font-size: 12px;
     white-space: nowrap;
   }
-  .monitor .queue :global(button:not(.shortcut)) {
-    margin-left: auto;
+  @media (width >= 768px) {
+    .monitor .queue :global(button:not(.shortcut)) {
+      margin-left: auto;
+    }
   }
   .monitor .shortcut {
     margin-left: 12px;
@@ -151,8 +171,15 @@
   }
   @media (width < 768px) {
     .monitor .queue {
-      padding: 0 2px 0 12px;
-      gap: 6px;
+      padding: max(env(safe-area-inset-top), 0.25rem) 6px 0 4px;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .monitor h1 {
+      line-height: 18px;
+    }
+    .monitor:not(:has(.agents)) .parked {
+      max-height: none;
     }
     .agents {
       border-width: 4px;
