@@ -48,7 +48,12 @@
     archived: 'No archived tasks.',
   };
   let tab = $state<TaskState>('active');
-  const tabs = $derived<TaskState[]>(tab === 'archived' ? ['active', 'ready', 'archived'] : ['active', 'ready']);
+  const tabs = $derived.by(() => {
+    const visibleTabs: TaskState[] = ['active'];
+    if (index?.counts.ready || tab === 'ready') visibleTabs.push('ready');
+    if (tab === 'archived') visibleTabs.push('archived');
+    return visibleTabs;
+  });
   let primary = $state<string>();
   let all = $state(false);
   let focused = $state.raw<TaskWorkspace>();
@@ -106,6 +111,11 @@
     void readTaskIndex(request, full, signal)
       .then((result) => {
         if (signal.aborted) return;
+        if (cleanup && result.counts.ready === 0) {
+          tab = 'active';
+          focused = undefined;
+          return;
+        }
         index = keepTaskOrder(result, previous);
         loading = false;
       })

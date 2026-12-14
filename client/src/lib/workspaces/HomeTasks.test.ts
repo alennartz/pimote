@@ -280,6 +280,18 @@ describe('Home tasks', () => {
     expect(document.body.textContent).toContain('Indexed files: Close active sessions and observers first');
   });
 
+  it('returns to Active and hides Cleanup when the last ready mark is removed', async () => {
+    tasks = [task, ready];
+    render();
+    await press(/^Cleanup\s*1$/);
+    await press(/^Task actions for Voice reconnect/);
+    tasks = [task, { ...ready, state: 'active' }];
+    await press(/^Undo ready$/);
+    await vi.waitFor(() => expect(control(/^Active\s*2$/).getAttribute('aria-pressed')).toBe('true'));
+    expect(document.body.textContent).not.toContain('Cleanup');
+    expect(document.body.textContent).toContain('Ready mark removed.');
+  });
+
   it('does not clean up until a specific ready task is confirmed', async () => {
     render();
     await press(/^Cleanup\s*2$/);
