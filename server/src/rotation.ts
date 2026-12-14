@@ -41,6 +41,7 @@ function expired(park: RotationPark, active: ReadonlySet<string>, now: number) {
 /** Session facts are shared. Navigation receipts and deferrals belong to one profile. */
 export class Rotation {
   private readonly pending = new Map<string, Pending>();
+  private readonly archivingReplies = new Map<string, string>();
   private readonly wakes = new Map<string, NodeJS.Timeout>();
   private readonly summaries = new Map<string, { read: Promise<RotationRow['task']>; expires: number }>();
   private readonly users: UserProfiles;
@@ -175,7 +176,7 @@ export class Rotation {
       return {
         sessionId,
         workspacePath,
-        phase: fact?.phase ?? 'draft',
+        phase: fact && this.archivingReplies.get(sessionId) === fact.revision ? 'working' : (fact?.phase ?? 'draft'),
         since: fact?.since ?? 0,
         revision: fact?.revision ?? '',
         park: pref?.park,
@@ -339,6 +340,26 @@ export class Rotation {
       }
     });
     return { sessionId, scope, archivedCount: review.ids.length, taskId: task?.id };
+  }
+
+  async archiveAfterReply(by: string, sessionId: string, path: string) {
+    const fact = this.ports.facts.get(sessionId);
+    if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done')) {
+      throw new Error('The session is no longer idle.');
+    }
+    // Keep the overview from opening the reply while archive admission is in flight.
+    this.archivingReplies.set(sessionId, fact.revision);
+    try {
+      const task = await this.ports.cleanup.summary(path);
+      await this.archive(by, path, { op: 'archive', sessionId, scope: 'session', revision: fact.revision, token: task?.token });
+    } finally {
+      if (this.archivingReplies.get(sessionId) === fact.revision) {
+        this.archivingReplies.delete(sessionId);
+      }
+      for (const user of this.interested([sessionId])) {
+        this.invalidate(user);
+      }
+    }
   }
 
   private async archive(by: string, path: string, request: Archive) {

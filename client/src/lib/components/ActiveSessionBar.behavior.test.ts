@@ -325,7 +325,9 @@ describe('session rotation', () => {
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
     button('Archive session').dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(false);
-    button('Archive entire task (2 sessions)').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    const afterReply = document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')!;
+    afterReply.focus();
+    afterReply.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(document.querySelector('#session-composer'));
 
     sessionRegistry.switchTo('Last', { automatic });
@@ -343,6 +345,28 @@ describe('session rotation', () => {
     await tick();
     expect(button('Archive entire task')).toBeTruthy();
     expect(document.activeElement).toBe(composer);
+  });
+
+  it('keeps archive after reply checked while drafting and sends it only with that follow-up', async ({ onTestFinished }) => {
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4);
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const checkbox = document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')!;
+    checkbox.click();
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    composer.value = 'One last edit';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(checkbox.isConnected && checkbox.checked).toBe(true);
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick();
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit', archiveAfterReplyRevision: 'observed' }));
+    expect(checkbox.checked).toBe(false);
   });
 
   it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {

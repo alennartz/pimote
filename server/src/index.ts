@@ -409,6 +409,7 @@ export async function main(options: StartOptions = {}) {
     }),
   });
   rotationRef.current = rotation;
+  sessionManager.onArchiveAfterReply = (by, id, path) => rotation.archiveAfterReply(by, id, path);
   /** Manager mutations share the session manager's lifecycle lock with the
    *  WebSocket archive/open paths. */
   const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);

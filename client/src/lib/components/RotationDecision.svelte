@@ -8,9 +8,7 @@
   import type { View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
-  const done = $derived(
-    view.current?.row?.phase === 'done' && !view.current.session.draftText && !sessionRegistry.viewedSubagentAttachment && view.current.archives.length ? view.current : null,
-  );
+  const done = $derived(view.current?.row?.phase === 'done' && !sessionRegistry.viewedSubagentAttachment && view.current.archives.length ? view.current : null);
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
       const id = archive.sessionIds.find((id) => view.entries.has(id));
@@ -36,7 +34,7 @@
 </script>
 
 {#if done || pending.length}
-  <div class="border-border max-h-[33dvh] shrink-0 overflow-y-auto overscroll-contain border-t px-4 py-3 text-sm">
+  <div class="border-border max-h-[33dvh] shrink-0 overflow-y-auto overscroll-contain border-t px-4 text-sm" class:py-3={!done?.session.draftText || pending.length > 0}>
     <div class="mx-auto grid max-w-3xl gap-3">
       {#each pending as { archive, affected } (archive.id)}
         <section aria-label="Pending archive">
@@ -57,29 +55,45 @@
       {#if done}
         {@const task = done.row?.task}
         <section aria-label="Session completion">
-          <p class="text-status-connected mb-1 flex items-center gap-1.5 text-[13px]"><CircleCheck class="size-4" /> Marked done</p>
-          <h2 class="truncate font-semibold">
-            {#if task}
-              {task.name} · {task.allDone ? `${task.remaining} of ${task.remaining} sessions done` : 'Other sessions still open'}
-            {:else}
-              Ready to archive
-            {/if}
-          </h2>
-          {#if task?.allDone}<p class="text-muted-foreground mt-1 text-xs">Archiving the task removes its worktrees and keeps conversation history.</p>{/if}
-          <div class="mt-2.5 flex flex-wrap gap-1.5">
-            {#each done.archives as choice, index (JSON.stringify(choice.action))}
-              {@const primary = choice.action.scope === 'session'}
-              <Button
-                id={primary ? `archive-session-${done.id}` : undefined}
-                variant={primary ? 'default' : 'outline'}
-                class="h-10 max-md:flex-auto"
-                onkeydown={index === done.archives.length - 1 ? tabToComposer : undefined}
-                onclick={() => void rotation.act(choice.action)}
-              >
-                {#if primary}<Archive />{/if}{choice.label}
-              </Button>
-            {/each}
-          </div>
+          {#if !done.session.draftText}
+            <p class="text-status-connected mb-1 flex items-center gap-1.5 text-[13px]"><CircleCheck class="size-4" /> Marked done</p>
+            <h2 class="truncate font-semibold">
+              {#if task}
+                {task.name} · {task.allDone ? `${task.remaining} of ${task.remaining} sessions done` : 'Other sessions still open'}
+              {:else}
+                Ready to archive
+              {/if}
+            </h2>
+            {#if task?.allDone}<p class="text-muted-foreground mt-1 text-xs">Archiving the task removes its worktrees and keeps conversation history.</p>{/if}
+            <div class="mt-2.5 flex flex-wrap gap-1.5">
+              {#each done.archives as choice (JSON.stringify(choice.action))}
+                {@const primary = choice.action.scope === 'session'}
+                <Button
+                  id={primary ? `archive-session-${done.id}` : undefined}
+                  variant={primary ? 'default' : 'outline'}
+                  class="h-10 max-md:flex-auto"
+                  onclick={() => void rotation.act(choice.action)}
+                >
+                  {#if primary}<Archive />{/if}{choice.label}
+                </Button>
+              {/each}
+            </div>
+          {/if}
+          <label
+            class="text-muted-foreground hover:text-foreground has-checked:text-primary flex min-h-9 w-fit cursor-pointer items-center gap-2 text-[13px] font-medium"
+            class:mt-1={!done.session.draftText}
+          >
+            <input
+              type="checkbox"
+              class="accent-primary size-4 shrink-0"
+              checked={done.session.archiveAfterReplyRevision === done.row?.revision}
+              onchange={(event) => {
+                done.session.archiveAfterReplyRevision = event.currentTarget.checked ? done.row?.revision : undefined;
+              }}
+              onkeydown={tabToComposer}
+            />
+            Archive after the next reply
+          </label>
         </section>
       {/if}
     </div>

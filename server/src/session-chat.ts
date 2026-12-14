@@ -20,6 +20,7 @@ const MAX_STAGED_BYTES = 32 * 1024 * 1024;
 interface Kickoff extends ChatKickoff {
   kind: 'solo' | 'shared' | 'restored';
   starter: ChatPost;
+  archiveAfterReply?: boolean;
   frozenBatch?: ReadonlyArray<ChatPost>;
 }
 
@@ -39,7 +40,8 @@ interface ChatOptions {
   queue: (post: ChatPost, delivery: ChatPendingMessage['delivery']) => Promise<RunningOutcome>;
   nativeQueueIds: () => ReadonlyArray<string>;
   recall: (submissionId: string) => boolean;
-  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
+  doneRevision?: () => string | undefined;
   rotationPending?: (pending: boolean) => void;
   publishChat: (chat: SessionChatSnapshot) => void;
   publishMessage: (message: PimoteAgentMessage, clientMessageId?: string) => void;
@@ -143,6 +145,7 @@ export class SessionChat {
     if (this.closed) {
       throw new Error('session surface is closed');
     }
+    const archiveAfterReply = !!command.archiveAfterReplyRevision && command.archiveAfterReplyRevision === this.options.doneRevision?.();
     const entryId = this.post(post, delivery === 'nextTurn' && !this.kickoff, clientMessageId);
     const now = Date.now();
     const shared = this.snapshot().participants.length > 1;
@@ -152,6 +155,7 @@ export class SessionChat {
       this.kickoff = {
         kind: shared ? 'shared' : 'solo',
         starter: post,
+        archiveAfterReply,
         held: false,
         startedAtMs: now,
         deadlineMs: shared ? contributionDeadline(now, contributionWords(post.message)) : now,
@@ -289,7 +293,7 @@ export class SessionChat {
     return available.length ? available : undefined;
   }
 
-  registerStartingPosts(posts: ReadonlyArray<ChatPost>, directSender?: string): void {
+  registerStartingPosts(posts: ReadonlyArray<ChatPost>, directSender?: string, archiveAfterReply = false): void {
     if (this.closed) {
       return;
     }
@@ -298,7 +302,11 @@ export class SessionChat {
       this.postedInRun.set(post.submission.id, post);
       users.add(post.submission.username);
     }
-    this.options.rotationDispatch?.([...users]);
+    if (archiveAfterReply && posts.length === 1) {
+      this.options.rotationDispatch?.([...users], true);
+    } else {
+      this.options.rotationDispatch?.([...users]);
+    }
   }
 
   resetBranch(): void {
@@ -457,7 +465,7 @@ export class SessionChat {
     const batch = kickoff.frozenBatch ?? this.staged.filter((post) => !this.postedInRun.has(post.submission.id));
     try {
       const context = batch.filter((post) => post !== kickoff.starter).map(this.options.nextTurnMessage);
-      const outcome = await this.options.start(kickoff.starter, context, () => this.registerStartingPosts(batch));
+      const outcome = await this.options.start(kickoff.starter, context, () => this.registerStartingPosts(batch, undefined, kickoff.archiveAfterReply));
       if (this.closed) {
         return;
       }

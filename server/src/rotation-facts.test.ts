@@ -52,6 +52,26 @@ async function openRoot(sessionDoneCriteria?: string) {
   return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store };
 }
 
+it('archives only the requested follow-up on a clean idle, even without another Done declaration', async () => {
+  const { facts, manager, slot, faux, id } = await openRoot();
+  const archive = vi.fn(async () => {});
+  manager.onArchiveAfterReply = archive;
+  faux.setResponses([declareDone(), fauxAssistantMessage('Finished.')]);
+  await slot.session.prompt('Finish.');
+  await slot.session.waitForIdle();
+  const archiveAfterReplyRevision = facts.get(id)!.revision;
+  const send = async () => {
+    faux.setResponses([fauxAssistantMessage('Updated.')]);
+    await slot.sessionSurface!.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'One last edit.', archiveAfterReplyRevision }, { username: 'Sam' });
+    await slot.session.waitForIdle();
+  };
+  await send();
+  expect(archive).toHaveBeenCalledWith('Sam', id, slot.workspacePath);
+  expect(facts.get(id)?.phase).toBe('waiting');
+  await send();
+  expect(archive).toHaveBeenCalledTimes(1);
+});
+
 const commit = 'a'.repeat(40);
 const declareDone = () => fauxAssistantMessage(fauxToolCall('pimote_session_done', { landed: [{ name: 'project', commit }] }));
 

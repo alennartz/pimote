@@ -280,6 +280,7 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
       return (
         typeof value.message === 'string' &&
         (value.delivery === 'steer' || value.delivery === 'followUp' || value.delivery === 'nextTurn') &&
+        isOptionalString(value.archiveAfterReplyRevision) &&
         isOptionalStringArray(value.images) &&
         isOptionalString(value.clientMessageId)
       );

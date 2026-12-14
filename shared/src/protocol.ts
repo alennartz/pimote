@@ -413,6 +413,7 @@ export interface SubmitChatMessageCommand extends CommandBase {
   delivery: ChatDelivery;
   images?: Array<string>;
   clientMessageId?: string;
+  archiveAfterReplyRevision?: string;
 }
 
 export interface RecallChatMessageCommand extends CommandBase {

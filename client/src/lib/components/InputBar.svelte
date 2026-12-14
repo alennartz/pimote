@@ -453,8 +453,16 @@
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
+    const archiveAfterReplyRevision = !originatingChild && !text.startsWith('/') && requestedDelivery !== 'nextTurn' ? origin.archiveAfterReplyRevision : undefined;
     const submit = (images: string[], clientMessageId?: string) =>
-      send({ type: 'submit_chat_message', message: text, delivery: requestedDelivery, ...(images.length ? { images } : {}), ...(clientMessageId ? { clientMessageId } : {}) });
+      send({
+        type: 'submit_chat_message',
+        message: text,
+        delivery: requestedDelivery,
+        ...(images.length ? { images } : {}),
+        ...(clientMessageId ? { clientMessageId } : {}),
+        ...(archiveAfterReplyRevision ? { archiveAfterReplyRevision } : {}),
+      });
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
     function clearSubmittedComposer(preserveImages = false): void {
@@ -462,6 +470,7 @@
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
       const state = sessionRegistry.getSessionState(sessionId);
       if (state && !preserveImages) delete state.chatDraftImages;
+      if (state && archiveAfterReplyRevision) delete state.archiveAfterReplyRevision;
       if (!isCurrent()) return;
       inputText = '';
       autocompleteVisible = false;
@@ -479,6 +488,7 @@
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
       if (isCurrent() && (inputText !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
+      if (archiveAfterReplyRevision) session.archiveAfterReplyRevision = archiveAfterReplyRevision;
       if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
       if (!isCurrent()) return;

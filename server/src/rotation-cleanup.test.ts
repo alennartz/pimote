@@ -122,6 +122,20 @@ describe('archiving from session rotation', () => {
     token: (await cleanup.summary(path))?.token,
   });
 
+  it('archives a final reply after disconnect without retiring the task or its other sessions', async () => {
+    const { path } = await create();
+    const reply = await record(path, 'one', 'waiting', true);
+    const sibling = await record(path, 'two', 'done');
+    const profiles = new UserProfiles(join(root, 'profiles.json'));
+    await profiles.load();
+    await profiles.link('Alice', { sessionId: 'one', workspacePath: path });
+    const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: () => {}, participants: () => [], cleanup });
+    await rotation.archiveAfterReply('Alice', 'one', path);
+    expect(metadata.isArchived(reply)).toBe(true);
+    expect(metadata.isArchived(sibling)).toBe(false);
+    expect(tasks.isArchived(path)).toBe(false);
+  });
+
   it('accepts only reviewed Done work and guards the entire selected scope through final admission', async () => {
     const { path } = await create();
     const one = await record(path, 'one', 'done');

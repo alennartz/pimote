@@ -227,7 +227,8 @@ export interface SessionSurfaceOptions {
   capabilities?: SessionSurfaceCapabilities;
   interaction?: SessionInteractionState;
   connectedUsers?: () => ReadonlyArray<string>;
-  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
+  doneRevision?: () => string | undefined;
   rotationPending?: (pending: boolean) => void;
   beforeAbort?: () => void;
   sendToClient?: (clientId: string, event: PimoteSurfaceEvent) => boolean;
@@ -730,6 +731,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       ? new SessionChat({
           connectedUsers: options.connectedUsers ?? (() => []),
           rotationDispatch: options.rotationDispatch,
+          doneRevision: options.doneRevision,
           rotationPending: options.rotationPending,
           busy: () => Boolean(native.isStreaming || native.isCompacting || navigation.inProgress),
           streaming: () => Boolean(native.isStreaming),

@@ -158,7 +158,8 @@ export interface SessionState {
   unsubscribe: () => void;
   pendingUiResponses: Map<string, PendingUiEntry>;
   rotationPending?: (pending: boolean) => void;
-  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
+  archiveAfterReplyBy?: string;
   rotationInputChanged?: () => void;
   rotationReset?: () => void;
   extensionsBound: boolean;
@@ -776,10 +777,21 @@ export function createSessionState(
     hasPendingChildren: () => !slotRef.slot || hasPendingChildren(slotRef.slot),
   });
   if (rotation) {
-    state.rotationPending = rotation.pending;
-    state.rotationInputChanged = () => rotation.input(state.pendingUiResponses.size > 0);
+    state.rotationPending = (pending) => {
+      if (pending) {
+        state.archiveAfterReplyBy = undefined;
+      }
+      rotation.pending(pending);
+    };
+    state.rotationInputChanged = () => {
+      if (state.pendingUiResponses.size) {
+        state.archiveAfterReplyBy = undefined;
+      }
+      rotation.input(state.pendingUiResponses.size > 0);
+    };
     state.rotationReset = rotation.reset;
-    state.rotationDispatch = (users) => {
+    state.rotationDispatch = (users, archiveAfterReply) => {
+      state.archiveAfterReplyBy = archiveAfterReply ? users[0] : undefined;
       if (rotation.dispatch()) {
         callbacks.rotationDispatch?.(sessionId, users);
       }
@@ -812,6 +824,7 @@ export function createSessionState(
       if (!event.aborted && slotRef.slot) {
         callbacks.onSessionIdle?.(sessionId, slotRef.slot);
       }
+      state.archiveAfterReplyBy = undefined;
       callbacks.onStatusChange?.(sessionId, workspacePath);
     }
   });
@@ -964,6 +977,7 @@ export class PimoteSessionManager {
   private lastKnownGitScopeBySession = new Map<string, GitScope>();
 
   onStatusChange?: (sessionId: string, workspacePath: string) => void;
+  onArchiveAfterReply?: (user: string, sessionId: string, path: string) => Promise<void>;
   onSessionClosed?: (sessionId: string, workspacePath: string) => void;
   onGitBranchChange?: (sessionId: string, workspacePath: string) => void;
   /** Fired synchronously before a session's state is torn down (e.g. idle
@@ -1230,6 +1244,10 @@ export class PimoteSessionManager {
       interaction: slot.sessionState.interaction,
       rotationPending: slot.sessionState.rotationPending,
       rotationDispatch: slot.sessionState.rotationDispatch,
+      doneRevision: () => {
+        const fact = this.rotationFacts?.get(slot.sessionState.id);
+        return fact?.phase === 'done' ? fact.revision : undefined;
+      },
       connectedUsers: () => connectedSlotUsers(slot),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
@@ -1721,6 +1739,21 @@ export class PimoteSessionManager {
   }
 
   private handleSessionIdle(sessionId: string, slot: ManagedSlot): void {
+    const by = slot.sessionState.archiveAfterReplyBy;
+    const last = by ? slot.session.messages.at(-1) : undefined;
+    if (by && this.onArchiveAfterReply && last?.role === 'assistant' && last.stopReason === 'stop') {
+      void this.onArchiveAfterReply(by, sessionId, slot.workspacePath).catch((error: unknown) => {
+        console.warn('[rotation] Could not archive after reply', error);
+        if (this.getSession(sessionId) === slot && slot.sessionState.status === 'idle') {
+          this.notifyIdle(sessionId, slot);
+        }
+      });
+      return;
+    }
+    this.notifyIdle(sessionId, slot);
+  }
+
+  private notifyIdle(sessionId: string, slot: ManagedSlot): void {
     const workspacePath = slot.workspacePath;
     const workspaceName = workspacePath.split('/').pop() ?? 'Unknown';
     const firstMessage = this.extractFirstMessage(slot);

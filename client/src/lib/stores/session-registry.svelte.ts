@@ -875,6 +875,7 @@ export interface PerSessionState {
   usageBreakdown?: PimoteUsageBreakdown;
   /** Client-owned composer text, persisted per tab across reloads. */
   draftText: string;
+  archiveAfterReplyRevision?: string;
   /** Uploaded attachments recovered by recalling a running chat submission. */
   chatDraftImages?: ReadonlyArray<string>;
   chat?: SessionChatSnapshot;
@@ -2461,6 +2462,7 @@ export class SessionRegistry {
           this.clearBashOutputBytes(sessionId);
         }
         rebuilt.draftText = session.draftText;
+        rebuilt.archiveAfterReplyRevision = session.archiveAfterReplyRevision;
         if (session.chatDraftImages !== undefined) {
           rebuilt.chatDraftImages = session.chatDraftImages;
         }
