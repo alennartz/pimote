@@ -647,7 +647,7 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
-  it('keeps parked sessions inline without duplicating queue actions in the mobile Live header', async () => {
+  it('omits parked sessions and duplicate queue actions from mobile Live', async () => {
     add('Busy', 'working', 8);
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
@@ -656,9 +656,7 @@ describe('session rotation', () => {
     expect(header.textContent).toContain('You’re caught up');
     expect(header.textContent).not.toContain('New…');
     expect(document.body.textContent).toMatch(/1\s+session\b/);
-    expect(document.body.textContent).toMatch(/Parked.*Later/);
-    await click('Later');
-    expect(rotation.select).toHaveBeenCalledWith('Later');
+    expect(document.body.textContent).not.toMatch(/Parked|Later/);
   });
 
   it('leaves Open next to the queue bar while monitoring work on mobile', async () => {

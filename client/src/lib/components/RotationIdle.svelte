@@ -9,13 +9,10 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { rotationView, type Entry, type Panel } from './rotation-view.js';
-  import RotationGroups from './RotationGroups.svelte';
-  import RotationPanel from './RotationPanel.svelte';
+  import { rotationView, type Entry } from './rotation-view.js';
   import { agentGrid } from './agent-grid.js';
   import AgentTile from './AgentTile.svelte';
 
-  let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
   const drafts = $derived(view.groups.draft.filter((entry) => entry.row));
   const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? drafts[0]);
@@ -107,13 +104,7 @@
       {/each}
     </section>
   {/if}
-  {#if mobile && view.groups.parked.length}
-    <div class="parked border-border border-t text-left">
-      <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
-    </div>
-  {/if}
 </div>
-<RotationPanel {view} bind:panel />
 
 <style>
   .rotation-idle {
@@ -133,9 +124,6 @@
   }
   .rotation-idle:not(.monitor) p {
     margin-bottom: 16px;
-  }
-  .parked {
-    margin-top: 20px;
   }
   .monitor {
     display: flex;
@@ -173,12 +161,6 @@
   }
   .tile {
     padding: 5px;
-  }
-  .monitor .parked {
-    margin: 0;
-    padding: 0 8px 8px;
-    max-height: 24%;
-    overflow-y: auto;
   }
   @media (width < 768px) {
     .monitor .queue {
