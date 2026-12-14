@@ -4,7 +4,7 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { rotationView } from './rotation-view.js';
+  import { groupColor, rotationView } from './rotation-view.js';
   import RotationParking from './RotationParking.svelte';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -44,6 +44,7 @@
 
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
   const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.sessionId === session.id) : undefined);
+  const phase = $derived(queueRow?.park ? 'parked' : queueRow?.phase);
   const openUsers = $derived.by(() => {
     const users = session.openUsers ?? [];
     const me = userIdentity.connectionName;
@@ -53,7 +54,6 @@
     if (session.archived) return 'Archived';
     if (readOnly) return 'Read only';
     if (!isActive && !openUsers && (session.openUsers || !session.liveStatus)) return 'Closed';
-    const phase = queueRow?.park ? 'parked' : queueRow?.phase;
     return ['Open', openUsers, phase && phase[0].toUpperCase() + phase.slice(1)].filter(Boolean).join(' · ');
   });
 
@@ -236,7 +236,7 @@
           onclick={openSession}
           {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
         >
-          <MessageSquare class="size-4 shrink-0 {compact && openUsers && !session.archived ? 'text-primary' : 'text-muted-foreground'}" />
+          <MessageSquare class="size-4 shrink-0 {compact && phase && !session.archived ? groupColor[phase] : 'text-muted-foreground'}" />
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span class="block font-medium md:truncate" class:opacity-60={session.archived}>{displayName()}</span>
             {#if !compact}

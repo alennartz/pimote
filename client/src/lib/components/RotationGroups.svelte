@@ -14,7 +14,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
-  import { elapsed, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
+  import { elapsed, groupColor, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
   import { rotationGesture, type MenuAnchor } from './rotation-gesture.js';
   import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
   import SwipeableCard from './SwipeableCard.svelte';
@@ -35,11 +35,11 @@
 
   const rail = $derived(surface === 'bg-sidebar');
   const headers = {
-    waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: 'text-status-reconnecting' },
-    done: { title: 'Done', icon: CircleCheck, color: 'text-status-connected' },
-    working: { title: 'Working', icon: LoaderCircle, color: 'text-status-active' },
-    parked: { title: 'Parked', icon: Clock, color: 'text-muted-foreground' },
-    draft: { title: 'Drafts', icon: FilePen, color: 'text-muted-foreground' },
+    waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
+    done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
+    working: { title: 'Working', icon: LoaderCircle, color: groupColor.working },
+    parked: { title: 'Parked', icon: Clock, color: groupColor.parked },
+    draft: { title: 'Drafts', icon: FilePen, color: groupColor.draft },
   };
 
   function select(id: string, path: AgentPath | null = null) {
