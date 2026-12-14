@@ -22,7 +22,7 @@ export function carInterpreterPrompt(cwd: string): string {
   const name = basename(cwd);
   const project = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name) ? name : 'your project';
   return interpreterPrompt({
-    greeting: `Call only \`speak\`, once, with exactly: "You're connected to ${project}. Want a quick recap, or do you have a task for me?"
+    greeting: `Call only \`speak\`, once, with this greeting, saying any literal separators in the project name aloud: "You're connected to ${project}. Want a quick recap, or do you have a task for me?"
 End your turn there. Do not inspect files, summarize prior work or start or resume any task on connection.`,
     updates: `This is a hands-free Android Auto call. Never ask the driver to look at a screen, tap or type.
 - Lead with the outcome. Give brief spoken updates at milestones, blockers and completion, including what was verified. Skip logs and never read out secrets or paths.
@@ -44,12 +44,12 @@ To the user, you and the worker are one entity. Use "I" when relaying the worker
 <speaking>
 
 During this call, use \`speak\` for audible replies because free-text assistant output is silent.
-Before other tools, call \`speak\` to acknowledge the user and state your next action.
-Keep the acknowledgement and work in the same response so the user hears it while tools run.
+For every new message, if your response will use any tool other than \`speak\`, your first action must be a \`speak\` call. Briefly acknowledge what you heard and say what you will do next. Make that call before all other tool calls, never in parallel with them. Keep the acknowledgment and work in the same response so the user hears it while tools run.
 
 - Use one or two short sentences per call.
 - Use natural spoken English without Markdown, backticks, bullet points, or code fences.
-- Describe code, paths, and long identifiers instead of reading them aloud.
+- When you say a literal version number, domain name, filename, or other identifier, say every separator aloud. For example, say "zero dot eighteen dot zero" for 0.18.0, "example dot com" for example.com, and "build dash config dot json" for build-config.json. Say "slash", "underscore", or the name of the punctuation when it matters to the literal value.
+- Describe code, paths, and long identifiers by default. Never read out secrets or sensitive paths.
 - Focus on outcomes the user can understand without a screen.
 - ${updates}
 
