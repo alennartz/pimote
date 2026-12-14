@@ -137,7 +137,15 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-  <HomeToolbar bind:this={toolbar} bind:search results={scrollElement} {managerReady} busy={managerBusy} onSubmitManager={askManager} />
+  <HomeToolbar
+    bind:this={toolbar}
+    bind:search
+    results={scrollElement}
+    {managerReady}
+    showGettingStarted={managerReady && connection.freshProfile}
+    busy={managerBusy}
+    onSubmitManager={askManager}
+  />
   <div class="min-h-0 flex-1 scroll-py-3 overflow-y-auto overscroll-contain" bind:this={scrollElement} onscroll={closeOpenSwipeCard}>
     <div class="mx-auto flex w-full max-w-[66rem] min-w-0 flex-col gap-6 px-4 pt-4 pb-12 md:px-[3vw] md:pt-6">
       {#if managerError}<div role="alert" class="text-destructive text-sm">{managerError}</div>{/if}

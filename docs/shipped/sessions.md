@@ -12,6 +12,8 @@ A **slot** is one running session. It holds the pi runtime, a replay buffer, and
 
 ## Session rotation
 
+If you're waiting to review a migration until its implementation task is archived, choose **Park until archived** and select that task. Merging a pull request alone won't bring the review back. If you'd rather check tomorrow regardless of progress, park it until tomorrow morning instead.
+
 The session queue stays available on Home and in conversations. On desktop, select a row in the left rail and use the Pimote logo to return Home. On a phone, the bar is at the bottom of Home or above the conversation composer. Home stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Park a draft to save it for later without returning to it automatically. Reading a question does not resolve it.
 
 - **Waiting** includes unanswered dialogs and ordinary replies where the agent stopped without declaring completion. The root agent calls `pimote_session_done` when the assignment meets the [completion criteria](settings.md). The session becomes **Done** when the run settles. Send more work to reopen it. On desktop, arriving at a Done session focuses **Archive session** when available. Press **Enter** to archive just that session. **Tab** moves to **Archive entire task** if available, then to the composer. Typing hides the completion actions until you clear the draft or send it.

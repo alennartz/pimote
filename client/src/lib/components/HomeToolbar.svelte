@@ -22,12 +22,14 @@
     search = $bindable(''),
     results,
     managerReady = false,
+    showGettingStarted = false,
     busy = false,
     onSubmitManager,
   }: {
     search?: string;
     results?: HTMLElement | null;
     managerReady?: boolean;
+    showGettingStarted?: boolean;
     busy?: boolean;
     onSubmitManager?: (value: string) => void;
   } = $props();
@@ -35,6 +37,7 @@
   let input: HTMLTextAreaElement;
   let selected = $state.raw<HTMLElement | null>(null);
   let appsOpen = $state(false);
+  const placeholder = $derived(showGettingStarted ? 'Search or ask Manager how to get started…' : 'Search or ask Manager…');
   const appName = getAppName();
   const launcherShortcut = formatForDisplay('Mod+K');
   const button =
@@ -53,6 +56,7 @@
   }
   $effect(() => {
     void search;
+    void placeholder;
     input.style.height = 'auto';
     input.style.height = `${input.scrollHeight}px`;
     return () => select(null);
@@ -123,7 +127,7 @@
       bind:this={input}
       id={promptId}
       aria-label="Search or ask Manager"
-      placeholder="Search or ask Manager…"
+      {placeholder}
       rows="1"
       bind:value={search}
       readonly={busy}

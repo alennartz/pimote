@@ -59,7 +59,7 @@ import { LoginOrchestrator } from './login-orchestrator.js';
 import { createVoiceExtension } from './voice/index.js';
 import { createSessionResumeExtension } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { loadManagerExtension } from './manager/attachment.js';
+import { createManagerDiscoveryExtension, loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -1521,7 +1521,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory] : []),
+          ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory, createManagerDiscoveryExtension(sessionManager)] : []),
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and

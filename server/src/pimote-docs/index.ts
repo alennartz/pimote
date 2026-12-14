@@ -36,19 +36,19 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/workspaces.md',
-    purpose: 'Workspace model: scan roots, prune rules, leaves, shortcuts, identity, curation, and cache freshness.',
+    purpose: 'Search Home, ask Manager, find missing workspaces, set scan roots, organize shortcuts and tags.',
   },
   {
     path: 'docs/shipped/tasks.md',
-    purpose: 'Tasks: stacking, sharing, archiving, and restoring worktrees.',
+    purpose: 'Isolate parallel work, stack tasks, share checkouts, archive and restore worktrees.',
   },
   {
     path: 'docs/shipped/hubs.md',
-    purpose: 'Hub shapes: symlink and worktree layouts, the managed member block, membership edits, and disband guards.',
+    purpose: 'Group repositories in hubs or teams, change members, disband worktree hubs.',
   },
   {
     path: 'docs/shipped/sessions.md',
-    purpose: 'Session model: workspaces that accept sessions, live state, archive and resume, idle reaping, and interrupted runs.',
+    purpose: 'Start, fork, archive or resume sessions; auto-advance, lock, park, review changes, share a browser or chat, catch up, team boards, push alerts and interrupted runs.',
   },
   {
     path: 'docs/shipped/recipes.md',
@@ -56,7 +56,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/settings.md',
-    purpose: 'Native config fields and the global Settings catalog: file set, validation, and when each change applies.',
+    purpose: 'Customize defaults and completion criteria, edit global instructions and config, check when settings apply.',
   },
   {
     path: 'docs/shipped/themes.md',
@@ -72,7 +72,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/apps.md',
-    purpose: 'Durable global Apps backed by Caddy: config, target validation, Pi tools, and route sync behavior.',
+    purpose: 'Publish a durable App on Home, configure Caddy and troubleshoot routes.',
   },
 ];
 

@@ -2,6 +2,8 @@
 
 On Home, choose **New task** and pick a repository or [hub](hubs.md) for a separate checkout. If you already expanded a primary workspace, **New task** there skips the picker. **New session** uses the files in the workspace you choose: the original files in a primary or the existing checkout in a task.
 
+For example, if a refactor is underway and you need a separate bug fix, start a new task from the default branch. It won't copy your uncommitted refactor. If you want a second opinion on those uncommitted edits, start a new session in the same checkout instead.
+
 Each task belongs to one primary, never to its members. Personas, teams, and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
 
 ## Start a task
