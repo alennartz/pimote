@@ -33,7 +33,7 @@ export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, 
       key: `primary:${workspace.path}`,
       heading: pathOnly ? 'Matching paths · New session' : mode === 'task' ? 'Primary workspaces · Isolated checkout' : 'Primary workspaces · New session',
       title: workspace.persona?.name ?? workspace.name,
-      detail: [workspace.path, mode !== 'task' && 'Original files', workspace.archived && 'Archived'].filter(Boolean).join(' · '),
+      detail: [workspace.path, workspace.archived && 'Archived'].filter(Boolean).join(' · '),
     });
   }
   for (const task of snapshot.tasks) {
