@@ -111,25 +111,41 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   wrapper.append(btn);
 }
 
-type MountBlock = (host: HTMLElement, source: string) => (() => void) | undefined;
+interface RichFence {
+  host: HTMLElement;
+  preview(read: () => string): void;
+  finish(source: string): (() => void) | undefined;
+  discard(): void;
+}
 
 export function createRenderer(
   container: HTMLElement,
   mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void,
-  lookupBlock?: (language: string) => MountBlock | undefined,
-): Default_Renderer & { dispose: () => void } {
+  openBlock?: (language: string, wrapper: HTMLElement) => RichFence | undefined,
+): Default_Renderer & { dispose: () => void; preview: () => void; discardPreview: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
   const mathRenderer = createMathRenderer();
   const mounted = new Map<HTMLElement, () => void>();
-  const codeBuffers = new WeakMap<HTMLElement, { chunks: Array<string>; language: string | null; mountBlock?: MountBlock; getText: () => string }>();
+  type CodeBuffer = { chunks: Array<string>; language: string | null; fence?: RichFence; getText: () => string };
+  const codeBuffers = new WeakMap<HTMLElement, CodeBuffer>();
+  let open: CodeBuffer | undefined;
+  function discardPreview() {
+    open?.fence?.discard();
+    open = undefined;
+  }
 
   return {
     ...base,
+    preview() {
+      open?.fence?.preview(open.getText);
+    },
+    discardPreview,
     // Release the highlighter's trailing-edge timer. smd never calls this; the
     // owning component must call it on teardown so a pending re-highlight can't
     // fire into a detached node after the component is destroyed.
     dispose() {
+      discardPreview();
       highlighter.dispose();
       mathRenderer.dispose();
       for (const dispose of mounted.values()) {
@@ -186,12 +202,9 @@ export function createRenderer(
           codeEl.classList.add('hljs');
           const chunks: Array<string> = [];
           const language = languageFromCodeEl(codeEl);
-          const mountBlock = language ? lookupBlock?.(language) : undefined;
-          if (mountBlock) {
-            codeEl.closest('.code-block-wrapper')?.classList.add('pending-block');
-          }
+          const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
           buffer = {
-            mountBlock,
+            fence: language && wrapper ? openBlock?.(language, wrapper) : undefined,
             chunks,
             language,
             getText: () => {
@@ -204,9 +217,10 @@ export function createRenderer(
             },
           };
           codeBuffers.set(codeEl, buffer);
+          open = buffer;
         }
         buffer.chunks.push(text);
-        if (!buffer.mountBlock) {
+        if (!buffer.fence || (buffer.language === 'diff' && !buffer.fence.host.parentNode)) {
           highlighter.schedule(codeEl, buffer.getText, buffer.language);
         }
       }
@@ -224,16 +238,14 @@ export function createRenderer(
         const buffer = codeBuffers.get(codeEl);
         codeBuffers.delete(codeEl);
         const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
-        if (buffer?.mountBlock && wrapper) {
-          const host = container.ownerDocument.createElement('div');
-          host.className = 'rich-block';
-          wrapper.classList.remove('pending-block');
-          const dispose = buffer.mountBlock(host, buffer.getText());
+        open = undefined;
+        if (buffer?.fence && wrapper) {
+          const dispose = buffer.fence.finish(buffer.getText());
           if (dispose) {
-            wrapper.replaceWith(host);
+            wrapper.remove();
             mounted.get(wrapper)?.();
             mounted.delete(wrapper);
-            mounted.set(host, dispose);
+            mounted.set(buffer.fence.host, dispose);
             return default_end_token(data);
           }
           highlighter.schedule(codeEl, buffer.getText, buffer.language);

@@ -40,7 +40,7 @@ describe('TextBlock', () => {
 
   it('weaves visuals between paragraphs without resetting them as the answer streams', () => {
     const { target, text, streaming } = render('Before\n\n' + metrics.slice(0, -3), true, true);
-    expect(target.querySelector('figure')).toBeNull();
+    expect(target.querySelector('figure')?.textContent).toContain('Passed');
     text.current += '```\n\nAfter\n';
     flushSync();
     const figure = target.querySelector('figure')!;
@@ -55,6 +55,55 @@ describe('TextBlock', () => {
     text.current = 'Replaced';
     flushSync();
     expect(target.textContent).toBe('Replaced');
+  });
+
+  it('grows the chart at record boundaries and preserves inspection through the closing fence', () => {
+    const { target, text, streaming } = render(
+      '```chart\n{"title":"Time","type":"line","items":[{"label":"A","value":5},{"label":"B","value":6},{"label":"C","value":1',
+      true,
+      true,
+    );
+    const figure = target.querySelector('figure')!;
+    expect(figure.querySelector('strong')?.textContent).toBe('6');
+    figure.querySelector<HTMLButtonElement>('[aria-label="A: 5"]')!.click();
+    text.current += '2},';
+    flushSync();
+    expect(figure.querySelector('[aria-label="C: 12"]')).not.toBeNull();
+    text.current += '{"label":"D","value":10}]}\n```';
+    streaming.current = false;
+    flushSync();
+    expect(target.querySelector('figure')).toBe(figure);
+    expect(figure.querySelector('[aria-label="D: 10"]')).not.toBeNull();
+    expect(figure.querySelector('strong')?.textContent).toBe('5');
+  });
+
+  it('streams the patch and keeps split mode as new lines arrive', () => {
+    const { target, text, streaming } = render('```diff\n--- a/file\n+++ b/file\n', true, true);
+    expect(target.querySelector('code')?.textContent).toContain('a/file');
+    text.current += '@@ -1 +1 @@\n-old\n';
+    flushSync();
+    expect(target.querySelector('table')?.textContent).toContain('old');
+    Array.from(target.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'split')!
+      .click();
+    text.current += '+new\n';
+    flushSync();
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')?.textContent).toContain('new');
+    text.current += '```';
+    streaming.current = false;
+    flushSync();
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')).not.toBeNull();
+  });
+
+  it.each(['', '\n```'])('restores source if an incomplete preview ends without a valid payload: %j', (ending) => {
+    const { target, text, streaming } = render('```timeline\n{"events":[{"date":"May","title":"Launch"},', true, true);
+    expect(target.querySelector('li')?.textContent).toContain('Launch');
+    text.current += '{"date":"June"' + ending;
+    streaming.current = false;
+    flushSync();
+    expect(target.querySelector('li')).toBeNull();
+    expect(target.querySelector('code')?.textContent).toContain('June');
+    expect(target.querySelector('[hidden] code')).toBeNull();
   });
 
   it('keeps examples, malformed blocks, and unfinished blocks readable as code', () => {

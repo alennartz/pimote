@@ -6,7 +6,7 @@ import { mountComparison, mountMap, mountTimeline } from './cards.js';
 describe('native Markdown cards', () => {
   it('preserves timeline order and displays untrusted prose as text', () => {
     const host = document.createElement('div');
-    const dispose = mountTimeline(
+    const view = mountTimeline(
       host,
       JSON.stringify({
         title: 'Roadmap',
@@ -21,13 +21,13 @@ describe('native Markdown cards', () => {
     expect(events[0].textContent).toContain('<img src=');
     expect(events[1].textContent).toContain('Ship');
     expect(host.querySelector('img')).toBeNull();
-    dispose?.();
+    view?.dispose();
     expect(host.textContent).toBe('');
   });
 
   it('associates comparison cells with row and column headers and keeps false and zero', () => {
     const host = document.createElement('div');
-    const dispose = mountComparison(
+    const view = mountComparison(
       host,
       JSON.stringify({
         columns: ['Basic', 'Plus'],
@@ -43,12 +43,12 @@ describe('native Markdown cards', () => {
       ['Cost', '0', '$5'],
       ['Sync', 'No', 'Yes'],
     ]);
-    dispose?.();
+    view?.dispose();
   });
 
   it('plots both hemispheres locally and lets the reader highlight a location', async () => {
     const host = document.createElement('div');
-    const dispose = mountMap(
+    const view = mountMap(
       host,
       JSON.stringify({
         markers: [
@@ -70,7 +70,7 @@ describe('native Markdown cards', () => {
     await tick();
     expect(buttons[0].getAttribute('aria-pressed')).toBe('false');
     expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
-    dispose?.();
+    view?.dispose();
   });
 
   it('leaves malformed, incomplete and out-of-range fences untouched for fallback', () => {

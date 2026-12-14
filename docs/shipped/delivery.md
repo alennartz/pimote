@@ -6,7 +6,7 @@ Two tools put files in front of the reader: `pimote_static_host` serves an HTML 
 
 ## Show a chart or metric cards in chat
 
-Write a fenced block directly between paragraphs in an assistant answer. Pimote displays the visual when the fence closes. Introduce the question before the block and explain the takeaway after it. To show the syntax literally, wrap the example in a four-backtick Markdown fence.
+Write a fenced block directly between paragraphs in an assistant answer. Charts and cards grow as complete entries arrive. Put the title, type and column names before the data so readers can see the first entries immediately. Diffs stream as code until the first patch lines are available. Mermaid shows its source until the fence closes. Introduce the question before the block and explain the takeaway after it. To show the syntax literally, wrap the example in a four-backtick Markdown fence.
 
 ````markdown
 The build finished sooner after we enabled caching.

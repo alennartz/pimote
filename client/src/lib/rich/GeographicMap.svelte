@@ -17,7 +17,7 @@
         {@render pin(index)}
       </g>
     {/each}
-    {#if selected !== undefined}
+    {#if selected !== undefined && data.markers[selected]}
       {@const marker = data.markers[selected]}
       <g class="selected" transform="translate({marker.lon} {-marker.lat}) scale(1.35)">
         {@render pin(selected)}

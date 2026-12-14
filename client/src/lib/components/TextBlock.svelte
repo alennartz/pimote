@@ -36,8 +36,8 @@
 
     const decorateSettled = decorate;
     let cleanup: (() => void) | undefined;
-    const mountBlock = rich ? richBlocks(resolveVisual) : undefined;
-    let renderer = createRenderer(container, mountScrollArea, mountBlock);
+    const openBlock = rich ? richBlocks(resolveVisual) : undefined;
+    let renderer = createRenderer(container, mountScrollArea, openBlock);
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -55,7 +55,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container, mountScrollArea, mountBlock);
+        renderer = createRenderer(container, mountScrollArea, openBlock);
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;
@@ -67,8 +67,11 @@
         writtenText = nextText;
       }
 
-      if (!isStreaming) {
+      if (isStreaming) {
+        renderer.preview();
+      } else {
         smd.parser_end(parser);
+        renderer.discardPreview();
         ended = true;
         cleanup = decorateSettled?.(container);
       }
@@ -88,13 +91,9 @@
   });
 </script>
 
-<div class="text-block markdown-content" class:streaming bind:this={container}></div>
+<div class="text-block markdown-content" bind:this={container}></div>
 
 <style>
-  .streaming :global(.pending-block) {
-    display: none;
-  }
-
   .text-block {
     line-height: 1.6;
     word-wrap: break-word;

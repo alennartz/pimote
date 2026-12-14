@@ -1,4 +1,5 @@
-import { mount, unmount } from 'svelte';
+import { mount } from 'svelte';
+import { liveView, parseObject } from './live-view.svelte.js';
 import type { Component } from 'svelte';
 import Comparison from './Comparison.svelte';
 import GeographicMap from './GeographicMap.svelte';
@@ -26,19 +27,21 @@ function isCard(value: unknown): value is Card {
 }
 
 function card<T extends Card>(view: Component<{ data: T }>, valid: (value: Card) => value is T) {
-  return (host: HTMLElement, source: string) => {
-    let data: unknown;
-    try {
-      data = JSON.parse(source);
-    } catch {
-      return undefined;
-    }
-    if (!isCard(data) || !valid(data)) {
-      return undefined;
-    }
-    const instance = mount(view, { target: host, props: { data } });
-    return () => void unmount(instance);
-  };
+  return liveView<T>(
+    (source) => {
+      const data = parseObject(source);
+      return isCard(data) && valid(data) ? data : undefined;
+    },
+    (target, read) =>
+      mount(view, {
+        target,
+        props: {
+          get data() {
+            return read();
+          },
+        },
+      }),
+  );
 }
 
 export const mountTimeline = card(
