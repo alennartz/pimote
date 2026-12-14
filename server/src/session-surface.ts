@@ -35,7 +35,7 @@ import { mapTreeNodes } from './session-tree.js';
 import { createPresentationAnnotator } from './presentation-annotator.js';
 import type { PresentationAnnotator } from './presentation-annotator.js';
 import { SessionChat } from './session-chat.js';
-import { CHAT_POST, CHAT_POST_HANDLED, CHAT_SHARED, projectChatEntries, userMessageForPost } from './session-chat-posts.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, projectChatEntries, stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
 import { SessionChatPresence } from './session-chat-presence.js';
 import { PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 
@@ -671,7 +671,13 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   }
   let lastSettings: string | undefined;
   const customEntryVisible = (customType: string): boolean => {
-    if (customType === CHAT_POST || customType === CHAT_POST_HANDLED || customType === CHAT_SHARED || capabilities.renderer?.visible === false) {
+    if (
+      customType === CHAT_POST ||
+      customType === CHAT_POST_HANDLED ||
+      customType === CHAT_POST_REWOUND ||
+      customType === CHAT_SHARED ||
+      capabilities.renderer?.visible === false
+    ) {
       return false;
     }
     const runner = nativeSessionView(options.session).extensionRunner;
@@ -1348,6 +1354,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           }
           const result = await session.navigateTree(command.targetId, navigateOptions);
           if (!result.cancelled) {
+            if (chat && result.editorText !== undefined) {
+              // Pi rewinds to the user entry's parent, leaving its earlier chat post behind.
+              const target = session.sessionManager.getBranch(command.targetId).at(-1);
+              const id = target?.type === 'message' && target.message.role === 'user' ? target.submission?.id : undefined;
+              if (id && stagedChatPosts(session.sessionManager.getBranch()).some((post) => post.submission.id === id)) {
+                appendCustomEntry?.(CHAT_POST_REWOUND, id, { persist: true });
+              }
+            }
             chat?.resetBranch();
           }
           if (result.summaryEntry?.usage) {

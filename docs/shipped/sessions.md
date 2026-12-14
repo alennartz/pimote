@@ -103,7 +103,7 @@ On desktop, use the arrow beside Send or Steer for the alternate action. On a ph
 
 Pi's default is to take queued messages one at a time. Pimote respects existing Pi settings for `steeringMode` and `followUpMode`, including `all` values saved by earlier Pimote versions.
 
-After a restart or rewind, Pimote does not start a restored batch automatically. A solo send starts the run without a countdown and includes waiting posts as context. After a restart, undelivered steers and follow-ups are not restored.
+When you rewind to edit a sent message, the original stays on the old branch. Sending the revision includes any other waiting posts, not the original. After a restart or rewind, Pimote does not start a restored batch automatically. A solo send starts the run without a countdown and includes waiting posts as context. After a restart, undelivered steers and follow-ups are not restored.
 
 ### Catch me up
 
