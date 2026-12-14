@@ -8,7 +8,9 @@
   import type { View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
-  const done = $derived(view.current?.row?.phase === 'done' && !sessionRegistry.viewedSubagentAttachment && view.current.archives.length ? view.current : null);
+  const done = $derived(
+    view.current?.row?.phase === 'done' && !view.current.session.draftText && !sessionRegistry.viewedSubagentAttachment && view.current.archives.length ? view.current : null,
+  );
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
       const id = archive.sessionIds.find((id) => view.entries.has(id));
@@ -65,14 +67,13 @@
           </h2>
           {#if task?.allDone}<p class="text-muted-foreground mt-1 text-xs">Archiving the task removes its worktrees and keeps conversation history.</p>{/if}
           <div class="mt-2.5 flex flex-wrap gap-1.5">
-            <!-- On desktop, Tab from Archive session goes to the composer; Shift+Tab reaches the task action. -->
-            {#each isMobileViewport() ? done.archives : [...done.archives].reverse() as choice (JSON.stringify(choice.action))}
-              {@const primary = choice === done.archives[0]}
+            {#each done.archives as choice, index (JSON.stringify(choice.action))}
+              {@const primary = choice.action.scope === 'session'}
               <Button
-                id={choice.action.scope === 'session' ? `archive-session-${done.id}` : undefined}
+                id={primary ? `archive-session-${done.id}` : undefined}
                 variant={primary ? 'default' : 'outline'}
-                class={['h-10 max-md:flex-auto', primary && 'order-first']}
-                onkeydown={choice.action.scope === 'session' ? tabToComposer : undefined}
+                class="h-10 max-md:flex-auto"
+                onkeydown={index === done.archives.length - 1 ? tabToComposer : undefined}
                 onclick={() => void rotation.act(choice.action)}
               >
                 {#if primary}<Archive />{/if}{choice.label}

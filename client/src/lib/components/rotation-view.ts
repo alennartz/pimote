@@ -29,12 +29,8 @@ export function toggleParking(row: RotationRow): Panel | null {
 function archiveChoices(row: RotationRow): Entry['archives'] {
   const { sessionId, revision, task } = row;
   const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
-  const choices: Entry['archives'] = [];
-  const complete = row.phase === 'done' && task?.allDone;
-  if (!complete || task.remaining > 1) {
-    choices.push({ label: 'Archive session', action: { ...base, scope: 'session' } });
-  }
-  if (complete) {
+  const choices: Entry['archives'] = [{ label: 'Archive session', action: { ...base, scope: 'session' } }];
+  if (row.phase === 'done' && task?.allDone) {
     choices.push({ label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`, action: { ...base, scope: 'task' } });
   }
   return choices;

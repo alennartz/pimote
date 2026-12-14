@@ -278,7 +278,7 @@ describe('session rotation', () => {
   it.each([
     [false, 2, ['Archive session']],
     [true, 2, ['Archive session', 'Archive entire task (2 sessions)']],
-    [true, 1, ['Archive entire task']],
+    [true, 1, ['Archive session', 'Archive entire task']],
   ] as const)('offers safe completion choices for allDone=%s with %s remaining, even when siblings are not open', async (allDone, remaining, expected) => {
     add('Finished', 'done', 4, { task: { ...task, allDone, remaining } });
     sessionRegistry.switchTo('Finished');
@@ -322,13 +322,27 @@ describe('session rotation', () => {
     await tick();
     await tick();
     expect(document.activeElement).toBe(button('Archive session'));
-    button('Archive session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    button('Archive session').dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    button('Archive entire task (2 sessions)').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(document.querySelector('#session-composer'));
 
     sessionRegistry.switchTo('Last', { automatic });
     await tick();
     await tick();
-    expect(document.activeElement).toBe(document.querySelector('#session-composer'));
+    expect(document.activeElement).toBe(button('Archive session'));
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    composer.focus();
+    composer.value = 'W';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(document.body.textContent).not.toContain('Marked done');
+    composer.value = '';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Archive entire task')).toBeTruthy();
+    expect(document.activeElement).toBe(composer);
   });
 
   it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {

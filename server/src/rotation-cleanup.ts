@@ -154,9 +154,6 @@ export class RotationCleanup {
     if (action.scope === 'task' && !summary?.allDone) {
       throw new Error('Every remaining session must be Done to archive the task.');
     }
-    if (action.scope === 'session' && summary?.allDone && summary.remaining === 1) {
-      throw new Error('Confirm archive of the entire task.');
-    }
     const selected = action.scope === 'task' ? remaining : [current];
     this.requireIdle(selected);
     return { task, members, selected };

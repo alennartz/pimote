@@ -48,8 +48,7 @@
     sessionRegistry.selectSubagentView(id, path);
   }
 
-  async function archive(entry: Entry) {
-    const { action } = entry.archives[0];
+  async function archive(entry: Entry, action: Entry['archives'][number]['action']) {
     const affectsCurrent = entry === view.current || (action.scope === 'task' && entry.row?.task?.id === view.current?.row?.task?.id);
     if (affectsCurrent) dismiss?.();
     const accepted = await rotation.act(action);
@@ -141,18 +140,18 @@
       </h3>
     {/if}
     {#each entries as entry (entry.id)}
-      {@const first = entry.archives[0]}
-      {@const task = first?.action.scope === 'task'}
+      {@const swipe = entry.row?.task?.remaining === 1 ? entry.archives.at(-1) : entry.archives[0]}
+      {@const task = swipe?.action.scope === 'task'}
       {#if isMobileViewport()}
-        {#key JSON.stringify(first?.action)}
+        {#key JSON.stringify(swipe?.action)}
           <SwipeableCard
             contextMenu={false}
             actionLeft={{ label: 'Close', icon: X, onAction: () => close(entry.id) }}
-            actionRight={first && {
+            actionRight={swipe && {
               label: task ? 'Archive task' : 'Archive',
               icon: Archive,
               requireTap: task,
-              onAction: () => archive(entry),
+              onAction: () => archive(entry, swipe.action),
             }}
           >
             {@render face(entry, group)}
