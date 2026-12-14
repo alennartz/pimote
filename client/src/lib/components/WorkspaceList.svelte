@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { createVirtualizer, type SvelteVirtualizer } from '@tanstack/svelte-virtual';
   import { SvelteSet } from 'svelte/reactivity';
@@ -554,7 +555,7 @@
       <Input
         bind:value={tagName}
         placeholder="Tag name"
-        autofocus
+        autofocus={!isMobileViewport()}
         onkeydown={(e) => {
           if (e.key === 'Enter') void addTag();
         }}

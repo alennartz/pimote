@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import type { Snippet } from 'svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -61,7 +62,7 @@
         void renameSession();
       }}
     >
-      <Input bind:value={renameValue} placeholder={displayName} autofocus maxlength={120} />
+      <Input bind:value={renameValue} placeholder={displayName} autofocus={!isMobileViewport()} maxlength={120} />
       <Dialog.Footer>
         <Button variant="outline" type="button" onclick={() => (open = false)} disabled={renaming}>Cancel</Button>
         <Button type="submit" disabled={renaming || renameValue.trim().length === 0}>Rename</Button>

@@ -96,6 +96,29 @@ afterEach(async () => {
 });
 
 describe('workspace creation', () => {
+  it('keeps the mobile keyboard closed when opening and leaving the dialog', async () => {
+    const viewport = vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+    try {
+      const composer = document.createElement('textarea');
+      document.body.append(composer);
+      composer.focus();
+      destroy = render();
+      await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector('[role="dialog"]')));
+      button('Repository').click();
+      await tick();
+      const name = document.querySelector<HTMLInputElement>('input[placeholder="Workspace name"]')!;
+      expect(document.activeElement).not.toBe(name);
+      name.focus();
+      expect(document.activeElement).toBe(name);
+      destroy();
+      destroy = null;
+      await tick();
+      expect(document.activeElement).not.toBe(composer);
+    } finally {
+      viewport.mockRestore();
+    }
+  });
+
   it('sends create_workspace with the chosen root and name, then opens the session', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'list_workspace_parents') {

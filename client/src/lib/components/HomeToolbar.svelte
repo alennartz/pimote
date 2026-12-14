@@ -41,7 +41,7 @@
     'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-10';
 
   export function focus() {
-    input.focus({ preventScroll: true });
+    if (!isMobileViewport()) input.focus({ preventScroll: true });
   }
   function select(row: HTMLElement | null) {
     selected?.removeAttribute('data-home-selected');

@@ -262,7 +262,7 @@
     tagInputVisible = !tagInputVisible;
     if (tagInputVisible) {
       await tick();
-      tagInputEl?.focus();
+      if (viewport !== 'mobile') tagInputEl?.focus();
     }
   }
 

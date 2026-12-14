@@ -526,6 +526,11 @@ describe('composer focus on session navigation', () => {
     sessionRegistry.switchTo('s2');
     await settle();
     expect(document.activeElement).toBe(sessionButton);
+
+    composer(target).focus();
+    sessionRegistry.switchTo('s1', { automatic: true });
+    await settle();
+    expect(document.activeElement).not.toBe(composer(target));
   });
 });
 

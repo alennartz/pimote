@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { PimoteTreeNode } from '@pimote/shared';
@@ -171,6 +172,7 @@
     editingLabelId = id;
     editingLabelValue = value;
     queueMicrotask(() => {
+      if (isMobileViewport()) return;
       labelInputEl?.focus();
       labelInputEl?.select();
     });

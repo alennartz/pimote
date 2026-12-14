@@ -388,6 +388,9 @@ describe('InlineSelect custom answers', () => {
     await waitForFocusedButton('Option A');
     button('Other…').click();
     const field = editorField('Your answer');
+    await tick();
+    expect(document.activeElement).not.toBe(field);
+    field.focus();
     await typeText(field, 'Mobile answer');
     expect(pressKey(field, 'Enter')).toBe(true);
     expect(fakeQueue.sendResponse).not.toHaveBeenCalled();

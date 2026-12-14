@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { tick } from 'svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -33,7 +34,7 @@
 
   async function focusTagInput(): Promise<void> {
     await tick();
-    tagInputEl?.focus();
+    if (!isMobileViewport()) tagInputEl?.focus();
   }
 
   /** Wraps the editor's current selection with `tag` (block-insert at a cursor). */

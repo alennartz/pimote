@@ -82,6 +82,10 @@
       if (panelEl !== panel || currentKey !== key) return;
       if (document.activeElement !== active && document.activeElement !== document.body) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open]')) return;
+      if (mobile && editorInput) {
+        panel.focus();
+        return;
+      }
       (editorInput ?? panel.querySelector<HTMLButtonElement>('[data-inline-answer]') ?? panel).focus();
     });
   });
@@ -194,7 +198,7 @@
         if (current) uiQueue.setAnswerDraft(current, { ...edit, text });
       });
     }
-    editorInput?.focus();
+    if (!mobile) editorInput?.focus();
   }
 
   function closeAnswerEditor(draft: AnswerEditor) {

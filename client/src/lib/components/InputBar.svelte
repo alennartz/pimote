@@ -178,6 +178,10 @@
     historyStash = null;
     tick().then(() => autoResize());
 
+    if (previousSurfaceKey !== surfaceKey && untrack(isMobileViewport)) {
+      messageTextareaEl?.blur();
+      bashTextareaEl?.blur();
+    }
     if (!sessionId) return;
     if (sessionId.startsWith('pending-')) {
       if (!previousId?.startsWith('pending-')) sessionBeforePending = previousId ?? null;
@@ -372,14 +376,14 @@
 
   function focusOnSessionOpen(sessionId: string, origin: Element | null) {
     const automatic = untrack(() => sessionRegistry.automaticVisit !== undefined);
-    if (!automatic && untrack(isMobileViewport)) return;
+    if (untrack(isMobileViewport)) return;
     const focused = document.activeElement;
     if (focused !== document.body && focused !== origin) return;
 
     void tick().then(() => {
       if (
         (sessionRegistry.viewedSessionId !== sessionId && activeSurfaceKey !== sessionId) ||
-        (!automatic && untrack(isMobileViewport)) ||
+        isMobileViewport() ||
         uiQueue.hasRequestForSession(sessionId) ||
         branchTreeStore.state.open ||
         loginStore.state.flow !== 'idle' ||

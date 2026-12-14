@@ -70,7 +70,7 @@
         }}
         class="flex flex-col gap-4"
       >
-        <Input bind:value={inputValue} placeholder={(currentInput.placeholder as string) ?? ''} autofocus />
+        <Input bind:value={inputValue} placeholder={(currentInput.placeholder as string) ?? ''} autofocus={!isMobileViewport()} />
         <Dialog.Footer>
           <Button variant="outline" type="button" onclick={handleCancelInput}>Cancel</Button>
           <Button type="submit">Submit</Button>

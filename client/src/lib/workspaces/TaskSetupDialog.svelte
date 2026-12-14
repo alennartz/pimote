@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { Dialog } from 'bits-ui';
   import { getAbortSignal, tick, untrack } from 'svelte';
   import type { TaskRequest, TaskWorkspace } from '@pimote/shared';
@@ -39,6 +40,7 @@
   let sheet: HTMLDivElement | null = $state(null);
 
   function focusName() {
+    if (isMobileViewport()) return;
     sheet?.querySelector('input')?.focus({ preventScroll: true });
   }
 
@@ -88,7 +90,10 @@
     <Dialog.Content
       bind:ref={sheet}
       onOpenAutoFocus={(event) => {
-        if (!needsList) {
+        if (isMobileViewport()) {
+          event.preventDefault();
+          sheet?.focus({ preventScroll: true });
+        } else if (!needsList) {
           event.preventDefault();
           focusName();
         }

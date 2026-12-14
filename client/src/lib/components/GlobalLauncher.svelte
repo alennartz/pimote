@@ -102,7 +102,7 @@
 
   async function focusSearch() {
     await tick();
-    if (mode === 'pick' && isMobileViewport()) {
+    if (isMobileViewport()) {
       closeButton?.focus({ preventScroll: true });
       return;
     }

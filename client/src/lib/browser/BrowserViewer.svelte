@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { resolve } from '$app/paths';
   import MessagesSquare from '@lucide/svelte/icons/messages-square';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -87,7 +88,7 @@
   async function focusComment() {
     sent = false;
     await tick();
-    commentBox?.focus();
+    if (!isMobileViewport()) commentBox?.focus();
   }
 
   function pick(capture: Capture, choices: (Box | Target)[]) {

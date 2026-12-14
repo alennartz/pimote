@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import type { FindMatch } from '#lib/conversation-find.js';
 
   interface Props {
@@ -27,6 +28,7 @@
   }
 
   export function focusInput(): void {
+    if (isMobileViewport()) return;
     inputElement?.focus();
     inputElement?.select();
   }

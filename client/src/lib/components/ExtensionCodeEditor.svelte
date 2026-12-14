@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { onMount } from 'svelte';
   import { EditorState, Compartment, Transaction, type Extension } from '@codemirror/state';
   import { EditorView, keymap } from '@codemirror/view';
@@ -136,7 +137,7 @@
     };
     editorHost.addEventListener('keydown', stopHandledEditorEscape);
 
-    if (autofocus) {
+    if (autofocus && !isMobileViewport()) {
       editorView.focus();
     }
 
