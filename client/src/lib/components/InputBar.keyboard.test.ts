@@ -373,7 +373,12 @@ describe('composer focus on session navigation', () => {
     expect(target.textContent).not.toContain('Export');
     sessionRegistry.switchTo('s1', { automatic: true });
     await settle();
+    target.querySelector<HTMLElement>('[role="status"]')!.click();
+    await settle();
     expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).not.toBeNull();
+    composer(target).click();
+    await settle();
+    expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).toBeNull();
   });
 
   it.each([
