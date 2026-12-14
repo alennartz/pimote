@@ -166,7 +166,7 @@ it('keeps the request above only the current step in a compact tile', async () =
 });
 
 it.each([
-  { mobile: true, width: 360, height: 520 },
+  { mobile: true, width: 360, height: 180 },
   { mobile: false, width: 760, height: 165 },
   { mobile: false, width: 210, height: 300 },
 ])('shows only the latest plain-text step in compact feeds at $width × $height', async ({ mobile, width, height }) => {
@@ -187,11 +187,15 @@ it.each([
   expect(tile.querySelector('[aria-expanded]')).toBeNull();
 });
 
-it('keeps normal tool controls and earlier steps in order above live Bash output when space permits', async () => {
+it.each([
+  { mobile: true, width: 360, height: 520 },
+  { mobile: false, width: 610, height: 420 },
+])('keeps tool controls and earlier steps above live Bash output at $width × $height', async ({ mobile, width, height }) => {
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
   await tick();
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(610);
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(420);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
   const session = sessionRegistry.sessions[root];
   session.messages = [
     { role: 'user', content: [{ type: 'text', text: 'Fix the rounding' }] },

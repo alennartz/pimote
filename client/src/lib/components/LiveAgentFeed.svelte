@@ -4,7 +4,6 @@
   import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type FeedRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Message from './Message.svelte';
 
   let {
@@ -25,8 +24,7 @@
   let tailHeight = $state(0);
   let contentHeight = $state(0);
   let scrollTop = $state(0);
-  const mobile = $derived(isMobileViewport());
-  const detailed = $derived(!mobile && height >= 230 && width >= 230);
+  const detailed = $derived(height >= 230 && width >= 230);
   const labeled = $derived(!detailed && height >= 54 && width >= 190);
   const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
