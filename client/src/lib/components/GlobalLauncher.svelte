@@ -14,6 +14,7 @@
   import WorkspaceNatureIcon, { workspaceIconKind } from '#lib/components/WorkspaceNatureIcon.svelte';
   import TaskSetupDialog from '#lib/workspaces/TaskSetupDialog.svelte';
   import TaskCleanup from '#lib/workspaces/TaskCleanup.svelte';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { showHome } from '#lib/home/navigation.svelte.js';
   import { matchingApps } from './AppTiles.svelte';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
@@ -50,6 +51,7 @@
   let error = $state('');
   let operation = $state<symbol>();
   const busy = $derived(operation !== undefined);
+  let closeButton: HTMLButtonElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
   let list: HTMLDivElement | undefined = $state();
   const apps = $derived(open && serverCapabilities.apps && snapshot.query.category === 'all' ? matchingApps(appsStore.apps, snapshot.query.term) : []);
@@ -100,6 +102,10 @@
 
   async function focusSearch() {
     await tick();
+    if (mode === 'pick' && isMobileViewport()) {
+      closeButton?.focus({ preventScroll: true });
+      return;
+    }
     input?.focus();
     input?.setSelectionRange(query.length, query.length);
   }
@@ -226,7 +232,7 @@
     }}
     onOpenAutoFocus={(event) => {
       event.preventDefault();
-      if (!workspace) input?.focus();
+      if (!workspace) void focusSearch();
     }}
     onEscapeKeydown={(event) => {
       event.preventDefault();
@@ -243,6 +249,7 @@
       <button
         type="button"
         class="hover:bg-accent grid size-9 shrink-0 place-items-center rounded-lg max-md:size-11 {global && !workspace ? 'md:hidden' : ''}"
+        bind:this={closeButton}
         aria-label="Close"
         onclick={close}
       >

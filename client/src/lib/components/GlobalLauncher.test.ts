@@ -103,6 +103,23 @@ async function settle(): Promise<void> {
 }
 
 describe('GlobalLauncher contract', () => {
+  it.each([true, false])('autofocuses New session search only on desktop (mobile: %s)', async (mobile) => {
+    const viewport = vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
+    try {
+      renderLauncher();
+      const { openRotationLauncher } = await import('#lib/launcher/rotation-launcher.js');
+      openRotationLauncher();
+      await settle();
+      const input = findLauncherInput();
+      expect(input).not.toBeNull();
+      expect(document.activeElement === input).toBe(!mobile);
+      input?.focus();
+      expect(document.activeElement).toBe(input);
+    } finally {
+      viewport.mockRestore();
+    }
+  });
+
   it('opens on Mod+K even from inside a text-entry field and focuses its search input', async () => {
     renderLauncher();
     const textarea = document.createElement('textarea');
