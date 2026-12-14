@@ -1,3 +1,5 @@
+import { flushSync } from 'svelte';
+
 /**
  * Delayed auto-collapse for streaming visuals (thinking block, edit/write
  * tool calls). While a block streams it renders expanded; instead of snapping
@@ -10,7 +12,7 @@
  * element is now fully out of view (no part intersecting the root). Pure.
  */
 export function isFullyOffscreen(entries: ReadonlyArray<IntersectionObserverEntry>): boolean {
-  return entries.some((entry) => !entry.isIntersecting);
+  return entries.at(-1)?.isIntersecting === false;
 }
 
 /** Minimal observer surface used by {@link observeFullyOffscreen}. */
@@ -46,10 +48,33 @@ export function observeFullyOffscreen(el: Element, onOffscreen: () => void, make
       reported = true;
       return;
     }
-    if (isFullyOffscreen(entries)) {
-      onOffscreen();
-      observer.disconnect();
+    if (!isFullyOffscreen(entries)) {
+      return;
     }
+    const list = el.closest<HTMLElement>('.message-list');
+    if (list) {
+      // Observer deliveries can lag a change of scroll direction.
+      const viewport = list.getBoundingClientRect();
+      const block = el.getBoundingClientRect();
+      if (block.bottom > viewport.top && block.top < viewport.bottom) {
+        return;
+      }
+
+      // A bottom-origin list can clamp scrollTop before native anchoring runs.
+      // Only a fold below the reader can move earlier text. Its top edge moves
+      // with that text, so correct only residual drift, never the pinned tail.
+      if (block.top >= viewport.bottom && list.scrollTop < 0) {
+        observer.disconnect();
+        flushSync(onOffscreen);
+        const drift = el.getBoundingClientRect().top - block.top;
+        if (drift) {
+          list.scrollTop += drift;
+        }
+        return;
+      }
+    }
+    observer.disconnect();
+    onOffscreen();
   });
   observer.observe(el);
   return () => observer.disconnect();
