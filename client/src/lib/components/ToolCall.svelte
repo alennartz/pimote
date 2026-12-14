@@ -59,8 +59,8 @@
   let question = $derived(isCompleted && !failed ? questionFromToolData(resultData) : undefined);
   let questionPrompt = $derived(toolName === 'ask_user' ? askUserPromptFromArgs(content.args) : undefined);
   let effectiveDurationMs = $derived(content.durationMs ?? durationMs);
-  let durationSuffix = $derived(effectiveDurationMs === undefined ? '' : ` · ${formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : '')}`);
-  let isWriting = $derived(isCodemode && streaming && !inProgress && !isCompleted);
+  let durationText = $derived(effectiveDurationMs === undefined ? '' : formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : ''));
+  let isWriting = $derived(streaming && !inProgress && !isCompleted);
   let resultImages = $derived(toolResultImages(toolName, content.type === 'tool_result' ? content.images : images, isResult ? undefined : data));
   let hasReadImages = $derived(toolName === 'read' && resultImages.length > 0);
   let resultValue = $derived(isResult ? content.result : completed || result !== undefined ? result : partialResult);
@@ -131,14 +131,14 @@
     class:tool-codemode={isCodemode}
     class:tool-result={isResult}
     class:tool-completed={isCompleted}
-    class:tool-error={isError}
+    class:tool-error={failed}
     class:in-progress={inProgress}
   >
     <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
       <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
       {#if inProgress || isWriting}
         <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-      {:else if isCompleted && isError}
+      {:else if isCompleted && failed}
         <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
       {:else if isCompleted}
         <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
@@ -150,16 +150,20 @@
       {/if}
       <span class="tool-name">{toolName}</span>
       {#if toolDetail}
-        <span class="tool-detail">{toolDetail}</span>
+        <span class="tool-detail" title={toolDetail}>{toolDetail}</span>
       {/if}
       {#if isWriting || inProgress || isCompleted}
         <span class="tool-status">
           {#if isWriting}
-            Writing script
+            {isCodemode || toolName === 'bash' ? 'Writing script' : 'Preparing…'}
           {:else if inProgress}
             {isCodemode ? 'Running' : 'running…'}
           {:else}
-            {isCodemode ? (isError ? 'Error' : 'Completed') : 'completed'}{durationSuffix}
+            {#if failed}
+              Error{durationText ? ` · ${durationText}` : ''}
+            {:else}
+              <span class="md:sr-only">{isCodemode ? 'Completed' : 'completed'}{durationText ? ' · ' : ''}</span>{durationText}
+            {/if}
           {/if}
         </span>
       {/if}
@@ -175,6 +179,8 @@
       argumentText={content.text}
       streaming={streaming && !isCompleted}
       {inProgress}
+      {failed}
+      hasCalls={!!codemodeCalls?.length}
       {expanded}
       result={resultValue}
       {data}
@@ -260,11 +266,11 @@
     background: var(--surface-raised);
   }
 
-  .tool-completed:not(.tool-error) .tool-header :global(svg) {
+  .tool-completed .tool-header :global(.tool-icon-success) {
     color: var(--status-connected);
   }
 
-  .tool-completed.tool-error .tool-header :global(svg) {
+  .tool-completed .tool-header :global(.tool-icon-error) {
     color: var(--destructive);
   }
 
@@ -280,6 +286,52 @@
   @media (min-width: 641px) {
     .tool-codemode .tool-header {
       min-height: 2.125rem;
+    }
+  }
+
+  @media (min-width: 48rem) {
+    .tool-block {
+      border: 0;
+      overflow: visible;
+    }
+
+    .tool-block > :global(.tool-content) {
+      padding-inline-start: 20px;
+    }
+
+    .tool-block .tool-header {
+      background: transparent;
+      padding-inline: 0;
+      border-radius: 6px;
+      min-height: 32px;
+      transition: none;
+    }
+
+    .tool-block .tool-header:hover {
+      background: var(--muted);
+    }
+
+    .tool-name {
+      overflow: hidden;
+      max-width: 60%;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .tool-status {
+      font-style: normal;
+      padding-inline-end: 6px;
+    }
+
+    .in-progress .tool-status,
+    .in-progress .tool-header :global(svg:not(.tool-chevron)) {
+      color: var(--status-active);
+      opacity: 1;
+    }
+
+    .tool-error .tool-status {
+      color: var(--destructive);
+      opacity: 1;
     }
   }
 </style>

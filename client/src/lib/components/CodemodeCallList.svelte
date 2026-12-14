@@ -7,6 +7,7 @@
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import XCircle from '@lucide/svelte/icons/x-circle';
   import { formatCompactToolDuration, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { hasSubagentRenderer } from '#lib/subagent-card.js';
   import SubagentContent from './SubagentContent.svelte';
   import ToolCallBody from './ToolCallBody.svelte';
 
@@ -80,7 +81,7 @@
         {@const details = call.details}
         {@const expanded = expandedCalls.has(call.id)}
         <li>
-          {#if details?.presentation}
+          {#if details?.presentation && hasSubagentRenderer(details.presentation)}
             <SubagentContent
               presentation={call.status === 'cancelled' ? { ...details.presentation, state: 'aborted' } : details.presentation}
               {rootSessionId}
@@ -103,6 +104,7 @@
                     data={details.data}
                     images={toolResultImages(call.name, details.images, details.data)}
                     inProgress={call.status === 'running'}
+                    failed={call.status === 'error' || call.status === 'cancelled'}
                     embedded
                   />
                 </div>
@@ -305,6 +307,55 @@
   @media (min-width: 641px) {
     .codemode-calls {
       --call-row-height: 1.875rem;
+    }
+  }
+
+  @media (min-width: 48rem) {
+    .codemode-calls {
+      margin: 9px 0 10px 7px;
+      border: none;
+      background: transparent;
+    }
+
+    .call-list-heading {
+      min-height: 23px;
+      padding-inline: 0;
+      border: none;
+      color: var(--muted-foreground);
+      font-weight: 500;
+    }
+
+    .call-viewport {
+      padding-inline-start: 17px;
+      border-inline-start: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    }
+
+    .call-list > li:not(:last-child)::after {
+      content: none;
+    }
+
+    .call-summary {
+      padding-inline-start: 1px;
+      border-radius: 6px;
+    }
+
+    button.call-summary[aria-expanded='true']:not(:hover) {
+      background: transparent;
+    }
+
+    button.call-summary:hover {
+      background: var(--muted);
+    }
+
+    .call-details,
+    .call-range {
+      padding-inline: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    .call-details-body {
+      border: 0;
     }
   }
 </style>

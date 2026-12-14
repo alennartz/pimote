@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { stripAnsi } from '#lib/ansi-to-html.js';
   import AnsiText from './AnsiText.svelte';
   import CollapsibleText from './CollapsibleText.svelte';
@@ -14,7 +13,8 @@
     bounded = false,
     renderAnsi = false,
     copyable = false,
-    heading,
+    copyLabel = 'Copy output',
+    tool = false,
   }: {
     text: string;
     streaming?: boolean;
@@ -26,11 +26,11 @@
     renderAnsi?: boolean;
     /** Show a corner copy button. Copies the full text, even when collapsed. */
     copyable?: boolean;
-    heading?: Snippet;
+    copyLabel?: string;
+    tool?: boolean;
   } = $props();
 
   let expanded = $state(false);
-  let contentEl: HTMLPreElement | undefined = $state();
   let bodyEl = $state<HTMLDivElement | null>(null);
 
   function sliceFirstLines(value: string, maxLines: number): string {
@@ -126,9 +126,9 @@
   }
 </script>
 
-{#snippet copyControl()}
+<div class="bounded-output" class:accent-purple={accent === 'purple'} class:copyable class:tool>
   {#if copyable}
-    <button type="button" class="copy-button output-copy-btn" class:copied aria-label={copied ? 'Copied' : 'Copy output'} title="Copy output" onclick={copy}>
+    <button type="button" class="copy-button output-copy-btn" class:copied aria-label={copied ? 'Copied' : copyLabel} title={copyLabel} onclick={copy}>
       {#if copied}
         <Check size={14} />
       {:else}
@@ -136,18 +136,9 @@
       {/if}
     </button>
   {/if}
-{/snippet}
-
-<div class="bounded-output" class:accent-purple={accent === 'purple'} class:copyable class:headed={heading !== undefined}>
-  {#if heading}
-    <div class="output-heading">
-      {@render heading()}
-      {@render copyControl()}
-    </div>
-  {:else}
-    {@render copyControl()}
-  {/if}
   <CollapsibleText
+    {tool}
+    {streaming}
     bind:expanded
     bind:bodyEl
     {needsCollapse}
@@ -159,7 +150,7 @@
     autoCollapseOffscreen
   >
     {#snippet body()}
-      <pre class="bounded-output-text" bind:this={contentEl}>{#if renderAnsi}<AnsiText text={rendered ?? displayText} />{:else}{rendered ?? displayText}{/if}</pre>
+      <pre class="bounded-output-text">{#if renderAnsi}<AnsiText text={rendered ?? displayText} />{:else}{rendered ?? displayText}{/if}</pre>
     {/snippet}
   </CollapsibleText>
 </div>
@@ -191,31 +182,13 @@
     z-index: 1;
   }
 
-  .output-heading {
-    display: flex;
-    min-height: 20px;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
+  .bounded-output.tool.copyable .bounded-output-text {
+    padding-block: 10px;
+    padding-right: 44px;
   }
 
-  .output-heading .output-copy-btn {
-    position: static;
-    width: 24px;
-    height: 22px;
-    padding: 3px;
-  }
-
-  .output-heading .output-copy-btn:not(:hover, :focus-visible, .copied) {
-    border-color: transparent;
-    background: transparent;
-    opacity: 1;
-  }
-
-  .bounded-output.headed .bounded-output-text {
-    min-height: 0;
-    padding-right: 0;
-    font-family: var(--font-mono, 'JetBrains Mono Variable', monospace);
+  .bounded-output.tool .output-copy-btn {
+    top: 6px;
   }
 
   .bounded-output-text {

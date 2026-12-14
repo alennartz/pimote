@@ -120,7 +120,7 @@ describe('BashExecution presentation contract', () => {
     const output = 'A'.repeat(10_000);
     const view = render(runningExecution({ output, status: 'complete', result: { output, exitCode: 0, cancelled: false, truncated: false } }));
 
-    expect(view.target.querySelector('.bash-output [data-state]')?.getAttribute('data-state')).toBe('capped');
+    expect(view.target.querySelector('.bash-output [data-state]')?.getAttribute('data-state')).toBe('clamped');
 
     view.destroy();
   });

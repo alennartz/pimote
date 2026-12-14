@@ -95,9 +95,9 @@
 
 {#if shouldRender}
   <div class="thinking-block" bind:this={rootEl}>
-    <button class="thinking-header" onclick={() => setExpanded(!expanded)}>
+    <button class="thinking-header" aria-expanded={expanded} onclick={() => setExpanded(!expanded)}>
       <ChevronRight class="shrink-0 transition-transform duration-150 {expanded ? 'rotate-90' : ''}" size={14} />
-      <BrainCircuit size={14} class="shrink-0" />
+      <BrainCircuit size={14} class="md:text-primary shrink-0" />
       <span class="thinking-label">
         {streaming ? 'Thinking…' : 'Thought process'}
       </span>
@@ -205,5 +205,52 @@
     color: var(--muted-foreground);
     font-family: var(--font-mono);
     font-variant-ligatures: none;
+  }
+
+  @media (min-width: 48rem) {
+    .thinking-block {
+      margin: 5px 0 8px;
+      border: 0;
+    }
+
+    .thinking-header {
+      padding: 6px 0;
+      border-radius: 6px;
+      min-height: 32px;
+      background: transparent;
+      transition: none;
+    }
+
+    .thinking-header:hover {
+      background: var(--muted);
+    }
+
+    .thinking-label {
+      color: var(--foreground);
+      font-weight: 500;
+      font-style: normal;
+    }
+
+    .thinking-header[aria-expanded='true'] .thinking-preview {
+      display: none;
+    }
+
+    .thinking-word-count {
+      padding-inline-end: 8px;
+    }
+
+    .thinking-content {
+      margin: 5px 0 14px 20px;
+      padding: 0 12px 0 14px;
+      border: none;
+      border-inline-start: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+      background: transparent;
+      max-height: min(320px, 70dvh);
+    }
+
+    .thinking-text {
+      font: 400 0.875rem/1.6 var(--font-sans, sans-serif);
+      color: color-mix(in srgb, var(--foreground) 77%, transparent);
+    }
   }
 </style>

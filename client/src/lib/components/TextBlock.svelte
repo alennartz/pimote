@@ -240,6 +240,24 @@
     font-weight: 600;
   }
 
+  @media (min-width: 48rem) {
+    .markdown-content :global(blockquote) {
+      border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+      color: color-mix(in srgb, var(--foreground) 78%, transparent);
+    }
+
+    .markdown-content :global(th),
+    .markdown-content :global(td) {
+      padding-block: 8px;
+      border: 0;
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+    }
+
+    .markdown-content :global(th) {
+      background: var(--surface-sunken);
+    }
+  }
+
   .markdown-content :global(strong) {
     font-weight: 600;
   }

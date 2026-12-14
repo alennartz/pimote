@@ -37,7 +37,7 @@
   let displayName = $derived(name ?? path.at(-1) ?? 'root');
   let displayPersona = $derived(persona ?? node?.persona ?? closedNode?.persona);
   let displayPersonaIcon = $derived(personaIcon ?? node?.personaIcon ?? closedNode?.personaIcon);
-  let displayState = $derived(leading === 'status' ? (state ?? node?.state) : undefined);
+  let displayState = $derived(state ?? (leading === 'status' ? node?.state : undefined));
   let label = $derived(displayPersona ? `${displayPersona}:${displayName}` : displayName);
   let fullPath = $derived(path.length > 0 ? path.join('/') : 'root');
 </script>
@@ -47,7 +47,7 @@
   class="agent-chip"
   class:avatar={appearance === 'avatar'}
   data-agent-chip
-  data-agent-state={leading === 'status' ? (displayState ?? 'unknown') : undefined}
+  data-agent-state={displayState ?? (leading === 'status' ? 'unknown' : undefined)}
   data-agent-path={fullPath}
   data-agent-leading={leading}
   aria-label={`${label}${displayState ? `, ${displayState}` : ''}`}

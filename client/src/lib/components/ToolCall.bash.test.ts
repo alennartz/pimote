@@ -34,7 +34,8 @@ describe('bash tool visualization', () => {
 
     const code = target.querySelector('pre > code');
     expect(code).not.toBeNull();
-    expect(target.textContent).toMatch(/Script[\s\S]*printf[\s\S]*Final output[\s\S]*hello/);
+    expect(target.querySelector('.tool-content')?.textContent).toMatch(/printf[\s\S]*hello/);
+    expect(target.textContent).not.toMatch(/Script|Final output/);
     expect(target.querySelector('button[aria-label="Copy command"]')).not.toBeNull();
     expect(target.querySelector('button[aria-label="Copy output"]')).not.toBeNull();
     expect(code?.textContent).toBe(String.raw`printf "hello\n" && git status --short`);
