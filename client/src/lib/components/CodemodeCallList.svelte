@@ -162,7 +162,6 @@
     border-inline-start: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     max-height: min(55dvh, 24rem);
     overflow: hidden auto;
-    overscroll-behavior-y: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--muted-foreground) var(--surface-subtle);
   }
