@@ -1,5 +1,6 @@
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { isPimoteCommandEnvelope, isTaskResult } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
@@ -286,6 +287,7 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
       return (
         typeof value.message === 'string' &&
         (value.delivery === 'steer' || value.delivery === 'followUp' || value.delivery === 'nextTurn') &&
+        isOptionalString(value.archiveAfterReplyRevision) &&
         isOptionalStringArray(value.images) &&
         isOptionalString(value.clientMessageId)
       );
@@ -414,7 +416,7 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
-  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
   taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'> & Partial<Pick<TaskWorkspaces, 'decorate'>>;
@@ -1058,13 +1060,14 @@ export class WsHandler {
           break;
         }
 
+        case 'expire_draft':
         case 'detach_session': {
           const detachSessionId = command.sessionId;
           if (!detachSessionId) {
             this.sendResponse(id, false, undefined, 'sessionId is required');
             break;
           }
-          await this.detachSessionForUser(detachSessionId, this.clientId);
+          await this.detachSessionForUser(detachSessionId, command.type === 'expire_draft' ? { expireDraft: true } : { exceptClientId: this.clientId });
           this.sendResponse(id, true);
           break;
         }
@@ -2737,9 +2740,24 @@ export class WsHandler {
    *  reaches here: cleanup() stays detach-only (sticky membership).
    *  `exceptClientId` omits a connection that applied the change locally
    *  (no echo); the forwarded-/new guard passes none, so its actor is told. */
-  private async detachSessionForUser(sessionId: string, exceptClientId?: string): Promise<void> {
+  private async detachSessionForUser(sessionId: string, { exceptClientId, expireDraft }: { exceptClientId?: string; expireDraft?: boolean } = {}): Promise<void> {
     await this.sessionManager.withSessionOperation(sessionId, async () => {
       const detachSlot = this.sessionManager.getSession(sessionId);
+      if (expireDraft) {
+        this.assertCurrentConnection();
+        // Other observers may have private composer text. A lazy session path
+        // alone proves neither persistence nor idleness (notably during !!).
+        if (
+          !detachSlot ||
+          detachSlot.observers.size !== 1 ||
+          !detachSlot.observers.has(this.clientId) ||
+          !this.globalSettings?.rotation?.canExpireDraft?.(this.user, sessionId) ||
+          (detachSlot.session.sessionFile && statSync(detachSlot.session.sessionFile, { throwIfNoEntry: false })) ||
+          !this.sessionManager.canArchive?.(detachSlot)
+        ) {
+          return;
+        }
+      }
       for (const handler of this.clientRegistry.values()) {
         if (handler.user !== this.user) {
           continue;

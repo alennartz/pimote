@@ -122,6 +122,20 @@ describe('archiving from session rotation', () => {
     token: (await cleanup.summary(path))?.token,
   });
 
+  it('archives a final reply after disconnect without retiring the task or its other sessions', async () => {
+    const { path } = await create();
+    const reply = await record(path, 'one', 'waiting', true);
+    const sibling = await record(path, 'two', 'done');
+    const profiles = new UserProfiles(join(root, 'profiles.json'));
+    await profiles.load();
+    await profiles.link('Alice', { sessionId: 'one', workspacePath: path });
+    const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: () => {}, participants: () => [], cleanup });
+    await rotation.archiveAfterReply('Alice', 'one', path);
+    expect(metadata.isArchived(reply)).toBe(true);
+    expect(metadata.isArchived(sibling)).toBe(false);
+    expect(tasks.isArchived(path)).toBe(false);
+  });
+
   it('accepts only reviewed Done work and guards the entire selected scope through final admission', async () => {
     const { path } = await create();
     const one = await record(path, 'one', 'done');
@@ -154,7 +168,7 @@ describe('archiving from session rotation', () => {
     expect(metadata.isArchived(two)).toBe(false);
     participant = undefined;
     const [last, whole] = (await rotation.inspectCompletion(path, 'two')).options;
-    expect(last.blocked).toMatch(/entire task/);
+    expect(last.reviewToken).toBeTruthy();
     const accept = () => rotation.acceptCompletion(path, 'two', 'task', whole.reviewToken!);
     const commit = cleanup.commit.bind(cleanup);
     cleanup.commit = (...args) => {
@@ -200,7 +214,16 @@ describe('archiving from session rotation', () => {
     await tasks.verify(path);
   });
 
-  it('requires explicit whole-task scope for the last Done session and retains records across checkout removal and restore', async () => {
+  it('archives the last Done session without removing its task checkout', async () => {
+    const { path } = await create();
+    const file = await record(path, 'one', 'done', true);
+    await cleanup.commit(path, await action(path, 'session'));
+    expect(metadata.isArchived(file)).toBe(true);
+    expect(tasks.isArchived(path)).toBe(false);
+    await tasks.verify(path);
+  });
+
+  it('retains records across whole-task checkout removal and restore', async () => {
     const { path, id } = await create();
     const first = await record(path, 'one', 'done', true);
     const second = await record(path, 'two', 'done');
@@ -210,7 +233,6 @@ describe('archiving from session rotation', () => {
     expect((await cleanup.affected(path, request)).sort()).toEqual(['one', 'two']);
     await metadata.setArchived(second, true);
     await expect(cleanup.commit(path, request)).rejects.toThrow();
-    await expect(cleanup.commit(path, await action(path, 'session'))).rejects.toThrow();
     await metadata.setArchived(second, false);
     await cleanup.commit(path, await action(path));
     expect(archived).toEqual(

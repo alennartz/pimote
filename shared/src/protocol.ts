@@ -413,6 +413,7 @@ export interface SubmitChatMessageCommand extends CommandBase {
   delivery: ChatDelivery;
   images?: Array<string>;
   clientMessageId?: string;
+  archiveAfterReplyRevision?: string;
 }
 
 export interface RecallChatMessageCommand extends CommandBase {
@@ -1084,6 +1085,12 @@ export interface DetachSessionCommand extends CommandBase {
   sessionId: string;
 }
 
+/** Request a guarded user-level detach, never runtime disposal. */
+export interface ExpireDraftCommand extends CommandBase {
+  type: 'expire_draft';
+  sessionId: string;
+}
+
 export interface CloseSessionCommand extends CommandBase {
   type: 'close_session';
 }
@@ -1664,6 +1671,7 @@ export type PimoteCommand =
   | ListSessionsCommand
   | OpenSessionCommand
   | DetachSessionCommand
+  | ExpireDraftCommand
   | CloseSessionCommand
   | ListUsersCommand
   | ListSessionInviteesCommand

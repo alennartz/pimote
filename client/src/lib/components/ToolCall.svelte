@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent } from '@pimote/shared';
   import { isInlineVisual } from '@pimote/shared';
+  import { resolve } from '$app/paths';
   import NativeVisual from './NativeVisual.svelte';
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -163,6 +164,10 @@
         </span>
       {/if}
     </button>
+
+    {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'sessionId' in resultData && typeof resultData.sessionId === 'string'}
+      <a class="ml-6 text-sm underline" href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(resultData.sessionId) })}>Open Manager session</a>
+    {/if}
 
     <ToolCallBody
       name={toolName}

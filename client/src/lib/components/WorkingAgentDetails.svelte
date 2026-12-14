@@ -12,7 +12,7 @@
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import type { Entry } from './rotation-view.js';
 
-  let { entry, node, conversation }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState } = $props();
+  let { entry, node, conversation, compact }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState; compact: boolean } = $props();
   const rootId = $derived(entry.id);
   const childId = $derived(node?.sessionId);
   const root = $derived(sessionRegistry.subagentRoots[rootId]);
@@ -53,7 +53,7 @@
   const participants = $derived(entry.session.chat?.participants ?? []);
 </script>
 
-<span class="facts">
+<span class="facts" class:compact>
   <span class="min-w-0">
     <span class="caption">
       {node ? 'Subagent' : 'Session'}
@@ -76,7 +76,7 @@
     {/if}
     {#if branch || files}
       <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Session changes'}</span></span>
-      {#if files}<span title="Recorded file changes since the session baseline" class="text-muted-foreground block pl-[22px]">{files}</span>{/if}
+      <span title={files ? `Recorded file changes since the session baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">{files}</span>
     {/if}
     {#if percent != null}
       <span class="context" data-tone={getContextTone(percent)}>
@@ -89,7 +89,12 @@
       </span>
     {/if}
   </span>
-  {#if tokens}
+  {#if tokens && compact}
+    <span class="text-muted-foreground flex justify-between gap-2">
+      <span title="Input and output tokens">↑{formatTokenCount(tokens.input)} ↓{formatTokenCount(tokens.output)}</span>
+      {#if cache}<span>{cache} cache hit</span>{/if}
+    </span>
+  {:else if tokens}
     <span class="min-w-0">
       <span class="caption">
         Usage {#if cache}<span>{cache} cache hit</span>{/if}
@@ -158,6 +163,18 @@
       border-left: 1px solid var(--border);
       padding: 0 0 0 var(--pad);
       gap: 26px;
+    }
+    .compact {
+      gap: 10px;
+    }
+    .compact .caption {
+      margin-bottom: 4px;
+    }
+    .compact .fact {
+      height: 22px;
+    }
+    .compact .context {
+      margin-top: 8px;
     }
   }
 </style>

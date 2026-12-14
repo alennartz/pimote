@@ -395,7 +395,6 @@
   }
 
   function focusOnSessionOpen(sessionId: string, origin: Element | null) {
-    const automatic = untrack(() => sessionRegistry.automaticVisit !== undefined);
     if (untrack(isMobileViewport)) return;
     const focused = document.activeElement;
     if (focused !== document.body && focused !== origin) return;
@@ -411,7 +410,7 @@
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      const archive = !automatic && !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
+      const archive = !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
       (archive ?? textareaEl)?.focus({ preventScroll: true });
     });
   }
@@ -474,8 +473,16 @@
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
+    const archiveAfterReplyRevision = !originatingChild && !text.startsWith('/') && requestedDelivery !== 'nextTurn' ? origin.archiveAfterReplyRevision : undefined;
     const submit = (images: string[], clientMessageId?: string) =>
-      send({ type: 'submit_chat_message', message: text, delivery: requestedDelivery, ...(images.length ? { images } : {}), ...(clientMessageId ? { clientMessageId } : {}) });
+      send({
+        type: 'submit_chat_message',
+        message: text,
+        delivery: requestedDelivery,
+        ...(images.length ? { images } : {}),
+        ...(clientMessageId ? { clientMessageId } : {}),
+        ...(archiveAfterReplyRevision ? { archiveAfterReplyRevision } : {}),
+      });
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
     function clearSubmittedComposer(preserveImages = false): void {
@@ -483,6 +490,7 @@
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
       const state = sessionRegistry.getSessionState(sessionId);
       if (state && !preserveImages) delete state.chatDraftImages;
+      if (state && archiveAfterReplyRevision) delete state.archiveAfterReplyRevision;
       if (!isCurrent()) return;
       inputText = '';
       autocompleteVisible = false;
@@ -500,6 +508,7 @@
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
       if (isCurrent() && (inputText !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
+      if (archiveAfterReplyRevision) session.archiveAfterReplyRevision = archiveAfterReplyRevision;
       if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
       if (!isCurrent()) return;
@@ -766,8 +775,8 @@
   function handleWindowKeydown(e: KeyboardEvent) {
     // Textareas handle Escape themselves so autocomplete keeps precedence and
     // the abort command is sent only once. A window listener covers keyboard
-    // focus on every other element in the desktop session view.
-    if (e.key !== 'Escape' || e.defaultPrevented || isMobileViewport() || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !surfaceStreaming()) return;
+    // focus elsewhere in the session view, regardless of window width.
+    if (e.key !== 'Escape' || e.defaultPrevented || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !surfaceStreaming()) return;
     if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog[open]')) return;
     e.preventDefault();
     handleAbort();
@@ -863,10 +872,9 @@
         e.preventDefault();
         return;
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && autocompleteRef.dismiss()) {
         e.preventDefault();
         e.stopPropagation();
-        autocompleteRef.dismiss();
         return;
       }
     }

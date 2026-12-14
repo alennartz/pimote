@@ -31,7 +31,8 @@
   const waiting = $derived(phase === 'waiting');
   let width = $state(0);
   let height = $state(0);
-  const roomy = $derived(width >= 470 && height >= 600);
+  const compactSidebar = $derived(width >= 940 && height >= 380 && height < 600);
+  const roomy = $derived((width >= 470 && height >= 600) || compactSidebar);
   const updated = $derived(roomy && conversation?.lastBotActivityTimestamp ? new Date(conversation.lastBotActivityTimestamp).toLocaleTimeString() : null);
   const model = $derived(node ? node.model : session.model?.name);
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
@@ -88,9 +89,9 @@
 
     <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} bind:observed />
     {#if roomy}
-      <WorkingAgentDetails {entry} {node} {conversation} />
+      <WorkingAgentDetails {entry} {node} {conversation} compact={compactSidebar} />
     {:else if model || context != null}
-      <span class="stats">
+      <span class="stats" class:subagent={node != null}>
         <span class="model truncate" title={model}>
           {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
           {#if level && level !== 'off'}<span class="level">· {level}</span>{/if}
@@ -325,6 +326,15 @@
   @container (height < 268px) {
     .stats {
       display: none;
+    }
+  }
+  @media (min-width: 768px) {
+    @container (220px <= height < 268px) and (width >= 320px) {
+      .stats.subagent {
+        display: flex;
+        padding-top: 6px;
+        margin-top: 4px;
+      }
     }
   }
   .primary {

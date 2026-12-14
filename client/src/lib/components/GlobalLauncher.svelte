@@ -226,7 +226,7 @@
 >
   <Dialog.Content
     showCloseButton={false}
-    class="bg-popover text-popover-foreground flex flex-col gap-0 overflow-hidden p-0 max-md:top-auto max-md:bottom-0 max-md:max-h-[92dvh] max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[env(safe-area-inset-bottom)] sm:max-w-lg"
+    class="bg-popover text-popover-foreground flex h-[min(60dvh,34rem)] flex-col gap-0 overflow-hidden p-0 max-md:top-auto max-md:bottom-0 max-md:h-[min(70dvh,38rem)] max-md:max-h-[92dvh] max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[env(safe-area-inset-bottom)] sm:max-w-lg"
     onCloseAutoFocus={(event) => {
       if (busy) event.preventDefault();
     }}
@@ -306,7 +306,7 @@
         role="listbox"
         aria-label="Results"
         aria-busy={snapshot.loading}
-        class="max-h-[min(47dvh,450px)] min-h-0 [scrollbar-width:thin] overflow-y-auto overscroll-contain p-1.5"
+        class="min-h-0 flex-1 [scrollbar-width:thin] [scrollbar-gutter:stable] overflow-y-auto overscroll-contain p-1.5"
       >
         {#each hits as hit, i (hit.key)}
           {#if hit.heading !== hits[i - 1]?.heading}

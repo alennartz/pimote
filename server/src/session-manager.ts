@@ -101,6 +101,7 @@ export interface SessionManagerOptions {
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
+  askManagerFactory?: ExtensionFactory;
   taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'> & Partial<Pick<TaskWorkspaces, 'getByPath'>>;
   rotationFacts?: RotationFacts;
   rotationDispatch?: (sessionId: string, users: ReadonlyArray<string>) => void;
@@ -158,7 +159,8 @@ export interface SessionState {
   unsubscribe: () => void;
   pendingUiResponses: Map<string, PendingUiEntry>;
   rotationPending?: (pending: boolean) => void;
-  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
+  archiveAfterReplyBy?: string;
   rotationInputChanged?: () => void;
   rotationReset?: () => void;
   extensionsBound: boolean;
@@ -776,10 +778,21 @@ export function createSessionState(
     hasPendingChildren: () => !slotRef.slot || hasPendingChildren(slotRef.slot),
   });
   if (rotation) {
-    state.rotationPending = rotation.pending;
-    state.rotationInputChanged = () => rotation.input(state.pendingUiResponses.size > 0);
+    state.rotationPending = (pending) => {
+      if (pending) {
+        state.archiveAfterReplyBy = undefined;
+      }
+      rotation.pending(pending);
+    };
+    state.rotationInputChanged = () => {
+      if (state.pendingUiResponses.size) {
+        state.archiveAfterReplyBy = undefined;
+      }
+      rotation.input(state.pendingUiResponses.size > 0);
+    };
     state.rotationReset = rotation.reset;
-    state.rotationDispatch = (users) => {
+    state.rotationDispatch = (users, archiveAfterReply) => {
+      state.archiveAfterReplyBy = archiveAfterReply ? users[0] : undefined;
       if (rotation.dispatch()) {
         callbacks.rotationDispatch?.(sessionId, users);
       }
@@ -812,6 +825,7 @@ export function createSessionState(
       if (!event.aborted && slotRef.slot) {
         callbacks.onSessionIdle?.(sessionId, slotRef.slot);
       }
+      state.archiveAfterReplyBy = undefined;
       callbacks.onStatusChange?.(sessionId, workspacePath);
     }
   });
@@ -964,6 +978,7 @@ export class PimoteSessionManager {
   private lastKnownGitScopeBySession = new Map<string, GitScope>();
 
   onStatusChange?: (sessionId: string, workspacePath: string) => void;
+  onArchiveAfterReply?: (user: string, sessionId: string, path: string) => Promise<void>;
   onSessionClosed?: (sessionId: string, workspacePath: string) => void;
   onGitBranchChange?: (sessionId: string, workspacePath: string) => void;
   /** Fired synchronously before a session's state is torn down (e.g. idle
@@ -987,6 +1002,7 @@ export class PimoteSessionManager {
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
+  private readonly askManagerFactory?: ExtensionFactory;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
   private readonly rotationFacts?: RotationFacts;
   private readonly rotationDispatch?: SessionManagerOptions['rotationDispatch'];
@@ -1008,6 +1024,7 @@ export class PimoteSessionManager {
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
+    this.askManagerFactory = options.askManagerFactory;
     this.taskWorkspaces = options.taskWorkspaces;
     this.rotationFacts = options.rotationFacts;
     this.rotationDispatch = options.rotationDispatch;
@@ -1230,6 +1247,10 @@ export class PimoteSessionManager {
       interaction: slot.sessionState.interaction,
       rotationPending: slot.sessionState.rotationPending,
       rotationDispatch: slot.sessionState.rotationDispatch,
+      doneRevision: () => {
+        const fact = this.rotationFacts?.get(slot.sessionState.id);
+        return fact?.phase === 'done' ? fact.revision : undefined;
+      },
       connectedUsers: () => connectedSlotUsers(slot),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
@@ -1458,7 +1479,6 @@ export class PimoteSessionManager {
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
-    const managerExtensionFactory = this.managerExtensionFactory;
     const pimoteDocsFactory = this.pimoteDocsFactory;
     const sessionResumeFactory = createSessionResumeExtension({
       isRuntimeTeardown: () => this.isRuntimeTeardown(),
@@ -1513,6 +1533,10 @@ export class PimoteSessionManager {
         if (changeHistoryRuntime) {
           this.changeHistoryRuntimes.set(eventBus, changeHistoryRuntime);
         }
+        let managerTools: ExtensionFactory | undefined;
+        if (this.managerExtensionFactory || this.askManagerFactory) {
+          managerTools = (await loadManagerExtension({ cwd }, this.config)) ? this.managerExtensionFactory : this.askManagerFactory;
+        }
         const extensionFactories = [
           inlineVisualExtension,
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
@@ -1521,7 +1545,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory] : []),
+          ...(managerTools ? [managerTools] : []),
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and
@@ -1721,6 +1745,21 @@ export class PimoteSessionManager {
   }
 
   private handleSessionIdle(sessionId: string, slot: ManagedSlot): void {
+    const by = slot.sessionState.archiveAfterReplyBy;
+    const last = by ? slot.session.messages.at(-1) : undefined;
+    if (by && this.onArchiveAfterReply && last?.role === 'assistant' && last.stopReason === 'stop') {
+      void this.onArchiveAfterReply(by, sessionId, slot.workspacePath).catch((error: unknown) => {
+        console.warn('[rotation] Could not archive after reply', error);
+        if (this.getSession(sessionId) === slot && slot.sessionState.status === 'idle') {
+          this.notifyIdle(sessionId, slot);
+        }
+      });
+      return;
+    }
+    this.notifyIdle(sessionId, slot);
+  }
+
+  private notifyIdle(sessionId: string, slot: ManagedSlot): void {
     const workspacePath = slot.workspacePath;
     const workspaceName = workspacePath.split('/').pop() ?? 'Unknown';
     const firstMessage = this.extractFirstMessage(slot);

@@ -38,7 +38,7 @@ For checkout details and session IDs, pass `primary` and an optional `taskId` to
 
 ## Ready, archive, and restore
 
-In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. For the last Done session this is the only completion action. A swipe reveals the task button but never activates it. Closed, unarchived sessions still count.
+In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. Even for the last Done session, **Archive session** leaves the task and its checkouts intact. A swipe reveals the task button but never activates it. Closed, unarchived sessions still count.
 
 Each root agent declares only its own completion with `pimote_session_done`. For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
 

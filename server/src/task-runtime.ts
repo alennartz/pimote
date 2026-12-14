@@ -14,13 +14,20 @@ const DEFAULT_DONE_CRITERIA = 'All requested work is finished, all pull requests
 
 export function createSessionDoneExtension(root: SessionManager, declare: (landed: Readonly<Record<string, string>>) => void, criteria = DEFAULT_DONE_CRITERIA): ExtensionFactory {
   return (pi) => {
+    pi.on('before_agent_start', (event, ctx) => {
+      if (ctx.sessionManager === root) {
+        event.systemPromptOptions.sections['session-completion-criteria'] = criteria;
+      }
+    });
+
     pi.registerTool({
       name: 'pimote_session_done',
       label: 'Declare session complete',
       exposure: 'model-only',
       executionMode: 'sequential',
-      promptSnippet: 'Declare the assignment complete when it meets the session completion criteria.',
-      description: `Completion criteria: ${criteria}\nRecords a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.`,
+      promptSnippet: 'Declare the current assignment complete.',
+      promptGuidelines: ['When the session completion criteria are met, you must call pimote_session_done before your final response.'],
+      description: 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.',
       parameters: toolObject({
         landed: opt(
           arr(

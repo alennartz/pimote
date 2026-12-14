@@ -37,6 +37,7 @@
   let error = $state('');
   let busy = $state(false);
   let created = $state.raw<TaskWorkspace>();
+  const startingSession = $derived(busy && !!created);
   let sheet: HTMLDivElement | null = $state(null);
 
   function focusName() {
@@ -80,7 +81,7 @@
 </script>
 
 <Dialog.Root
-  open
+  open={!startingSession}
   onOpenChange={(open) => {
     if (!open) onClose();
   }}
@@ -89,6 +90,9 @@
     <Dialog.Overlay class="fixed inset-0 z-[59] bg-black/30 backdrop-blur-[4px]" />
     <Dialog.Content
       bind:ref={sheet}
+      onCloseAutoFocus={(event) => {
+        if (startingSession) event.preventDefault();
+      }}
       onOpenAutoFocus={(event) => {
         if (isMobileViewport()) {
           event.preventDefault();
@@ -130,7 +134,7 @@
             {:else}
               <CreateTask {primary} {stack} tasks={listed ?? snapshot} bind:hub create={start} />
             {/if}
-            {#if busy}<p role="status">{created ? 'Starting session…' : 'Creating task…'}</p>{/if}
+            {#if busy}<p role="status">Creating task…</p>{/if}
             {#if error}
               <p role="alert">{error}</p>
               {#if created}

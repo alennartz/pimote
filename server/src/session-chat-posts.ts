@@ -4,6 +4,7 @@ import type { ChatDelivery } from '../../shared/dist/index.js';
 
 export const CHAT_POST = 'pimote:chat-post';
 export const CHAT_POST_HANDLED = 'pimote:chat-post-handled';
+export const CHAT_POST_REWOUND = 'pimote:chat-post-rewound';
 export const CHAT_SHARED = 'pimote:shared-chat';
 export const CHAT_AUTHOR_INSTRUCTIONS = [
   'This conversation has multiple users.',
@@ -74,14 +75,25 @@ export function userMessageForPost(post: ChatPost): NextTurnUserMessage {
   return { role: 'user', content, timestamp, submission };
 }
 
+export function rewoundPostIds(branch: ReadonlyArray<SessionEntry>): Set<string> {
+  const ids = new Set<string>();
+  for (const entry of branch) {
+    if (entry.type === 'custom' && entry.customType === CHAT_POST_REWOUND && typeof entry.data === 'string') {
+      ids.add(entry.data);
+    }
+  }
+  return ids;
+}
+
 function chatBranch(branch: ReadonlyArray<SessionEntry>) {
   const posts = new Map<string, { entry: CustomEntry; post: ChatPost }>();
+  const rewound = rewoundPostIds(branch);
   const received = new Set<string>();
   const handled = new Set<string>();
   for (const entry of branch) {
     if (entry.type === 'custom') {
       const post = readChatPost(entry);
-      if (post) {
+      if (post && !rewound.has(post.submission.id)) {
         posts.set(post.submission.id, { entry, post });
       } else if (entry.customType === CHAT_POST_HANDLED && typeof entry.data === 'string') {
         handled.add(entry.data);
@@ -90,7 +102,7 @@ function chatBranch(branch: ReadonlyArray<SessionEntry>) {
       received.add(entry.submission.id);
     }
   }
-  return { posts, received, handled };
+  return { posts, received, handled, rewound };
 }
 
 export function stagedChatPosts(branch: ReadonlyArray<SessionEntry>): Array<ChatPost> {
@@ -104,8 +116,8 @@ function displayEntry(entry: CustomEntry | UserEntry, post: ChatPost, id = entry
 
 /** Keep each post at its transcript position, even when Pi received the batch in a different order. */
 export function projectChatEntries(entries: ReadonlyArray<SessionEntry>, branch: ReadonlyArray<SessionEntry>): ReadonlyArray<SessionEntry> {
-  const { posts, received, handled } = chatBranch(branch);
-  if (posts.size === 0) {
+  const { posts, received, handled, rewound } = chatBranch(branch);
+  if (posts.size === 0 && !rewound.size) {
     return entries;
   }
   const visible = new Set(entries.map(({ id }) => id));
@@ -118,7 +130,7 @@ export function projectChatEntries(entries: ReadonlyArray<SessionEntry>, branch:
   const projected = entries.flatMap((entry): Array<SessionEntry> => {
     if (entry.type === 'custom' && entry.customType === CHAT_POST) {
       const post = readChatPost(entry);
-      return post ? [displayEntry(entry, post, nativeIds.get(post.submission.id))] : [];
+      return post && !rewound.has(post.submission.id) ? [displayEntry(entry, post, nativeIds.get(post.submission.id))] : [];
     }
     if (entry.type === 'message' && entry.message.role === 'user' && entry.submission) {
       const source = posts.get(entry.submission.id);

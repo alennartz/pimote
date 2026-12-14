@@ -31,14 +31,13 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
         return;
       }
       invalidated = true;
-      preview = undefined;
       if (visible()) {
         void load();
       }
     }
 
     async function load(): Promise<void> {
-      if (pending || preview !== undefined) {
+      if (pending || (!invalidated && preview !== undefined)) {
         return;
       }
       unsubscribe ??= connection.onEvent(invalidate);
@@ -61,6 +60,7 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
           }
         } catch (error) {
           if (active && !invalidated) {
+            preview = undefined;
             message = error instanceof Error ? error.message : 'Session changes are unavailable.';
           }
         }

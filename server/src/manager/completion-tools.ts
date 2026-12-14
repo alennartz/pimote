@@ -64,7 +64,7 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion }: Manage
     promptSnippet: 'Accept reviewed Done work and archive its session or entire task.',
     promptGuidelines: ['Before pimote_accept_completion, review the intended scope with pimote_inspect_completion.'],
     description:
-      'Archives an idle Done session or all remaining Done sessions and removes the task checkout after safety checks. The last Done session requires task scope; changed work, connected participants and pending archives block acceptance. Returns sessionId, scope, archivedCount and taskId when applicable.',
+      'Archives an idle Done session or all remaining Done sessions and removes the task checkout after safety checks. Changed work, connected participants and pending archives block acceptance. Returns sessionId, scope, archivedCount and taskId when applicable.',
     parameters: toolObject(acceptFields),
     outputSchema: accepted,
     annotations: { destructiveHint: true },

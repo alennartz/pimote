@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
 import type { ClientRegistry, WsWorkspaceRegistry, WsRepoIndex, WsServerDependencies, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
-import { sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import { PimoteSessionManager, sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
 import { publishSubagentEvent, sendObserverEvent } from './session-slot.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import { WorkspaceListing } from './workspace-listing.js';
@@ -1765,6 +1765,40 @@ describe('observer command boundary', () => {
     expect(findEvents(second.sent, 'session_closed')).toEqual([]);
     first.handler.cleanup();
     expect([...slot.observers.keys()]).toEqual(['b']);
+  });
+
+  it('detaches an expired draft only after bash dispatch and execution finish, without closing its runtime', async () => {
+    const manager = await PimoteSessionManager.create({ roots: [], managerRoot: '/tmp/manager', port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
+    const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
+    const sessions = new Map([['session-1', slot]]);
+    let finish!: () => void;
+    const running = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const execute = vi.fn(async () => {
+      await running;
+      return { output: 'finished', exitCode: 0, cancelled: false, truncated: false };
+    });
+    mockSessionFixture(slot).executeBash = execute;
+    const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(), canExpireDraft: () => true };
+    const ctx = createTestHandler('a', { sessions, rotation });
+    ctx.sessionManager.canArchive = manager.canArchive.bind(manager);
+    await open(ctx);
+    const expire = () => ctx.handler.handleMessage(JSON.stringify({ type: 'expire_draft', sessionId: 'session-1', id: 'expire' }));
+    try {
+      const bash = ctx.handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bang', sessionId: 'session-1', command: 'sleep 1', excludeFromContext: true }));
+      await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+      await expire();
+      expect(slot.observers.has('a')).toBe(true);
+      finish();
+      await bash;
+      expect(findResponse(ctx.sent, 'bang')).toMatchObject({ success: true, data: { result: { output: 'finished' } } });
+      await expire();
+      expect(slot.observers.has('a')).toBe(false);
+      expect(sessions.get('session-1')).toBe(slot);
+    } finally {
+      await manager.dispose();
+    }
   });
 
   it('treats detach_session as a pre-attach no-op', async () => {

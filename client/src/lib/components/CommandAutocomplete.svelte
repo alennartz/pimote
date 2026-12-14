@@ -110,8 +110,10 @@
     return true;
   }
 
-  export function dismiss() {
+  export function dismiss(): boolean {
+    const wasVisible = visible && displayItems.length > 0;
     ondismiss();
+    return wasVisible;
   }
 </script>
 

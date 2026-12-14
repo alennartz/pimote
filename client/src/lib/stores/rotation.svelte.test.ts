@@ -87,6 +87,29 @@ afterEach(() => {
 });
 
 describe('personal session rotation', () => {
+  it('requests cleanup only after an empty draft has been left alone for the full delay', async () => {
+    vi.useFakeTimers();
+    snapshot.rows = [row('a', 'draft'), row('b', 'draft'), { ...row('c', 'draft'), park: { kind: 'manual' } }, row('d', 'draft')];
+    sessionRegistry.sessions.b.draftText = 'unfinished';
+    sessionRegistry.sessions.d.bashExecutions.cmd = { id: 'cmd', command: 'sleep 1', excludeFromContext: true, status: 'running', output: '' };
+    await rotation.refresh();
+    const check = () => rotation.checkUnusedDrafts();
+    const requests = () => send.mock.calls.flatMap(([command]) => (command.type === 'expire_draft' ? [command.sessionId] : []));
+    check();
+    vi.advanceTimersByTime(5 * 60_000);
+    check();
+    expect(requests()).toEqual([]);
+    sessionRegistry.sessions.d.bashExecutions.cmd.status = 'complete';
+    check();
+    vi.advanceTimersByTime(4 * 60_000);
+    check();
+    expect(requests()).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    check();
+    expect(requests()).toEqual(['d']);
+    expect(sessionRegistry.sessions.d).toBeDefined();
+  });
+
   it.each(['switch', 'home', 'back', 'overview'] as const)('releases the lock only when leaving via %s', async (destination) => {
     snapshot.rows = [{ ...row('a', 'working'), locked: true }];
     await rotation.refresh();
@@ -116,7 +139,7 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'rotation_action', action: { op: 'lock', sessionId: 'a', locked: false, leaving: true } });
   });
 
-  it.each(['before sending', 'during the countdown'])('stays in the conversation when other sessions close %s', async (when) => {
+  it.each(['before sending', 'during the countdown'])('returns to Live when other sessions close %s', async (when) => {
     vi.useFakeTimers();
     snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'working'), row('b', 'draft')] };
     await rotation.refresh();
@@ -130,11 +153,14 @@ describe('personal session rotation', () => {
     }
     if (when === 'before sending') {
       dispatchHere();
-      expect(rotation.countingDown).toBe(false);
+      expect(rotation.countingDown).toBe(true);
     }
     await vi.advanceTimersByTimeAsync(3000);
-    expect(sessionRegistry.viewedSessionId).toBe('a');
-    expect(rotation.idle).toBe(false);
+    expect(rotation.idle).toBe(true);
+    snapshot.rows = [row('a', 'working')];
+    await rotation.refresh();
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+    expect(rotation.idle).toBe(true);
   });
 
   it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
@@ -212,11 +238,11 @@ describe('personal session rotation', () => {
     expect(sessionRegistry.viewedSessionId).toBe('b');
   });
 
-  it('stays in chat when only parked or detached sessions remain', async () => {
+  it('returns to Live when only parked or detached sessions remain', async () => {
     snapshot.rows.push({ ...row('b', 'draft'), park: { kind: 'manual' } }, row('detached', 'working'));
     dispatchHere();
     await settle();
-    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(rotation.idle).toBe(true);
   });
 
   it('lands on caught up, not Home, and wakes up for Done when no Waiting items are left', async () => {
@@ -418,7 +444,7 @@ describe('personal session rotation', () => {
     expect(sessionRegistry.viewedSessionId).toBe('b');
   });
 
-  it.each(['close', 'archive', 'drop', 'session_closed'])('goes directly to the last working session after %s', async (action) => {
+  it.each(['close', 'archive', 'drop', 'session_closed'])('shows Live for the last working session after %s', async (action) => {
     sessionRegistry.removeSessionQuietly('c');
     sessionRegistry.removeSessionQuietly('d');
     snapshot.rows.push(row('b', 'working'));
@@ -433,15 +459,15 @@ describe('personal session rotation', () => {
       emit({ type: 'session_closed', sessionId: 'a', reason: 'archived' });
     }
     await settle();
-    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
-    expect(sessionRegistry.viewedSessionId).toBe('b');
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions']);
+    expect(sessionRegistry.viewedSessionId).toBeNull();
   });
 
-  it.each(['archive', 'park'] as const)('skips Live when a %s receipt arrives first and only one worker remains', async (reason) => {
+  it.each(['archive', 'park'] as const)('shows Live when a %s receipt arrives first and only one worker remains', async (reason) => {
     snapshot.rows = [row('b', 'working')];
     emit({ type: 'rotation_advance', sourceId: 'a', reason });
     await settle();
-    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions']);
   });
 
   it('ignores a pre-archive queue head and a late archive receipt while resolving the destination', async () => {
@@ -453,7 +479,7 @@ describe('personal session rotation', () => {
     snapshot.rows = [row('b', 'working')];
     stale.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } });
     await settle();
-    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions']);
   });
 
   it('respects a manual selection while the post-removal queue is loading', async () => {

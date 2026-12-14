@@ -53,7 +53,7 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-async function launch(options: { workspaces?: Array<WorkspaceInfo>; error?: string; ready?: boolean; archived?: boolean } = {}) {
+async function launch(options: { workspaces?: Array<WorkspaceInfo>; error?: string; ready?: boolean; archived?: boolean; opening?: Promise<PimoteResponse> } = {}) {
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     const ack = { id: 'ack', success: true };
     if (command.type === 'search_launcher') {
@@ -62,6 +62,9 @@ async function launch(options: { workspaces?: Array<WorkspaceInfo>; error?: stri
       return { ...ack, data: { workspaces: options.workspaces ?? [primary], tasks: [{ ...task, ready: options.ready }], sessions, archivedTasks } };
     }
     if (command.type === 'open_session') {
+      if (options.opening) {
+        return options.opening;
+      }
       if (options.error) {
         return { ...ack, success: false, error: options.error };
       }
@@ -250,20 +253,35 @@ describe('creating a session from the launcher', () => {
     expect(document.body.textContent).not.toContain('session_open_cancelled');
   });
 
-  it('hands focus to the composer before the primary workspace responds', async () => {
-    const send = await launch();
+  it.each(['primary', 'new task'])('hands focus to the composer while opening a %s from the rotation launcher', async (target) => {
+    const opening = Promise.withResolvers<PimoteResponse>();
+    await launch({ opening: opening.promise });
     openRotationLauncher();
     await vi.waitFor(() => expect(option(session.name)).toBeUndefined());
     const bar = mount(InputBar, { target: document.body });
-    const opening = Promise.withResolvers<PimoteResponse>();
     try {
-      send.mockReturnValueOnce(opening.promise);
-      option(primary.path)!.click();
+      if (target === 'primary') {
+        option(primary.path)!.click();
+      } else {
+        await query('pimote');
+        await key('ArrowDown');
+        await key('ArrowRight');
+        await key('Enter');
+        await vi.waitFor(() => expect(document.activeElement).toMatchObject({ name: 'name' }));
+        const name = document.activeElement as HTMLInputElement;
+        name.value = 'Export presets';
+        name.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        name.form!.requestSubmit();
+      }
       await vi.waitFor(() => {
         expect(document.querySelector('[role="dialog"]')).toBeNull();
         expect(sessionRegistry.viewedSessionId).toMatch(/^pending-/);
         expect(document.activeElement?.id).toBe('session-composer');
       });
+      opening.resolve({ id: 'ack', success: true, data: { sessionId: 'started' } });
+      await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('started'));
+      expect(document.activeElement?.id).toBe('session-composer');
     } finally {
       opening.resolve({ id: 'ack', success: true, data: { sessionId: 'started' } });
       await tick();

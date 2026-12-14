@@ -1,7 +1,7 @@
 import { contentText } from '@earendil-works/pi-ai';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
-import { readChatPost } from './session-chat-posts.js';
+import { readChatPost, rewoundPostIds } from './session-chat-posts.js';
 
 interface Row {
   entryId: string;
@@ -158,7 +158,7 @@ function toolResult(msg: Extract<Message, { role: 'toolResult' }>, args: ToolCal
 export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anchor: number) {
   const before: Array<Row> = [];
   const after: Array<Row> = [];
-  const posts = new Set<string>();
+  const posts = rewoundPostIds(branch);
   const reports = new Set<string>();
   const notices = new Set<string>();
   const calls = new Map<string, { entryId: string; args: ToolCall['arguments'] }>();

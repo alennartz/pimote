@@ -27,7 +27,7 @@
   let scrollTop = $state(0);
   const mobile = $derived(isMobileViewport());
   const detailed = $derived(!mobile && height >= 230 && width >= 230);
-  const labeled = $derived(!node && !detailed && height >= 54 && width >= 230 && (mobile || width < 540));
+  const labeled = $derived(!detailed && height >= 54 && (node ? !mobile && width >= 190 : width >= 230 && (mobile || width < 540)));
   const request = $derived(node ? (node.task ? textMessage(node.task) : undefined) : session && lastRequest(session));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
@@ -104,7 +104,7 @@
     <div class="compact" aria-hidden="true">
       {#if prompt}
         <div class="preview question">
-          {#if labeled}<span class="speaker">You</span>{/if}
+          {#if labeled}<span class="speaker">{node ? 'Task' : 'You'}</span>{/if}
           <span class="excerpt">{prompt}</span>
         </div>
       {/if}

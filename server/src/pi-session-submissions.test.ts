@@ -69,6 +69,26 @@ function openChatSurface(session: AgentSession, users: ReadonlyArray<string>, ro
   return surface;
 }
 
+it('rewinds a solo post for editing without replaying it alongside its replacement', async () => {
+  const { session, faux } = await openPi();
+  const surface = openChatSurface(session, ['Alice']);
+  await surface.ensureInitialized();
+  faux.setResponses([fauxAssistantMessage('First reply.'), fauxAssistantMessage('Second reply.')]);
+  const send = async (message: string, delivery: 'steer' | 'nextTurn' = 'steer') => {
+    await surface.dispatch({ type: 'submit_chat_message', delivery, message }, { username: 'Alice', clientId: 'browser' });
+    await session.waitForIdle();
+  };
+  await send('Keep this context.', 'nextTurn');
+  await send('Original.');
+  const original = (await surface.getMessages()).find((message) => message.role === 'user' && contentText(message.content) === 'Original.')!;
+  await surface.dispatch({ type: 'navigate_tree', targetId: original.entryId! });
+  expect(surface.snapshot().chat?.kickoff).toBeUndefined();
+  await send('Revised.');
+  const users = (await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content));
+  expect(users).toEqual(['Keep this context.', 'Revised.']);
+  expect(session.messages.filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual(['Revised.', 'Keep this context.']);
+});
+
 it('keeps solo input unchanged and enables the author convention when a second user joins an active run', async () => {
   const { session, faux } = await openPi();
   const users = ['Alice', 'Alice'];

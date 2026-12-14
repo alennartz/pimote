@@ -74,6 +74,19 @@ it('offers the desktop launcher shortcut only while caught up', async () => {
   }
 });
 
+it('lists parked sessions below the grid only on mobile', async () => {
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, park: { kind: 'manual' } }] };
+  await tick();
+  expect(document.body.textContent).not.toContain('Checkout');
+
+  await unmount(component);
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(document.body.textContent).toContain('Parked');
+  expect(document.body.textContent).toContain('Checkout');
+});
+
 it('moves Open next out of mobile navigation and shows queue counts when work stops', async () => {
   await unmount(component);
   vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
@@ -223,7 +236,10 @@ it('updates total cost and its color band when spending or profile preferences c
   expect(document.querySelector('[aria-label="Total cost: $30.00"]')?.getAttribute('data-band')).toBe('elevated');
 });
 
-it('adds recorded changes and usage in a large tile without reloading Git data as the agent streams', async () => {
+it.each([
+  { width: 820, height: 960, breakdown: true },
+  { width: 1800, height: 420, breakdown: false },
+])('shows changes and usage at $width × $height without reloading Git data as the agent streams', async ({ width, height, breakdown }) => {
   const send = vi.mocked(connection.send);
   send.mockResolvedValue({
     id: 'preview',
@@ -244,8 +260,8 @@ it('adds recorded changes and usage in a large tile without reloading Git data a
 
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
   await tick();
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(820);
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(960);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
   const session = sessionRegistry.sessions[root];
   session.gitBranch = 'fix/prices';
   session.contextUsage = { percent: 54, contextWindow: 200_000 };
@@ -254,6 +270,7 @@ it('adds recorded changes and usage in a large tile without reloading Git data a
   await vi.waitFor(() => expect(document.body.textContent).toContain('2 added · 3 modified'));
   expect(document.body.textContent).toContain('54% of 200k');
   expect(document.body.textContent).toContain('90% cache hit');
+  expect(document.body.textContent).toContain(breakdown ? 'Usage' : '↑50 ↓100');
   session.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'Checking the invoice' }] };
   await tick();
   expect(document.body.textContent).toContain('Checking the invoice');
@@ -299,6 +316,14 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   await tick();
   expect(chips()).toHaveLength(2);
   expect(document.querySelector('[aria-label="1 subagent"]')).not.toBeNull();
+
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(380);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(chips()).toHaveLength(3);
+  expect(Array.from(chips(), (chip) => chip.parentElement?.style.gridColumn)).toEqual(['span 1', 'span 1', 'span 2']);
 });
 
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {
@@ -331,6 +356,14 @@ it('monitors active descendants without opening them and keeps activity scoped t
 
   await unmount(component);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(180);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  const preview = document.querySelector('[aria-label="Subagents of Checkout"]');
+  expect(preview?.textContent).toMatch(/Task\s*Test refunds\s*Agent\s*read\(refunds\.ts\)/);
+  expect(connection.send).not.toHaveBeenCalled();
+
+  await unmount(component);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(640);
   component = mount(RotationIdle, { target: document.body });
   await tick();

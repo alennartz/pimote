@@ -309,7 +309,7 @@
     }}
   >
     <label for={editorInputId}>{draft.kind === 'other' ? 'Your answer' : `Note for ${draft.label} (optional)`}</label>
-    <textarea id={editorInputId} rows={mobile ? 3 : 2} bind:this={editorInput} bind:value={draft.text}></textarea>
+    <textarea id={editorInputId} class:annotation={draft.kind === 'note'} rows={mobile ? 3 : 2} bind:this={editorInput} bind:value={draft.text}></textarea>
     <div class="editor-actions">
       {#if !mobile}
         <div class="panel-hint editor-hint">
@@ -844,6 +844,10 @@
     color: var(--foreground);
     font-size: 1rem;
     resize: vertical;
+  }
+
+  .answer-editor textarea.annotation {
+    font-size: 0.9375rem;
   }
 
   .answer-editor textarea:focus-visible {
