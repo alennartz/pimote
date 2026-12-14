@@ -176,38 +176,24 @@ in speechmux and is exercised separately.
   (tap=mute, swipe-up=hangup, swipe-down=abort) drive their respective
   actions, and hangup tears down back to the chat surface. Real-speechmux end-to-end remains blocked on speechmux-repo work.
 
-### 9. Android — Assistant-callable Pimote projects
+### 9. Android — phone Drive, Android Auto and Assistant calls
 
-**What:** Pimote projects are voice-callable via Google Assistant
-("Hey Google, call <project>" or "Hey Google, call Pimote") and
-tappable from the system contact card. Boot the Android app, ensure
-`READ_CONTACTS` / `WRITE_CONTACTS` are granted, and wait ~2 s for
-the contact + shortcut sync debounce.
+1. While parked with Android Auto disconnected, open **Drive** and
+   verify it does not start a call. Choose a named open session, check
+   the workspace path, and tap the call button naming that session. Hang up.
+2. Choose **New session** and pick a workspace. If two workspaces have the
+   same name, distinguish them by their full paths. Verify the named
+   call opens a new session in the chosen workspace.
+3. Enable the **Pimote Drive** shortcut and open it from the launcher.
+   Connect Android Auto while the picker is open; neither action should
+   start a call. Check audio routing after explicitly choosing and calling.
+4. On a device with Assistant App Actions fulfillment, try a named
+   workspace shortcut and the separate "call Pimote" shortcut. The latter
+   resumes the selected open session, or calls Manager. The app should
+   not request system Contacts access.
 
-1. From the system Contacts app, locate a Pimote project contact,
-   open its card, confirm the call action button is present, tap it,
-   and observe the call dispatching through `PimoteConnectionService`
-   (the in-app `InCallActivity` opens).
-2. Say `"Hey Google, call Pimote"`. Confirm the fallback shortcut
-   resolves to the most-recently-active project and the call
-   dispatches.
-3. Say `"Hey Google, call <project name>"` for one of the top-N
-   projects (within the system shortcut cap). Confirm direct
-   resolution dispatches.
-4. Say `"Hey Google, call <utterance close to a project name>"`
-   (small mispronunciation / partial match). Confirm fuzzy-match
-   resolution dispatches.
-5. Confirm long-tail projects beyond the system shortcut cap are
-   still callable from the contact-card surface (repeat step 1
-   against an off-list project).
-
-**Why:** This journey is the integration test for the
-`android-assistant-callable-projects` topic. The unit tests cover
-`ContactsSync` / `ShortcutsSync` purely; nothing on the JVM exercises
-`TelecomManager`, `ShortcutManagerCompat`, or Assistant
-fulfillment — those need a physical device.
-
-**Driver:** manual on a physical Android device (no automation).
+**Driver:** physical Android device and head unit or Desktop Head Unit.
+See [Android Auto](../../mobile/android/README.md#android-auto).
 
 ### 10. Interactive provider login (`/login`)
 

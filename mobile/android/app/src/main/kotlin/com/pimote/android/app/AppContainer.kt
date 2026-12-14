@@ -12,7 +12,6 @@ import com.pimote.android.call.CallForegroundService
 import com.pimote.android.call.CallState
 import com.pimote.android.call.ProximityScreenLock
 import com.pimote.android.call.shouldHoldProximityLock
-import com.pimote.android.contacts.ContactSyncRunner
 import com.pimote.android.car.DriveHistory
 import com.pimote.android.car.driveKey
 import com.pimote.android.net.AccessAuthInterceptor
@@ -85,9 +84,6 @@ class AppContainer(private val appContext: Context) {
             wsClient.connect(config.pimoteOrigin, config.user)
         }
     }
-
-    val contactSyncRunner: ContactSyncRunner =
-        ContactSyncRunner(appContext, sessionRepository, applicationScope)
 
     val shortcutManagerFacade: ShortcutManagerFacade =
         AndroidShortcutManagerFacade(appContext)
@@ -246,7 +242,7 @@ class AppContainer(private val appContext: Context) {
         }
 
         // A definitive `call_bind_failed_session_not_found` ends the call as
-        // SESSION_GONE — drop the stale contact row so the dead session stops
+        // SESSION_GONE — drop the stale session so the dead session stops
         // being callable from every surface fed by [SessionRepository].
         applicationScope.launch {
             callController.state

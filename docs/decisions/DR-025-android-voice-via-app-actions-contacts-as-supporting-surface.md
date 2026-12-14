@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+App Actions remain in use. The supporting Contacts integration was retired: it did not reliably expose a callable action, and removing it eliminated the system Contacts permissions without changing App Actions.
 
 Supersedes DR-024 (Pimote contacts as Assistant-discoverable callable-MIME rows), deleted at commit `d26167d1fdf974cefb6162e3be6f33f59a4704d7`.
 

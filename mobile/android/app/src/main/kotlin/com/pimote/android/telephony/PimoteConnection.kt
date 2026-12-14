@@ -50,7 +50,7 @@ internal class PimoteConnection(
     suspend fun dispatch(
         target: SessionTarget,
         startForeground: () -> Unit,
-        describe: () -> CallPresentation,
+        describe: () -> CallPresentation?,
     ): Boolean {
         try {
             if (!ready.await()) return false
@@ -59,6 +59,10 @@ internal class PimoteConnection(
                 if (closed) return false
                 caller.ensureActive()
                 val call = describe()
+                if (call == null) {
+                    abort()
+                    return false
+                }
                 presentation = call
                 controller.startOutgoing(target, this, fromCar = call.handsFree)
                 if (!closed) {

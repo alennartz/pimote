@@ -62,6 +62,7 @@ data class SessionMeta(
     val cwd: String? = null,
     val liveStatus: String? = null,
     val loading: Boolean = false,
+    val detailsUnavailable: Boolean = false,
 )
 
 data class CallDirectory(
@@ -321,9 +322,10 @@ class SessionRepositoryImpl(
                     val prior = baseline[row.sessionId]
                     val info = byId[row.sessionId]
                     if (row.workspacePath != path || prior == null) row
-                    else if (info == null || info.archived == true) row.copy(loading = false)
+                    else if (info == null || info.archived == true) row.copy(loading = false, detailsUnavailable = true)
                     else row.copy(
                         loading = false,
+                        detailsUnavailable = false,
                         name = if (row.name == prior.name) info.name?.takeIf(String::isNotBlank) else row.name,
                         modified = info.modified,
                         created = info.created,
@@ -339,7 +341,9 @@ class SessionRepositoryImpl(
         } catch (e: Exception) {
             update(run) { current ->
                 current.copy(openSessions = current.openSessions.map {
-                    if (it.sessionId in baseline && it.workspacePath == path) it.copy(loading = false) else it
+                    if (it.sessionId in baseline && it.workspacePath == path) {
+                        it.copy(loading = false, detailsUnavailable = true)
+                    } else it
                 })
             }
             L.w("Session", "Could not load open session names", e)

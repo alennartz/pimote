@@ -1,7 +1,9 @@
 package com.pimote.android.car
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.car.app.AppInfo
 import androidx.car.app.CarAppService
 import androidx.car.app.OnDoneCallback
@@ -78,7 +80,15 @@ class CarLaunchTest {
         assertTrue(home.onGetTemplate() is SearchTemplate)
         session.onNewIntent(Intent(Intent.ACTION_MAIN))
         assertTrue(context.startCarAppIntents.isEmpty())
+        assertEquals(CallState.Idle, (app as PimoteApp).container.callController.state.value)
         host.moveToState(Lifecycle.State.DESTROYED)
+    }
+
+    @Test
+    fun `the packaged app does not request contact or sync settings permissions`() {
+        val requested = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        val contacts = setOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS, Manifest.permission.WRITE_SYNC_SETTINGS)
+        assertTrue(contacts.intersect(requested.toSet()).isEmpty())
     }
 
     private fun launch(): CallPickerScreen = CallPickerScreen(context, calls).also {

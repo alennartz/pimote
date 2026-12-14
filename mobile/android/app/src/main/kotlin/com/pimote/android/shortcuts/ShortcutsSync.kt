@@ -4,11 +4,7 @@ import com.pimote.android.session.SessionWorkspaceGroup
 import com.pimote.android.telephony.PhoneAccountRules
 
 /**
- * Pure-function derivation of the desired App Actions / dynamic-shortcut set.
- *
- * Mirrors the shape of [com.pimote.android.contacts.ContactsSync] for the
- * shortcuts surface. Implementation lives in the test-write phase as a stub;
- * later filled in to satisfy the behavioral tests.
+ * A dynamic shortcut with an App Actions capability binding.
  */
 data class DesiredShortcut(
     /** "project:<base64>" or [ShortcutsSync.FALLBACK_SHORTCUT_ID]. */

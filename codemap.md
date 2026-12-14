@@ -175,11 +175,11 @@ Published `@pimote/sdk` package for session and process-global extensions.
 
 Native Kotlin client for voice-first access and Android Auto.
 
-**Responsibilities:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, phone Drive setup and optional launcher, Compose call picker, Jetpack Telecom and WebRTC calls, Contacts and Assistant integration, server and user settings, optional network credentials
+**Responsibilities:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, explicit phone Drive destination picker and optional launcher, Jetpack Telecom and WebRTC calls, Assistant App Actions, server and user settings, optional network credentials
 
-Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
+Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `car/DriveSheet.kt` reviews a named session or workspace with identity checked by `session/DriveDestinations.kt`. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
 
-**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Jetpack Core-Telecom, Contacts, Car App and WebRTC APIs
+**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Jetpack Core-Telecom, Car App, App Actions and WebRTC APIs
 
 **Files:**
 

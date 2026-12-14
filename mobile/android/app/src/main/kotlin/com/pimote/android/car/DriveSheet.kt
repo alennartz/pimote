@@ -7,25 +7,34 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.car.app.connection.CarConnection
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,112 +42,279 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.pimote.android.R
 import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
-import com.pimote.android.shortcuts.voiceTarget
-import com.pimote.android.ui.components.PimoteButton
+import com.pimote.android.session.CallDirectory
+import com.pimote.android.session.DriveDestination
+import com.pimote.android.session.driveBlocker
+import com.pimote.android.session.driveWorkspaces
+import com.pimote.android.session.driveSessions
 import com.pimote.android.ui.contacts.ContactsViewModel
 import com.pimote.android.ui.theme.PimoteTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 internal fun Context.driveLauncher() = ComponentName(this, "$packageName.car.DriveLauncher")
 
-/** The separate launcher is opt-in. Connecting a car or opening the regular app never dials. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DriveSheet(viewModel: ContactsViewModel, onClose: () -> Unit) {
     val context = LocalContext.current
-    val colors = PimoteTheme.colors
-    val fonts = PimoteTheme.typography
-    val space = PimoteTheme.spacing
     val book by viewModel.directory.collectAsState()
     val connection by viewModel.carConnection.collectAsState()
     val ws by viewModel.wsState.collectAsState()
     val call by viewModel.call.collectAsState()
-    val projected = connection == CarConnection.CONNECTION_TYPE_PROJECTION
-    val scope = rememberCoroutineScope()
-    var placing by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var shortcut by remember {
+    val profile by viewModel.profile.collectAsState()
+    val settingsLoaded by viewModel.settingsLoaded.collectAsState()
+    var shortcut by remember(context) {
         mutableStateOf(context.packageManager.getComponentEnabledSetting(context.driveLauncher()) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
     }
-    val target = remember(book) { book.voiceTarget("") }
-    val permission = context.missingCallPermission()
-    val unavailable = when {
-        call !is CallState.Idle && call !is CallState.Ended -> "Already on a call"
-        permission != null -> "Allow $permission on your phone"
-        ws != WsState.Connected -> "Waiting for the server"
-        book.voiceSupported == false -> "Enable voice mode on your server"
-        book.voiceSupported == null || !book.profileLoaded -> "Finding your sessions…"
-        target?.loading == true -> "Checking this session…"
-        target == null -> "Open a session to start a drive call"
-        target.busy -> "Session busy · Choose another session in the car"
-        else -> null
+    var permission by remember(context) { mutableStateOf(context.missingCallPermission()) }
+    var pendingCall by remember { mutableStateOf<Job?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permission = context.missingCallPermission()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val dismiss = {
+        pendingCall?.cancel()
+        pendingCall = null
+        onClose()
     }
     ModalBottomSheet(
-        onDismissRequest = onClose,
+        onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surface,
-        contentColor = colors.ink,
+        containerColor = PimoteTheme.colors.surface,
+        contentColor = PimoteTheme.colors.ink,
     ) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = space.ml).padding(bottom = space.l),
+        DrivePicker(
+            status = DriveStatus(profile?.driveKey, settingsLoaded, ws, book, connection, call, permission),
+            shortcut = shortcut,
+            changeShortcut = { enabled ->
+                val setting = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                context.packageManager.setComponentEnabledSetting(context.driveLauncher(), setting, PackageManager.DONT_KILL_APP)
+                shortcut = enabled
+            },
+            openPermissions = {
+                dismiss()
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+            },
+            refresh = viewModel::refresh,
+            placeCall = { selection -> viewModel.startDriveCall(selection) { permission == null } },
+            trackCall = { pendingCall = it },
+            close = dismiss,
+        )
+    }
+}
+
+internal data class DriveSelection(val account: String, val destination: DriveDestination)
+
+internal data class DriveStatus(
+    val account: String?,
+    val settingsLoaded: Boolean,
+    val ws: WsState,
+    val book: CallDirectory,
+    val projection: Int?,
+    val call: CallState = CallState.Idle,
+    val permission: String? = null,
+) {
+    val directoryBlocker get() = when {
+        !settingsLoaded -> "Loading Pimote…"
+        account == null -> "Set up Pimote before you can call."
+        ws is WsState.Failed -> "Couldn’t reach Pimote. Reconnecting automatically."
+        ws is WsState.Reconnecting -> "Reconnecting to Pimote…"
+        ws == WsState.Disconnected -> "Disconnected from Pimote. Check your server settings."
+        ws == WsState.Connecting -> "Connecting to Pimote…"
+        book.voiceSupported == false -> "Voice calls aren’t enabled on this server."
+        book.voiceSupported == null || !book.profileLoaded -> "Loading open sessions…"
+        else -> null
+    }
+
+    fun callBlocker(selection: DriveSelection): String? = when {
+        account != selection.account -> "Your Pimote profile changed. Choose a destination again."
+        directoryBlocker != null -> directoryBlocker
+        call !is CallState.Idle && call !is CallState.Ended -> "Already on a call."
+        permission != null -> "Allow $permission access to call."
+        else -> book.driveBlocker(selection.destination)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DrivePicker(
+    status: DriveStatus,
+    shortcut: Boolean,
+    changeShortcut: (Boolean) -> Unit,
+    openPermissions: () -> Unit,
+    refresh: suspend () -> Unit,
+    placeCall: suspend (DriveSelection) -> Boolean,
+    trackCall: (Job?) -> Unit,
+    close: () -> Unit,
+) {
+    val colors = PimoteTheme.colors
+    val fonts = PimoteTheme.typography
+    val space = PimoteTheme.spacing
+    val scope = rememberCoroutineScope()
+    var selection by remember { mutableStateOf<DriveSelection?>(null) }
+    var newSession by remember { mutableStateOf(false) }
+    var placing by remember { mutableStateOf(false) }
+    var callFailed by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    val review = selection
+    val account = status.account
+    val book = status.book
+    val options = remember(book, newSession) { if (newSession) book.driveWorkspaces() else book.driveSessions() }
+    val duplicateNames = remember(options) { options.groupingBy { it.destination.title }.eachCount() }
+    val projection = when (status.projection) {
+        CarConnection.CONNECTION_TYPE_PROJECTION -> "Android Auto connected"
+        CarConnection.CONNECTION_TYPE_NOT_CONNECTED -> "Android Auto not connected. You can call from this phone."
+        else -> "Android Auto connection unavailable. You can call from this phone."
+    }
+    val retry = {
+        refreshing = true
+        scope.launch {
+            try {
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The workspace listing stays unavailable until a refresh succeeds.
+            } finally {
+                refreshing = false
+            }
+        }
+        Unit
+    }
+
+    key(review != null) {
+        LazyColumn(
+            Modifier.fillMaxWidth().padding(horizontal = space.ml),
+            contentPadding = PaddingValues(bottom = space.l),
             verticalArrangement = Arrangement.spacedBy(space.m),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.sm)) {
-                Icon(painterResource(R.drawable.ic_car_voice), null, Modifier.size(40.dp), tint = colors.active)
-                Column {
-                    Text("Android Auto", style = fonts.titleLarge)
-                    Text(if (projected) "Car connected" else "Try a call before you drive", style = fonts.bodyMedium,
-                        color = if (projected) colors.active else colors.inkSecondary)
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.sm)) {
+                    Icon(painterResource(R.drawable.ic_car_voice), null, Modifier.size(40.dp), tint = colors.active)
+                    Column {
+                        Text("Drive", style = fonts.titleLarge)
+                        Text(projection, style = fonts.bodyMedium, color = colors.inkSecondary)
+                    }
                 }
             }
-            Column(
-                Modifier.fillMaxWidth().background(colors.surfacePlus, RoundedCornerShape(18.dp)).padding(space.m),
-                verticalArrangement = Arrangement.spacedBy(space.s),
-            ) {
-                Text("DRIVE CALL", color = colors.indigo, style = fonts.labelMedium)
-                Text(target?.title ?: "Pimote", style = fonts.titleMedium, maxLines = 2)
-                Text(unavailable ?: if (failed) "Couldn’t place the call. Try again." else target?.detail.orEmpty(),
-                    color = if (unavailable != null || failed) colors.warning else colors.inkSecondary, style = fonts.bodyMedium)
-                if (permission != null) {
-                    PimoteButton("Open app permissions", onClick = {
-                        onClose()
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                    }, modifier = Modifier.fillMaxWidth())
+            if (review != null) {
+                item {
+                    val destination = review.destination
+                    val blocker = status.callBlocker(review)
+                    Column(verticalArrangement = Arrangement.spacedBy(space.s)) {
+                        Text(if (destination.sessionId == null) "Start a new session in" else "Resume session", style = fonts.labelMedium)
+                        Text(destination.title, style = fonts.titleMedium)
+                        Text(destination.workspacePath, style = fonts.bodyMedium, color = colors.inkSecondary)
+                        destination.sessionId?.let { Text("Session ID: $it", style = fonts.bodyMedium, color = colors.inkSecondary) }
+                        Text("Voice requests can edit files or interrupt running work.", style = fonts.bodyMedium)
+                        if (placing) {
+                            Text("Starting call…", style = fonts.bodyMedium)
+                            TextButton(onClick = close) { Text("Cancel call") }
+                        } else if (blocker != null || callFailed) {
+                            Text(blocker ?: "Couldn’t call ${destination.title}. Try again.", style = fonts.bodyMedium, color = colors.warning)
+                        }
+                        if (status.permission != null) TextButton(onClick = openPermissions) { Text("Open app permissions") }
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = blocker == null && !placing,
+                            onClick = {
+                                if (!placing) {
+                                    placing = true
+                                    callFailed = false
+                                    val attempt = scope.launch(start = CoroutineStart.LAZY) {
+                                        try {
+                                            if (placeCall(review)) {
+                                                trackCall(null)
+                                                close()
+                                            } else {
+                                                callFailed = true
+                                            }
+                                        } finally {
+                                            trackCall(null)
+                                            placing = false
+                                        }
+                                    }
+                                    trackCall(attempt)
+                                    attempt.start()
+                                }
+                            },
+                        ) { Text(destination.callActionLabel(options)) }
+                        TextButton(enabled = !placing, onClick = { selection = null; callFailed = false }) {
+                            Text("Choose another destination")
+                        }
+                    }
+                }
+            } else {
+                item { Text("Choose a destination", style = fonts.titleMedium) }
+                val blocker = status.directoryBlocker
+                if (blocker != null || account == null) {
+                    item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
-                    PimoteButton(
-                        if (projected) "Call through the car" else "Try hands-free mode",
-                        enabled = unavailable == null, isLoading = placing, leadingIcon = painterResource(R.drawable.ic_call_outlined),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            if (target != null) scope.launch {
-                                placing = true
-                                failed = !viewModel.startDriveCall(target.uri)
-                                placing = false
-                                if (!failed) onClose()
-                            }
-                        },
-                    )
+                    item {
+                        PrimaryTabRow(selectedTabIndex = if (newSession) 1 else 0) {
+                            Tab(selected = !newSession, onClick = { newSession = false }, text = { Text("Open sessions") })
+                            Tab(selected = newSession, onClick = { newSession = true }, text = { Text("New session") })
+                        }
+                    }
+                    when {
+                        newSession && (book.workspaceLoadFailed || refreshing) -> item {
+                            Text(if (refreshing) "Loading workspaces…" else "Couldn’t load workspaces.", style = fonts.bodyMedium)
+                            TextButton(enabled = !refreshing, onClick = retry) { Text("Retry") }
+                        }
+                        newSession && !book.workspacesLoaded -> item { Text("Loading workspaces…", style = fonts.bodyMedium) }
+                        options.isEmpty() -> item {
+                            Text(if (newSession) "No workspaces available." else "No open sessions. Choose New session to call a workspace.", style = fonts.bodyMedium)
+                        }
+                        else -> items(options, key = { it.destination.dialUri }) { option ->
+                            val destination = option.destination
+                            val duplicate = duplicateNames.getValue(destination.title) > 1
+                            ListItem(
+                                headlineContent = { Text(destination.title) },
+                                supportingContent = {
+                                    Column {
+                                        Text(destination.workspacePath)
+                                        if (duplicate && destination.sessionId != null) Text("Session ID: ${destination.sessionId}")
+                                        option.blocker?.let { Text(it, color = colors.warning) }
+                                    }
+                                },
+                                modifier = Modifier.clickable(enabled = option.blocker == null, role = Role.Button) {
+                                    selection = DriveSelection(account, destination)
+                                },
+                                colors = ListItemDefaults.colors(containerColor = colors.surfacePlus),
+                            )
+                        }
+                    }
                 }
-            }
-            Text("In the car, open Pimote Calls and use voice search. Say “resume”, “new in” and a workspace name, or “call Manager”.",
-                style = fonts.bodyMedium)
-            Text("Ask for a recap, give a coding task, or interrupt to change course. Say “Pimote, hang up” to finish.", style = fonts.bodyMedium)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.sm)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(space.xs)) {
-                    Text("Add Pimote Drive to your phone", style = fonts.bodyLarge)
-                    Text("While Android Auto is connected, opening this shortcut calls your current session, or Manager if none is selected. Try “Hey Google, open Pimote Drive”.",
-                        style = fonts.bodyMedium, color = colors.inkSecondary)
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = shortcut, role = Role.Switch, onValueChange = changeShortcut),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(space.sm),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(space.xs)) {
+                            Text("Pimote Drive shortcut", style = fonts.bodyLarge)
+                            Text("Open this picker from your phone’s launcher. Opening it doesn’t start a call.",
+                                style = fonts.bodyMedium, color = colors.inkSecondary)
+                        }
+                        Switch(checked = shortcut, onCheckedChange = null)
+                    }
                 }
-                Switch(checked = shortcut, onCheckedChange = { enabled ->
-                    val setting = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                    context.packageManager.setComponentEnabledSetting(context.driveLauncher(), setting, PackageManager.DONT_KILL_APP)
-                    shortcut = enabled
-                })
             }
         }
     }

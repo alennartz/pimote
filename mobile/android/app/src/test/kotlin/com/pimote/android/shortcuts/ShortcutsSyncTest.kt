@@ -137,21 +137,21 @@ class ShortcutsSyncTest {
     }
 
     @Test
-    fun `a Drive launch uses the current conversation or Manager, never an arbitrary workspace`() {
+    fun `Assistant names use exact matches and the generic shortcut resolves to the current session or Manager`() {
         val workspaces = listOf(WorkspaceMeta("/work/mail", "mail"), WorkspaceMeta("/repos/mail", "mail"))
         val book = CallDirectory(workspaces = workspaces, workspacesLoaded = true)
-        assertNull(book.voiceTarget("Pimote"))
-        assertNull(book.voiceTarget("mail"))
-        assertNull(book.voiceTarget("work"))
+        assertNull(book.assistantTarget("Pimote"))
+        assertNull(book.assistantTarget("mail"))
+        assertNull(book.assistantTarget("work"))
         val workspaceUri = "pimote:${PhoneAccountRules.workspaceHandleId("/work/mail")}"
-        assertEquals(workspaceUri, book.voiceTarget("work mail")?.uri)
+        assertEquals(workspaceUri, book.assistantTarget("work mail")?.uri)
         val manager = book.copy(managerRoot = "/manager")
-        assertEquals("pimote:${PhoneAccountRules.workspaceHandleId("/manager")}", manager.voiceTarget("")?.uri)
+        assertEquals("pimote:${PhoneAccountRules.workspaceHandleId("/manager")}", manager.assistantTarget("")?.uri)
         val opened = manager.copy(
             openSessions = listOf(SessionMeta("id", "/work/mail", "mail", "Inbox", false)),
             selectedSessionId = "id",
         )
-        assertEquals("pimote:session:id", opened.voiceTarget(ShortcutsSync.FALLBACK_PARAMETER)?.uri)
+        assertEquals("pimote:session:id", opened.assistantTarget(ShortcutsSync.FALLBACK_PARAMETER)?.uri)
     }
 
     // -------------------------------------------------------------------- diff
