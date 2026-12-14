@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "pimote-android"
 include(":app")
+include(":wear-spike")
