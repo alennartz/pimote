@@ -336,7 +336,8 @@
         focusedEntryKey = key;
         row.focus({ preventScroll: true });
       }
-      row.scrollIntoView({ behavior: target ? 'auto' : 'smooth', block: 'center' });
+      // Offscreen blocks fold and correct scrollTop, interrupting smooth scroll mid-jump.
+      row.scrollIntoView({ behavior: 'auto', block: 'center' });
     });
   }
 

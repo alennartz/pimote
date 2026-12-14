@@ -161,8 +161,10 @@ describe('MessageList rendered window', () => {
     await settle();
     flushSync();
 
-    expect(rowKeys()).toContain('m0');
-    expect(scrollIntoView).toHaveBeenCalled();
+    const prompt = container.querySelector('[data-message-key="m0"]');
+    expect(prompt).not.toBeNull();
+    expect(scrollIntoView.mock.contexts).toContain(prompt);
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'center' });
   });
 
   it('opens message actions from the author chip without jumping to the original', async () => {
