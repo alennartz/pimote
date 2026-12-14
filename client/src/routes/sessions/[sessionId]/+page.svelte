@@ -129,6 +129,24 @@
   });
   let mobileEditorActive = $derived(isMobileViewport() && activeEditorKey !== null);
 
+  const draft = $derived.by(() => {
+    const session = sessionRegistry.viewed;
+    if (isMobileViewport() || activeEditorKey || !session || sessionRegistry.viewedSubagentAttachment) return false;
+    if (!session.workspace && !session.sessionId.startsWith('pending-')) return false;
+    return (
+      !session.isRestoring &&
+      !session.isStreaming &&
+      !session.isCompacting &&
+      !session.isNavigatingTree &&
+      !session.streamingMessage &&
+      !session.chat?.kickoff &&
+      !session.chat?.pending.length &&
+      !session.pendingSteeringMessages.length &&
+      !session.messages.some((message) => message.display !== false) &&
+      !Object.keys(session.bashExecutions).length
+    );
+  });
+
   // A newly active editor must own the first screen, even when the column was
   // last left scrolled down at the session bar.
   $effect(() => {
@@ -197,10 +215,12 @@
        scroll container: the editor fills the first screen and the session bar
        plus composer sit below the fold, reachable by scrolling to the
        bottom. -->
-  <div bind:this={sessionColumnEl} class="flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
-    <div class="pan-x hidden min-w-0 shrink-0 md:block" bind:this={statusBarWrapEl}>
-      <StatusBar />
-    </div>
+  <div bind:this={sessionColumnEl} class="session-column flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
+    {#if !isMobileViewport()}
+      <div class="min-w-0 shrink-0" bind:this={statusBarWrapEl}>
+        <StatusBar />
+      </div>
+    {/if}
     <div class={mobileEditorActive ? 'hidden' : 'contents'}>
       <MobileRuntimeStatus />
     </div>
@@ -219,14 +239,49 @@
       </div>
     {/if}
     <div class={mobileEditorActive ? 'hidden' : 'relative flex min-h-0 flex-1 flex-col'}>
-      <MessageList child={sessionRegistry.viewedSubagentAttachment} />
+      {#if !draft}
+        <MessageList child={sessionRegistry.viewedSubagentAttachment} />
+      {/if}
       <RotationTransition />
     </div>
-    <InlineSelect />
-    <PendingSteeringMessages />
-    <div bind:this={sessionFooterEl} class="shrink-0 max-md:contents">
+    <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
+      {#if draft}
+        <h1>What are we working on?</h1>
+      {/if}
+      <PendingSteeringMessages />
       <ActiveSessionBar />
-      <InputBar />
+      <InputBar {draft}>
+        {#snippet beforeComposer()}
+          <InlineSelect />
+        {/snippet}
+      </InputBar>
     </div>
+    {#if draft}<div class="draft-space" aria-hidden="true"></div>{/if}
   </div>
 {/if}
+
+<style>
+  .session-column {
+    --session-column: min(852px, 100% - 32px);
+  }
+
+  @media (width >= 48rem) {
+    .session-composer {
+      width: var(--session-column);
+      margin-inline: auto;
+      padding-block: 12px 22px;
+    }
+
+    .draft-composer h1 {
+      margin-bottom: 1.25rem;
+      text-align: center;
+      font-size: clamp(1.25rem, 2vw, 1.625rem);
+      letter-spacing: -0.035em;
+      font-weight: 500;
+    }
+
+    .draft-space {
+      flex: 1.4;
+    }
+  }
+</style>

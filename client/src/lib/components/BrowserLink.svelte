@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
   import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
@@ -11,7 +12,7 @@
 
 {#if directory?.names.length}
   <a
-    href={resolve('/browser/[sessionId]', { sessionId: directory.sessionId })}
+    href={resolve(mobile ? '/browser/[sessionId]' : `/browser/[sessionId]#from=${rotation.feedbackTab}`, { sessionId: directory.sessionId })}
     target={mobile ? undefined : '_blank'}
     rel={mobile ? undefined : 'noopener noreferrer'}
     title={label}

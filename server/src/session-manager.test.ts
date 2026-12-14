@@ -541,7 +541,7 @@ describe('PimoteSessionManager — idle reaper', () => {
     vi.useRealTimers();
   });
 
-  const changes = ['observer', 'working', 'navigation', 'bash', 'dispatch', 'chat', 'fresh', 'call', 'extension', 'replacement', 'eligible'];
+  const changes = ['observer', 'working', 'navigation', 'bash', 'dispatch', 'chat', 'fresh', 'call', 'scheduled', 'extension', 'replacement', 'eligible'];
 
   it.each(changes)('rechecks queued reap: %s', async (change) => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
@@ -558,8 +558,14 @@ describe('PimoteSessionManager — idle reaper', () => {
     );
     await Promise.resolve();
     let activeCall = false;
-    manager.startIdleCheck(300_000, () => activeCall);
+    let scheduled = false;
+    manager.startIdleCheck(
+      300_000,
+      () => activeCall,
+      (id) => scheduled && id === 'queued',
+    );
     await vi.advanceTimersByTimeAsync(60_000);
+    scheduled = change === 'scheduled';
     if (change === 'observer') {
       slot.observers.set('client', {} as SessionObserver);
     }

@@ -136,6 +136,8 @@
 
   onMount(() => {
     const stopPushSubscription = pushSubscription.start();
+    const stopFeedback = rotation.listenForFeedback();
+    const draftCheck = setInterval(() => rotation.checkUnusedDrafts(), 60_000);
 
     // A window opened from a notification must wait until persisted sessions
     // finish restoring before it adopts the notification's owner. The URL is
@@ -275,6 +277,8 @@
     }
 
     return () => {
+      stopFeedback?.();
+      clearInterval(draftCheck);
       stopPushSubscription();
       connection.disconnect();
       viewport?.removeEventListener('resize', scheduleAppHeightUpdate);

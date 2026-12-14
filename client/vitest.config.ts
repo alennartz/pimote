@@ -14,6 +14,8 @@ export default defineConfig({
     alias: {
       '@pimote/shared': path.resolve(__dirname, '../shared/dist/index.js'),
       '$app/env': path.resolve(__dirname, 'src/test/mocks/app-environment.ts'),
+      '$app/navigation': path.resolve(__dirname, 'src/test/mocks/app-navigation.ts'),
+      '$app/state': path.resolve(__dirname, 'src/test/mocks/app-state.ts'),
       '$app/paths': path.resolve(__dirname, 'src/test/mocks/app-paths.ts'),
     },
   },

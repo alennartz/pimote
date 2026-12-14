@@ -48,6 +48,58 @@ export function isFailedOutcome(outcome: SubagentAgentOutcome): boolean {
   return outcome === 'errored' || outcome === 'dead';
 }
 
+export function hasSubagentRenderer({ data }: PimoteSubagentPresentation): boolean {
+  return !['send', 'respond', 'message_received'].includes(data.operation);
+}
+
+export function boardPostLabel({ data, state }: PimoteSubagentPresentation): string {
+  if (data.operation !== 'board_post') {
+    return '';
+  }
+  const board = `${data.parameters.board ?? 'team'} board`;
+  if (state === 'active') {
+    return `Posting to ${board}…`;
+  }
+  if (state === 'aborted') {
+    return `Post to ${board} interrupted`;
+  }
+  if (state === 'error' || data.result.error) {
+    return `Failed to post to ${board}`;
+  }
+  return `Posted to ${board}${data.result.sequence ? ` · #${data.result.sequence}` : ''}`;
+}
+
+export function subagentRowTitle(presentation: PimoteSubagentPresentation, agentCount: number): string {
+  const { data, state } = presentation;
+  const active = state === 'active';
+  switch (data.operation) {
+    case 'delegation': {
+      const count = data.result.children.length || data.parameters.agents.length;
+      const number = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][count] ?? count;
+      if (!count || subagentCardFailed(presentation) || subagentCardInterrupted(presentation)) {
+        return 'Delegate tasks';
+      }
+      return `${active ? 'Delegating' : 'Delegated'} to ${number} ${count === 1 ? 'agent' : 'agents'}`;
+    }
+    case 'completion':
+      return 'Reported back';
+    case 'board_read':
+      return active ? 'Reading team board' : 'Read team board';
+    case 'board_wait':
+      return active ? 'Waiting for team updates' : 'Waited for team updates';
+    case 'await':
+      return `${active ? 'Waiting' : 'Waited'} for${agentCount === 0 ? ' agents' : agentCount === 1 ? '' : ` ${agentCount} agents`}`;
+    case 'interrupt':
+      return 'Interrupt agents';
+    case 'teardown':
+      return 'Remove agents';
+    case 'resurrect':
+      return 'Restore agents';
+    default:
+      return subagentCardTitle(presentation);
+  }
+}
+
 export function subagentCardTitle(presentation: PimoteSubagentPresentation): string {
   const data = presentation.data;
   if (data.operation === 'delegation') {
@@ -55,12 +107,6 @@ export function subagentCardTitle(presentation: PimoteSubagentPresentation): str
   }
   if (data.operation === 'completion') {
     return 'agent';
-  }
-  if (data.operation === 'message_received') {
-    return data.parameters.expectResponse ? 'request' : 'message';
-  }
-  if (data.operation === 'respond') {
-    return 'response';
   }
   if (data.operation === 'board_mention') {
     return 'mention';
@@ -97,9 +143,6 @@ export function subagentCardFailed(presentation: PimoteSubagentPresentation): bo
 export function subagentCardStatus(presentation: PimoteSubagentPresentation): string {
   const data = presentation.data;
   if (presentation.state === 'active') {
-    if (data.operation === 'send') {
-      return `${data.result.phase}…`;
-    }
     if (data.operation === 'board_read') {
       return 'reading…';
     }
@@ -144,15 +187,8 @@ export function subagentCardStatus(presentation: PimoteSubagentPresentation): st
       return data.result.affectedAgents.some((agent) => agent.state === 'running') ? 'running' : 'restored';
     case 'await':
       return data.result.interrupted ? 'interrupted' : 'completed';
-    case 'send':
-      if (data.result.error) {
-        return 'failed';
-      }
-      return data.result.response ? 'replied' : 'sent';
-    case 'respond':
-      return data.result.error ? 'failed' : 'replied';
-    case 'message_received':
-      return 'received';
+    default:
+      return presentation.state;
   }
 }
 
@@ -192,14 +228,6 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
     }
     case 'delegation':
       return nonRoot(data.result.children.map(({ path, persona }) => (persona === undefined ? { path } : { path, persona })));
-    case 'send': {
-      const target = data.parameters.target ?? (data.parameters.to === 'parent' && presentation.path.length > 0 ? presentation.path.slice(0, -1) : undefined);
-      return [target === undefined ? { label: data.parameters.to } : { path: target }];
-    }
-    case 'message_received':
-      return [{ path: data.parameters.from }];
-    case 'respond':
-      return data.parameters.to === undefined ? [] : [{ path: data.parameters.to }];
     case 'await':
       if (data.result.statuses.length > 0) {
         return nonRoot(data.result.statuses.map(({ path }) => ({ path })));
@@ -212,6 +240,8 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
     case 'teardown':
     case 'resurrect':
       return nonRoot(lifecycleAgents(presentation).map(({ path }) => ({ path })));
+    default:
+      return [];
   }
 }
 
@@ -237,10 +267,6 @@ export function subagentCardDetail(presentation: PimoteSubagentPresentation): st
       return presentation.state === 'active' ? 'Mention or child notice' : (data.result.error ?? data.result.explanation ?? '');
     case 'delegation':
       return data.result.children[0]?.task ?? data.parameters.agents[0]?.task ?? '';
-    case 'send':
-    case 'message_received':
-    case 'respond':
-      return data.parameters.message;
     case 'completion':
       return data.result.error ?? data.result.output ?? '';
     case 'await':
@@ -257,5 +283,7 @@ export function subagentCardDetail(presentation: PimoteSubagentPresentation): st
         return '';
       }
       return data.result.affectedAgents.length === 1 ? 'session restored' : `${data.result.affectedAgents.length} sessions restored`;
+    default:
+      return '';
   }
 }

@@ -37,6 +37,7 @@ import { listExternalPiWorkingDirectories } from './takeover.js';
 import { createCodeWorkspace } from './workspace-create.js';
 import { seedManagerRoot } from './manager/index.js';
 import type { ManagerToolContext, SessionArchiveOutcome, SessionResumeOutcome } from './manager/index.js';
+import { createAskManagerExtension } from './manager/ask-manager.js';
 import { createManagerExtension, createManagerThemePort } from './manager/index.js';
 import { createPimoteDocsExtension } from './pimote-docs/index.js';
 import { PushNotificationService } from './push-notification.js';
@@ -316,6 +317,7 @@ export async function main(options: StartOptions = {}) {
       return service && service.isEnabled() ? createAppsExtension({ service }) : undefined;
     },
     managerExtensionFactory,
+    askManagerFactory: createAskManagerExtension((message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message)),
     taskWorkspaces,
     rotationFacts,
     rotationDispatch: (id, users) => {
@@ -393,6 +395,19 @@ export async function main(options: StartOptions = {}) {
   };
   const rotation = new Rotation({
     profiles: userProfiles,
+    async scheduleFollowUp(user, source, workspacePath, message) {
+      if (!taskWorkspaces.getByPath(workspacePath)) {
+        await repoIndex.runOpenHooks(workspacePath);
+      }
+      const sessionId = await sessionManager.openSession(workspacePath);
+      try {
+        await userProfiles.linkFollowUp(user, { sessionId, workspacePath }, source, message);
+      } catch (error) {
+        await sessionManager.closeSession(sessionId);
+        throw error;
+      }
+      WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user);
+    },
     facts: rotationFacts,
     tasks: activeTasks,
     participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
@@ -512,10 +527,11 @@ export async function main(options: StartOptions = {}) {
           );
           const message = firstMessage?.trim();
           if (message) {
-            sessionManager
-              .getSession(sessionId)
-              ?.session.prompt(message)
-              .catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
+            const target = sessionManager.getSession(sessionId);
+            if (!target) {
+              throw new Error('Session closed before the first message could be sent.');
+            }
+            target.session.prompt(message).catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
           }
           return sessionId;
         } finally {
@@ -921,10 +937,49 @@ export async function main(options: StartOptions = {}) {
 
   await configRuntime.startWatching();
 
+  async function followUpSession(workspacePath: string, sessionId: string) {
+    const live = sessionManager.getSession(sessionId);
+    if (live) {
+      return live.session;
+    }
+    const file = await sessionRecords.resolveSessionPath(workspacePath, sessionId);
+    if (file && sessionMetadataStore.isArchived(file)) {
+      throw new Error('Follow-up is archived');
+    }
+    await sessionManager.openSession(workspacePath, file, sessionId);
+    const slot = sessionManager.getSession(sessionId);
+    if (!slot) {
+      throw new Error('Follow-up session unavailable');
+    }
+    return slot.session;
+  }
+
+  userProfiles.onFollowUp = (user, { workspacePath, sessionId }, message) => {
+    void followUpSession(workspacePath, sessionId)
+      .then((session) => session.prompt(message))
+      .catch((error: unknown) => {
+        console.error('[rotation] Follow-up failed', error);
+        WsHandler.sendToUser(managerClientRegistryRef.current, user, { type: 'rotation_error', message: 'Could not start follow-up: ' + message.slice(0, 80) });
+      });
+  };
+  // Recreate fileless drafts before clients try to restore their open sessions.
+  for (const { name } of userProfiles.summaries()) {
+    for (const { sessionId, followUp } of userProfiles.schedule(name)) {
+      if (!followUp) {
+        continue;
+      }
+      const ref = userProfiles.get(name).find((item) => item.sessionId === sessionId);
+      if (ref) {
+        await followUpSession(ref.workspacePath, sessionId).catch((error: unknown) => console.warn('[rotation] Could not restore follow-up', error));
+      }
+    }
+  }
+
   // Start idle session reaping while no observers or voice call holders remain.
   sessionManager.startIdleCheck(
     () => configRuntime.snapshot().idleTimeout,
     (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
+    (sessionId) => userProfiles.hasFollowUp(sessionId),
   );
 
   const host = options.loopback ? '127.0.0.1' : undefined;

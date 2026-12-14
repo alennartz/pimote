@@ -124,7 +124,12 @@ it('picks a parent and an area from different live frames and retries the origin
     pointer('pointerup', 30, 50);
     await tick();
     await type('Simplify');
-    await click('Send 2');
+    const editor = queryHtml(document, 'textarea');
+    const enter = (shiftKey: boolean) => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true }));
+    expect(enter(true)).toBe(true);
+    expect(deliver).not.toHaveBeenCalled();
+    expect(enter(false)).toBe(false);
+    await tick();
     await tick();
     expect(document.body.textContent).toContain('Offline');
     await click('Send 2');

@@ -493,7 +493,8 @@ describe('read-only transcript route', () => {
         expect(document.activeElement?.textContent).toContain('Inspecting files');
       });
       const headers = [...target.querySelectorAll<HTMLButtonElement>('.tool-header')];
-      expect(headers.every((header) => header.textContent?.includes('completed'))).toBe(true);
+      expect(headers[0].textContent).toContain('completed');
+      expect(headers[1].textContent).toContain('Error');
       expect(getComputedStyle(headers[0]).pointerEvents).not.toBe('none');
       expect(headers[1].closest('.tool-error')).not.toBeNull();
       headers.forEach((header) => header.click());
@@ -579,7 +580,7 @@ describe('read-only transcript route', () => {
       await tick();
       expect(rows[0].querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe(firstImage);
       expect(rows[0].querySelector('.tool-error')).not.toBeNull();
-      expect(rows[0].textContent).toContain('completed');
+      expect(rows[0].textContent).toContain('Error');
       expect(rows[0].querySelector('.assistant-cost')?.textContent).toContain('$0.10');
       expect(rows[0].textContent).not.toContain('Second output');
       expect(rows[1].querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe(secondImage);

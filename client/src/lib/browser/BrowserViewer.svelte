@@ -267,11 +267,18 @@
         bind:value={text}
         onkeydown={(e) => {
           if (e.key === 'Escape') cancel();
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
+          if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            save();
+          } else if (!isMobileViewport() && !e.altKey) {
+            e.preventDefault();
+            if (text.trim()) void send();
+          }
         }}></textarea>
     </section>
   {:else if notes.length}
-    <div class="notes">
+    <div class="notes pan-x">
       {#each notes as note (note.number)}
         <button
           disabled={sending}
@@ -580,9 +587,6 @@
     border: 1px solid var(--border);
     resize: none;
     font-size: 14px;
-  }
-  .notes {
-    overflow: auto;
   }
   .notes button {
     max-width: min(250px, 75%);

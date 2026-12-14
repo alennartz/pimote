@@ -675,8 +675,16 @@ export interface ListChangeHistoriesCommand extends CommandBase {
 
 export interface GetChangeHistoryPreviewCommand extends CommandBase {
   type: 'get_change_history_preview';
+  details?: boolean;
   sessionId: string;
   childSessionId?: string;
+}
+
+export interface ChangeHistoryPreviewDetails {
+  addedLines: number;
+  removedLines: number;
+  unknownLines: boolean;
+  files: ReadonlyArray<Pick<ChangeHistoryFile, 'path' | 'oldPath' | 'status' | 'added' | 'removed'>>;
 }
 
 export interface ChangeHistoryBranchPreview {
@@ -684,6 +692,8 @@ export interface ChangeHistoryBranchPreview {
   repoIds?: ReadonlyArray<string>;
   repositories: ReadonlyArray<{
     label: string;
+    branch?: string | null;
+    details?: ChangeHistoryPreviewDetails;
     counts: Pick<ChangeHistoryCounts, 'addedFiles' | 'modifiedFiles' | 'deletedFiles' | 'renamedFiles' | 'unknownContents'> | null;
   }>;
 }
@@ -1072,6 +1082,12 @@ export interface OpenSessionResponseData {
  *  connections detach from the session; other users' links are untouched. */
 export interface DetachSessionCommand extends CommandBase {
   type: 'detach_session';
+  sessionId: string;
+}
+
+/** Request a guarded user-level detach, never runtime disposal. */
+export interface ExpireDraftCommand extends CommandBase {
+  type: 'expire_draft';
   sessionId: string;
 }
 
@@ -1655,6 +1671,7 @@ export type PimoteCommand =
   | ListSessionsCommand
   | OpenSessionCommand
   | DetachSessionCommand
+  | ExpireDraftCommand
   | CloseSessionCommand
   | ListUsersCommand
   | ListSessionInviteesCommand

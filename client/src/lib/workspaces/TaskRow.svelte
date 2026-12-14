@@ -16,7 +16,6 @@
   import SessionItem from '#lib/components/SessionItem.svelte';
   import { rotationGesture } from '#lib/components/rotation-gesture.js';
   import { Button } from '#lib/components/ui/button/index.js';
-  import { formatRelativeTime } from '#lib/format-relative-time.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import { showHome } from '#lib/home/navigation.svelte.js';
   import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
@@ -77,7 +76,7 @@
   }
 </script>
 
-<div class="border-b {expanded ? 'bg-sidebar/70 rounded-lg' : ''}">
+<div class="border-b {expanded ? 'bg-home-expanded rounded-lg' : ''}">
   <div class="flex items-center">
     <button
       class="hover:bg-foreground/5 flex min-h-[60px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-0.5 py-3 text-left text-[15px] select-none md:gap-2.5 md:px-2 md:py-2.5 md:text-sm"
@@ -96,7 +95,6 @@
             · <span class="text-status-connected font-medium">Ready</span>{/if}
         </span>
       </span>
-      <span class="text-muted-foreground w-16 shrink-0 text-right text-xs max-md:hidden">{formatRelativeTime(new Date(task.lastActivity).toISOString())}</span>
     </button>
     {#if archived}
       <button

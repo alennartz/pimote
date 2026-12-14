@@ -124,7 +124,7 @@
 </script>
 
 <div
-  class="absolute right-1.5 bottom-1.5 flex items-stretch rounded-lg {disabled
+  class="flex items-stretch rounded-lg max-md:absolute max-md:right-1.5 max-md:bottom-1.5 md:ml-1 md:min-h-[33px] {disabled && mobile
     ? 'text-muted-foreground'
     : streaming
       ? 'bg-status-streaming text-primary-foreground'
@@ -133,7 +133,7 @@
   <button
     bind:this={primary}
     type="button"
-    class="relative flex items-center justify-center rounded-lg p-1.5 transition-colors enabled:hover:bg-black/10 enabled:active:bg-black/20 disabled:cursor-not-allowed disabled:opacity-50"
+    class="relative flex items-center justify-center rounded-lg p-1.5 transition-colors enabled:hover:bg-black/10 enabled:active:bg-black/20 disabled:cursor-not-allowed disabled:opacity-50 md:px-3 md:text-xs md:font-semibold"
     class:touch-none={mobile && Boolean(alternate)}
     class:rounded-r-none={!mobile && Boolean(alternate)}
     onpointerdown={onPointerDown}
@@ -148,7 +148,7 @@
     aria-label={title}
   >
     <span class:nudge={nudge && mobile && Boolean(alternate)} onanimationend={() => (nudge = false)}>
-      {#if streaming}<MessageSquare class="size-5" aria-hidden="true" />{:else}<Send class="size-5" aria-hidden="true" />{/if}
+      {#if !mobile}{title}{:else if streaming}<MessageSquare class="size-5" aria-hidden="true" />{:else}<Send class="size-5" aria-hidden="true" />{/if}
     </span>
   </button>
   {#if mobile && swipe && swipe.phase !== 'rest'}

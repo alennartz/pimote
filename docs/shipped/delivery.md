@@ -2,11 +2,13 @@
 
 Two tools put files in front of the reader: `pimote_static_host` serves an HTML bundle as a page, and `pimote_send_file` offers a one-shot download. Both belong to extensions that load in every session.
 
-`static-reports.md` covers how to design a report.
+`static-reports.md` covers how to design reports and mockups.
 
 ## Show a chart or metric cards in chat
 
 Write a fenced block directly between paragraphs in an assistant answer. Charts and cards grow as complete entries arrive. Put the title, type and column names before the data so readers can see the first entries immediately. Diffs stream as code until the first patch lines are available. Mermaid shows its source until the fence closes. Introduce the question before the block and explain the takeaway after it. To show the syntax literally, wrap the example in a four-backtick Markdown fence.
+
+For data visualizations, prefer inline charts and metric cards over standalone reports. Pimote draws them from data in the transcript without files, HTML, or panel entries.
 
 ````markdown
 The build finished sooner after we enabled caching.
@@ -92,6 +94,10 @@ Mermaid diagrams render locally as static images. Omit front matter, configurati
 ```
 
 Use one file per unified diff and include hunk headers. Readers can switch between unified, split and source views. Displaying a diff never applies it.
+
+## Explore designs with mockups
+
+For UI/UX brainstorming, visual design exploration, or layout proposals, use `pimote_static_host` to show high-fidelity mockups without waiting for a report request. Prefer showing alternatives side by side or with a switch over describing them in prose or ASCII diagrams.
 
 ## Host a report
 
@@ -201,6 +207,7 @@ A click that finds the source missing consumes the offer and answers `404`. Offe
 | Intent                         | Tool                                 |
 | ------------------------------ | ------------------------------------ |
 | A report to read or to share   | `pimote_static_host`                 |
+| UI/UX or layout alternatives   | `pimote_static_host`                 |
 | A chart or key figures in chat | `chart` or `metrics` Markdown fence  |
 | A custom interactive page      | `pimote_static_host`                 |
 | An artifact to save or upload  | `pimote_send_file`                   |

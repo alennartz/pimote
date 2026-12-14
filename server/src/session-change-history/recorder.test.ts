@@ -116,6 +116,26 @@ describe('session change recorder', () => {
     expect(await service.branchPreview('owner', 'missing')).toBeNull();
   }, 30_000);
 
+  it('bounds file previews but totals every recorded change, ignoring later workspace edits', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const service = recorder();
+    await service.ensureBaseline('owner', repo);
+    for (let i = 0; i < 12; i++) {
+      await writeFile(join(repo, `new-${i}.txt`), 'one\ntwo\n');
+    }
+    await rm(join(repo, 'file.txt'));
+    await service.capture('owner', { sessionId: 'owner', messageEntryId: 'edit' }, { cwd: repo });
+    await writeFile(join(repo, 'file.txt'), 'restored\n');
+    const preview = await service.branchPreview('owner', undefined, true);
+    expect(preview?.repositories[0]).toMatchObject({
+      branch: 'main',
+      counts: { addedFiles: 12, deletedFiles: 1 },
+      details: { addedLines: 24, removedLines: 1, unknownLines: false },
+    });
+    expect(preview?.repositories[0].details?.files).toHaveLength(6);
+  }, 30_000);
+
   it('retains a trusted child start locator for root and outside turn anchors', async () => {
     const root = join(tempDir, 'root');
     const outside = join(tempDir, 'outside');

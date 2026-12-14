@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { archivePark } from '../../shared/dist/index.js';
 import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -8,6 +9,7 @@ type Advance = Extract<RotationEvent, { type: 'rotation_advance' }>;
 type Tasks = RotationSnapshot['tasks'];
 interface RotationPorts {
   profiles: UserProfiles;
+  scheduleFollowUp?(user: string, source: string, path: string, message: string): Promise<void>;
   facts: { get(id: string): RotationFact | undefined };
   tasks(): Tasks;
   cleanup: {
@@ -31,11 +33,15 @@ const priority = { waiting: 0, done: 1, working: 2, draft: 3 };
 function order(a: RotationRow, b: RotationRow) {
   return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
 }
-function expired(park: RotationPark, active: ReadonlySet<string>, now: number) {
-  if (park.kind === 'until') {
-    return park.at <= now;
+function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {
+  if (!park || !('taskIds' in park)) {
+    return park;
   }
-  return park.kind === 'tasks' && park.taskIds.every((id) => !active.has(id));
+  const taskIds = park.taskIds.filter((id) => active.has(id));
+  if (taskIds.length === park.taskIds.length) {
+    return park;
+  }
+  return archivePark(park.kind === 'mixed' ? park.sessionIds : [], taskIds);
 }
 
 /** Session facts are shared. Navigation receipts and deferrals belong to one profile. */
@@ -47,6 +53,11 @@ export class Rotation {
   private readonly users: UserProfiles;
   constructor(private readonly ports: RotationPorts) {
     this.users = ports.profiles;
+  }
+
+  canExpireDraft(user: string, id: string): boolean {
+    const pref = this.users.schedule(user).find((row) => row.sessionId === id);
+    return this.ports.facts.get(id)?.phase === 'draft' && !pref?.park && !pref?.locked && !this.archivesFor(new Set([id])).length;
   }
 
   private invalidate(user: string) {
@@ -94,8 +105,9 @@ export class Rotation {
     for (const { name } of this.users.summaries()) {
       // Capture a one-shot release even if the task is restored before the next visit.
       for (const pref of this.users.schedule(name)) {
-        if (pref.park?.kind === 'tasks' && expired(pref.park, active, Date.now())) {
-          writes.push(this.users.scheduleSession(name, { ...pref, park: undefined }));
+        const park = releaseArchivedTasks(pref.park, active);
+        if (park !== pref.park) {
+          writes.push(this.users.scheduleSession(name, { ...pref, park }));
         }
       }
       this.invalidate(name);
@@ -151,8 +163,9 @@ export class Rotation {
     const preferences = new Map(this.users.schedule(user).map((x) => [x.sessionId, x]));
     const writes: Array<Promise<void>> = [];
     for (const [id, pref] of preferences) {
-      if (pref.park && expired(pref.park, active, now)) {
-        const next = { ...pref, park: undefined };
+      const park = pref.park?.kind === 'until' && pref.park.at <= now ? undefined : releaseArchivedTasks(pref.park, active);
+      if (park !== pref.park) {
+        const next = { ...pref, park };
         preferences.set(id, next);
         writes.push(this.users.scheduleSession(user, next));
       }
@@ -180,6 +193,7 @@ export class Rotation {
         since: fact?.since ?? 0,
         revision: fact?.revision ?? '',
         park: pref?.park,
+        followUp: pref?.followUp,
         locked: pref?.locked,
         task: summaries.get(workspacePath),
       };
@@ -237,6 +251,14 @@ export class Rotation {
       }
       throw new Error('Open this session first');
     }
+    if (action.op === 'follow_up') {
+      if (!this.ports.scheduleFollowUp) {
+        throw new Error('Scheduling is unavailable');
+      }
+      await this.ports.scheduleFollowUp(user, sessionId, ref.workspacePath, action.message.trim());
+      this.invalidate(user);
+      return;
+    }
     if (action.op === 'archive') {
       return this.archive(user, ref.workspacePath, action);
     }
@@ -253,10 +275,10 @@ export class Rotation {
       return;
     }
     const { park } = action;
-    if (park?.kind === 'sessions' && !park.sessionIds.every((id) => id !== sessionId && this.users.hasOpenSession(user, id))) {
+    if (park && 'sessionIds' in park && !park.sessionIds.every((id) => id !== sessionId && this.users.hasOpenSession(user, id))) {
       throw new Error('Choose other open sessions');
     }
-    if (park?.kind === 'tasks') {
+    if (park && 'taskIds' in park) {
       const choices = new Set(
         this.ports
           .tasks()
@@ -270,7 +292,7 @@ export class Rotation {
     if (park?.kind === 'until' && park.at <= Date.now()) {
       throw new Error('Choose a time in the future');
     }
-    await this.users.scheduleSession(user, { ...pref, park: park ?? undefined });
+    await this.users.scheduleSession(user, { ...pref, park: park ?? undefined, followUp: undefined });
     this.scheduleWake(user);
     this.invalidate(user);
     if (park) {

@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentAgentStatus, SubagentResurrectItem, SubagentUsage } from '@pimote/shared';
   import type { ComponentProps } from 'svelte';
-  import { formatTokenCount } from '#lib/session-summary.js';
-  import { formatCacheHitRate } from '#lib/usage-summary.js';
+  import SubagentCost from './SubagentCost.svelte';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import { formatCompactToolDuration, formatToolDuration } from '#lib/tool-call-rendering.js';
   import { sessionRegistry, type SubagentResurrectionDraft } from '#lib/stores/session-registry.svelte.js';
@@ -12,21 +11,22 @@
     boardMemberPath,
     lifecycleAgents,
     outcomeLabel,
-    subagentCardDetail,
+    boardPostLabel,
     subagentCardError,
     subagentCardFailed,
     subagentCardInterrupted,
     subagentCardReferences,
     subagentCardStatus,
-    subagentCardTitle,
+    subagentRowTitle,
     type SubagentLifecycleAgent,
+    type SubagentCardReference,
   } from '#lib/subagent-card.js';
   import AgentChip from './AgentChip.svelte';
   import SubagentMarkdown from './SubagentMarkdown.svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
   import CheckCircle from '@lucide/svelte/icons/check-circle-2';
-  import ExternalLink from '@lucide/svelte/icons/external-link';
+  import MessageSquare from '@lucide/svelte/icons/message-square';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import Lock from '@lucide/svelte/icons/lock';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -52,12 +52,14 @@
     durationMs = undefined,
     foldWhenOffscreen = false,
     readOnly = false,
+    boardLabelInHeader = false,
     embedded,
   }: {
     presentation: PimoteSubagentPresentation;
     rootSessionId?: string;
     durationMs?: number;
     readOnly?: boolean;
+    boardLabelInHeader?: boolean;
     /** Fold the settled card once it scrolls fully out of view. */
     foldWhenOffscreen?: boolean;
     embedded?: { expanded: boolean; onToggle: () => void };
@@ -72,17 +74,9 @@
 
   let data = $derived(presentation.data);
   let active = $derived(presentation.state === 'active');
-  let title = $derived(subagentCardTitle(presentation));
   let status = $derived(subagentCardStatus(presentation));
   let headerOutcome = $derived(data.operation === 'completion' ? data.result.state : undefined);
-  let references = $derived(subagentCardReferences(presentation));
-  let messageRoute = $derived(
-    data.operation === 'board_post' || data.operation === 'board_mention' || data.operation === 'send' || data.operation === 'message_received' || data.operation === 'respond',
-  );
-  let headerReferences = $derived(references.slice(0, 2));
-  let extraReferenceCount = $derived(Math.max(0, references.length - headerReferences.length));
   let resultError = $derived(subagentCardError(presentation));
-  let detail = $derived((subagentCardDetail(presentation) || resultError || '').replace(/\s+/g, ' ').trim());
   let unreportedFailure = $derived(presentation.state === 'error' && resultError === undefined);
   let effectiveDurationMs = $derived(durationMs ?? measuredDurationMs);
   let durationText = $derived(effectiveDurationMs === undefined ? '' : ` · ${embedded ? formatCompactToolDuration(effectiveDurationMs) : formatToolDuration(effectiveDurationMs)}`);
@@ -151,6 +145,11 @@
     return agents.length > 0 ? agents : requestedAwaitPaths.map((path) => ({ path }));
   });
   let awaitedAgentsByPath = $derived(new Map(awaitedAgents.map((agent) => [agent.path.join('/'), agent])));
+  let title = $derived(subagentRowTitle(presentation, awaitedAgents.length));
+  let references = $derived<SubagentCardReference[]>(data.operation === 'await' ? awaitedAgents.map(({ path }) => ({ path })) : subagentCardReferences(presentation));
+  let headerReferences = $derived(expanded && data.operation !== 'completion' && !(data.operation === 'await' && awaitedAgents.length === 1) ? [] : references.slice(0, 2));
+  let extraReferenceCount = $derived(expanded ? 0 : Math.max(0, references.length - headerReferences.length));
+  let usageAgents = $derived(data.operation === 'completion' ? [data.result] : data.operation === 'await' ? awaitedAgents : agents);
 
   $effect(() => {
     if (activeAwait) lastAwaitAgents = liveAwaitAgents;
@@ -185,12 +184,6 @@
   function toggle(): void {
     if (embedded) embedded.onToggle();
     else cardExpanded = !cardExpanded;
-  }
-
-  function usageLabel(usage: SubagentUsage): string {
-    const cacheRate = formatCacheHitRate(usage);
-    const cacheText = cacheRate ? ` · cache: ${cacheRate}` : '';
-    return `↑${formatTokenCount(usage.input)} ↓${formatTokenCount(usage.output)}${cacheText} · $${usage.cost.toFixed(4)} · ${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`;
   }
 
   function canOpenAgentView(path: AgentPath, sessionId?: string): boolean {
@@ -260,16 +253,23 @@
   {/if}
 {/snippet}
 
-{#snippet messageIdentity(path: AgentPath, persona?: string)}
-  {@render agentIdentity({ path, rootSessionId, persona, name: path.length === 0 ? 'Root' : undefined, leading: path.length === 0 ? 'bot' : 'status' }, canOpenAgentView(path))}
+{#snippet agentLink(path: AgentPath, persona?: string, created = false)}
+  {@render agentIdentity(
+    { path, rootSessionId, persona, name: path.length === 0 ? 'Root' : undefined, leading: 'bot' },
+    created ? !!rootSessionId && !readOnly : canOpenAgentView(path),
+  )}
 {/snippet}
 
 {#snippet boardMember(board: 'local' | 'downstream', member: string)}
   {#if member === 'user'}
     <AgentChip path={[]} leading="user" name="User" title="User" />
   {:else}
-    {@render messageIdentity(boardMemberPath(presentation.path, board, member))}
+    {@render agentLink(boardMemberPath(presentation.path, board, member))}
   {/if}
+{/snippet}
+
+{#snippet mention(board: 'local' | 'downstream', member: string)}
+  <span class="board-mention">{@render boardMember(board, member)}</span>
 {/snippet}
 
 {#snippet boardLabel(board: 'local' | 'downstream' | undefined, sequence?: number)}
@@ -278,17 +278,35 @@
 
 {#snippet awaitIdentity(agent: AwaitedAgent)}
   {@render agentIdentity(
-    { path: agent.path, rootSessionId: activeAwait ? agent.chipRootSessionId : '', persona: agent.persona, personaIcon: agent.personaIcon, state: agent.state },
+    { path: agent.path, leading: 'bot', rootSessionId: activeAwait ? agent.chipRootSessionId : '', persona: agent.persona, personaIcon: agent.personaIcon, state: agent.state },
     agent.state !== 'removed' && canOpenAgentView(agent.path, agent.report?.sessionId),
   )}
 {/snippet}
 
-{#snippet viewButton(path: AgentPath)}
-  {#if rootSessionId && !readOnly && path.length > 0}
-    <button type="button" class="subagent-view-button" aria-label={`Open ${path.join('/')} view`} title="Open agent view" onclick={() => void openAgentView(path)}>
-      <ExternalLink size={12} />
-      <span>View</span>
-    </button>
+{#snippet hold(agent: AwaitedAgent)}
+  {#if agent.held || agent.holding}
+    <span class="subagent-await-hold"><Lock size={13} aria-hidden="true" />{agent.held ? 'Held' : 'On hold'}</span>
+  {/if}
+{/snippet}
+
+{#snippet boardPost()}
+  {#if data.operation === 'board_post'}
+    <SubagentMarkdown
+      label="Message"
+      text={data.parameters.message || undefined}
+      streaming={active}
+      board={data.parameters.board}
+      mentions={data.result.mentions}
+      identity={mention}
+    />
+  {/if}
+{/snippet}
+
+{#snippet errorNote()}
+  {#if resultError}
+    <SubagentMarkdown label="Error" text={resultError} />
+  {:else if unreportedFailure}
+    <div class="subagent-row-status subagent-failure-note">The tool call failed without an error message.</div>
   {/if}
 {/snippet}
 
@@ -299,299 +317,273 @@
   data-subagent-kind={presentation.kind}
   data-subagent-state={presentation.state}
   data-expanded={expanded}
-  aria-label={`${title} subagent operation`}
+  aria-label={data.operation === 'board_post' ? 'Board post' : data.operation === 'board_mention' ? 'Board mention' : `${title} subagent operation`}
 >
-  <div class="subagent-header">
-    <button
-      type="button"
-      class="subagent-header-toggle"
-      aria-label={[
-        title,
-        ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
-        extraReferenceCount ? `+${extraReferenceCount}` : '',
-        detail,
-        `${status}${durationText}`,
-      ]
-        .filter(Boolean)
-        .join(' · ')}
-      aria-expanded={expanded}
-      aria-controls={panelId}
-      title={detail}
-      onclick={toggle}
-    ></button>
-    <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} aria-hidden="true" />
-    {#if active}
-      <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
-    {:else if aborted}
-      <CircleSlash class="subagent-state-icon" size={14} aria-label="Interrupted" />
-    {:else if failed}
-      <XCircle class="subagent-state-icon failed" size={14} aria-label="Failed" />
-    {:else}
-      <CheckCircle class="subagent-state-icon succeeded" size={14} aria-label="Succeeded" />
+  {#if data.operation === 'board_post' && !embedded}
+    {#if !boardLabelInHeader}
+      <div class="board-post-meta" class:failed><MessageSquare size={13} aria-hidden="true" />{boardPostLabel(presentation)}</div>
     {/if}
-    <span class="subagent-name">{title}</span>
-    <span class="subagent-detail" title={detail}>
-      {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
-        {#if 'path' in reference}
-          {#if messageRoute}
-            {@render messageIdentity(reference.path, reference.persona)}
-          {:else if data.operation === 'await'}
-            {@render awaitIdentity(awaitedAgentsByPath.get(reference.path.join('/')) ?? reference)}
-          {:else}
-            <AgentChip path={reference.path} {rootSessionId} persona={reference.persona} />
-          {/if}
-        {:else}
-          <span class="subagent-agent-label">{reference.label}</span>
-        {/if}
-      {/each}
-      {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
-      {#if detail}<span class="subagent-detail-text">{detail}</span>{/if}
-    </span>
-    <span class="subagent-status" class:active data-outcome={headerOutcome}>{status}{durationText}</span>
-  </div>
-
-  {#if expanded}
-    <div class="subagent-body" id={panelId}>
-      {#if data.operation === 'delegation'}
-        {#if data.result.children.length > 0}
-          {#each data.result.children as child (child.path.join('/'))}
-            <div class="subagent-child">
-              <div class="subagent-agent-row">
-                <AgentChip path={child.path} {rootSessionId} persona={child.persona} />
-                {#if child.status && child.status !== 'running'}{@render outcome(child.status)}{/if}
-                {@render viewButton(child.path)}
-              </div>
-              <SubagentMarkdown text={child.task} streaming={active} />
-            </div>
-          {/each}
-        {:else}
-          {#each data.parameters.agents as agent, index (index)}
-            <div class="subagent-child">
-              {#if agent.id}
-                <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} persona={agent.persona} /></div>
-              {/if}
-              <SubagentMarkdown text={agent.task || undefined} streaming={active} />
-            </div>
-          {/each}
-        {/if}
-      {:else if data.operation === 'board_post'}
-        {@const board = data.parameters.board}
-        <div class="subagent-agent-row subagent-message-route">
-          {@render boardLabel(board, data.result.sequence)}
-        </div>
-        <SubagentMarkdown label="Message" text={data.parameters.message || undefined} streaming={active} {board} mentions={data.result.mentions ?? []} identity={boardMember} />
-      {:else if data.operation === 'board_mention'}
-        <div class="subagent-agent-row subagent-message-route">
-          {@render boardLabel(data.parameters.board, data.parameters.sequence)}
-          <span class="route-label">From</span>
-          {@render boardMember(data.parameters.board, data.parameters.author)}
-        </div>
-        <SubagentMarkdown label="Message" text={data.parameters.message} board={data.parameters.board} identity={boardMember} />
-      {:else if data.operation === 'board_wait'}
-        {#if active}
-          <div class="subagent-meta">Waiting for a board mention or a child notice.</div>
-        {:else if aborted && !data.result.explanation}
-          <div class="subagent-meta">Wait interrupted.</div>
-        {:else if data.result.explanation}
-          <div class="subagent-meta">{data.result.explanation}</div>
-        {/if}
-      {:else if data.operation === 'board_read'}
-        {@const board = data.parameters.board}
-        <div class="subagent-agent-row subagent-message-route">
-          {@render boardLabel(board)}
-          {#if data.parameters.before}<span class="route-label">Before #{data.parameters.before}</span>{/if}
-          {#if data.parameters.limit}<span class="route-label">Limit {data.parameters.limit}</span>{/if}
-          {#if data.result.latest}<span class="route-label">Latest #{data.result.latest}</span>{/if}
-        </div>
-        {#if board && data.result.members?.length}
-          <div class="subagent-agent-row subagent-message-route">
-            <span class="route-label">Members</span>
-            {#each data.result.members as member, index (index)}
-              {@render boardMember(board, member)}
-            {/each}
-          </div>
-        {/if}
-        {#if board && data.result.posts.length}
-          {#if data.result.nextBefore}<div class="subagent-meta">Earlier posts available before #{data.result.nextBefore}</div>{/if}
-          <ol class="subagent-board-posts" aria-label="Board posts">
-            {#each data.result.posts as post, index (index)}
-              <li class="subagent-agent-block">
-                <div class="subagent-agent-row subagent-message-route">
-                  <span class="route-label">#{post.sequence}</span>
-                  {@render boardMember(board, post.author)}
-                  {#if post.kind === 'assignment'}
-                    <span class="route-label">Assigned to</span>
-                    {#each post.mentions as member, i (i)}
-                      {@render boardMember(board, member)}
-                    {/each}
-                  {/if}
-                </div>
-                <SubagentMarkdown text={post.message} board={post.kind === 'post' ? board : undefined} mentions={post.mentions} identity={boardMember} />
-              </li>
-            {/each}
-          </ol>
-        {:else if presentation.state === 'complete'}
-          <div class="subagent-meta">{data.parameters.before ? 'No earlier posts.' : 'No posts yet.'}</div>
-        {/if}
-      {:else if data.operation === 'message_received'}
-        <div class="subagent-agent-row subagent-message-route">
-          <span class="route-label">From</span>{@render messageIdentity(data.parameters.from)}
-        </div>
-        <SubagentMarkdown label="Message" text={data.parameters.message} streaming={active} />
-        {#if data.parameters.expectResponse}<div class="subagent-meta">Response expected</div>{/if}
-      {:else if data.operation === 'send'}
-        <SubagentMarkdown label="Message" text={data.parameters.message} streaming={active} />
-        <SubagentMarkdown
-          label="Response"
-          text={data.result.response === '' ? undefined : data.result.response}
-          separated={data.parameters.expectResponse}
-          streaming={active && data.result.phase === 'responding'}
-        />
-      {:else if data.operation === 'respond'}
-        <SubagentMarkdown label="Reply" text={data.parameters.message} streaming={active} />
-      {:else if data.operation === 'await'}
-        <ul class="subagent-await-list" aria-label="Awaited agents">
-          {#each awaitedAgents as agent (agent.path.join('/'))}
-            <li class="subagent-agent-block">
-              <div class="subagent-agent-row subagent-await-row">
-                {@render awaitIdentity(agent)}
-                {#if agent.held || agent.holding}
-                  <span class="subagent-await-hold"><Lock size={13} aria-hidden="true" />{agent.held ? 'Held' : 'On hold'}</span>
-                {/if}
-              </div>
-              {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
-                <p class="subagent-await-activity">{agent.activity}</p>
-              {/if}
-              {#if agent.liveError && !agent.report?.error}
-                <p class="subagent-await-error"><strong>Error:</strong> {agent.liveError}</p>
-              {/if}
-              {@render awaitResult(agent.report)}
-              {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
-            </li>
-          {/each}
-        </ul>
-      {:else if data.operation === 'completion'}
-        {@render replacedNote(data.result.replacedHeldResult)}
-        <SubagentMarkdown text={data.result.output} />
-        {#if data.result.usage}<div class="subagent-usage">{usageLabel(data.result.usage)}</div>{/if}
-      {:else if data.operation === 'interrupt'}
-        {#if data.result.interrupted.length === 0 && data.result.pending.length === 0 && data.result.failed.length === 0}
-          {#each (data.parameters.agents ?? []).filter((id) => id.length > 0) as id, index (index)}
-            <div class="subagent-agent-row"><AgentChip path={[...presentation.path, id]} {rootSessionId} /></div>
-          {/each}
-        {/if}
-        {#each data.result.interrupted as agent (agent.path.join('/'))}
-          <div class="subagent-agent-block">
-            <div class="subagent-agent-row"><AgentChip path={agent.path} {rootSessionId} /><span class="subagent-row-status">Interrupted</span></div>
-            <SubagentMarkdown label="Output" text={agent.output} />
-            <SubagentMarkdown label="Error" text={agent.error} />
-          </div>
-        {/each}
-        {#each data.result.pending as agent (agent.path.join('/'))}
-          <div class="subagent-agent-block">
-            <div class="subagent-agent-row"><AgentChip path={agent.path} {rootSessionId} /><span class="subagent-row-status">Pending</span></div>
-            <SubagentMarkdown label="Output" text={agent.output} />
-          </div>
-        {/each}
-        {#each data.result.failed as agent (agent.path.join('/'))}
-          <div class="subagent-agent-block">
-            <div class="subagent-agent-row"><AgentChip path={agent.path} {rootSessionId} /><span class="subagent-row-status">Failed</span></div>
-            <SubagentMarkdown label="Error" text={agent.error} />
-          </div>
-        {/each}
-      {:else if data.operation === 'teardown'}
-        {#each agents as agent (agent.path.join('/'))}
-          <div class="subagent-agent-block">
-            <div class="subagent-agent-row subagent-lifecycle-row">
-              <AgentChip path={agent.path} {rootSessionId} />
-              {#if agent.state}{@render outcome(agent.state)}{/if}
-              {#if presentation.state === 'complete' && rootSessionId && !readOnly && agent.path.length > 0}
-                <button
-                  type="button"
-                  class="subagent-view-button subagent-resurrect-button"
-                  aria-label={`Resurrect ${agent.path.join('/')}`}
-                  title="Resurrect saved session"
-                  onclick={() => requestResurrection(agent)}
-                >
-                  <RotateCcw size={12} />
-                  <span>Resurrect</span>
-                </button>
-              {/if}
-            </div>
-            <SubagentMarkdown label="Output" text={agent.output} />
-            <SubagentMarkdown label="Error" text={agent.error} />
-            {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
-          </div>
-        {/each}
-      {:else if data.operation === 'resurrect'}
-        {#if data.result.affectedAgents.length > 0}
-          {#each data.result.affectedAgents as agent (agent.path.join('/'))}
-            <div class="subagent-agent-block">
-              <div class="subagent-agent-row">
-                <AgentChip path={agent.path} {rootSessionId} />
-                {@render outcome(agent.state)}
-                {@render viewButton(agent.path)}
-              </div>
-              <div class="subagent-meta">Session {agent.sessionId}</div>
-              <SubagentMarkdown label="Task" text={resurrectionTask(presentation.path, agent.path, data.parameters.agents)} streaming={active} />
-              <SubagentMarkdown label="Output" text={agent.output} />
-              <SubagentMarkdown label="Error" text={agent.error} />
-              {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
-            </div>
-          {/each}
-        {:else}
-          {#each data.parameters.agents as agent, index (index)}
-            <div class="subagent-agent-block">
-              {#if agent.id}
-                <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} /></div>
-              {/if}
-              {#if agent.sessionId}<div class="subagent-meta">Session {agent.sessionId}</div>{/if}
-              <SubagentMarkdown label="Task" text={agent.task || undefined} streaming={active} />
-            </div>
-          {/each}
-        {/if}
-      {/if}
-      {#if resultError}
-        <SubagentMarkdown label="Error" text={resultError} />
-      {:else if unreportedFailure}
-        <div class="subagent-row-status subagent-failure-note">The tool call failed without an error message.</div>
-      {/if}
+    {@render boardPost()}
+    {@render errorNote()}
+  {:else if data.operation === 'board_mention'}
+    <div class="board-notice">
+      <div class="subagent-agent-row">
+        <span class="board-author">{@render boardMember(data.parameters.board, data.parameters.author)}</span>
+        <span>mentioned you · {@render boardLabel(data.parameters.board, data.parameters.sequence)}</span>
+      </div>
+      <SubagentMarkdown label="Message" text={data.parameters.message} board={data.parameters.board} identity={mention} />
+      {@render errorNote()}
     </div>
   {:else}
-    <div id={panelId} hidden></div>
+    <div class="subagent-header transcript-disclosure">
+      <button
+        type="button"
+        class="subagent-header-toggle"
+        aria-label={[
+          title,
+          ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
+          extraReferenceCount ? `+${extraReferenceCount}` : '',
+          `${status}${durationText}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        title={`${status}${durationText}`}
+        onclick={toggle}
+      ></button>
+      <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} aria-hidden="true" />
+      {#if active}
+        <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
+      {:else if aborted}
+        <CircleSlash class="subagent-state-icon" size={14} aria-label="Interrupted" />
+      {:else if failed}
+        <XCircle class="subagent-state-icon failed" size={14} aria-label="Failed" />
+      {:else}
+        <CheckCircle class="subagent-state-icon succeeded" size={14} aria-label="Succeeded" />
+      {/if}
+      <span class="subagent-name">{title}</span>
+      <span class="subagent-detail">
+        {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
+          {#if 'path' in reference}
+            {#if data.operation === 'await'}
+              {@const agent = awaitedAgentsByPath.get(reference.path.join('/')) ?? reference}
+              {@render awaitIdentity(agent)}
+              {@render hold(agent)}
+            {:else}
+              {@render agentLink(reference.path, reference.persona, data.operation === 'delegation' || data.operation === 'resurrect')}
+            {/if}
+          {:else}
+            <span class="subagent-agent-label">{reference.label}</span>
+          {/if}
+        {/each}
+        {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
+      </span>
+      <span
+        class="subagent-status"
+        class:active
+        class:quiet={!embedded && !failed && !aborted && data.operation !== 'board_read' && data.operation !== 'board_wait' && (!headerOutcome || headerOutcome === 'idle')}
+        data-outcome={headerOutcome}
+      >
+        {status}{durationText}
+      </span>
+      <SubagentCost agents={usageAgents} />
+    </div>
+
+    {#if expanded}
+      <div class="subagent-body" id={panelId}>
+        {#if data.operation === 'delegation'}
+          {#if data.result.children.length > 0}
+            {#each data.result.children as child (child.path.join('/'))}
+              <div class="subagent-child">
+                <div class="subagent-agent-row">
+                  {@render agentLink(child.path, child.persona, true)}
+                  {#if child.status && child.status !== 'running'}{@render outcome(child.status)}{/if}
+                </div>
+                <SubagentMarkdown text={child.task} streaming={active} />
+              </div>
+            {/each}
+          {:else}
+            {#each data.parameters.agents as agent, index (index)}
+              <div class="subagent-child">
+                {#if agent.id}
+                  <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} persona={agent.persona} /></div>
+                {/if}
+                <SubagentMarkdown text={agent.task || undefined} streaming={active} />
+              </div>
+            {/each}
+          {/if}
+        {:else if data.operation === 'board_post'}
+          <div class="board-post-meta">{boardPostLabel(presentation)}</div>
+          {@render boardPost()}
+        {:else if data.operation === 'board_wait'}
+          {#if active}
+            <div class="subagent-meta">Waiting for a board mention or a child notice.</div>
+          {:else if aborted && !data.result.explanation}
+            <div class="subagent-meta">Wait interrupted.</div>
+          {:else if data.result.explanation}
+            <div class="subagent-meta">{data.result.explanation}</div>
+          {/if}
+        {:else if data.operation === 'board_read'}
+          {@const board = data.parameters.board}
+          <div class="subagent-agent-row subagent-message-route">
+            {@render boardLabel(board)}
+            {#if data.parameters.before}<span class="route-label">Before #{data.parameters.before}</span>{/if}
+            {#if data.parameters.limit}<span class="route-label">Limit {data.parameters.limit}</span>{/if}
+            {#if data.result.latest}<span class="route-label">Latest #{data.result.latest}</span>{/if}
+          </div>
+          {#if board && data.result.members?.length}
+            <div class="subagent-agent-row subagent-message-route">
+              <span class="route-label">Members</span>
+              {#each data.result.members as member, index (index)}
+                {@render boardMember(board, member)}
+              {/each}
+            </div>
+          {/if}
+          {#if board && data.result.posts.length}
+            {#if data.result.nextBefore}<div class="subagent-meta">Earlier posts available before #{data.result.nextBefore}</div>{/if}
+            <ol class="subagent-board-posts" aria-label="Board posts">
+              {#each data.result.posts as post, index (index)}
+                <li class="subagent-agent-block">
+                  <div class="subagent-agent-row subagent-message-route">
+                    <span class="route-label">#{post.sequence}</span>
+                    {@render boardMember(board, post.author)}
+                    {#if post.kind === 'assignment'}
+                      <span class="route-label">Assigned to</span>
+                      {#each post.mentions as member, i (i)}
+                        {@render boardMember(board, member)}
+                      {/each}
+                    {/if}
+                  </div>
+                  <SubagentMarkdown text={post.message} board={post.kind === 'post' ? board : undefined} mentions={post.mentions} identity={mention} />
+                </li>
+              {/each}
+            </ol>
+          {:else if presentation.state === 'complete'}
+            <div class="subagent-meta">{data.parameters.before ? 'No earlier posts.' : 'No posts yet.'}</div>
+          {/if}
+        {:else if data.operation === 'await'}
+          <ul class="subagent-await-list" aria-label="Awaited agents">
+            {#each awaitedAgents as agent (agent.path.join('/'))}
+              <li class="subagent-agent-block">
+                {#if awaitedAgents.length > 1}
+                  <div class="subagent-agent-row subagent-await-row">
+                    {@render awaitIdentity(agent)}
+                    {@render hold(agent)}
+                  </div>
+                {/if}
+                {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
+                  <p class="subagent-await-activity">{agent.activity}</p>
+                {/if}
+                {#if agent.liveError && !agent.report?.error}
+                  <p class="subagent-await-error"><strong>Error:</strong> {agent.liveError}</p>
+                {/if}
+                {@render awaitResult(agent.report)}
+              </li>
+            {/each}
+          </ul>
+        {:else if data.operation === 'completion'}
+          {@render replacedNote(data.result.replacedHeldResult)}
+          <SubagentMarkdown text={data.result.output} />
+        {:else if data.operation === 'interrupt'}
+          {#if data.result.interrupted.length === 0 && data.result.pending.length === 0 && data.result.failed.length === 0}
+            {#each (data.parameters.agents ?? []).filter((id) => id.length > 0) as id, index (index)}
+              <div class="subagent-agent-row"><AgentChip path={[...presentation.path, id]} {rootSessionId} /></div>
+            {/each}
+          {/if}
+          {#each data.result.interrupted as agent (agent.path.join('/'))}
+            <div class="subagent-agent-block">
+              <div class="subagent-agent-row">{@render agentLink(agent.path)}<span class="subagent-row-status">Interrupted</span></div>
+              <SubagentMarkdown label="Output" text={agent.output} />
+              <SubagentMarkdown label="Error" text={agent.error} />
+            </div>
+          {/each}
+          {#each data.result.pending as agent (agent.path.join('/'))}
+            <div class="subagent-agent-block">
+              <div class="subagent-agent-row">{@render agentLink(agent.path)}<span class="subagent-row-status">Pending</span></div>
+              <SubagentMarkdown label="Output" text={agent.output} />
+            </div>
+          {/each}
+          {#each data.result.failed as agent (agent.path.join('/'))}
+            <div class="subagent-agent-block">
+              <div class="subagent-agent-row">{@render agentLink(agent.path)}<span class="subagent-row-status">Failed</span></div>
+              <SubagentMarkdown label="Error" text={agent.error} />
+            </div>
+          {/each}
+        {:else if data.operation === 'teardown'}
+          {#each agents as agent (agent.path.join('/'))}
+            <div class="subagent-agent-block">
+              <div class="subagent-agent-row subagent-lifecycle-row">
+                <AgentChip path={agent.path} {rootSessionId} />
+                {#if agent.state}{@render outcome(agent.state)}{/if}
+                {#if presentation.state === 'complete' && rootSessionId && !readOnly && agent.path.length > 0}
+                  <button
+                    type="button"
+                    class="subagent-resurrect-button"
+                    aria-label={`Resurrect ${agent.path.join('/')}`}
+                    title="Resurrect saved session"
+                    onclick={() => requestResurrection(agent)}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Resurrect</span>
+                  </button>
+                {/if}
+              </div>
+              <SubagentMarkdown label="Output" text={agent.output} />
+              <SubagentMarkdown label="Error" text={agent.error} />
+            </div>
+          {/each}
+        {:else if data.operation === 'resurrect'}
+          {#if data.result.affectedAgents.length > 0}
+            {#each data.result.affectedAgents as agent (agent.path.join('/'))}
+              <div class="subagent-agent-block">
+                <div class="subagent-agent-row">
+                  {@render agentLink(agent.path, undefined, true)}
+                  {@render outcome(agent.state)}
+                </div>
+                <div class="subagent-meta">Session {agent.sessionId}</div>
+                <SubagentMarkdown label="Task" text={resurrectionTask(presentation.path, agent.path, data.parameters.agents)} streaming={active} />
+                <SubagentMarkdown label="Output" text={agent.output} />
+                <SubagentMarkdown label="Error" text={agent.error} />
+              </div>
+            {/each}
+          {:else}
+            {#each data.parameters.agents as agent, index (index)}
+              <div class="subagent-agent-block">
+                {#if agent.id}
+                  <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} /></div>
+                {/if}
+                {#if agent.sessionId}<div class="subagent-meta">Session {agent.sessionId}</div>{/if}
+                <SubagentMarkdown label="Task" text={agent.task || undefined} streaming={active} />
+              </div>
+            {/each}
+          {/if}
+        {/if}
+        {@render errorNote()}
+      </div>
+    {:else}
+      <div id={panelId} hidden></div>
+    {/if}
   {/if}
 </article>
 
 <style>
   .subagent-card {
+    --rule: color-mix(in srgb, var(--border) 60%, transparent);
     min-width: 0;
-    margin: 0.25em 0;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    font-size: 0.9rem;
+    margin: 6px 0;
+    font-size: 0.875rem;
   }
 
   .subagent-header {
     position: relative;
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border: none;
-    background: var(--surface-raised);
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 0.8rem;
-    text-align: left;
-    transition: background-color 0.15s;
+    padding-block: 4px;
   }
 
   .subagent-header-toggle {
     position: absolute;
     inset: 0;
+    z-index: 1;
     border: 0;
     background: transparent;
     cursor: pointer;
@@ -603,13 +595,10 @@
     outline-offset: -2px;
   }
 
-  .subagent-header > :not(.subagent-header-toggle) {
-    pointer-events: none;
-  }
-
+  .subagent-header :global(.subagent-usage),
   .subagent-header .subagent-identity-button {
     position: relative;
-    z-index: 1;
+    z-index: 2;
     pointer-events: auto;
   }
 
@@ -632,25 +621,6 @@
 
   .subagent-card.embedded {
     margin: 0;
-    border: 0;
-    border-radius: 0;
-  }
-
-  .embedded[data-expanded='true'] {
-    background: var(--surface-sunken);
-  }
-
-  .subagent-card:not(.embedded)[data-subagent-kind='completion'] {
-    border-left: 3px solid var(--custom-accent);
-    background: color-mix(in oklch, var(--custom-surface) 40%, transparent);
-  }
-
-  .subagent-card:not(.embedded)[data-subagent-kind='completion'] .subagent-header {
-    background: color-mix(in oklch, var(--custom-surface) 55%, transparent);
-  }
-
-  .subagent-header:hover {
-    background: var(--surface-hover);
   }
 
   :global(.subagent-chevron) {
@@ -664,13 +634,8 @@
 
   .embedded .subagent-header {
     height: var(--call-row-height);
-    padding: 0 11px;
-    background: transparent;
-  }
-
-  .embedded .subagent-header:hover,
-  .embedded[data-expanded='true'] .subagent-header {
-    background: var(--surface-hover);
+    min-height: 0;
+    padding: 0 6px 0 1px;
   }
 
   .embedded :global(.subagent-chevron) {
@@ -706,12 +671,13 @@
   }
 
   .subagent-name {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     color: var(--foreground);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    font-variant-ligatures: none;
-    font-weight: 500;
+    font: 500 0.875rem/1.5 var(--font-sans, sans-serif);
   }
 
   .subagent-detail {
@@ -730,15 +696,6 @@
     font-weight: 500;
   }
 
-  .subagent-detail-text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--muted-foreground);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .subagent-more-agents {
     flex: none;
     color: var(--muted-foreground);
@@ -750,7 +707,6 @@
     margin-left: auto;
     color: var(--muted-foreground);
     font-size: 0.75rem;
-    font-style: italic;
     white-space: nowrap;
   }
 
@@ -781,28 +737,20 @@
 
   .subagent-body {
     min-width: 0;
-    padding: 6px 12px;
-    border-top: 1px solid var(--border);
-    background: var(--surface-sunken);
+    padding: 3px 0 4px var(--transcript-indent, 20px);
   }
 
   .embedded .subagent-body {
-    margin: 0 11px 9px;
-    border-top: 0;
-    border-inline-start: 2px solid var(--avatar-bg);
+    padding-inline-start: 0;
   }
 
   .subagent-child,
   .subagent-agent-block {
     min-width: 0;
-    padding: 0.3rem 0;
   }
 
-  .subagent-child + .subagent-child,
   .subagent-agent-block + .subagent-agent-block {
     margin-top: 0.45rem;
-    padding-top: 0.55rem;
-    border-top: 1px solid var(--border);
   }
 
   .subagent-agent-row {
@@ -820,7 +768,8 @@
 
   .subagent-board-posts {
     max-height: min(55dvh, 32rem);
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     scrollbar-gutter: stable;
   }
 
@@ -859,7 +808,7 @@
     font-size: 0.75rem;
   }
 
-  .subagent-view-button {
+  .subagent-resurrect-button {
     display: inline-flex;
     min-height: 1.5rem;
     flex: none;
@@ -874,19 +823,9 @@
     cursor: pointer;
   }
 
-  .subagent-view-button:hover {
+  .subagent-resurrect-button:hover {
     border-color: var(--custom-accent);
     color: var(--foreground);
-  }
-
-  .subagent-usage {
-    display: block;
-    min-width: 0;
-    margin: 0.35rem 0 0;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
   }
 
   .subagent-failure-note {
@@ -899,20 +838,151 @@
     padding: 0.3rem 0;
   }
 
-  .subagent-lifecycle-row .subagent-view-button {
+  .subagent-lifecycle-row .subagent-resurrect-button {
     margin-left: auto;
+  }
+
+  .board-post-meta,
+  .board-notice .subagent-agent-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    margin-bottom: 4px;
+  }
+
+  .board-post-meta.failed {
+    color: var(--status-error);
+  }
+
+  .board-notice {
+    border-left: 3px solid var(--custom-accent);
+    background: color-mix(in oklch, var(--custom-surface) 50%, transparent);
+    border-radius: 4px;
+    padding: 8px 14px;
+  }
+
+  .board-mention,
+  .board-author {
+    display: inline-flex;
+    max-width: 100%;
+    color: var(--primary);
+  }
+
+  .board-author {
+    color: var(--custom-foreground);
+    font-weight: 600;
+  }
+
+  .subagent-card :is(.board-mention, .board-author) :global(.agent-chip) {
+    background: none;
+    border: 0;
+    padding: 0;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+    gap: 0;
+  }
+
+  .subagent-card :is(.board-mention, .board-author) :global(.agent-chip-glyph) {
+    display: none;
+  }
+
+  .subagent-card :is(.board-mention, .board-author) :global(.agent-chip)::before {
+    content: '@';
+  }
+
+  :is(.board-mention, .board-author) .subagent-identity-button:hover {
+    text-decoration: underline;
+  }
+
+  .subagent-status.quiet {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .subagent-card[data-subagent-kind='delegation'] .subagent-body,
+  .subagent-board-posts {
+    display: grid;
+    gap: 10px;
+    margin: 4px 0 5px 26px;
+    padding: 2px 0 2px 15px;
+    border-left: 1px solid var(--rule);
+  }
+
+  .subagent-board-posts {
+    margin-left: 6px;
+  }
+
+  .subagent-child {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    color: color-mix(in srgb, var(--foreground) 85%, transparent);
+  }
+
+  .subagent-child .subagent-agent-row {
+    min-width: 86px;
+    max-width: 40%;
+    flex: none;
+    margin: 0;
+  }
+
+  .subagent-board-posts .subagent-agent-block {
+    margin: 0;
+    padding: 0;
+  }
+
+  .subagent-await-activity {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: color-mix(in srgb, var(--foreground) 70%, transparent);
+  }
+
+  .subagent-card :global(.agent-chip) {
+    color: var(--primary);
+    border: 0;
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+    padding: 3px 8px;
+    font-size: 0.75rem;
+    line-height: 18px;
+    font-weight: 500;
+  }
+
+  .subagent-card :global(.agent-chip-glyph) {
+    color: inherit;
+  }
+
+  .subagent-card :global(.agent-chip[data-agent-state='errored']),
+  .subagent-card :global(.agent-chip[data-agent-state='dead']) {
+    color: var(--status-error);
+  }
+
+  .subagent-identity-button:hover :global(.agent-chip) {
+    background: color-mix(in srgb, var(--primary) 26%, transparent);
   }
 
   @media (max-width: 640px) {
     .subagent-header {
       gap: 5px;
-      padding-inline: 8px;
     }
 
     .subagent-status {
       font-size: 0.7rem;
     }
 
+    .subagent-child {
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .subagent-child :global(.subagent-text-section) {
+      flex-basis: 100%;
+    }
     .subagent-lifecycle-row {
       flex-wrap: wrap;
     }

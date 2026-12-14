@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
-  import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type SnapshotRow } from '#lib/agent-activity.js';
+  import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type FeedRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -27,8 +27,8 @@
   let scrollTop = $state(0);
   const mobile = $derived(isMobileViewport());
   const detailed = $derived(!mobile && height >= 230 && width >= 230);
-  const labeled = $derived(!detailed && height >= 54 && (node ? !mobile && width >= 190 : width >= 230 && (mobile || width < 540)));
-  const request = $derived(node ? (node.task ? textMessage(node.task) : undefined) : session && lastRequest(session));
+  const labeled = $derived(!detailed && height >= 54 && width >= 190);
+  const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
   const waiting = $derived(node?.state === 'waiting' && node.waitingFor.length > 0);
@@ -54,7 +54,7 @@
   const step = $derived(waiting ? undefined : session ? currentStep(session) : observed ? childStep(observed) : undefined);
   const summary = $derived(describeStep(step, node));
   const executions = $derived(session?.toolExecutions ?? (step?.execution && step.block.toolCallId ? { [step.block.toolCallId]: step.execution } : {}));
-  const rows = $derived.by((): SnapshotRow[] => {
+  const rows = $derived.by((): FeedRow[] => {
     if (!detailed || waiting) return [];
     const limit = Math.max(1, Math.ceil(tailHeight / 64));
     if (session && !session.isCompacting) return transcriptTail(session, limit);
@@ -66,7 +66,7 @@
   const clipped = $derived(contentHeight > tailHeight + 1);
 </script>
 
-<div class="snapshot" class:labeled bind:clientHeight={height} bind:clientWidth={width}>
+<div class="feed" class:labeled bind:clientHeight={height} bind:clientWidth={width}>
   <span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
   {#if detailed}
     {#if request}
@@ -117,7 +117,7 @@
 </div>
 
 <style>
-  .snapshot {
+  .feed {
     container-type: size;
     min-height: 0;
     min-width: 0;
@@ -148,7 +148,7 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
-  .snapshot:not(.labeled) .question {
+  .feed:not(.labeled) .question {
     color: var(--muted-foreground);
   }
   .labeled .compact {
@@ -186,7 +186,7 @@
   }
   .request {
     flex: none;
-    max-height: max(124px, 36%);
+    max-height: 36%;
     pointer-events: auto;
     overflow-y: auto;
   }
@@ -203,10 +203,10 @@
     margin-bottom: auto;
   }
   .fade {
-    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 9%), rgb(0 0 0 / 45%) min(60px, 20%), black min(120px, 36%));
+    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 4%), rgb(0 0 0 / 45%) min(60px, 10%), black min(120px, 20%));
   }
   .clipped,
-  .snapshot :global(:is(button, a, input, [role='region'], .collapsible-body[data-state='expanded'])) {
+  .feed :global(:is(button, a, input, [role='region'], .collapsible-body[data-state='expanded'])) {
     pointer-events: auto;
   }
 </style>

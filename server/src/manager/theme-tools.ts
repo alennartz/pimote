@@ -6,6 +6,7 @@ import { toolObject } from '../tool-parameters.js';
 import { jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { spillRows } from './spill.js';
+import { enableToolSearch } from './tool-search.js';
 import type { ManagerThemeAssignment, ManagerThemeDemoBundle, ManagerToolContext } from './types.js';
 
 const SetThemeParameters = toolObject({
@@ -169,10 +170,5 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
     },
   });
 
-  pi.on('session_start', () => {
-    const active = pi.getActiveTools();
-    if (!active.includes('tool_search')) {
-      pi.setActiveTools([...active, 'tool_search']);
-    }
-  });
+  enableToolSearch(pi);
 }

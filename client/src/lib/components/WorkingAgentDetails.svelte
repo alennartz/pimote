@@ -12,7 +12,7 @@
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import type { Entry } from './rotation-view.js';
 
-  let { entry, node, conversation, compact }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState; compact: boolean } = $props();
+  let { entry, node, conversation, sidebar, compact }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState; sidebar: boolean; compact: boolean } = $props();
   const rootId = $derived(entry.id);
   const childId = $derived(node?.sessionId);
   const root = $derived(sessionRegistry.subagentRoots[rootId]);
@@ -53,7 +53,7 @@
   const participants = $derived(entry.session.chat?.participants ?? []);
 </script>
 
-<span class="facts" class:compact>
+<span class="facts" class:sidebar class:compact>
   <span class="min-w-0">
     <span class="caption">
       {node ? 'Subagent' : 'Session'}
@@ -109,7 +109,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(230px, 1fr);
     gap: clamp(16px, 4cqw, 42px);
-    border-top: 1px solid var(--border);
     margin-top: 12px;
     padding-top: clamp(14px, 2.5cqh, 26px);
     font-size: clamp(12px, 1.7cqmin, 14px);
@@ -152,29 +151,25 @@
   .context[data-tone='critical'] {
     color: var(--error-foreground);
   }
-  @container (width >= 940px) {
-    .facts {
-      grid-template-columns: minmax(0, 1fr);
-      align-content: start;
-      grid-column: 2;
-      grid-row: 3;
-      border-top: none;
-      margin-top: clamp(5px, 2.5cqh, 24px);
-      border-left: 1px solid var(--border);
-      padding: 0 0 0 var(--pad);
-      gap: 26px;
-    }
-    .compact {
-      gap: 10px;
-    }
-    .compact .caption {
-      margin-bottom: 4px;
-    }
-    .compact .fact {
-      height: 22px;
-    }
-    .compact .context {
-      margin-top: 8px;
-    }
+  .sidebar {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    grid-column: 2;
+    grid-row: 3;
+    margin-top: clamp(5px, 2.5cqh, 24px);
+    padding: 0 0 0 var(--pad);
+    gap: 26px;
+  }
+  .compact {
+    gap: 10px;
+  }
+  .compact .caption {
+    margin-bottom: 4px;
+  }
+  .compact .fact {
+    height: 22px;
+  }
+  .compact .context {
+    margin-top: 8px;
   }
 </style>

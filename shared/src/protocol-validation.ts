@@ -61,6 +61,7 @@ const commandTypeList = [
   'list_sessions',
   'open_session',
   'detach_session',
+  'expire_draft',
   'close_session',
   'list_users',
   'list_session_invitees',

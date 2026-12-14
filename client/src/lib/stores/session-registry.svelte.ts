@@ -876,6 +876,7 @@ export interface PerSessionState {
   /** Client-owned composer text, persisted per tab across reloads. */
   draftText: string;
   archiveAfterReplyRevision?: string;
+  submittedDoneRevision?: string;
   /** Uploaded attachments recovered by recalling a running chat submission. */
   chatDraftImages?: ReadonlyArray<string>;
   chat?: SessionChatSnapshot;
@@ -2463,6 +2464,7 @@ export class SessionRegistry {
         }
         rebuilt.draftText = session.draftText;
         rebuilt.archiveAfterReplyRevision = session.archiveAfterReplyRevision;
+        rebuilt.submittedDoneRevision = session.submittedDoneRevision;
         if (session.chatDraftImages !== undefined) {
           rebuilt.chatDraftImages = session.chatDraftImages;
         }

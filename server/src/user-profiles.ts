@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
+import { archivePark, defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
 import type { CostBands, RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
@@ -28,6 +28,7 @@ const DOCUMENT_VERSION = 1;
 export interface SessionSchedule {
   sessionId: string;
   park?: RotationPark;
+  followUp?: string;
   locked?: boolean;
   dispatched?: boolean;
 }
@@ -35,7 +36,7 @@ export interface SessionSchedule {
 function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean): boolean {
   let changed = false;
   profile.schedule = profile.schedule?.filter((row) => {
-    if (row.park?.kind !== 'sessions') {
+    if (!row.park || !('sessionIds' in row.park)) {
       return true;
     }
     const sessionIds = row.park.sessionIds.filter(keep);
@@ -43,7 +44,8 @@ function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean
       return true;
     }
     changed = true;
-    row.park = sessionIds.length ? { kind: 'sessions', sessionIds } : undefined;
+    row.followUp = undefined;
+    row.park = archivePark(sessionIds, row.park.kind === 'mixed' ? row.park.taskIds : []);
     return !!row.park || !!row.locked;
   });
   return changed;
@@ -76,7 +78,9 @@ function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<Sess
     }
     const park = profileProperty(row, 'park');
     const locked = profileProperty(row, 'locked') === true;
-    return [{ sessionId, park: isRotationPark(park) ? park : undefined, locked, dispatched: locked && profileProperty(row, 'dispatched') === true }];
+    const message = profileProperty(row, 'followUp');
+    const followUp = isRotationPark(park) && park.kind === 'sessions' && typeof message === 'string' ? message : undefined;
+    return [{ sessionId, followUp, park: isRotationPark(park) ? park : undefined, locked, dispatched: locked && profileProperty(row, 'dispatched') === true }];
   });
 }
 
@@ -371,6 +375,15 @@ export class UserProfiles {
    *  Throws on persist failure — a boot sweep that cannot be written aborts
    *  coherently; runtime mutators use persistOrLog instead. */
   async gc(validSessionIds: Set<string>): Promise<void> {
+    // Scheduled drafts intentionally have no transcript until their first run.
+    validSessionIds = new Set(validSessionIds);
+    for (const profile of Object.values(this.document.users)) {
+      for (const row of profile.schedule ?? []) {
+        if (row.followUp) {
+          validSessionIds.add(row.sessionId);
+        }
+      }
+    }
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       const kept = profile.sessions.filter((ref) => validSessionIds.has(ref.sessionId));
@@ -583,6 +596,28 @@ export class UserProfiles {
     return true;
   }
 
+  onFollowUp?: (user: string, ref: SessionRef, message: string) => void;
+
+  hasFollowUp(sessionId: string): boolean {
+    return Object.values(this.document.users).some((profile) => profile.schedule?.some((row) => row.sessionId === sessionId && row.followUp));
+  }
+
+  async linkFollowUp(user: string, ref: SessionRef, source: string, message: string): Promise<void> {
+    const profile = this.ensureProfile(user);
+    if (!profile.sessions.some((item) => item.sessionId === source && item.workspacePath === ref.workspacePath)) {
+      throw new Error('The original session is no longer open.');
+    }
+    profile.sessions.push(ref);
+    profile.order = normalizeOrder(profile.sessions, profile.order);
+    try {
+      await this.scheduleSession(user, { sessionId: ref.sessionId, park: { kind: 'sessions', sessionIds: [source] }, followUp: message });
+    } catch (error) {
+      removeSession(profile, ref.sessionId);
+      throw error;
+    }
+    this.openSetsChanged?.([ref.workspacePath]);
+  }
+
   /** Idempotent add; creates the user key, ending freshness. Returns true when the profile changed. */
   async link(user: string, ref: SessionRef): Promise<boolean> {
     const profile = this.ensureProfile(user);
@@ -620,6 +655,7 @@ export class UserProfiles {
   async unlinkAll(sessionId: string, reason: 'close' | 'archive' | 'delete' = 'close'): Promise<Array<string>> {
     const affected: Array<string> = [];
     const paths = new Set<string>();
+    const launches: Array<() => void> = [];
     let participationPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       if (profile.participation && Object.hasOwn(profile.participation, sessionId)) {
@@ -631,6 +667,17 @@ export class UserProfiles {
       if (session) {
         paths.add(session.workspacePath);
       }
+      if (reason === 'archive') {
+        for (const { sessionId: id, park, followUp } of profile.schedule ?? []) {
+          if (!followUp || park?.kind !== 'sessions' || !park.sessionIds.includes(sessionId)) {
+            continue;
+          }
+          const ref = profile.sessions.find((item) => item.sessionId === id);
+          if (ref) {
+            launches.push(() => this.onFollowUp?.(name, ref, followUp));
+          }
+        }
+      }
       const released = reason !== 'close' && releaseDependencies(profile, (id) => id !== sessionId);
       if (removeSession(profile, sessionId) || released) {
         affected.push(name);
@@ -641,6 +688,9 @@ export class UserProfiles {
     }
     if (paths.size) {
       this.openSetsChanged?.([...paths]);
+    }
+    for (const launch of launches) {
+      launch();
     }
     return affected;
   }

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { SvelteDate } from 'svelte/reactivity';
-  import type { RotationPark } from '@pimote/shared';
+  import { SvelteDate, SvelteSet } from 'svelte/reactivity';
+  import { archivePark, type RotationPark } from '@pimote/shared';
   import Clock from '@lucide/svelte/icons/clock';
   import Timer from '@lucide/svelte/icons/timer';
   import Sunrise from '@lucide/svelte/icons/sunrise';
@@ -13,7 +13,7 @@
   import type { Entry } from './rotation-view.js';
 
   let { entry, dismiss }: { entry: Entry; dismiss: () => void } = $props();
-  let selected = $state<string[]>([]);
+  const selected = { sessions: new SvelteSet<string>(), tasks: new SvelteSet<string>() };
   const tasks = $derived(rotation.snapshot.tasks.filter((task) => task.id !== entry.row?.task?.id && task.path !== entry.session.workspacePath));
   const sessions = $derived(
     rotation.snapshot.rows.flatMap((row) => {
@@ -24,18 +24,25 @@
   );
   const scopes = ['sessions', 'tasks'] as const;
   let scope = $state<(typeof scopes)[number]>('sessions');
-  const bySession = $derived(sessions.length > 0 && (!tasks.length || scope === 'sessions'));
-  const choices = $derived(bySession ? sessions : tasks);
-  const dependencies = $derived(choices.filter((choice) => selected.includes(choice.id)).map((choice) => choice.id));
+  const active = $derived(!sessions.length ? 'tasks' : !tasks.length ? 'sessions' : scope);
+  const choices = $derived(active === 'sessions' ? sessions : tasks);
+  const ids = $derived({
+    sessions: sessions.filter(({ id }) => selected.sessions.has(id)).map(({ id }) => id),
+    tasks: tasks.filter(({ id }) => selected.tasks.has(id)).map(({ id }) => id),
+  });
+  const dependencies = $derived(archivePark(ids.sessions, ids.tasks));
+  const summary = $derived(
+    scopes
+      .flatMap((kind) => {
+        const count = ids[kind].length;
+        return count ? [`${count} ${count === 1 ? kind.slice(0, -1) : kind}`] : [];
+      })
+      .join(' and '),
+  );
 
   function park(park: RotationPark) {
     void rotation.act({ op: 'park', sessionId: entry.id, park });
     dismiss();
-  }
-
-  function parkSelected() {
-    if (!dependencies.length) return park({ kind: 'manual' });
-    park(bySession ? { kind: 'sessions', sessionIds: dependencies } : { kind: 'tasks', taskIds: dependencies });
   }
 
   function tomorrow() {
@@ -54,24 +61,30 @@
           class="aria-pressed:bg-popover aria-pressed:text-foreground text-muted-foreground h-10 flex-1 aria-pressed:shadow-sm md:h-9"
           variant="ghost"
           aria-pressed={scope === kind}
-          onclick={() => {
-            if (scope !== kind) {
-              selected = [];
-              scope = kind;
-            }
-          }}
+          onclick={() => (scope = kind)}
         >
-          {kind === 'tasks' ? 'Tasks' : 'Sessions'}
+          {kind === 'tasks' ? 'Tasks' : 'Sessions'}{ids[kind].length ? ` (${ids[kind].length})` : ''}
         </Button>
       {/each}
     </div>
   {/if}
   {#if choices.length}
-    <p class="text-muted-foreground px-1 py-1 text-sm">Unpark when all selected {bySession ? 'sessions' : 'tasks'} are archived.</p>
+    <p class="text-muted-foreground px-1 py-1 text-sm" aria-live="polite">
+      {#if summary}
+        Unpark after archiving: {summary}.
+      {:else}
+        Unpark when all selected {sessions.length && tasks.length ? 'sessions and tasks' : active} are archived.
+      {/if}
+    </p>
     <div class="max-h-70 overflow-y-auto overscroll-contain md:max-h-65">
       {#each choices as choice (choice.id)}
         <label class="hover:bg-accent has-checked:bg-muted flex h-14 cursor-pointer items-center gap-3 rounded-md px-2 md:h-13">
-          <input type="checkbox" value={choice.id} class="accent-primary size-4.5 shrink-0" bind:group={selected} />
+          <input
+            type="checkbox"
+            class="accent-primary size-4.5 shrink-0"
+            checked={selected[active].has(choice.id)}
+            onchange={(event) => (event.currentTarget.checked ? selected[active].add(choice.id) : selected[active].delete(choice.id))}
+          />
           <span class="min-w-0">
             <span class="block truncate">{choice.name}</span><span class="text-muted-foreground block truncate text-xs" title={choice.primary}>{choice.primary}</span>
           </span>
@@ -80,7 +93,7 @@
     </div>
   {/if}
   <div class="border-border mt-1 flex shrink-0 border-t pt-3">
-    <Button class="h-12 flex-1 rounded-r-none" onclick={parkSelected}>{dependencies.length ? 'Park until archived' : 'Park'}</Button>
+    <Button class="h-12 flex-1 rounded-r-none" onclick={() => park(dependencies ?? { kind: 'manual' })}>{dependencies ? 'Park until archived' : 'Park'}</Button>
     <Popover.Root>
       <Popover.Trigger aria-label="Timed parking" class={buttonVariants({ class: 'border-l-primary-foreground/25 h-12 w-13 rounded-l-none' })}><Clock /></Popover.Trigger>
       <Popover.Content portalProps={{ disabled: isMobileViewport() }} side="top" align="end" class="w-auto p-1" aria-label="Timed parking">
