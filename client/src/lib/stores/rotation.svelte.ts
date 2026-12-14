@@ -115,10 +115,6 @@ class RotationStore {
           this.cancelAdvance();
           if (event.reason === 'dispatch' || event.reason === 'unlock') {
             this.submissions = undefined;
-            if (sessionRegistry.activeSessions.length <= 1) {
-              void this.refresh();
-              return;
-            }
           }
           const advance: Advance = { ...event, visit: sessionRegistry.viewVersion };
           if (event.reason === 'park' && this.parking?.visit === advance.visit) {
@@ -163,13 +159,9 @@ class RotationStore {
     return this.deadline !== undefined && this.advance?.visit === sessionRegistry.viewVersion && this.advance.sourceId === sessionRegistry.viewedSessionId;
   }
 
-  private get otherRows() {
-    const source = sessionRegistry.viewedSessionId;
-    return this.snapshot.rows.filter((row) => row.sessionId !== source && !row.park && sessionRegistry.isActiveSession(row.sessionId));
-  }
-
   get readyRows() {
-    return this.otherRows.filter((row) => row.phase !== 'working');
+    const source = sessionRegistry.viewedSessionId;
+    return this.snapshot.rows.filter((row) => row.sessionId !== source && !row.park && row.phase !== 'working' && sessionRegistry.isActiveSession(row.sessionId));
   }
 
   get idle(): boolean {
@@ -277,9 +269,6 @@ class RotationStore {
       if (advance && advance.visit !== sessionRegistry.viewVersion) {
         this.cancelAdvance();
       }
-      if ((this.advance?.reason === 'dispatch' || this.advance?.reason === 'unlock') && !this.otherRows.length) {
-        this.cancelAdvance();
-      }
       if (this.advance?.reason === 'dispatch') {
         const current = this.snapshot.rows.find((row) => row.sessionId === advance?.sourceId);
         if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
@@ -340,10 +329,7 @@ class RotationStore {
       manual.ignored = new Map(ready.map((row) => [row.sessionId, row.since]));
       return;
     }
-    const remaining = this.otherRows;
-    const leavingRotation = advance?.reason === 'removed' || advance?.reason === 'archive' || advance?.reason === 'park';
-    const lastWorking = (this.idle || leavingRotation) && !manual && remaining.length === 1 && remaining[0]?.phase === 'working' ? remaining[0] : undefined;
-    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since) ?? lastWorking;
+    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
     if (advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();

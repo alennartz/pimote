@@ -74,6 +74,19 @@ it('offers the desktop launcher shortcut only while caught up', async () => {
   }
 });
 
+it('lists parked sessions below the grid only on mobile', async () => {
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, park: { kind: 'manual' } }] };
+  await tick();
+  expect(document.body.textContent).not.toContain('Checkout');
+
+  await unmount(component);
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(document.body.textContent).toContain('Parked');
+  expect(document.body.textContent).toContain('Checkout');
+});
+
 it('moves Open next out of mobile navigation and shows queue counts when work stops', async () => {
   await unmount(component);
   vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);

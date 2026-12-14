@@ -113,7 +113,7 @@
       {/each}
     </section>
   {/if}
-  {#if view.groups.parked.length}
+  {#if mobile && view.groups.parked.length}
     <div class="parked border-border border-t text-left">
       <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
     </div>
