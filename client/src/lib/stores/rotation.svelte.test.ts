@@ -269,6 +269,28 @@ describe('personal session rotation', () => {
     expect(sessionRegistry.viewedSessionId).toBe('c');
   });
 
+  it('advances the matching conversation tab on feedback dispatch, not a different session', async () => {
+    snapshot.rows.unshift(row('b', 'waiting'));
+    const stop = rotation.listenForFeedback();
+    try {
+      await expect(
+        rotation.submitFeedback(rotation.feedbackTab, 'a', async () => {
+          throw new Error('Feedback rejected');
+        }),
+      ).rejects.toThrow('Feedback rejected');
+      await rotation.submitFeedback(rotation.feedbackTab, 'b', async () => emit({ ...dispatch, sourceId: 'b' }));
+      emit(dispatch);
+      await settle();
+      expect(sessionRegistry.viewedSessionId).toBe('a');
+
+      await rotation.submitFeedback(rotation.feedbackTab, 'a', async () => emit(dispatch));
+      await settle();
+      expect(sessionRegistry.viewedSessionId).toBe('b');
+    } finally {
+      stop?.();
+    }
+  });
+
   it('only follows receipts submitted by this tab on this visit, including a delayed shared kickoff', async () => {
     snapshot.rows.unshift(row('b', 'waiting'));
     emit(dispatch);

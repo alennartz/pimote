@@ -33,7 +33,8 @@ class RotationStore {
   private advance = $state.raw<Advance>();
   private timer?: ReturnType<typeof setTimeout>;
   deadline = $state<number>();
-  private submissions?: { visit: number; count: number };
+  private submissions?: { visit: number; ids: Set<string | symbol> };
+  readonly feedbackTab = crypto.randomUUID();
   private wakeObserver?: MutationObserver;
   private manualOverview?: { visit: number; until: number; ignored: Map<string, number> };
   private parking?: { visit: number; draft: string };
@@ -75,6 +76,63 @@ class RotationStore {
     this.unusedSince = unused;
   }
 
+  private trackSubmission(id: string, key: string | symbol): void {
+    if (sessionRegistry.viewedSessionId !== id || sessionRegistry.getSelectedSubagentPath(id)) {
+      return;
+    }
+    const visit = sessionRegistry.viewVersion;
+    if (this.submissions?.visit !== visit) {
+      this.submissions = { visit, ids: new Set() };
+    }
+    this.submissions.ids.add(key);
+  }
+
+  listenForFeedback() {
+    if (typeof BroadcastChannel === 'undefined') {
+      return;
+    }
+    const channel = new BroadcastChannel('pimote-feedback-' + this.feedbackTab);
+    channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (!isObject(data) || !('id' in data) || typeof data.id !== 'string') {
+        return;
+      }
+      if ('failed' in data && data.failed) {
+        this.submissions?.ids.delete(data.id);
+      } else if ('sessionId' in data && typeof data.sessionId === 'string') {
+        this.trackSubmission(data.sessionId, data.id);
+        channel.postMessage({ acknowledged: data.id });
+      }
+    };
+    return () => channel.close();
+  }
+
+  async submitFeedback(from: string | null, sessionId: string, send: (id: string) => Promise<void>) {
+    const id = crypto.randomUUID();
+    if (!from || typeof BroadcastChannel === 'undefined') {
+      return send(id);
+    }
+    const channel = new BroadcastChannel('pimote-feedback-' + from);
+    try {
+      // Register before dispatch can arrive, but never require the opener to still be alive.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 200);
+        channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+          if (isObject(data) && 'acknowledged' in data && data.acknowledged === id) {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        channel.postMessage({ sessionId, id });
+      });
+      await send(id);
+    } catch (error) {
+      channel.postMessage({ id, failed: true });
+      throw error;
+    } finally {
+      channel.close();
+    }
+  }
+
   constructor() {
     sessionRegistry.onViewedSessionRemoved = (sourceId) => {
       this.cancelAdvance();
@@ -96,22 +154,15 @@ class RotationStore {
       void this.refresh();
     });
     connection.onSubmission = (id, outcome) => {
-      if (sessionRegistry.viewedSessionId !== id || sessionRegistry.getSelectedSubagentPath(id)) {
-        return;
-      }
-      const visit = sessionRegistry.viewVersion;
-      const submissions = this.submissions?.visit === visit ? this.submissions : { visit, count: 0 };
-      this.submissions = submissions;
-      submissions.count++;
+      const key = Symbol();
+      this.trackSubmission(id, key);
       void outcome.then(
         (response) => {
           if (!response.success || (isObject(response.data) && 'outcome' in response.data && response.data.outcome === 'handled')) {
-            submissions.count--;
+            this.submissions?.ids.delete(key);
           }
         },
-        () => {
-          submissions.count--;
-        },
+        () => this.submissions?.ids.delete(key),
       );
     };
     connection.onDisconnect(() => {
@@ -141,9 +192,9 @@ class RotationStore {
           if (event.sourceId !== sessionRegistry.viewedSessionId || !sessionRegistry.isActiveSession(event.sourceId)) {
             return;
           }
-          // Receipts are profile-wide. Only the tab and visit that submitted
-          // this work may yield its current conversation when the hold ends.
-          if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.count)) {
+          // Profile-wide receipts only advance the submitting visit, including
+          // submissions from a browser opened by this conversation tab.
+          if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.ids.size)) {
             return;
           }
           this.cancelAdvance();

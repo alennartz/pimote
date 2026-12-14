@@ -4,6 +4,7 @@
   import BrowserViewer from '#lib/browser/BrowserViewer.svelte';
   import { uploadImages } from '#lib/image-upload.js';
   import { connection } from '#lib/stores/connection.svelte.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
 
   const sessionId = $derived(page.params.sessionId ?? '');
@@ -17,9 +18,12 @@
 
   async function deliver(text: string, images: string[]) {
     const owner = sessionId;
+    const from = new URLSearchParams(page.url.hash.slice(1)).get('from');
     const refs = await uploadImages(images);
-    const response = await connection.send({ type: 'submit_chat_message', sessionId: owner, message: text, delivery: 'steer', images: refs, clientMessageId: crypto.randomUUID() });
-    if (!response.success) throw new Error(response.error ?? 'Feedback could not be sent');
+    await rotation.submitFeedback(from, owner, async (id) => {
+      const response = await connection.send({ type: 'submit_chat_message', sessionId: owner, message: text, delivery: 'steer', images: refs, clientMessageId: id });
+      if (!response.success) throw new Error(response.error ?? 'Feedback could not be sent');
+    });
   }
 </script>
 
