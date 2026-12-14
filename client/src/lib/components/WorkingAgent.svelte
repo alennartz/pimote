@@ -97,7 +97,7 @@
     {#if roomy}
       <WorkingAgentDetails {entry} {node} {conversation} />
     {:else if model || context != null}
-      <span class="stats">
+      <span class="stats" class:subagent={node != null}>
         <span class="model truncate" title={model}>
           {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
           {#if level && level !== 'off'}<span class="level">· {level}</span>{/if}
@@ -347,6 +347,15 @@
   @container (height < 268px) {
     .stats {
       display: none;
+    }
+  }
+  @media (min-width: 768px) {
+    @container (220px <= height < 268px) and (width >= 320px) {
+      .stats.subagent {
+        display: flex;
+        padding-top: 6px;
+        margin-top: 4px;
+      }
     }
   }
   .primary {

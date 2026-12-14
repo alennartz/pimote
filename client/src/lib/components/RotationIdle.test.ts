@@ -331,6 +331,14 @@ it('monitors active descendants without opening them and keeps activity scoped t
 
   await unmount(component);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(180);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  const preview = document.querySelector('[aria-label="Subagents of Checkout"]');
+  expect(preview?.textContent).toMatch(/Task\s*Test refunds\s*Agent\s*read\(refunds\.ts\)/);
+  expect(connection.send).not.toHaveBeenCalled();
+
+  await unmount(component);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(640);
   component = mount(RotationIdle, { target: document.body });
   await tick();
