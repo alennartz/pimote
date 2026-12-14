@@ -725,8 +725,8 @@
   function handleWindowKeydown(e: KeyboardEvent) {
     // Textareas handle Escape themselves so autocomplete keeps precedence and
     // the abort command is sent only once. A window listener covers keyboard
-    // focus on every other element in the desktop session view.
-    if (e.key !== 'Escape' || e.defaultPrevented || isMobileViewport() || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !surfaceStreaming()) return;
+    // focus elsewhere in the session view, regardless of window width.
+    if (e.key !== 'Escape' || e.defaultPrevented || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !surfaceStreaming()) return;
     if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
     e.preventDefault();
     handleAbort();

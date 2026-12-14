@@ -236,7 +236,8 @@ describe('explicit session abort restoration', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('aborts from Escape when focus is outside the composer', async () => {
+  it.each(['desktop', 'mobile'])('aborts from Escape outside the composer on a %s viewport', async (viewport) => {
+    vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(viewport === 'mobile');
     setupSession();
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort-1', success: true });
     render();
