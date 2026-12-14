@@ -5,7 +5,7 @@ import NativeVisual from '../components/NativeVisual.svelte';
 import { parsePatchDocument } from '../change-history/patch.js';
 import Diff from './Diff.svelte';
 import VisualReference from './VisualReference.svelte';
-import { mountComparison, mountMap, mountTimeline } from './cards.js';
+import { mountMap, mountTimeline } from './cards.js';
 import { mountMermaid } from './mermaid.js';
 import { liveView, parseObject } from './live-view.svelte.js';
 import type { LiveView } from './live-view.svelte.js';
@@ -76,7 +76,6 @@ const blocks = new Map<string, Block>([
   ['chart', visual(false)],
   ['metrics', visual(true)],
   ['timeline', mountTimeline],
-  ['comparison', mountComparison],
   ['map', mountMap],
   ['diff', mountDiff],
 ]);

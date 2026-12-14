@@ -1,13 +1,11 @@
 import { mount } from 'svelte';
 import { liveView, parseObject } from './live-view.svelte.js';
 import type { Component } from 'svelte';
-import Comparison from './Comparison.svelte';
 import GeographicMap from './GeographicMap.svelte';
 import Timeline from './Timeline.svelte';
 
 type Card = { title?: string };
 export type TimelineData = Card & { events: Array<{ date: string; title: string; description?: string }> };
-export type ComparisonData = Card & { columns: Array<string>; rows: Array<{ label: string; values: Array<string | number | boolean> }> };
 export type MapData = Card & { markers: Array<{ label: string; lat: number; lon: number }> };
 
 function record(value: unknown): value is object {
@@ -53,30 +51,6 @@ export const mountTimeline = card(
       (event) => record(event) && 'date' in event && text(event.date) && 'title' in event && text(event.title) && (!('description' in event) || text(event.description)),
     ),
 );
-
-export const mountComparison = card(Comparison, (data): data is ComparisonData => {
-  if (!('columns' in data && 'rows' in data)) {
-    return false;
-  }
-  const { columns, rows } = data;
-  return (
-    items(columns) &&
-    columns.length >= 2 &&
-    columns.length <= 8 &&
-    columns.every(text) &&
-    items(rows) &&
-    rows.every(
-      (row) =>
-        record(row) &&
-        'label' in row &&
-        text(row.label) &&
-        'values' in row &&
-        items(row.values) &&
-        row.values.length === columns.length &&
-        row.values.every((value) => text(value) || typeof value === 'boolean' || Number.isFinite(value)),
-    )
-  );
-});
 
 export const mountMap = card(
   GeographicMap,

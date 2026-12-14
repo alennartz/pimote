@@ -60,17 +60,11 @@ For metrics, `source.delta` can name a change column. Pimote snapshots just the 
 
 ## Other assistant Markdown blocks
 
-Use a named fence with the following body. Timeline, comparison and map accept an optional `title` and up to 100 entries. Keep each block under 128 Ki characters. Invalid data stays readable as source.
+Use a named fence with the following body. Timeline and map accept an optional `title` and up to 100 entries. Keep each block under 128 Ki characters. Invalid data stays readable as source.
 
 ```timeline
 {"events":[{"date":"May","title":"Launch","description":"Opened registration"}]}
 ```
-
-```comparison
-{"columns":["Basic","Pro"],"rows":[{"label":"Support","values":["Email","Phone"]}]}
-```
-
-Comparison rows need one value per column (2–8 columns). Use text, numbers or booleans.
 
 ```map
 {"markers":[{"label":"Lisbon","lat":38.72,"lon":-9.14}]}
