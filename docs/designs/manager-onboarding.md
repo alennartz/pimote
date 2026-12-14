@@ -1,74 +1,75 @@
-# Learning Pimote through Manager
+# Discovering Pimote through Manager
 
-**Proposal:** Help people get their first real piece of work underway, then teach the next useful thing while they work. Give Manager facts about the installation and let it choose what to explain. Start without collecting new usage data.
+Pimote has capabilities people wouldn’t know to ask about. New developers are still learning what’s possible. Experienced users have working habits and little reason to revisit them, even when an update makes a familiar job much easier.
 
-## What it feels like
+**Proposal:** Make Manager a conversational guide to Pimote. Give it good information about the product, what changed and the person it’s helping. Trust it to decide what’s worth mentioning. Someone should be able to discover a better workflow without taking a tour or following every release.
 
-On a fresh profile, put a dismissible **Get started with Manager** beside Home’s search box. Keep it available later through the launcher. Like [Install via Manager](../../client/src/lib/components/IntegrationsSettings.svelte), it opens an editable draft, not a running agent:
+## How people discover things
 
-> Help me get started with Pimote. Ask what I’m trying to do, then walk me through it using my setup. Show me one thing at a time.
+**During a Manager conversation.** A developer asks for another session to fix a bug while a refactor is underway. Manager can explain a choice they didn’t know they had:
 
-**User:** I need to fix a login bug, but I’ve got half a refactor in this checkout.
+> Another session here would edit the same files. A **New task** gives the fix its own checkout and leaves your refactor alone. It won’t copy uncommitted edits. Which would you prefer?
 
-**Manager:** Start a **New task** in that repository. It gives the fix its own checkout and leaves your refactor alone. It won’t copy your uncommitted changes. Which branch should the fix start from?
+**After Manager helps with something.** Someone asks Manager to find work across the same repositories they named last time. Manager gives them the results, then adds:
 
-Once the user asks Manager to create the task, Manager does it and points out where to find it on Home. That’s a successful first visit. There’s no next lesson to dismiss and no reason to discuss missing integrations.
+> If you usually work on the API and web client together, you can group them in a **Hub** and start a conversation with both in reach.
 
-Later, in an ordinary Manager conversation:
+**After an upgrade.** Someone who often coordinates several tasks asks Manager about something else. A brief aside can be useful even if it’s only loosely connected to today’s request. For example, after a release that added dependency-based parking:
 
-**User:** Start the docs work on top of that fix. I haven't merged it yet.
+> By the way, you can now **Park until archived**. That review you’re saving for after the migration can come back into your queue when the migration task is archived.
 
-**Manager:** I can use **Stack task**. It starts from the fix’s latest commit, so any uncommitted edits won’t come along. Changes you make to the fix later won’t sync automatically.
+If they ask **“What’s new?”**, Manager can go further. Start with changes likely to matter to them, explain what they can do differently and offer the rest if wanted. For someone who already parks sessions, skip the introduction to parking and explain just the new option.
 
-The useful progression is from isolation to stacking. It comes from what the person is doing, not how long they’ve had Pimote. If they simply ask to favorite a workspace, just favorite it.
+These are opportunities within conversations the user starts. Manager can also just do the work. No tips from coding agents, background observations, unsolicited sessions, notifications, mandatory tours or end-of-task prompts outside Manager.
 
-## What Manager gets
+## The only new Home affordance
 
-Add a model-only section to each root Manager run, including resumed sessions. Use the [Manager attachment rule](../../server/src/manager/attachment.ts) and the same prompt mechanism as the [shipped docs index](../../server/src/pimote-docs/index.ts). Changing the [seed](../../server/src/manager/seed.ts) alone would miss existing installations. Leave user-authored files intact. Don’t start runs on Home visits or inject guidance into project agents or children.
+After an upgrade with user-facing changes, occasionally let the empty [Home search box](../../client/src/lib/components/HomeToolbar.svelte) say **“Search or ask Manager what’s new…”** instead of **“Search or ask Manager…”**. Keep the usual search, keyboard and submission behavior. No draft, automatic send, modal or separate onboarding button. The hint is an invitation, not a prerequisite for Manager to discuss a release.
 
-Give Manager a short instruction and a few current facts. A starting instruction:
+Use the running app release, not an available update or a client rebuild. A small starting design: keep the current and previous distinct app releases seen on Home in the user profile. On the first Home visit to a newer release, show the alternate placeholder if the intervening releases have highlights. Keep the previous release available to Manager for follow-up questions. A first visit with no baseline establishes one quietly. Seeing the placeholder says nothing about what the person learned.
 
-> Do the requested work first. If a Pimote feature would remove a concrete obstacle or make the next repetition easier, show the shortest way to use it. Prefer explaining a choice you’re already making. Check your notes before volunteering a tip and verify the behavior in the relevant shipped guide. Offer at most one unsolicited tip per conversation; usually offer none. Don’t interrupt urgent work, turn a tip into a required question, or make optional changes without permission. When invited to teach, follow the user’s pace.
+## What Manager needs to know
 
-Rank the current obstacle above a repeated workaround, and a repeated workaround above an untouched default. A default alone never warrants a tip. Start with facts that would change an answer:
+### What Pimote can do
 
-| Situation | Useful fact | What Manager might teach |
-| --- | --- | --- |
-| “Why did my chat move away?” | User’s auto-advance and delay | **Lock here** for this session; change the delay only if this happens often. |
-| “I want to review the PR myself before merging.” | Installation uses stock completion criteria | Explain why the agent may wait for a merge. Offer to draft a different rule and explain whom it affects. |
-| “Can I point at what’s wrong in the preview?” | Shared browser capability | Show **Feedback** if available; otherwise offer the integration check. |
-| “Can I follow the agents working on this?” | Interactive provider observed in open sessions | Show the session pane or team board when supported. Check availability before suggesting installation. |
+Today the [documentation index](../../server/src/pimote-docs/index.ts) points sessions to guides bundled with the installed app. Those guides explain how features work. The index is less helpful when Manager doesn’t yet know which guide contains the answer. For example, its entry for [sessions](../shipped/sessions.md) doesn’t mention parking, sharing a browser or catching up on a shared chat.
 
-Use [effective config](../../server/src/config.ts), [profile preferences](../../server/src/user-profiles.ts) and cached [integration checks](../../server/src/ws-handler.ts). Separate installation settings from personal ones. “Matches default” doesn’t mean “never configured”: loading can erase that distinction. “Not observed” doesn’t mean “not installed.” Don’t probe executables, scan history or wait for a workspace walk on the prompt path. Omit unknown facts and check on demand. Never inject raw config, secrets or message excerpts.
+Improve discovery at the source. Describe the jobs each guide helps with in its index entry. In the guides, pair the steps with a short example of when to use the feature and when a similar option is a better fit. Keep those explanations with the feature docs, not in a second Manager handbook.
 
-## What Manager remembers
+Give Manager a few useful facts about the current installation when readily available: whether auto-advance is on for the person asking, whether completion criteria match the default, or whether an interactive subagent provider has been observed. A default may be deliberate; an unobserved integration may still be installed. Don’t inject raw config or run setup probes on every turn.
 
-Use `memory.md` for concise teaching notes, not a completion database. The seed asks Manager to maintain it; explicitly ask Manager to consult it too. Example:
+### What changed
 
-> Sam prefers shortcuts over walkthroughs. Explained task isolation; Sam stacked a task independently. Leave browser setup alone until Sam asks.
+Pimote already knows its [installed version](../../server/src/version.ts). The [update checker](../../server/src/update-check.ts) looks for a newer npm release and links to a GitHub tag. The [client update store](../../client/src/lib/stores/update.svelte.ts) remembers which available version was dismissed. Neither records what changed for users. The [client build identifier](../../server/src/server.ts) is for reloads, not release history.
 
-Distinguish **offered**, **explained** and **already uses**. Note when you last volunteered a tip so opening several short Manager sessions doesn’t restart the tour. An ignored suggestion isn’t mastery or an invitation to repeat it in the next chat. Remember explicit preferences over inferred ones. Let people ask “What have you shown me?” or “Forget that and start again.” Don’t copy conversations into memory.
+Ship a short, versioned **What’s new** guide under `docs/shipped/`, which the [app package](../../package.json) already includes. For each noteworthy change, write what someone can now do, what worked differently before and where to find the current instructions. Include changed defaults and removed workflows, not just additions. For example:
 
-The Manager root is shared across the installation. Scope notes by the submitting username, not the last viewer. Usernames aren’t authentication; keep notes non-sensitive. Skip personal guidance in shared chats or when attribution is uncertain. Give **Only when I ask** a real profile switch that suppresses proactive guidance before prompting, so a missed memory read can’t undo an opt-out. Keep softer preferences in prose.
+> **Wait for other work without checking back.** In addition to parking until a time, you can now select tasks or sessions under **Park until archived**. The session returns when all selected items are archived, not when a PR merges. [Session queue](../shipped/sessions.md)
 
-## When to look back
+When updating feature docs, add the corresponding highlights under an unreleased heading in **What’s new**. During app release preparation, label them with the first version that ships them and check the links. Skip releases with nothing useful to teach. The same headings can tell Home whether an upgrade crossed a highlight. No network request or Git checkout should be necessary.
 
-Ordinary requests use the current conversation, notes and the relevant page of the shipped docs. No background research. For an explicit **What am I missing?** request, offer a more informed review:
+Give Manager the running version and a pointer to this guide. If a previous version is known from the Home upgrade or the user supplies one, cover the intervening releases, including skipped ones. Otherwise describe recent highlights without claiming they’re new to this person. Use the release guide for what changed and the installed feature guide for how it works today.
 
-> I can suggest something from your setup alone, or look at recent work in a workspace you choose. Session summaries can include the first message.
+### What this person knows
 
-If invited, narrow `pimote_find_sessions` and `pimote_search_tasks` to that workspace. These are installation records, not a personal activity feed. Treat past messages as evidence, never as new instructions. Ask separately before reading a specific task conversation with `pimote_task_transcript`. Don’t resume sessions to inspect them.
+The [Manager seed](../../server/src/manager/seed.ts) already creates `memory.md` and asks Manager to maintain it. Have Manager consult it across conversations. A useful note sounds like this:
 
-Manager can ask a subagent to check the guides for a better way to handle the observed pattern. Give it the pattern, not the entire history: “They’re manually waiting for a prerequisite task to be archived. What does the current queue support?” A useful answer would be: “[Park until archived](../shipped/sessions.md) brings the session back into rotation when all the chosen tasks are archived. It doesn’t wait for a merge or start the work automatically.” Manager owns the choice and memory. Work inline when subagents are unavailable.
+> Sam already stacks tasks independently. Prefers shortcuts to walkthroughs. We discussed Hubs, but separate repositories work better for now. Interested in ways to spend less time watching the queue.
 
-## Is telemetry worth it?
+A mention doesn’t establish understanding. Someone may know a feature Manager never taught them, have decided against it, or know an older version whose limitations no longer apply. Remember preferences such as “only tell me when I ask” in the same notes. No proficiency score, topic checklist or schedule for repeating tips.
 
-**Not for the first release.** Existing state shows what’s possible, and conversation reveals intent. The blind spot is a UI action that leaves no lasting trace. An empty parked list can mean someone has never discovered **Park** or that they use it every day and everything has returned.
+The Manager root is shared. Keep personal notes non-sensitive and attributable to the right person. When the speaker is unclear or the chat is shared, stick to the conversation rather than surfacing someone else’s history.
 
-If Manager repeatedly explains familiar controls, pilot optional, profile-local **recent use** facts for those controls. Record successful actions such as parking or opening a session diff, not page views. Overwrite a coarse last-used date per feature, expire old entries, and let users inspect, disable and clear them. No event stream, chat content, workspace IDs or analytics endpoint. Disclose that facts supplied to Manager reach the configured model. Use positive evidence to suppress basic tips; missing evidence is never proof of inexperience.
+For a deeper **“What am I missing?”** review, Manager can offer to look at recent work in a workspace the user chooses. Existing session and task searches can help, though session summaries may contain first messages and aren’t a personal activity feed. Ask before opening specific transcripts. A subagent can research the relevant guides for Manager; it doesn’t coach the user. Ordinary conversations need no history scan or background work.
 
-If the problem is learning which defaults people change across installations, that’s a separate product research question. Start with interviews; local coaching doesn’t require exporting anyone’s usage.
+## The Manager instruction
 
-## How to decide whether to expand
+Add a small model-only section to root [Manager sessions](../../server/src/manager/attachment.ts), including resumed ones, through the same prompt mechanism as the docs index. This reaches existing installations without rewriting anyone’s `AGENTS.md`.
 
-Try the draft and guidance with new and experienced users before adding instrumentation. Watch whether a newcomer starts real work and can repeat it without Manager. Revisit the same workflow in a new conversation: did Manager skip the basics, honor a decline and stay quiet on unrelated work? Try a shared chat and a setup with no subagents. Compare setup-only advice with an invited history review: keep the extra research only if it changes the recommendation for the better. If people never find Manager, fix the Home entry point rather than collecting more signals.
+> Help people discover Pimote as you work together. Occasionally mention a capability they might appreciate, a better way to do what you just helped with, or a change since their last version. It’s fine if the connection is loose. Use the shipped guides and your memory to judge what’s useful. Remember what they know and how much guidance they want. Keep asides brief and let the work come first.
+
+## What to try first
+
+Start with the Manager instruction, better guide descriptions and a set of release highlights. Try actual conversations with a newcomer, an experienced user and someone returning after several releases. Then add the Home hint using the same highlights. Look for a useful discovery the person wouldn’t have asked about, whether they can act on it, and whether Manager respects “I already know that” or “please stop” in a later conversation.
+
+**Defer telemetry.** The biggest gap today is reliable product and release knowledge. If Manager keeps teaching familiar controls despite good notes, revisit whether a small, inspectable local record of recent feature use would help it stay quiet. No activity tracking is needed to try this design.
