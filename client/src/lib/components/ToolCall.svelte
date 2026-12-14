@@ -242,6 +242,7 @@
   }
 
   .tool-block > :global(.tool-content) {
+    padding-block-start: 4px;
     padding-inline-start: var(--transcript-indent, 20px);
   }
 
