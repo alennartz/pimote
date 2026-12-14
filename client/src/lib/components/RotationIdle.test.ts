@@ -31,6 +31,33 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('keeps the last working tile through reconnect until a fresh queue replaces it', async () => {
+  const tile = document.querySelector('button[aria-label="Open Checkout"]');
+  expect(tile).not.toBeNull();
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      onclose?: () => void;
+      close() {
+        this.onclose?.();
+      }
+    },
+  );
+  try {
+    connection.connect();
+    await tick();
+    expect(document.querySelector('button[aria-label="Open Checkout"]')).toBe(tile);
+    connection.ready = true;
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: 'fresh', success: true, data: { autoAdvance: false, rows: [], tasks: [], archives: [] } });
+    await rotation.refresh();
+    await tick();
+    expect(document.querySelector('article')).toBeNull();
+  } finally {
+    connection.disconnect();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('offers the desktop launcher shortcut only while caught up', async () => {
   const launch = vi.fn();
   const off = onRotationLauncherRequest(launch);

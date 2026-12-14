@@ -90,7 +90,8 @@ class RotationStore {
       this.reading = undefined;
       this.cancelAdvance();
       this.parking = undefined;
-      this.snapshot = empty;
+      // Keep the last queue visible through reconnect, but retire live archive countdowns.
+      this.snapshot = { ...this.snapshot, archives: [] };
       this.error = null;
     });
     connection.onEvent((event) => {
