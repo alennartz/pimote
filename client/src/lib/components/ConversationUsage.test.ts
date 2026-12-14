@@ -5,6 +5,7 @@ import type { Component } from 'svelte';
 import type { SessionMeta, SessionMetaUpdatedEvent } from '@pimote/shared';
 import MobileUsageChip from './MobileUsageChip.svelte';
 import StatusBar from './StatusBar.svelte';
+import { rotation } from '#lib/stores/rotation.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -221,6 +222,20 @@ describe('mobile usage chip', () => {
 });
 
 describe('desktop status bar usage', () => {
+  it('updates the total cost color when Live cost preferences change', async () => {
+    const original = rotation.snapshot;
+    try {
+      sessionRegistry.viewed!.lifetimeCostUsd = 12.84;
+      const target = await renderUsage(StatusBar);
+      expect(target.querySelector('[title="Total session cost"]')?.getAttribute('data-band')).toBe('high');
+      rotation.snapshot = { ...original, costBands: [10, 20, 50, 100] };
+      await tick();
+      expect(target.querySelector('[title="Total session cost"]')?.getAttribute('data-band')).toBe('typical');
+    } finally {
+      rotation.snapshot = original;
+    }
+  });
+
   it('shows live root and child totals and preserves a reported zero', async () => {
     const target = await renderUsage(StatusBar);
     sessionRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage: null, lifetimeCostUsd: 2 }));

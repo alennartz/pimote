@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { connection } from '#lib/stores/connection.svelte.js';
 import { mount, tick, unmount } from 'svelte';
 import MobileSessionHeading from './MobileSessionHeading.svelte';
 import StatusBar from './StatusBar.svelte';
@@ -78,6 +79,29 @@ function openChild(): void {
   sessionRegistry.selectSubagentView('root', ['worker']);
 }
 
+it('renames the desktop session inline on Enter and discards edits on Escape', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'rename', success: true });
+  const target = await renderHeading('desktop');
+  try {
+    for (const key of ['Escape', 'Enter']) {
+      target.querySelector<HTMLButtonElement>('[title="Rename session: Fix login"]')!.click();
+      await tick();
+      const input = target.querySelector<HTMLInputElement>('input[aria-label="Session name"]')!;
+      expect(document.activeElement).toBe(input);
+      input.value = '  Update login  ';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await tick();
+      expect(target.querySelector('input[aria-label="Session name"]')).toBeNull();
+      if (key === 'Escape') {
+        expect(send).not.toHaveBeenCalled();
+      }
+    }
+    expect(send).toHaveBeenCalledWith({ type: 'rename_session', sessionId: 'root', workspacePath: '/groups/workspace-group', name: 'Update login' });
+  } finally {
+    send.mockRestore();
+  }
+});
+
 describe.each(['desktop', 'mobile'] as const)('%s working-directory label', (surface) => {
   it('shows the working-directory basename separately from the session name', async () => {
     const target = await renderHeading(surface);
@@ -113,6 +137,13 @@ describe.each(['desktop', 'mobile'] as const)('%s working-directory label', (sur
     expect(target.textContent).toContain('Fix login');
     expect(target.querySelector(`[title="${path}"]`)).not.toBeNull();
     expect(sessionRegistry.viewed!.workspaceName).toBe('Search filters');
+
+    if (surface === 'desktop') {
+      sessionRegistry.viewed!.cwd = null;
+      await tick();
+      expect(target.textContent).toContain('Search filters');
+      expect(target.querySelector(`[title="${path}"]`)).not.toBeNull();
+    }
   });
 
   it('shows the viewed child working directory instead of the parent directory', async () => {
