@@ -418,7 +418,7 @@
   {@const path = workspace.path}
   {@const details = !workspace.missing && expandedPaths.has(path)}
   {@const sessions = details ? workspaceStore.visibleSessions(path) : searching ? workspaceStore.matchingSessions(path) : []}
-  <div class="border-border/70 border-b {details ? 'bg-sidebar/70 rounded-[10px]' : ''}">
+  <div class="border-border/70 border-b {details ? 'bg-home-expanded rounded-[10px]' : ''}">
     <PrimaryWorkspaceHeader
       {workspace}
       expanded={details}

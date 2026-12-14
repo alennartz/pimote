@@ -76,7 +76,7 @@
   }
 </script>
 
-<div class="border-b {expanded ? 'bg-sidebar/70 rounded-lg' : ''}">
+<div class="border-b {expanded ? 'bg-home-expanded rounded-lg' : ''}">
   <div class="flex items-center">
     <button
       class="hover:bg-foreground/5 flex min-h-[60px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-0.5 py-3 text-left text-[15px] select-none md:gap-2.5 md:px-2 md:py-2.5 md:text-sm"

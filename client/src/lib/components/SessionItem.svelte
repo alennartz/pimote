@@ -229,7 +229,7 @@
         onAction: swipeArchive,
       }}
     >
-      <div class="bg-background flex w-full items-center gap-0.5">
+      <div class="flex w-full items-center gap-0.5 {compact ? 'bg-home-expanded' : 'bg-background'}">
         <button
           class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm select-none"
           data-home-result
