@@ -285,6 +285,14 @@ describe('unattached change-history requests', () => {
     });
     expect(JSON.stringify(response.data)).not.toContain('root.txt');
     expect(response.data.preview).not.toHaveProperty('points');
+    const detailed = await request(socket, { type: 'get_change_history_preview', sessionId: 'root', details: true });
+    expect(detailed.data.preview.repositories).toContainEqual(
+      expect.objectContaining({
+        label: '.',
+        branch: 'main',
+        details: { addedLines: 1, removedLines: 1, unknownLines: false, files: [{ path: 'root.txt', status: 'modified', added: 1, removed: 1 }] },
+      }),
+    );
     const missing = await request(socket, { type: 'get_change_history_preview', sessionId: 'root', childSessionId: 'unknown-child' });
     expect(missing).toMatchObject({ success: true, data: { preview: null } });
   }, 30_000);

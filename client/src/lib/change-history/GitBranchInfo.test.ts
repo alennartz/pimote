@@ -7,9 +7,9 @@ import GitBranchInfo from './GitBranchInfo.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
 
-async function render(childSessionId?: string): Promise<HTMLButtonElement> {
+async function render(childSessionId?: string, desktop = false): Promise<HTMLButtonElement> {
   connection.status = 'connected';
-  component = mount(GitBranchInfo, { target: document.body, props: { sessionId: 'session', childSessionId, label: 'main' } });
+  component = mount(GitBranchInfo, { target: document.body, props: { sessionId: 'session', childSessionId, label: 'main', desktop, workspace: 'pimote' } });
   await tick();
   return document.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!;
 }
@@ -37,6 +37,63 @@ function stats(modifiedFiles: number): PimoteResponse {
     ],
   });
 }
+
+const counts = { addedFiles: 0, modifiedFiles: 0, deletedFiles: 0, renamedFiles: 0, unknownContents: false };
+
+it('shows a single checkout with net line changes, file stats and a scoped timeline link', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue(
+    response({
+      historyId: 'root',
+      repoIds: ['checkout'],
+      repositories: [
+        {
+          label: '.',
+          branch: 'main',
+          counts: { ...counts, modifiedFiles: 1 },
+          details: { addedLines: 7, removedLines: 3, unknownLines: false, files: [{ path: 'src/input.ts', status: 'modified', added: 7, removed: 3 }] },
+        },
+      ],
+    }),
+  );
+  const trigger = await render('child', true);
+  trigger.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('src/input.ts'));
+  expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'session', childSessionId: 'child', details: true });
+  for (const text of ['pimote', 'Since session start', '1 modified', '+7', '−3']) {
+    expect(document.body.textContent).toContain(text);
+  }
+  expect(document.querySelector('a')?.href).toContain('checkout');
+});
+
+it('shows changed repos first with totals and expandable files, grouping unchanged branches', async () => {
+  vi.spyOn(connection, 'send').mockResolvedValue(
+    response({
+      historyId: 'root',
+      repositories: [
+        { label: 'quiet', branch: 'main', counts },
+        {
+          label: 'client',
+          branch: 'feature/ui',
+          counts: { ...counts, modifiedFiles: 8 },
+          details: { addedLines: 200, removedLines: 24, unknownLines: false, files: [{ path: 'src/preview.ts', status: 'modified', added: 4, removed: 2 }] },
+        },
+        { label: 'server', branch: 'release', counts: { ...counts, addedFiles: 2 }, details: { addedLines: 50, removedLines: 0, unknownLines: false, files: [] } },
+      ],
+    }),
+  );
+  const trigger = await render(undefined, true);
+  trigger.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('10 files · 2 of 3 repos'));
+  expect(document.body.textContent).toContain('+250');
+  const summaries = document.querySelectorAll('summary');
+  expect(summaries[0].textContent).toContain('feature/ui');
+  expect(summaries[1].textContent).toContain('release');
+  expect(summaries[2].textContent).toContain('1 unchanged repository');
+  summaries[0].click();
+  expect(document.querySelector('details[open]')?.textContent).toContain('+ 7 more in timeline');
+  summaries[2].click();
+  expect(document.querySelector('details[open]:last-child')?.textContent).toContain('quiet · main');
+});
 
 function historyEvents() {
   const listeners = new Set<(event: PimoteEvent) => void>();

@@ -151,6 +151,12 @@ function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
     case 'get_change_history_preview':
     case 'list_change_histories':
       allowed = [...common, 'childSessionId'];
+      if (command.type === 'get_change_history_preview') {
+        allowed.push('details');
+        if (command.details !== undefined && typeof command.details !== 'boolean') {
+          return false;
+        }
+      }
       if (command.childSessionId !== undefined && !isNonemptyString(command.childSessionId)) {
         return false;
       }
@@ -2517,7 +2523,7 @@ export class WsHandler {
     }
     const source = await this.changeHistoryRoot(command.sessionId, recorder, command.type === 'get_change_history' || command.type === 'get_change_transcript');
     if (command.type === 'get_change_history_preview') {
-      const preview = await recorder.branchPreview(command.sessionId, command.childSessionId);
+      const preview = await recorder.branchPreview(command.sessionId, command.childSessionId, command.details);
       this.sendResponse(id, true, { preview });
       return;
     }
