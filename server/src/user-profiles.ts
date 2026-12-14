@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
+import { archivePark, defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
 import type { CostBands, RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
@@ -36,7 +36,7 @@ export interface SessionSchedule {
 function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean): boolean {
   let changed = false;
   profile.schedule = profile.schedule?.filter((row) => {
-    if (row.park?.kind !== 'sessions') {
+    if (!row.park || !('sessionIds' in row.park)) {
       return true;
     }
     const sessionIds = row.park.sessionIds.filter(keep);
@@ -45,7 +45,7 @@ function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean
     }
     changed = true;
     row.followUp = undefined;
-    row.park = sessionIds.length ? { kind: 'sessions', sessionIds } : undefined;
+    row.park = archivePark(sessionIds, row.park.kind === 'mixed' ? row.park.taskIds : []);
     return !!row.park || !!row.locked;
   });
   return changed;

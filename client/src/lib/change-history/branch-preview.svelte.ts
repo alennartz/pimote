@@ -8,7 +8,7 @@ function isPreviewData(data: unknown): data is GetChangeHistoryPreviewResponseDa
 }
 
 /** Read once while visible; coalesce invalidations received during the read. */
-export function watchBranchPreview(target: () => { sessionId: string; childSessionId?: string }, visible: () => boolean) {
+export function watchBranchPreview(target: () => { sessionId: string; childSessionId?: string; details?: boolean }, visible: () => boolean) {
   let preview = $state.raw<ChangeHistoryBranchPreview | null>();
   let message = $state<string | null>(null);
 

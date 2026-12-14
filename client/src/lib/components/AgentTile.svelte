@@ -4,10 +4,11 @@
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
-  import { defaultCostBands, recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
+  import { recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
   import { agentGrid } from './agent-grid.js';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
+  import { sessionPrice } from '#lib/session-price.js';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
@@ -59,17 +60,9 @@
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
   const context = $derived(node ? node.contextFill : session.contextUsage?.percent);
   const cost = $derived(node ? node.usage?.cost : session.lifetimeCostUsd);
-  const price = $derived(cost == null ? null : formatCostUsd(cost));
+  const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
   let observed = $state.raw<SubagentStepEvent['step']>(null);
   const mean = $derived(conversation ? recentTurnCost(conversation.messages, (message) => message) : observed?.recentCost);
-  const band = $derived.by(() => {
-    if (cost == null) return;
-    const [typical, elevated, high, veryHigh] = rotation.snapshot.costBands ?? defaultCostBands;
-    if (cost < typical) return 'low';
-    if (cost < elevated) return 'typical';
-    if (cost < high) return 'elevated';
-    return cost < veryHigh ? 'high' : 'very-high';
-  });
   const tokens = $derived(node ? node.usage : session.usageBreakdown?.tokens);
 
   function open() {
@@ -97,7 +90,9 @@
         {#if !node && entry.row?.phase === 'working'}
           <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
         {/if}
-        {#if price}<span class="price" data-band={band} title="Total cost" aria-label={`Total cost: ${price}`}>{price}</span>{/if}
+        {#if price}<span class="price" data-band={price.band} style:--price-color={price.color} title="Total cost" aria-label={`Total cost: ${price.label}`}>
+            {price.label}
+          </span>{/if}
         <ArrowUpRight class="open size-4 shrink-0" />
       </div>
       <div class="lineage">
@@ -300,21 +295,6 @@
     letter-spacing: -0.045em;
     line-height: 1.05;
     color: color-mix(in oklab, var(--price-color, var(--muted-foreground)) 85%, var(--card-foreground));
-  }
-  .price[data-band='low'] {
-    --price-color: var(--status-connected);
-  }
-  .price[data-band='typical'] {
-    --price-color: var(--foreground);
-  }
-  .price[data-band='elevated'] {
-    --price-color: var(--primary);
-  }
-  .price[data-band='high'] {
-    --price-color: var(--warning);
-  }
-  .price[data-band='very-high'] {
-    --price-color: var(--destructive);
   }
   .context {
     color: var(--status-streaming);

@@ -2,13 +2,13 @@
 
 Two tools put files in front of the reader: `pimote_static_host` serves an HTML bundle as a page, and `pimote_send_file` offers a one-shot download. Both belong to extensions that load in every session.
 
-`static-reports.md` covers how to design a report.
+`static-reports.md` covers how to design reports and mockups.
 
 ## Show a chart or metric cards in chat
 
 Present numerical data with `pimote_render`, not in prose. Use bars for comparisons, lines for trends, and metric cards even for a single figure. Use prose to explain what the numbers mean.
 
-Prefer inline visuals over standalone reports. Pimote draws them from data in the transcript without files, HTML, or panel entries.
+For data visualizations, prefer inline charts and metric cards over standalone reports. Pimote draws them from data in the transcript without files, HTML, or panel entries.
 
 ```json
 {
@@ -49,6 +49,10 @@ For existing or generated data, pass `source` instead of `items`. Use a UTF-8 CS
 ```
 
 For metrics, `source.delta` can name a change column. Pimote snapshots just the mapped values in file order. Editing or deleting the source does not change the chart. The same item limits apply; filter or aggregate larger datasets before rendering.
+
+## Explore designs with mockups
+
+For UI/UX brainstorming, visual design exploration, or layout proposals, use `pimote_static_host` to show high-fidelity mockups without waiting for a report request. Prefer showing alternatives side by side or with a switch over describing them in prose or ASCII diagrams.
 
 ## Host a report
 
@@ -158,6 +162,7 @@ A click that finds the source missing consumes the offer and answers `404`. Offe
 | Intent                         | Tool                                 |
 | ------------------------------ | ------------------------------------ |
 | A report to read or to share   | `pimote_static_host`                 |
+| UI/UX or layout alternatives   | `pimote_static_host`                 |
 | A chart or key figures in chat | `pimote_render`                      |
 | A custom interactive page      | `pimote_static_host`                 |
 | An artifact to save or upload  | `pimote_send_file`                   |

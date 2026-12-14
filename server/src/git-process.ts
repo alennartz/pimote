@@ -52,6 +52,7 @@ export interface RecorderGitOptions {
   readonly isolateEnvironment?: boolean;
   readonly disableHooks?: boolean;
   readonly rejectStderr?: boolean;
+  readonly timeoutMs?: number;
 }
 
 export class RecorderGitError extends Error {
@@ -100,7 +101,7 @@ async function collectRecorderGit(cwd: string, args: Array<string>, options: Rec
   }
 
   return new Promise((resolve, reject) => {
-    const child = spawn('git', [...config, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000 });
+    const child = spawn('git', [...config, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], timeout: options.timeoutMs ?? 120_000 });
     const stdout: Array<Buffer> = [];
     const stderr: Array<Buffer> = [];
     const collected = { bytes: 0, truncated: false };

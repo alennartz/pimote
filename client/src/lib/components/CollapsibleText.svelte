@@ -18,9 +18,14 @@
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
 
+  const TOOL_PREVIEW_HEIGHT = 160;
+
   let {
     body,
-    collapsedHeight,
+    tool = false,
+    fenced = false,
+    streaming = false,
+    collapsedHeight = `${TOOL_PREVIEW_HEIGHT}px`,
     expandedHeight = 'min(70dvh, 40rem)',
     needsCollapse = false,
     detectOverflow = false,
@@ -35,9 +40,14 @@
   }: {
     /** Content to bound. */
     body: Snippet;
+    /** Apply shared tool limits. The body must have a single natural-height root. */
+    tool?: boolean;
+    fenced?: boolean;
+    /** Live capped output follows its tail without a toggle. */
+    streaming?: boolean;
     /** CSS height of the collapsed block. A plain px value is also the
      *  measurement threshold for `detectOverflow`. */
-    collapsedHeight: string;
+    collapsedHeight?: string;
     /** CSS height of the expanded block. */
     expandedHeight?: string;
     /** The caller already knows the content is too tall. */
@@ -66,10 +76,13 @@
   let rootEl: HTMLElement | undefined = $state();
   let overflowing = $state(false);
 
-  let collapses = $derived(needsCollapse || overflowing);
+  const openHeight = $derived(tool ? `min(${TOOL_PREVIEW_HEIGHT * 2}px, 70dvh)` : expandedHeight);
+  const liveCapped = $derived(tool && alwaysCapped && streaming);
+  let collapses = $derived(!liveCapped && (needsCollapse || overflowing));
 
   let collapseState: 'open' | 'clamped' | 'capped' | 'expanded' = $derived.by(() => {
-    if (collapses) return expanded ? 'expanded' : 'clamped';
+    if (liveCapped) return 'capped';
+    if (collapses || tool) return expanded ? 'expanded' : 'clamped';
     return alwaysCapped ? 'capped' : 'open';
   });
 
@@ -82,10 +95,31 @@
     return observeFullyOffscreen(rootEl, () => (expanded = false));
   });
 
-  // Measure against the collapsed height without applying it, so content that
-  // wraps past the bound earns a toggle even when its line count looks short.
+  let wasScrollable = false;
+  $effect(() => {
+    if (wasScrollable && tool && collapseState === 'clamped' && bodyEl) bodyEl.scrollTop = 0;
+    wasScrollable = collapseState === 'expanded' || collapseState === 'capped';
+  });
+
   $effect(() => {
     const el = bodyEl;
+    if (tool) {
+      overflowing = false;
+      if (!el || needsCollapse || liveCapped) return;
+      // The viewport stops resizing at the cap. Watch the natural content
+      // (including padding) without forcing layout on each streaming update.
+      const content = el.firstElementChild;
+      if (content && typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(([entry]) => {
+          overflowing = entry.borderBoxSize[0].blockSize > TOOL_PREVIEW_HEIGHT;
+        });
+        observer.observe(content, { box: 'border-box' });
+        return () => observer.disconnect();
+      }
+      overflowing = el.scrollHeight > TOOL_PREVIEW_HEIGHT;
+      return;
+    }
+
     const limit = detectOverflow && el ? Number.parseFloat(collapsedHeight) : Number.NaN;
     if (!el || !Number.isFinite(limit)) {
       overflowing = false;
@@ -102,7 +136,7 @@
   });
 </script>
 
-<div class="collapsible" bind:this={rootEl} style:--collapsible-collapsed={collapsedHeight} style:--collapsible-expanded={expandedHeight}>
+<div class="collapsible" class:fenced bind:this={rootEl} style:--collapsible-collapsed={collapsedHeight} style:--collapsible-expanded={openHeight}>
   {#if horizontalScrollLabel}
     <ScrollArea
       class="collapsible-scroll-area"
@@ -115,7 +149,7 @@
   {:else}
     <div class="collapsible-body" data-state={collapseState} bind:this={bodyEl}>
       {@render body()}
-      {#if fade && collapseState === 'clamped'}
+      {#if fade && collapses && collapseState === 'clamped'}
         <div class="collapsible-fade" aria-hidden="true"></div>
       {/if}
     </div>

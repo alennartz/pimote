@@ -125,9 +125,9 @@ function statusText(element: HTMLElement): string {
 }
 
 function agentRow(element: HTMLElement, path: string): HTMLElement {
-  const chip = element.querySelector(`.subagent-body [data-agent-path="${path}"]`);
+  const chip = element.querySelector(`[data-agent-path="${path}"]`);
   expect(chip, `The ${path} row is rendered`).not.toBeNull();
-  return chip!.closest<HTMLElement>('.subagent-agent-row')!;
+  return chip!.closest<HTMLElement>('.subagent-agent-row, .subagent-detail')!;
 }
 
 function awaitNode(path: AgentPath, extra: Partial<SubagentNodeSnapshot> = {}): SubagentNodeSnapshot {
@@ -181,37 +181,8 @@ function attachMessageViews(parentPath: AgentPath, attachParent = true): void {
   sessionRegistry.selectSubagentView(messageRoot, child.path);
 }
 
-function messagePresentation(operation: 'send' | 'message_received' | 'respond', participant: AgentPath): PimoteSubagentPresentation {
-  const owner = [...participant, 'worker'];
-  switch (operation) {
-    case 'send':
-      return presentation(
-        { operation, parameters: { to: 'parent', target: participant, message: 'Update.', expectResponse: false }, result: { phase: 'complete' } },
-        'complete',
-        owner,
-      );
-    case 'message_received':
-      return presentation({ operation, parameters: { from: participant, message: 'Update.', expectResponse: false }, result: {} }, 'complete', owner);
-    case 'respond':
-      return presentation({ operation, parameters: { to: participant, message: 'Update.' }, result: {} }, 'complete', owner);
-  }
-}
-
-async function renderMessagePresentation(value: PimoteSubagentPresentation) {
-  return value.kind === 'message_received' ? renderCustomCards([value], { rootSessionId: messageRoot }) : renderToolCard(value, { rootSessionId: messageRoot });
-}
-
-function expectUsage(element: HTMLElement, input: number, output: number, turns: number): void {
-  expect(element.textContent).toContain(`↑${input} ↓${output}`);
-  expect(element.textContent).toContain('cache:');
-  expect(element.textContent).toContain(`${turns} turns`);
-}
-
-function expectUsageBottomRight(container: HTMLElement): void {
-  const usageElement = container.querySelector<HTMLElement>('.subagent-usage');
-  expect(usageElement).not.toBeNull();
-  expect(usageElement!.parentElement).toBe(container);
-  expect(container.lastElementChild).toBe(usageElement);
+function expectUsage(element: HTMLElement, cost: string): void {
+  expect(element.querySelector('button[aria-label^="Agent usage:"]')?.textContent?.trim()).toBe(cost);
 }
 
 function expectAgentState(element: HTMLElement, path: string, state: string): void {
@@ -240,43 +211,17 @@ function stubIntersectionObserver(): (visible: boolean) => Promise<void> {
   };
 }
 
-describe('message participant identities', () => {
-  it.each(['send', 'message_received', 'respond'] as const)('links the root participant on a folded %s card', async (operation) => {
+describe('board participant identities', () => {
+  const post = (parent: AgentPath, member = 'parent') =>
+    presentation({ operation: 'board_post', parameters: { board: 'local', message: `@${member} Update.` }, result: { mentions: [member] } }, 'complete', [...parent, 'worker']);
+
+  it('links the root participant from a mention', async () => {
     attachMessageViews([]);
-    const { target } = await renderMessagePresentation(messagePresentation(operation, []));
-    const messageCard = card(target, operation);
-    const toggle = messageCard.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
-    expect(toggle.getAttribute('aria-label')).toContain('Root');
-    expect(toggle.getAttribute('aria-label')).toContain('Update.');
-    toggle.click();
-    await tick();
-
-    const identity = messageCard.querySelector<HTMLButtonElement>('button[aria-label="Open root session"]');
-    expect(identity?.textContent).toContain('Root');
-    identity!.click();
+    const { target } = await renderToolCard(post([]), { rootSessionId: messageRoot });
+    const identity = section(target, 'Open root session');
+    expect(identity.textContent).toContain('Root');
+    identity.click();
     expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toBeNull();
-  });
-
-  it.each(['send', 'message_received', 'respond'] as const)('links a nested parent on a %s card', async (operation) => {
-    const parent = ['lead'];
-    attachMessageViews(parent);
-    const { target } = await renderMessagePresentation(messagePresentation(operation, parent));
-    const identity = card(target, operation).querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]');
-    expect(identity?.textContent).toMatch(/reviewer\s*:\s*lead/);
-    identity!.click();
-    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent);
-  });
-
-  it.each([{ parent: [] }, { parent: ['lead'] }])('links a parent send without a resolved target at path $parent', async ({ parent }) => {
-    attachMessageViews(parent);
-    const owner = [...parent, 'worker'];
-    const value = presentation({ operation: 'send', parameters: { to: 'parent', message: 'Update.', expectResponse: false }, result: { phase: 'complete' } }, 'complete', owner);
-    const { target } = await renderMessagePresentation(value);
-    const label = parent.length === 0 ? 'Open root session' : 'Open lead view';
-    const identity = card(target, 'send').querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-    expect(identity).not.toBeNull();
-    identity!.click();
-    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent.length === 0 ? null : parent);
   });
 
   it('opens a parent view that is not already attached', async () => {
@@ -289,20 +234,15 @@ describe('message participant identities', () => {
       attachMessageView(awaitNode(parent, { persona: 'reviewer' }));
       return { id: 'open', success: true };
     });
-    const { target } = await renderMessagePresentation(messagePresentation('send', parent));
-    card(target, 'send').querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
+    const { target } = await renderToolCard(post(parent), { rootSessionId: messageRoot });
+    section(target, 'Open lead view').click();
     await vi.waitFor(() => expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent));
   });
 
   it('offers navigation only while a participant is available', async () => {
     attachMessageViews([]);
-    const value = presentation(
-      { operation: 'send', parameters: { to: 'missing', target: ['missing'], message: 'Update.', expectResponse: false }, result: { phase: 'complete' } },
-      'complete',
-      ['worker'],
-    );
-    const { target } = await renderMessagePresentation(value);
-    const sendCard = card(target, 'send');
+    const { target } = await renderToolCard(post([], 'missing'), { rootSessionId: messageRoot });
+    const sendCard = card(target, 'board_post');
     expect(sendCard.textContent).toContain('missing');
     expect(sendCard.querySelector('button[aria-label="Open missing view"]')).toBeNull();
 
@@ -317,55 +257,20 @@ describe('message participant identities', () => {
 
   it('shows identities without navigation in a read-only transcript', async () => {
     attachMessageViews([]);
-    const { target } = await renderToolCard(messagePresentation('send', []), { rootSessionId: messageRoot, readOnly: true });
-    const sendCard = card(target, 'send');
-    expect(sendCard.textContent).toContain('Root');
-    expect(sendCard.querySelector('button[aria-label="Open root session"]')).toBeNull();
-  });
-
-  it('does not identify the sender as an unknown response recipient', async () => {
-    attachMessageViews(['lead']);
-    const value = presentation({ operation: 'respond', parameters: { message: 'Update.' }, result: {} }, 'complete', ['lead', 'worker']);
-    const { target } = await renderMessagePresentation(value);
-    expect(card(target, 'respond').querySelector('[data-agent-chip]')).toBeNull();
+    const { target } = await renderToolCard(post([]), { rootSessionId: messageRoot, readOnly: true });
+    expect(target.textContent).toContain('Root');
+    expect(target.querySelector('button[aria-label="Open root session"]')).toBeNull();
   });
 });
 
 describe('subagent cards on tool calls', () => {
-  it('replaces a presented tool call with a card and keeps other calls native', async () => {
-    const active = presentation(
-      { operation: 'send', parameters: { to: 'worker', target: ['team', 'worker'], message: 'Check the config.', expectResponse: true }, result: { phase: 'waiting' } },
-      'active',
-    );
-    const { target, update } = await renderToolCard(active);
-    const sendCard = card(target, 'send');
-    expect(sendCard.querySelector('.subagent-name')?.textContent).toBe('send');
-    expect(sendCard.querySelector('.subagent-state-icon.spinning')).not.toBeNull();
-    expect(statusText(sendCard)).toContain('waiting');
-    expect(sendCard.querySelector('.agent-chip[data-agent-path="team/worker"]')).not.toBeNull();
-    expect(sendCard.querySelector('[aria-label="Response"]')).toBeNull();
-    expect([...target.querySelectorAll('.tool-name')].map((name) => name.textContent)).toEqual(['read']);
-
-    await update(
-      presentation(
-        {
-          operation: 'send',
-          parameters: { to: 'worker', message: 'Check the config.', expectResponse: true },
-          result: { phase: 'responding', response: 'The config is valid.' },
-        },
-        'active',
-      ),
-    );
-    expect(section(card(target, 'send'), 'Response').textContent).toContain('The config is valid');
-  });
-
-  it('names the raw recipient of a send whose target is not resolved, without a link', async () => {
-    const { target } = await renderToolCard(
-      presentation({ operation: 'send', parameters: { to: 'reviewer', message: 'Look.', expectResponse: false }, result: { phase: 'sending' } }, 'active'),
-    );
-    const sendCard = card(target, 'send');
-    expect(sendCard.querySelector('.subagent-detail')?.textContent).toContain('reviewer');
-    expect(sendCard.querySelector('.agent-chip')).toBeNull();
+  it.each([
+    presentation({ operation: 'send', parameters: { to: 'worker', message: 'Check.', expectResponse: false }, result: { phase: 'complete' } }),
+    presentation({ operation: 'respond', parameters: { message: 'Done.' }, result: {} }),
+  ])('keeps a historical $kind call native', async (value) => {
+    const { target } = await renderToolCard(value);
+    expect(target.querySelector('[data-subagent-kind]')).toBeNull();
+    expect([...target.querySelectorAll('.tool-name')].map((name) => name.textContent)).toEqual(['subagent', 'read']);
   });
 
   it('renders a tool call without a presentation natively', async () => {
@@ -375,14 +280,13 @@ describe('subagent cards on tool calls', () => {
   });
 
   it('shows success and the tool execution duration once the call completes', async () => {
-    const complete = presentation({ operation: 'send', parameters: { to: 'worker', message: 'check', expectResponse: true }, result: { phase: 'complete', response: 'done' } });
+    const complete = presentation({ operation: 'board_read', parameters: {}, result: { posts: [] } });
     const { target } = await renderToolCard(complete, {
       toolExecutions: { 'operation-call': { name: 'subagent', args: {}, partialResult: '', status: 'completed', durationMs: 1250 } },
     });
-    const sendCard = card(target, 'send');
-    expect(sendCard.querySelector('.subagent-state-icon.succeeded')).not.toBeNull();
-    expect(statusText(sendCard)).toContain('replied');
-    expect(statusText(sendCard)).toContain('1s');
+    const read = card(target, 'board_read');
+    expect(read.querySelector('.subagent-state-icon.succeeded')).not.toBeNull();
+    expect(statusText(read)).toContain('1s');
   });
 
   it('shows the failure text of a failed operation on every card kind', async () => {
@@ -390,10 +294,6 @@ describe('subagent cards on tool calls', () => {
       {
         data: { operation: 'delegation', parameters: { agents: [], fork: false }, result: { children: [], error: 'Persona "nope" not found.' } },
         error: 'Persona "nope" not found.',
-      },
-      {
-        data: { operation: 'send', parameters: { to: 'gone', message: 'hello', expectResponse: false }, result: { phase: 'complete', error: 'No agent gone.' } },
-        error: 'No agent gone.',
       },
       { data: { operation: 'interrupt', parameters: {}, result: { interrupted: [], pending: [], failed: [], error: 'No agent matched.' } }, error: 'No agent matched.' },
       { data: { operation: 'teardown', parameters: { source: 'model' }, result: { affectedAgents: [], error: 'Agent is gone.' } }, error: 'Agent is gone.' },
@@ -410,23 +310,11 @@ describe('subagent cards on tool calls', () => {
     expect(card(bareTarget, 'delegation').querySelector('.subagent-failure-note')?.textContent).toContain('failed without an error message');
   });
 
-  it('marks an aborted call as interrupted', async () => {
-    const { target } = await renderToolCard(
-      presentation({ operation: 'send', parameters: { to: 'worker', message: 'hello', expectResponse: true }, result: { phase: 'waiting' } }, 'aborted'),
-    );
-    const sendCard = card(target, 'send');
-    expect(sendCard.querySelector('.subagent-state-icon[aria-label="Interrupted"]')).not.toBeNull();
-    expect(statusText(sendCard)).toContain('aborted');
-  });
-
   it('names the child agent in the assistant avatar slot', async () => {
-    const { target } = await renderToolCard(
-      presentation({ operation: 'send', parameters: { to: 'worker', message: 'check', expectResponse: false }, result: { phase: 'complete' } }),
-      {
-        rootSessionId: 'root-session',
-        agentPath: ['team', 'worker'],
-      },
-    );
+    const { target } = await renderToolCard(presentation({ operation: 'board_read', parameters: {}, result: { posts: [] } }), {
+      rootSessionId: 'root-session',
+      agentPath: ['team', 'worker'],
+    });
     const chips = [...target.querySelectorAll<HTMLElement>('[data-agent-leading="bot"]')];
     expect(chips).toHaveLength(1);
     expect(chips[0].dataset.agentPath).toBe('team/worker');
@@ -445,7 +333,12 @@ describe('subagent cards on tool calls', () => {
 
     await update(delegation('Review the config and the tests.'));
     expect(card(target, 'delegation').querySelector('.subagent-body')).toBeNull();
-    expect(card(target, 'delegation').querySelector('.subagent-detail-text')?.textContent).toContain('the tests');
+    const folded = card(target, 'delegation');
+    expect(folded.textContent).toContain('worker');
+    expect(folded.textContent).not.toContain('the tests');
+    folded.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    await tick();
+    expect(folded.textContent?.match(/the tests/g)).toHaveLength(1);
   });
 });
 
@@ -456,7 +349,7 @@ describe('team board cards', () => {
       presentation({ operation: 'board_post', parameters: { message: '@all **Ready**' }, result: {} }, 'active', ['lead', 'worker']),
       { rootSessionId: messageRoot },
     );
-    expect(statusText(card(target, 'board_post'))).toContain('posting…');
+    expect(card(target, 'board_post').textContent).toContain('Posting to team board…');
     await update(
       presentation(
         {
@@ -469,12 +362,11 @@ describe('team board cards', () => {
       ),
     );
     const posted = card(target, 'board_post');
-    expect(statusText(posted)).toContain('posted');
-    expect(posted.textContent).toContain('Local board · #9');
+    expect(posted.textContent).toContain('Posted to local board · #9');
     const message = section(posted, 'Message');
     expect(message.querySelector('strong')?.textContent).toBe('Ready');
     expect(posted.textContent).not.toContain('Mentioned');
-    expect(posted.querySelector('.subagent-header [data-agent-path="lead/api"]')).not.toBeNull();
+    expect(posted.querySelector('.subagent-header')).toBeNull();
     expect(message.querySelector('[data-agent-path="lead/api"]')).not.toBeNull();
     message.querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
     expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(['lead']);
@@ -531,7 +423,8 @@ describe('team board cards', () => {
     expect(target.textContent).toMatch(/API done\..*Downstream board · #5/s);
     expect(target.querySelectorAll('[data-subagent-kind="board_mention"]')).toHaveLength(1);
     const mention = card(target, 'board_mention');
-    agentRow(mention, 'team/worker');
+    expect(mention.textContent).toMatch(/worker.*mentioned you/s);
+    expect(mention.querySelector('[data-agent-path="team/worker"]')).not.toBeNull();
     const message = section(mention, 'Message');
     expect(message.querySelector('[data-agent-path="team"]')).not.toBeNull();
     expect(message.textContent).not.toContain('@parent');
@@ -540,14 +433,13 @@ describe('team board cards', () => {
 });
 
 describe('subagent cards on custom rows', () => {
-  it('renders one card per presentation, in order', async () => {
+  it('keeps the complete original message for historical mixed notices', async () => {
     const { target } = await renderCustomCards([
       presentation({ operation: 'completion', parameters: {}, result: { path: ['team', 'worker'], state: 'idle', output: 'Done.' } }),
       presentation({ operation: 'message_received', parameters: { from: ['team', 'scout'], message: 'Found it.', expectResponse: false }, result: {} }),
     ]);
-    const kinds = [...target.querySelectorAll<HTMLElement>('[data-subagent-kind]')].map((element) => element.dataset.subagentKind);
-    expect(kinds).toEqual(['completion', 'message_received']);
-    expect(target.textContent).not.toContain('[subagents]');
+    expect(target.querySelector('[data-subagent-kind]')).toBeNull();
+    expect(target.textContent).toContain('Agent team/worker settled.');
   });
 
   it('labels board mentions without exposing the envelope or hiding mixed notices', async () => {
@@ -604,31 +496,15 @@ describe('subagent cards on custom rows', () => {
   it('keeps a settled card open when it scrolls out of view, and the reader can fold it', async () => {
     const setVisible = stubIntersectionObserver();
     const { target } = await renderCustomCards([
-      presentation({ operation: 'message_received', parameters: { from: ['team', 'worker'], message: 'Status **update**.', expectResponse: false }, result: {} }),
+      presentation({ operation: 'completion', parameters: {}, result: { path: ['worker'], state: 'idle', output: 'Status **update**.' } }),
     ]);
-    const messageCard = card(target, 'message_received');
-    expect(messageCard.querySelector('.subagent-name')?.textContent).toBe('message');
-
+    const messageCard = card(target, 'completion');
     await setVisible(true);
     await setVisible(false);
-    expect(card(target, 'message_received').querySelector('.subagent-body')).not.toBeNull();
-
+    expect(messageCard.textContent).toContain('Status update.');
     messageCard.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click();
     await tick();
-    expect(card(target, 'message_received').querySelector('.subagent-body')).toBeNull();
-  });
-
-  it('renders an incoming request with its sender and Markdown body', async () => {
-    const { target } = await renderCustomCards(
-      [presentation({ operation: 'message_received', parameters: { from: ['team', 'worker'], message: 'Please **check** the `config`.', expectResponse: true }, result: {} })],
-      { rootSessionId: 'root-session' },
-    );
-    const messageCard = card(target, 'message_received');
-    expect(messageCard.querySelector('.subagent-name')?.textContent).toBe('request');
-    expect(messageCard.querySelector('[data-agent-path="team/worker"]')).not.toBeNull();
-    expect(section(messageCard, 'Message').querySelector('strong')?.textContent).toBe('check');
-    expect(section(messageCard, 'Message').querySelector('code')?.textContent).toBe('config');
-    expect(messageCard.textContent).toContain('Response expected');
+    expect(messageCard.textContent).not.toContain('Status update.');
   });
 });
 
@@ -689,11 +565,11 @@ describe('subagent card content', () => {
       { rootSessionId: 'root-session' },
     );
     const spawnCard = card(target, 'delegation');
-    expect(spawnCard.querySelector('.subagent-name')?.textContent).toBe('spawn');
+    expect(spawnCard.textContent).toContain('Delegating to one agent');
     expect(statusText(spawnCard)).toContain('starting');
     expect(spawnCard.querySelector('.subagent-text-section')?.textContent).toContain('confi');
     expect(spawnCard.querySelector<HTMLElement>('[data-agent-path="team/worker"]')?.getAttribute('aria-label')).toBe('scout:worker');
-    expect(spawnCard.querySelector('.subagent-view-button')?.getAttribute('aria-label')).toBe('Open team/worker view');
+    expect(section(spawnCard, 'Open team/worker view').textContent).toContain('worker');
 
     await update(
       presentation({
@@ -718,40 +594,6 @@ describe('subagent card content', () => {
     expect(showMore).toBeDefined();
   });
 
-  it('separates an expected send response from its message', async () => {
-    const { target, update } = await renderToolCard(
-      presentation({
-        operation: 'send',
-        parameters: { to: 'worker', message: 'Check **settings**.', expectResponse: true },
-        result: { phase: 'complete', response: 'The settings are `valid`.' },
-      }),
-    );
-    const sendCard = card(target, 'send');
-    expect(section(sendCard, 'Message').querySelector('strong')?.textContent).toBe('settings');
-    expect(section(sendCard, 'Response').querySelector('code')?.textContent).toBe('valid');
-    expect(section(sendCard, 'Response').classList.contains('subagent-text-section-separated')).toBe(true);
-
-    await update(
-      presentation({
-        operation: 'send',
-        parameters: { to: 'worker', message: 'Send an update.', expectResponse: false },
-        result: { phase: 'complete', response: 'Delivered.' },
-      }),
-    );
-    expect(section(card(target, 'send'), 'Response').classList.contains('subagent-text-section-separated')).toBe(false);
-  });
-
-  it('renders a reply with its recipient and Markdown body', async () => {
-    const { target } = await renderToolCard(
-      presentation({ operation: 'respond', parameters: { to: ['lead'], message: 'All **clear**.' }, result: {} }, 'complete', ['lead', 'worker']),
-    );
-    const respondCard = card(target, 'respond');
-    expect(respondCard.querySelector('.subagent-name')?.textContent).toBe('response');
-    expect(respondCard.querySelector('[data-agent-path="lead"]')).not.toBeNull();
-    expect(statusText(respondCard)).toContain('replied');
-    expect(section(respondCard, 'Reply').querySelector('strong')?.textContent).toBe('clear');
-  });
-
   it('shows a requested agent without inventing activity or usage when topology is missing', async () => {
     sessionRegistry.addSession(awaitRoot, '/workspace', 'workspace');
     const { target } = await renderToolCard(presentation({ operation: 'await', parameters: { agents: ['worker'] }, result: { statuses: [] } }, 'active'), {
@@ -760,7 +602,8 @@ describe('subagent card content', () => {
     const awaitCard = card(target, 'await');
     expect(statusText(awaitCard)).toContain('waiting…');
     expect(agentRow(awaitCard, 'team/worker').textContent).toContain('worker');
-    expect(awaitCard.textContent).not.toMatch(/Awaited agents|Last activity:|Cumulative usage|\bWaiting\b/);
+    expect(awaitCard.textContent).toContain('Waiting for');
+    expect(awaitCard.querySelector('button[aria-label^="Agent usage:"]')).toBeNull();
     expect(awaitCard.querySelector('button[aria-label="Open team/worker view"]')).toBeNull();
   });
 
@@ -801,9 +644,8 @@ describe('subagent card content', () => {
     expect(awaitCard.querySelector('[data-agent-path="team/other"]')).toBeNull();
     expect(awaitCard.textContent).toContain('Checking keyboard navigation');
     expect(awaitCard.textContent).not.toMatch(/Awaited agents|Last activity:|Cumulative usage/);
-    expectUsage(awaitCard, 5, 6, 2);
+    expectUsage(awaitCard, '1.50¢');
     const workerRow = agentRow(awaitCard, 'team/worker');
-    expectUsageBottomRight(workerRow.closest('.subagent-agent-block')!);
 
     sessionRegistry.handleEvent({
       type: 'subagent_event',
@@ -811,13 +653,13 @@ describe('subagent card content', () => {
       cursor: 1,
       sequence: 2,
       kind: 'node_updated',
-      node: { ...worker, state: 'waiting', activity: 'Asked for a review', usage: { ...usage, turns: 3, input: 15, output: 11 } },
+      node: { ...worker, state: 'waiting', activity: 'Asked for a review', usage: { ...usage, cost: 0.024, turns: 3, input: 15, output: 11 } },
     });
     await tick();
     expectAgentState(awaitCard, 'team/worker', 'waiting');
     expect(agentRow(awaitCard, 'team/worker').textContent).not.toContain('Waiting');
     expect(awaitCard.textContent).toContain('Asked for a review');
-    expectUsage(awaitCard, 15, 11, 3);
+    expectUsage(awaitCard, '2.40¢');
     expect(awaitCard.textContent).not.toContain('Checking keyboard navigation');
 
     const rowIdentity = workerRow.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]');
@@ -912,7 +754,7 @@ describe('subagent card content', () => {
     expectAgentState(awaitCard, 'team/worker', 'idle');
     expect(awaitCard.querySelector('.subagent-header [data-agent-chip]')?.getAttribute('aria-label')).toContain(', idle');
     expect(agentRow(awaitCard, 'team/worker').textContent).not.toContain('Idle');
-    expectUsage(awaitCard, 5, 6, 2);
+    expectUsage(awaitCard, '1.50¢');
     expect(section(awaitCard, 'Output').querySelector('strong')?.textContent).toBe('result');
     expect(awaitCard.textContent).not.toMatch(/reviewer|tester|Checking results|A new task|Cumulative usage|99 turns/);
     expect(awaitCard.querySelector('button[aria-label="Open team/worker view"]')).toBeNull();
@@ -944,7 +786,7 @@ describe('subagent card content', () => {
     expect(agentRow(awaitCard, 'team/scout').textContent).toContain('Held');
     expectAgentState(awaitCard, 'team/old', 'removed');
     expect(agentRow(awaitCard, 'team/old').textContent).not.toContain('Removed');
-    expectUsage(awaitCard, 5, 6, 2);
+    expectUsage(awaitCard, '1.50¢');
     expect(awaitCard.textContent).toContain('Held findings');
     expect(awaitCard.textContent).toContain('Partial notes');
     const outputs = [...awaitCard.querySelectorAll<HTMLElement>('[aria-label="Output"]')];
@@ -1021,7 +863,7 @@ describe('subagent card content', () => {
     expect(awaitCard.textContent).toContain('Checking the original task');
     expect(awaitCard.textContent).not.toContain('Checking a later task');
     expect(awaitCard.textContent).not.toMatch(/Awaited agents|Cumulative usage/);
-    expectUsage(awaitCard, 5, 6, 2);
+    expectUsage(awaitCard, '1.50¢');
     if (state === 'complete') {
       expectAgentState(awaitCard, 'team/worker', 'waiting');
       expect(agentRow(awaitCard, 'team/worker').textContent).not.toContain('Waiting');
@@ -1074,13 +916,22 @@ describe('subagent card content', () => {
       }),
     ]);
     const completionCard = card(target, 'completion');
-    expect(completionCard.querySelector('.subagent-name')?.textContent).toBe('agent');
+    expect(completionCard.textContent).toContain('Reported back');
     expect(completionCard.querySelector('[data-agent-path="team/worker"]')).not.toBeNull();
     expect(statusText(completionCard)).toContain('idle');
     expect(completionCard.querySelector('.subagent-text-section strong')?.textContent).toBe('deploy');
-    expect(completionCard.textContent).toContain('cache: 37.5%');
-    expect(completionCard.textContent).toContain('$0.1250');
-    expectUsageBottomRight(completionCard.querySelector<HTMLElement>('.subagent-body')!);
+    expectUsage(completionCard, '$0.13');
+    completionCard.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    await tick();
+    expect(completionCard.textContent).not.toContain('deploy');
+    section(completionCard, 'Agent usage: $0.13').click();
+    await tick();
+    await tick();
+    const details = section(document.body, 'Agent usage');
+    expect(details.textContent).toContain('cache: 37.5%');
+    expect(details.textContent).toContain('3 turns');
+    expect(details.textContent).toContain('101 tok');
+    expect(details.textContent).toContain('202 tok');
   });
 
   it('reports a completion outcome of held, replaced, or errored', async () => {
@@ -1174,9 +1025,8 @@ describe('subagent card content', () => {
     const teardownCard = card(target, 'teardown');
     expect(statusText(teardownCard)).toContain('removed');
     expect(agentRow(teardownCard, 'team/worker').textContent).toContain('Removed');
-    expect(teardownCard.textContent).toContain('$0.0150');
+    expect(teardownCard.textContent).toContain('1.50¢');
     expect(section(teardownCard, 'Output').querySelector('strong')?.textContent).toBe('findings');
-    expectUsageBottomRight(agentRow(teardownCard, 'team/worker').closest('.subagent-agent-block')!);
 
     teardownCard.querySelector<HTMLButtonElement>('[aria-label="Resurrect team/worker"]')!.click();
     await tick();
@@ -1264,10 +1114,10 @@ describe('subagent card content', () => {
     );
     const resurrectCard = card(target, 'resurrect');
     expect(statusText(resurrectCard)).toContain('restored');
-    expect(resurrectCard.querySelector('.subagent-view-button')?.getAttribute('aria-label')).toBe('Open team/worker view');
+    expect(section(resurrectCard, 'Open team/worker view').textContent).toContain('worker');
     expect(agentRow(resurrectCard, 'team/worker').textContent).toContain('Idle');
     expect(resurrectCard.textContent).toContain('saved-session');
     expect(section(resurrectCard, 'Output').querySelector('code')?.textContent).toBe('review');
-    expectUsageBottomRight(agentRow(resurrectCard, 'team/worker').closest('.subagent-agent-block')!);
+    expectUsage(resurrectCard, '1.50¢');
   });
 });

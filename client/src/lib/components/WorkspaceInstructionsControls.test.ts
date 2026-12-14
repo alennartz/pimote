@@ -44,9 +44,13 @@ async function renderControl(surface: string, onExit = () => {}): Promise<HTMLBu
   document.body.append(target);
   component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionPaneSettings, { target, props: { details: true, onExit } });
   await tick();
+  if (surface === 'desktop') {
+    target.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+    await tick();
+  }
   const button =
     surface === 'desktop'
-      ? target.querySelector<HTMLButtonElement>('button[aria-label="Edit workspace AGENTS.md"]')
+      ? document.querySelector<HTMLButtonElement>('button[aria-label="Edit workspace AGENTS.md"]')
       : [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Edit AGENTS.md'));
   if (!(button instanceof HTMLButtonElement)) {
     throw new Error('workspace instructions control not found');

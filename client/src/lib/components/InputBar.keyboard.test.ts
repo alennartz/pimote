@@ -119,6 +119,112 @@ afterEach(async () => {
 
 afterAll(() => vi.unstubAllGlobals());
 
+describe('desktop composer controls', () => {
+  it('offers voice only on desktop when the server advertises it', async () => {
+    const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
+    setupSession();
+    const target = await render();
+    const call = () => target.querySelector('button[aria-label="Start voice call"]');
+    expect(call()).toBeNull();
+    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: true, tagSnippets: [] });
+    await settle();
+    expect(call()).not.toBeNull();
+    setMobile(true);
+    await settle();
+    expect(call()).toBeNull();
+    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
+  });
+
+  async function openPicker(target: HTMLElement, page: 'files' | 'commands') {
+    const add = target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!;
+    add.focus();
+    keydown(add, 'Enter');
+    await settle();
+    expect(document.activeElement?.textContent).toContain('Attach image');
+    keydown(document.activeElement as HTMLElement, page === 'files' ? 'ArrowDown' : 'ArrowUp');
+    expect(document.activeElement?.textContent).toContain(page === 'files' ? 'Add workspace file' : 'Slash commands');
+    (document.activeElement as HTMLButtonElement).click();
+    await settle();
+    const input = document.querySelector<HTMLInputElement>(`[aria-label="Search ${page}"]`)!;
+    expect(document.activeElement).toBe(input);
+    return input;
+  }
+
+  it('searches the workspace and inserts the quoted file at the selected draft range', async () => {
+    setupSession();
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({
+      id: 'files',
+      success: true,
+      data: { items: [{ label: 'src/a b.ts', value: '@"src/a b.ts"' }] },
+    });
+    const target = await render();
+    const editor = await enter(target, 'Review this now');
+    editor.setSelectionRange(7, 11);
+    const input = await openPicker(target, 'files');
+    input.value = 'a b';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('a b.ts'));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', type: 'complete_file_refs', prefix: '@a b' }));
+    expect(editor.value).toBe('Review this now');
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(editor.value).toBe('Review @"src/a b.ts" now'));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe(editor.value.indexOf(' now'));
+  });
+
+  it('uses the session commands and replaces only the command, leaving the arguments intact', async () => {
+    setupSession();
+    commandStore.setCommands('s1', [
+      { name: 'alpha', description: 'First', hasArgCompletions: false },
+      { name: 'beta', description: 'Second', hasArgCompletions: false },
+    ]);
+    const target = await render();
+    const editor = await enter(target, '/old my draft');
+    const input = await openPicker(target, 'commands');
+    keydown(input, 'ArrowDown');
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(editor.value).toBe('/beta my draft'));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe('/beta '.length);
+  });
+
+  it('backs out of search and closes the menu before Escape can stop a running session', async () => {
+    setupSession();
+    sessionRegistry.sessions.s1.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'ack', success: true });
+    const target = await render();
+    const editor = await enter(target, 'Draft');
+    const input = await openPicker(target, 'commands');
+    keydown(input, 'Escape');
+    await settle();
+    expect(document.activeElement?.textContent).toContain('Slash commands');
+    keydown(document.activeElement as HTMLElement, 'Escape');
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('[aria-label="Add context"]')));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'abort' }));
+    expect(editor.value).toBe('Draft');
+  });
+
+  it('opens live context and lifetime usage without disturbing the draft', async () => {
+    setupSession();
+    const session = sessionRegistry.sessions.s1;
+    session.contextUsage = { percent: 37, contextWindow: 100_000 };
+    session.lifetimeCostUsd = 2;
+    session.usageBreakdown = {
+      tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, total: 1500 },
+      cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+    };
+    const target = await render();
+    await enter(target, 'Draft');
+    target.querySelector<HTMLButtonElement>('[aria-label="37% of context used"]')!.click();
+    await settle();
+    const usage = document.body.querySelector('[aria-label="Context and token usage"]');
+    expect(usage?.textContent).toContain('37,000 of 100,000 tokens');
+    expect(usage?.textContent).toContain('1,500 tok');
+    expect(usage?.textContent).toContain('$2.00');
+    expect(composer(target).value).toBe('Draft');
+  });
+});
+
 describe('composer autocomplete keyboard behavior', () => {
   it('dismisses autocomplete before Escape aborts a streaming session', async () => {
     setupSession();

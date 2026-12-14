@@ -117,7 +117,7 @@ describe('Git branch entry', () => {
     component = mount(StatusBar, { target });
     await tick();
     target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'root' }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'root', details: true }));
     openChildView();
     sessionRegistry.updateMeta('child-session', { gitBranch: 'worker-branch', gitScope: 'checkout', contextUsage: null, lifetimeCostUsd: 0 });
     await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/root/child-history?repo=b"]')).not.toBeNull());

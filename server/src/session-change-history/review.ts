@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import type { ChangeHistoryPreviewDetails } from '../../../shared/dist/index.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { runRecorderGit, runRecorderGitPreview } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
@@ -308,7 +309,12 @@ class VerifiedTreeCache {
   }
 }
 
-async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: GitPreview, verify: VerifyTrees) => Promise<T>, verifiedCache?: VerifiedTreeCache): Promise<T> {
+async function withGit<T>(
+  checkout: Checkout,
+  operation: (run: GitRun, preview: GitPreview, verify: VerifyTrees) => Promise<T>,
+  verifiedCache?: VerifiedTreeCache,
+  timeoutMs?: number,
+): Promise<T> {
   const temp = await mkdtemp(join(tmpdir(), 'pimote-history-review-'));
   try {
     const objectDirectory = join(checkout.commonGitDir, 'objects');
@@ -328,7 +334,7 @@ async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: 
       isolateEnvironment: true,
     });
     await writeFile(join(temp, 'objects', 'info', 'alternates'), quoteAlternatePath(objectDirectory));
-    const options: RecorderGitOptions = { gitDir: temp, isolateEnvironment: true };
+    const options: RecorderGitOptions = { gitDir: temp, isolateEnvironment: true, timeoutMs };
     const prefix = ['--literal-pathspecs', '--no-replace-objects'];
     const run: GitRun = (args, input) => runRecorderGit(temp, [...prefix, ...args], { ...options, input });
     const preview: GitPreview = (args, limit, input) => runRecorderGitPreview(temp, [...prefix, ...args], { ...options, input }, limit);
@@ -619,7 +625,12 @@ async function readTreeSizesForPaths(run: GitRun, tree: string, paths: ReadonlyA
   return treeSizes(await run(args));
 }
 
-async function compareTrees(run: GitRun, from: AvailableObservation, to: AvailableObservation): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
+async function compareTrees(
+  run: GitRun,
+  from: AvailableObservation,
+  to: AvailableObservation,
+  includeSizes = true,
+): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
   const { captured, omitted, unknownContents } = await reconcileOmissions(from, to, async (detectRenames) => {
     const { changes, stats } = rawAndNumstats(await run(diffTreeArgs(from, to, detectRenames, ['--raw', '--numstat'])));
     return toFiles(changes, stats);
@@ -629,7 +640,7 @@ async function compareTrees(run: GitRun, from: AvailableObservation, to: Availab
   }
   const beforePaths = omitted.filter((item) => item.before === undefined).map((item) => item.path);
   const afterPaths = omitted.filter((item) => item.after === undefined).map((item) => item.path);
-  const [before, after] = await Promise.all([readTreeSizesForPaths(run, from.tree, beforePaths), readTreeSizesForPaths(run, to.tree, afterPaths)]);
+  const [before, after] = includeSizes ? await Promise.all([readTreeSizesForPaths(run, from.tree, beforePaths), readTreeSizesForPaths(run, to.tree, afterPaths)]) : [];
   for (const item of omitted) {
     captured.push({
       key: keyFor(item.path),
@@ -638,13 +649,49 @@ async function compareTrees(run: GitRun, from: AvailableObservation, to: Availab
       content: 'omitted',
       added: null,
       removed: null,
-      beforeSize: item.before?.size ?? before.get(item.path) ?? null,
-      afterSize: item.after?.size ?? after.get(item.path) ?? null,
+      beforeSize: item.before?.size ?? before?.get(item.path) ?? null,
+      afterSize: item.after?.size ?? after?.get(item.path) ?? null,
       beforeMtime: item.before?.mtime ?? null,
       afterMtime: item.after?.mtime ?? null,
     });
   }
   return { files: captured, unknownContents };
+}
+
+export async function branchDetails(checkout: Checkout, from: GitObservation | undefined, to: GitObservation | undefined): Promise<ChangeHistoryPreviewDetails | undefined> {
+  if (from?.kind !== 'available' || to?.kind !== 'available' || ![from.tree, to.tree].every((id) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id))) {
+    return undefined;
+  }
+  try {
+    return await withGit(
+      checkout,
+      async (_, preview) => {
+        const { files } = await compareTrees(
+          async (args) => {
+            const { output, truncated } = await preview(args, 512 * 1024);
+            if (truncated) {
+              throw new Error('Git preview exceeds size limit');
+            }
+            return output;
+          },
+          from,
+          to,
+          false,
+        );
+        const { addedLines, removedLines, unknownLines } = summary(files);
+        return {
+          addedLines,
+          removedLines,
+          unknownLines,
+          files: files.slice(0, 6).map(({ path, oldPath, status, added, removed }) => ({ path, oldPath, status, added, removed })),
+        };
+      },
+      undefined,
+      1500,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export async function branchCounts(checkout: Checkout, from: GitObservation | undefined, to: GitObservation | undefined): Promise<BranchCounts> {

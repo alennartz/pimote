@@ -23,6 +23,9 @@
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import SubagentContent from './SubagentContent.svelte';
+  import { hasSubagentRenderer, boardPostLabel } from '#lib/subagent-card.js';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import MessageSquare from '@lucide/svelte/icons/message-square';
   import AgentChip from './AgentChip.svelte';
 
   const MAX_COLLAPSED_LINES = 10;
@@ -101,6 +104,12 @@
   // speaking it.
   let visibleContent = $derived(message.role === 'assistant' ? collapseDuplicateTextBlocks(message.content) : message.content);
 
+  const boardPost = $derived.by(() => {
+    if (visibleContent.length !== 1 || (hideSpeaker && !assistantRowUsage)) return;
+    const block = visibleContent[0];
+    if (block?.type === 'tool_call' && block.presentation?.kind === 'board_post') return block.presentation;
+  });
+
   // Stable per-block keys across the streaming -> message_end handoff.
   // Key tool calls by toolCallId (disambiguating duplicates) and other blocks
   // by (type, per-type ordinal) so TextBlock, ThinkingBlock, and ToolCall stay
@@ -136,7 +145,8 @@
   let hasSpeakableText = $derived(message.role === 'assistant' && !streaming && visibleContent.some((c) => c.type === 'text' && c.text));
 
   let agentSpeakerPath = $derived(message.role === 'assistant' && agentPath && agentPath.length > 0 ? agentPath : null);
-  let userSpeakerName = $derived(showUsernames && message.role === 'user' && 'username' in message ? message.username : undefined);
+  const author = $derived(message.role === 'user' && 'username' in message ? message.username : undefined);
+  const userSpeakerName = $derived(showUsernames ? author : undefined);
 
   // An assistant turn cancelled by session.abort() (e.g. a voice-mode barge-in
   // produces one per interrupt). `aborted` comes from the wire; the server-side
@@ -193,6 +203,7 @@
   let customRows = $derived.by((): ReadonlyArray<CustomRow> => {
     if (message.role !== 'custom') return [];
     const cards = message.presentations ?? [];
+    if (!cards.every(hasSubagentRenderer)) return [];
     if (streaming || message.customType !== 'subagents' || !('details' in message)) return cards;
     // Only older presenters leave board posts out of the ordered cards.
     if (cards.some((card) => card.kind === 'board_mention')) return cards;
@@ -252,7 +263,7 @@
 {#if message.role === 'toolResult'}
   <!-- Tool results are displayed inline with their tool calls — skip standalone rendering -->
 {:else if message.role === 'user'}
-  <div class="message user-message">
+  <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
     {#if entryId && showNavigationMenu}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'user-icon-col'}>
         <button class={userSpeakerName ? 'speaker-chip-button speaker-user' : 'message-icon user-icon'} onclick={() => (userMenuOpen = !userMenuOpen)}>
@@ -416,6 +427,9 @@
             </div>
           {/if}
           {#if !hideSpeaker}{@render assistantActions()}{/if}
+          {#if boardPost}
+            <span class="board-destination"><MessageSquare size={14} aria-hidden="true" />{boardPostLabel(boardPost)}</span>
+          {/if}
         </div>
       {/if}
       <div class="message-body">
@@ -433,9 +447,10 @@
         {/if}
         {#each keyedContent as { block, key }, i (key)}
           {@const blockStreaming = block.streaming ?? false}
-          {#if block.type === 'tool_call' && block.presentation}
+          {#if block.type === 'tool_call' && block.presentation && hasSubagentRenderer(block.presentation)}
             <SubagentContent
               presentation={block.presentation}
+              boardLabelInHeader={!!boardPost}
               rootSessionId={subagentRootSessionId}
               durationMs={toolExecution(block.toolCallId)?.durationMs}
               {readOnly}
@@ -497,7 +512,7 @@
     <!-- Custom message (extension-injected, e.g. subagent results) -->
     <div class="message custom-message">
       <div class="custom-body" bind:this={customRootEl}>
-        <button type="button" class="custom-header" aria-expanded={!customCollapsed} onclick={() => (customCollapsed = !customCollapsed)}>
+        <button type="button" class="custom-header transcript-disclosure" aria-expanded={!customCollapsed} onclick={() => (customCollapsed = !customCollapsed)}>
           <ChevronRight class="shrink-0 transition-transform duration-150 {!customCollapsed ? 'rotate-90' : ''}" size={14} />
           <span class="custom-label">[{streaming ? 'custom' : 'customType' in message ? (message.customType ?? 'custom') : 'custom'}]</span>
           {#if !streaming && customNeedsCollapse}
@@ -523,7 +538,7 @@
 {:else if message.role === 'system'}
   <!-- System prompt bookkeeping (pi 0.87+): collapsed chip over named prompt-section deltas. -->
   <div class="message system-chip">
-    <button class="system-chip-header" onclick={() => (systemExpanded = !systemExpanded)}>
+    <button class="system-chip-header transcript-disclosure" onclick={() => (systemExpanded = !systemExpanded)}>
       {#if systemExpanded}
         <ChevronDown size={12} />
       {:else}
@@ -552,7 +567,7 @@
 {:else if message.role === 'branchSummary' || message.role === 'compactionSummary'}
   <!-- Compaction and branch summaries: collapsed chip over the summary text. -->
   <div class="message system-chip">
-    <button class="system-chip-header" onclick={() => (summaryExpanded = !summaryExpanded)}>
+    <button class="system-chip-header transcript-disclosure" onclick={() => (summaryExpanded = !summaryExpanded)}>
       {#if summaryExpanded}
         <ChevronDown size={12} />
       {:else}
@@ -577,6 +592,7 @@
 <style>
   /* One column at every width: the speaker row sits above the content. */
   .message {
+    --transcript-indent: 20px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -589,25 +605,14 @@
     padding: 6px 0;
   }
 
-  .system-chip-header {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: none;
-    background: transparent;
-    color: var(--muted-foreground, var(--foreground));
-    font-size: 12px;
-    cursor: pointer;
-    padding: 2px 0;
-    text-align: left;
-  }
-
   .system-chip-body {
-    margin-left: 18px;
+    margin-inline-start: var(--transcript-indent);
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     gap: 8px;
-    font-size: 12px;
+    font-size: 0.875rem;
     max-width: 100%;
   }
 
@@ -661,6 +666,16 @@
   .assistant-cost {
     order: 1;
     flex-shrink: 0;
+  }
+
+  .board-destination {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    order: 2;
+    margin-inline-start: 6px;
+    color: color-mix(in srgb, var(--foreground) 68%, transparent);
+    font-size: 0.75rem;
   }
 
   .aborted-cost {
@@ -743,8 +758,9 @@
     margin-bottom: 8px;
     border-left: 3px solid var(--error-accent);
     background: color-mix(in oklch, var(--error-surface) 55%, transparent);
-    border-radius: 4px;
-    padding: 8px 10px;
+    border-radius: 4px 10px 10px 4px;
+    padding: 10px 14px;
+    overflow-wrap: anywhere;
   }
 
   .assistant-error-header {
@@ -752,9 +768,8 @@
     align-items: center;
     gap: 6px;
     color: var(--error-foreground);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
-    text-transform: lowercase;
   }
 
   .assistant-error-summary {
@@ -775,8 +790,10 @@
   .user-body {
     background: var(--secondary);
     padding: 10px 14px;
-    border-radius: 12px;
-    border-top-left-radius: 4px;
+    width: fit-content;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    border-radius: 4px 12px 12px 12px;
   }
 
   .user-text {
@@ -791,6 +808,23 @@
     gap: 8px;
     max-width: 100%;
     margin-top: 8px;
+  }
+
+  .own .user-icon-col {
+    flex-direction: row-reverse;
+  }
+
+  .own .message-icon.user-icon:not(button),
+  .own .user-body {
+    margin-inline-start: auto;
+  }
+
+  .own .user-body {
+    border-radius: 12px 4px 12px 12px;
+  }
+
+  .own .message-images {
+    justify-content: flex-end;
   }
 
   .system-message {
@@ -875,18 +909,9 @@
   }
 
   .custom-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 6px 10px;
-    background: none;
-    border: none;
-    cursor: pointer;
+    padding-inline: 10px;
     color: var(--custom-foreground);
-    font-size: 0.75rem;
     font-weight: 600;
-    text-align: left;
   }
 
   .custom-header:hover {

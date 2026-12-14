@@ -134,7 +134,7 @@ afterEach(async () => {
 });
 
 describe('MessageList rendered window', () => {
-  it('shows and mounts a previous user message above the rendered window', async () => {
+  async function pinPreviousPrompt() {
     seedSession('s1', 200);
     const session = sessionRegistry.sessions.s1;
     session.messages[0] = { role: 'user', entryId: 'u0', content: [{ type: 'text', text: 'old prompt' }] };
@@ -147,16 +147,36 @@ describe('MessageList rendered window', () => {
     paint();
 
     expect(rowKeys()).not.toContain('m0');
-    expect(target.querySelector('.sticky-preview')?.textContent).toContain('old prompt');
+    return target.querySelector<HTMLElement>('.sticky-preview')!;
+  }
+
+  it('jumps to an unmounted user message from its pinned excerpt', async () => {
+    const pin = await pinPreviousPrompt();
+    const jump = pin.querySelector<HTMLButtonElement>('button[aria-label="Jump to previous message"]')!;
+    expect(jump.textContent).toContain('old prompt');
 
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
-    target.querySelector<HTMLButtonElement>('.sticky-preview .jump')!.click();
+    jump.click();
     await settle();
     flushSync();
 
     expect(rowKeys()).toContain('m0');
     expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('opens message actions from the author chip without jumping to the original', async () => {
+    const pin = await pinPreviousPrompt();
+    const author = pin.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]')!;
+    expect(author.textContent).toContain('You');
+    author.click();
+    flushSync();
+    pin.querySelector<HTMLButtonElement>('button[aria-label="Rewind with compaction"]')!.click();
+    flushSync();
+    await settle();
+    expect(pin.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('textarea[aria-label="Compaction prompt"]')).not.toBeNull();
+    expect(rowKeys()).not.toContain('m0');
   });
 
   it('mounts the tail of a long transcript, not every row', () => {

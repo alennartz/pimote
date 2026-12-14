@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, tick } from 'svelte';
+  import { untrack, tick, type Snippet } from 'svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
@@ -17,11 +17,15 @@
   import { uploadImages } from '#lib/image-upload.js';
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '#lib/caret-visual-rows.js';
   import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
-  import OctagonX from '@lucide/svelte/icons/octagon-x';
+  import ComposerTools from './ComposerTools.svelte';
+  import ComposerUsage from './ComposerUsage.svelte';
+  import CallButton from './CallButton.svelte';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
+  let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
   let inputText = $state('');
   let messageTextareaEl: HTMLTextAreaElement | undefined = $state();
   let bashTextareaEl: HTMLTextAreaElement | undefined = $state();
@@ -234,6 +238,22 @@
       stagedImages = [...stagedImages, ...images];
     }
   });
+
+  function observeComposer(node: HTMLElement) {
+    if (typeof ResizeObserver === 'undefined') return;
+    let width = 0;
+    const observer = new ResizeObserver(() => {
+      if (isMobileViewport()) return;
+      if (node.clientWidth !== width) {
+        width = node.clientWidth;
+        autoResize();
+      }
+      node.style.setProperty('--completion-space', `${Math.max(64, node.getBoundingClientRect().top - 12)}px`);
+    });
+    observer.observe(node);
+    observer.observe(document.documentElement);
+    return { destroy: () => observer.disconnect() };
+  }
 
   function autoResize() {
     if (!textareaEl) return;
@@ -737,12 +757,30 @@
     });
   }
 
+  async function addContext(token: string) {
+    if (!textareaEl) return;
+    const command = token.startsWith('/');
+    const start = command ? 0 : textareaEl.selectionStart;
+    const end = command ? (inputText.match(/^\/\S*/)?.[0].length ?? 0) : textareaEl.selectionEnd;
+    const before = inputText.slice(0, start);
+    const after = inputText.slice(end);
+    const insertion = (before && !/\s$/.test(before) ? ' ' : '') + token + (/^\s/.test(after) ? '' : ' ');
+    inputText = before + insertion + after;
+    selectedCommand = command ? (commandItems.find((item) => item.name === token.slice(1)) ?? null) : null;
+    await tick();
+    const cursor = start + insertion.length + (command && after.startsWith(' ') ? 1 : 0);
+    textareaEl?.setSelectionRange(cursor, cursor);
+    focusTextarea();
+    handleInput();
+    if (!command) handleAutocompleteDismiss();
+  }
+
   function handleWindowKeydown(e: KeyboardEvent) {
     // Textareas handle Escape themselves so autocomplete keeps precedence and
     // the abort command is sent only once. A window listener covers keyboard
     // focus elsewhere in the session view, regardless of window width.
     if (e.key !== 'Escape' || e.defaultPrevented || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !surfaceStreaming()) return;
-    if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
+    if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog[open]')) return;
     e.preventDefault();
     handleAbort();
   }
@@ -880,30 +918,43 @@
       void sendMessage();
     }
   }
+
+  const placeholder = $derived.by(() => {
+    if (noSession) return 'Open a session to start…';
+    if (isPending) return 'Starting session…';
+    if (isMobileViewport()) return surfaceStreaming() ? 'Steer the conversation…' : 'Send a message…';
+    if (surfaceStreaming()) return 'Steer the agent…';
+    return draft ? 'Describe a task…' : 'Message the agent…';
+  });
+  const textareaClass =
+    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pr-11 max-md:pl-4 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div
   data-rotation-protected={stagedImages.length || dragOver ? true : undefined}
-  class="border-border bg-background relative shrink-0 border-t px-3 pt-2 pb-[max(env(safe-area-inset-bottom),8px)]"
+  class="bg-background max-md:border-border relative shrink-0 max-md:border-t max-md:px-3 max-md:pt-2 max-md:pb-[max(env(safe-area-inset-bottom),8px)]"
 >
-  <div class="mx-auto flex max-w-3xl items-end gap-2">
-    <!-- Abort button (desktop only, visible when streaming) -->
-    {#if surfaceStreaming()}
-      <div class="hidden shrink-0 items-center self-stretch md:flex">
-        <button
-          class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors"
-          onpointerdown={(e) => e.preventDefault()}
-          onclick={handleAbort}
-          title="Abort"
-        >
-          <OctagonX class="size-4" />
-          <span class="hidden sm:inline">Abort</span>
-        </button>
-      </div>
-    {/if}
+  {#if surfaceStreaming() && !isMobileViewport()}
+    <div class="text-muted-foreground flex items-center gap-2.5 px-2.5 pb-2 text-xs">
+      <span class="bg-primary ring-primary/10 size-1.5 rounded-full ring-4"></span>
+      <span role="status">Working…</span>
+      <button
+        class="text-foreground hover:bg-accent ml-auto flex items-center gap-2 rounded-md px-2 py-1"
+        onpointerdown={(e) => e.preventDefault()}
+        onclick={handleAbort}
+        title="Abort"
+        aria-keyshortcuts="Escape"
+      >
+        <span class="size-2 rounded-[1px] bg-current"></span>
+        Stop
+      </button>
+    </div>
+  {/if}
 
+  {@render beforeComposer?.()}
+  <div class="composer-row relative flex items-end gap-2">
     <!-- Slash shortcut button (mobile only) -->
     {#if !noSession && !inputText.startsWith('/')}
       <button
@@ -918,7 +969,11 @@
 
     <!-- History recall position: entries above, draft or exit below -->
     {#if historyNavigation}
-      <div class="text-muted-foreground flex w-4 shrink-0 flex-col items-center justify-center gap-1 self-stretch" aria-hidden="true" data-testid="composer-history-nav">
+      <div
+        class="text-muted-foreground flex w-4 shrink-0 flex-col items-center justify-center gap-1 self-stretch md:absolute md:inset-y-0 md:-left-4"
+        aria-hidden="true"
+        data-testid="composer-history-nav"
+      >
         {#if historyNavigation.older}
           <ChevronUp class="size-4" />
         {/if}
@@ -928,7 +983,15 @@
 
     <!-- Textarea with autocomplete + image drop zone -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="relative flex-1" ondragover={handleDragOver} ondragleave={handleDragLeave} ondrop={handleDrop}>
+    <div
+      use:observeComposer
+      class="composer-box relative min-w-0 flex-1 md:rounded-[19px] md:border md:px-3 md:pt-[13px] md:pb-2.5 md:shadow-md md:transition-colors
+        {isBangCommand ? 'md:border-warning md:bg-warning/10' : 'md:border-input md:bg-secondary md:focus-within:border-ring/70'}
+        {dragOver ? 'md:ring-ring md:ring-2' : ''}"
+      ondragover={handleDragOver}
+      ondragleave={handleDragLeave}
+      ondrop={handleDrop}
+    >
       <CommandAutocomplete
         bind:this={autocompleteRef}
         items={commandItems}
@@ -947,10 +1010,10 @@
 
       <!-- Staged image previews -->
       {#if draftImages.length > 0}
-        <div class="mb-1 flex flex-wrap gap-1.5">
+        <div class="md:pan-x mb-1 flex flex-wrap gap-1.5 md:-mt-1.5 md:flex-nowrap md:gap-3 md:overscroll-contain md:p-1.5">
           {#each draftImages as src, i (i)}
-            <div class="group relative">
-              <img {src} alt="Staged" class="border-border h-16 w-16 rounded-lg border object-cover" />
+            <div class="group relative md:shrink-0">
+              <img {src} alt="Staged" class="border-border h-16 w-16 rounded-lg border object-cover md:rounded-xl md:border-current/15" />
               <button
                 class="bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground border-border absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-sm transition-colors"
                 onclick={() => removeImage(i)}
@@ -975,14 +1038,13 @@
         tabindex={isBangCommand ? -1 : 0}
         aria-hidden={isBangCommand}
         rows={1}
-        placeholder={noSession ? 'Open a session to start…' : isPending ? 'Starting session…' : surfaceStreaming() ? 'Steer the conversation…' : 'Send a message…'}
+        {placeholder}
         autocapitalize="sentences"
         spellcheck={!isMobileViewport()}
         aria-label="Message"
-        class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring block w-full resize-none overflow-hidden rounded-xl border py-3 pl-4 text-sm transition-colors focus:ring-1 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50
-          {delivery && !isMobileViewport() ? 'pr-16' : 'pr-11'}
+        class="{textareaClass}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
-          {dragOver ? 'ring-ring ring-2' : ''}"></textarea>
+          {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <textarea
         bind:this={bashTextareaEl}
@@ -996,26 +1058,59 @@
         tabindex={isBangCommand ? 0 : -1}
         aria-hidden={!isBangCommand}
         rows={1}
-        placeholder={noSession ? 'Open a session to start…' : isPending ? 'Starting session…' : surfaceStreaming() ? 'Steer the conversation…' : 'Send a message…'}
+        {placeholder}
         autocapitalize="none"
         spellcheck={false}
         aria-label="Bash command"
-        class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring block w-full resize-none overflow-hidden rounded-xl border py-3 pr-11 pl-4 text-sm transition-colors focus:ring-1 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50
+        class="{textareaClass}
           {isBangCommand
-          ? 'border-warning bg-warning/10 focus:border-warning focus:ring-warning font-mono [font-variant-ligatures:none]'
+          ? 'max-md:border-warning max-md:bg-warning/10 max-md:focus:border-warning max-md:focus:ring-warning font-mono [font-variant-ligatures:none]'
           : 'pointer-events-none absolute inset-0 opacity-0'}
-          {dragOver ? 'ring-ring ring-2' : ''}"></textarea>
+          {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
-      {#key `${activeSurfaceKey}:${delivery ?? ''}:${isMobileViewport()}`}
-        <ChatDeliveryButton
-          alternate={delivery}
-          draft={inputText}
-          imageCount={draftImages.length}
-          streaming={surfaceStreaming()}
-          disabled={!canSend || (surfaceStreaming() ? !inputText.trim() : !hasContent)}
-          onsubmit={(intent) => void sendMessage(intent)}
-        />
-      {/key}
+      <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
+        {#if !isMobileViewport()}
+          {#key activeSurfaceKey}
+            <ComposerTools
+              disabled={noSession}
+              sessionId={activeSurfaceKey}
+              commands={commandItems}
+              onopen={handleAutocompleteDismiss}
+              onimages={addImageFiles}
+              oninsert={addContext}
+            />
+          {/key}
+        {/if}
+        <div class="md:ml-auto md:flex md:items-center md:gap-1">
+          {#if !isMobileViewport()}
+            <ComposerUsage />
+            {#if !activeChild && serverCapabilities.voice}
+              <CallButton sessionId={conversation?.sessionId} />
+            {/if}
+          {/if}
+          {#key `${activeSurfaceKey}:${delivery ?? ''}:${isMobileViewport()}`}
+            <ChatDeliveryButton
+              alternate={delivery}
+              draft={inputText}
+              imageCount={draftImages.length}
+              streaming={surfaceStreaming()}
+              disabled={!canSend || (surfaceStreaming() ? !inputText.trim() : !hasContent)}
+              onsubmit={(intent) => void sendMessage(intent)}
+            />
+          {/key}
+        </div>
+      </div>
     </div>
   </div>
 </div>
+
+<style>
+  @media (min-width: 48rem) {
+    :global(.inline-select-panel) + .composer-row .composer-box {
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+      border-color: color-mix(in srgb, var(--border) 62%, transparent);
+      box-shadow: none;
+    }
+  }
+</style>

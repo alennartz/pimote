@@ -5,14 +5,14 @@ import type { ChangeHistoryBranchPreview } from '../../../shared/dist/index.js';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import { mapWithConcurrency } from '../concurrency.js';
 import type { WorkspaceRegistry } from '../workspace-registry.js';
-import { RecorderGitError, runRecorderGit } from '../git-process.js';
+import { readWorkspaceGit, RecorderGitError, runRecorderGit } from '../git-process.js';
 import { getGitScope } from '../git-scope.js';
 import type { SessionRecords } from '../session-records.js';
 import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
 import { HistoryLog, ROOT_HISTORY_ID, legacyRootRefComponent, rootRefComponent, validateRootSessionId } from './log.js';
 import type { BranchCounts, ChangeHistory, ChangePoint, ChildAssociation, ChildHistoryTarget, HistoryLogState, WriterHistory } from './log.js';
-import { branchCounts } from './review.js';
+import { branchCounts, branchDetails } from './review.js';
 
 export type { ChangeHistory, ChangePoint, ChildHistoryTarget } from './log.js';
 
@@ -323,7 +323,7 @@ export class SessionChangeRecorder {
     return target ?? undefined;
   }
 
-  async branchPreview(rootSessionId: string, childSessionId?: string): Promise<ChangeHistoryBranchPreview | null> {
+  async branchPreview(rootSessionId: string, childSessionId?: string, details = false): Promise<ChangeHistoryBranchPreview | null> {
     const durable = this.rootQueues.has(rootSessionId) ? this.log.lastDurableState(rootSessionId) : undefined;
     const state = durable ?? (await this.enqueue(rootSessionId, () => this.log.readForWrite(rootSessionId)));
     const target = childSessionId ? state?.associations.find((item) => item.sessionId === childSessionId)?.target : undefined;
@@ -340,13 +340,27 @@ export class SessionChangeRecorder {
       return null;
     }
     const reviewScope = checkout && !(history.id === ROOT_HISTORY_ID && checkout.label === '.') ? [checkout] : scope;
-    const repositories = await Promise.all(
-      (checkout ? [checkout] : scope).map(async (item) => ({
-        label: item.label,
-        counts: (await storageMatches(item)) ? await this.previewCounts(item, baseline, latest) : null,
-      })),
-    );
-    const preview: ChangeHistoryBranchPreview = { historyId: history.id, repositories };
+    const repositories = await mapWithConcurrency(checkout ? [checkout] : [...scope], 4, async (item) => {
+      const counts = (await storageMatches(item)) ? await this.previewCounts(item, baseline, latest) : null;
+      const repo: ChangeHistoryBranchPreview['repositories'][number] = { label: item.label, counts };
+      if (details) {
+        repo.branch = await readWorkspaceGit(item.gitDir, ['--git-dir=.', 'branch', '--show-current']);
+      }
+      return { item, repo };
+    });
+    if (details) {
+      const changed = repositories.filter(({ repo: { counts } }) => {
+        if (!counts) {
+          return false;
+        }
+        const files = counts.addedFiles + counts.modifiedFiles + counts.deletedFiles + counts.renamedFiles;
+        return files > 0 && files <= 1024;
+      });
+      await mapWithConcurrency(changed.slice(0, 16), 4, async ({ item, repo }) => {
+        repo.details = await branchDetails(item, baseline.observations[item.id], latest.observations[item.id]);
+      });
+    }
+    const preview: ChangeHistoryBranchPreview = { historyId: history.id, repositories: repositories.map(({ repo }) => repo) };
     if (target) {
       preview.repoIds = reviewScope.map((item) => item.id);
     }

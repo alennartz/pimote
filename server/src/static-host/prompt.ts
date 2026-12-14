@@ -2,10 +2,12 @@ export const STATIC_HOST_TOOL_SNIPPET = 'Publish standalone HTML reports, mockup
 
 export const STATIC_HOST_TOOL_GUIDELINES = [
   'For a requested standalone report or a visual that needs a custom layout or interaction beyond pimote_render, use pimote_static_host.',
+  'For UI/UX brainstorming, visual design exploration, or layout proposals, proactively use pimote_static_host to show high-fidelity mockups even without an explicit report request.',
+  'For design alternatives, prefer showing mockups with pimote_static_host over describing them in prose or ASCII diagrams.',
   'For text answers, use chat rather than choosing pimote_static_host based on length alone.',
-  'For reports routed to pimote_static_host, proceed without a separate permission request.',
-  'After pimote_static_host publishes a report, keep chat to a one-to-three-sentence summary plus the card.',
-  'Before authoring a pimote_static_host report, read the static report design guide listed in the <pimote-docs> section.',
+  'For reports or mockups routed to pimote_static_host, proceed without a separate permission request.',
+  'After pimote_static_host publishes a report or mockup, keep chat to a one-to-three-sentence summary plus the card.',
+  'Before authoring a pimote_static_host report or mockup, read the static report design guide listed in the <pimote-docs> section.',
   'Before using pimote_static_host, keep bundle files free of secrets and calls to services that require authentication.',
 ];
 

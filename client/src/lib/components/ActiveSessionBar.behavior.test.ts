@@ -184,6 +184,37 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
   });
 
+  it.each(['mobile', 'desktop'])('keeps independent session and task selections when switching tabs on %s', async (device) => {
+    mobile.mockReturnValue(device === 'mobile');
+    add('Review', 'waiting', 1);
+    add('Build', 'working', 2);
+    rotation.snapshot.tasks = [{ id: 'Build', name: 'Docs', primary: '/repo', path: '/docs' }];
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    if (mobile()) {
+      await swipe('Lock session', 0, -50);
+    } else {
+      await click('Park session');
+    }
+    const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
+    checkbox().click();
+    await tick();
+    await click('Tasks');
+    expect(checkbox().checked).toBe(false);
+    checkbox().click();
+    await tick();
+    await click('Sessions (1)');
+    expect(checkbox().checked).toBe(true);
+    expect(button('Tasks (1)')).toBeDefined();
+    expect(document.body.textContent).toContain('Unpark after archiving: 1 session and 1 task.');
+    await click('Park until archived');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({
+      op: 'park',
+      sessionId: 'Review',
+      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: ['Build'] },
+    });
+  });
+
   it('parks until another session in the same task is archived', async () => {
     add('Review', 'waiting', 1, { task });
     add('Build', 'working', 2, { task });
@@ -297,14 +328,36 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Sibling');
     rotation.snapshot.archives.push({ id: 'countdown', sessionIds: ['Other', 'Sibling'], by: 'Sam', scope: 'task', held, deadline: Date.now() + 12_000 });
     await render();
-    expect(document.body.textContent).toMatch(/Sam.*Archiving entire task/);
+    expect(document.body.textContent).toContain('Sam wants to archive the entire task “History export”');
     expect(document.body.textContent).not.toContain('Archive session');
     await click(held ? 'Resume' : 'Hold');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: held ? 'resume' : 'hold' });
-    await click('Cancel');
+    await click('Keep open');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'cancel' });
     await click('Archive now');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });
+  });
+
+  it('keeps another session’s shared archive separate from the current desktop completion', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'done', 5, { task });
+    add('Draft labels', 'done', 4);
+    sessionRegistry.switchTo('Current');
+    rotation.snapshot.archives.push({ id: 'other', sessionIds: ['Draft labels'], by: 'Maya', scope: 'session', held: true, deadline: Date.now() + 10_000 });
+    await render();
+    const pending = document.querySelector('[aria-label="Pending archive"]')!;
+    expect(pending.textContent).toContain('Maya wants to archive the session “Draft labels”');
+    expect(pending.textContent).toContain('Paused');
+    await click('Keep open');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'other', action: 'cancel' });
+    const completion = document.querySelector('[aria-label="Session completion"]')!;
+    expect(completion.textContent).toContain('Marked done');
+    expect(completion.textContent).not.toContain(task.name);
+    expect(completion.querySelector('label')?.textContent).toContain('Archive this session after next reply');
+    await click('Archive entire task (2 sessions)');
+    expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', scope: 'task', sessionId: 'Current', token: task.token }));
+    await click('Resume');
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'control', id: 'other', action: 'resume' });
   });
 
   it.each([true, false])('focuses Archive session and tabs to the composer on desktop (automatic: %s)', async (automatic) => {

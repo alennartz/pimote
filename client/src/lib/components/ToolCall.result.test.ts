@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import ToolCall from './ToolCall.svelte';
+import { ensureHljs } from '#lib/code-highlight.js';
 
 let destroy: (() => void) | undefined;
 
@@ -80,8 +81,8 @@ describe('question results', () => {
         outcome: {
           kind: 'shared',
           choices: [
-            { answer: 'South', votes: [{ username: 'Alex', note: 'Less traffic' }, { username: 'Jo' }] },
             { answer: 'Ferry', votes: [{ username: 'Sam', note: 'No toll' }] },
+            { answer: 'South', votes: [{ username: 'Alex', note: 'Less traffic' }, { username: 'Jo' }] },
           ],
         },
       },
@@ -100,8 +101,9 @@ describe('question results', () => {
     const titleId = question?.getAttribute('aria-labelledby') ?? '';
     expect(target.querySelector(`[id="${titleId}"]`)?.textContent).toBe('Pick a route');
     const choices = question?.querySelectorAll('[aria-label="Voting results"] > li');
-    expect(choices?.[0]?.textContent).toMatch(/South\s+2 votes/);
-    expect(choices?.[1]?.textContent).toMatch(/Ferry\s+1 vote/);
+    expect(choices?.[0]?.textContent).toContain('South');
+    expect(choices?.[1]?.textContent).toContain('Ferry');
+    expect(question?.textContent).not.toMatch(/\d+\s+votes?\b/);
     const southVoters = [...(choices?.[0]?.querySelectorAll('[aria-label="Voters"] > li') ?? [])];
     const ferryVoters = [...(choices?.[1]?.querySelectorAll('[aria-label="Voters"] > li') ?? [])];
     expect(southVoters.map((voter) => voter.textContent.trim())).toEqual(['Alex Less traffic', 'Jo']);
@@ -152,10 +154,11 @@ describe('tool results', () => {
     target.querySelector<HTMLButtonElement>('.tool-header')?.click();
     await tick();
 
-    expect(target.querySelector('.tool-content [data-state]')?.getAttribute('data-state')).toBe('capped');
+    expect(target.querySelector('.tool-content [data-state]')?.getAttribute('data-state')).toBe('clamped');
   });
 
-  it('offers copy on the arguments and result sections', async () => {
+  it('labels and offers copy for structured input and plain output', async () => {
+    await ensureHljs();
     const target = document.createElement('div');
     const component = mount(ToolCall, {
       target,
@@ -174,7 +177,11 @@ describe('tool results', () => {
     target.querySelector<HTMLButtonElement>('.tool-header')?.click();
     await tick();
 
-    expect(target.querySelectorAll('.output-copy-btn').length).toBe(2);
+    expect(target.querySelector('.tool-content')?.textContent).toMatch(/Input[\s\S]*pattern[\s\S]*Output\s*done/);
+    expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-');
+    expect(target.querySelectorAll('pre code')).toHaveLength(1);
+    expect(target.querySelector('[aria-label="Copy input"]')).not.toBeNull();
+    expect(target.querySelector('[aria-label="Copy output"]')).not.toBeNull();
   });
 
   it.each(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'])('renders live read output for %s', async (mimeType) => {
@@ -324,24 +331,93 @@ describe('tool results', () => {
     expect(target.querySelector('.tool-content')).toBeNull();
   });
 
-  it('keeps arguments and result sections for text-only read calls', async () => {
+  it('highlights a read by its path without repeating the path or null bounds', async () => {
+    await ensureHljs();
     const target = document.createElement('div');
     const component = mount(ToolCall, {
       target,
       props: {
-        content: { type: 'tool_call', toolName: 'read', toolCallId: 'read-text', args: { path: 'notes.txt' } },
-        result: 'Text file contents',
+        content: { type: 'tool_call', toolName: 'read', toolCallId: 'read-text', args: { path: 'main.py', offset: null, limit: null } },
+        result: 'print("hello")',
       },
     });
     destroy = () => unmount(component);
 
     target.querySelector<HTMLButtonElement>('.tool-header')?.click();
-    await tick();
+    await vi.waitFor(() => expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-'));
+    expect(target.querySelector('.tool-content')?.textContent?.trim()).toBe('print("hello")');
+    expect(target.querySelector('[aria-label^="Copy"]')).toBeNull();
+  });
 
-    expect(target.querySelectorAll('.tool-content .tool-section-label')).toHaveLength(0);
-    expect(target.querySelector('.tool-content')?.textContent).toContain('notes.txt');
-    expect(target.querySelector('.tool-content')?.textContent).toContain('Text file contents');
-    expect(target.querySelector('.tool-image-indicator')).toBeNull();
+  it('shows read bounds with rendered markdown', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_result', toolName: 'read', toolCallId: 'read-md', args: { path: 'notes.md', offset: 8, limit: 1 }, result: '# Agenda' },
+      },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await vi.waitFor(() => expect(target.querySelector('h1')?.textContent).toBe('Agenda'));
+    expect(target.textContent).toContain('Offset 8 · Limit 1');
+  });
+
+  it.each([
+    ['read', { path: 'foo.md' }],
+    ['write', { path: 'foo.md', content: 'Hello' }],
+    ['edit', { path: 'foo.md', edits: [{ oldText: 'old', newText: 'new' }] }],
+  ] as const)('shows a %s failure as plain text without offering to copy the error', async (toolName, args) => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_result', toolName, toolCallId: 'failed-file', args, isError: true, result: '# Permission denied' },
+      },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await tick();
+    expect(target.querySelector('.tool-content')?.textContent).toContain('# Permission denied');
+    expect(target.querySelectorAll('.tool-content button[aria-label^="Copy"]')).toHaveLength(toolName === 'write' ? 1 : 0);
+  });
+
+  it.each([
+    ['write', { path: 'foo.txt', content: 'new' }, 'Successfully wrote to foo.txt'],
+    ['edit', { path: 'foo.txt', edits: [{ oldText: 'old', newText: 'new' }] }, 'Successfully replaced 1 block(s) in foo.txt.'],
+  ] as const)('hides a routine %s confirmation but keeps the preview', async (toolName, args, result) => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: { content: { type: 'tool_result', toolName, toolCallId: 'changed-file', args, result } },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await tick();
+    expect(target.textContent).not.toContain(result);
+    expect(target.textContent).toContain('new');
+  });
+
+  it('highlights formatted JSON in Codemode without losing the original text on copy', async () => {
+    await ensureHljs();
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const target = document.createElement('div');
+    const json = '[{"status":"ready"}]';
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_result', toolName: 'codemode', toolCallId: 'json', result: `Script completed\nWall time 1.1 seconds\nOutput:\n\n${json}` },
+      },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await tick();
+    expect(target.querySelector('pre code')?.textContent).toBe(JSON.stringify(JSON.parse(json), null, 2));
+    expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-');
+    expect(target.querySelector('.tool-content')?.textContent).not.toContain('Output');
+    target.querySelector<HTMLButtonElement>('[aria-label="Copy output"]')!.click();
+    expect(writeText).toHaveBeenCalledWith(json);
   });
 
   it('opens a read result image in the full-screen viewer', async () => {
