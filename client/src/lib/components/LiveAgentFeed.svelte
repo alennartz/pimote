@@ -23,7 +23,6 @@
   let width = $state(0);
   let tailHeight = $state(0);
   let contentHeight = $state(0);
-  let scrollTop = $state(0);
   const detailed = $derived(height >= 230 && width >= 230);
   const labeled = $derived(!detailed && height >= 54 && width >= 190);
   const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
@@ -64,21 +63,15 @@
   const clipped = $derived(contentHeight > tailHeight + 1);
 </script>
 
-<div class="feed" class:labeled bind:clientHeight={height} bind:clientWidth={width}>
-  <span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
+<span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
+<div class="feed" inert class:labeled bind:clientHeight={height} bind:clientWidth={width}>
   {#if detailed}
     {#if request}
       <div class="request">
         <Message message={request} readOnly hideSpeaker />
       </div>
     {/if}
-    <div
-      class="tail"
-      class:clipped
-      class:fade={clipped && contentHeight + scrollTop > tailHeight + 1}
-      bind:clientHeight={tailHeight}
-      onscroll={(event) => (scrollTop = event.currentTarget.scrollTop)}
-    >
+    <div class="tail" class:fade={clipped} bind:clientHeight={tailHeight}>
       <div class="messages" bind:clientHeight={contentHeight}>
         {#each rows as row (row.key)}
           <Message
@@ -122,11 +115,8 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: clip;
     margin-top: clamp(5px, 2.5cqh, 24px);
-    position: relative;
-    z-index: 1;
-    pointer-events: none;
   }
   .compact {
     height: 100%;
@@ -185,8 +175,7 @@
   .request {
     flex: none;
     max-height: 36%;
-    pointer-events: auto;
-    overflow-y: auto;
+    overflow: clip;
   }
   /* One chronological stack anchored at its newest edge as live output grows. */
   .tail {
@@ -194,7 +183,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column-reverse;
-    overflow-y: auto;
+    overflow: clip;
   }
   .messages {
     flex: none;
@@ -202,9 +191,5 @@
   }
   .fade {
     mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 4%), rgb(0 0 0 / 45%) min(60px, 10%), black min(120px, 20%));
-  }
-  .clipped,
-  .feed :global(:is(button, a, input, [role='region'], .collapsible-body[data-state='expanded'])) {
-    pointer-events: auto;
   }
 </style>
