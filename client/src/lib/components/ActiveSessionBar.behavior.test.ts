@@ -482,20 +482,26 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
-  it('keeps parked sessions accessible inline and launches New… when caught up on mobile', async () => {
+  it('keeps parked sessions inline without duplicating queue actions in the mobile Live header', async () => {
     add('Busy', 'working', 8);
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
     const header = document.querySelector('header')!;
     expect(header.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
     expect(header.textContent).toContain('You’re caught up');
-    expect(header.textContent).toContain('New…');
+    expect(header.textContent).not.toContain('New…');
     expect(document.body.textContent).toMatch(/1\s+session\b/);
     expect(document.body.textContent).toMatch(/Parked.*Later/);
     await click('Later');
     expect(rotation.select).toHaveBeenCalledWith('Later');
-    await click('New…');
-    expect(launcher).toHaveBeenCalledOnce();
+  });
+
+  it('leaves Open next to the queue bar while monitoring work on mobile', async () => {
+    add('Busy', 'working', 8);
+    add('Ready', 'waiting', 2);
+    await render((await import('./RotationIdle.svelte')).default);
+    expect(document.body.textContent).toContain('Your queue');
+    expect(document.body.textContent).not.toContain('Open next');
   });
 
   it('invites a connected user from a row context menu, not from the selected session', async () => {

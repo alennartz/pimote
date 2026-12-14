@@ -80,7 +80,7 @@
     {:else if !next}
       <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     {/if}
-    <div class="min-w-0 max-md:mr-auto md:contents">
+    <div class="min-w-0 md:contents">
       <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
       {#if !count && next}
         <dl class="mx-auto my-5 grid max-w-xs grid-cols-3">
@@ -99,14 +99,16 @@
         </p>
       {/if}
     </div>
-    {#if next}
-      <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={() => rotation.select(next.id)}>Open next</Button>
-    {:else if mobile}
-      <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
-    {:else}
-      <button type="button" class="shortcut text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md py-2 text-xs" onclick={openRotationLauncher}>
-        <kbd class="bg-muted border-border rounded border px-1.5 py-0.5 font-mono">{formatForDisplay('Mod+K')}</kbd> to start something new
-      </button>
+    {#if !mobileQueue}
+      {#if next}
+        <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={() => rotation.select(next.id)}>Open next</Button>
+      {:else if mobile}
+        <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
+      {:else}
+        <button type="button" class="shortcut text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md py-2 text-xs" onclick={openRotationLauncher}>
+          <kbd class="bg-muted border-border rounded border px-1.5 py-0.5 font-mono">{formatForDisplay('Mod+K')}</kbd> to start something new
+        </button>
+      {/if}
     {/if}
   </header>
   {#if count}
