@@ -317,7 +317,7 @@
         />
         seconds
       </label>
-      <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. Set 0 to switch immediately.</p>
+      <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. This also applies when a session becomes ready in Live overview. Set 0 to switch immediately.</p>
     </div>
     <fieldset class="border-t pt-4" disabled={switchingProfile || savingUser}>
       <div class="flex items-center justify-between gap-2">

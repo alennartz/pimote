@@ -6,12 +6,14 @@ import { closeSession, sessionRegistry, switchToSession } from './session-regist
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
 
-type Advance = {
-  sourceId: string;
-  reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
-  visit: number;
-  parkedDraft?: string;
-};
+type Advance =
+  | { sourceId: null; reason: 'overview'; visit: number; parkedDraft?: never }
+  | {
+      sourceId: string;
+      reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
+      visit: number;
+      parkedDraft?: string;
+    };
 
 function isSnapshot(data: unknown): data is RotationSnapshot {
   return (
@@ -36,7 +38,8 @@ class RotationStore {
   private submissions?: { visit: number; ids: Set<string | symbol> };
   readonly feedbackTab = crypto.randomUUID();
   private wakeObserver?: MutationObserver;
-  private manualOverview?: { visit: number; until: number; ignored: Map<string, number> };
+  private manualOverview?: { visit: number; ignored: Map<string, number> };
+  private lockedOverviewVisit?: number;
   private parking?: { visit: number; draft: string };
   private reading?: Promise<void>;
   private dirty = false;
@@ -206,15 +209,8 @@ class RotationStore {
             advance.parkedDraft = this.parking.draft;
           }
           this.advance = advance;
-          const delay = this.snapshot.delaySeconds ?? defaultAdvanceDelay;
-          if (event.reason === 'dispatch' && delay > 0) {
-            this.deadline = Date.now() + delay * 1000;
-            this.timer = setTimeout(() => {
-              this.deadline = undefined;
-              // Require a new queue read even if an older request is still in flight.
-              this.advance = { ...advance };
-              void this.refresh();
-            }, delay * 1000);
+          if (event.reason === 'dispatch') {
+            this.startCountdown(advance);
           }
           void this.refresh();
           break;
@@ -231,6 +227,33 @@ class RotationStore {
   private fallbackAfterRemoval(): void {
     if (this.advance?.reason === 'removed' && this.advance.visit === sessionRegistry.viewVersion) {
       sessionRegistry.goIdle();
+    }
+  }
+
+  private startCountdown(advance: Advance): void {
+    const delay = this.snapshot.delaySeconds ?? defaultAdvanceDelay;
+    if (!delay) {
+      return;
+    }
+    this.advance = advance;
+    this.deadline = Date.now() + delay * 1000;
+    this.timer = setTimeout(() => {
+      this.deadline = undefined;
+      // Require a new queue read even if an older request is still in flight.
+      this.advance = { ...advance };
+      void this.refresh();
+    }, delay * 1000);
+  }
+
+  lockHere(): void {
+    if (!this.countingDown || !this.advance) {
+      return;
+    }
+    if (this.advance.reason === 'overview') {
+      this.lockedOverviewVisit = this.advance.visit;
+      this.cancelAdvance();
+    } else {
+      void this.act({ op: 'lock', sessionId: this.advance.sourceId, locked: true });
     }
   }
 
@@ -257,7 +280,7 @@ class RotationStore {
     this.cancelAdvance();
     this.stopWakeObserver();
     sessionRegistry.goIdle();
-    this.manualOverview = { visit: sessionRegistry.viewVersion, until: Date.now() + 5000, ignored: new Map() };
+    this.manualOverview = { visit: sessionRegistry.viewVersion, ignored: new Map(this.readyRows.map((row) => [row.sessionId, row.since])) };
   }
 
   adoptIdleRoute(): void {
@@ -360,10 +383,15 @@ class RotationStore {
           this.cancelAdvance();
         }
       }
+      if (this.advance?.reason === 'overview' && (!this.snapshot.autoAdvance || !this.idle || !this.nextReady)) {
+        this.cancelAdvance();
+      }
       // Give an invalidated queue head one retry, not an indefinite veto.
       if (!this.deadline && visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
         this.navigate(this.advance);
-        this.cancelAdvance();
+        if (!this.deadline) {
+          this.cancelAdvance();
+        }
       }
     } catch (error) {
       if (generation === this.generation && advance === this.advance) {
@@ -398,6 +426,11 @@ class RotationStore {
     this.wakeObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden', 'data-state'] });
   }
 
+  private get nextReady() {
+    const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
+    return this.readyRows.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
+  }
+
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
     if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
@@ -408,13 +441,10 @@ class RotationStore {
     if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
       return;
     }
-    const ready = this.readyRows;
-    const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
-    if (manual && Date.now() < manual.until) {
-      manual.ignored = new Map(ready.map((row) => [row.sessionId, row.since]));
+    if (this.lockedOverviewVisit === sessionRegistry.viewVersion) {
       return;
     }
-    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
+    const next = this.nextReady;
     if (advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();
@@ -422,6 +452,12 @@ class RotationStore {
       return;
     }
     if (next) {
+      if (!advance) {
+        this.startCountdown({ sourceId: null, reason: 'overview', visit: sessionRegistry.viewVersion });
+        if (this.deadline) {
+          return;
+        }
+      }
       sessionRegistry.selectSubagentView(next.sessionId, null);
       sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
       sessionRegistry.selectSession(next.sessionId, { automatic: true });

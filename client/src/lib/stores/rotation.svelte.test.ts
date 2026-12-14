@@ -216,21 +216,50 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', workspacePath: '/work/b', automatic: true });
   });
 
-  it('keeps manual Live overview open until new work is ready after five seconds', async () => {
+  it('skips existing work on manual overview and counts down for newly ready work', async () => {
     vi.useFakeTimers();
-    snapshot.rows = [row('b', 'waiting'), row('a', 'working')];
+    snapshot = { ...snapshot, delaySeconds: 2, rows: [row('b', 'waiting'), row('a', 'working')] };
+    await rotation.refresh();
     rotation.openOverview();
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(rotation.idle).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rotation.countingDown).toBe(false);
     snapshot.rows.push(row('c', 'done'));
+    await rotation.refresh();
+    expect(rotation.countingDown).toBe(true);
+    await vi.advanceTimersByTimeAsync(1999);
     await rotation.refresh();
     expect(rotation.idle).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it('lets me lock the caught-up overview for this visit when work becomes ready', async () => {
+    dispatchHere();
+    await settle();
+    vi.useFakeTimers();
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('b', 'waiting')] };
     await rotation.refresh();
+    expect(rotation.countingDown).toBe(true);
+    rotation.lockHere();
+    snapshot.rows.push(row('c', 'done'));
+    await rotation.refresh();
+    await vi.advanceTimersByTimeAsync(4000);
     expect(rotation.idle).toBe(true);
-    snapshot.rows.push(row('a', 'done'));
+    expect(rotation.countingDown).toBe(false);
+  });
+
+  it('cancels the overview warning when the queue clears', async () => {
+    vi.useFakeTimers();
+    rotation.openOverview();
+    await vi.advanceTimersByTimeAsync(0);
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('b', 'waiting')] };
     await rotation.refresh();
-    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(rotation.countingDown).toBe(true);
+    snapshot.rows = [row('b', 'working')];
+    await rotation.refresh();
+    expect(rotation.countingDown).toBe(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(rotation.idle).toBe(true);
   });
 
   it('opens the oldest unparked draft before Live, but only after Done', async () => {

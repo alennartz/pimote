@@ -84,19 +84,18 @@
   }}
 />
 
-{#if session && !blocked}
+{#if !blocked}
   {#if rotation.countingDown}
-    {@const sessionId = session.sessionId}
     <div class="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
       <button
         class="bg-popover text-popover-foreground border-border hover:bg-accent pointer-events-auto flex items-center gap-3 rounded-full border px-4 py-2.5 text-sm shadow-lg"
-        onclick={() => void rotation.act({ op: 'lock', sessionId, locked: true })}
+        onclick={() => rotation.lockHere()}
       >
         <span class="tabular-nums">Switching in {seconds}s</span>
         <span class="flex items-center gap-1 font-semibold"><Lock size={14} />Lock here</span>
       </button>
     </div>
-  {:else if visit !== undefined && dismissed !== visit}
+  {:else if session && visit !== undefined && dismissed !== visit}
     {#key visit}
       {@const task = rotation.snapshot.tasks.find((item) => item.path === session?.workspacePath)}
       {#if interaction?.createdAtMs !== undefined && sessionRegistry.automaticVisitAtMs - interaction.createdAtMs > 60_000}
