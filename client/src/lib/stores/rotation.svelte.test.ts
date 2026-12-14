@@ -96,12 +96,12 @@ describe('personal session rotation', () => {
     const check = () => rotation.checkUnusedDrafts();
     const requests = () => send.mock.calls.flatMap(([command]) => (command.type === 'expire_draft' ? [command.sessionId] : []));
     check();
-    vi.advanceTimersByTime(30 * 60_000);
+    vi.advanceTimersByTime(5 * 60_000);
     check();
     expect(requests()).toEqual([]);
     sessionRegistry.sessions.d.bashExecutions.cmd.status = 'complete';
     check();
-    vi.advanceTimersByTime(29 * 60_000);
+    vi.advanceTimersByTime(4 * 60_000);
     check();
     expect(requests()).toEqual([]);
     vi.advanceTimersByTime(60_000);

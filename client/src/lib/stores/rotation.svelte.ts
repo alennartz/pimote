@@ -67,7 +67,7 @@ class RotationStore {
       }
       const since = this.unusedSince.get(sessionId) ?? now;
       unused.set(sessionId, since);
-      if (now - since >= 30 * 60_000) {
+      if (now - since >= 5 * 60_000) {
         // Wait for the authoritative profile update; the server can veto cleanup.
         void connection.send({ type: 'expire_draft', sessionId }).catch(() => undefined);
       }
