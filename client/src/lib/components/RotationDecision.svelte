@@ -16,6 +16,14 @@
       return affected ? [{ archive, affected }] : [];
     }),
   );
+  function tabToComposer(event: KeyboardEvent) {
+    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || isMobileViewport()) return;
+    const composer = document.getElementById('session-composer');
+    if (!(composer instanceof HTMLTextAreaElement) || composer.disabled) return;
+    event.preventDefault();
+    composer.focus({ preventScroll: true });
+  }
+
   let now = $state(Date.now());
   $effect(() => {
     if (!pending.some(({ archive }) => !archive.held)) return;
@@ -64,6 +72,7 @@
                 id={choice.action.scope === 'session' ? `archive-session-${done.id}` : undefined}
                 variant={primary ? 'default' : 'outline'}
                 class={['h-10 max-md:flex-auto', primary && 'order-first']}
+                onkeydown={choice.action.scope === 'session' ? tabToComposer : undefined}
                 onclick={() => void rotation.act(choice.action)}
               >
                 {#if primary}<Archive />{/if}{choice.label}

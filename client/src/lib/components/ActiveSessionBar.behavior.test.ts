@@ -307,7 +307,7 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });
   });
 
-  it('focuses Archive session on desktop navigation but never defaults to archiving the entire task', async () => {
+  it.each([true, false])('focuses Archive session and tabs to the composer on desktop (automatic: %s)', async (automatic) => {
     mobile.mockReturnValue(false);
     add('Reading', 'waiting', 1);
     add('Finished', 'done', 4, { task });
@@ -318,12 +318,14 @@ describe('session rotation', () => {
     await render(InputBar);
     await tick();
 
-    sessionRegistry.switchTo('Finished');
+    sessionRegistry.switchTo('Finished', { automatic });
     await tick();
     await tick();
     expect(document.activeElement).toBe(button('Archive session'));
+    button('Archive session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(document.querySelector('#session-composer'));
 
-    sessionRegistry.switchTo('Last');
+    sessionRegistry.switchTo('Last', { automatic });
     await tick();
     await tick();
     expect(document.activeElement).toBe(document.querySelector('#session-composer'));

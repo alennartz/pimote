@@ -317,9 +317,6 @@ describe('composer focus on session navigation', () => {
     rotation.snapshot = { ...rotation.snapshot, tasks: [{ id: 'export', name: 'Export', path: '/tasks/export', primary: '/repos/reports' }] };
     const target = await render();
     mounted.push(mount(Transition, { target }));
-    const archive = document.createElement('button');
-    archive.id = 'archive-session-s2';
-    document.body.append(archive);
     sessionRegistry.switchTo('s2', { automatic: true });
     await settle();
     expect(document.activeElement).toBe(composer(target));

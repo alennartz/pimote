@@ -375,7 +375,6 @@
   }
 
   function focusOnSessionOpen(sessionId: string, origin: Element | null) {
-    const automatic = untrack(() => sessionRegistry.automaticVisit !== undefined);
     if (untrack(isMobileViewport)) return;
     const focused = document.activeElement;
     if (focused !== document.body && focused !== origin) return;
@@ -391,7 +390,7 @@
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      const archive = !automatic && !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
+      const archive = !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
       (archive ?? textareaEl)?.focus({ preventScroll: true });
     });
   }
