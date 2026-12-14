@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack, tick } from 'svelte';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
@@ -453,7 +454,9 @@
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
-    const archiveAfterReplyRevision = !originatingChild && !text.startsWith('/') && requestedDelivery !== 'nextTurn' ? origin.archiveAfterReplyRevision : undefined;
+    const followUp = !originatingChild && !text.startsWith('/') && !isBangCommand && requestedDelivery !== 'nextTurn';
+    const archiveAfterReplyRevision = followUp ? origin.archiveAfterReplyRevision : undefined;
+    const completion = followUp ? rotation.snapshot.rows.find((row) => row.sessionId === sessionId && row.phase === 'done') : undefined;
     const submit = (images: string[], clientMessageId?: string) =>
       send({
         type: 'submit_chat_message',
@@ -469,6 +472,7 @@
       clearTyping(sessionId);
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
       const state = sessionRegistry.getSessionState(sessionId);
+      if (state && completion) state.submittedDoneRevision = completion.revision;
       if (state && !preserveImages) delete state.chatDraftImages;
       if (state && archiveAfterReplyRevision) delete state.archiveAfterReplyRevision;
       if (!isCurrent()) return;
@@ -484,6 +488,7 @@
 
     function restoreSubmittedComposer(draft: string, images: string[], clientMessageId?: string, preserveImages = false): void {
       const session = sessionRegistry.getSessionState(sessionId);
+      if (session && completion && session.submittedDoneRevision === completion.revision) delete session.submittedDoneRevision;
       if (!session || session.draftText !== '') return;
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);

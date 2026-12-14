@@ -366,7 +366,52 @@ describe('session rotation', () => {
     composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await tick();
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit', archiveAfterReplyRevision: 'observed' }));
-    expect(checkbox.checked).toBe(false);
+    expect(composer.value).toBe('');
+    expect(document.body.textContent).not.toContain('Marked done');
+    expect(document.body.textContent).not.toContain('Archive session');
+    expect(checkbox.isConnected).toBe(false);
+    add('Other', 'waiting', 1);
+    sessionRegistry.switchTo('Other');
+    await tick();
+    rotation.snapshot.rows[0].revision = 'new-completion';
+    sessionRegistry.switchTo('Finished');
+    await tick();
+    expect(button('Archive session')).toBeTruthy();
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')?.checked).toBe(false);
+  });
+
+  it('restores Done actions when a rejected follow-up is cleared', async ({ onTestFinished }) => {
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4);
+    sessionRegistry.sessions.Finished.chat = { participants: ['Ada'], pending: [] };
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    composer.value = 'Try again';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(connection.send).mockImplementation(async (command) => {
+      if (command.type !== 'submit_chat_message') {
+        return { id: 'ok', success: true };
+      }
+      await pending.promise;
+      return { id: 'rejected', success: false, error: 'Rejected' };
+    });
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick();
+    expect(composer.value).toBe('');
+    expect(document.body.textContent).not.toContain('Marked done');
+    pending.resolve();
+    await vi.waitFor(() => expect(composer.value).toBe('Try again'));
+    composer.value = '';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Archive session')).toBeTruthy();
   });
 
   it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {

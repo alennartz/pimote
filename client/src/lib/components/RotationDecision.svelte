@@ -8,7 +8,14 @@
   import type { View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
-  const done = $derived(view.current?.row?.phase === 'done' && !sessionRegistry.viewedSubagentAttachment && view.current.archives.length ? view.current : null);
+  const done = $derived(
+    view.current?.row?.phase === 'done' &&
+      view.current.row.revision !== view.current.session.submittedDoneRevision &&
+      !sessionRegistry.viewedSubagentAttachment &&
+      view.current.archives.length
+      ? view.current
+      : null,
+  );
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
       const id = archive.sessionIds.find((id) => view.entries.has(id));
