@@ -102,7 +102,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    width: min(852px, 100% - 32px);
+    width: var(--session-column, min(852px, 100% - 32px));
     padding: 4px 7px;
     border: 1px solid var(--border);
     border-radius: 12px;

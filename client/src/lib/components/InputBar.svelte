@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, tick } from 'svelte';
+  import { untrack, tick, type Snippet } from 'svelte';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
@@ -24,7 +24,7 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
-  let { draft = false }: { draft?: boolean } = $props();
+  let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
   let inputText = $state('');
   let messageTextareaEl: HTMLTextAreaElement | undefined = $state();
   let bashTextareaEl: HTMLTextAreaElement | undefined = $state();
@@ -752,24 +752,22 @@
     });
   }
 
-  async function addContext(prefix: '/' | '@') {
+  async function addContext(token: string) {
     if (!textareaEl) return;
-    if (prefix === '/' && inputText.startsWith('/')) {
-      textareaEl.setSelectionRange(1, 1);
-      focusTextarea();
-      updateAutocomplete();
-      return;
-    }
-    const start = prefix === '/' ? 0 : textareaEl.selectionStart;
+    const command = token.startsWith('/');
+    const start = command ? 0 : textareaEl.selectionStart;
+    const end = command ? (inputText.match(/^\/\S*/)?.[0].length ?? 0) : textareaEl.selectionEnd;
     const before = inputText.slice(0, start);
-    const after = inputText.slice(start);
-    const insertion = (before && !/\s$/.test(before) ? ' ' : '') + prefix;
-    inputText = before + insertion + (after && !/^\s/.test(after) ? ' ' : '') + after;
+    const after = inputText.slice(end);
+    const insertion = (before && !/\s$/.test(before) ? ' ' : '') + token + (/^\s/.test(after) ? '' : ' ');
+    inputText = before + insertion + after;
+    selectedCommand = command ? (commandItems.find((item) => item.name === token.slice(1)) ?? null) : null;
     await tick();
-    const cursor = start + insertion.length;
+    const cursor = start + insertion.length + (command && after.startsWith(' ') ? 1 : 0);
     textareaEl?.setSelectionRange(cursor, cursor);
     focusTextarea();
     handleInput();
+    if (!command) handleAutocompleteDismiss();
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
@@ -950,7 +948,8 @@
     </div>
   {/if}
 
-  <div class="relative flex items-end gap-2">
+  {@render beforeComposer?.()}
+  <div class="composer-row relative flex items-end gap-2">
     <!-- Slash shortcut button (mobile only) -->
     {#if !noSession && !inputText.startsWith('/')}
       <button
@@ -981,7 +980,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       use:observeComposer
-      class="relative min-w-0 flex-1 md:rounded-[19px] md:border md:px-3 md:pt-[13px] md:pb-2.5 md:shadow-md md:transition-colors
+      class="composer-box relative min-w-0 flex-1 md:rounded-[19px] md:border md:px-3 md:pt-[13px] md:pb-2.5 md:shadow-md md:transition-colors
         {isBangCommand ? 'md:border-warning md:bg-warning/10' : 'md:border-input md:bg-secondary md:focus-within:border-ring/70'}
         {dragOver ? 'md:ring-ring md:ring-2' : ''}"
       ondragover={handleDragOver}
@@ -1006,10 +1005,10 @@
 
       <!-- Staged image previews -->
       {#if draftImages.length > 0}
-        <div class="mb-1 flex flex-wrap gap-1.5">
+        <div class="md:pan-x mb-1 flex flex-wrap gap-1.5 md:-mt-1.5 md:flex-nowrap md:gap-3 md:overscroll-contain md:p-1.5">
           {#each draftImages as src, i (i)}
-            <div class="group relative">
-              <img {src} alt="Staged" class="border-border h-16 w-16 rounded-lg border object-cover" />
+            <div class="group relative md:shrink-0">
+              <img {src} alt="Staged" class="border-border h-16 w-16 rounded-lg border object-cover md:rounded-xl md:border-current/15" />
               <button
                 class="bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground border-border absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-sm transition-colors"
                 onclick={() => removeImage(i)}
@@ -1066,7 +1065,16 @@
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
         {#if !isMobileViewport()}
-          <ComposerTools disabled={noSession} onimages={addImageFiles} oninsert={addContext} />
+          {#key activeSurfaceKey}
+            <ComposerTools
+              disabled={noSession}
+              sessionId={activeSurfaceKey}
+              commands={commandItems}
+              onopen={handleAutocompleteDismiss}
+              onimages={addImageFiles}
+              oninsert={addContext}
+            />
+          {/key}
         {/if}
         <div class="md:ml-auto md:flex md:items-center md:gap-1">
           {#if !isMobileViewport()}
@@ -1090,3 +1098,14 @@
     </div>
   </div>
 </div>
+
+<style>
+  @media (min-width: 48rem) {
+    :global(.inline-select-panel) + .composer-row .composer-box {
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+      border-color: color-mix(in srgb, var(--border) 62%, transparent);
+      box-shadow: none;
+    }
+  }
+</style>

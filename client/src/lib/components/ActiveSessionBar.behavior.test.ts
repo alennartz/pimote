@@ -338,6 +338,28 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });
   });
 
+  it('keeps another session’s shared archive separate from the current desktop completion', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'done', 5, { task });
+    add('Draft labels', 'done', 4);
+    sessionRegistry.switchTo('Current');
+    rotation.snapshot.archives.push({ id: 'other', sessionIds: ['Draft labels'], by: 'Maya', scope: 'session', held: true, deadline: Date.now() + 10_000 });
+    await render();
+    const pending = document.querySelector('[aria-label="Pending archive"]')!;
+    expect(pending.textContent).toContain('Maya wants to archive the session “Draft labels”');
+    expect(pending.textContent).toContain('Paused');
+    await click('Keep open');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'other', action: 'cancel' });
+    const completion = document.querySelector('[aria-label="Session completion"]')!;
+    expect(completion.textContent).toContain('Marked done');
+    expect(completion.textContent).not.toContain(task.name);
+    expect(completion.querySelector('label')?.textContent).toContain('Archive this session after next reply');
+    await click('Archive entire task (2 sessions)');
+    expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', scope: 'task', sessionId: 'Current', token: task.token }));
+    await click('Resume');
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'control', id: 'other', action: 'resume' });
+  });
+
   it.each([true, false])('focuses Archive session and tabs to the composer on desktop (automatic: %s)', async (automatic) => {
     mobile.mockReturnValue(false);
     add('Reading', 'waiting', 1);

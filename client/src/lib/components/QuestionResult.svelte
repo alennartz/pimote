@@ -3,6 +3,7 @@
   import Check from '@lucide/svelte/icons/check';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
+  import User from '@lucide/svelte/icons/user';
   import type { QuestionOption } from '#lib/tool-call-rendering.js';
 
   let {
@@ -19,13 +20,14 @@
     failed?: boolean;
   } = $props();
   const titleId = $props.id();
+  const rankedChoices = $derived(outcome?.kind === 'shared' ? [...outcome.choices].sort((a, b) => b.votes.length - a.votes.length) : []);
 </script>
 
 <div class="question" role="group" aria-labelledby={titleId}>
   <div class="prompt">
     <div class="question-icon"><MessageCircleQuestionMark size={17} aria-hidden="true" /></div>
     <div class="prompt-body">
-      <div class="eyebrow">Question</div>
+      <div class="eyebrow md:hidden">Question</div>
       <div id={titleId} class="question-title">{title}</div>
     </div>
   </div>
@@ -52,17 +54,14 @@
     <div class="response">
       <div class="eyebrow response-label"><Check size={13} aria-hidden="true" /> Final votes</div>
       <ul class="choices" aria-label="Voting results">
-        {#each outcome.choices as choice, index (index)}
+        {#each rankedChoices as choice, index (index)}
           <li>
-            <div class="choice-header">
-              <span class="answer">{choice.answer}</span>
-              <span class="tally">{choice.votes.length} {choice.votes.length === 1 ? 'vote' : 'votes'}</span>
-            </div>
+            <span class="answer">{choice.answer}</span>
             <ul class="voters" aria-label="Voters">
               {#each choice.votes as vote, index (index)}
-                <li>
-                  <span class="username">{vote.username}</span>
-                  {#if vote.note}<span class="note">{vote.note}</span>{/if}
+                <li class:annotated={vote.note}>
+                  <span class="username"><User size={11} class="hidden shrink-0 md:inline" aria-hidden="true" />{vote.username}</span>
+                  {#if vote.note}<q class="note">{vote.note}</q>{/if}
                 </li>
               {/each}
             </ul>
@@ -197,21 +196,6 @@
     border-top: 1px solid var(--border);
   }
 
-  .choice-header {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .tally {
-    flex-shrink: 0;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--accent);
-    white-space: nowrap;
-  }
-
   .voters {
     display: grid;
     gap: 4px;
@@ -224,7 +208,6 @@
     font-weight: 600;
   }
 
-  .tally,
   .voters,
   .note,
   .status {
@@ -248,5 +231,111 @@
 
   .status {
     margin: 6px 0 0 42px;
+  }
+
+  @media (min-width: 48rem) {
+    .question,
+    .response {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
+
+    .prompt {
+      align-items: center;
+      gap: 7px;
+    }
+
+    .question-icon {
+      flex-basis: 22px;
+      height: 20px;
+      background: none;
+      color: var(--primary);
+    }
+
+    .question-title {
+      font-size: 15px;
+      font-weight: 500;
+    }
+
+    .question-options,
+    .response,
+    .status {
+      margin: 6px 0 0 29px;
+    }
+
+    .status,
+    .question-options summary {
+      color: color-mix(in srgb, var(--foreground) 68%, transparent);
+      font-size: 12px;
+    }
+
+    .question-options summary {
+      padding-inline: 0;
+    }
+
+    .response-label {
+      margin-bottom: 10px;
+      color: var(--status-connected);
+      font-size: 12px;
+      letter-spacing: normal;
+      text-transform: none;
+    }
+
+    .answer {
+      font-size: 16px;
+    }
+
+    .choices > li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px 10px;
+    }
+
+    .choices > li + li {
+      margin-top: 20px;
+      padding: 0;
+      border: 0;
+    }
+
+    .voters {
+      display: contents;
+    }
+
+    .username {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--primary) 13%, transparent);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 18px;
+    }
+
+    .annotated {
+      order: 1;
+      flex-basis: 100%;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin-inline-start: 3px;
+      padding-inline-start: 12px;
+      border-inline-start: 1px solid var(--border);
+    }
+
+    .annotated .username {
+      flex: 0 0 auto;
+      max-width: 40%;
+    }
+
+    .note {
+      font-size: 13px;
+      color: color-mix(in srgb, var(--foreground) 80%, transparent);
+    }
   }
 </style>

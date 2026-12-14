@@ -4,6 +4,7 @@ import { connection } from '#lib/stores/connection.svelte.js';
 import { mount, tick, unmount } from 'svelte';
 import MobileSessionHeading from './MobileSessionHeading.svelte';
 import StatusBar from './StatusBar.svelte';
+import { rotation } from '#lib/stores/rotation.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -78,6 +79,21 @@ function openChild(): void {
   });
   sessionRegistry.selectSubagentView('root', ['worker']);
 }
+
+it('shows the primary and task workspace before the desktop session name', async () => {
+  const snapshot = rotation.snapshot;
+  const path = '/managed/task-id';
+  try {
+    sessionRegistry.setSessionWorkspace('root', path);
+    sessionRegistry.viewed!.cwd = path;
+    rotation.snapshot = { ...snapshot, tasks: [{ id: 'task-id', name: 'Login flow', path, primary: '/repos/shop' }] };
+    const target = await renderHeading('desktop');
+    expect(target.textContent).toMatch(/shop\s*\/\s*Task:\s*Login flow\s*\/\s*Fix login/);
+    expect(target.textContent).not.toContain('task-id');
+  } finally {
+    rotation.snapshot = snapshot;
+  }
+});
 
 it('renames the desktop session inline on Enter and discards edits on Escape', async () => {
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'rename', success: true });

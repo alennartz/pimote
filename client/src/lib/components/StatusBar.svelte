@@ -29,6 +29,8 @@
   const sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getSessionDisplayName(conversation) ?? 'New session'));
   const workspace = $derived(sessionRegistry.viewed?.workspace);
   const directoryName = $derived(getWorkingDirectoryName(conversation?.cwd, workspace) ?? (activeChild ? null : workspace?.name));
+  const task = $derived(activeChild ? undefined : rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath));
+  const primaryName = $derived(getWorkingDirectoryName(task?.primary));
   const participants = $derived(activeChild ? [] : (conversation?.chat?.participants ?? []));
   const cost = $derived(activeChild ? (activeChild.lifetimeCostUsd ?? sessionRegistry.viewedSubagentNode?.usage.cost) : conversation?.lifetimeCostUsd);
   const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
@@ -84,7 +86,14 @@
       </button>
     {/if}
     <div class="flex max-w-[60%] min-w-0 items-center gap-1 @max-[440px]:max-w-[calc(100%-110px)] @max-[440px]:basis-full">
-      {#if directoryName}
+      {#if task}
+        {#if primaryName}
+          <span class="max-w-[28%] truncate" title={task.primary}><span class="sr-only">Primary workspace: </span>{primaryName}</span>
+          <span class="px-1 opacity-45" aria-hidden="true">/</span>
+        {/if}
+        <span class="max-w-[32%] truncate" title={task.path}><span class="sr-only">Task: </span>{task.name}</span>
+        <span class="px-1 opacity-45" aria-hidden="true">/</span>
+      {:else if directoryName}
         <span class="max-w-[40%] shrink-0 truncate" title={conversation?.cwd ?? workspace?.path}>
           <span class="sr-only">{conversation?.cwd ? 'Working directory' : 'Workspace'}: </span>{directoryName}
         </span>

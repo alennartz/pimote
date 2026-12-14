@@ -215,7 +215,7 @@
        scroll container: the editor fills the first screen and the session bar
        plus composer sit below the fold, reachable by scrolling to the
        bottom. -->
-  <div bind:this={sessionColumnEl} class="flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
+  <div bind:this={sessionColumnEl} class="session-column flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
     {#if !isMobileViewport()}
       <div class="min-w-0 shrink-0" bind:this={statusBarWrapEl}>
         <StatusBar />
@@ -244,14 +244,18 @@
       {/if}
       <RotationTransition />
     </div>
-    <InlineSelect />
+    {#if isMobileViewport()}<InlineSelect />{/if}
     <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
       {#if draft}
         <h1>What are we working on?</h1>
       {/if}
       <PendingSteeringMessages />
       <ActiveSessionBar />
-      <InputBar {draft} />
+      <InputBar {draft}>
+        {#snippet beforeComposer()}
+          {#if !isMobileViewport()}<InlineSelect />{/if}
+        {/snippet}
+      </InputBar>
     </div>
     {#if draft}<div class="draft-space" aria-hidden="true"></div>{/if}
   </div>
@@ -259,8 +263,12 @@
 
 <style>
   @media (width >= 48rem) {
+    .session-column {
+      --session-column: min(852px, 100% - 32px);
+    }
+
     .session-composer {
-      width: min(852px, 100% - 32px);
+      width: var(--session-column);
       margin-inline: auto;
       padding-block: 12px 22px;
     }

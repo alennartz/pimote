@@ -135,17 +135,73 @@ describe('desktop composer controls', () => {
     serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
   });
 
-  it('starts a file reference from the attachment menu and returns to the draft', async () => {
-    setupSession();
-    const target = await render();
-    await enter(target, 'Review');
+  async function openPicker(target: HTMLElement, page: 'files' | 'commands') {
     const add = target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!;
+    add.focus();
     keydown(add, 'Enter');
     await settle();
-    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent === 'Add file');
-    item!.click();
-    await vi.waitFor(() => expect(composer(target).value).toBe('Review @'));
-    expect(document.activeElement).toBe(composer(target));
+    expect(document.activeElement?.textContent).toContain('Attach image');
+    keydown(document.activeElement as HTMLElement, page === 'files' ? 'ArrowDown' : 'ArrowUp');
+    expect(document.activeElement?.textContent).toContain(page === 'files' ? 'Add workspace file' : 'Slash commands');
+    (document.activeElement as HTMLButtonElement).click();
+    await settle();
+    const input = document.querySelector<HTMLInputElement>(`[aria-label="Search ${page}"]`)!;
+    expect(document.activeElement).toBe(input);
+    return input;
+  }
+
+  it('searches the workspace and inserts the quoted file at the selected draft range', async () => {
+    setupSession();
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({
+      id: 'files',
+      success: true,
+      data: { items: [{ label: 'src/a b.ts', value: '@"src/a b.ts"' }] },
+    });
+    const target = await render();
+    const editor = await enter(target, 'Review this now');
+    editor.setSelectionRange(7, 11);
+    const input = await openPicker(target, 'files');
+    input.value = 'a b';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('a b.ts'));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', type: 'complete_file_refs', prefix: '@a b' }));
+    expect(editor.value).toBe('Review this now');
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(editor.value).toBe('Review @"src/a b.ts" now'));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe(editor.value.indexOf(' now'));
+  });
+
+  it('uses the session commands and replaces only the command, leaving the arguments intact', async () => {
+    setupSession();
+    commandStore.setCommands('s1', [
+      { name: 'alpha', description: 'First', hasArgCompletions: false },
+      { name: 'beta', description: 'Second', hasArgCompletions: false },
+    ]);
+    const target = await render();
+    const editor = await enter(target, '/old my draft');
+    const input = await openPicker(target, 'commands');
+    keydown(input, 'ArrowDown');
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(editor.value).toBe('/beta my draft'));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe('/beta '.length);
+  });
+
+  it('backs out of search and closes the menu before Escape can stop a running session', async () => {
+    setupSession();
+    sessionRegistry.sessions.s1.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'ack', success: true });
+    const target = await render();
+    const editor = await enter(target, 'Draft');
+    const input = await openPicker(target, 'commands');
+    keydown(input, 'Escape');
+    await settle();
+    expect(document.activeElement?.textContent).toContain('Slash commands');
+    keydown(document.activeElement as HTMLElement, 'Escape');
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('[aria-label="Add context"]')));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'abort' }));
+    expect(editor.value).toBe('Draft');
   });
 
   it('opens live context and lifetime usage without disturbing the draft', async () => {

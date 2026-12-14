@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { QuestionControl, QuestionVote } from '@pimote/shared';
   import { flushSync, tick, untrack } from 'svelte';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
   import Pause from '@lucide/svelte/icons/pause';
   import Play from '@lucide/svelte/icons/play';
@@ -299,6 +300,16 @@
   }
 </script>
 
+{#snippet collapseButton()}
+  <button class="panel-collapse" aria-label={collapsed ? 'Expand' : 'Collapse'} aria-expanded={!collapsed} onclick={toggleCollapsed}>
+    {#if mobile}
+      <span class="text-xl leading-none">{collapsed ? '▾' : '▴'}</span>
+    {:else}
+      <ChevronDown size={17} class={collapsed ? 'rotate-180' : ''} aria-hidden="true" />
+    {/if}
+  </button>
+{/snippet}
+
 {#snippet answerEditor(draft: AnswerEditor)}
   <form
     class="answer-editor"
@@ -318,8 +329,8 @@
           <span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
         </div>
       {/if}
-      <Button variant="outline" class="min-h-11" onclick={() => closeAnswerEditor(draft)}>Back</Button>
-      <Button type="submit" class="min-h-11" disabled={questionAction.pending || (draft.kind === 'other' && !draft.text.trim())}>
+      <Button variant="outline" class="max-md:min-h-11 md:h-7" onclick={() => closeAnswerEditor(draft)}>Back</Button>
+      <Button type="submit" class="max-md:min-h-11 md:h-7" disabled={questionAction.pending || (draft.kind === 'other' && !draft.text.trim())}>
         {current?.question?.countdown ? (questionVote ? 'Update vote' : 'Submit vote') : 'Submit answer'}
       </Button>
     </div>
@@ -360,9 +371,7 @@
           {/if}
         </span>
         <div class="panel-header-actions">
-          <button class="panel-collapse" aria-label={collapsed ? 'Expand' : 'Collapse'} aria-expanded={!collapsed} onclick={toggleCollapsed}>
-            {collapsed ? '▾' : '▴'}
-          </button>
+          {@render collapseButton()}
           <button class="panel-cancel" class:editor-cancel={editor} onclick={handleCancel}>{current.question ? 'Cancel' : editor ? 'Cancel question' : 'Esc to cancel'}</button>
         </div>
       </div>
@@ -382,7 +391,7 @@
                 </div>
                 <div class="ml-auto flex gap-2">
                   <Button
-                    size="lg"
+                    size="sm"
                     variant="secondary"
                     class="border-border max-md:size-11 max-md:rounded-full max-md:p-0"
                     aria-label={holdAction}
@@ -394,7 +403,7 @@
                     <span class="hidden md:inline">{holdAction}</span>
                   </Button>
                   <Button
-                    size="lg"
+                    size="sm"
                     class="hover:bg-primary/80 max-md:size-11 max-md:rounded-full max-md:p-0"
                     aria-label="Finish now"
                     title="Finish now"
@@ -528,9 +537,7 @@
       <div class="panel-header">
         <span class="panel-title">{current.title ?? 'Confirm'}</span>
         <div class="panel-header-actions">
-          <button class="panel-collapse" aria-label={collapsed ? 'Expand' : 'Collapse'} aria-expanded={!collapsed} onclick={toggleCollapsed}>
-            {collapsed ? '▾' : '▴'}
-          </button>
+          {@render collapseButton()}
           <button class="panel-cancel" onclick={handleCancel}>Esc to cancel</button>
         </div>
       </div>
@@ -573,13 +580,6 @@
     outline-offset: -2px;
   }
 
-  /* Every row shares one centered column, so the question and options align. */
-  .inline-select-panel > * {
-    max-width: 768px;
-    margin-left: auto;
-    margin-right: auto;
-  }
-
   .panel-header {
     display: flex;
     align-items: center;
@@ -620,8 +620,6 @@
   }
 
   .panel-collapse {
-    font-size: 1.25rem;
-    line-height: 1;
     color: var(--muted-foreground);
     background: none;
     border: 1px solid var(--border);
@@ -703,33 +701,13 @@
 
   .desktop-note-row {
     border: 1px solid transparent;
-    border-radius: 8px;
-  }
-
-  .desktop-note-row:focus-within,
-  .desktop-note-row:hover {
-    background: var(--accent);
-    border-color: var(--border);
-  }
-
-  .desktop-note-row .select-option {
-    border-color: transparent;
-    background: none;
+    border-radius: 10px;
   }
 
   .desktop-note-row.voted,
   .select-option.voted {
     background: color-mix(in srgb, var(--primary) 9%, var(--background));
     border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
-  }
-
-  .desktop-note-row:has(.select-option:focus-visible) {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-  }
-
-  .desktop-note-row .select-option:focus-visible {
-    outline: none;
   }
 
   @media (hover: hover) {
@@ -893,5 +871,97 @@
 
   .hint-sep {
     opacity: 0.5;
+  }
+
+  @media (min-width: 48rem) {
+    .inline-select-panel {
+      --quiet: color-mix(in srgb, var(--foreground) 68%, transparent);
+      width: 100%;
+      padding: 13px 12px 11px;
+      border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+      border-bottom: 0;
+      border-radius: 19px 19px 0 0;
+      background: var(--surface-sunken);
+      overflow-wrap: anywhere;
+    }
+
+    .panel-header {
+      padding: 0 6px 0 5px;
+    }
+
+    .panel-title {
+      font-size: 16px;
+      line-height: 1.45;
+    }
+
+    .panel-header-actions {
+      flex: none;
+      flex-direction: row-reverse;
+      gap: 10px;
+    }
+
+    .panel-collapse {
+      min-width: 28px;
+      min-height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+    }
+
+    .panel-cancel,
+    .option-desc,
+    .annotate-shortcut,
+    .other-shortcut {
+      color: var(--quiet);
+    }
+
+    .panel-cancel,
+    .panel-hint {
+      opacity: 1;
+    }
+
+    .panel-hint {
+      color: color-mix(in srgb, var(--foreground) 75%, transparent);
+      padding-left: 6px;
+      font-size: 11px;
+    }
+
+    .panel-hint kbd {
+      padding: 0 2px;
+      background: none;
+    }
+
+    .select-option {
+      padding-block: 7px;
+      border-radius: 10px;
+    }
+
+    .option-desc {
+      font-size: 12px;
+    }
+
+    .select-option:focus-visible {
+      outline: none;
+    }
+
+    .desktop-note-row:is(:hover, :focus-within, :has(.highlighted)),
+    .select-option:is(:hover, .highlighted, :focus-visible),
+    .panel-collapse:hover {
+      background: var(--muted);
+      border-color: transparent;
+    }
+
+    .desktop-note-row .select-option {
+      background: none;
+    }
+
+    .option-number {
+      background: color-mix(in srgb, var(--foreground) 9%, transparent);
+    }
+
+    .select-option:is(:hover, .highlighted, :focus-visible) .option-number {
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
   }
 </style>

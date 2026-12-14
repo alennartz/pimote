@@ -22,6 +22,7 @@
   import ChatKickoff from './ChatKickoff.svelte';
   import SessionRotationControls from './SessionRotationControls.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import Pause from '@lucide/svelte/icons/pause';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
 
@@ -798,20 +799,27 @@
     {@const kickoff = !session.isStreaming ? session.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
     {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
-    {#if manualHeld || typingUsers.length > 0}
-      <div class="pointer-events-none absolute right-20 bottom-2 left-3 z-10 md:right-64" role="status">
-        <div class="bg-background text-muted-foreground w-fit max-w-full rounded-md px-2 py-1 text-left text-xs break-words shadow-sm">
-          {#if manualHeld}<p class="text-warning">{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>{/if}
-          {#if typingUsers.length > 0}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
-        </div>
+    {#if kickoff || typingUsers.length}
+      <div class="max-md:contents md:mx-auto md:flex md:w-(--session-column) md:shrink-0 md:flex-wrap md:items-center md:gap-2.5">
+        {#if manualHeld || typingUsers.length}
+          <div class="pointer-events-none max-md:absolute max-md:right-20 max-md:bottom-2 max-md:left-3 max-md:z-10 md:min-w-0 md:flex-1" role="status">
+            <div
+              class="text-muted-foreground max-md:bg-background max-w-full text-left text-xs break-words max-md:w-fit max-md:rounded-md max-md:px-2 max-md:py-1 max-md:shadow-sm md:text-[13px]"
+            >
+              {#if manualHeld}
+                <p class="text-warning flex items-center gap-1"><Pause class="hidden size-3 fill-current md:block" />{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>
+              {/if}
+              {#if typingUsers.length}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+            </div>
+          </div>
+        {/if}
+        {#if kickoff}
+          {#key session.sessionId}
+            <ChatKickoff sessionId={session.sessionId} {kickoff} />
+          {/key}
+        {/if}
       </div>
     {/if}
-  {/if}
-
-  {#if !source && !readOnly && session?.chat?.kickoff && !session.isStreaming}
-    {#key session.sessionId}
-      <ChatKickoff sessionId={session.sessionId} kickoff={session.chat.kickoff} />
-    {/key}
   {/if}
 
   <!-- Draft conflict dialog -->

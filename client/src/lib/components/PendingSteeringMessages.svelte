@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { SvelteSet } from 'svelte/reactivity';
   import type { ChatPendingMessage } from '@pimote/shared';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -46,10 +47,13 @@
 
 {#snippet pendingGroup(label: string, timing: string, messages: readonly ChatPendingMessage[])}
   {#if messages.length}
-    <div role="group" aria-label={label} class="grid min-w-0 gap-1">
-      <p class="text-muted-foreground text-xs"><span class="font-medium">{label}</span> · {timing}</p>
+    <div role="group" aria-label={label} class="grid min-w-0 gap-1 md:grid-cols-[86px_minmax(0,1fr)] md:items-baseline">
+      <p class="text-muted-foreground text-xs md:text-[13px]">
+        <span class="font-medium">{label}</span>{#if isMobileViewport()}
+          · {timing}{/if}
+      </p>
       {#each messages as message (message.submissionId)}
-        <div class="flex min-w-0 items-center gap-2 text-xs">
+        <div class="pending-message flex min-w-0 items-center gap-2 text-xs md:col-start-2 md:min-h-6 md:gap-2.5 md:text-sm">
           {#if showUsernames}<AgentChip leading="user" path={[]} name={message.username} title={message.username} />{/if}
           <span class="min-w-0 flex-1 truncate" title={message.message}>{message.message || 'Image attachment'}</span>
           {#if message.username === userIdentity.connectionName}
@@ -73,7 +77,7 @@
 {#if session?.chat}
   {#if steering.length || followUps.length || (failure && failure.sessionId === session.sessionId)}
     <section aria-label="Pending messages" class="border-border bg-background max-h-36 shrink-0 overflow-y-auto max-md:border-t">
-      <div class="mx-auto grid gap-2 px-4 py-2 max-md:max-w-3xl">
+      <div class="mx-auto grid grid-cols-1 gap-2 max-md:max-w-3xl max-md:px-4 max-md:py-2 md:pb-3">
         {@render pendingGroup('Steers', 'After the current turn', steering)}
         {@render pendingGroup('Follow-ups', 'When current work ends', followUps)}
         {#if failure && failure.sessionId === session.sessionId}<p class="text-destructive text-xs" role="alert">{failure.message}</p>{/if}
@@ -98,3 +102,14 @@
     </div>
   </button>
 {/if}
+
+<style>
+  @media (width >= 48rem) {
+    .pending-message :global([data-agent-chip]) {
+      max-width: 35%;
+      color: var(--primary);
+      background: color-mix(in oklab, var(--primary) 15%, transparent);
+      border: none;
+    }
+  }
+</style>
