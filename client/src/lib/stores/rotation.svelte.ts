@@ -42,6 +42,38 @@ class RotationStore {
   private generation = 0;
   private archiveVersion = 0;
   private pendingLocks = new Set<string>();
+  private unusedSince = new Map<string, number>();
+
+  checkUnusedDrafts(): void {
+    if (!connection.ready) {
+      return;
+    }
+    const now = Date.now();
+    const unused = new Map<string, number>();
+    for (const { sessionId, phase, park, locked, task } of this.snapshot.rows) {
+      const session = sessionRegistry.sessions[sessionId];
+      if (
+        phase !== 'draft' ||
+        park ||
+        locked ||
+        task ||
+        !session ||
+        sessionRegistry.viewedSessionId === sessionId ||
+        session.draftText ||
+        session.chatDraftImages?.length ||
+        Object.values(session.bashExecutions).some((execution) => execution.status === 'running')
+      ) {
+        continue;
+      }
+      const since = this.unusedSince.get(sessionId) ?? now;
+      unused.set(sessionId, since);
+      if (now - since >= 30 * 60_000) {
+        // Wait for the authoritative profile update; the server can veto cleanup.
+        void connection.send({ type: 'expire_draft', sessionId }).catch(() => undefined);
+      }
+    }
+    this.unusedSince = unused;
+  }
 
   constructor() {
     sessionRegistry.onViewedSessionRemoved = (sourceId) => {
@@ -55,6 +87,7 @@ class RotationStore {
       void this.refresh();
     };
     sessionRegistry.onSessionLeave = (sessionId) => {
+      this.unusedSince.delete(sessionId);
       if (this.pendingLocks.has(sessionId) || this.snapshot.rows.some((row) => row.sessionId === sessionId && row.locked)) {
         void this.act({ op: 'lock', sessionId, locked: false, leaving: true });
       }
@@ -85,6 +118,7 @@ class RotationStore {
       this.fallbackAfterRemoval();
       this.generation++;
       this.pendingLocks.clear();
+      this.unusedSince.clear();
       this.submissions = undefined;
       this.stopWakeObserver();
       this.reading = undefined;

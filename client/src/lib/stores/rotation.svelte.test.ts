@@ -87,6 +87,29 @@ afterEach(() => {
 });
 
 describe('personal session rotation', () => {
+  it('requests cleanup only after an empty draft has been left alone for the full delay', async () => {
+    vi.useFakeTimers();
+    snapshot.rows = [row('a', 'draft'), row('b', 'draft'), { ...row('c', 'draft'), park: { kind: 'manual' } }, row('d', 'draft')];
+    sessionRegistry.sessions.b.draftText = 'unfinished';
+    sessionRegistry.sessions.d.bashExecutions.cmd = { id: 'cmd', command: 'sleep 1', excludeFromContext: true, status: 'running', output: '' };
+    await rotation.refresh();
+    const check = () => rotation.checkUnusedDrafts();
+    const requests = () => send.mock.calls.flatMap(([command]) => (command.type === 'expire_draft' ? [command.sessionId] : []));
+    check();
+    vi.advanceTimersByTime(30 * 60_000);
+    check();
+    expect(requests()).toEqual([]);
+    sessionRegistry.sessions.d.bashExecutions.cmd.status = 'complete';
+    check();
+    vi.advanceTimersByTime(29 * 60_000);
+    check();
+    expect(requests()).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    check();
+    expect(requests()).toEqual(['d']);
+    expect(sessionRegistry.sessions.d).toBeDefined();
+  });
+
   it.each(['switch', 'home', 'back', 'overview'] as const)('releases the lock only when leaving via %s', async (destination) => {
     snapshot.rows = [{ ...row('a', 'working'), locked: true }];
     await rotation.refresh();

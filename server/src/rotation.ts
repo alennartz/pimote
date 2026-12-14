@@ -49,6 +49,11 @@ export class Rotation {
     this.users = ports.profiles;
   }
 
+  canExpireDraft(user: string, id: string): boolean {
+    const pref = this.users.schedule(user).find((row) => row.sessionId === id);
+    return this.ports.facts.get(id)?.phase === 'draft' && !pref?.park && !pref?.locked && !this.archivesFor(new Set([id])).length;
+  }
+
   private invalidate(user: string) {
     this.ports.emit(user, { type: 'rotation_changed' });
   }
