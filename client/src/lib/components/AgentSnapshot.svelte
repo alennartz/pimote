@@ -186,7 +186,7 @@
   }
   .request {
     flex: none;
-    max-height: max(124px, 36%);
+    max-height: 36%;
     pointer-events: auto;
     overflow-y: auto;
   }
@@ -203,7 +203,7 @@
     margin-bottom: auto;
   }
   .fade {
-    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 9%), rgb(0 0 0 / 45%) min(60px, 20%), black min(120px, 36%));
+    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 4%), rgb(0 0 0 / 45%) min(60px, 10%), black min(120px, 20%));
   }
   .clipped,
   .snapshot :global(:is(button, a, input, [role='region'], .collapsible-body[data-state='expanded'])) {

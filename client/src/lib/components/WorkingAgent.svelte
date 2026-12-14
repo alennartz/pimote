@@ -9,6 +9,7 @@
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
@@ -30,8 +31,8 @@
   const waiting = $derived(phase === 'waiting');
   let width = $state(0);
   let height = $state(0);
-  const compactSidebar = $derived(width >= 940 && height >= 380 && height < 600);
-  const roomy = $derived((width >= 470 && height >= 600) || compactSidebar);
+  const sidebar = $derived(!isMobileViewport() && width >= 720 && height >= 340);
+  const roomy = $derived(sidebar || (width >= 470 && height >= 600));
   const updated = $derived(roomy && conversation?.lastBotActivityTimestamp ? new Date(conversation.lastBotActivityTimestamp).toLocaleTimeString() : null);
   const model = $derived(node ? node.model : session.model?.name);
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
@@ -59,7 +60,7 @@
 </script>
 
 <article class="agent" bind:clientWidth={width} bind:clientHeight={height}>
-  <div class="panel" class:waiting class:roomy>
+  <div class="panel" class:waiting class:roomy class:sidebar>
     <div class="heading">
       <span class="signal"></span>
       <strong class="truncate">
@@ -96,7 +97,7 @@
 
     <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} bind:observed />
     {#if roomy}
-      <WorkingAgentDetails {entry} {node} {conversation} compact={compactSidebar} />
+      <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
     {:else if model || context != null}
       <span class="stats" class:subagent={node != null}>
         <span class="model truncate" title={model}>
@@ -291,17 +292,15 @@
   .roomy .heading {
     font-size: 14px;
   }
-  @container (width >= 940px) {
-    .roomy {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) clamp(280px, 27cqw, 410px);
-      grid-template-rows: auto auto minmax(0, 1fr);
-      column-gap: var(--pad);
-    }
-    .roomy .heading,
-    .roomy .lineage {
-      grid-column: 1 / -1;
-    }
+  .sidebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 27cqw, 410px);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    column-gap: var(--pad);
+  }
+  .sidebar .heading,
+  .sidebar .lineage {
+    grid-column: 1 / -1;
   }
   @container (width < 560px) {
     .updated:has(+ .turn-cost) {

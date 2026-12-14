@@ -568,11 +568,19 @@ describe('session rotation', () => {
     expect(rotation.openOverview).not.toHaveBeenCalled();
   });
 
-  it('omits the desktop Live shortcut when already on the overview', async () => {
+  it('starts desktop Live with a collapsible queue and no redundant Live shortcut', async () => {
     mobile.mockReturnValue(false);
+    add('Review', 'waiting', 2);
     rotation.idle = true;
     await render((await import('./RotationRail.svelte')).default);
     expect(document.querySelector('[aria-label="Live overview"]')).toBeNull();
+    expect(document.querySelector('[data-rotation-row]')).toBeNull();
+    await click('Show work queue');
+    expect(button('Review')).toBeDefined();
+    await click('Hide work queue');
+    expect(document.querySelector('[data-rotation-row]')).toBeNull();
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
   });
 
   it('keeps the empty Live prompt and New action outside mobile navigation', async () => {
