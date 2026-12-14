@@ -11,6 +11,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('links directly to a dispatched Manager session without expanding the tool call', async () => {
+  const target = document.createElement('div');
+  const component = mount(ToolCall, {
+    target,
+    props: {
+      content: { type: 'tool_call', toolName: 'pimote_ask_manager', toolCallId: 'request', args: { message: 'Find the release session.' } },
+      completed: true,
+      data: { sessionId: 'manager-1' },
+    },
+  });
+  destroy = () => unmount(component);
+  await tick();
+  expect(target.querySelector('a')?.getAttribute('href')).toBe('/sessions/manager-1');
+});
+
 describe('question results', () => {
   it('keeps the question and legacy answer visible, with choices behind an optional disclosure', async () => {
     const target = document.createElement('div');

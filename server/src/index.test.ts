@@ -80,7 +80,10 @@ const mocks = vi.hoisted(() => {
     start: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
   };
-  const sessionManagerCreate = vi.fn(async (_config: unknown, _pushNotificationService: unknown, _options: { managerExtensionFactory?: (pi: unknown) => void }) => sessionManager);
+  const sessionManagerCreate = vi.fn(
+    async (_config: unknown, _pushNotificationService: unknown, _options: { managerExtensionFactory?: (pi: unknown) => void; askManagerFactory?: (pi: unknown) => void }) =>
+      sessionManager,
+  );
   const realpath = vi.fn(async (path: string) => path);
   const mkdir = vi.fn(async () => undefined);
   const seedManagerRoot = vi.fn(async () => undefined);
@@ -878,6 +881,25 @@ describe('main — manager toolset port wiring', () => {
         messageCount: 3,
       },
     ]);
+  });
+
+  it('dispatches one message to a new Manager session without waiting for a reply', async () => {
+    const prompt = vi.fn(() => new Promise<void>(() => {}));
+    mocks.sessionManager.openSession.mockResolvedValue('manager-1');
+    mocks.sessionManager.getSession.mockReturnValue({ session: { prompt }, workspacePath: mocks.config.managerRoot });
+    await main({ portOverride: 4321 });
+    const tools: Array<FakeToolDef> = [];
+    mocks.sessionManagerCreate.mock.calls[0][2].askManagerFactory?.({ registerTool: (tool: FakeToolDef) => tools.push(tool), on() {} });
+    const ask = toolNamed(tools, 'pimote_ask_manager');
+    expect(ask).toMatchObject({ exposure: 'deferred' });
+    await expect(ask.execute('blank', { message: '  ' })).rejects.toThrow(/blank/);
+    expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
+
+    const result = await ask.execute('send', { message: '  Find my last release session.  ' });
+    expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
+    expect(prompt).toHaveBeenCalledExactlyOnceWith('Find my last release session.');
+    expect(result.structuredContent).toEqual({ sessionId: 'manager-1', url: '/sessions/manager-1' });
+    expect(result.details).toEqual({ sessionId: 'manager-1' });
   });
 
   it('wires openSession: start_session broadcasts before prompting the firstMessage', async () => {

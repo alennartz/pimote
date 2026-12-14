@@ -101,6 +101,7 @@ export interface SessionManagerOptions {
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
+  askManagerFactory?: ExtensionFactory;
   taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'> & Partial<Pick<TaskWorkspaces, 'getByPath'>>;
   rotationFacts?: RotationFacts;
   rotationDispatch?: (sessionId: string, users: ReadonlyArray<string>) => void;
@@ -1001,6 +1002,7 @@ export class PimoteSessionManager {
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
+  private readonly askManagerFactory?: ExtensionFactory;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
   private readonly rotationFacts?: RotationFacts;
   private readonly rotationDispatch?: SessionManagerOptions['rotationDispatch'];
@@ -1022,6 +1024,7 @@ export class PimoteSessionManager {
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
+    this.askManagerFactory = options.askManagerFactory;
     this.taskWorkspaces = options.taskWorkspaces;
     this.rotationFacts = options.rotationFacts;
     this.rotationDispatch = options.rotationDispatch;
@@ -1476,7 +1479,6 @@ export class PimoteSessionManager {
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
-    const managerExtensionFactory = this.managerExtensionFactory;
     const pimoteDocsFactory = this.pimoteDocsFactory;
     const sessionResumeFactory = createSessionResumeExtension({
       isRuntimeTeardown: () => this.isRuntimeTeardown(),
@@ -1531,6 +1533,10 @@ export class PimoteSessionManager {
         if (changeHistoryRuntime) {
           this.changeHistoryRuntimes.set(eventBus, changeHistoryRuntime);
         }
+        let managerTools: ExtensionFactory | undefined;
+        if (this.managerExtensionFactory || this.askManagerFactory) {
+          managerTools = (await loadManagerExtension({ cwd }, this.config)) ? this.managerExtensionFactory : this.askManagerFactory;
+        }
         const extensionFactories = [
           inlineVisualExtension,
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
@@ -1539,7 +1545,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory] : []),
+          ...(managerTools ? [managerTools] : []),
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and

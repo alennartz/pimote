@@ -151,6 +151,10 @@ The transcript shows the script as Pi writes it. When the script runs, each tool
 
 After a session reopens from its file, the call summaries remain. The individual calls no longer expand.
 
+## Ask the Manager
+
+Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The original agent does not wait for or receive a reply. The Manager session follows the usual rotation and archive rules.
+
 ## Start, resume, archive
 
 `pimote_start_session` opens a new session and dispatches an optional first message in the background. Pimote reports that the dispatch was requested, not that the turn completed.

@@ -37,6 +37,7 @@ import { listExternalPiWorkingDirectories } from './takeover.js';
 import { createCodeWorkspace } from './workspace-create.js';
 import { seedManagerRoot } from './manager/index.js';
 import type { ManagerToolContext, SessionArchiveOutcome, SessionResumeOutcome } from './manager/index.js';
+import { createAskManagerExtension } from './manager/ask-manager.js';
 import { createManagerExtension, createManagerThemePort } from './manager/index.js';
 import { createPimoteDocsExtension } from './pimote-docs/index.js';
 import { PushNotificationService } from './push-notification.js';
@@ -316,6 +317,7 @@ export async function main(options: StartOptions = {}) {
       return service && service.isEnabled() ? createAppsExtension({ service }) : undefined;
     },
     managerExtensionFactory,
+    askManagerFactory: createAskManagerExtension((message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message)),
     taskWorkspaces,
     rotationFacts,
     rotationDispatch: (id, users) => {
@@ -512,10 +514,11 @@ export async function main(options: StartOptions = {}) {
           );
           const message = firstMessage?.trim();
           if (message) {
-            sessionManager
-              .getSession(sessionId)
-              ?.session.prompt(message)
-              .catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
+            const target = sessionManager.getSession(sessionId);
+            if (!target) {
+              throw new Error('Session closed before the first message could be sent.');
+            }
+            target.session.prompt(message).catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
           }
           return sessionId;
         } finally {
