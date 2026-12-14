@@ -877,12 +877,12 @@
     </Dialog.Content>
   </Dialog.Root>
 
-  {#if !source && !readOnly}
-    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-32 md:bottom-14' : 'bottom-3'}">
+  {#if !source && !readOnly && isMobileViewport()}
+    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-32' : 'bottom-3'}">
       {#key sessionRegistry.viewedSessionId}
         <SessionRotationControls />
       {/key}
-      {#if session?.isStreaming && isMobileViewport()}
+      {#if session?.isStreaming}
         <button
           class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 z-10 flex size-11 items-center justify-center rounded-full shadow-lg transition-colors"
           onpointerdown={(e) => e.preventDefault()}

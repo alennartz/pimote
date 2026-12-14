@@ -72,8 +72,8 @@
 
 {#if session?.chat}
   {#if steering.length || followUps.length || (failure && failure.sessionId === session.sessionId)}
-    <section aria-label="Pending messages" class="border-border bg-background max-h-36 shrink-0 overflow-y-auto border-t">
-      <div class="mx-auto grid max-w-3xl gap-2 px-4 py-2">
+    <section aria-label="Pending messages" class="border-border bg-background max-h-36 shrink-0 overflow-y-auto max-md:border-t">
+      <div class="mx-auto grid gap-2 px-4 py-2 max-md:max-w-3xl">
         {@render pendingGroup('Steers', 'After the current turn', steering)}
         {@render pendingGroup('Follow-ups', 'When current work ends', followUps)}
         {#if failure && failure.sessionId === session.sessionId}<p class="text-destructive text-xs" role="alert">{failure.message}</p>{/if}
@@ -82,12 +82,12 @@
   {/if}
 {:else if pending.length > 0}
   <button
-    class="border-border bg-background hover:bg-accent/50 active:bg-accent w-full border-t transition-colors"
+    class="border-border bg-background hover:bg-accent/50 active:bg-accent w-full transition-colors max-md:border-t md:max-h-36 md:overflow-y-auto"
     onclick={dequeue}
     disabled={loading}
     title="Pull back pending steering messages for editing"
   >
-    <div class="mx-auto flex max-w-3xl items-start gap-2 px-4 py-2">
+    <div class="mx-auto flex items-start gap-2 px-4 py-2 max-md:max-w-3xl">
       <Undo2 class="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         {#each pending as msg, i (i)}
