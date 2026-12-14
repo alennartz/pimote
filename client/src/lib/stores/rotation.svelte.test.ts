@@ -164,7 +164,7 @@ describe('personal session rotation', () => {
   });
 
   it('switches immediately by default', async () => {
-    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'working')] };
+    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'waiting')] };
     await rotation.refresh();
     dispatchHere();
     await settle();
