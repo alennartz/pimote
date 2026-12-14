@@ -15,7 +15,7 @@
   const current = $derived(view.current);
   let panel = $state<Panel | null>(null);
   const icon =
-    'text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring aria-pressed:bg-primary/10 aria-pressed:text-primary flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none';
+    'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-ring aria-pressed:bg-primary/10 aria-pressed:text-primary flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none';
 </script>
 
 {#if current?.row}
@@ -45,7 +45,7 @@
       {#if row.locked}<Lock class="mt-1.5 size-[18px]" />{:else}<LockOpen class="mt-1.5 size-[18px]" />{/if}
     </button>
   {:else}
-    <div data-rotation-controls class="flex shrink-0 items-center gap-0.5">
+    <div data-rotation-controls class="flex shrink-0 items-center gap-2">
       <button
         type="button"
         class={icon}
