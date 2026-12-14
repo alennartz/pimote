@@ -170,7 +170,7 @@ it.each([
   { mobile: true, width: 360, height: 520 },
   { mobile: false, width: 760, height: 165 },
   { mobile: false, width: 210, height: 300 },
-])('shows only the latest plain-text step in compact snapshots at $width × $height', async ({ mobile, width, height }) => {
+])('shows only the latest plain-text step in compact feeds at $width × $height', async ({ mobile, width, height }) => {
   await unmount(component);
   vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);

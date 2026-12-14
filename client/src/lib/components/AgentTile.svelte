@@ -7,7 +7,7 @@
   import { defaultCostBands, recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
   import { agentGrid } from './agent-grid.js';
-  import AgentSnapshot from './AgentSnapshot.svelte';
+  import LiveAgentFeed from './LiveAgentFeed.svelte';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
@@ -117,7 +117,7 @@
         </span>
       </div>
 
-      <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} bind:observed />
+      <LiveAgentFeed {id} rootId={entry.id} session={conversation} {node} bind:observed />
       {#if roomy}
         <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
       {:else if model || context != null}
@@ -284,7 +284,6 @@
     color: var(--status-reconnecting);
   }
   .stats {
-    border-top: 1px solid var(--border);
     padding-top: clamp(10px, 4cqh, 19px);
     margin-top: 8px;
     gap: clamp(10px, 4cqw, 24px);

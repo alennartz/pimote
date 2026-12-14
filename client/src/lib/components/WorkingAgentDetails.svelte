@@ -109,7 +109,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(230px, 1fr);
     gap: clamp(16px, 4cqw, 42px);
-    border-top: 1px solid var(--border);
     margin-top: 12px;
     padding-top: clamp(14px, 2.5cqh, 26px);
     font-size: clamp(12px, 1.7cqmin, 14px);
@@ -157,9 +156,7 @@
     align-content: start;
     grid-column: 2;
     grid-row: 3;
-    border-top: none;
     margin-top: clamp(5px, 2.5cqh, 24px);
-    border-left: 1px solid var(--border);
     padding: 0 0 0 var(--pad);
     gap: 26px;
   }
