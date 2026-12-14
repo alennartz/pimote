@@ -202,6 +202,30 @@
     position: relative;
   }
 
+  /* A multi-line payload can be much taller than its first rendered record. */
+  .markdown-content :global([data-pending-visual] > .horizontal-scroll-area) {
+    display: none;
+  }
+
+  .markdown-content :global([data-pending-visual]::before) {
+    content: attr(data-pending-visual) '…';
+    display: block;
+    color: var(--muted-foreground);
+    text-transform: capitalize;
+    font-size: 0.8em;
+    padding: 6px 12px;
+  }
+
+  .markdown-content :global(.patch-header pre) {
+    max-height: calc(1.6em + 24px);
+    overflow: hidden;
+  }
+
+  .markdown-content :global(.diagram-source pre) {
+    max-height: 6rem;
+    overflow: auto;
+  }
+
   .markdown-content :global(pre) {
     margin: 0;
     padding: 12px;

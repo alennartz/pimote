@@ -263,9 +263,14 @@
 <style>
   .session-column {
     --session-column: min(852px, 100% - 32px);
+    --session-working-height: 0px;
   }
 
   @media (width >= 48rem) {
+    .session-column {
+      --session-working-height: 2rem;
+    }
+
     .session-composer {
       width: var(--session-column);
       margin-inline: auto;

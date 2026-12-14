@@ -56,14 +56,14 @@
 
 <figure bind:this={figure} class="border-border my-3 overflow-hidden rounded-xl border">
   {#if image}
-    <div hidden={!loaded} class="max-h-[70vh] overflow-auto bg-[var(--surface-sunken)] p-2">
+    <div hidden={!loaded} class="grid max-h-[70vh] min-h-24 items-center overflow-auto bg-[var(--surface-sunken)] p-2">
       <img class="mx-auto block max-w-none" src={image} alt="Mermaid diagram" onload={() => (loaded = true)} />
     </div>
   {/if}
   <div class="relative">
     <details open={!loaded}>
       <summary class="text-muted-foreground cursor-pointer py-2 pr-12 pl-3 text-xs">Mermaid source</summary>
-      <pre class="overflow-x-auto"><code>{source}</code></pre>
+      <pre class="overflow-auto" class:max-h-24={!loaded}><code>{source}</code></pre>
     </details>
     <div class="absolute top-1 right-1">
       <CopyButton text={source} title="Copy Mermaid source" />

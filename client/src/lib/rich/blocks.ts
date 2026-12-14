@@ -100,6 +100,11 @@ export function richBlocks(resolve?: ResolveVisual) {
     if (!block && language !== 'mermaid') {
       return;
     }
+    if (language === 'mermaid') {
+      wrapper.classList.add('diagram-source');
+    } else if (language !== 'diff') {
+      wrapper.dataset.pendingVisual = language;
+    }
     const host = wrapper.ownerDocument.createElement('div');
     host.className = 'rich-block';
     let view: LiveView | undefined;
@@ -112,6 +117,8 @@ export function richBlocks(resolve?: ResolveVisual) {
       view = undefined;
       host.remove();
       wrapper.hidden = false;
+      delete wrapper.dataset.pendingVisual;
+      wrapper.classList.remove('diagram-source', 'patch-header');
     }
     function render(source: string) {
       if (source === last && view) {
@@ -146,6 +153,9 @@ export function richBlocks(resolve?: ResolveVisual) {
             return;
           }
           if (language === 'diff') {
+            if (!view && /^(?:diff --git |--- |@@ )/.test(source)) {
+              wrapper.classList.add('patch-header');
+            }
             render(source);
           } else if (source.indexOf('}', checked) !== -1) {
             const candidate = previewRecord(source);

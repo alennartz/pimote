@@ -1012,6 +1012,10 @@
     padding-bottom: 60px;
   }
 
+  .message-list-wrapper:has(:global([data-rotation-controls])) .last-activity {
+    padding-inline-end: 3.25rem;
+  }
+
   .empty-state {
     display: flex;
     align-items: center;
@@ -1022,7 +1026,9 @@
   }
 
   .streaming-indicator-row {
-    padding: 4px 0 4px 38px;
+    /* Use the bottom inset between message_end and agent_end. */
+    height: 0;
+    padding-left: 38px;
   }
 
   .compacting-indicator-row {
@@ -1069,10 +1075,13 @@
   }
 
   .last-activity {
+    /* Replace the composer’s Working row without moving the pinned transcript. */
+    height: var(--session-working-height, auto);
     text-align: right;
     font-size: 0.7rem;
     color: var(--muted-foreground);
     opacity: 0.6;
-    padding: 4px 4px 0;
+    padding-right: 4px;
+    line-height: 24px;
   }
 </style>

@@ -937,7 +937,7 @@
   class="bg-background max-md:border-border relative shrink-0 max-md:border-t max-md:px-3 max-md:pt-2 max-md:pb-[max(env(safe-area-inset-bottom),8px)]"
 >
   {#if surfaceStreaming() && !isMobileViewport()}
-    <div class="text-muted-foreground flex items-center gap-2.5 px-2.5 pb-2 text-xs">
+    <div class="text-muted-foreground flex min-h-[var(--session-working-height)] items-center gap-2.5 px-2.5 pb-2 text-xs">
       <span class="bg-primary ring-primary/10 size-1.5 rounded-full ring-4"></span>
       <span role="status">Working…</span>
       <button

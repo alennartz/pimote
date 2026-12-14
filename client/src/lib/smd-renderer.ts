@@ -130,6 +130,29 @@ export function createRenderer(
   type CodeBuffer = { chunks: Array<string>; language: string | null; fence?: RichFence; getText: () => string };
   const codeBuffers = new WeakMap<HTMLElement, CodeBuffer>();
   let open: CodeBuffer | undefined;
+  function startBuffer(codeEl: HTMLElement) {
+    codeEl.classList.add('hljs');
+    const chunks: Array<string> = [];
+    const language = languageFromCodeEl(codeEl);
+    const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
+    const buffer = {
+      fence: language && wrapper ? openBlock?.(language, wrapper) : undefined,
+      chunks,
+      language,
+      getText: () => {
+        if (chunks.length > 1) {
+          const joined = chunks.join('');
+          chunks.length = 1;
+          chunks[0] = joined;
+        }
+        return chunks[0] ?? '';
+      },
+    };
+    codeBuffers.set(codeEl, buffer);
+    open = buffer;
+    return buffer;
+  }
+
   function discardPreview() {
     open?.fence?.discard();
     open = undefined;
@@ -180,6 +203,9 @@ export function createRenderer(
         }
       }
       default_set_attr(data, type, value);
+      if (type === Attr.Lang && openBlock) {
+        startBuffer(data.nodes[data.index]);
+      }
       if (type === Attr.Href && NEW_TAB_URL_PATTERN.test(value.trim())) {
         const link = data.nodes[data.index];
         const staysInCurrentTab = shouldNavigateStaticReportInCurrentTab(value.trim(), isMobileViewport(), container.ownerDocument.location.origin);
@@ -197,28 +223,7 @@ export function createRenderer(
       // joined when the 100ms throttled highlight pass (or end_token flush) runs.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
         const codeEl = node;
-        let buffer = codeBuffers.get(codeEl);
-        if (!buffer) {
-          codeEl.classList.add('hljs');
-          const chunks: Array<string> = [];
-          const language = languageFromCodeEl(codeEl);
-          const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
-          buffer = {
-            fence: language && wrapper ? openBlock?.(language, wrapper) : undefined,
-            chunks,
-            language,
-            getText: () => {
-              if (chunks.length > 1) {
-                const joined = chunks.join('');
-                chunks.length = 1;
-                chunks[0] = joined;
-              }
-              return chunks[0] ?? '';
-            },
-          };
-          codeBuffers.set(codeEl, buffer);
-          open = buffer;
-        }
+        const buffer = codeBuffers.get(codeEl) ?? startBuffer(codeEl);
         buffer.chunks.push(text);
         if (!buffer.fence || (buffer.language === 'diff' && !buffer.fence.host.parentNode)) {
           highlighter.schedule(codeEl, buffer.getText, buffer.language);
