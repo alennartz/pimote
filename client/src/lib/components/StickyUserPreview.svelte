@@ -2,8 +2,7 @@
   import type { PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
-  import AgentChip from './AgentChip.svelte';
-  import User from '@lucide/svelte/icons/user';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
 
   interface Props {
@@ -34,6 +33,8 @@
     onJump,
   }: Props = $props();
   let menuOpen = $state(false);
+  let anchor = $state<HTMLDivElement>();
+  let authorButton = $state<HTMLButtonElement>();
 
   const author = $derived(showUsernames && 'username' in message ? message.username : undefined);
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
@@ -45,119 +46,138 @@
   );
 </script>
 
+<svelte:window
+  onpointerdown={(event) => {
+    if (menuOpen && anchor && !event.composedPath().includes(anchor)) menuOpen = false;
+  }}
+  onkeydown={(event) => {
+    if (menuOpen && event.key === 'Escape') {
+      menuOpen = false;
+      authorButton?.focus();
+    }
+  }}
+/>
+
 {#if entryId}
   <div class="sticky-preview">
-    <span class="avatar-anchor">
+    <div class="author-anchor" bind:this={anchor}>
       <button
+        bind:this={authorButton}
         type="button"
-        class={author ? 'author' : 'avatar'}
+        class="author"
         aria-label={author ? `Message actions for ${author}` : 'Message actions'}
+        title="Message actions"
         aria-expanded={menuOpen}
         onclick={() => (menuOpen = !menuOpen)}
       >
-        {#if author}
-          <AgentChip leading="user" path={[]} name={author} title={author} />
-        {:else}
-          <User size={15} />
-        {/if}
+        <span>{author || 'You'}</span>
+        <ChevronDown size={14} />
       </button>
-      {#if menuOpen}
-        <div class="menu-pop">
-          <MessageActionMenu open {entryId} {sessionId} {abandonedBranchCount} {manager} {readOnly} {historyBusy} {store} {onRedo} {onFork} onClose={() => (menuOpen = false)} />
-        </div>
-      {/if}
-    </span>
-    <span class="line" title={text}>{text.split('\n')[0]}</span>
-    <button type="button" class="jump" aria-label="Jump to previous message" title="Jump to previous message" onclick={() => onJump?.()}>
-      <ArrowUp size={15} />
+      <div class="menu-pop" hidden={!menuOpen}>
+        <MessageActionMenu
+          open={menuOpen}
+          {entryId}
+          {sessionId}
+          {abandonedBranchCount}
+          {manager}
+          {readOnly}
+          {historyBusy}
+          {store}
+          {onRedo}
+          {onFork}
+          onClose={() => (menuOpen = false)}
+        />
+      </div>
+    </div>
+    <button type="button" class="jump" aria-label="Jump to previous message" title={text || 'Jump to previous message'} onclick={onJump}>
+      <span>{text || 'View message'}</span>
+      <ArrowUp size={16} />
     </button>
   </div>
 {/if}
 
 <style>
-  /* Centers within .sticky-host, which spans the scroll container's client
-     area, so this aligns with the chat frame (min(884px, 100%) minus its
-     16px inner padding). Takes no flow space, so appearing and disappearing
-     never shifts the rows underneath. */
   .sticky-preview {
-    margin: 0 auto;
+    margin: 6px auto 0;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 5px;
     width: min(852px, 100% - 32px);
-    min-height: 2.25rem;
-    padding: 0.3rem 0.45rem;
+    padding: 4px 7px;
     border: 1px solid var(--border);
-    border-top: 0;
-    border-radius: 0 0 0.4rem 0.4rem;
-    background: color-mix(in oklch, var(--background) 94%, transparent);
-    backdrop-filter: blur(5px);
+    border-radius: 12px;
+    background: color-mix(in oklch, var(--card) 96%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow:
+      0 5px 18px var(--shadow-color),
+      0 -8px 16px var(--background);
     pointer-events: auto;
   }
 
-  .avatar-anchor {
+  .author-anchor {
     position: relative;
-    flex: 0 0 auto;
+    max-width: 40%;
   }
 
-  .avatar {
-    display: inline-flex;
-    width: 1.7rem;
-    height: 1.7rem;
+  button {
+    display: flex;
     align-items: center;
-    justify-content: center;
-    border: 0;
-    border-radius: 50%;
-    background: var(--avatar-bg);
-    color: var(--avatar-fg);
+    gap: 5px;
+    padding: 5px 7px;
+    border-radius: 7px;
+    color: var(--primary);
+    line-height: 16px;
     cursor: pointer;
+  }
+
+  button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  button :global(svg) {
+    flex: none;
   }
 
   .author {
-    display: inline-flex;
-    align-items: center;
-    cursor: pointer;
+    max-width: 100%;
+    background: color-mix(in oklch, var(--primary) 7%, transparent);
+    font-size: 12px;
+    font-weight: 600;
   }
 
   .menu-pop {
     position: absolute;
     top: calc(100% + 6px);
     left: 0;
-    z-index: 9;
     padding: 0.3rem;
     border: 1px solid var(--border);
-    border-radius: 0.4rem;
-    background: color-mix(in oklch, var(--background) 96%, transparent);
-    backdrop-filter: blur(5px);
-    box-shadow: 0 2px 8px var(--shadow-color);
-  }
-
-  .line {
-    min-width: 0;
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 0.8rem;
+    border-radius: 0.5rem;
+    background: var(--card);
+    box-shadow: 0 5px 18px var(--shadow-color);
   }
 
   .jump {
-    display: inline-flex;
-    width: 1.7rem;
-    height: 1.7rem;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    border: 0;
-    border-radius: 50%;
-    background: var(--secondary);
-    color: var(--secondary-foreground);
-    cursor: pointer;
+    flex: 1;
+    min-width: 0;
+    gap: 16px;
+    font-size: 13px;
+    text-align: left;
   }
 
-  .jump:hover,
-  .avatar:hover {
-    filter: brightness(1.1);
+  .jump span {
+    flex: 1;
+    color: color-mix(in oklch, var(--card-foreground) 88%, var(--card));
+  }
+
+  button:hover,
+  .author[aria-expanded='true'] {
+    background: color-mix(in oklch, var(--primary) 12%, transparent);
+  }
+
+  .jump:hover span {
+    color: var(--card-foreground);
   }
 
   @media (max-width: 640px) {
