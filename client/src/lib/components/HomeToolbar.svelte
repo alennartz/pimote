@@ -156,7 +156,7 @@
   </div>
   <button
     type="button"
-    class="{button} gap-2 md:w-auto md:px-2"
+    class="{button} gap-2 max-md:hidden md:w-auto md:px-2"
     title="Command palette ({launcherShortcut})"
     aria-label="Command palette"
     onclick={() => launchWorkspace({ view: 'global' })}
