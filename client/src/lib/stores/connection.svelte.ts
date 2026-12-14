@@ -267,6 +267,7 @@ export class ConnectionStore {
   status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' = $state('disconnected');
   /** True only after WebSocket is open AND all session reconnects have completed. */
   ready: boolean = $state(false);
+  freshProfile = $state(false);
   /** Canonical manager persona path supplied by ordinary workspace responses. */
   managerRoot: string | null = $state(null);
   /** Detailed reconnection phase for status display. */
@@ -914,6 +915,7 @@ export class ConnectionStore {
       clearActiveSessions();
     }
     const current = [...this.subscribedSessions].map(([sessionId, workspacePath]) => ({ sessionId, workspacePath }));
+    this.freshProfile = event.fresh;
     this.applyReconcilePlan(reconcileUserSessions(current, event.sessions, event.fresh), ws);
     // Facts apply after the plan so every adopted session has a registry entry
     // to navigate to. A server that predates the reorder carries none.

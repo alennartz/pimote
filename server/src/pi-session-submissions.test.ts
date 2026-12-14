@@ -6,6 +6,7 @@ import { contentText, fauxAssistantMessage, fauxProvider, getCurrentSystemMessag
 import type { UserMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, createSyntheticSourceInfo, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory, NextTurnUserMessage, PromptTemplate } from '@earendil-works/pi-coding-agent';
+import { createManagerDiscoveryExtension } from './manager/attachment.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurface, SessionSurfaceOptions } from './session-surface.js';
 
@@ -203,6 +204,28 @@ it('restores the author convention from older shared sessions', async () => {
     },
   ]);
   await session.prompt('Continue.', { submission: { id: 'legacy', username: 'Alice' } });
+});
+
+it('gives discovery guidance only to the root Manager, not another agent in the same directory', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-manager-discovery-'));
+  const root = SessionManager.create(cwd, cwd);
+  const discovery = createManagerDiscoveryExtension(root);
+  for (const manager of [root, SessionManager.create(cwd, cwd)]) {
+    const { session, faux } = await openPi(manager, discovery);
+    let guidance: string | undefined;
+    faux.setResponses([
+      (context) => {
+        guidance = getCurrentSystemMessage(context.messages)?.sections?.['manager-discovery'];
+        return fauxAssistantMessage('Hello.');
+      },
+    ]);
+    await session.prompt('Where do I start?');
+    if (manager === root) {
+      expect(guidance).toContain('memory.md');
+    } else {
+      expect(guidance).toBeUndefined();
+    }
+  }
 });
 
 it.each([false, true])('keeps a custom system prompt and adds the author convention only for shared=%s', async (shared) => {

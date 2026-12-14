@@ -59,7 +59,7 @@ import { LoginOrchestrator } from './login-orchestrator.js';
 import { createVoiceExtension } from './voice/index.js';
 import { createSessionResumeExtension } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { loadManagerExtension } from './manager/attachment.js';
+import { createManagerDiscoveryExtension, loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -1533,9 +1533,15 @@ export class PimoteSessionManager {
         if (changeHistoryRuntime) {
           this.changeHistoryRuntimes.set(eventBus, changeHistoryRuntime);
         }
-        let managerTools: ExtensionFactory | undefined;
+        const managerTools: Array<ExtensionFactory> = [];
         if (this.managerExtensionFactory || this.askManagerFactory) {
-          managerTools = (await loadManagerExtension({ cwd }, this.config)) ? this.managerExtensionFactory : this.askManagerFactory;
+          if (await loadManagerExtension({ cwd }, this.config)) {
+            if (this.managerExtensionFactory) {
+              managerTools.push(this.managerExtensionFactory, createManagerDiscoveryExtension(sessionManager));
+            }
+          } else if (this.askManagerFactory) {
+            managerTools.push(this.askManagerFactory);
+          }
         }
         const extensionFactories = [
           inlineVisualExtension,
@@ -1545,7 +1551,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          ...(managerTools ? [managerTools] : []),
+          ...managerTools,
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and

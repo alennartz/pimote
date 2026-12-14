@@ -12,6 +12,8 @@ A **slot** is one running session. It holds the pi runtime, a replay buffer, and
 
 ## Session rotation
 
+If you're waiting to review a migration until its implementation task is archived, choose **Park until archived** and select that task. Merging a pull request alone won't bring the review back. If you'd rather check tomorrow regardless of progress, park it until tomorrow morning instead.
+
 The session queue stays available on Home and in conversations. On desktop, select a row in the left rail and use the Pimote logo to return Home. On a phone, the bar is at the bottom of Home or above the conversation composer. Home stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Park a draft to save it for later without returning to it automatically. Reading a question does not resolve it.
 
 The web client removes unused drafts from your open list after about 5 minutes away from the conversation. It skips saved sessions, parked or locked drafts, drafts open in another tab, and drafts with unsent text or attachments. Running Bash commands, including `!!` commands, keep the draft open. Removing a draft does not stop its runtime or delete a session file.
