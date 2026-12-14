@@ -6,7 +6,12 @@ import { closeSession, sessionRegistry, switchToSession } from './session-regist
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
 
-type Advance = Extract<RotationEvent, { type: 'rotation_advance' }> & { visit: number; parkedDraft?: string };
+type Advance = {
+  sourceId: string;
+  reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
+  visit: number;
+  parkedDraft?: string;
+};
 
 function isSnapshot(data: unknown): data is RotationSnapshot {
   return (
@@ -39,6 +44,16 @@ class RotationStore {
   private pendingLocks = new Set<string>();
 
   constructor() {
+    sessionRegistry.onViewedSessionRemoved = (sourceId) => {
+      this.cancelAdvance();
+      if (!connection.ready) {
+        sessionRegistry.goIdle();
+        return;
+      }
+      // Resolve the destination from a post-removal read, not the old task membership.
+      this.advance = { sourceId, reason: 'removed', visit: sessionRegistry.viewVersion };
+      void this.refresh();
+    };
     sessionRegistry.onSessionLeave = (sessionId) => {
       if (this.pendingLocks.has(sessionId) || this.snapshot.rows.some((row) => row.sessionId === sessionId && row.locked)) {
         void this.act({ op: 'lock', sessionId, locked: false, leaving: true });
@@ -67,6 +82,7 @@ class RotationStore {
       );
     };
     connection.onDisconnect(() => {
+      this.fallbackAfterRemoval();
       this.generation++;
       this.pendingLocks.clear();
       this.submissions = undefined;
@@ -87,7 +103,7 @@ class RotationStore {
           this.error = event.message;
           break;
         case 'rotation_advance': {
-          if (event.sourceId !== sessionRegistry.viewedSessionId) {
+          if (event.sourceId !== sessionRegistry.viewedSessionId || !sessionRegistry.isActiveSession(event.sourceId)) {
             return;
           }
           // Receipts are profile-wide. Only the tab and visit that submitted
@@ -128,6 +144,12 @@ class RotationStore {
           return;
       }
     });
+  }
+
+  private fallbackAfterRemoval(): void {
+    if (this.advance?.reason === 'removed' && this.advance.visit === sessionRegistry.viewVersion) {
+      sessionRegistry.goIdle();
+    }
   }
 
   private cancelAdvance(): void {
@@ -270,6 +292,7 @@ class RotationStore {
       }
     } catch (error) {
       if (generation === this.generation && advance === this.advance) {
+        this.fallbackAfterRemoval();
         this.cancelAdvance();
         this.error = error instanceof Error ? error.message : String(error);
       }
@@ -303,6 +326,7 @@ class RotationStore {
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
     if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
+      this.fallbackAfterRemoval();
       return;
     }
     const source = sessionRegistry.viewedSessionId;
@@ -316,9 +340,10 @@ class RotationStore {
       return;
     }
     const remaining = this.otherRows;
-    const lastWorking = this.idle && !manual && remaining.length === 1 && remaining[0]?.phase === 'working' ? remaining[0] : undefined;
+    const leavingRotation = advance?.reason === 'removed' || advance?.reason === 'archive' || advance?.reason === 'park';
+    const lastWorking = (this.idle || leavingRotation) && !manual && remaining.length === 1 && remaining[0]?.phase === 'working' ? remaining[0] : undefined;
     const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since) ?? lastWorking;
-    if (!sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
+    if (advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();
       }

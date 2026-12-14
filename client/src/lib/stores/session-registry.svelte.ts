@@ -964,6 +964,7 @@ export class SessionRegistry {
   }
 
   onSessionLeave?: (sessionId: string) => void;
+  onViewedSessionRemoved: (sessionId: string) => void = () => this.goIdle();
 
   set viewedSessionId(id: string | null) {
     const previous = this.viewedId;
@@ -2655,7 +2656,7 @@ export class SessionRegistry {
     }
     session.restorable = restorable;
     if (!restorable && this.viewedSessionId === sessionId && this.viewNavigator?.toIdle && this.viewNavigator.followsSelection?.() !== false) {
-      this.goIdle();
+      this.onViewedSessionRemoved(sessionId);
     }
   }
 
@@ -2715,7 +2716,7 @@ export class SessionRegistry {
     this.removeSessionEntry(sessionId);
     if (wasViewed) {
       if (this.viewNavigator?.toIdle && this.viewNavigator.followsSelection?.() !== false) {
-        this.goIdle();
+        this.onViewedSessionRemoved(sessionId);
         return;
       }
       // Non-queue hosts retain the first active session as their fallback.

@@ -414,21 +414,56 @@ describe('personal session rotation', () => {
     rotation.close('a');
     await settle();
     expect(send).toHaveBeenCalledWith({ type: 'detach_session', sessionId: 'a' });
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
     expect(sessionRegistry.viewedSessionId).toBe('b');
   });
 
-  it.each(['close', 'archive'])('returns to the last working session after %s', async (action) => {
+  it.each(['close', 'archive', 'drop', 'session_closed'])('goes directly to the last working session after %s', async (action) => {
     sessionRegistry.removeSessionQuietly('c');
     sessionRegistry.removeSessionQuietly('d');
     snapshot.rows.push(row('b', 'working'));
     await rotation.refresh();
     if (action === 'close') {
       rotation.close('a');
-    } else {
+    } else if (action === 'archive') {
       connection.onSessionArchived?.('a');
+    } else if (action === 'drop') {
+      connection.onSessionDropped?.('a');
+    } else {
+      emit({ type: 'session_closed', sessionId: 'a', reason: 'archived' });
     }
     await settle();
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
     expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it.each(['archive', 'park'] as const)('skips Live when a %s receipt arrives first and only one worker remains', async (reason) => {
+    snapshot.rows = [row('b', 'working')];
+    emit({ type: 'rotation_advance', sourceId: 'a', reason });
+    await settle();
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
+  });
+
+  it('ignores a pre-archive queue head and a late archive receipt while resolving the destination', async () => {
+    const stale = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(stale.promise);
+    void rotation.refresh();
+    connection.onSessionArchived?.('a');
+    emit({ type: 'rotation_advance', sourceId: 'a', reason: 'archive' });
+    snapshot.rows = [row('b', 'working')];
+    stale.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } });
+    await settle();
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
+  });
+
+  it('respects a manual selection while the post-removal queue is loading', async () => {
+    const pending = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(pending.promise);
+    connection.onSessionArchived?.('a');
+    rotation.select('c');
+    pending.resolve({ id: 'ok', success: true, data: { ...snapshot, rows: [row('b', 'waiting')] } });
+    await settle();
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/c']);
   });
 
   it('keeps a manually opened Live overview even with one working session', async () => {
@@ -460,6 +495,7 @@ describe('personal session rotation', () => {
     emit({ type: 'rotation_advance', reason: 'archive', sourceId: 'a' });
     await settle();
     expect(sessionRegistry.viewedSessionId).toBe('b');
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
     expect(sessionRegistry.isActiveSession('a')).toBe(false);
     expect(sessionRegistry.sessions.a).toBeDefined();
   });
