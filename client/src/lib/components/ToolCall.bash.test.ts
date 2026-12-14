@@ -29,8 +29,11 @@ describe('bash tool visualization', () => {
     });
     destroy = () => unmount(component);
 
-    target.querySelector<HTMLButtonElement>('button')?.click();
+    const header = target.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(header.textContent).toContain('git status');
+    header.click();
     await tick();
+    expect(header.textContent).not.toContain('git status');
 
     const code = target.querySelector('pre > code');
     expect(code).not.toBeNull();

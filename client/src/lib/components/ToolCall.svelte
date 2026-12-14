@@ -6,7 +6,7 @@
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
-  import { askUserPromptFromArgs, formatToolDuration, legacyAskUserOutcome, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { askUserPromptFromArgs, formatToolDuration, isFileTool, legacyAskUserOutcome, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Wrench from '@lucide/svelte/icons/wrench';
@@ -98,11 +98,12 @@
   }
 
   let toolDetail = $derived.by(() => {
+    if (expanded && content.args && !isFileTool(toolName)) return '';
     if (toolName === 'pimote_render' && isCompleted && !failed && isEmbeddedVisual(resultData)) return resultData.visual.title;
     const args = content.args;
     if (!args || typeof args !== 'object') return '';
     const a = args as Record<string, unknown>;
-    if ((toolName === 'read' || toolName === 'write' || toolName === 'edit') && typeof a.path === 'string') {
+    if (isFileTool(toolName) && typeof a.path === 'string') {
       return shortenPath(a.path, sessionRegistry.viewed?.workspacePath ?? '');
     }
     if (toolName === 'bash' && typeof a.command === 'string') {

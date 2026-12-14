@@ -5,7 +5,7 @@
   import { extractCodemodeCode } from '#lib/codemode-content.js';
   import { resolveHighlightLanguageFromPath } from '#lib/code-highlight.js';
   import type { EditEntry } from '#lib/edit-diff.js';
-  import { createToolDraftStream } from '#lib/tool-call-rendering.js';
+  import { createToolDraftStream, isFileTool } from '#lib/tool-call-rendering.js';
   import { extractWriteContent } from '#lib/write-content.js';
   import BoundedOutput from './BoundedOutput.svelte';
   import CodeBlock from './CodeBlock.svelte';
@@ -167,7 +167,7 @@
     }
   }
 
-  let fileTool = $derived(name === 'read' || name === 'write' || name === 'edit');
+  let fileTool = $derived(isFileTool(name));
   let generic = $derived(!fileTool && name !== 'bash' && name !== 'codemode');
   let argsText = $derived(streaming && !args ? argumentText : formatValue(args));
   let readBounds = $derived.by(() => {

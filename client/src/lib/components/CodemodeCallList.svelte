@@ -6,7 +6,7 @@
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import XCircle from '@lucide/svelte/icons/x-circle';
-  import { formatCompactToolDuration, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { formatCompactToolDuration, isFileTool, toolResultImages } from '#lib/tool-call-rendering.js';
   import { hasSubagentRenderer } from '#lib/subagent-card.js';
   import SubagentContent from './SubagentContent.svelte';
   import ToolCallBody from './ToolCallBody.svelte';
@@ -40,7 +40,9 @@
 
 {#snippet summary(call: PimoteCodemodeCall, expandable: boolean, expanded: boolean)}
   <span class="call-name" title={call.name}>{call.name}</span>
-  <span class="call-preview" title={call.argsPreview}>{call.argsPreview}</span>
+  {#if !expanded || isFileTool(call.name) || call.details?.args == null}
+    <span class="call-preview" title={call.argsPreview}>{call.argsPreview}</span>
+  {/if}
   <span class="call-status" data-status={call.status}>
     {#if call.status === 'running'}
       <Loader2 size={13} class="motion-safe:animate-spin" aria-hidden="true" /> Running
@@ -234,6 +236,7 @@
   .call-status {
     display: inline-flex;
     min-width: 3.75rem;
+    margin-left: auto;
     flex: none;
     align-items: center;
     justify-content: space-between;

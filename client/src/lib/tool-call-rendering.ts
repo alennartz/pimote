@@ -6,6 +6,10 @@ import type { EditEntry } from './edit-diff.js';
 import { imageFromToolData } from './image-content.js';
 import { createWriteContentStreamer } from './write-content.js';
 
+export function isFileTool(name: string): boolean {
+  return name === 'read' || name === 'write' || name === 'edit';
+}
+
 type Draft = string | ReadonlyArray<EditEntry>;
 type DraftStream = { write: (delta: string) => void; dispose: () => void; snapshot: () => Draft };
 

@@ -207,6 +207,7 @@ describe('codemode transcript', () => {
     expect(write.querySelector('button[aria-label="Copy file contents"]')).not.toBeNull();
 
     const bash = await expandCall(target, 'printf green');
+    expect(disclosure(toolCalls(target), 'bash').textContent).not.toContain('printf green');
     expect(bash.querySelector('pre code')?.textContent).toBe('printf green');
     expect(bash.querySelector('button[aria-label="Copy command"]')).not.toBeNull();
     expect(bash.textContent).not.toContain('\u001b');
