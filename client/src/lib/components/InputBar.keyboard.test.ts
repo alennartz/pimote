@@ -139,6 +139,18 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', sessionId: 's1' }));
   });
 
+  it.each(['/unmatched', 'inspect @missing'])('aborts on the first Escape when %s has no visible suggestions', async (draft) => {
+    setupSession();
+    sessionRegistry.sessions.s1.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort', success: true, data: { steering: [], followUp: [] } });
+    const target = await render();
+    const textarea = await enter(target, draft);
+
+    keydown(textarea, 'Escape');
+    await settle();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', sessionId: 's1' }));
+  });
+
   it('lets Tab and Shift+Tab pass and submits text when no commands match', async () => {
     setupSession();
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First', hasArgCompletions: false }]);

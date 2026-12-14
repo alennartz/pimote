@@ -822,10 +822,9 @@
         e.preventDefault();
         return;
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && autocompleteRef.dismiss()) {
         e.preventDefault();
         e.stopPropagation();
-        autocompleteRef.dismiss();
         return;
       }
     }
