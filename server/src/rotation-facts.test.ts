@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
+import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { parseConfig } from './config.js';
@@ -88,11 +88,18 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   const { facts, manager, start, slot, faux, id, cwd } = await openRoot('Finish the acceptance run.');
   const session = slot.session;
   const tool = session.getToolDefinition('pimote_session_done');
-  expect([tool?.description, tool?.promptSnippet, ...(tool?.promptGuidelines ?? [])].join(' ')).toContain('Finish the acceptance run.');
+  expect([tool?.description, tool?.promptSnippet, ...(tool?.promptGuidelines ?? [])].join(' ')).not.toContain('Finish the acceptance run.');
   expect(session.getToolDefinition('pimote_task_ready')).toBeUndefined();
   const phases: Array<string | undefined> = [];
+  let criteria: string | undefined;
+  let rules: string | undefined;
   faux.setResponses([
-    declareDone(),
+    (context) => {
+      const sections = getCurrentSystemMessage(context.messages)?.sections;
+      criteria = sections?.['session-completion-criteria'];
+      rules = sections?.rules;
+      return declareDone();
+    },
     () => {
       phases.push(facts.get(id)?.phase);
       return fauxAssistantMessage('Acceptance passed.');
@@ -100,6 +107,8 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   ]);
   await session.prompt('Finish.');
   await session.waitForIdle();
+  expect(criteria).toContain('Finish the acceptance run.');
+  expect(rules).toContain('pimote_session_done');
   expect(phases).toEqual(['working']);
   const done = facts.get(id);
   expect(done?.phase).toBe('done');

@@ -44,7 +44,7 @@ export interface PimoteConfig {
   /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the session model to pi. */
   defaultInterpreterModel?: string;
   recapModel?: string;
-  /** Criteria presented to the root agent by pimote_session_done. */
+  /** Completion criteria in the root agent's system prompt. */
   sessionDoneCriteria?: string;
   /** Voice subsystem config. */
   voice?: VoiceConfig;
