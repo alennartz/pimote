@@ -81,6 +81,7 @@ describe('TextBlock', () => {
   it('switches between a numbered patch, split view and the original diff', () => {
     const { target } = render('```diff\n--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n```', false, true);
     expect(target.querySelector('table')?.textContent).toContain('old');
+    expect(target.textContent).not.toMatch(/Changed hunks only|Before:|@@/);
     const click = (name: string) => {
       Array.from(target.querySelectorAll('button'))
         .find((b) => b.textContent?.trim() === name)!

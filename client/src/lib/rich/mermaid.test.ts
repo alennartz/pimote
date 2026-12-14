@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
+import { setActiveTheme, themeRuntime } from '../theme-runtime.svelte.js';
 import { renderDiagram } from './mermaid-render.js';
 import { mountMermaid } from './mermaid.js';
 
@@ -46,6 +48,26 @@ describe('Mermaid fences', () => {
     expect(image.closest('[hidden]')).toBeNull();
     expect(host.querySelector('details')?.open).toBe(false);
     dispose?.();
+  });
+
+  it('recolors the displayed diagram on a theme change without reopening the source', () => {
+    const previous = themeRuntime.activeTheme;
+    const { host, dispose } = display('flowchart LR\n  A --> B');
+    try {
+      const image = host.querySelector('img')!;
+      image.dispatchEvent(new Event('load'));
+      for (const color of ['#abca11', '#238aef']) {
+        const theme = resolvedTheme('publisher/theme');
+        theme.ui.foreground = color;
+        setActiveTheme(theme);
+        flushSync();
+        expect(decodeURIComponent(image.src)).toContain(color);
+        expect(host.querySelector('details')?.open).toBe(false);
+      }
+    } finally {
+      dispose?.();
+      themeRuntime.activeTheme = previous;
+    }
   });
 
   it('defers layout until the fence approaches the viewport and stops pending work on disposal', () => {

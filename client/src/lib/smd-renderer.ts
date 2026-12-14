@@ -221,11 +221,6 @@ export function createRenderer(
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
         const codeEl = node;
         codeEl.classList.add('hljs');
-        try {
-          highlighter.flush();
-        } catch {
-          // Leave code unhighlighted — don't let hljs errors corrupt smd's node stack
-        }
         const buffer = codeBuffers.get(codeEl);
         codeBuffers.delete(codeEl);
         const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
@@ -241,6 +236,12 @@ export function createRenderer(
             mounted.set(host, dispose);
             return default_end_token(data);
           }
+          highlighter.schedule(codeEl, buffer.getText, buffer.language);
+        }
+        try {
+          highlighter.flush();
+        } catch {
+          // Leave code unhighlighted — don't let hljs errors corrupt smd's node stack
         }
         if (codeEl.parentElement) {
           attachCopyButton(codeEl.parentElement, codeEl);

@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { themeRuntime } from '../theme-runtime.svelte.js';
+  import { diagramImage } from './mermaid-theme.js';
   import CopyButton from '../components/CopyButton.svelte';
 
   let { source }: { source: string } = $props();
   let figure: HTMLElement;
-  let image = $state<string>();
+  let svg = $state<string>();
+  const image = $derived(svg && diagramImage(svg, themeRuntime.activeTheme));
   let loaded = $state(false);
 
   function requestDiagram(signal: AbortSignal) {
@@ -26,8 +29,7 @@
     worker.onerror = stop;
     worker.onmessage = ({ data }: MessageEvent<string | null>) => {
       stop();
-      // SVG image mode blocks scripts and external resources. Never inline the markup.
-      if (data && !signal.aborted) image = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.toWellFormed());
+      if (data && !signal.aborted) svg = data;
     };
     worker.postMessage(source);
   }
@@ -54,7 +56,7 @@
 
 <figure bind:this={figure} class="border-border my-3 overflow-hidden rounded-xl border">
   {#if image}
-    <div hidden={!loaded} class="max-h-[70vh] overflow-auto bg-white p-2">
+    <div hidden={!loaded} class="max-h-[70vh] overflow-auto bg-[var(--surface-sunken)] p-2">
       <img class="mx-auto block max-w-none" src={image} alt="Mermaid diagram" onload={() => (loaded = true)} />
     </div>
   {/if}

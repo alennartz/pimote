@@ -168,7 +168,7 @@
   }
 
   /* Inline code */
-  .markdown-content :global(code) {
+  .markdown-content :global(code:not(.rich-block *)) {
     background: var(--surface-subtle);
     padding: 0.15em 0.4em;
     border-radius: 4px;
