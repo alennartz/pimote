@@ -136,9 +136,11 @@
 
 <div class="viewer">
   <header>
-    <a class="return" href={resolve('/sessions/[sessionId]', { sessionId })} data-sveltekit-replacestate title="Return to conversation" aria-label="Return to conversation">
-      <MessagesSquare size={16} /> Chat
-    </a>
+    {#if isMobileViewport()}
+      <a class="return" href={resolve('/sessions/[sessionId]', { sessionId })} data-sveltekit-replacestate title="Return to conversation" aria-label="Return to conversation">
+        <MessagesSquare size={16} /> Chat
+      </a>
+    {/if}
     <div class="switchers">
       <label class="switch" title={name || 'Browser'}>
         <i class:live={!!stream.frame}></i><span>{name || 'Browser'}</span><ChevronDown size={14} />
@@ -300,22 +302,24 @@
         </button>
       </div>
       {#if mode === 'browse'}
-        <button aria-label="Show keyboard" title="Show keyboard" onclick={() => keyboard?.focus()}><Keyboard size={18} /></button>
-        <textarea
-          class="keyboard"
-          bind:this={keyboard}
-          tabindex="-1"
-          aria-label="Remote typing"
-          autocapitalize="off"
-          autocomplete="off"
-          spellcheck="false"
-          onkeydown={(e) => forwardKey(e, (m) => stream.send(m))}
-          onkeyup={(e) => forwardKey(e, (m) => stream.send(m))}
-          oninput={(e) => {
-            if (e instanceof InputEvent && e.isComposing) return;
-            if (e.currentTarget.value) stream.send({ type: 'input_insert_text', text: e.currentTarget.value });
-            e.currentTarget.value = '';
-          }}></textarea>
+        {#if isMobileViewport()}
+          <button aria-label="Show keyboard" title="Show keyboard" onclick={() => keyboard?.focus()}><Keyboard size={18} /></button>
+          <textarea
+            class="keyboard"
+            bind:this={keyboard}
+            tabindex="-1"
+            aria-label="Remote typing"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            onkeydown={(e) => forwardKey(e, (m) => stream.send(m))}
+            onkeyup={(e) => forwardKey(e, (m) => stream.send(m))}
+            oninput={(e) => {
+              if (e instanceof InputEvent && e.isComposing) return;
+              if (e.currentTarget.value) stream.send({ type: 'input_insert_text', text: e.currentTarget.value });
+              e.currentTarget.value = '';
+            }}></textarea>
+        {/if}
         {#if sent}<span role="status">Feedback sent</span>{/if}
       {:else}
         <div class="modes">
