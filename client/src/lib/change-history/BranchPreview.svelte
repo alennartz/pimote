@@ -163,7 +163,7 @@
   .scroll {
     min-height: 0;
     max-height: 338px;
-    overflow: auto;
+    overflow: hidden auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
