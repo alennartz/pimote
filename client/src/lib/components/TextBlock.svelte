@@ -223,7 +223,7 @@
 
   .markdown-content :global(.diagram-source pre) {
     max-height: 6rem;
-    overflow: auto;
+    overflow-y: auto;
   }
 
   .markdown-content :global(pre) {

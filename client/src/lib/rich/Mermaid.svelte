@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ScrollArea } from '../components/ui/scroll-area/index.js';
   import { onMount } from 'svelte';
   import { themeRuntime } from '../theme-runtime.svelte.js';
   import { diagramImage } from './mermaid-theme.js';
@@ -56,14 +57,16 @@
 
 <figure bind:this={figure} class="border-border my-3 overflow-hidden rounded-xl border">
   {#if image}
-    <div hidden={!loaded} class="grid max-h-[70vh] min-h-24 items-center overflow-auto bg-[var(--surface-sunken)] p-2">
+    <ScrollArea hidden={!loaded} orientation="both" class="bg-[var(--surface-sunken)]" viewportProps={{ class: 'max-h-[70vh] min-h-24 p-2', 'aria-label': 'Mermaid diagram' }}>
       <img class="mx-auto block max-w-none" src={image} alt="Mermaid diagram" onload={() => (loaded = true)} />
-    </div>
+    </ScrollArea>
   {/if}
   <div class="relative">
     <details open={!loaded}>
       <summary class="text-muted-foreground cursor-pointer py-2 pr-12 pl-3 text-xs">Mermaid source</summary>
-      <pre class="overflow-auto" class:max-h-24={!loaded}><code>{source}</code></pre>
+      <ScrollArea orientation="both" viewportProps={{ class: loaded ? '' : 'max-h-24', 'aria-label': 'Mermaid source' }}>
+        <pre><code>{source}</code></pre>
+      </ScrollArea>
     </details>
     <div class="absolute top-1 right-1">
       <CopyButton text={source} title="Copy Mermaid source" />

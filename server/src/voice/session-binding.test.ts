@@ -12,7 +12,9 @@ const mock = vi.hoisted(() => ({
 vi.mock('./index.js', () => ({
   createVoiceExtension: (options: { getSession: () => AgentSession }) => {
     mock.getSessions.push(options.getSession);
-    return () => {};
+    const voiceFactory: ExtensionFactory = () => {};
+    mock.factories.push(voiceFactory);
+    return voiceFactory;
   },
 }));
 vi.mock('../git-branch.js', () => ({ getGitBranch: async () => null }));
@@ -20,7 +22,7 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
   ...(await importOriginal<typeof PiCodingAgent>()),
   ModelRuntime: { create: async () => ({ getAvailable: async () => [] }) },
   createAgentSessionServices: async (options: CreateAgentSessionServicesOptions) => {
-    mock.factories.push(options.resourceLoaderOptions!.extensionFactories![0] as ExtensionFactory);
+    expect(options.resourceLoaderOptions?.extensionFactories).toContain(mock.factories.at(-1));
     return { diagnostics: [] };
   },
   createAgentSessionFromServices: async () => {

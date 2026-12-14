@@ -239,7 +239,7 @@ describe('PimoteSessionManager.openSession', () => {
       const askManagerFactory = () => undefined;
       const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService(), { managerExtensionFactory, askManagerFactory });
       const sessionId = await manager.openSession(root);
-      expect(PiSessionManager.create).toHaveBeenCalledWith(root);
+      expect(vi.mocked(PiSessionManager.create).mock.calls[0]?.[0]).toBe(root);
       expect(manager.getSession(sessionId)?.workspacePath).toBe(root);
       // `?? []` keeps the assertion non-vacuous: vitest's toContain passes on undefined.
       expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories ?? []).toContain(managerExtensionFactory);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ScrollArea } from '../components/ui/scroll-area/index.js';
   import PatchContent from '../change-history/PatchContent.svelte';
   import CopyButton from '../components/CopyButton.svelte';
 
@@ -23,11 +24,11 @@
     {/each}
     <CopyButton text={source} title="Copy diff" />
   </figcaption>
-  <div class="patch-pane max-h-96 overflow-auto">
+  <ScrollArea orientation="both" viewportProps={{ class: 'patch-pane max-h-96', 'aria-label': filename ?? 'Changes' }}>
     {#if mode === 'source'}
       <pre><code>{source}</code></pre>
     {:else}
       <PatchContent inline patch={{ kind: 'text', patch: source }} {mode} />
     {/if}
-  </div>
+  </ScrollArea>
 </figure>
