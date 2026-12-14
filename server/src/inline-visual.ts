@@ -41,7 +41,7 @@ export const inlineVisualExtension: ExtensionFactory = (pi) => {
     promptSnippet: 'Show a native chart or metric cards directly in chat.',
     promptGuidelines: [
       'For any numerical data, always use pimote_render rather than listing figures in prose: bars for comparisons, lines for trends, and metric cards for individual values.',
-      'For visual answers, prefer pimote_render over a standalone report.',
+      'For data visualizations, prefer pimote_render over a standalone report.',
       'For existing or programmatically generated data, pass a CSV or JSON source to pimote_render instead of transcribing rows.',
       'After pimote_render, explain the takeaway briefly without repeating every value.',
     ],
