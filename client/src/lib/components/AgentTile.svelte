@@ -12,7 +12,6 @@
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
@@ -53,7 +52,7 @@
   const waiting = $derived(phase === 'waiting');
   let width = $state(0);
   let height = $state(0);
-  const sidebar = $derived(!isMobileViewport() && width >= 720 && height >= 340);
+  const sidebar = $derived(width >= 720 && height >= 340);
   const roomy = $derived(sidebar || (width >= 470 && height >= 600));
   const updated = $derived(roomy && conversation?.lastBotActivityTimestamp ? new Date(conversation.lastBotActivityTimestamp).toLocaleTimeString() : null);
   const model = $derived(node ? node.model : session.model?.name);
@@ -387,13 +386,11 @@
       display: none;
     }
   }
-  @media (min-width: 768px) {
-    @container (220px <= height < 268px) and (width >= 320px) {
-      .stats {
-        display: flex;
-        padding-top: 6px;
-        margin-top: 4px;
-      }
+  @container (220px <= height < 268px) and (width >= 320px) {
+    .stats {
+      display: flex;
+      padding-top: 6px;
+      margin-top: 4px;
     }
   }
   .primary {

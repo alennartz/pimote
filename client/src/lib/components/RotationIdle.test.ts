@@ -244,9 +244,11 @@ it('updates total cost and its color band when spending or profile preferences c
 });
 
 it.each([
-  { width: 820, height: 960, breakdown: true },
-  { width: 1800, height: 420, breakdown: false },
-])('shows changes and usage at $width × $height without reloading Git data as the agent streams', async ({ width, height, breakdown }) => {
+  { mobile: true, width: 730, height: 420, breakdown: false },
+  { mobile: false, width: 820, height: 960, breakdown: true },
+  { mobile: false, width: 1800, height: 420, breakdown: false },
+])('shows changes and usage at $width × $height without reloading Git data as the agent streams', async ({ mobile, width, height, breakdown }) => {
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
   const send = vi.mocked(connection.send);
   send.mockResolvedValue({
     id: 'preview',
