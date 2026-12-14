@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
@@ -58,7 +59,28 @@
       {#if row.park}
         <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={() => toggleParking(row)}><Clock size={16} /></button>
       {:else}
-        <button type="button" class={icon} aria-label="Park session" title="Park session" onclick={() => (panel = { kind: 'park', id: entry.id })}><Clock size={16} /></button>
+        <div class="flex items-center">
+          <button
+            type="button"
+            class="{icon} rounded-r-none"
+            aria-label="Park session"
+            title="Park until I unpark"
+            onclick={() => void rotation.act({ op: 'park', sessionId: entry.id, park: { kind: 'manual' } })}
+          >
+            <Clock size={16} />
+          </button>
+          <button
+            type="button"
+            class="{icon} border-border w-6 rounded-l-none border-l"
+            aria-label="Parking options"
+            title="Parking options"
+            aria-haspopup="dialog"
+            aria-expanded={panel?.kind === 'park'}
+            onclick={() => (panel = { kind: 'park', id: entry.id })}
+          >
+            <ChevronDown size={14} />
+          </button>
+        </div>
       {/if}
     </div>
   {/if}

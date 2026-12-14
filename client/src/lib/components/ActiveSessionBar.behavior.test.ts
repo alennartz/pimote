@@ -194,7 +194,7 @@ describe('session rotation', () => {
     if (mobile()) {
       await swipe('Lock session', 0, -50);
     } else {
-      await click('Park session');
+      await click('Parking options');
     }
     const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
     checkbox().click();
@@ -531,7 +531,7 @@ describe('session rotation', () => {
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
     await click('Park session');
-    await click('Park');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
   });
 
