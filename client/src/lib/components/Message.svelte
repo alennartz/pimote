@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
+  import { isEmbeddedVisual } from '@pimote/shared';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
   import { splitFeedback } from '#lib/browser/feedback.js';
@@ -60,6 +61,7 @@
     onRedo,
     onFork,
     toolExecutions = {},
+    detachedVisuals,
   }: {
     message: PimoteAgentMessage | StreamingMessage;
     streaming?: boolean;
@@ -81,6 +83,7 @@
     onFork?: (entryId: string) => void | Promise<void>;
     /** Tool executions for the selected surface, not the root registry by default. */
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
+    detachedVisuals?: readonly MessageToolExecution[];
   } = $props();
   let userMenuOpen = $state(false);
   let userCompactionOpen = $state(false);
@@ -131,6 +134,12 @@
 
   function toolExecution(toolCallId: string | undefined): MessageToolExecution | undefined {
     return toolCallId && Object.hasOwn(toolExecutions, toolCallId) ? toolExecutions[toolCallId] : undefined;
+  }
+
+  function resolveVisual(ref: string) {
+    for (const { name, status, isError, data } of detachedVisuals ?? Object.values(toolExecutions)) {
+      if (name === 'pimote_render' && status === 'completed' && !isError && isEmbeddedVisual(data) && data.ref === ref) return data.visual;
+    }
   }
 
   let hasSpeakableText = $derived(message.role === 'assistant' && !streaming && visibleContent.some((c) => c.type === 'text' && c.text));
@@ -442,7 +451,7 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock text={block.text ?? ''} streaming={blockStreaming} />
+            <TextBlock text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}

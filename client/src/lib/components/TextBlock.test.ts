@@ -14,7 +14,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function render(initialText: string, initialStreaming = false) {
+function render(initialText: string, initialStreaming = false, rich = false) {
   const text = fromStore(writable(initialText));
   const streaming = fromStore(writable(initialStreaming));
   const target = document.createElement('div');
@@ -22,6 +22,7 @@ function render(initialText: string, initialStreaming = false) {
   component = mount(TextBlock, {
     target,
     props: {
+      rich,
       get text() {
         return text.current;
       },
@@ -35,6 +36,63 @@ function render(initialText: string, initialStreaming = false) {
 }
 
 describe('TextBlock', () => {
+  const metrics = '```metrics\n{"title":"Checks","items":[{"label":"Build","value":"Passed"}]}\n```';
+
+  it('weaves visuals between paragraphs without resetting them as the answer streams', () => {
+    const { target, text, streaming } = render('Before\n\n' + metrics.slice(0, -3), true, true);
+    expect(target.querySelector('figure')).toBeNull();
+    text.current += '```\n\nAfter\n';
+    flushSync();
+    const figure = target.querySelector('figure')!;
+    expect(target.textContent).toMatch(/Before.*Checks.*Passed.*After/s);
+    figure.querySelector('button')!.click();
+    text.current += '\n```chart\n{"type":"bar","title":"Time","items":[{"label":"Run","value":5}]}\n```';
+    streaming.current = false;
+    flushSync();
+    expect(target.querySelectorAll('figure')).toHaveLength(2);
+    expect(target.textContent).not.toContain('Passed');
+    expect(target.querySelector('pre')).toBeNull();
+    text.current = 'Replaced';
+    flushSync();
+    expect(target.textContent).toBe('Replaced');
+  });
+
+  it('keeps examples, malformed blocks, and unfinished blocks readable as code', () => {
+    const { target, text } = render('```metrics\n{}\n```', false, true);
+    expect(target.querySelector('code')?.textContent).toContain('{}');
+    text.current = metrics.slice(0, -3);
+    flushSync();
+    expect(target.querySelector('code')?.textContent).toContain('Checks');
+    text.current = '````markdown\n' + metrics + '\n````';
+    flushSync();
+    expect(target.querySelector('figure')).toBeNull();
+    expect(target.querySelector('code')?.textContent).toContain('Checks');
+  });
+
+  it('keeps an inconsistent diff intact instead of dropping lines outside the hunk counts', () => {
+    const { target } = render('```diff\n@@ -1 +1 @@\n-a\n+b\n+c\n```', false, true);
+    expect(target.querySelector('code')?.textContent).toContain('+c');
+  });
+
+  it('leaves user Markdown literal', () => {
+    expect(render(metrics).target.querySelector('code')?.textContent).toContain('Checks');
+  });
+
+  it('switches between a numbered patch, split view and the original diff', () => {
+    const { target } = render('```diff\n--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n```', false, true);
+    expect(target.querySelector('table')?.textContent).toContain('old');
+    const click = (name: string) => {
+      Array.from(target.querySelectorAll('button'))
+        .find((b) => b.textContent?.trim() === name)!
+        .click();
+      flushSync();
+    };
+    click('split');
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')?.textContent).toContain('new');
+    click('source');
+    expect(target.querySelector('code')?.textContent).toContain('+++ b/file');
+  });
+
   it('renders successive replacements after the text has settled', () => {
     const { target, text } = render('Original');
     expect(target.textContent).toBe('Original');

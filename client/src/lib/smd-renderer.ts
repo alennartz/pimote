@@ -111,15 +111,18 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   wrapper.append(btn);
 }
 
+type MountBlock = (host: HTMLElement, source: string) => (() => void) | undefined;
+
 export function createRenderer(
   container: HTMLElement,
   mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void,
+  lookupBlock?: (language: string) => MountBlock | undefined,
 ): Default_Renderer & { dispose: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
   const mathRenderer = createMathRenderer();
-  const scrollAreas: Array<() => void> = [];
-  const codeBuffers = new WeakMap<HTMLElement, { chunks: Array<string>; language: string | null; getText: () => string }>();
+  const mounted = new Map<HTMLElement, () => void>();
+  const codeBuffers = new WeakMap<HTMLElement, { chunks: Array<string>; language: string | null; mountBlock?: MountBlock; getText: () => string }>();
 
   return {
     ...base,
@@ -129,9 +132,10 @@ export function createRenderer(
     dispose() {
       highlighter.dispose();
       mathRenderer.dispose();
-      for (const dispose of scrollAreas.splice(0)) {
+      for (const dispose of mounted.values()) {
         dispose();
       }
+      mounted.clear();
     },
     add_token(data, type) {
       default_add_token(data, type);
@@ -150,7 +154,7 @@ export function createRenderer(
       const host = container.ownerDocument.createElement('div');
       host.className = code ? 'code-block-wrapper' : 'markdown-table-wrapper';
       content.before(host);
-      scrollAreas.push(mountScrollArea(host, content, code ? 'Code block' : 'Table'));
+      mounted.set(host, mountScrollArea(host, content, code ? 'Code block' : 'Table'));
     },
     set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes
@@ -182,7 +186,12 @@ export function createRenderer(
           codeEl.classList.add('hljs');
           const chunks: Array<string> = [];
           const language = languageFromCodeEl(codeEl);
+          const mountBlock = language ? lookupBlock?.(language) : undefined;
+          if (mountBlock) {
+            codeEl.closest('.code-block-wrapper')?.classList.add('pending-block');
+          }
           buffer = {
+            mountBlock,
             chunks,
             language,
             getText: () => {
@@ -197,7 +206,9 @@ export function createRenderer(
           codeBuffers.set(codeEl, buffer);
         }
         buffer.chunks.push(text);
-        highlighter.schedule(codeEl, buffer.getText, buffer.language);
+        if (!buffer.mountBlock) {
+          highlighter.schedule(codeEl, buffer.getText, buffer.language);
+        }
       }
     },
     end_token(data: Default_Renderer_Data) {
@@ -215,10 +226,24 @@ export function createRenderer(
         } catch {
           // Leave code unhighlighted — don't let hljs errors corrupt smd's node stack
         }
+        const buffer = codeBuffers.get(codeEl);
         codeBuffers.delete(codeEl);
-        const preEl = codeEl.parentElement;
-        if (preEl) {
-          attachCopyButton(preEl, codeEl);
+        const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
+        if (buffer?.mountBlock && wrapper) {
+          const host = container.ownerDocument.createElement('div');
+          host.className = 'rich-block';
+          wrapper.classList.remove('pending-block');
+          const dispose = buffer.mountBlock(host, buffer.getText());
+          if (dispose) {
+            wrapper.replaceWith(host);
+            mounted.get(wrapper)?.();
+            mounted.delete(wrapper);
+            mounted.set(host, dispose);
+            return default_end_token(data);
+          }
+        }
+        if (codeEl.parentElement) {
+          attachCopyButton(codeEl.parentElement, codeEl);
         }
       }
       default_end_token(data);

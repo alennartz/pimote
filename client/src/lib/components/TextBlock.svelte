@@ -3,9 +3,16 @@
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
+  import { richBlocks, type ResolveVisual } from '../rich/blocks.js';
   import '#lib/highlight-theme.css';
 
-  let { text, streaming = false, decorate }: { text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
+  let {
+    text,
+    streaming = false,
+    decorate,
+    rich = false,
+    resolveVisual,
+  }: { rich?: boolean; resolveVisual?: ResolveVisual; text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
 
   let container: HTMLDivElement;
 
@@ -29,7 +36,8 @@
 
     const decorateSettled = decorate;
     let cleanup: (() => void) | undefined;
-    let renderer = createRenderer(container, mountScrollArea);
+    const mountBlock = rich ? richBlocks(resolveVisual) : undefined;
+    let renderer = createRenderer(container, mountScrollArea, mountBlock);
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -47,7 +55,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container, mountScrollArea);
+        renderer = createRenderer(container, mountScrollArea, mountBlock);
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;
@@ -80,9 +88,13 @@
   });
 </script>
 
-<div class="text-block markdown-content" bind:this={container}></div>
+<div class="text-block markdown-content" class:streaming bind:this={container}></div>
 
 <style>
+  .streaming :global(.pending-block) {
+    display: none;
+  }
+
   .text-block {
     line-height: 1.6;
     word-wrap: break-word;
@@ -222,20 +234,20 @@
   }
 
   /* Tables */
-  .markdown-content :global(table) {
+  .markdown-content :global(table:not(.rich-block *)) {
     width: 100%;
     border-collapse: collapse;
     font-size: 0.9em;
   }
 
-  .markdown-content :global(th),
-  .markdown-content :global(td) {
+  .markdown-content :global(th:not(.rich-block *)),
+  .markdown-content :global(td:not(.rich-block *)) {
     padding: 6px 12px;
     border: 1px solid var(--border);
     text-align: left;
   }
 
-  .markdown-content :global(th) {
+  .markdown-content :global(th:not(.rich-block *)) {
     background: var(--surface-subtle);
     font-weight: 600;
   }

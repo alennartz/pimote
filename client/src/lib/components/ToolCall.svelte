@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent } from '@pimote/shared';
-  import { isInlineVisual } from '@pimote/shared';
+  import { isEmbeddedVisual, isInlineVisual } from '@pimote/shared';
   import NativeVisual from './NativeVisual.svelte';
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -97,6 +97,7 @@
   }
 
   let toolDetail = $derived.by(() => {
+    if (toolName === 'pimote_render' && isCompleted && !failed && isEmbeddedVisual(resultData)) return resultData.visual.title;
     const args = content.args;
     if (!args || typeof args !== 'object') return '';
     const a = args as Record<string, unknown>;

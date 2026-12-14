@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import type { PimoteSessionEvent } from '@pimote/shared';
+import { projectDetachedTurns } from '#lib/change-history/turn-projection.js';
+import type { PimoteAgentMessage, PimoteSessionEvent } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { showTranscript } from '#lib/change-history/route.js';
@@ -110,7 +111,41 @@ function fixture(kind: 'root' | 'child') {
   };
 }
 
+const call = { toolName: 'pimote_render', toolCallId: 'snapshot' };
+const ref = 'abcdef123456';
+const visual = { type: 'bar', title: 'Load', items: [{ label: 'Today', value: 23 }] };
+const chartCall: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'tool_call', ...call, args: { embed: true } }] };
+const chartAnswer: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'text', text: 'Summary\n\n```chart\n' + JSON.stringify({ ref }) + '\n```' }] };
+
+it('resolves a saved chart across detached rows without showing it at the tool call', () => {
+  fixture('root');
+  const messages: Array<PimoteAgentMessage> = [
+    chartCall,
+    { role: 'toolResult', content: [{ type: 'tool_result', ...call, data: { ref, visual }, result: JSON.stringify({ ref }) }] },
+    chartAnswer,
+  ];
+  const messageKeys = ['call', 'result', 'answer'];
+  const source = { sessionId: 'detached', messages, messageKeys, toolExecutions: {}, ...projectDetachedTurns(messages, messageKeys) };
+  component = mount(MessageList, { target: document.body, props: { source, readOnly: true } });
+  flushSync();
+  expect(document.querySelectorAll('figure')).toHaveLength(1);
+  expect(document.body.textContent).toMatch(/Summary[\s\S]*Today/);
+});
+
 describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
+  it('resolves a chart from an earlier tool call only in the answer', () => {
+    const f = fixture(kind);
+    f.dispatch('message_start', { role: 'assistant' });
+    f.dispatch('message_end', { message: chartCall });
+    f.dispatch('tool_execution_start', { ...call, args: { embed: true } });
+    f.dispatch('tool_execution_end', { ...call, result: { content: [{ type: 'text', text: JSON.stringify({ ref }) }], details: { ref, visual } } });
+    const target = f.mount();
+    expect(target.querySelector('figure')).toBeNull();
+    f.dispatch('message_start', { role: 'assistant' });
+    f.dispatch('message_end', { message: chartAnswer });
+    expect(target.querySelector('figure')?.textContent).toContain('Today');
+  });
+
   it('keeps keyboard focus on the tool while bash arguments stream', () => {
     const f = fixture(kind);
     f.dispatch('agent_start');

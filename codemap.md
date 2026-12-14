@@ -142,6 +142,8 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 `client/src/lib/stores/team-boards.svelte.ts` reconciles each root's board directory, read positions and active history with live and replayed posts. `BoardPane.svelte` and `BoardThread.svelte` in `client/src/lib/components/` share the team picker, history and composer between desktop and mobile.
 
+`client/src/lib/smd-renderer.ts` streams Markdown into `TextBlock.svelte`. Assistant answers opt into `client/src/lib/rich/` for fenced visuals, diagrams and patch views. `shared/src/inline-visual.ts` validates charts and metric cards; `server/src/inline-visual*.ts` snapshots tool data for direct display or later chart references.
+
 `client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The desktop workspace shows the timeline with the full-session diff and wraps patch lines to fit each column. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` reconciles the selected file and patch across interactive comparisons and atomic refreshes. `patch.ts` parses and aligns unified patch hunks.
 
 `client/src/lib/components/ui/scroll-area/` owns visible horizontal scrollbars. Its Bits UI viewport keeps scrollbar visibility out of layout. Use `pan-x` for touch panning without a visible track.

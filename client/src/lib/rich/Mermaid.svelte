@@ -1,0 +1,70 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import CopyButton from '../components/CopyButton.svelte';
+
+  let { source }: { source: string } = $props();
+  let figure: HTMLElement;
+  let image = $state<string>();
+  let loaded = $state(false);
+
+  function requestDiagram(signal: AbortSignal) {
+    // A source limit alone doesn't bound layout time for a dense graph.
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./mermaid.worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      return;
+    }
+
+    const timeout = setTimeout(stop, 5000);
+    function stop() {
+      clearTimeout(timeout);
+      worker.terminate();
+      signal.removeEventListener('abort', stop);
+    }
+    signal.addEventListener('abort', stop);
+    worker.onerror = stop;
+    worker.onmessage = ({ data }: MessageEvent<string | null>) => {
+      stop();
+      // SVG image mode blocks scripts and external resources. Never inline the markup.
+      if (data && !signal.aborted) image = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.toWellFormed());
+    };
+    worker.postMessage(source);
+  }
+
+  onMount(() => {
+    const controller = new AbortController();
+    if (typeof IntersectionObserver === 'undefined') {
+      requestDiagram(controller.signal);
+    } else {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (controller.signal.aborted || !entries.some((entry) => entry.isIntersecting)) return;
+          observer.disconnect();
+          requestDiagram(controller.signal);
+        },
+        { rootMargin: '200px' },
+      );
+      controller.signal.addEventListener('abort', () => observer.disconnect());
+      observer.observe(figure);
+    }
+    return () => controller.abort();
+  });
+</script>
+
+<figure bind:this={figure} class="border-border my-3 overflow-hidden rounded-xl border">
+  {#if image}
+    <div hidden={!loaded} class="max-h-[70vh] overflow-auto bg-white p-2">
+      <img class="mx-auto block max-w-none" src={image} alt="Mermaid diagram" onload={() => (loaded = true)} />
+    </div>
+  {/if}
+  <div class="relative">
+    <details open={!loaded}>
+      <summary class="text-muted-foreground cursor-pointer py-2 pr-12 pl-3 text-xs">Mermaid source</summary>
+      <pre class="overflow-x-auto"><code>{source}</code></pre>
+    </details>
+    <div class="absolute top-1 right-1">
+      <CopyButton text={source} title="Copy Mermaid source" />
+    </div>
+  </div>
+</figure>
