@@ -27,8 +27,8 @@
   let scrollTop = $state(0);
   const mobile = $derived(isMobileViewport());
   const detailed = $derived(!mobile && height >= 230 && width >= 230);
-  const labeled = $derived(!detailed && height >= 54 && (node ? !mobile && width >= 190 : width >= 230 && (mobile || width < 540)));
-  const request = $derived(node ? (node.task ? textMessage(node.task) : undefined) : session && lastRequest(session));
+  const labeled = $derived(!detailed && height >= 54 && width >= 190);
+  const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
   const waiting = $derived(node?.state === 'waiting' && node.waitingFor.length > 0);

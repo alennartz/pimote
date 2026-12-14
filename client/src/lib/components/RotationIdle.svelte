@@ -13,7 +13,7 @@
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
   import { agentGrid } from './agent-grid.js';
-  import WorkingSession from './WorkingSession.svelte';
+  import AgentTile from './AgentTile.svelte';
 
   let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
@@ -36,18 +36,12 @@
   const mobileQueue = $derived(mobile && count > 0);
   const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
 
-  // Aim for landscape tiles. Give busier rows proportionally more height so
-  // every agent gets the same area, even when the last row has fewer tiles.
-  const layout = $derived.by(() => {
-    if (width < 560) {
-      return { tracks: `repeat(${count}, minmax(150px, 1fr)) / minmax(0, 1fr)`, spans: agents.map(() => 1) };
-    }
-    const minWidth = height / count >= 96 ? 224 : 168;
-    const minRows = Math.ceil(count / Math.max(1, Math.floor(width / minWidth)));
-    const idealRows = count === 2 && width >= height ? 1 : Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
-    const rows = Math.max(1, minRows, Math.min(count, idealRows, Math.floor(height / 84)));
-    return agentGrid(count, rows, 84);
-  });
+  const layout = $derived(
+    agentGrid(count, width, height, {
+      minWidth: width < 560 ? width : height / count >= 96 ? 224 : 168,
+      minHeight: width < 560 ? 150 : 84,
+    }),
+  );
 </script>
 
 {#snippet backButton()}
@@ -108,7 +102,7 @@
     <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
       {#each agents as { entry, nodes }, i (entry.id)}
         <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
-          <WorkingSession {entry} {nodes} />
+          <AgentTile {entry} {nodes} />
         </div>
       {/each}
     </section>

@@ -166,11 +166,15 @@ it('keeps the request above only the current step in a compact tile', async () =
   expect(document.body.textContent).toContain('Open next');
 });
 
-it('keeps tall mobile tiles on the latest plain-text step instead of the tool transcript', async () => {
+it.each([
+  { mobile: true, width: 360, height: 520 },
+  { mobile: false, width: 760, height: 165 },
+  { mobile: false, width: 210, height: 300 },
+])('shows only the latest plain-text step in compact snapshots at $width × $height', async ({ mobile, width, height }) => {
   await unmount(component);
-  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(520);
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
   sessionRegistry.sessions[root].messages = [
     { role: 'user', content: [{ type: 'text', text: 'Check the totals' }] },
     { role: 'assistant', content: [{ type: 'text', text: 'Earlier step' }] },
@@ -310,7 +314,7 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   }));
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: nodes.slice(0, 2) });
   await tick();
-  const chips = () => document.querySelectorAll('[aria-label="Subagents of Checkout"] article');
+  const chips = () => document.querySelectorAll<HTMLElement>('[aria-label="Subagents of Checkout"] > div');
   expect(chips()).toHaveLength(2);
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes });
   await tick();
@@ -323,7 +327,7 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   component = mount(RotationIdle, { target: document.body });
   await tick();
   expect(chips()).toHaveLength(3);
-  expect(Array.from(chips(), (chip) => chip.parentElement?.style.gridColumn)).toEqual(['span 1', 'span 1', 'span 2']);
+  expect(Array.from(chips(), (chip) => chip.style.gridColumn)).toEqual(['span 1', 'span 1', 'span 2']);
 });
 
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {
@@ -369,12 +373,12 @@ it('monitors active descendants without opening them and keeps activity scoped t
   component = mount(RotationIdle, { target: document.body });
   await tick();
   const group = document.querySelector('[aria-label="Subagents of Checkout"]');
-  expect(group?.querySelectorAll('article')).toHaveLength(1);
+  expect(group?.querySelectorAll('article')).toHaveLength(2);
   expect(group?.textContent).toMatch(/Subagent\s*0 turns/);
-  expect(group?.querySelector('[aria-label="1 subagent"]')).not.toBeNull();
-  expect(document.body.textContent).not.toContain('Review refunds');
+  expect(group?.querySelector('[aria-label="1 subagent"]')).toBeNull();
+  expect(group?.querySelector('[aria-label="Subagents of Checkout / tests"]')?.textContent).toContain('Review refunds');
   await tick();
-  const watch = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'subagent_watch_step')?.[0];
+  const watch = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'subagent_watch_step' && command.expectedSessionId === 'child')?.[0];
   if (watch?.type !== 'subagent_watch_step') {
     throw new Error('Expected a passive child watch');
   }
@@ -402,7 +406,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   await tick();
   const child = () => document.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout / tests"]');
   expect(child()?.closest('article')?.textContent).toMatch(/Test refunds.*Waiting for review/);
-  expect(document.body.textContent).not.toMatch(/npm test|refunds\.ts|Refund tests passed/);
+  expect(child()?.closest('article')?.textContent).not.toMatch(/npm test|refunds\.ts|Refund tests passed/);
   expect(connection.send).toHaveBeenCalledWith({ ...watch, enabled: false });
   expect(open).not.toHaveBeenCalled();
   update(4, { incarnation: 'second', sessionId: 'replacement', activity: 'Checking cancellation' });
