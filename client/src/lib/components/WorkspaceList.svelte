@@ -445,10 +445,6 @@
   </div>
 {/snippet}
 
-{#snippet createWorkspace(classes: string)}
-  <button class="{link} {classes}" disabled={connection.status !== 'connected'} onclick={() => showHome({ kind: 'workspace' })}><Plus class="size-4" /> Create workspace</button>
-{/snippet}
-
 {#if !searching || displayWorkspaces.length > 0}
   <section bind:this={directory}>
     <div class="mb-1.5 flex items-center max-md:mb-0.5">
@@ -457,9 +453,16 @@
         <span class="text-muted-foreground ml-2 text-xs">{workspaceStore.total}</span>
       {/if}
       {#if !searching}
-        {@render createWorkspace('ml-auto mr-2 max-md:hidden')}
         <button
-          class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:ml-auto max-md:size-11"
+          class="{link} ml-auto max-md:w-11 max-md:justify-center md:mr-2"
+          aria-label="Create workspace"
+          disabled={connection.status !== 'connected'}
+          onclick={() => showHome({ kind: 'workspace' })}
+        >
+          <Plus class="size-4" /> <span class="max-md:hidden">Create workspace</span>
+        </button>
+        <button
+          class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:size-11"
           title={grouped ? 'Recent first' : 'Group by folder'}
           aria-label={grouped ? 'Recent first' : 'Group by folder'}
           aria-pressed={grouped}
@@ -536,11 +539,8 @@
         </div>
       </div>
     {/if}
-    {#if !searching}
-      {#if grouped && workspaceStore.more}
-        <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
-      {/if}
-      {@render createWorkspace('mt-1.5 md:hidden')}
+    {#if !searching && grouped && workspaceStore.more}
+      <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
     {/if}
   </section>
 {/if}
