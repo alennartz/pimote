@@ -8,6 +8,7 @@ type Advance = Extract<RotationEvent, { type: 'rotation_advance' }>;
 type Tasks = RotationSnapshot['tasks'];
 interface RotationPorts {
   profiles: UserProfiles;
+  scheduleFollowUp?(user: string, source: string, path: string, message: string): Promise<void>;
   facts: { get(id: string): RotationFact | undefined };
   tasks(): Tasks;
   cleanup: {
@@ -185,6 +186,7 @@ export class Rotation {
         since: fact?.since ?? 0,
         revision: fact?.revision ?? '',
         park: pref?.park,
+        followUp: pref?.followUp,
         locked: pref?.locked,
         task: summaries.get(workspacePath),
       };
@@ -242,6 +244,14 @@ export class Rotation {
       }
       throw new Error('Open this session first');
     }
+    if (action.op === 'follow_up') {
+      if (!this.ports.scheduleFollowUp) {
+        throw new Error('Scheduling is unavailable');
+      }
+      await this.ports.scheduleFollowUp(user, sessionId, ref.workspacePath, action.message.trim());
+      this.invalidate(user);
+      return;
+    }
     if (action.op === 'archive') {
       return this.archive(user, ref.workspacePath, action);
     }
@@ -275,7 +285,7 @@ export class Rotation {
     if (park?.kind === 'until' && park.at <= Date.now()) {
       throw new Error('Choose a time in the future');
     }
-    await this.users.scheduleSession(user, { ...pref, park: park ?? undefined });
+    await this.users.scheduleSession(user, { ...pref, park: park ?? undefined, followUp: undefined });
     this.scheduleWake(user);
     this.invalidate(user);
     if (park) {

@@ -1113,10 +1113,10 @@ export class PimoteSessionManager {
    * first. New sessions (no file) create a fresh file each time, so they need
    * no coalescing.
    */
-  async openSession(workspacePath: string, sessionFilePath?: string): Promise<string> {
+  async openSession(workspacePath: string, sessionFilePath?: string, draftId?: string): Promise<string> {
     return withWorkspaceOpen(this.taskWorkspaces, workspacePath, async () => {
       if (!sessionFilePath) {
-        return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath));
+        return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath, undefined, { id: draftId }));
       }
       const id = await singleFlight(this.inFlightOpens, sessionFilePath, async () => {
         const alreadyOpenId = this.findSlotIdBySessionFile(sessionFilePath);
@@ -2131,7 +2131,7 @@ export class PimoteSessionManager {
     return Array.from(this.sessions.values());
   }
 
-  startIdleCheck(idleTimeout: number | (() => number), isCallActive?: (sessionId: string) => boolean): void {
+  startIdleCheck(idleTimeout: number | (() => number), isCallActive?: (sessionId: string) => boolean, keepDraft?: (sessionId: string) => boolean): void {
     this.stopIdleCheck();
     this.callActiveCheck = isCallActive;
     const readIdleTimeout = typeof idleTimeout === 'function' ? idleTimeout : () => idleTimeout;
@@ -2144,7 +2144,7 @@ export class PimoteSessionManager {
           if (slot !== candidate) {
             return;
           }
-          if (this.isSlotBusy(slot, isCallActive?.(sessionId) === true)) {
+          if (keepDraft?.(sessionId) || this.isSlotBusy(slot, isCallActive?.(sessionId) === true)) {
             return;
           }
           // Only settled sessions reap; the busy rule already kept working slots.

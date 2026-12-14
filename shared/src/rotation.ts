@@ -9,6 +9,7 @@ export interface RotationRow extends RotationFact {
   sessionId: string;
   workspacePath: string;
   park?: RotationPark;
+  followUp?: string;
   locked?: boolean;
   task?: { id: string; name: string; remaining: number; allDone: boolean; token: string };
 }
@@ -54,6 +55,7 @@ export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
   | { op: 'preferences'; costBands: CostBands; enabled?: boolean; delaySeconds?: number }
   | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
+  | { op: 'follow_up'; sessionId: string; message: string }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
   | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
   | { op: 'control'; id: string; action: 'hold' | 'resume' | 'cancel' | 'now' };
@@ -63,6 +65,7 @@ interface RotationFields {
   taskIds?: unknown;
   sessionIds?: unknown;
   op?: unknown;
+  message?: unknown;
   sessionId?: unknown;
   id?: unknown;
   revision?: unknown;
@@ -117,6 +120,8 @@ export function isRotationAction(value: unknown): value is RotationAction {
       return typeof value.enabled === 'boolean' && (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds));
     case 'lock':
       return identifier(value.sessionId) && typeof value.locked === 'boolean' && (value.leaving === undefined || (value.leaving === true && !value.locked));
+    case 'follow_up':
+      return identifier(value.sessionId) && typeof value.message === 'string' && value.message.trim().length > 0 && value.message.length <= 32_000;
     case 'park':
       return identifier(value.sessionId) && (value.park === null || isRotationPark(value.park));
     case 'control':

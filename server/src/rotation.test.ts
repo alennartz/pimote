@@ -36,6 +36,7 @@ async function fixture() {
   const connected = new Set(['Alice', 'Bob']);
   const rotation = new Rotation({
     profiles,
+    scheduleFollowUp: (user, source, workspacePath, message) => profiles.linkFollowUp(user, { sessionId: 'next', workspacePath }, source, message),
     facts: rows,
     tasks: () => activeTasks,
     cleanup: { summary: async () => undefined, affected: async (_path, action) => (action.scope === 'task' ? ['a', 'b'] : [action.sessionId]), commit },
@@ -47,6 +48,39 @@ async function fixture() {
 const archive = { op: 'archive', scope: 'session', sessionId: 'a', revision: 'a1' } as const;
 
 describe('session rotation', () => {
+  it('keeps a fileless follow-up across restart and close, then starts it once on archive', async () => {
+    const { rotation, profiles, events } = await fixture();
+    await rotation.action('Alice', { op: 'follow_up', sessionId: 'a', message: 'Review' });
+    expect(events.some(({ event }) => event.type === 'rotation_advance')).toBe(false);
+    expect((await rotation.snapshot('Alice')).rows.find((row) => row.sessionId === 'next')).toMatchObject({
+      workspacePath: '/repo',
+      phase: 'draft',
+      park: { kind: 'sessions', sessionIds: ['a'] },
+      followUp: 'Review',
+    });
+    await profiles.load();
+    await profiles.gc(new Set(['a', 'b', 'c']));
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await profiles.unlinkAll('a', 'close');
+    expect(start).not.toHaveBeenCalled();
+    expect(profiles.hasFollowUp('next')).toBe(true);
+    await profiles.unlinkAll('a', 'archive');
+    await profiles.unlinkAll('a', 'archive');
+    expect(start).toHaveBeenCalledExactlyOnceWith('Alice', { sessionId: 'next', workspacePath: '/repo' }, 'Review');
+    expect(profiles.hasFollowUp('next')).toBe(false);
+  });
+
+  it('cancels a scheduled prompt on manual unpark', async () => {
+    const { rotation, profiles } = await fixture();
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await rotation.action('Alice', { op: 'follow_up', sessionId: 'a', message: 'Review' });
+    await rotation.action('Alice', { op: 'park', sessionId: 'next', park: null });
+    await profiles.unlinkAll('a', 'archive');
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('orders both queues by the work handoff, not selection; parking is personal and survives restart', async () => {
     const { rotation } = await fixture();
     await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'manual' } });

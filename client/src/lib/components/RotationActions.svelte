@@ -1,5 +1,6 @@
 <script lang="ts">
   import Archive from '@lucide/svelte/icons/archive';
+  import CalendarPlus from '@lucide/svelte/icons/calendar-plus';
   import Check from '@lucide/svelte/icons/check';
   import Clock from '@lucide/svelte/icons/clock';
   import Copy from '@lucide/svelte/icons/copy';
@@ -16,12 +17,14 @@
     dismiss,
     invite,
     confirmDelete,
+    followUp,
     parking,
   }: {
     entry: Entry;
     dismiss: () => void;
     invite: (users: string[]) => void;
     confirmDelete: () => void;
+    followUp: () => void;
     parking: () => void;
   } = $props();
   const id = $derived(entry.id);
@@ -52,7 +55,11 @@
   {/if}
 {/await}
 {#if entry.row}
-  <Button variant="ghost" class={itemClass} onclick={parking}><Clock /> {entry.row.park ? 'Unpark session' : 'Park session'}</Button>
+  <Button variant="ghost" class={itemClass} onclick={followUp}><CalendarPlus /> Schedule follow-up</Button>
+  <Button variant="ghost" class={itemClass} onclick={parking}>
+    <Clock />
+    {entry.row.followUp ? 'Cancel schedule and unpark' : entry.row.park ? 'Unpark session' : 'Park session'}
+  </Button>
 {/if}
 <Button
   variant="ghost"

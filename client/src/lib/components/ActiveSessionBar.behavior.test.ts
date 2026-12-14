@@ -482,6 +482,25 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
   });
 
+  it('schedules from another row with Enter without switching transcripts', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'waiting', 1);
+    add('Source', 'working', 2);
+    sessionRegistry.switchTo('Current');
+    await render((await import('./RotationRail.svelte')).default);
+    button('Source').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
+    await tick();
+    await click('Schedule follow-up');
+    const input = document.querySelector<HTMLTextAreaElement>('[aria-label="Follow-up prompt"]')!;
+    input.value = 'Review implementation';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await tick();
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'follow_up', sessionId: 'Source', message: 'Review implementation' });
+    expect(sessionRegistry.viewedSessionId).toBe('Current');
+    expect(rotation.select).not.toHaveBeenCalled();
+  });
+
   it('copies a session file from its desktop menu', async () => {
     mobile.mockReturnValue(false);
     add('Root', 'working', 4);

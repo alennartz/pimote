@@ -79,7 +79,7 @@ export function rotationView() {
     const entry: Entry = {
       id,
       session,
-      name: getSessionDisplayName(session) ?? session.workspaceName,
+      name: row?.followUp ?? getSessionDisplayName(session) ?? session.workspaceName,
       subtitle,
       row,
       archives: row && !pending.has(id) ? archiveChoices(row) : [],
