@@ -947,11 +947,8 @@
     scroll-behavior: auto;
   }
 
-  @media (forced-colors: none) {
-    .message-list:focus-visible {
-      outline: none;
-      box-shadow: inset 2px 0 color-mix(in oklch, var(--muted-foreground) 50%, transparent);
-    }
+  .message-list:focus-visible {
+    outline: none;
   }
 
   .transcript-row {
