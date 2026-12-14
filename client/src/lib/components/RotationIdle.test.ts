@@ -303,6 +303,14 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   await tick();
   expect(chips()).toHaveLength(2);
   expect(document.querySelector('[aria-label="1 subagent"]')).not.toBeNull();
+
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(380);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(chips()).toHaveLength(3);
+  expect(Array.from(chips(), (chip) => chip.parentElement?.style.gridColumn)).toEqual(['span 1', 'span 1', 'span 2']);
 });
 
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {

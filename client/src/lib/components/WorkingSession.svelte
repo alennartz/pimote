@@ -2,6 +2,7 @@
   import { SvelteMap } from 'svelte/reactivity';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
   import type { Entry } from './rotation-view.js';
+  import { agentGrid } from './agent-grid.js';
   import WorkingAgent from './WorkingAgent.svelte';
 
   let { entry, nodes }: { entry: Entry; nodes: SubagentNodeSnapshot[] } = $props();
@@ -36,15 +37,18 @@
     return { columns: Math.min(n, cols, Math.max(Math.ceil(n / rows), ideal)), visible: n };
   });
   const shown = $derived(children.slice(0, layout.visible));
+  const grid = $derived(shown.length ? agentGrid(shown.length, Math.ceil(shown.length / layout.columns), 78) : null);
   const hidden = $derived(nodes.length - shown.reduce((sum, child) => sum + 1 + (deeper.get(child.path[0]) ?? 0), 0));
 </script>
 
 <div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={width} bind:clientHeight={height}>
   <WorkingAgent {entry} descendants={hidden} />
-  {#if shown.length}
-    <section aria-label={`Subagents of ${entry.name}`} style:grid-template-columns={`repeat(${layout.columns}, minmax(0, 1fr))`}>
-      {#each shown as node (JSON.stringify([node.path, node.incarnation]))}
-        <WorkingAgent {entry} {node} descendants={deeper.get(node.path[0])} />
+  {#if grid}
+    <section aria-label={`Subagents of ${entry.name}`} style:grid-template={grid.tracks}>
+      {#each shown as node, i (JSON.stringify([node.path, node.incarnation]))}
+        <div class="tile" style:grid-column={`span ${grid.spans[i]}`}>
+          <WorkingAgent {entry} {node} descendants={deeper.get(node.path[0])} />
+        </div>
       {/each}
     </section>
   {/if}
@@ -68,12 +72,12 @@
   .expanded.narrow {
     grid-template-rows: minmax(0, 1fr) minmax(30%, max-content);
   }
-  .narrow section {
-    grid-auto-rows: minmax(78px, 1fr);
+  .tile {
+    min-width: 0;
+    min-height: 0;
   }
   section {
     display: grid;
-    grid-auto-rows: minmax(0, 1fr);
     padding: 6px;
     gap: 6px;
   }
