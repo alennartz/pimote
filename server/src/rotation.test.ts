@@ -57,12 +57,12 @@ describe('session rotation', () => {
     expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
     await expect(after.action('Bob', { op: 'lock', sessionId: 'a', locked: true })).rejects.toThrow();
   });
-  it('persists the advance delay per profile and accepts zero for immediate switching', async () => {
+  it('persists the advance delay per profile and defaults to immediate switching', async () => {
     const { rotation } = await fixture();
-    await rotation.action('Alice', { op: 'auto', enabled: true, delaySeconds: 0 });
+    await rotation.action('Alice', { op: 'auto', enabled: true, delaySeconds: 5 });
     const { rotation: after } = await fixture();
-    expect((await after.snapshot('Alice')).delaySeconds).toBe(0);
-    expect((await after.snapshot('Bob')).delaySeconds).toBe(3);
+    expect((await after.snapshot('Alice')).delaySeconds).toBe(5);
+    expect((await after.snapshot('Bob')).delaySeconds).toBe(0);
   });
   it('keeps personal cost colors across restarts and independent auto-advance edits', async () => {
     const { rotation } = await fixture();

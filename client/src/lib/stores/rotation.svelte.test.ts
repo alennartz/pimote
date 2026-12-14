@@ -163,9 +163,18 @@ describe('personal session rotation', () => {
     expect(rotation.idle).toBe(true);
   });
 
-  it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
-    vi.useFakeTimers();
+  it('switches immediately by default', async () => {
     snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'working')] };
+    await rotation.refresh();
+    dispatchHere();
+    await settle();
+    expect(rotation.countingDown).toBe(false);
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('rechecks the destination after a configured countdown', async () => {
+    vi.useFakeTimers();
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'working'), row('b', 'working')] };
     await rotation.refresh();
     dispatchHere();
     await vi.advanceTimersByTimeAsync(2999);

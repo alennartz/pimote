@@ -20,7 +20,7 @@ export interface RotationArchive {
   deadline: number;
   held: boolean;
 }
-export const defaultAdvanceDelay = 3;
+export const defaultAdvanceDelay = 0;
 export function isAdvanceDelay(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 60;
 }
