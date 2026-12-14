@@ -15,6 +15,15 @@
   let dismissed = $state<number>();
   let seconds = $state(0);
 
+  const interaction = $derived(session && visit !== undefined && dismissed !== visit ? lastInteraction(session) : undefined);
+  const reminderMs = $derived(readingTimeMs(interaction?.text ?? ''));
+
+  function readingTimeMs(text: string) {
+    const words = text.match(/\S+/g)?.length ?? 0;
+    const wordsPerMinute = 200;
+    return Math.min(7500, Math.max(5, words) * (60_000 / wordsPerMinute));
+  }
+
   function dismiss() {
     dismissed = visit;
   }
@@ -25,7 +34,7 @@
       dismiss();
       return;
     }
-    const timer = setTimeout(dismiss, 5000);
+    const timer = setTimeout(dismiss, reminderMs);
     return () => clearTimeout(timer);
   });
 
@@ -86,11 +95,11 @@
   {:else if visit !== undefined && dismissed !== visit}
     {#key visit}
       {@const task = rotation.snapshot.tasks.find((item) => item.path === session?.workspacePath)}
-      {@const interaction = lastInteraction(session)}
       {#if interaction?.createdAtMs !== undefined && sessionRegistry.automaticVisitAtMs - interaction.createdAtMs > 60_000}
         <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden p-4">
           <div
             role="status"
+            style:--reminder-duration="{reminderMs}ms"
             class="arrival border-border bg-popover/95 text-popover-foreground relative max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
           >
             <button
@@ -117,7 +126,7 @@
 
 <style>
   .arrival {
-    animation: fade 1s ease-in 4s forwards;
+    animation: fade 300ms ease-in calc(var(--reminder-duration) - 300ms) forwards;
   }
   @keyframes fade {
     to {

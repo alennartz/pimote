@@ -49,8 +49,8 @@ function setMobile(matches: boolean) {
   }
 }
 
-function userMessage(ageMs: number) {
-  return { role: 'user', createdAtMs: Date.now() - ageMs, content: [{ type: 'text' as const, text: 'Include dates' }] };
+function userMessage(ageMs: number, text = 'Include dates') {
+  return { role: 'user', createdAtMs: Date.now() - ageMs, content: [{ type: 'text' as const, text }] };
 }
 
 function setupSession(sessionId = 's1') {
@@ -367,24 +367,36 @@ describe('composer focus on session navigation', () => {
     expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).not.toBeNull();
   });
 
-  it('fades automatic context after five seconds and skips it when a question is open', async () => {
+  it.each([
+    [1500, 'Include dates'],
+    [2400, 'Include dates and totals in the exported CSV'],
+    [7500, 'Include dates '.repeat(30)],
+  ])('dismisses automatic context after %i ms', async (duration, text) => {
     const { default: Transition } = await import('./RotationTransition.svelte');
     vi.useFakeTimers();
     setupSession();
     const target = await render();
     mounted.push(mount(Transition, { target }));
     sessionRegistry.addSession('s2', '/tasks/export', 'Export');
-    sessionRegistry.sessions.s1.messages = [userMessage(61_000)];
-    sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
+    sessionRegistry.sessions.s2.messages = [userMessage(61_000, text)];
     sessionRegistry.switchTo('s2', { automatic: true });
     await settle();
-    await vi.advanceTimersByTimeAsync(4999);
+    await vi.advanceTimersByTimeAsync(duration - 1);
     expect(target.textContent).toContain('Export');
     await vi.advanceTimersByTimeAsync(1);
     expect(target.textContent).not.toContain('Export');
-    requests.add('s1');
-    sessionRegistry.sessions.s1.sessionName = 'Pending question';
-    sessionRegistry.switchTo('s1', { automatic: true });
+  });
+
+  it('skips automatic context when a question is open', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    setupSession();
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
+    sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
+    requests.add('s2');
+    sessionRegistry.sessions.s2.sessionName = 'Pending question';
+    sessionRegistry.switchTo('s2', { automatic: true });
     await settle();
     expect(target.textContent).not.toContain('Pending question');
   });
