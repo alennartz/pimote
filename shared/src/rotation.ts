@@ -1,5 +1,21 @@
 export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done';
-export type RotationPark = { kind: 'manual' } | { kind: 'until'; at: number } | { kind: 'tasks'; taskIds: Array<string> } | { kind: 'sessions'; sessionIds: Array<string> };
+export type RotationPark =
+  | { kind: 'manual' }
+  | { kind: 'until'; at: number }
+  | { kind: 'tasks'; taskIds: Array<string> }
+  | { kind: 'sessions'; sessionIds: Array<string> }
+  | { kind: 'mixed'; sessionIds: Array<string>; taskIds: Array<string> };
+
+export function archivePark(sessionIds: Array<string>, taskIds: Array<string>): RotationPark | undefined {
+  if (sessionIds.length && taskIds.length) {
+    return { kind: 'mixed', sessionIds, taskIds };
+  }
+  if (sessionIds.length) {
+    return { kind: 'sessions', sessionIds };
+  }
+  return taskIds.length ? { kind: 'tasks', taskIds } : undefined;
+}
+
 export interface RotationFact {
   phase: RotationPhase;
   since: number;
@@ -83,6 +99,10 @@ function identifier(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 512;
 }
 
+function dependencyIds(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.length > 0 && value.length <= 100 && value.every(identifier);
+}
+
 export function isRotationPark(value: unknown): value is RotationPark {
   if (!record(value)) {
     return false;
@@ -94,10 +114,11 @@ export function isRotationPark(value: unknown): value is RotationPark {
     case 'until':
       return keys === 2 && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at > 0 && value.at <= 8_640_000_000_000_000;
     case 'sessions':
-    case 'tasks': {
-      const ids = value.kind === 'sessions' ? value.sessionIds : value.taskIds;
-      return keys === 2 && Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every(identifier);
-    }
+      return keys === 2 && dependencyIds(value.sessionIds);
+    case 'tasks':
+      return keys === 2 && dependencyIds(value.taskIds);
+    case 'mixed':
+      return keys === 3 && dependencyIds(value.sessionIds) && dependencyIds(value.taskIds);
     default:
       return false;
   }

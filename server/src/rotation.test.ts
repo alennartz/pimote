@@ -115,6 +115,35 @@ describe('session rotation', () => {
     await after.profiles.unlinkAll('c', 'archive');
     expect(await parked()).toBeUndefined();
   });
+  it.each(['sessions', 'tasks'])('waits for all mixed dependencies across restart when %s are archived first', async (first) => {
+    const { rotation } = await fixture();
+    const park = { kind: 'mixed' as const, sessionIds: ['b', 'c'], taskIds: ['other'] };
+    const action = { op: 'park', sessionId: 'a', park } as const;
+    expect(isPimoteCommandEnvelope({ type: 'rotation_action', action })).toBe(true);
+    await expect(rotation.action('Alice', { ...action, park: { ...action.park, sessionIds: ['a'] } })).rejects.toThrow();
+    await expect(rotation.action('Alice', { ...action, park: { ...action.park, taskIds: ['missing'] } })).rejects.toThrow();
+    await rotation.action('Alice', action);
+    const after = await fixture();
+    const parked = async () => (await after.rotation.snapshot('Alice')).rows.find((row) => row.sessionId === 'a')?.park;
+    expect(await parked()).toEqual(park);
+    await after.profiles.unlinkAll('b', 'archive');
+    expect(await parked()).toEqual({ ...park, sessionIds: ['c'] });
+    const archiveTask = async () => {
+      const old = after.activeTasks.splice(0);
+      await after.rotation.tasksChanged();
+      after.activeTasks.push(...old);
+    };
+    if (first === 'sessions') {
+      await after.profiles.unlinkAll('c', 'archive');
+      expect(await parked()).toEqual({ kind: 'tasks', taskIds: ['other'] });
+      await archiveTask();
+    } else {
+      await archiveTask();
+      expect(await parked()).toEqual({ kind: 'sessions', sessionIds: ['c'] });
+      await after.profiles.unlinkAll('c', 'archive');
+    }
+    expect(await parked()).toBeUndefined();
+  });
   it('wakes for elapsed time or after the final selected task is archived', async () => {
     const { rotation, events, activeTasks } = await fixture();
     await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'until', at: Date.now() + 1000 } });
@@ -204,6 +233,8 @@ describe('session rotation', () => {
       { op: 'preferences', costBands: [3, 2, 4, 5] },
       { op: 'park', sessionId: 'b', park: { kind: 'manual', surplus: { ignored: true } } },
       { op: 'park', sessionId: 'b', park: { kind: 'tasks', taskIds: [] } },
+      { op: 'park', sessionId: 'b', park: { kind: 'mixed', taskIds: ['other'], sessionIds: [] } },
+      { op: 'park', sessionId: 'b', park: { kind: 'mixed', taskIds: [null], sessionIds: ['a'] } },
       { op: 'lock', sessionId: 'a', locked: 1 },
       null,
     ]) {

@@ -184,6 +184,37 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
   });
 
+  it.each(['mobile', 'desktop'])('keeps independent session and task selections when switching tabs on %s', async (device) => {
+    mobile.mockReturnValue(device === 'mobile');
+    add('Review', 'waiting', 1);
+    add('Build', 'working', 2);
+    rotation.snapshot.tasks = [{ id: 'Build', name: 'Docs', primary: '/repo', path: '/docs' }];
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    if (mobile()) {
+      await swipe('Lock session', 0, -50);
+    } else {
+      await click('Park session');
+    }
+    const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
+    checkbox().click();
+    await tick();
+    await click('Tasks');
+    expect(checkbox().checked).toBe(false);
+    checkbox().click();
+    await tick();
+    await click('Sessions (1)');
+    expect(checkbox().checked).toBe(true);
+    expect(button('Tasks (1)')).toBeDefined();
+    expect(document.body.textContent).toContain('Unpark after archiving: 1 session and 1 task.');
+    await click('Park until archived');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({
+      op: 'park',
+      sessionId: 'Review',
+      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: ['Build'] },
+    });
+  });
+
   it('parks until another session in the same task is archived', async () => {
     add('Review', 'waiting', 1, { task });
     add('Build', 'working', 2, { task });
