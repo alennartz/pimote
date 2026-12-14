@@ -16,7 +16,6 @@
   import SessionItem from '#lib/components/SessionItem.svelte';
   import { rotationGesture } from '#lib/components/rotation-gesture.js';
   import { Button } from '#lib/components/ui/button/index.js';
-  import { formatRelativeTime } from '#lib/format-relative-time.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import { showHome } from '#lib/home/navigation.svelte.js';
   import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
@@ -96,7 +95,6 @@
             · <span class="text-status-connected font-medium">Ready</span>{/if}
         </span>
       </span>
-      <span class="text-muted-foreground w-16 shrink-0 text-right text-xs max-md:hidden">{formatRelativeTime(new Date(task.lastActivity).toISOString())}</span>
     </button>
     {#if archived}
       <button
