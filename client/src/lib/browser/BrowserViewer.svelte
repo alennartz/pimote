@@ -234,6 +234,7 @@
       {stream}
       {name}
       {connect}
+      {resize}
       {mode}
       {pick}
       selected={draft?.capture.name === name && draft.capture.url === stream.url ? selection : undefined}
