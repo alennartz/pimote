@@ -512,7 +512,7 @@
     <!-- Custom message (extension-injected, e.g. subagent results) -->
     <div class="message custom-message">
       <div class="custom-body" bind:this={customRootEl}>
-        <button type="button" class="custom-header" aria-expanded={!customCollapsed} onclick={() => (customCollapsed = !customCollapsed)}>
+        <button type="button" class="custom-header transcript-disclosure" aria-expanded={!customCollapsed} onclick={() => (customCollapsed = !customCollapsed)}>
           <ChevronRight class="shrink-0 transition-transform duration-150 {!customCollapsed ? 'rotate-90' : ''}" size={14} />
           <span class="custom-label">[{streaming ? 'custom' : 'customType' in message ? (message.customType ?? 'custom') : 'custom'}]</span>
           {#if !streaming && customNeedsCollapse}
@@ -538,7 +538,7 @@
 {:else if message.role === 'system'}
   <!-- System prompt bookkeeping (pi 0.87+): collapsed chip over named prompt-section deltas. -->
   <div class="message system-chip">
-    <button class="system-chip-header" onclick={() => (systemExpanded = !systemExpanded)}>
+    <button class="system-chip-header transcript-disclosure" onclick={() => (systemExpanded = !systemExpanded)}>
       {#if systemExpanded}
         <ChevronDown size={12} />
       {:else}
@@ -567,7 +567,7 @@
 {:else if message.role === 'branchSummary' || message.role === 'compactionSummary'}
   <!-- Compaction and branch summaries: collapsed chip over the summary text. -->
   <div class="message system-chip">
-    <button class="system-chip-header" onclick={() => (summaryExpanded = !summaryExpanded)}>
+    <button class="system-chip-header transcript-disclosure" onclick={() => (summaryExpanded = !summaryExpanded)}>
       {#if summaryExpanded}
         <ChevronDown size={12} />
       {:else}
@@ -592,6 +592,7 @@
 <style>
   /* One column at every width: the speaker row sits above the content. */
   .message {
+    --transcript-indent: 20px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -604,25 +605,14 @@
     padding: 6px 0;
   }
 
-  .system-chip-header {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: none;
-    background: transparent;
-    color: var(--muted-foreground, var(--foreground));
-    font-size: 12px;
-    cursor: pointer;
-    padding: 2px 0;
-    text-align: left;
-  }
-
   .system-chip-body {
-    margin-left: 18px;
+    margin-inline-start: var(--transcript-indent);
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     gap: 8px;
-    font-size: 12px;
+    font-size: 0.875rem;
     max-width: 100%;
   }
 
@@ -768,8 +758,9 @@
     margin-bottom: 8px;
     border-left: 3px solid var(--error-accent);
     background: color-mix(in oklch, var(--error-surface) 55%, transparent);
-    border-radius: 4px;
-    padding: 8px 10px;
+    border-radius: 4px 10px 10px 4px;
+    padding: 10px 14px;
+    overflow-wrap: anywhere;
   }
 
   .assistant-error-header {
@@ -777,9 +768,8 @@
     align-items: center;
     gap: 6px;
     color: var(--error-foreground);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
-    text-transform: lowercase;
   }
 
   .assistant-error-summary {
@@ -800,8 +790,10 @@
   .user-body {
     background: var(--secondary);
     padding: 10px 14px;
-    border-radius: 12px;
-    border-top-left-radius: 4px;
+    width: fit-content;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    border-radius: 4px 12px 12px 12px;
   }
 
   .user-text {
@@ -818,59 +810,21 @@
     margin-top: 8px;
   }
 
-  @media (min-width: 48rem) {
-    .user-body {
-      width: fit-content;
-      max-width: 100%;
-      overflow-wrap: anywhere;
-    }
+  .own .user-icon-col {
+    flex-direction: row-reverse;
+  }
 
-    .own .user-icon-col {
-      flex-direction: row-reverse;
-    }
+  .own .message-icon.user-icon:not(button),
+  .own .user-body {
+    margin-inline-start: auto;
+  }
 
-    .own .message-icon.user-icon:not(button),
-    .own .user-body {
-      margin-inline-start: auto;
-    }
+  .own .user-body {
+    border-radius: 12px 4px 12px 12px;
+  }
 
-    .own .user-body {
-      border-radius: 12px 4px 12px 12px;
-    }
-
-    .own .message-images {
-      justify-content: flex-end;
-    }
-
-    .system-chip-header,
-    .custom-header {
-      min-height: 32px;
-      border-radius: 6px;
-      font-size: 0.8125rem;
-    }
-
-    .system-chip-header:hover,
-    .custom-header:hover {
-      background: var(--muted);
-    }
-
-    .system-chip-body {
-      margin-inline-start: 20px;
-      padding-inline-start: 14px;
-      border-inline-start: 1px solid var(--border);
-      font-size: 0.875rem;
-    }
-
-    .assistant-error {
-      border-radius: 4px 10px 10px 4px;
-      padding: 10px 14px;
-      overflow-wrap: anywhere;
-    }
-
-    .assistant-error-header {
-      font-size: 0.8125rem;
-      text-transform: none;
-    }
+  .own .message-images {
+    justify-content: flex-end;
   }
 
   .system-message {
@@ -955,18 +909,9 @@
   }
 
   .custom-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 6px 10px;
-    background: none;
-    border: none;
-    cursor: pointer;
+    padding-inline: 10px;
     color: var(--custom-foreground);
-    font-size: 0.75rem;
     font-weight: 600;
-    text-align: left;
   }
 
   .custom-header:hover {

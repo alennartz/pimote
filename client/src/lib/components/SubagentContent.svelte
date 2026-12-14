@@ -335,7 +335,7 @@
       {@render errorNote()}
     </div>
   {:else}
-    <div class="subagent-header">
+    <div class="subagent-header transcript-disclosure">
       <button
         type="button"
         class="subagent-header-toggle"
@@ -569,29 +569,15 @@
 
 <style>
   .subagent-card {
+    --rule: color-mix(in srgb, var(--border) 60%, transparent);
     min-width: 0;
-    margin: 0.25em 0;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    font-size: 0.9rem;
+    margin: 6px 0;
+    font-size: 0.875rem;
   }
 
   .subagent-header {
     position: relative;
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border: none;
-    background: var(--surface-raised);
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 0.8rem;
-    text-align: left;
-    transition: background-color 0.15s;
+    padding-block: 4px;
   }
 
   .subagent-header-toggle {
@@ -635,27 +621,6 @@
 
   .subagent-card.embedded {
     margin: 0;
-    border: 0;
-    border-radius: 0;
-  }
-
-  .embedded[data-expanded='true'] {
-    background: var(--surface-sunken);
-  }
-
-  @media (width < 48rem) {
-    .subagent-card:not(.embedded)[data-subagent-kind='completion'] {
-      border-left: 3px solid var(--custom-accent);
-      background: color-mix(in oklch, var(--custom-surface) 40%, transparent);
-    }
-
-    .subagent-card:not(.embedded)[data-subagent-kind='completion'] .subagent-header {
-      background: color-mix(in oklch, var(--custom-surface) 55%, transparent);
-    }
-  }
-
-  .subagent-header:hover {
-    background: var(--surface-hover);
   }
 
   :global(.subagent-chevron) {
@@ -669,13 +634,8 @@
 
   .embedded .subagent-header {
     height: var(--call-row-height);
-    padding: 0 11px;
-    background: transparent;
-  }
-
-  .embedded .subagent-header:hover,
-  .embedded[data-expanded='true'] .subagent-header {
-    background: var(--surface-hover);
+    min-height: 0;
+    padding: 0 6px 0 1px;
   }
 
   .embedded :global(.subagent-chevron) {
@@ -711,12 +671,13 @@
   }
 
   .subagent-name {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     color: var(--foreground);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    font-variant-ligatures: none;
-    font-weight: 500;
+    font: 500 0.875rem/1.5 var(--font-sans, sans-serif);
   }
 
   .subagent-detail {
@@ -746,7 +707,6 @@
     margin-left: auto;
     color: var(--muted-foreground);
     font-size: 0.75rem;
-    font-style: italic;
     white-space: nowrap;
   }
 
@@ -777,28 +737,20 @@
 
   .subagent-body {
     min-width: 0;
-    padding: 6px 12px;
-    border-top: 1px solid var(--border);
-    background: var(--surface-sunken);
+    padding: 3px 0 4px var(--transcript-indent, 20px);
   }
 
   .embedded .subagent-body {
-    margin: 0 11px 9px;
-    border-top: 0;
-    border-inline-start: 2px solid var(--avatar-bg);
+    padding-inline-start: 0;
   }
 
   .subagent-child,
   .subagent-agent-block {
     min-width: 0;
-    padding: 0.3rem 0;
   }
 
-  .subagent-child + .subagent-child,
   .subagent-agent-block + .subagent-agent-block {
     margin-top: 0.45rem;
-    padding-top: 0.55rem;
-    border-top: 1px solid var(--border);
   }
 
   .subagent-agent-row {
@@ -904,12 +856,6 @@
     color: var(--status-error);
   }
 
-  .subagent-card:not(.embedded):is([data-subagent-kind='board_post'], [data-subagent-kind='board_mention']) {
-    border: none;
-    border-radius: 0;
-    padding: 0;
-  }
-
   .board-notice {
     border-left: 3px solid var(--custom-accent);
     background: color-mix(in oklch, var(--custom-surface) 50%, transparent);
@@ -951,132 +897,92 @@
     text-decoration: underline;
   }
 
-  @media (min-width: 48rem) {
-    .subagent-card:not(.embedded) {
-      --rule: color-mix(in srgb, var(--border) 60%, transparent);
-      margin: 6px 0;
-      border: 0;
-      border-radius: 0;
-      overflow: visible;
-      font-size: 0.875rem;
-    }
+  .subagent-status.quiet {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 
-    .subagent-card:not(.embedded) .subagent-header {
-      padding: 4px 0;
-      min-height: 34px;
-      gap: 6px;
-      border-radius: 7px;
-      background: none;
-      transition: none;
-    }
+  .subagent-card[data-subagent-kind='delegation'] .subagent-body,
+  .subagent-board-posts {
+    display: grid;
+    gap: 10px;
+    margin: 4px 0 5px 26px;
+    padding: 2px 0 2px 15px;
+    border-left: 1px solid var(--rule);
+  }
 
-    .subagent-card:not(.embedded) .subagent-header:hover {
-      background: var(--muted);
-    }
+  .subagent-board-posts {
+    margin-left: 6px;
+  }
 
-    .subagent-card:not(.embedded) .subagent-name {
-      font: 500 0.875rem/1.5 var(--font-sans, sans-serif);
-    }
+  .subagent-child {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    color: color-mix(in srgb, var(--foreground) 85%, transparent);
+  }
 
-    .subagent-status.quiet {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
+  .subagent-child .subagent-agent-row {
+    min-width: 86px;
+    max-width: 40%;
+    flex: none;
+    margin: 0;
+  }
 
-    .subagent-status {
-      font-style: normal;
-    }
+  .subagent-board-posts .subagent-agent-block {
+    margin: 0;
+    padding: 0;
+  }
 
-    .subagent-card:not(.embedded) .subagent-body {
-      padding: 3px 0 4px 20px;
-      background: none;
-      border: 0;
-    }
+  .subagent-await-activity {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: color-mix(in srgb, var(--foreground) 70%, transparent);
+  }
 
-    .subagent-card:not(.embedded)[data-subagent-kind='delegation'] .subagent-body,
-    .subagent-board-posts {
-      display: grid;
-      gap: 10px;
-      margin: 4px 0 5px 26px;
-      padding: 2px 0 2px 15px;
-      border-left: 1px solid var(--rule);
-    }
+  .subagent-card :global(.agent-chip) {
+    color: var(--primary);
+    border: 0;
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+    padding: 3px 8px;
+    font-size: 0.75rem;
+    line-height: 18px;
+    font-weight: 500;
+  }
 
-    .subagent-board-posts {
-      margin-left: 6px;
-    }
+  .subagent-card :global(.agent-chip-glyph) {
+    color: inherit;
+  }
 
-    .subagent-card:not(.embedded) .subagent-child {
-      display: flex;
-      align-items: baseline;
-      gap: 12px;
-      padding: 0;
-      margin: 0;
-      border: 0;
-      color: color-mix(in srgb, var(--foreground) 85%, transparent);
-    }
+  .subagent-card :global(.agent-chip[data-agent-state='errored']),
+  .subagent-card :global(.agent-chip[data-agent-state='dead']) {
+    color: var(--status-error);
+  }
 
-    .subagent-child .subagent-agent-row {
-      min-width: 86px;
-      max-width: 40%;
-      flex: none;
-      margin: 0;
-    }
-
-    .subagent-agent-block + .subagent-agent-block {
-      border: 0;
-      padding-top: 0;
-    }
-
-    .subagent-board-posts .subagent-agent-block {
-      margin: 0;
-      padding: 0;
-    }
-
-    .subagent-await-activity {
-      margin: 0;
-      font-size: 0.875rem;
-      line-height: 1.6;
-      color: color-mix(in srgb, var(--foreground) 70%, transparent);
-    }
-
-    .subagent-card :global(.agent-chip) {
-      color: var(--primary);
-      border: 0;
-      background: color-mix(in srgb, var(--primary) 14%, transparent);
-      padding: 3px 8px;
-      font-size: 0.75rem;
-      line-height: 18px;
-      font-weight: 500;
-    }
-
-    .subagent-card :global(.agent-chip-glyph) {
-      color: inherit;
-    }
-
-    .subagent-card :global(.agent-chip[data-agent-state='errored']),
-    .subagent-card :global(.agent-chip[data-agent-state='dead']) {
-      color: var(--status-error);
-    }
-
-    .subagent-identity-button:hover :global(.agent-chip) {
-      background: color-mix(in srgb, var(--primary) 26%, transparent);
-    }
+  .subagent-identity-button:hover :global(.agent-chip) {
+    background: color-mix(in srgb, var(--primary) 26%, transparent);
   }
 
   @media (max-width: 640px) {
     .subagent-header {
       gap: 5px;
-      padding-inline: 8px;
     }
 
     .subagent-status {
       font-size: 0.7rem;
     }
 
+    .subagent-child {
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .subagent-child :global(.subagent-text-section) {
+      flex-basis: 100%;
+    }
     .subagent-lifecycle-row {
       flex-wrap: wrap;
     }

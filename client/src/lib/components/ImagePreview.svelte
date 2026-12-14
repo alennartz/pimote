@@ -276,22 +276,15 @@
     max-width: 100%;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    border-radius: 12px;
     background: var(--surface-sunken);
     cursor: zoom-in;
   }
 
-  @media (min-width: 48rem) {
-    .image-preview {
-      border-color: color-mix(in srgb, var(--border) 60%, transparent);
-      border-radius: 12px;
-    }
-
-    .image-preview:hover,
-    .image-preview:focus-visible {
-      border-color: var(--primary);
-    }
+  .image-preview:hover,
+  .image-preview:focus-visible {
+    border-color: var(--primary);
   }
 
   .image-preview img {

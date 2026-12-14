@@ -95,9 +95,9 @@
 
 {#if shouldRender}
   <div class="thinking-block" bind:this={rootEl}>
-    <button class="thinking-header" aria-expanded={expanded} onclick={() => setExpanded(!expanded)}>
+    <button class="thinking-header transcript-disclosure" aria-expanded={expanded} onclick={() => setExpanded(!expanded)}>
       <ChevronRight class="shrink-0 transition-transform duration-150 {expanded ? 'rotate-90' : ''}" size={14} />
-      <BrainCircuit size={14} class="md:text-primary shrink-0" />
+      <BrainCircuit size={14} class="text-primary shrink-0" />
       <span class="thinking-label">
         {streaming ? 'Thinking…' : 'Thought process'}
       </span>
@@ -121,35 +121,10 @@
 {/if}
 
 <style>
-  .thinking-block {
-    margin: 0.25em 0;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-
-  .thinking-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 6px 10px;
-    background: var(--surface-raised);
-    color: var(--muted-foreground);
-    font-size: 0.8rem;
-    cursor: pointer;
-    border: none;
-    text-align: left;
-    transition: background-color 0.15s;
-  }
-
-  .thinking-header:hover {
-    background: var(--surface-hover);
-  }
-
   .thinking-label {
     flex-shrink: 0;
-    font-style: italic;
+    color: var(--foreground);
+    font-weight: 500;
   }
 
   .thinking-preview {
@@ -168,6 +143,7 @@
     margin-left: auto;
     font-size: 0.75rem;
     opacity: 0.7;
+    padding-inline-end: 8px;
   }
 
   .streaming-dot {
@@ -188,69 +164,29 @@
     }
   }
 
+  .thinking-block {
+    margin: 5px 0 8px;
+  }
+
+  .thinking-header[aria-expanded='true'] .thinking-preview {
+    display: none;
+  }
+
   .thinking-content {
-    padding: 8px 12px;
-    background: var(--surface-sunken);
-    border-top: 1px solid var(--border);
-    max-height: min(42dvh, 24rem);
+    margin: 5px 0 14px var(--transcript-indent, 20px);
     overflow: hidden auto;
+    padding: 0 12px 0 14px;
+    border: none;
+    border-inline-start: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    background: transparent;
+    max-height: min(320px, 70dvh);
   }
 
   .thinking-text {
     margin: 0;
     white-space: pre-wrap;
-    word-wrap: break-word;
-    font-size: 0.8rem;
-    line-height: 1.5;
-    color: var(--muted-foreground);
-    font-family: var(--font-mono);
-    font-variant-ligatures: none;
-  }
-
-  @media (min-width: 48rem) {
-    .thinking-block {
-      margin: 5px 0 8px;
-      border: 0;
-    }
-
-    .thinking-header {
-      padding: 6px 0;
-      border-radius: 6px;
-      min-height: 32px;
-      background: transparent;
-      transition: none;
-    }
-
-    .thinking-header:hover {
-      background: var(--muted);
-    }
-
-    .thinking-label {
-      color: var(--foreground);
-      font-weight: 500;
-      font-style: normal;
-    }
-
-    .thinking-header[aria-expanded='true'] .thinking-preview {
-      display: none;
-    }
-
-    .thinking-word-count {
-      padding-inline-end: 8px;
-    }
-
-    .thinking-content {
-      margin: 5px 0 14px 20px;
-      padding: 0 12px 0 14px;
-      border: none;
-      border-inline-start: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-      background: transparent;
-      max-height: min(320px, 70dvh);
-    }
-
-    .thinking-text {
-      font: 400 0.875rem/1.6 var(--font-sans, sans-serif);
-      color: color-mix(in srgb, var(--foreground) 77%, transparent);
-    }
+    overflow-wrap: anywhere;
+    font: 400 0.875rem/1.6 var(--font-sans, sans-serif);
+    color: color-mix(in srgb, var(--foreground) 77%, transparent);
   }
 </style>

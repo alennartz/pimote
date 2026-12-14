@@ -302,11 +302,7 @@
 
 {#snippet collapseButton()}
   <button class="panel-collapse" aria-label={collapsed ? 'Expand' : 'Collapse'} aria-expanded={!collapsed} onclick={toggleCollapsed}>
-    {#if mobile}
-      <span class="text-xl leading-none">{collapsed ? '▾' : '▴'}</span>
-    {:else}
-      <ChevronDown size={17} class={collapsed ? 'rotate-180' : ''} aria-hidden="true" />
-    {/if}
+    <ChevronDown size={17} class={collapsed ? 'rotate-180' : ''} aria-hidden="true" />
   </button>
 {/snippet}
 
@@ -349,7 +345,6 @@
     })}
     <div
       class="inline-select-panel"
-      class:desktop-editable={desktopNotes}
       class:collapsed
       tabindex="0"
       role="dialog"
@@ -372,7 +367,9 @@
         </span>
         <div class="panel-header-actions">
           {@render collapseButton()}
-          <button class="panel-cancel" class:editor-cancel={editor} onclick={handleCancel}>{current.question ? 'Cancel' : editor ? 'Cancel question' : 'Esc to cancel'}</button>
+          <button class="panel-cancel" class:editor-cancel={editor} onclick={handleCancel}>
+            {current.question ? 'Cancel' : editor ? 'Cancel question' : mobile ? 'Cancel' : 'Esc to cancel'}
+          </button>
         </div>
       </div>
       {#if !collapsed}
@@ -538,7 +535,7 @@
         <span class="panel-title">{current.title ?? 'Confirm'}</span>
         <div class="panel-header-actions">
           {@render collapseButton()}
-          <button class="panel-cancel" onclick={handleCancel}>Esc to cancel</button>
+          <button class="panel-cancel" onclick={handleCancel}>{mobile ? 'Cancel' : 'Esc to cancel'}</button>
         </div>
       </div>
       {#if !collapsed}
@@ -563,13 +560,15 @@
 
 <style>
   .inline-select-panel {
-    border-top: 1px solid var(--border);
-    background: var(--background);
-    padding: 12px 16px;
+    --quiet: color-mix(in srgb, var(--foreground) 68%, transparent);
+    width: 100%;
+    padding: 13px 12px 11px;
+    border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+    border-bottom: 0;
+    border-radius: 19px 19px 0 0;
+    background: var(--surface-sunken);
+    overflow-wrap: anywhere;
     outline: none;
-  }
-
-  .desktop-editable {
     max-height: 65dvh;
     overflow-y: auto;
     scroll-padding-block: 12px;
@@ -585,21 +584,24 @@
     align-items: center;
     justify-content: space-between;
     margin-bottom: 8px;
+    gap: 6px;
+    padding: 0 6px 0 5px;
   }
 
   .panel-title {
-    font-size: 0.875rem;
+    min-width: 0;
+    font-size: 1rem;
+    line-height: 1.45;
     font-weight: 600;
     color: var(--foreground);
   }
 
   .panel-cancel {
     font-size: 0.7rem;
-    color: var(--muted-foreground);
+    color: var(--quiet);
     background: none;
     border: none;
     cursor: pointer;
-    opacity: 0.7;
     padding: 2px 6px;
     border-radius: 4px;
   }
@@ -616,27 +618,19 @@
   .panel-header-actions {
     display: flex;
     align-items: center;
-    gap: 4px;
+    flex: none;
+    flex-direction: row-reverse;
+    gap: 10px;
   }
 
   .panel-collapse {
+    display: grid;
+    place-items: center;
     color: var(--muted-foreground);
-    background: none;
-    border: 1px solid var(--border);
     cursor: pointer;
-    opacity: 0.9;
-    min-width: 36px;
-    min-height: 36px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4px 10px;
-    border-radius: 6px;
-  }
-
-  .panel-collapse:hover {
-    opacity: 1;
-    background: var(--accent);
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: 7px;
   }
 
   .panel-title-meta {
@@ -675,28 +669,19 @@
     align-items: flex-start;
     gap: 10px;
     width: 100%;
-    padding: 8px 10px;
-    border-radius: 8px;
+    padding: 7px 10px;
+    border-radius: 10px;
     border: 1px solid transparent;
     background: none;
     text-align: left;
     font-size: 0.875rem;
     cursor: pointer;
-    transition:
-      background-color 0.1s,
-      border-color 0.1s;
     color: var(--foreground);
   }
 
   .other-option {
     min-height: 44px;
     align-items: center;
-  }
-
-  .select-option:hover,
-  .select-option.highlighted {
-    background: var(--accent);
-    border-color: var(--border);
   }
 
   .desktop-note-row {
@@ -748,18 +733,12 @@
     width: 22px;
     height: 22px;
     border-radius: 6px;
-    background: var(--secondary);
+    background: color-mix(in srgb, var(--foreground) 9%, transparent);
     color: var(--muted-foreground);
     font-size: 0.75rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1;
-  }
-
-  .select-option:hover .option-number,
-  .select-option.highlighted .option-number {
-    background: var(--chart-3);
-    color: var(--primary-foreground);
   }
 
   .option-body {
@@ -793,8 +772,8 @@
   }
 
   .option-desc {
-    font-size: 0.8rem;
-    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    color: var(--quiet);
     line-height: 1.4;
   }
 
@@ -851,9 +830,9 @@
     align-items: center;
     gap: 6px;
     padding-top: 8px;
-    font-size: 0.7rem;
-    color: var(--muted-foreground);
-    opacity: 0.7;
+    font-size: 11px;
+    color: color-mix(in srgb, var(--foreground) 75%, transparent);
+    padding-left: 6px;
   }
 
   .editor-hint {
@@ -862,9 +841,7 @@
   }
 
   .panel-hint kbd {
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--secondary);
+    padding: 0 2px;
     font-family: inherit;
     font-size: 0.65rem;
   }
@@ -873,95 +850,55 @@
     opacity: 0.5;
   }
 
-  @media (min-width: 48rem) {
+  .annotate-shortcut,
+  .other-shortcut {
+    color: var(--quiet);
+  }
+
+  @media (width < 48rem) {
     .inline-select-panel {
-      --quiet: color-mix(in srgb, var(--foreground) 68%, transparent);
-      width: 100%;
-      padding: 13px 12px 11px;
-      border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
-      border-bottom: 0;
-      border-radius: 19px 19px 0 0;
-      background: var(--surface-sunken);
-      overflow-wrap: anywhere;
+      padding: 8px;
+      max-height: min(55dvh, 26rem);
+      border-radius: 14px;
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+      margin-bottom: 8px;
     }
-
-    .panel-header {
-      padding: 0 6px 0 5px;
-    }
-
-    .panel-title {
-      font-size: 16px;
-      line-height: 1.45;
-    }
-
     .panel-header-actions {
-      flex: none;
-      flex-direction: row-reverse;
-      gap: 10px;
+      gap: 2px;
     }
-
-    .panel-collapse {
-      min-width: 28px;
-      min-height: 28px;
-      padding: 0;
-      border: 0;
-      border-radius: 7px;
-    }
-
+    .panel-collapse,
     .panel-cancel,
-    .option-desc,
-    .annotate-shortcut,
-    .other-shortcut {
-      color: var(--quiet);
-    }
-
-    .panel-cancel,
-    .panel-hint {
-      opacity: 1;
-    }
-
-    .panel-hint {
-      color: color-mix(in srgb, var(--foreground) 75%, transparent);
-      padding-left: 6px;
-      font-size: 11px;
-    }
-
-    .panel-hint kbd {
-      padding: 0 2px;
-      background: none;
-    }
-
     .select-option {
-      padding-block: 7px;
-      border-radius: 10px;
+      min-height: 44px;
     }
+    .panel-collapse {
+      min-width: 44px;
+    }
+    .panel-hint {
+      display: none;
+    }
+    .panel-title {
+      font-size: 0.9375rem;
+    }
+  }
 
-    .option-desc {
-      font-size: 12px;
-    }
+  .select-option:focus-visible {
+    outline: none;
+  }
 
-    .select-option:focus-visible {
-      outline: none;
-    }
+  .desktop-note-row:is(:hover, :focus-within, :has(.highlighted)),
+  .select-option:is(:hover, .highlighted, :focus-visible),
+  .panel-collapse:hover {
+    background: var(--muted);
+    border-color: transparent;
+  }
 
-    .desktop-note-row:is(:hover, :focus-within, :has(.highlighted)),
-    .select-option:is(:hover, .highlighted, :focus-visible),
-    .panel-collapse:hover {
-      background: var(--muted);
-      border-color: transparent;
-    }
+  .desktop-note-row .select-option {
+    background: none;
+  }
 
-    .desktop-note-row .select-option {
-      background: none;
-    }
-
-    .option-number {
-      background: color-mix(in srgb, var(--foreground) 9%, transparent);
-    }
-
-    .select-option:is(:hover, .highlighted, :focus-visible) .option-number {
-      background: var(--primary);
-      color: var(--primary-foreground);
-    }
+  .select-option:is(:hover, .highlighted, :focus-visible) .option-number {
+    background: var(--primary);
+    color: var(--primary-foreground);
   }
 </style>

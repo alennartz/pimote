@@ -138,7 +138,7 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 `client/src/routes/sessions/[sessionId]/+page.svelte` centers the desktop draft composer and docks it below the conversation once work starts. `StatusBar.svelte` hosts session identity, rotation controls, cost and Git preview; `InputBar.svelte` owns message delivery and the desktop model, thinking and usage controls. `ComposerTools.svelte` opens attachment, file and command pickers. `RotationParking.svelte` selects session and task dependencies on both desktop and mobile.
 
-`Message.svelte` routes transcript blocks. `ToolCall.svelte` and `CodemodeCallList.svelte` share `ToolCallBody.svelte` for top-level and nested previews, with desktop bounds owned by `CollapsibleText.svelte`. `SubagentContent.svelte` presents delegation, usage and board activity. `InlineSelect.svelte` handles live questions and `QuestionResult.svelte` displays their outcomes.
+`Message.svelte` routes transcript blocks. `ToolCall.svelte` and `CodemodeCallList.svelte` share `ToolCallBody.svelte` for top-level and nested previews, with shared preview limits owned by `CollapsibleText.svelte`. `SubagentContent.svelte` presents delegation, usage and board activity. `InlineSelect.svelte` handles live questions and `QuestionResult.svelte` displays their outcomes.
 
 `client/src/lib/components/Dashboard.svelte` combines inline Home search, Manager submission, Apps and the virtualized primary directory. `client/src/lib/workspaces/` owns the task list, cleanup, creation and checkout pickers. `client/src/lib/launcher/` and `GlobalLauncher.svelte` own Mod+K search, selection and scoped actions. `client/src/lib/home/` shares the menu, activity summary and navigation targets.
 

@@ -244,7 +244,6 @@
       {/if}
       <RotationTransition />
     </div>
-    {#if isMobileViewport()}<InlineSelect />{/if}
     <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
       {#if draft}
         <h1>What are we working on?</h1>
@@ -253,7 +252,7 @@
       <ActiveSessionBar />
       <InputBar {draft}>
         {#snippet beforeComposer()}
-          {#if !isMobileViewport()}<InlineSelect />{/if}
+          <InlineSelect />
         {/snippet}
       </InputBar>
     </div>
@@ -262,11 +261,11 @@
 {/if}
 
 <style>
-  @media (width >= 48rem) {
-    .session-column {
-      --session-column: min(852px, 100% - 32px);
-    }
+  .session-column {
+    --session-column: min(852px, 100% - 32px);
+  }
 
+  @media (width >= 48rem) {
     .session-composer {
       width: var(--session-column);
       margin-inline: auto;

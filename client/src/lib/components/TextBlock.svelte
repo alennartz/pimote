@@ -133,10 +133,10 @@
   }
 
   .markdown-content :global(blockquote) {
-    border-left: 3px solid var(--border);
+    border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
     padding-left: 1em;
     margin: 0.5em 0;
-    color: var(--muted-foreground);
+    color: color-mix(in srgb, var(--foreground) 78%, transparent);
   }
 
   .markdown-content :global(hr) {
@@ -189,20 +189,11 @@
 
   .markdown-content :global(.code-block-wrapper) {
     position: relative;
-    border-radius: 8px;
-    background: var(--surface-sunken);
-    border: 1px solid var(--border);
   }
 
   .markdown-content :global(pre) {
     margin: 0;
     padding: 12px;
-  }
-
-  /* Reserve right padding inside the code block so single-line snippets don't
-     sit underneath the copy button. */
-  .markdown-content :global(pre.code-block-with-copy) {
-    padding-right: 56px;
   }
 
   .markdown-content :global(.code-block-wrapper > .code-copy-btn) {
@@ -230,32 +221,13 @@
 
   .markdown-content :global(th),
   .markdown-content :global(td) {
-    padding: 6px 12px;
-    border: 1px solid var(--border);
+    padding: 8px 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
     text-align: left;
   }
 
   .markdown-content :global(th) {
-    background: var(--surface-subtle);
-    font-weight: 600;
-  }
-
-  @media (min-width: 48rem) {
-    .markdown-content :global(blockquote) {
-      border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
-      color: color-mix(in srgb, var(--foreground) 78%, transparent);
-    }
-
-    .markdown-content :global(th),
-    .markdown-content :global(td) {
-      padding-block: 8px;
-      border: 0;
-      border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
-    }
-
-    .markdown-content :global(th) {
-      background: var(--surface-sunken);
-    }
+    background: var(--surface-sunken);
   }
 
   .markdown-content :global(strong) {

@@ -96,18 +96,15 @@
             </button>
             <div class="call-details" id={panelId} hidden={!expanded}>
               {#if expanded}
-                <div class="call-details-body">
-                  <ToolCallBody
-                    name={call.name}
-                    args={details.args}
-                    result={details.result}
-                    data={details.data}
-                    images={toolResultImages(call.name, details.images, details.data)}
-                    inProgress={call.status === 'running'}
-                    failed={call.status === 'error' || call.status === 'cancelled'}
-                    embedded
-                  />
-                </div>
+                <ToolCallBody
+                  name={call.name}
+                  args={details.args}
+                  result={details.result}
+                  data={details.data}
+                  images={toolResultImages(call.name, details.images, details.data)}
+                  inProgress={call.status === 'running'}
+                  failed={call.status === 'error' || call.status === 'cancelled'}
+                />
               {/if}
             </div>
           {:else}
@@ -122,25 +119,24 @@
 
 <style>
   .codemode-calls {
-    --call-row-height: 2.125rem;
-    border-block: 1px solid var(--border);
-    background: var(--background);
+    --call-row-height: 1.875rem;
+    margin: 9px 0 10px 7px;
   }
 
-  .codemode-calls:last-child {
-    border-bottom: 0;
+  @media (pointer: coarse), (max-width: 40rem) {
+    .codemode-calls {
+      --call-row-height: 2.625rem;
+    }
   }
 
   .call-list-heading {
     display: flex;
-    min-height: 1.875rem;
+    min-height: 23px;
     align-items: center;
     gap: 6px;
-    padding: 0 11px;
-    border-bottom: 1px solid var(--border);
-    color: var(--foreground);
+    color: var(--muted-foreground);
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .call-count {
@@ -162,6 +158,8 @@
   }
 
   .call-viewport {
+    padding-inline-start: clamp(8px, 2.5vw, 17px);
+    border-inline-start: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     max-height: min(55dvh, 24rem);
     overflow: hidden auto;
     overscroll-behavior-y: contain;
@@ -180,27 +178,14 @@
     list-style: none;
   }
 
-  .call-list > li {
-    position: relative;
-  }
-
-  .call-list > li:not(:last-child)::after {
-    position: absolute;
-    right: 11px;
-    bottom: 0;
-    left: 11px;
-    border-bottom: 1px solid var(--border);
-    content: '';
-    pointer-events: none;
-  }
-
   .call-summary {
     display: flex;
     width: 100%;
     height: var(--call-row-height);
     align-items: center;
     gap: 9px;
-    padding: 0 11px;
+    padding: 0 6px 0 1px;
+    border-radius: 6px;
     border: 0;
     background: transparent;
     color: var(--foreground);
@@ -212,9 +197,10 @@
     cursor: pointer;
   }
 
-  button.call-summary:hover,
-  button.call-summary[aria-expanded='true'] {
-    background: var(--surface-hover);
+  @media (hover: hover) {
+    button.call-summary:hover {
+      background: var(--muted);
+    }
   }
 
   button.call-summary:focus-visible,
@@ -288,74 +274,12 @@
   }
 
   .call-details {
-    padding: 0 11px 9px;
-    background: var(--surface-sunken);
-  }
-
-  .call-details-body {
-    border-inline-start: 2px solid var(--avatar-bg);
+    padding-block-end: 9px;
   }
 
   .call-range {
-    padding: 4px 11px;
-    border-top: 1px solid var(--border);
-    background: var(--surface-subtle);
+    padding-block: 4px;
     color: var(--muted-foreground);
     font-size: 0.6875rem;
-  }
-
-  @media (min-width: 641px) {
-    .codemode-calls {
-      --call-row-height: 1.875rem;
-    }
-  }
-
-  @media (min-width: 48rem) {
-    .codemode-calls {
-      margin: 9px 0 10px 7px;
-      border: none;
-      background: transparent;
-    }
-
-    .call-list-heading {
-      min-height: 23px;
-      padding-inline: 0;
-      border: none;
-      color: var(--muted-foreground);
-      font-weight: 500;
-    }
-
-    .call-viewport {
-      padding-inline-start: 17px;
-      border-inline-start: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-    }
-
-    .call-list > li:not(:last-child)::after {
-      content: none;
-    }
-
-    .call-summary {
-      padding-inline-start: 1px;
-      border-radius: 6px;
-    }
-
-    button.call-summary[aria-expanded='true']:not(:hover) {
-      background: transparent;
-    }
-
-    button.call-summary:hover {
-      background: var(--muted);
-    }
-
-    .call-details,
-    .call-range {
-      padding-inline: 0;
-      border: 0;
-      background: transparent;
-    }
-
-    .call-details-body {
-      border: 0;
-    }
   }
 </style>

@@ -28,7 +28,7 @@ it('offers expansion when wrapped tool content grows past the preview and resets
   );
   const component = mount(CollapsibleText, {
     target,
-    props: { tool: true, collapsedHeight: 'none', body: createRawSnippet(() => ({ render: () => '<pre>Result</pre>' })) },
+    props: { tool: true, body: createRawSnippet(() => ({ render: () => '<pre>Result</pre>' })) },
   });
   destroy = () => unmount(component);
   await tick();
@@ -89,7 +89,6 @@ it('keeps the source scroll area expanded after a stream settles, then returns t
     props: {
       tool: true,
       needsCollapse: true,
-      collapsedHeight: '400px',
       horizontalScrollLabel: 'Source code',
       get autoExpand() {
         return live.current;

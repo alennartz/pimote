@@ -15,7 +15,6 @@
     copyable = true,
     copyLabel = 'Copy contents',
     copyText,
-    tool = false,
   }: {
     /** Source content (streaming or finalized). */
     content: string;
@@ -31,7 +30,6 @@
     copyLabel?: string;
     /** Original text when the display is pretty-printed. */
     copyText?: string;
-    tool?: boolean;
   } = $props();
 
   const MAX_COLLAPSED_LINES = 20;
@@ -126,7 +124,7 @@
   }
 </script>
 
-<div class="code-block" data-mode={mode} class:tool class:copyable>
+<div class="code-block" data-mode={mode} class:copyable>
   {#if copyable}
     <button type="button" class="copy-button code-copy-btn" class:copied aria-label={copied ? 'Copied' : copyLabel} title={copyLabel} onclick={copy}>
       {#if copied}
@@ -138,12 +136,12 @@
   {/if}
 
   <CollapsibleText
-    {tool}
+    tool
+    fenced
     {streaming}
     bind:bodyEl
     {needsCollapse}
     {lineCount}
-    collapsedHeight={mode === 'code' ? `calc(${MAX_COLLAPSED_LINES} * 1lh + 24px)` : 'calc(20 * 1.5 * 0.875em + 24px)'}
     autoExpand={streaming}
     horizontalScrollLabel={mode === 'code' ? 'Source code' : undefined}
     autoCollapseOffscreen
@@ -170,23 +168,13 @@
     line-height: 1.5em;
   }
 
-  .code-block :global(.collapsible-body),
-  .code-block :global(.collapsible-scroll-area) {
-    background: var(--surface-sunken);
-  }
-
-  .code-block.tool :global(.collapsible > :is(.collapsible-scroll-area, .collapsible-body)) {
-    border-radius: 8px;
-    border: 1px solid var(--border);
-  }
-
   .code-block-body {
     margin: 0;
     padding: 12px;
   }
 
-  .copyable .code-block-body {
-    padding-right: 56px;
+  .copyable .code-block-markdown {
+    padding-inline-end: 48px;
   }
 
   .code-block-code {

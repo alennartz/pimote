@@ -328,11 +328,11 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Sibling');
     rotation.snapshot.archives.push({ id: 'countdown', sessionIds: ['Other', 'Sibling'], by: 'Sam', scope: 'task', held, deadline: Date.now() + 12_000 });
     await render();
-    expect(document.body.textContent).toMatch(/Sam.*Archiving entire task/);
+    expect(document.body.textContent).toContain('Sam wants to archive the entire task “History export”');
     expect(document.body.textContent).not.toContain('Archive session');
     await click(held ? 'Resume' : 'Hold');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: held ? 'resume' : 'hold' });
-    await click('Cancel');
+    await click('Keep open');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'cancel' });
     await click('Archive now');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });

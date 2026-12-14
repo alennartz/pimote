@@ -143,7 +143,6 @@
     bind:bodyEl
     {needsCollapse}
     {lineCount}
-    collapsedHeight="160px"
     alwaysCapped={bounded}
     detectOverflow={bounded && !streaming}
     autoExpand={streaming && !bounded}

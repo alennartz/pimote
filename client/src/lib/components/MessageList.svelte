@@ -800,14 +800,12 @@
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
     {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
     {#if kickoff || typingUsers.length}
-      <div class="max-md:contents md:mx-auto md:flex md:w-(--session-column) md:shrink-0 md:flex-wrap md:items-center md:gap-2.5">
+      <div class="mx-auto flex w-(--session-column) shrink-0 flex-wrap items-center gap-2.5 max-md:py-1.5">
         {#if manualHeld || typingUsers.length}
-          <div class="pointer-events-none max-md:absolute max-md:right-20 max-md:bottom-2 max-md:left-3 max-md:z-10 md:min-w-0 md:flex-1" role="status">
-            <div
-              class="text-muted-foreground max-md:bg-background max-w-full text-left text-xs break-words max-md:w-fit max-md:rounded-md max-md:px-2 max-md:py-1 max-md:shadow-sm md:text-[13px]"
-            >
+          <div class="pointer-events-none min-w-0 flex-1" role="status">
+            <div class="text-muted-foreground max-w-full text-left text-[13px] wrap-anywhere">
               {#if manualHeld}
-                <p class="text-warning flex items-center gap-1"><Pause class="hidden size-3 fill-current md:block" />{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>
+                <p class="text-warning flex items-center gap-1"><Pause class="size-3 fill-current" />{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>
               {/if}
               {#if typingUsers.length}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
             </div>
@@ -886,7 +884,7 @@
   </Dialog.Root>
 
   {#if !source && !readOnly && isMobileViewport()}
-    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-32' : 'bottom-3'}">
+    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-20' : 'bottom-3'}">
       {#key sessionRegistry.viewedSessionId}
         <SessionRotationControls />
       {/key}

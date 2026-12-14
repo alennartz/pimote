@@ -7,28 +7,20 @@
   let { entries, streaming = false }: { entries: ReadonlyArray<EditEntry>; streaming?: boolean } = $props();
 </script>
 
-<div class="edit-diff-frame">
-  <CollapsibleText tool {streaming} collapsedHeight="none" horizontalScrollLabel="Edit preview" autoExpand={streaming} autoCollapseOffscreen>
-    {#snippet body()}
-      <div>
-        {#each entries as entry, i (i)}
-          {@const lines = buildEditLines(entry)}
-          <pre class="edit-diff"><code class="hljs language-diff"
-              >{#each lines as line, j (j)}<span class={`hljs-${line.kind}`}>{line.text}</span>{j < lines.length - 1 ? '\n' : ''}{/each}</code
-            ></pre>
-        {/each}
-      </div>
-    {/snippet}
-  </CollapsibleText>
-</div>
+<CollapsibleText tool fenced {streaming} horizontalScrollLabel="Edit preview" autoExpand={streaming} autoCollapseOffscreen>
+  {#snippet body()}
+    <div>
+      {#each entries as entry, i (i)}
+        {@const lines = buildEditLines(entry)}
+        <pre class="edit-diff"><code class="hljs language-diff"
+            >{#each lines as line, j (j)}<span class={`hljs-${line.kind}`}>{line.text}</span>{j < lines.length - 1 ? '\n' : ''}{/each}</code
+          ></pre>
+      {/each}
+    </div>
+  {/snippet}
+</CollapsibleText>
 
 <style>
-  .edit-diff-frame :global(.collapsible-scroll-area) {
-    border-radius: 8px;
-    background: var(--surface-sunken);
-    border: 1px solid var(--border);
-  }
-
   .edit-diff {
     margin: 0;
     padding: 12px;

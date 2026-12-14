@@ -17,15 +17,15 @@
   import type { Snippet } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
 
   const TOOL_PREVIEW_HEIGHT = 160;
 
   let {
     body,
     tool = false,
+    fenced = false,
     streaming = false,
-    collapsedHeight,
+    collapsedHeight = `${TOOL_PREVIEW_HEIGHT}px`,
     expandedHeight = 'min(70dvh, 40rem)',
     needsCollapse = false,
     detectOverflow = false,
@@ -40,13 +40,14 @@
   }: {
     /** Content to bound. */
     body: Snippet;
-    /** Apply desktop tool limits. The body must have a single natural-height root. */
+    /** Apply shared tool limits. The body must have a single natural-height root. */
     tool?: boolean;
+    fenced?: boolean;
     /** Live capped output follows its tail without a toggle. */
     streaming?: boolean;
     /** CSS height of the collapsed block. A plain px value is also the
      *  measurement threshold for `detectOverflow`. */
-    collapsedHeight: string;
+    collapsedHeight?: string;
     /** CSS height of the expanded block. */
     expandedHeight?: string;
     /** The caller already knows the content is too tall. */
@@ -75,15 +76,13 @@
   let rootEl: HTMLElement | undefined = $state();
   let overflowing = $state(false);
 
-  const desktopTool = $derived(tool && !isMobileViewport());
-  const previewHeight = $derived(desktopTool ? `${TOOL_PREVIEW_HEIGHT}px` : collapsedHeight);
-  const openHeight = $derived(desktopTool ? `min(${TOOL_PREVIEW_HEIGHT * 2}px, 70dvh)` : expandedHeight);
-  const liveCapped = $derived(desktopTool && alwaysCapped && streaming);
+  const openHeight = $derived(tool ? `min(${TOOL_PREVIEW_HEIGHT * 2}px, 70dvh)` : expandedHeight);
+  const liveCapped = $derived(tool && alwaysCapped && streaming);
   let collapses = $derived(!liveCapped && (needsCollapse || overflowing));
 
   let collapseState: 'open' | 'clamped' | 'capped' | 'expanded' = $derived.by(() => {
     if (liveCapped) return 'capped';
-    if (collapses || desktopTool) return expanded ? 'expanded' : 'clamped';
+    if (collapses || tool) return expanded ? 'expanded' : 'clamped';
     return alwaysCapped ? 'capped' : 'open';
   });
 
@@ -98,13 +97,13 @@
 
   let wasScrollable = false;
   $effect(() => {
-    if (wasScrollable && desktopTool && collapseState === 'clamped' && bodyEl) bodyEl.scrollTop = 0;
+    if (wasScrollable && tool && collapseState === 'clamped' && bodyEl) bodyEl.scrollTop = 0;
     wasScrollable = collapseState === 'expanded' || collapseState === 'capped';
   });
 
   $effect(() => {
     const el = bodyEl;
-    if (desktopTool) {
+    if (tool) {
       overflowing = false;
       if (!el || needsCollapse || liveCapped) return;
       // The viewport stops resizing at the cap. Watch the natural content
@@ -137,7 +136,7 @@
   });
 </script>
 
-<div class="collapsible" bind:this={rootEl} style:--collapsible-collapsed={previewHeight} style:--collapsible-expanded={openHeight}>
+<div class="collapsible" class:fenced bind:this={rootEl} style:--collapsible-collapsed={collapsedHeight} style:--collapsible-expanded={openHeight}>
   {#if horizontalScrollLabel}
     <ScrollArea
       class="collapsible-scroll-area"

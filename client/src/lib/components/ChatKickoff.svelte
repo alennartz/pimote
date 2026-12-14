@@ -33,13 +33,13 @@
   }
 </script>
 
-<div class="flex flex-col items-end gap-2 max-md:absolute max-md:right-3 max-md:bottom-3 max-md:z-10 max-md:max-w-[calc(100%-4rem)] md:ml-auto">
+<div class="ml-auto flex max-w-full flex-col items-end gap-2">
   {#if error}<p class="bg-background border-border text-destructive max-w-64 rounded-lg border px-3 py-2 text-xs shadow-lg" role="alert">{error}</p>{/if}
-  <div role="group" aria-label="Kickoff controls" class="flex flex-col items-end gap-2 md:flex-row">
+  <div role="group" aria-label="Kickoff controls" class="flex items-center gap-2">
     {#if !heldAtZero}
       <button
         type="button"
-        class="bg-secondary text-secondary-foreground hover:bg-accent border-border flex h-12 min-w-12 flex-col items-center justify-center gap-0.5 rounded-full border px-2 disabled:opacity-50 max-md:shadow-lg md:h-7 md:flex-row md:gap-1 md:rounded-lg"
+        class="bg-secondary text-secondary-foreground hover:bg-accent border-border flex h-11 min-w-11 items-center justify-center gap-1 rounded-lg border px-2 disabled:opacity-50 md:h-7"
         aria-label={holdAction}
         aria-describedby={timeId}
         title={holdAction}
@@ -48,13 +48,13 @@
         onclick={() => void control('hold')}
       >
         {#if manualHeld}<Play class="size-4 md:size-3" aria-hidden="true" />{:else}<Pause class="size-4 md:size-3" aria-hidden="true" />{/if}
-        <span class="hidden text-xs md:inline">{holdAction}</span>
+        <span class="text-xs max-[360px]:hidden">{holdAction}</span>
         <span id={timeId} class="text-xs leading-none tabular-nums">{countdown.seconds}s</span>
       </button>
     {/if}
     <button
       type="button"
-      class="bg-primary text-primary-foreground hover:bg-primary/80 flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-2 disabled:opacity-50 max-md:shadow-lg md:h-7 md:gap-1 md:rounded-lg"
+      class="bg-primary text-primary-foreground hover:bg-primary/80 flex h-11 min-w-11 items-center justify-center gap-1 rounded-lg px-2 disabled:opacity-50 md:h-7"
       aria-label="Run now"
       title="Run now"
       disabled={sending || !connection.ready}
@@ -62,7 +62,7 @@
       onclick={() => void control('run')}
     >
       {#if heldAtZero}<Play class="size-5 md:size-3" aria-hidden="true" />{:else}<SkipForward class="size-5 md:size-3" aria-hidden="true" />{/if}
-      <span class="hidden text-xs md:inline">Run now</span>
+      <span class="text-xs max-[360px]:hidden">Run now</span>
     </button>
   </div>
 </div>

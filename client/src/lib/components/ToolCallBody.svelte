@@ -26,7 +26,6 @@
     data,
     images = [],
     expanded = true,
-    embedded = false,
     calls,
   }: {
     name: string;
@@ -40,7 +39,6 @@
     data?: unknown;
     images?: ReadonlyArray<PimoteImageContent>;
     expanded?: boolean;
-    embedded?: boolean;
     calls?: Snippet;
   } = $props();
 
@@ -197,7 +195,6 @@
 
 {#snippet fileContent(text: string, live: boolean)}
   <CodeBlock
-    tool
     content={text}
     mode={fileLanguage === 'markdown' ? 'markdown' : 'code'}
     language={fileLanguage}
@@ -211,7 +208,7 @@
   {@const label = output ? 'Copy output' : 'Copy input'}
   {@const json = live ? undefined : prettyJson(text)}
   {#if json}
-    <CodeBlock tool content={json} copyText={text} mode="code" language="json" copyLabel={label} />
+    <CodeBlock content={json} copyText={text} mode="code" language="json" copyLabel={label} />
   {:else}
     <BoundedOutput tool {text} streaming={live} bounded={output} copyable copyLabel={label} />
   {/if}
@@ -226,15 +223,15 @@
 {/snippet}
 
 {#if expanded}
-  <div class="tool-content" class:embedded>
+  <div class="tool-content">
     {#if name === 'edit' && editEntries.length}
       <EditDiffBlock entries={editEntries} {streaming} />
     {:else if name === 'write' && (source || args)}
       {@render fileContent(source, streaming)}
     {:else if name === 'codemode' && (streaming || source || args)}
-      <CodeBlock tool content={source} mode="code" language="typescript" {streaming} copyable={!streaming} copyLabel="Copy script" />
+      <CodeBlock content={source} mode="code" language="typescript" {streaming} copyable={!streaming} copyLabel="Copy script" />
     {:else if name === 'bash' && (source || args)}
-      <CodeBlock tool content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" />
+      <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" />
     {:else if name === 'read'}
       {#if readBounds}<span class="tool-section-label">{readBounds}</span>{/if}
     {:else if argsText}
@@ -267,7 +264,7 @@
     {/if}
   </div>
 {:else if name === 'codemode' && images.length}
-  <div class="tool-content" class:embedded>
+  <div class="tool-content">
     {@render imageBody('Codemode output image')}
   </div>
 {/if}
@@ -289,11 +286,5 @@
   .tool-section-label {
     font-size: 0.75rem;
     color: var(--muted-foreground);
-  }
-
-  @media (width < 48rem) {
-    .tool-content:not(.embedded) {
-      padding: 6px;
-    }
   }
 </style>
