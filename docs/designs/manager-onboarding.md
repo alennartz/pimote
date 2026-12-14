@@ -1,10 +1,18 @@
-# Discovering Pimote through Manager
+# Onboarding and ongoing discovery through Manager
 
 Pimote has capabilities people wouldn’t know to ask about. New developers are still learning what’s possible. Experienced users have working habits and little reason to revisit them, even when an update makes a familiar job much easier.
 
-**Proposal:** Make Manager a conversational guide to Pimote. Give it good information about the product, what changed and the person it’s helping. Trust it to decide what’s worth mentioning. Someone should be able to discover a better workflow without taking a tour or following every release.
+**Proposal:** Onboarding starts in the first Manager conversation and grows into ongoing discovery. Give Manager good information about the installation, what changed and the person it’s helping. Trust it to decide what’s worth mentioning. There’s no point at which someone has to finish onboarding.
 
 ## How people discover things
+
+**On a fresh install.** Manager has no shared history to draw on. Settings are largely at their defaults, there’s little evidence of what the person has explored, and nobody has said how much guidance they want. That’s a reason to offer a little orientation without waiting for a question about a feature they don’t know exists.
+
+If someone opens with “Where do I start?”, Manager can ask what they want to work on and walk them through it. If they arrive with a concrete request, start there. For example, after helping someone start their first session:
+
+> You can leave that running and start something else. When the agent needs you, the session will show up under **Waiting**. If you’d rather watch it work, **Lock here** keeps you in the conversation.
+
+The next useful step might be tuning auto-advance, exploring an optional integration, or simply letting them work. Manager can offer help setting things up without treating every default as unfinished business. An experienced developer on a fresh install can skip straight to advanced questions.
 
 **During a Manager conversation.** A developer asks for another session to fix a bug while a refactor is underway. Manager can explain a choice they didn’t know they had:
 
@@ -24,9 +32,9 @@ These are opportunities within conversations the user starts. Manager can also j
 
 ## The only new Home affordance
 
-After an upgrade with user-facing changes, occasionally let the empty [Home search box](../../client/src/lib/components/HomeToolbar.svelte) say **“Search or ask Manager what’s new…”** instead of **“Search or ask Manager…”**. Keep the usual search, keyboard and submission behavior. No draft, automatic send, modal or separate onboarding button. The hint is an invitation, not a prerequisite for Manager to discuss a release.
+Use the empty [Home search box](../../client/src/lib/components/HomeToolbar.svelte) to invite the conversation. On a fresh install, try **“Search or ask Manager how to get started…”**. After an upgrade with user-facing changes, try **“Search or ask Manager what’s new…”**. Otherwise keep **“Search or ask Manager…”**. Keep the usual search, keyboard and submission behavior. No draft, automatic send, modal or separate onboarding button. The hint is an invitation, not a prerequisite for Manager to discuss a release.
 
-Use the running app release, not an available update or a client rebuild. A small starting design: keep the current and previous distinct app releases seen on Home in the user profile. On the first Home visit to a newer release, show the alternate placeholder if the intervening releases have highlights. Keep the previous release available to Manager for follow-up questions. A first visit with no baseline establishes one quietly. Seeing the placeholder says nothing about what the person learned.
+Use the running app release, not an available update or a client rebuild. A small starting design: keep the current and previous distinct app releases seen on Home in the user profile. On the first Home visit to a newer release, show the alternate placeholder if the intervening releases have highlights. Keep the previous release available to Manager for follow-up questions. A first visit with no version baseline establishes one; that alone doesn’t distinguish a fresh install from an existing installation gaining this feature. Seeing the placeholder says nothing about what the person learned.
 
 ## What Manager needs to know
 
@@ -52,7 +60,7 @@ Give Manager the running version and a pointer to this guide. If a previous vers
 
 ### What this person knows
 
-The [Manager seed](../../server/src/manager/seed.ts) already creates `memory.md` and asks Manager to maintain it. Have Manager consult it across conversations. A useful note sounds like this:
+The [Manager seed](../../server/src/manager/seed.ts) already creates `memory.md` and asks Manager to maintain it. Have Manager consult it across conversations. With no notes yet, start with brief, practical guidance. Remember what came up and how the person responded. Silence leaves their preference unknown; don’t make them rate the advice or keep repeating it to get a reaction. A useful note sounds like this:
 
 > Sam already stacks tasks independently. Prefers shortcuts to walkthroughs. We discussed Hubs, but separate repositories work better for now. Interested in ways to spend less time watching the queue.
 
@@ -66,10 +74,10 @@ For a deeper **“What am I missing?”** review, Manager can offer to look at r
 
 Add a small model-only section to root [Manager sessions](../../server/src/manager/attachment.ts), including resumed ones, through the same prompt mechanism as the docs index. This reaches existing installations without rewriting anyone’s `AGENTS.md`.
 
-> Help people discover Pimote as you work together. Occasionally mention a capability they might appreciate, a better way to do what you just helped with, or a change since their last version. It’s fine if the connection is loose. Use the shipped guides and your memory to judge what’s useful. Remember what they know and how much guidance they want. Keep asides brief and let the work come first.
+> Help people get started with Pimote and discover more as you work together. When you’re new to each other, offer a little orientation or setup help and take your cue from their response. Occasionally mention a capability they might appreciate, a better way to do what you just helped with, or a change since their last version. It’s fine if the connection is loose. Use the shipped guides and your memory to judge what’s useful. Remember what they know and how much guidance they want. Keep asides brief and let the work come first.
 
 ## What to try first
 
-Start with the Manager instruction, better guide descriptions and a set of release highlights. Try actual conversations with a newcomer, an experienced user and someone returning after several releases. Then add the Home hint using the same highlights. Look for a useful discovery the person wouldn’t have asked about, whether they can act on it, and whether Manager respects “I already know that” or “please stop” in a later conversation.
+Start with the Manager instruction, better guide descriptions and a set of release highlights. Start with empty Manager memory and default settings. Can someone who knows none of Pimote’s vocabulary get real work started and discover something useful? Try the same install with an experienced user, then return for another conversation after encouraging, ignoring or declining guidance. Also try returning after several releases. Then add the Home hint using the same highlights. Look for a useful discovery the person wouldn’t have asked about, whether they can act on it, and whether Manager respects “I already know that” or “please stop” in a later conversation.
 
 **Defer telemetry.** The biggest gap today is reliable product and release knowledge. If Manager keeps teaching familiar controls despite good notes, revisit whether a small, inspectable local record of recent feature use would help it stay quiet. No activity tracking is needed to try this design.
