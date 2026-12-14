@@ -57,6 +57,35 @@ describe('question results', () => {
     expect(result?.closest('details')).toBeNull();
   });
 
+  it('renders text-only shared results as votes, keeping custom answers and notes', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: {
+          type: 'tool_call',
+          toolName: 'ask_user',
+          toolCallId: 'lunch',
+          args: { title: 'Lunch?', options: [{ label: 'Ramen', description: 'Sit down for a bowl' }] },
+        },
+        result: JSON.stringify({
+          result: [
+            { choice: 'Tacos', count: 1, votes: [{ username: 'Sam' }] },
+            { choice: '1. Ramen — Sit down for a bowl', optionIndex: 0, count: 2, votes: [{ username: 'Jo', annotation: 'Nearby' }, { username: 'Alex' }] },
+          ],
+        }),
+      },
+    });
+    destroy = () => unmount(component);
+    await tick();
+
+    const choices = target.querySelectorAll('[aria-label="Voting results"] > li');
+    expect(choices[0]?.textContent).toMatch(/Ramen.*Jo.*Nearby.*Alex/s);
+    expect(choices[0]?.textContent).not.toContain('Sit down');
+    expect(choices[1]?.textContent).toMatch(/Tacos.*Sam/s);
+    expect(target.textContent).not.toContain('"result"');
+  });
+
   it('shows the live question without implying it has been answered', async () => {
     const target = document.createElement('div');
     const component = mount(ToolCall, {
