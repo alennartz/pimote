@@ -1,14 +1,11 @@
 <script lang="ts">
   import CircleCheck from '@lucide/svelte/icons/circle-check';
-  import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-  import Lock from '@lucide/svelte/icons/lock';
-  import LockOpen from '@lucide/svelte/icons/lock-open';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { elapsed, toggleParking, rotationClock, rotationView, type Panel } from './rotation-view.js';
+  import { elapsed, rotationClock, rotationView, type Panel } from './rotation-view.js';
   import RotationDecision from './RotationDecision.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
@@ -85,32 +82,6 @@
     >
       <CircleCheck class="size-[17px]" /><span id="{id}-done">{view.groups.done.length}<span class="sr-only"> done. Swipe up or press Arrow Up to open the list</span></span>
     </button>
-    {#if view.current?.row}
-      {@const row = view.current.row}
-      {@const label = row.locked ? 'Unlock session' : 'Lock session'}
-      <div class="border-border mx-1 h-6 border-l"></div>
-      {#key row.sessionId}
-        <button
-          type="button"
-          class="text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-foreground relative"
-          aria-label={label}
-          aria-describedby="{id}-park"
-          title={`${label} · Swipe up or hold ${row.park ? 'to unpark' : 'for parking options'}`}
-          aria-pressed={!!row.locked}
-          aria-haspopup={row.park ? undefined : 'dialog'}
-          aria-expanded={row.park ? undefined : panel?.kind === 'park'}
-          onclick={() => {
-            panel = null;
-            void rotation.act({ op: 'lock', sessionId: row.sessionId, locked: !row.locked });
-          }}
-          {@attach rotationGesture('lock', () => (panel = toggleParking(row)))}
-        >
-          <span id="{id}-park" class="sr-only">Swipe up, hold or press Arrow Up {row.park ? 'to unpark' : 'for parking options'}</span>
-          <ChevronUp class="absolute top-0.5 size-3" />
-          {#if row.locked}<Lock class="mt-1.5 size-[17px]" />{:else}<LockOpen class="mt-1.5 size-[17px]" />{/if}
-        </button>
-      {/key}
-    {/if}
   </nav>
   <RotationPanel {view} bind:panel onBar />
 {/if}

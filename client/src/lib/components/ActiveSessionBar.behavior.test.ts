@@ -7,6 +7,7 @@ import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
+import SessionRotationControls from './SessionRotationControls.svelte';
 
 const { rotation, launcher, mobile } = vi.hoisted(() => ({
   rotation: { snapshot: {} as RotationSnapshot, idle: false, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn(), openOverview: vi.fn() },
@@ -162,7 +163,7 @@ describe('session rotation', () => {
   it('parks immediately even without other sessions or tasks', async () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
-    await render();
+    await render(SessionRotationControls);
     await swipe('Lock session', 0, -50);
     await click('Park');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
@@ -176,7 +177,7 @@ describe('session rotation', () => {
     vi.setSystemTime(new Date(2026, 11, 31, 16));
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
-    await render();
+    await render(SessionRotationControls);
     await swipe('Lock session', 0, -50);
     await click('Timed parking');
     await click(shortcut);
@@ -187,7 +188,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1, { task });
     add('Build', 'working', 2, { task });
     sessionRegistry.switchTo('Review');
-    await render();
+    await render(SessionRotationControls);
     await swipe('Lock session', 0, -50);
     const options = [...document.querySelectorAll('label')];
     expect(options.map((label) => label.textContent)).toEqual([expect.stringContaining('Build')]);
@@ -202,7 +203,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1, { task });
     sessionRegistry.switchTo('Review');
     rotation.snapshot.tasks = [task, { id: 'docs', name: 'Docs' }, { id: 'test', name: 'Tests' }].map(({ id, name }) => ({ id, name, primary: '/repo', path: `/repo/${id}` }));
-    await render();
+    await render(SessionRotationControls);
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
     const lock = button('Lock session');
@@ -227,7 +228,7 @@ describe('session rotation', () => {
   it.each(['swipe', 'keyboard', 'menu'])('unparks immediately by %s without toggling the lock', async (method) => {
     add('Later', 'working', 3, { park: { kind: 'manual' }, locked: true });
     sessionRegistry.switchTo('Later');
-    await render();
+    await render(method === 'menu' ? ActiveSessionBar : SessionRotationControls);
     if (method === 'swipe') {
       await swipe('Unlock session', 0, -36);
     } else if (method === 'keyboard') {
@@ -388,7 +389,7 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
     expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
 
-    await render((await import('./SessionRotationControls.svelte')).default);
+    await render(SessionRotationControls);
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
     await click('Park session');

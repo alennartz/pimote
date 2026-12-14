@@ -812,15 +812,6 @@
     {#key session.sessionId}
       <ChatKickoff sessionId={session.sessionId} kickoff={session.chat.kickoff} />
     {/key}
-  {:else if !source && session?.isStreaming && !readOnly}
-    <button
-      class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 absolute right-3 bottom-3 z-10 flex items-center justify-center rounded-full p-3 shadow-lg transition-colors md:hidden"
-      onpointerdown={(e) => e.preventDefault()}
-      onclick={handleAbort}
-      title="Abort"
-    >
-      <OctagonX class="size-5" />
-    </button>
   {/if}
 
   <!-- Draft conflict dialog -->
@@ -886,11 +877,21 @@
     </Dialog.Content>
   </Dialog.Root>
 
-  {#if !source && !readOnly && !isMobileViewport()}
-    <div class="absolute right-3 z-10 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-14' : 'bottom-3'}">
+  {#if !source && !readOnly}
+    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-32 md:bottom-14' : 'bottom-3'}">
       {#key sessionRegistry.viewedSessionId}
         <SessionRotationControls />
       {/key}
+      {#if session?.isStreaming && isMobileViewport()}
+        <button
+          class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 z-10 flex size-11 items-center justify-center rounded-full shadow-lg transition-colors"
+          onpointerdown={(e) => e.preventDefault()}
+          onclick={handleAbort}
+          title="Abort"
+        >
+          <OctagonX class="size-5" />
+        </button>
+      {/if}
     </div>
   {/if}
 
