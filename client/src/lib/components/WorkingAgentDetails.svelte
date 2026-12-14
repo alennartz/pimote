@@ -76,7 +76,7 @@
     {/if}
     {#if branch || files}
       <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Session changes'}</span></span>
-      {#if files}<span title="Recorded file changes since the session baseline" class="text-muted-foreground block pl-[22px]">{files}</span>{/if}
+      <span title={files ? `Recorded file changes since the session baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">{files}</span>
     {/if}
     {#if percent != null}
       <span class="context" data-tone={getContextTone(percent)}>

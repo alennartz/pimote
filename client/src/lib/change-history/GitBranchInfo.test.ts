@@ -77,8 +77,13 @@ it('requests only the compact preview on open and reuses it until the history ch
   await tick();
   changed('session', 'root');
   expect(send).toHaveBeenCalledTimes(1);
-  send.mockResolvedValue(stats(4));
+  const refresh = Promise.withResolvers<PimoteResponse>();
+  send.mockReturnValueOnce(refresh.promise);
   trigger.click();
+  await tick();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).toContain('Modified 3');
+  refresh.resolve(stats(4));
   await vi.waitFor(() => expect(document.body.textContent).toContain('Modified 4'));
 });
 
