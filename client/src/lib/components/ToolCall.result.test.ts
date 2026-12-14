@@ -276,6 +276,7 @@ describe('tool results', () => {
     await tick();
     expect(target.textContent).toContain('42');
     expect(target.textContent).not.toContain('Stale partial output');
+    expect(target.textContent).not.toMatch(/Input|Output|\{\s*\}/);
     expect(target.textContent).toContain('completed');
   });
 

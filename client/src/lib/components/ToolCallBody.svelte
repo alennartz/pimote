@@ -170,6 +170,7 @@
   let fileTool = $derived(isFileTool(name));
   let generic = $derived(!fileTool && name !== 'bash' && name !== 'codemode');
   let argsText = $derived(streaming && !args ? argumentText : formatValue(args));
+  let showInput = $derived(!!argsText && !(generic && /^\s*\{\s*\}\s*$/.test(argsText)));
   let readBounds = $derived.by(() => {
     if (!args || typeof args !== 'object') return '';
     const offset = 'offset' in args && args.offset != null ? `Offset ${args.offset}` : '';
@@ -234,7 +235,7 @@
       <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" />
     {:else if name === 'read'}
       {#if readBounds}<span class="tool-section-label">{readBounds}</span>{/if}
-    {:else if argsText}
+    {:else if showInput}
       <div class="tool-section">
         <span class="tool-section-label">Input</span>
         {@render value(argsText, streaming, false)}
@@ -245,7 +246,7 @@
 
     {#if resultText || images.length}
       <div class="tool-section">
-        {#if generic || (name === 'codemode' && hasCalls)}
+        {#if (generic && showInput) || (name === 'codemode' && hasCalls)}
           <span class="tool-section-label">Output</span>
         {/if}
         {#if resultText}
