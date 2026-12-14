@@ -9,7 +9,6 @@
     DropdownMenuTrigger,
     DropdownMenuLabel,
   } from '#lib/components/ui/dropdown-menu/index.js';
-  import { Button } from '#lib/components/ui/button/index.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Check from '@lucide/svelte/icons/check';
   import { SvelteMap } from 'svelte/reactivity';
@@ -124,21 +123,16 @@
       <ChevronDown class="text-muted-foreground mb-1 size-4" aria-hidden="true" />
     </DropdownMenuTrigger>
   {:else}
-    <DropdownMenuTrigger>
-      <Button
-        variant="ghost"
-        size="xs"
-        class="text-muted-foreground max-w-48 gap-1 truncate max-md:min-h-11 max-md:px-3"
-        title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
-      >
-        <span class="truncate text-xs">
-          {activeModel?.name ?? 'No model'}
-        </span>
-        <ChevronDown class="size-3 shrink-0" />
-      </Button>
+    <DropdownMenuTrigger
+      class="text-muted-foreground hover:text-foreground hover:bg-accent flex h-8 max-w-56 min-w-0 items-center gap-1 rounded-md px-2 text-xs"
+      title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
+    >
+      <span class="truncate">{activeModel?.name ?? 'No model'}</span>
+      <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
     </DropdownMenuTrigger>
   {/if}
   <DropdownMenuContent
+    side={variant === 'pane' ? 'bottom' : 'top'}
     bind:ref={contentElement}
     align="start"
     onOpenAutoFocus={handleOpenAutoFocus}

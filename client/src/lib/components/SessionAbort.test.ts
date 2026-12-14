@@ -166,7 +166,7 @@ describe('login while a session is streaming', () => {
     await loginStore.begin('test');
     loginStore.handleStep({ kind: 'prompt', requestId: 'prompt-1', message: 'Paste the code' });
     await tick();
-    const focused = focus === 'composer' ? messageTextarea(view.target) : view.target.querySelector<HTMLInputElement>('input')!;
+    const focused = focus === 'composer' ? messageTextarea(view.target) : view.target.querySelector<HTMLInputElement>('input[type="text"]')!;
     focused.focus();
     const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true });
     focused.dispatchEvent(event);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Phone from '@lucide/svelte/icons/phone';
+  import Mic from '@lucide/svelte/icons/mic';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import MessageCircle from '@lucide/svelte/icons/message-circle';
   import { tick } from 'svelte';
@@ -52,13 +52,13 @@
 {#if variant === 'inline'}
   <button
     type="button"
-    class="text-muted-foreground hover:text-foreground inline-flex size-6 items-center justify-center rounded transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+    class="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex size-8 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40"
     title="Start voice call"
     aria-label="Start voice call"
     onclick={() => void onClick()}
     {disabled}
   >
-    <Phone class="size-3.5" />
+    <Mic class="size-4" />
   </button>
 {:else}
   <button

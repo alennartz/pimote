@@ -117,7 +117,7 @@
 
 {#if visible && displayItems.length > 0}
   <div
-    class="bg-popover text-popover-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 max-h-64 overflow-y-auto rounded-lg border shadow-md"
+    class="bg-popover text-popover-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 max-h-64 overflow-y-auto rounded-lg border shadow-md md:max-h-[min(16rem,var(--completion-space,16rem))]"
     bind:this={listEl}
   >
     {#each displayItems as item, i (item.name + '-' + i)}

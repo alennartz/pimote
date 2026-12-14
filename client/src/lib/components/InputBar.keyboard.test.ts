@@ -119,6 +119,56 @@ afterEach(async () => {
 
 afterAll(() => vi.unstubAllGlobals());
 
+describe('desktop composer controls', () => {
+  it('offers voice only on desktop when the server advertises it', async () => {
+    const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
+    setupSession();
+    const target = await render();
+    const call = () => target.querySelector('button[aria-label="Start voice call"]');
+    expect(call()).toBeNull();
+    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: true, tagSnippets: [] });
+    await settle();
+    expect(call()).not.toBeNull();
+    setMobile(true);
+    await settle();
+    expect(call()).toBeNull();
+    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
+  });
+
+  it('starts a file reference from the attachment menu and returns to the draft', async () => {
+    setupSession();
+    const target = await render();
+    await enter(target, 'Review');
+    const add = target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!;
+    keydown(add, 'Enter');
+    await settle();
+    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent === 'Add file');
+    item!.click();
+    await vi.waitFor(() => expect(composer(target).value).toBe('Review @'));
+    expect(document.activeElement).toBe(composer(target));
+  });
+
+  it('opens live context and lifetime usage without disturbing the draft', async () => {
+    setupSession();
+    const session = sessionRegistry.sessions.s1;
+    session.contextUsage = { percent: 37, contextWindow: 100_000 };
+    session.lifetimeCostUsd = 2;
+    session.usageBreakdown = {
+      tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, total: 1500 },
+      cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+    };
+    const target = await render();
+    await enter(target, 'Draft');
+    target.querySelector<HTMLButtonElement>('[aria-label="37% of context used"]')!.click();
+    await settle();
+    const usage = document.body.querySelector('[aria-label="Context and token usage"]');
+    expect(usage?.textContent).toContain('37,000 of 100,000 tokens');
+    expect(usage?.textContent).toContain('1,500 tok');
+    expect(usage?.textContent).toContain('$2.00');
+    expect(composer(target).value).toBe('Draft');
+  });
+});
+
 describe('composer autocomplete keyboard behavior', () => {
   it('dismisses autocomplete before Escape aborts a streaming session', async () => {
     setupSession();
