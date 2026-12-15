@@ -20,6 +20,8 @@
   import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
   import ExtensionEditorWorkspaces from '#lib/components/ExtensionEditorWorkspaces.svelte';
   import { onMount } from 'svelte';
+  import ChevronUp from '@lucide/svelte/icons/chevron-up';
+  import FilePenLine from '@lucide/svelte/icons/file-pen-line';
   import { workspaceKeyId, type EditorWorkspaceRecord } from '#lib/extension-editor-workspace.js';
 
   // The URL is the source of truth for which conversation is open on a real
@@ -122,12 +124,13 @@
   // the session bar. Desktop keeps them as global session surfaces in
   // ExtensionDialog.
   let sessionColumnEl = $state<HTMLElement | null>(null);
-  let activeEditorKey = $derived.by(() => {
+  const activeEditor = $derived.by(() => {
     editorWorkspaces.length;
     const active = editorHost.active;
-    return active ? workspaceKeyId(active.key) : null;
+    return active ? { request: active.request, minimized: active.minimized } : null;
   });
-  let mobileEditorActive = $derived(isMobileViewport() && activeEditorKey !== null);
+  const activeEditorKey = $derived(activeEditor ? workspaceKeyId(activeEditor.request.key) : null);
+  const mobileEditorActive = $derived(isMobileViewport() && activeEditor !== null && !activeEditor.minimized);
 
   const draft = $derived.by(() => {
     const session = sessionRegistry.viewed;
@@ -215,7 +218,7 @@
        scroll container: the editor fills the first screen and the session bar
        plus composer sit below the fold, reachable by scrolling to the
        bottom. -->
-  <div bind:this={sessionColumnEl} class="session-column flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
+  <div bind:this={sessionColumnEl} class="session-column relative flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
     {#if !isMobileViewport()}
       <div class="min-w-0 shrink-0" bind:this={statusBarWrapEl}>
         <StatusBar />
@@ -233,12 +236,13 @@
         <button class="border-destructive/30 hover:bg-destructive/20 rounded border px-3 py-1 text-xs font-medium" onclick={() => dismissConflicts()}> Dismiss </button>
       </div>
     {/if}
-    {#if mobileEditorActive}
-      <div data-rotation-protected class="h-full w-full shrink-0">
+    {#if isMobileViewport() && editorWorkspaces.length}
+      <div data-rotation-protected={mobileEditorActive || undefined} class="h-full w-full shrink-0" hidden={!mobileEditorActive}>
         <ExtensionEditorWorkspaces flow />
       </div>
     {/if}
-    <div class={mobileEditorActive ? 'hidden' : 'relative flex min-h-0 flex-1 flex-col'}>
+    <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
+    <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
       {#if !draft}
         <MessageList child={sessionRegistry.viewedSubagentAttachment} />
       {/if}
@@ -247,6 +251,19 @@
     <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
       {#if draft}
         <h1>What are we working on?</h1>
+      {/if}
+      {#if activeEditor?.minimized}
+        {@const request = activeEditor.request}
+        <button
+          type="button"
+          class="border-border bg-muted/50 hover:bg-accent flex min-h-11 w-full min-w-0 shrink-0 items-center gap-2 border-y px-4 text-sm md:mb-2 md:min-h-10 md:rounded-lg md:border md:px-3"
+          onclick={() => editorHost.setMinimized(request.key, false)}
+        >
+          <FilePenLine class="text-muted-foreground size-4 shrink-0" />
+          <span class="min-w-0 flex-1 truncate text-left" title={request.title}>{request.title ?? 'Editor'}</span>
+          <span class="text-primary shrink-0 font-medium">Reopen editor</span>
+          <ChevronUp class="text-primary size-4 shrink-0" />
+        </button>
       {/if}
       <PendingSteeringMessages />
       <ActiveSessionBar />

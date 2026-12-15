@@ -93,7 +93,7 @@ Opening a session from a browser adds it only to that user's open sessions. To i
 
 The mobile Session pane shows who's connected with the chat open. The desktop header shows the list when two or more users have the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
-While two or more distinct usernames are connected, Pi sees model-only `<author name="alice"/>` headers and a system prompt section explaining them. The section names users as they join or leave. Open tabs with the same username count once. When fewer than two users remain, Pimote removes the headers and the section, including the join and leave history. If the chat becomes shared again, that history starts fresh. Changes take effect on Pi's next prepared request, without starting a run or changing stored message text.
+When a second distinct username connects, Pi sees model-only `<author name="alice"/>` headers and a system prompt section explaining them. The section names users as they join or leave. Open tabs with the same username count once. When the chat returns to solo, Pi keeps the earlier headers and join/leave history, but new solo messages have no headers. Disconnecting and reconnecting alone adds no events. Changes take effect on Pi's next prepared request, without starting a run or changing stored message text.
 
 - **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.
@@ -155,6 +155,8 @@ Your messages sit on the right; teammates and the agent appear on the left. Sele
 On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach images, search workspace files or choose a slash command. Selecting a file inserts an `@path` at the cursor. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
 
 Expand a tool to read its inputs and results. **Show more** doubles the preview height when space permits. Scroll inside the preview to see the rest. For formatted JSON, Copy preserves the original text.
+
+When the agent opens a text editor, choose **Minimize editor** (the down arrow) to read and interact with the transcript or send a steer. The agent keeps waiting for your answer. Choose **Reopen editor** above the composer to continue editing. Switching sessions keeps your edits and leaves the editor minimized.
 
 ## Codemode calls
 

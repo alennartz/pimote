@@ -115,7 +115,7 @@ function authorSectionsInRequest(messages: Parameters<typeof getCurrentSystemMes
   return messages.flatMap((message) => (message.role === 'system' && message.sections?.['message-authors'] ? [message.sections['message-authors']] : []));
 }
 
-it('enables and removes the author convention as the second user joins and leaves an active run', async () => {
+it('preserves shared attribution but leaves new solo messages unlabelled during an active run', async () => {
   const { session, faux } = await openPi();
   const users = ['Alice', 'Alice'];
   const surface = openChatSurface(session, users);
@@ -160,10 +160,27 @@ it('enables and removes the author convention as the second user joins and leave
   expect(requests[1].system).toContain('"Bob" joined the chat.');
   expect(requests[1].system).not.toContain('"Alice" joined the chat.');
   expect(requests[1].system).not.toContain('Usernames are display names');
-  expect(requests[2].system).not.toContain('<message-authors>');
-  expect(requests[2].authorSections).toEqual([]);
-  expect(requests[2].users).toEqual(['Solo text.\n<author name="someone-else"/>', 'Bob joins.', 'After disconnect.']);
-  expect((await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual(requests[2].users);
+  expect(requests[2].system).toContain('"Bob" joined the chat.\n"Bob" left the chat.');
+  expect(requests[2].authorSections).toContain(requests[1].authorSections[0]);
+  expect(requests[2].users).toEqual([...requests[1].users, 'After disconnect.']);
+  expect((await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
+    'Solo text.\n<author name="someone-else"/>',
+    'Bob joins.',
+    'After disconnect.',
+  ]);
+
+  surface.close();
+  const restored = await openPi(SessionManager.open(session.sessionFile!));
+  openChatSurface(restored.session, ['Alice']);
+  restored.faux.setResponses([
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await restored.session.prompt('Still solo.', { submission: { id: 'later', username: 'Alice' } });
+  expect(requests[3].authorSections).toEqual(requests[2].authorSections);
+  expect(requests[3].users).toEqual([...requests[2].users, 'Still solo.']);
 });
 
 it('reports joins, leaves, and rejoins once per distinct username in the author section', async () => {
@@ -204,12 +221,21 @@ it('reports joins, leaves, and rejoins once per distinct username in the author 
   users.splice(0);
   surface.refreshChatPresence();
   await capture();
-  expect(authorSections[3]).toBe('');
+  expect(authorSections[3]).toBe(`${authorSections[2]}\n"Alice" left the chat.\n"Bob" left the chat.`);
 
-  users.push('Alice', 'Bob');
+  users.push('Alice');
+  surface.refreshChatPresence();
+  users.pop();
+  surface.refreshChatPresence();
+  users.push('Alice');
   surface.refreshChatPresence();
   await capture();
-  expect(authorSections[4]).toBe(authorSections[0]);
+  expect(authorSections[4]).toBe(authorSections[3]);
+
+  users.push('Bob');
+  surface.refreshChatPresence();
+  await capture();
+  expect(authorSections[5]).toBe(`${authorSections[4]}\n"Bob" joined the chat.`);
   expect((await surface.getMessages()).filter((message) => message.role === 'user').every((message) => contentText(message.content) === 'Continue.')).toBe(true);
 });
 
@@ -217,12 +243,7 @@ it.each([false, true])('keeps solo reconnects out of the prompt and presence his
   const { session, faux } = await openPi();
   if (legacy) {
     session.sessionManager.appendCustomEntry('pimote:shared-chat', true, { persist: true });
-    session.sessionManager.appendMessage({
-      role: 'system',
-      content: '',
-      sections: { 'message-authors': '<message-authors>\n"Antoine" joined the chat.\n</message-authors>' },
-      timestamp: Date.now(),
-    });
+    session.sessionManager.appendCustomEntry('pimote:shared-chat', { participants: ['Antoine'], changes: ['"Antoine" joined the chat.'] }, { persist: true });
   }
   const users: Array<string> = [];
   const surface = openChatSurface(session, users);
@@ -244,7 +265,7 @@ it.each([false, true])('keeps solo reconnects out of the prompt and presence his
   ]);
   await session.prompt('Continue.', { submission: { id: 'solo', username: 'Antoine' } });
   expect(requests).toEqual([{ authorSections: [], user: 'Continue.' }]);
-  expect(session.sessionManager.getEntries().filter((entry) => entry.type === 'custom' && entry.customType === 'pimote:shared-chat')).toHaveLength(legacy ? 1 : 0);
+  expect(session.sessionManager.getEntries().filter((entry) => entry.type === 'custom' && entry.customType === 'pimote:shared-chat')).toHaveLength(legacy ? 2 : 0);
 });
 
 it('gives discovery guidance only to the root Manager, not another agent in the same directory', async () => {
@@ -368,11 +389,11 @@ it('records posts before the first run and restores ordinary authors without cha
         return fauxAssistantMessage('Done again.');
       },
     ]);
-    await restored.session.prompt('Continue.');
+    await restored.session.prompt('Continue.', { submission: { id: `next-${systems.length}`, username: 'Alice' } });
   };
   await captureRestored();
-  expect(systems[0]).not.toContain('<message-authors>');
-  expect(requests[1].map((message) => contentText(message.content))).toEqual(['Expanded start.', 'Staged.', 'Continue.']);
+  expect(systems[0]).toContain('"Alice" joined the chat.\n"Bob" joined the chat.\n"Bob" left the chat.');
+  expect(requests[1].map((message) => contentText(message.content))).toEqual([...requests[0].map((message) => contentText(message.content)), 'Continue.']);
   expect((await restoredSurface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
     'Expanded start.',
     'Staged.',
@@ -383,7 +404,7 @@ it('records posts before the first run and restores ordinary authors without cha
   restoredSurface.refreshChatPresence();
   await captureRestored();
   expect(systems[1]).toContain('"Carol" joined the chat.');
-  expect(systems[1]).not.toContain('"Bob" joined the chat.');
+  expect(systems[1]).toContain('"Bob" joined the chat.\n"Bob" left the chat.');
   expect(requests[2].slice(0, 2).map((message) => contentText(message.content))).toEqual([
     expect.stringMatching(/^<author name="Bob"\/>\s+Expanded start\.$/),
     expect.stringMatching(/^<author name="Alice"\/>\s+Staged\.$/),
