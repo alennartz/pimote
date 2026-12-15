@@ -4,7 +4,8 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { directLaunch, portable } from './update.mjs';
 
@@ -33,6 +34,7 @@ function install(root, version, overrides) {
     [`${resources}/launch.mjs`]: 'launcher',
     [`${resources}/update.mjs`]: 'updater',
     [`${resources}/pimote/bin/pimote.js`]: 'cli',
+    [`${resources}/pimote/server/dist/installation.js`]: readFileSync(new URL('../server/dist/installation.js', import.meta.url)),
     [`${resources}/pimote/package.json`]: JSON.stringify({ name: '@pimote/pimote', version }),
     [`${resources}/version.json`]: JSON.stringify({ identifier: 'com.pimote.desktop', version }),
     [marker]: JSON.stringify({ schema: 1, version, target, publicKey: key, launcher: relative(dirname(marker), launcher).replaceAll('\\', '/'), ...overrides }),
@@ -71,7 +73,7 @@ function fixture(options = {}) {
     }
     return new Response(responses.get(url));
   };
-  return { app: portable(root, request), root, state, requests, request };
+  return { app: portable(root, request), root, state, requests, request, shippedMarker: readFileSync(join(dir, 'new', marker)) };
 }
 
 function stagedDirectory(root, version) {
@@ -81,7 +83,7 @@ function stagedDirectory(root, version) {
 }
 
 test('check verifies the channel without downloading; staging, idle restart and rollback keep the original launcher', async () => {
-  const { root, app, requests, state } = fixture();
+  const { root, app, requests, state, shippedMarker } = fixture();
   const original = readFileSync(join(root, marker));
   expect(await app.command(['update', '--check'])).toMatchObject({ current: '1.0.0', available: '1.2.0', pending: null });
   expect(requests.some((url) => url.endsWith('.tar.gz'))).toBe(false);
@@ -97,8 +99,9 @@ test('check verifies the channel without downloading; staging, idle restart and 
   }
   const selected = app.select(['--server'], state);
   expect(selected.version).toBe('1.2.0');
-  const updatedMarker = join(selected.root, marker);
-  expect(resolve(dirname(updatedMarker), JSON.parse(readFileSync(updatedMarker)).launcher)).toBe(join(root, launcher));
+  expect(readFileSync(join(selected.root, marker))).toEqual(shippedMarker);
+  const { installationInfo } = await import(pathToFileURL(join(selected.root, resources, 'pimote/server/dist/installation.js')).href);
+  expect(installationInfo().launcher).toBe(join(root, launcher));
   expect(await app.command(['rollback'])).toMatchObject({ current: '1.2.0', pending: '1.0.0' });
   expect(app.select(['version'], state).version).toBe('1.2.0');
   expect(directLaunch(join(root, bin), state)).toBeNull();
@@ -131,7 +134,7 @@ test('only idle launch prunes replaced and older releases, never a live release 
   const replaced = stagedDirectory(root, '1.4.0');
   await stage('1.5.0');
   const extracting = join(store, '1.4.0-abcdef');
-  install(extracting, '1.4.0', { launcher: relative(dirname(join(extracting, marker)), join(root, launcher)).replaceAll('\\', '/') });
+  install(extracting, '1.4.0');
   const db = new DatabaseSync(join(state, 'desktop.lock.sqlite'));
   try {
     db.exec('BEGIN EXCLUSIVE');

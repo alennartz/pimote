@@ -6,6 +6,8 @@ One `pimote-v<version>` tag releases the portable app and `@pimote/pimote` from 
 
 Push the tested commit to `origin/electrobun` to run **Electrobun preview**. The [workflow](../.github/workflows/electrobun-preview.yml) publishes the three portable archives and `SHA256SUMS` as a GitHub prerelease tagged `electrobun-preview-<short-sha>` only after the native smoke tests pass. The tag points to the branch commit, not main. This does not bump versions, publish to npm, sign an update manifest or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
 
+On macOS the packager ad-hoc signs the finished app. The Mac runner verifies the extracted bundle with `codesign --verify --deep --strict` and opens it via Launch Services against a local test page. This checks integrity and native WebView startup, not Gatekeeper approval of a browser download. Developer ID signing and notarization are separate from the updater's release signature.
+
 ## Signing setup
 
 Before the first app release, restrict creation of `pimote-v*` tags to release maintainers. Create a GitHub Actions environment named `release`, restrict deployments to those tags, and require approval. Configure npm trusted publishing for `@pimote/pimote` with `publish-pimote.yml`. The npm job uses OIDC, not the signing environment.
