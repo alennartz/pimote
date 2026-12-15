@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as installation from './installation.js';
+import { createManagerExtension } from './manager/extension.js';
+import type { ManagerToolContext } from './manager/types.js';
+import { createPimoteDocsExtension, PIMOTE_DOCS_SECTION, pimoteDocsSection } from './pimote-docs/index.js';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
@@ -270,6 +274,62 @@ describe('managed task sessions with the real SDK', () => {
 });
 
 describe('real SDK manager extension startup', () => {
+  it.each(['npm', 'portable'] as const)('offers %s setup only at the Manager root, even before scan roots exist', async (distribution) => {
+    const root = await mkdtemp(join(tmpdir(), 'pimote-manager-onboarding-'));
+    const managerRoot = join(root, 'manager');
+    const other = join(root, 'other');
+    const nativeConfig = { ...config, roots: [], managerRoot };
+    vi.stubEnv('PI_CODING_AGENT_DIR', join(root, 'agent'));
+    const manager = await PimoteSessionManager.create(nativeConfig, push, {
+      pimoteDocsFactory: createPimoteDocsExtension(),
+      managerExtensionFactory: createManagerExtension({ config: nativeConfig } as ManagerToolContext),
+    });
+    try {
+      vi.spyOn(installation, 'installationInfo').mockReturnValue({
+        distribution,
+        version: '1.2.3',
+        runtime: distribution === 'npm' ? 'node' : 'bun',
+        mode: distribution === 'npm' ? 'server' : 'desktop',
+        launcher: distribution === 'npm' ? null : '/Applications/pimote',
+      });
+      for (const path of [managerRoot, other]) {
+        await mkdir(path);
+        await writeFile(join(path, 'AGENTS.md'), '---\nkind: persona\nname: manager\n---\nMy own instructions.');
+      }
+      async function docs(path: string) {
+        const { session } = manager.getSlot(await manager.openSession(path))!;
+        expect(session.systemPrompt).toContain('My own instructions.');
+        expect(Boolean(session.getToolDefinition('pimote_find_workspaces'))).toBe(path === managerRoot);
+        const result = await session.extensionRunner.emitBeforeAgentStart({ messageType: 'user', prompt: 'Help me get started with Pimote.' }, { cwd: path });
+        return result.systemPromptOptions.sections[PIMOTE_DOCS_SECTION];
+      }
+      const ordinary = await docs(other);
+      const guidance = await docs(managerRoot);
+      const shipped = fileURLToPath(new URL('../../docs/shipped/', import.meta.url));
+      expect(ordinary).toBe(pimoteDocsSection());
+      expect(guidance).toContain(ordinary);
+      for (const guide of ['onboarding.md', 'updates.md']) {
+        expect(guidance).toContain(join(shipped, guide));
+        await access(join(shipped, guide));
+      }
+      expect(guidance).toContain('my-pi');
+      expect(guidance).toContain(distribution);
+      expect(guidance).toContain('1.2.3');
+      if (distribution === 'npm') {
+        expect(guidance).toContain('memory.md');
+        expect(guidance).toContain('portable');
+      } else {
+        expect(guidance).toContain('/Applications/pimote');
+        expect(guidance).not.toMatch(/npm updates/i);
+      }
+    } finally {
+      vi.restoreAllMocks();
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('runs session_start and resource discovery before an unobserved open, once per runtime', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pimote-real-bindings-'));
     let starts = 0;

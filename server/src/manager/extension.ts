@@ -4,6 +4,7 @@ import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { toolObject } from '../tool-parameters.js';
+import { registerManagerDocs } from '../pimote-docs/index.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -250,6 +251,7 @@ const FindSessionsParametersSchema = toolObject({
 
 export function createManagerExtension(context: ManagerToolContext): ExtensionFactory {
   return (pi: ExtensionAPI) => {
+    registerManagerDocs(pi);
     pi.registerTool({
       name: 'pimote_find_workspaces',
       label: 'Find workspaces',

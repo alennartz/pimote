@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { createPublicKey } from 'node:crypto';
+import pkg from '../package.json' with { type: 'json' };
 import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -48,6 +50,19 @@ for (const dependency of production) {
   cpSync(source, destination, { recursive: true, filter: (file) => basename(file) !== 'node_modules' });
 }
 
+const key = process.env.PIMOTE_RELEASE_PUBLIC_KEY ? createPublicKey(process.env.PIMOTE_RELEASE_PUBLIC_KEY) : null;
+if (key && key.asymmetricKeyType !== 'ed25519') {
+  throw new Error('Expected an Ed25519 release public key');
+}
+const marker = {
+  schema: 1,
+  version: pkg.version,
+  target,
+  publicKey: key?.export({ type: 'spki', format: 'pem' }) ?? null,
+  launcher: relative(server, join('dist', windows ? 'pimote.cmd' : 'pimote')).replaceAll('\\', '/'),
+};
+writeFileSync(join(server, 'portable.json'), JSON.stringify(marker));
+cpSync('update.mjs', join('dist', resources, 'update.mjs'));
 cpSync('launch.mjs', join('dist', resources, 'launch.mjs'));
 if (windows) {
   writeFileSync('dist/pimote.cmd', '@"%~dp0Pimote\\bin\\bun.exe" "%~dp0Pimote\\Resources\\launch.mjs" %*\r\n');

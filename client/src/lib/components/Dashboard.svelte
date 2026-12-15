@@ -4,11 +4,11 @@
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import { homeNavigation, type HomeTarget } from '#lib/home/navigation.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
-  import { isPlaceholderSessionId, submitManagerMessage, type ManagerSubmitPorts } from '#lib/manager-composer.js';
+  import { sendManagerRequest } from '#lib/manager-request.js';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import HomeTasks from '#lib/workspaces/HomeTasks.svelte';
   import { closeOpenSwipeCard } from './SwipeableCard.svelte';
   import HomeToolbar from './HomeToolbar.svelte';
@@ -40,45 +40,14 @@
   const waiting = $derived(directoryState.loading || taskState.loading || managerLoading);
   const empty = $derived(!taskState.count && !directoryState.count && !managerSessions.length && !apps.length);
 
-  const managerPorts: ManagerSubmitPorts = {
-    openManagerSession: async (root) => {
-      const response = await openNewSession(root);
-      const sessionId = (response.data as { sessionId?: string } | undefined)?.sessionId;
-      return { success: response.success, sessionId };
-    },
-    sendMessage: async (sessionId, message) => {
-      try {
-        const response = await connection.send({ type: 'submit_chat_message', sessionId, message, delivery: 'steer' });
-        if (response.success) return true;
-        managerError = response.error || 'Could not send to Manager.';
-      } catch {
-        managerError = 'Could not reach Manager.';
-      }
-      // Opening the session can navigate away from Home before the send completes.
-      const session = sessionRegistry.sessions[sessionId];
-      if (session && !session.draftText) sessionRegistry.setDraftText(sessionId, message);
-      return false;
-    },
-    switchToSession,
-  };
-
   async function askManager(text: string) {
     if (!managerRoot || !managerReady || managerBusy || !text.trim()) return;
     managerBusy = true;
     managerError = '';
     try {
-      const viewed = sessionRegistry.viewed;
-      const sent = await submitManagerMessage(
-        {
-          viewed: viewed ? { sessionId: viewed.sessionId } : undefined,
-          viewedIsManager: viewed != null && !isPlaceholderSessionId(viewed.sessionId) && viewed.workspacePath === managerRoot,
-          managerRoot,
-          text,
-        },
-        managerPorts,
-      );
-      if (sent) search = '';
-      else if (!managerError) managerError = 'Could not open Manager. Try again.';
+      const result = await sendManagerRequest(managerRoot, text, sessionRegistry.viewed);
+      if (result.success) search = '';
+      else managerError = result.error;
     } finally {
       managerBusy = false;
     }

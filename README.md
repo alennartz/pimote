@@ -14,11 +14,11 @@ Pimote bridges selected Pi extension UI APIs to the browser. See [Extensions](#e
 
 ## Quick start
 
-Start with a configured Pi provider/model. Install `fd` (fd-find) for `@` file-path autocomplete. Without it, autocomplete returns no suggestions and Pimote shows a one-time warning.
+**Already using npm?** You can update in place without installing Bun or changing your service. Ask Manager about switching to the self-contained application, or see [Updates and migration](https://github.com/alennartz/pimote/blob/main/docs/shipped/updates.md).
 
 ### Desktop and standalone server
 
-Extract the portable archive for your OS from [Desktop packages](https://github.com/alennartz/pimote/actions/workflows/desktop.yml). Keep the launcher and application together. These unsigned builds include Bun; neither Node nor a system Bun installation is required. Linux desktop mode uses GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator (Ubuntu 24.04 or compatible); Windows uses WebView2.
+Download the `pimote-*.tar.gz` archive for your OS from [GitHub Releases](https://github.com/alennartz/pimote/releases/latest). Extract it into a dedicated writable folder and keep the launcher and application together. Bun is included. No system JavaScript runtime is required. Linux desktop mode uses GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator (Ubuntu 24.04 or compatible); Windows uses WebView2.
 
 Open Pimote.app on macOS, run `pimote.cmd` on Windows or `./pimote` on Linux. The bundled launcher also accepts:
 
@@ -28,13 +28,15 @@ Open Pimote.app on macOS, run `pimote.cmd` on Windows or `./pimote` on Linux. Th
 ./pimote --server --loopback          # independent server, no display needed
 ```
 
-On first local launch, Pimote uses your existing configuration or selects the first existing directory among `~/projects`, `~/work` and `~/repos`, creating `~/projects` if needed. Change scan roots in Settings. Use Ctrl+O (Cmd+O on macOS) to connect another window, or add Shift to open local. Repeat launches focus an existing window.
+On a new desktop installation, Pimote checks for configured Pi models without sending a prompt. Sign in if needed, then choose **Start setup with Manager** to send the displayed request. Manager can help find projects and offer the full [my-pi](https://github.com/alennartz/my-pi) package for subagents. You can skip setup and choose scan roots in Settings later. Existing configurations are left alone.
+
+Use Ctrl+O (Cmd+O on macOS) to connect another window, or add Shift to open local. Repeat launches focus an existing window. Run `./pimote update --check` to check an official release and `./pimote update` to stage the update for the next restart.
 
 Closing a local window stops its embedded server. Pimote warns before interrupting active work unless you select **Don’t ask again**. Delete `skip-local-stop-warning` in the Pimote state directory to restore the warning. A local launch attaches to a verified standalone server already using that directory instead of starting another one. Closing a connected window never stops the server.
 
 ### Headless npm CLI
 
-The npm package is server-only. Install Bun 1.4.4 on your PATH in addition to Node.js 26.14.0 and npm 11.21.3 or later for npm installation.
+The npm package contains the server and PWA, with no bundled runtime. The `pimote` command uses Node.js 22.19.0 or newer. To use your own Bun instead, run `bun "$(npm root -g)/@pimote/pimote/bin/pimote.js" start` after global installation.
 
 #### Install globally
 
@@ -49,7 +51,7 @@ pimote
 npx @pimote/pimote
 ```
 
-On first run, Pimote will:
+On first interactive server launch without a config, Pimote will:
 
 - explain what it does
 - ask which parent directories to scan for workspaces
@@ -57,7 +59,7 @@ On first run, Pimote will:
 - write the native config to `$XDG_CONFIG_HOME/pimote/config.json` (default: `~/.config/pimote/config.json`)
 - start the server for you
 
-Then open the printed URL in your browser — usually `http://localhost:3000` unless you picked another port.
+Then open the printed URL in your browser — usually `http://localhost:3000` unless you picked another port. Install `fd` (fd-find) for `@` file-path autocomplete.
 
 Run `pimote init` to repeat setup. Use `pimote init --root ~/projects --root ~/work --port 3001` to set scan roots and the port. The listed roots replace any existing roots. Use `pimote --port 3001` to override the port for one run. Run `pimote help` for all CLI options.
 
@@ -82,7 +84,7 @@ Pimote is published as the app package `@pimote/pimote` at the repo root, backed
 | Package              | Path            | Description                                                                 |
 | -------------------- | --------------- | --------------------------------------------------------------------------- |
 | **`@pimote/pimote`** | `./`            | Publishable app package and `pimote` CLI                                    |
-| **`@pimote/server`** | `server/`       | Bun HTTP + WebSocket server hosting pi sessions                             |
+| **`@pimote/server`** | `server/`       | Node/Bun HTTP + WebSocket server hosting pi sessions                        |
 | **client**           | `client/`       | SvelteKit PWA (Svelte 5, Tailwind CSS, shadcn-svelte)                       |
 | **`@pimote/sdk`**    | `packages/sdk/` | Extensibility SDK: Pi session bridges plus the global Pimote extension host |
 
@@ -92,7 +94,7 @@ The [native Android client](mobile/android/README.md) runs Pimote voice calls th
 
 ### Server
 
-Bun process that embeds pi `AgentSession` instances directly via the SDK. Manages session lifecycles, discovers your workspaces (sparse scan of the configured roots) and curates them, brokers WebSocket connections, buffers events for reconnect replay, bridges extension UI calls, detects conflicting processes, hosts the persisted manager persona, and delivers push notifications.
+A Node or Bun process that embeds pi `AgentSession` instances directly via the SDK. Manages session lifecycles, discovers your workspaces (sparse scan of the configured roots) and curates them, brokers WebSocket connections, buffers events for reconnect replay, bridges extension UI calls, detects conflicting processes, hosts the persisted manager persona, and delivers push notifications.
 
 ### Client
 
@@ -196,7 +198,7 @@ npm --prefix desktop run build
 npm --prefix desktop run smoke
 ```
 
-Use `desktop/artifacts/pimote-*.tar.gz`. The intermediate Electrobun setup files do not include the server.
+Use `desktop/artifacts/pimote-*.tar.gz`. The intermediate Electrobun setup files do not include the server. See [Releasing Pimote](https://github.com/alennartz/pimote/blob/main/docs/releasing.md) for signing and publication.
 
 For just the headless server:
 

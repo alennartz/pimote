@@ -1,26 +1,48 @@
 name: Publish @pimote/pimote
 
 on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/publish-pimote.yml'
+      - 'scripts/release*.mjs'
+      - 'scripts/npm-upgrade.test.mjs'
   push:
     tags:
       - 'pimote-v*'
 
 permissions:
   contents: read
-  id-token: write
+
+concurrency:
+  group: ${{ github.event_name == 'push' && 'publish-pimote' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
+  package:
     runs-on: ubuntu-latest
+    outputs:
+      node: ${{ steps.node.outputs.node-version }}
+      tarball: ${{ steps.pack.outputs.tarball }}
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-node@v6
+        id: node
         with:
           node-version-file: .nvmrc
-          registry-url: https://registry.npmjs.org
-          scope: '@pimote'
           package-manager-cache: false
+
+      - name: Check release tag and signing contract
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF_NAME" = "pimote-v$(node -p "require('./package.json').version")"
+          fi
+          test -s docs/shipped/updates.md
+          node --test scripts/release.test.mjs
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -39,9 +61,12 @@ jobs:
         run: npm pack --ignore-scripts --dry-run
 
       - name: Pack release
-        run: echo "PIMOTE_TARBALL=$(npm pack --ignore-scripts --silent)" >> "$GITHUB_ENV"
+        id: pack
+        run: echo "tarball=$(npm pack --ignore-scripts --silent)" >> "$GITHUB_OUTPUT"
 
       - name: Smoke test packed install
+        env:
+          PIMOTE_TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           TMPDIR=$(mktemp -d)
           cp "$PIMOTE_TARBALL" "$TMPDIR/"
@@ -115,11 +140,109 @@ jobs:
           }
           NODE
 
-      - name: Publish
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-npm
+          path: ${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          compression-level: 0
+
+  upgrade:
+    needs: [package, desktop]
+    strategy:
+      matrix:
+        node: ['22.19.0', '${{ needs.package.outputs.node }}']
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-npm
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-Linux-X64
+      - name: Upgrade a Node-only npm service, then migrate to the portable server
+        env:
+          PIMOTE_PORTABLE: ${{ github.workspace }}/pimote-linux-x64.tar.gz
+          PIMOTE_TARBALL: ${{ github.workspace }}/${{ needs.package.outputs.tarball }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [[ "$VERSION" == *-* ]]; then
-            npm publish "$PIMOTE_TARBALL" --tag next
-          else
-            npm publish "$PIMOTE_TARBALL"
+          PIMOTE_PREVIOUS_VERSION=$(npm view @pimote/pimote@latest version)
+          export PIMOTE_PREVIOUS_VERSION
+          node --test scripts/npm-upgrade.test.mjs
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pimote-v')
+    needs: [desktop, upgrade]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      PIMOTE_RELEASE_PUBLIC_KEY: ${{ vars.PIMOTE_RELEASE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+      - name: Sign the tested archives
+        env:
+          PIMOTE_RELEASE_PRIVATE_KEY: ${{ secrets.PIMOTE_RELEASE_PRIVATE_KEY }}
+        run: node scripts/release.mjs sign "$GITHUB_REF_NAME" assets
+      - name: Verify and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          channel=$(node scripts/release.mjs verify "$GITHUB_REF_NAME" assets)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          node scripts/release-promotion.mjs "$channel"
+          flags=(--latest)
+          if [[ "$channel" == next ]]; then
+            flags=(--prerelease --latest=false)
           fi
+          guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/shipped/updates.md"
+          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag "${flags[@]}" \
+            --title "Pimote ${GITHUB_REF_NAME#pimote-v}" --generate-notes \
+            --notes "Download the portable archive for your platform below. Existing npm installations are supported. See [updating, migration and rollback]($guide) before switching."
+
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+          scope: '@pimote'
+          package-manager-cache: false
+      - name: Retrieve the published GitHub assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --dir assets
+      - name: Verify downloads and recheck the channel for npm retries
+        id: verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIMOTE_RELEASE_PUBLIC_KEY: ${{ vars.PIMOTE_RELEASE_PUBLIC_KEY }}
+        run: |
+          channel=$(node scripts/release.mjs verify "$GITHUB_REF_NAME" assets)
+          node scripts/release-promotion.mjs "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: Publish the verified npm tarball
+        run: npm publish assets/*.tgz --tag "${{ steps.verified.outputs.channel }}" --ignore-scripts --access public

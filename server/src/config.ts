@@ -179,8 +179,8 @@ export function parseConfig(raw: string, configPath: string = CONFIG_PATH, home:
 }
 
 function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: string): PimoteConfig {
-  if (!Array.isArray(obj.roots) || obj.roots.length === 0 || !obj.roots.every((r): r is string => typeof r === 'string')) {
-    throw new Error(`Config "roots" must be a non-empty array of strings in ${configPath}`);
+  if (!Array.isArray(obj.roots) || !obj.roots.every((r): r is string => typeof r === 'string')) {
+    throw new Error(`Config "roots" must be an array of strings in ${configPath}`);
   }
 
   if (obj.managerRoot !== undefined && (typeof obj.managerRoot !== 'string' || obj.managerRoot.length === 0)) {

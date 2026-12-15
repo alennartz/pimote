@@ -40,6 +40,7 @@ import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './sess
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
+import type { DesktopOnboarding } from './onboarding.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -408,6 +409,7 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
+  onboarding?: Pick<DesktopOnboarding, 'status' | 'dismiss'>;
   rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
@@ -1499,6 +1501,16 @@ export class WsHandler {
           break;
         }
 
+        case 'get_onboarding_status': {
+          const status = await this.globalSettings?.onboarding?.status();
+          this.sendResponse(id, true, status ?? { pending: false, managerReady: false });
+          break;
+        }
+        case 'dismiss_onboarding': {
+          await this.globalSettings?.onboarding?.dismiss();
+          this.sendResponse(id, true);
+          break;
+        }
         case 'get_global_settings': {
           const manifest = this.globalSettings?.manifest ? await this.globalSettings.manifest() : { files: [] };
           this.sendResponse(id, true, manifest);

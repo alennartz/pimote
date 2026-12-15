@@ -1,8 +1,11 @@
 # Pimote Glossary
 
-Pimote is a PWA, Bun server, desktop application, and native Android client for remote access to pi. Folders organize workspaces; workspaces group sessions.
+Pimote is a PWA, Node/Bun server, desktop application, and native Android client for remote access to pi. Folders organize workspaces; workspaces group sessions.
 
 ## Language
+
+**Portable installation**:
+The self-contained distribution with a stable launcher, bundled Bun, desktop application and server. The server-only npm package instead uses the user's runtime.
 
 **Embedded server**:
 A local Pimote server owned by the desktop application. Closing its local window stops it.
