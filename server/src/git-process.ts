@@ -1,8 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
-import { devNull } from 'node:os';
 import { promisify, TextDecoder } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+
+// Git for Windows accepts /dev/null but rejects Node's Windows device path.
+const devNull = '/dev/null';
 
 const GIT_SELECTORS = new Set([
   'GIT_DIR',
