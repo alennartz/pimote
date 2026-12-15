@@ -116,5 +116,5 @@ export function mentionRoute(source: Tile, target: Tile, group: Tile, gap: numbe
       d += ` L${endX},${endY}`;
     }
   }
-  return { d, duration: Math.min(1750, 420 + length * 1.45), tail: Math.min(0.58, 140 / length) };
+  return { d, duration: Math.min(1750, 420 + length * 1.45) / 1.5, tail: Math.min(0.58, 140 / length) };
 }

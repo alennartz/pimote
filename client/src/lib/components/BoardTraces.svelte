@@ -64,7 +64,7 @@
           <path d={trace.d} pathLength="1000" style:--dash={size * trace.tail * 1000} stroke-width={2.6 - size} opacity={0.35 - size * 0.28} />
         {/each}
         <path d={trace.d} pathLength="1000" style:--dash={0.1} stroke-width="6" />
-        <path d={trace.d} pathLength="1000" style:--dash={0.1} stroke-width="3" stroke="white" />
+        <path d={trace.d} pathLength="1000" style:--dash={0.1} stroke-width="3.5" stroke="var(--card-foreground)" />
       </g>
     </svg>
     {@render glow(trace.target, trace)}
@@ -76,10 +76,11 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    color: color-mix(in oklab, var(--status-active) 65%, cyan);
+    color: color-mix(in oklab, var(--status-active) 65%, var(--card-foreground));
+    --halo: color-mix(in oklab, var(--status-active) 85%, var(--muted-foreground));
   }
   g {
-    filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 7px currentColor);
+    filter: drop-shadow(0 0 3px var(--halo)) drop-shadow(0 0 7px var(--halo));
     animation: dissolve 220ms var(--travel) forwards;
   }
   path {
@@ -91,8 +92,8 @@
     border-radius: calc(var(--radius) + 3px);
     box-shadow:
       inset 0 0 0 1.5px currentColor,
-      inset 0 0 24px color-mix(in oklab, currentColor 23%, transparent),
-      0 0 10px color-mix(in oklab, currentColor 45%, transparent);
+      inset 0 0 24px color-mix(in oklab, var(--halo) 23%, transparent),
+      0 0 10px color-mix(in oklab, var(--halo) 45%, transparent);
     animation: flash 880ms ease-out var(--travel) both;
     --peak: 0.75;
   }
