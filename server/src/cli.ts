@@ -5,7 +5,6 @@ import { homedir } from 'node:os';
 import { stdin as input, stdout as output } from 'node:process';
 import { CONFIG_PATH } from './config.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
-import { main as startPimote } from './index.js';
 import { getVersion } from './version.js';
 import type { JsonValue } from './tool-result.js';
 
@@ -39,6 +38,7 @@ Usage:
 
 Options:
   -p, --port <port>                  Override the server port for this run, or set it during init
+      --server                       Alias for start
       --loopback                     Listen only on 127.0.0.1 for this run
   -r, --root <path>                  Add a scan root during init (repeatable)
   -h, --help                         Show this help
@@ -363,7 +363,9 @@ export function parseArgs(argv: Array<string>): ParsedArgs {
     return { command: 'version', port: undefined, roots: [] };
   }
 
-  if (argv[0] && !argv[0].startsWith('-')) {
+  if (argv[0] === '--server') {
+    index = 1;
+  } else if (argv[0] && !argv[0].startsWith('-')) {
     const requestedCommand = commands.find((candidate) => candidate === argv[0]);
     if (!requestedCommand) {
       return { command: 'start', roots: [], error: `Unknown command: ${argv[0]}` };
@@ -423,9 +425,18 @@ export function parseArgs(argv: Array<string>): ParsedArgs {
   return { command, port, roots, loopback };
 }
 
-export async function ensureConfigForStart(parsed: ParsedArgs): Promise<{ created: boolean; configPath: string }> {
+export async function ensureConfigForStart(parsed: ParsedArgs, embedded = false): Promise<{ created: boolean; configPath: string }> {
   if (await pathExists(CONFIG_PATH)) {
     return { created: false, configPath: CONFIG_PATH };
+  }
+
+  if (embedded) {
+    const candidates = ['projects', 'work', 'repos'].map((name) => join(homedir(), name));
+    const existing = await Promise.all(candidates.map(isDirectory));
+    const root = candidates.find((_, index) => existing[index]) ?? candidates[0];
+    await mkdir(root, { recursive: true });
+    await writeConfig(CONFIG_PATH, { roots: [root], port: 3000 });
+    return { created: true, configPath: CONFIG_PATH };
   }
 
   console.log(`[pimote] No config found at ${CONFIG_PATH}.`);
@@ -437,8 +448,14 @@ export async function ensureConfigForStart(parsed: ParsedArgs): Promise<{ create
 }
 
 export async function startServer(parsed: ParsedArgs): Promise<void> {
-  await ensureConfigForStart(parsed);
-  await startPimote({ portOverride: parsed.port, loopback: parsed.loopback });
+  const { main } = await import('./index.js');
+  await main({
+    portOverride: parsed.port,
+    loopback: parsed.loopback,
+    prepareConfig: async (embedded) => {
+      await ensureConfigForStart(parsed, embedded);
+    },
+  });
 }
 
 export async function runCli(argv: Array<string> = process.argv.slice(2)): Promise<void> {

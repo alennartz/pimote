@@ -1,0 +1,15 @@
+{
+  "name": "pimote-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "electrobun prepare && tsc --noEmit",
+    "build": "electrobun build --env=stable && node package.mjs",
+    "smoke": "node --test package.test.mjs"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "electrobun": "2.0.8",
+    "typescript": "5.9.3"
+  }
+}

@@ -48,7 +48,7 @@ export async function materializeHubWorkspace(entry: HubSourceEntry, agentsMd: s
       checkHubMemberName(basename(memberPath));
       // Dangling symlinks are fine: members may themselves be listed-but-not-yet-
       // created. The link is by path and self-heals when the member materializes.
-      await symlink(memberPath, join(entry.path, basename(memberPath)));
+      await symlink(memberPath, join(entry.path, basename(memberPath)), 'dir');
     }
     await writeFile(join(entry.path, 'AGENTS.md'), agentsMd, { flag: 'wx' });
     await writeFile(join(entry.path, '.gitignore'), memberIgnore(entry.memberPaths), { flag: 'wx' });

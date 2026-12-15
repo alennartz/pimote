@@ -1,8 +1,17 @@
 # Pimote Glossary
 
-Pimote provides remote access to pi through a Node.js server, a PWA, and native Android phone and Wear OS clients. Folders organize workspaces; workspaces group sessions.
+Pimote provides remote access to pi through a Bun server, an Electrobun desktop app, a PWA, and native Android phone and Wear OS clients. Folders organize workspaces; workspaces group sessions.
 
 ## Language
+
+**Embedded server**:
+A local Pimote server owned by the desktop application. Closing its local window stops it.
+
+**Standalone server**:
+A Pimote server started independently of the desktop application. Its lifetime is independent of connected windows, even on the same machine.
+
+**Connected window**:
+A desktop window attached to a server it does not own. Closing it disconnects only that window.
 
 **Folder**:
 A directory shown for navigation in the sparse tree. It leads to workspaces or represents an empty scan root; it is not itself a session destination.

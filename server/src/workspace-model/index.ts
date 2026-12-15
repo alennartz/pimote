@@ -4,7 +4,7 @@ import { nodeWorkspaceFs } from './node-workspace-fs.js';
 import { createScanContext, discoverRoots } from './traversal.js';
 
 export { nodeWorkspaceFs } from './node-workspace-fs.js';
-export { DEFAULT_VISIT_BUDGET } from './traversal.js';
+export { DEFAULT_VISIT_BUDGET, isWithin } from './traversal.js';
 
 /**
  * Workspace model — the deep module that owns workspace discovery.

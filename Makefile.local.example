@@ -28,7 +28,7 @@ start-installed install-local install-service: export PATH := $(DEPLOY_NODE_BIN)
 endif
 
 start-installed:
-	node $(CURRENT_PACKAGE_DIR)/bin/pimote.js start $(if $(PORT),--port $(PORT),)
+	bun $(CURRENT_PACKAGE_DIR)/bin/pimote.js --server $(if $(PORT),--port $(PORT),)
 
 install-local:
 	npm ci --include=dev
@@ -36,7 +36,7 @@ install-local:
 	node ./scripts/install-local-package.mjs
 
 install-service:
-	node ./scripts/install-systemd-service.mjs
+	bun ./scripts/install-systemd-service.mjs
 
 deploy-paths:
 	@echo "Install root:     $(PIMOTE_INSTALL_ROOT)"

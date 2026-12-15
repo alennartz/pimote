@@ -14,7 +14,6 @@ import {
 
 export interface AppServiceOptions {
   config?: AppsConfig;
-  pimotePort: number;
   store: AppStore;
   gatewayStore: AppGatewayStore;
   createReconciler: (config: CaddyGatewayConfig) => AppRouteReconciler;
@@ -44,11 +43,11 @@ function gatewayKey(config: CaddyGatewayConfig): string {
 /** Process-global service owning durable App registrations, atomic persistence, and Caddy reconciliation. */
 export class AppService {
   private config: AppsConfig | undefined;
-  private readonly pimotePort: number;
+  private pimotePort: number | undefined;
   private readonly store: AppStore;
   private readonly gatewayStore: AppGatewayStore;
   private readonly createReconciler: (config: CaddyGatewayConfig) => AppRouteReconciler;
-  private blockedLocalPorts: ReadonlyMap<number, string>;
+  private blockedLocalPorts: ReadonlyMap<number, string> = new Map();
   private readonly now: () => Date;
   private enabled: boolean;
   private desiredEnabled: boolean;
@@ -68,11 +67,9 @@ export class AppService {
 
   constructor(options: AppServiceOptions) {
     this.config = options.config;
-    this.pimotePort = options.pimotePort;
     this.store = options.store;
     this.gatewayStore = options.gatewayStore;
     this.createReconciler = options.createReconciler;
-    this.blockedLocalPorts = options.config ? buildBlockedLocalPorts(options.config, options.pimotePort) : new Map();
     this.enabled = Boolean(options.config);
     this.desiredEnabled = this.enabled;
     this.now = options.now ?? (() => new Date());
@@ -104,6 +101,9 @@ export class AppService {
   async reconfigure(config: AppsConfig): Promise<AppsSnapshot> {
     this.desiredEnabled = true;
     return this.enqueue(() => {
+      if (this.pimotePort === undefined) {
+        throw new Error('Apps service has not been initialized');
+      }
       this.rememberUnrecordedGateway(config);
       this.config = config;
       this.blockedLocalPorts = buildBlockedLocalPorts(config, this.pimotePort);
@@ -125,9 +125,11 @@ export class AppService {
   }
 
   /** Load persisted Apps and reconcile Caddy. Never throws on Caddy outage so Pimote boots cleanly. */
-  async initialize(): Promise<AppsSnapshot> {
+  async initialize(pimotePort: number): Promise<AppsSnapshot> {
     return this.enqueue(async () => {
+      this.pimotePort = pimotePort;
       if (this.config) {
+        this.blockedLocalPorts = buildBlockedLocalPorts(this.config, pimotePort);
         return this.loadPersistedApps(false);
       }
       await this.reconcileCurrentRoutes();

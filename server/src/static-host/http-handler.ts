@@ -130,7 +130,7 @@ function send404(res: http.ServerResponse): void {
  * Returns `true` if the request was handled (any 2xx/4xx response written),
  * `false` only on prefix mismatch.
  */
-export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.ServerResponse, registry: StaticHostRegistry): Promise<boolean> {
+export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.ServerResponse, registry: StaticHostRegistry, embedded = false): Promise<boolean> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return false;
   }
@@ -244,9 +244,10 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     ETag: etag,
     // The policies intersect. 'self' alone can allow same-origin WebSockets.
-    // Reports still share the PWA's origin and are not isolated from it.
+    // Embedded reports get an opaque origin and cannot install workers.
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': [
+      ...(embedded ? ["sandbox allow-scripts; worker-src 'none'; connect-src 'none'"] : []),
       'connect-src http: https:',
       "default-src 'self' data: blob:; script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' data: blob: 'unsafe-inline'; connect-src 'self'; form-action 'self'",
       ...(svgPolicy ? [svgPolicy] : []),

@@ -1,5 +1,5 @@
 import type { Dirent } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceFs, WorkspaceOccurrence, WorkspaceScanWarning, ScanNode, SparseTree } from './index.js';
 import { classifyListing } from './classification.js';
 import type { WorkspaceClassification } from './classification.js';
@@ -323,10 +323,10 @@ async function resolveCanonical(ctx: ScanContext, path: string): Promise<string 
   });
 }
 
-/** Whether `target` lies inside directory `dir` — separator-safe at the root
- *  (`/` has no name segment to extend with a separator). */
+/** Strict descendant, excluding the directory itself and other volumes. */
 export function isWithin(target: string, dir: string): boolean {
-  return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
+  const child = relative(dir, target);
+  return child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
 }
 
 async function lstatKind(ctx: ScanContext, path: string): Promise<'dir' | 'symlink' | 'other' | null> {

@@ -76,7 +76,6 @@ describe('AppService', () => {
   ): AppService {
     const service = new AppService({
       config: config ?? undefined,
-      pimotePort: 3000,
       store: new FileAppStore(storePath),
       gatewayStore,
       createReconciler,
@@ -87,7 +86,7 @@ describe('AppService', () => {
 
   it('persists registered apps across service restarts and reconciles routes to Caddy', async () => {
     const first = createService();
-    await first.initialize();
+    await first.initialize(3000);
 
     const registered = await first.register({
       slug: 'notes',
@@ -113,7 +112,7 @@ describe('AppService', () => {
     // Reload into a brand-new AppService instance.
     reconciler.lastRoutes = [];
     const second = createService();
-    const loaded = await second.initialize();
+    const loaded = await second.initialize(3000);
     expect(loaded.apps).toHaveLength(1);
     expect(loaded.apps[0]?.slug).toBe('notes');
     expect(reconciler.lastRoutes).toHaveLength(1);
@@ -135,7 +134,7 @@ describe('AppService', () => {
     const snapshots: Array<AppsSnapshot> = [];
     service.onChange((snapshot) => snapshots.push(snapshot));
 
-    const initial = await service.initialize();
+    const initial = await service.initialize(3000);
     expect(new Set(initial.apps.map(({ slug }) => slug))).toEqual(new Set(['one', 'two']));
     expect(initial.apps.find(({ slug }) => slug === 'one')?.title).toBe('One');
     expect(snapshots).toEqual([]);
@@ -149,7 +148,7 @@ describe('AppService', () => {
 
   it('persists the icon through register, update, and restart', async () => {
     const service = createService();
-    await service.initialize();
+    await service.initialize(3000);
 
     const registered = await service.register({
       slug: 'iconic',
@@ -171,13 +170,13 @@ describe('AppService', () => {
     expect(replaced.app.icon).toBe('data:image/png;base64,AAAA');
 
     const second = createService();
-    const loaded = await second.initialize();
+    const loaded = await second.initialize(3000);
     expect(loaded.apps.find((app) => app.slug === 'iconic')?.icon).toBe('data:image/png;base64,AAAA');
   });
 
   it('rejects invalid icons at registration and update', async () => {
     const service = createService();
-    await service.initialize();
+    await service.initialize(3000);
 
     await expect(service.register({ slug: 'bad-icon', title: 'Bad', target: 'http://127.0.0.1:4401', icon: 'http://169.254.169.254/icon.png' })).rejects.toThrow(/metadata/i);
     await expect(service.register({ slug: 'bad-icon', title: 'Bad', target: 'http://127.0.0.1:4401', icon: 'javascript:alert(1)' })).rejects.toThrow(/http/);
@@ -187,7 +186,7 @@ describe('AppService', () => {
 
   it('rejects duplicate slugs unless overwrite is true', async () => {
     const service = createService();
-    await service.initialize();
+    await service.initialize(3000);
     await service.register({ slug: 'demo', title: 'Demo 1', target: 'http://127.0.0.1:4001' });
 
     await expect(service.register({ slug: 'demo', title: 'Demo 2', target: 'http://127.0.0.1:4002' })).rejects.toThrow(/already registered/);
@@ -204,7 +203,7 @@ describe('AppService', () => {
 
   it('updates metadata and target, removes apps, and notifies listeners', async () => {
     const service = createService();
-    await service.initialize();
+    await service.initialize(3000);
 
     const snapshots: Array<AppsSnapshot> = [];
     const unsubscribe = service.onChange((snap) => snapshots.push(snap));
@@ -223,12 +222,12 @@ describe('AppService', () => {
 
   it('survives Caddy outage at boot and recovers on resync', async () => {
     const first = createService();
-    await first.initialize();
+    await first.initialize(3000);
     await first.register({ slug: 'tool', title: 'Tool', target: 'http://127.0.0.1:4200' });
 
     reconciler.failWith = new Error('connection refused');
     const second = createService();
-    const boot = await second.initialize();
+    const boot = await second.initialize(3000);
     expect(boot.apps).toHaveLength(1);
     expect(boot.sync.status).toBe('error');
     expect(boot.sync.error).toContain('connection refused');
@@ -241,7 +240,7 @@ describe('AppService', () => {
 
   it('serializes concurrent registrations without losing records', async () => {
     const service = createService();
-    await service.initialize();
+    await service.initialize(3000);
 
     await Promise.all([
       service.register({ slug: 'app-a', title: 'App A', target: 'http://127.0.0.1:4301' }),
@@ -256,7 +255,7 @@ describe('AppService', () => {
   it('reconfigures publicUrlTemplate and reconciler at runtime, and rejects mutations when disabled', async () => {
     const nextReconciler = new FakeReconciler();
     const service = createService((config) => (config.caddyAdminUrl === TEST_CONFIG.caddyAdminUrl ? reconciler : nextReconciler));
-    await service.initialize();
+    await service.initialize(3000);
     await service.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     const reconfigured = await service.reconfigure({
       publicUrlTemplate: 'https://{slug}.reloaded.test',
@@ -300,7 +299,7 @@ describe('AppService', () => {
       closeServer: () => reconciler.closeServer(),
     };
     const service = createService(() => blockingReconciler);
-    await service.initialize();
+    await service.initialize(3000);
     const inFlight = service.register({ slug: 'in-flight', title: 'In flight', target: 'http://127.0.0.1:4400' });
     await started;
     const queued = service.register({ slug: 'queued', title: 'Queued', target: 'http://127.0.0.1:4401' });
@@ -322,7 +321,7 @@ describe('AppService', () => {
   it('retries cleanup after restart with Apps omitted', async () => {
     const gateways = new FileAppGatewayStore(join(dir, 'gateways.json'));
     const first = createService(() => reconciler, TEST_CONFIG, gateways);
-    await first.initialize();
+    await first.initialize(3000);
     await first.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     vi.useFakeTimers();
     reconciler.failWith = new Error('connection refused');
@@ -336,7 +335,7 @@ describe('AppService', () => {
 
     reconciler.failWith = new Error('connection refused');
     const restarted = createService(() => reconciler, null, gateways);
-    const boot = await restarted.initialize();
+    const boot = await restarted.initialize(3000);
     expect(boot.sync).toMatchObject({ status: 'error', error: expect.any(String) });
     expect(reconciler.serverPresent).toBe(true);
     const recovered = new Promise<void>((resolve) => {
@@ -359,7 +358,7 @@ describe('AppService', () => {
     const nextConfig = { ...TEST_CONFIG, caddyServerName: 'new_apps' };
     const next = new FakeReconciler();
     const service = createService((config) => (config.caddyServerName === nextConfig.caddyServerName ? next : reconciler));
-    await service.initialize();
+    await service.initialize(3000);
     await service.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     vi.useFakeTimers();
     reconciler.failWith = new Error('old Caddy unavailable');
@@ -398,14 +397,13 @@ describe('AppService', () => {
       write: (file: Parameters<FileAppStore['write']>[0]) => catalog.write(file),
     };
     const options = {
-      pimotePort: 3000,
       store,
       gatewayStore: memoryGatewayStore,
       createReconciler: (config: CaddyGatewayConfig) => (config.caddyServerName === nextConfig.caddyServerName ? next : reconciler),
     };
     const first = new AppService({ ...options, config: TEST_CONFIG });
     services.push(first);
-    await first.initialize();
+    await first.initialize(3000);
     await first.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     vi.useFakeTimers();
     state.readFails = true;
@@ -418,7 +416,7 @@ describe('AppService', () => {
 
     const restarted = new AppService({ ...options, config: nextConfig });
     services.push(restarted);
-    expect((await restarted.initialize()).sync).toMatchObject({ status: 'error', error: expect.any(String) });
+    expect((await restarted.initialize(3000)).sync).toMatchObject({ status: 'error', error: expect.any(String) });
     expect(next.serverPresent).toBe(false);
     const recovered = new Promise<void>((resolve) => {
       const unsubscribe = restarted.onChange(({ sync }) => {
@@ -451,7 +449,7 @@ describe('AppService', () => {
     next.lastRoutes = [{ slug: 'legacy', hostname: 'legacy.apps.example.com', target: 'http://127.0.0.1:4401' }];
     const resolveCaddy = (config: CaddyGatewayConfig) => (config.caddyServerName === nextConfig.caddyServerName ? next : reconciler);
     const service = createService(resolveCaddy);
-    await service.initialize();
+    await service.initialize(3000);
     await service.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     reconciler.failWith = new Error('old Caddy unavailable');
     expect((await service.reconfigure(nextConfig)).sync.status).toBe('error');
@@ -459,7 +457,7 @@ describe('AppService', () => {
     service.stop();
 
     const restarted = createService(resolveCaddy, null);
-    expect((await restarted.initialize()).sync).toMatchObject({ status: 'error', error: expect.any(String) });
+    expect((await restarted.initialize(3000)).sync).toMatchObject({ status: 'error', error: expect.any(String) });
     expect(reconciler.serverPresent).toBe(true);
     expect(next.serverPresent).toBe(false);
   });
@@ -481,14 +479,13 @@ describe('AppService', () => {
       },
     };
     const options = {
-      pimotePort: 3000,
       store: new FileAppStore(storePath),
       gatewayStore,
       createReconciler: (config: CaddyGatewayConfig) => (config.caddyServerName === nextConfig.caddyServerName ? next : reconciler),
     };
     const first = new AppService({ ...options, config: TEST_CONFIG });
     services.push(first);
-    await first.initialize();
+    await first.initialize(3000);
     await first.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     vi.useFakeTimers();
     state.failAfterRename = true;
@@ -499,7 +496,7 @@ describe('AppService', () => {
 
     const restarted = new AppService(options);
     services.push(restarted);
-    expect((await restarted.initialize()).sync.status).toBe('error');
+    expect((await restarted.initialize(3000)).sync.status).toBe('error');
     const recovered = new Promise<void>((resolve) => {
       const unsubscribe = restarted.onChange(({ sync }) => {
         if (sync.status === 'synced') {
@@ -516,7 +513,7 @@ describe('AppService', () => {
 
   it('cancels an active-route retry when Apps are disabled', async () => {
     const service = createService();
-    await service.initialize();
+    await service.initialize(3000);
     await service.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
     vi.useFakeTimers();
     reconciler.failWith = new Error('connection refused');
@@ -534,7 +531,6 @@ describe('AppService', () => {
     reconciler.lastRoutes = [{ slug: 'legacy', hostname: 'legacy.apps.example.com', target: 'http://127.0.0.1:4400' }];
     const service = new AppService({
       config: TEST_CONFIG,
-      pimotePort: 3000,
       store: new FileAppStore(storePath),
       gatewayStore: {
         read: async () => [],
@@ -548,7 +544,7 @@ describe('AppService', () => {
     });
     services.push(service);
     vi.useFakeTimers();
-    expect((await service.initialize()).sync).toMatchObject({ status: 'error', error: expect.any(String) });
+    expect((await service.initialize(3000)).sync).toMatchObject({ status: 'error', error: expect.any(String) });
     expect((await service.resync()).sync.status).toBe('error');
     expect(reconciler.lastRoutes.map(({ slug }) => slug)).toEqual(['legacy']);
     reconciler.failWith = new Error('Caddy unavailable');
@@ -578,7 +574,6 @@ describe('AppService', () => {
     const journal = { unavailable: true };
     const service = new AppService({
       config: TEST_CONFIG,
-      pimotePort: 3000,
       store: new FileAppStore(storePath),
       gatewayStore: {
         read: async () => {
@@ -593,7 +588,7 @@ describe('AppService', () => {
     });
     services.push(service);
     vi.useFakeTimers();
-    expect((await service.initialize()).sync).toMatchObject({ status: 'error', error: expect.any(String) });
+    expect((await service.initialize(3000)).sync).toMatchObject({ status: 'error', error: expect.any(String) });
     expect((await service.disable()).sync).toMatchObject({ status: 'error', error: expect.any(String) });
     expect(reconciler.serverPresent).toBe(false);
 
