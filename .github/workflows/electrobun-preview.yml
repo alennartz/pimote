@@ -1,0 +1,49 @@
+name: Electrobun preview
+
+on:
+  push:
+    branches: [electrobun]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
+  preview:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+      - name: Publish the smoke-tested portable builds
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archives=(pimote-linux-x64.tar.gz pimote-macos-arm64.tar.gz pimote-win-x64.tar.gz)
+          sha256sum "${archives[@]}" > SHA256SUMS
+          short=${GITHUB_SHA:0:12}
+          gh release create "electrobun-preview-$short" "${archives[@]}" SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Pimote desktop preview · $short" \
+            --notes-file - <<EOF
+          Portable test build from [electrobun at $short]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA). Not a stable release. These builds are not code-signed or notarized.
+
+          Download the archive for **Linux x64**, **macOS Apple silicon**, or **Windows x64** below, not the source code. Extract it into its own folder and keep the launcher and app together. Bun is included.
+
+          To use an existing Pimote server, run the command from the extracted directory, replacing the example URL:
+
+          - macOS or Linux: \`./pimote --connect https://pi.example.com\`
+          - Windows PowerShell: \`.\\pimote.cmd --connect https://pi.example.com\`
+
+          Launching without arguments opens the local desktop instead. Use a fresh directory for each preview. SHA256SUMS lists the archive checksums.
+          EOF

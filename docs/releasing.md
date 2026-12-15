@@ -2,6 +2,10 @@
 
 One `pimote-v<version>` tag releases the portable app and `@pimote/pimote` from the same commit. The SDK has a separate `sdk-v<version>` workflow. For installing or migrating a server, see [Updates](shipped/updates.md).
 
+## Desktop previews
+
+Push the tested commit to `origin/electrobun` to run **Electrobun preview**. The [workflow](../.github/workflows/electrobun-preview.yml) publishes the three portable archives and `SHA256SUMS` as a GitHub prerelease tagged `electrobun-preview-<short-sha>` only after the native smoke tests pass. The tag points to the branch commit, not main. This does not bump versions, publish to npm, sign an update manifest or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
+
 ## Signing setup
 
 Before the first app release, restrict creation of `pimote-v*` tags to release maintainers. Create a GitHub Actions environment named `release`, restrict deployments to those tags, and require approval. Configure npm trusted publishing for `@pimote/pimote` with `publish-pimote.yml`. The npm job uses OIDC, not the signing environment.
