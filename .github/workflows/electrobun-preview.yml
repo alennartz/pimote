@@ -36,9 +36,11 @@ jobs:
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Pimote desktop preview · $short" \
             --notes-file - <<EOF
-          Portable test build from [electrobun at $short]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA). Not a stable release. These builds are not code-signed or notarized.
+          Portable test build from [electrobun at $short]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA). Not a stable release. The Mac app is ad-hoc signed for integrity, not Developer ID signed or notarized. Windows and Linux builds are unsigned.
 
           Download the archive for **Linux x64**, **macOS Apple silicon**, or **Windows x64** below, not the source code. Extract it into its own folder and keep the launcher and app together. Bun is included.
+
+          On macOS, try opening Pimote.app. If macOS says the developer cannot be verified and you trust this preview, use **System Settings → Privacy & Security → Open Anyway**. If it says the app is damaged, stop and report the alert.
 
           To use an existing Pimote server, run the command from the extracted directory, replacing the example URL:
 

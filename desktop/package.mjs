@@ -77,4 +77,19 @@ if (windows) {
     { mode: 0o755 },
   );
 }
+function sign(path) {
+  execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', path], { stdio: 'inherit' });
+}
+
+if (mac) {
+  // Seal nested code first, retaining Bun's own signature and JIT entitlements.
+  const executables = join('dist', bin);
+  for (const file of readdirSync(executables)) {
+    if (file !== 'bun' && file !== 'launcher') {
+      sign(join(executables, file));
+    }
+  }
+  sign(join('dist', resources, 'uninstall'));
+  sign(join('dist', app));
+}
 execFileSync('tar', ['czf', `artifacts/pimote-${target}.tar.gz`, '-C', 'dist', '.']);

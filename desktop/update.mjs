@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { basename, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { Archive, semver } from 'bun';
@@ -24,7 +24,7 @@ function versionString(value) {
   return value;
 }
 
-function inspect(root, launcherRoot, expected) {
+function inspect(root, expected) {
   const bin = join(root, bundle, mac ? 'MacOS' : 'bin');
   const resources = join(root, bundle, 'Resources');
   const server = join(resources, 'pimote');
@@ -33,7 +33,7 @@ function inspect(root, launcherRoot, expected) {
   const version = versionString(meta.version);
   const pkg = readJson(join(server, 'package.json'));
   const app = readJson(join(resources, 'version.json'));
-  const launcher = join(launcherRoot, shell);
+  const launcher = join(root, shell);
   if (
     meta.schema !== 1 ||
     meta.target !== target ||
@@ -216,7 +216,7 @@ export function portable(root, request = fetch) {
     if (!lstatSync(dir).isDirectory()) {
       throw new Error('Invalid release directory');
     }
-    return inspect(dir, root, { version: ref.version, publicKey: initial.meta.publicKey });
+    return inspect(dir, { version: ref.version, publicKey: initial.meta.publicKey });
   }
 
   // Only reclaim committed, superseded installations. Another updater may be
@@ -238,7 +238,7 @@ export function portable(root, request = fetch) {
   }
 
   function select(args, state) {
-    const initial = inspect(root, root);
+    const initial = inspect(root);
     const versions = transaction(initial);
     const info = args.some((arg) => ['--help', '-h', '--version', '-v'].includes(arg));
     const launch = !args.length || (!info && ['--connect', 'start', '--server'].includes(args[0]));
@@ -280,7 +280,7 @@ export function portable(root, request = fetch) {
     ) {
       throw new Error('Usage: pimote update [--status | --rollback | [--check | --stage] [--channel latest|next] [--version VERSION]]');
     }
-    const initial = inspect(root, root);
+    const initial = inspect(root);
     const versions = transaction(initial);
     function stage(pending) {
       return summary(
@@ -329,9 +329,7 @@ export function portable(root, request = fetch) {
     const dir = mkdtempSync(join(store, `${asset.version}-`));
     try {
       await new Archive(data).extract(dir);
-      const release = inspect(dir, dir, { version: asset.version, publicKey: initial.meta.publicKey });
-      const launcher = relative(dirname(release.marker), join(root, shell)).replaceAll('\\', '/');
-      writeFileSync(release.marker, JSON.stringify({ ...release.meta, launcher }));
+      inspect(dir, { version: asset.version, publicKey: initial.meta.publicKey });
       return stage({ version: asset.version, id: basename(dir).slice(-6), inventory: inventory(dir) });
     } catch (error) {
       rmSync(dir, { recursive: true, force: true });

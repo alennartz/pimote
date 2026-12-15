@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..');
 const supervised = process.env.PIMOTE_SUPERVISED === '1';
@@ -26,9 +26,15 @@ function portableLauncher(): string | null {
   ) {
     throw new Error('Invalid Pimote portable installation marker');
   }
-  const path = resolve(root, bundle.launcher);
+  const local = resolve(root, bundle.launcher);
   const expected = process.platform === 'win32' ? 'pimote.cmd' : 'pimote';
-  return basename(path) === expected && statSync(path, { throwIfNoEntry: false })?.isFile() ? path : null;
+  if (basename(local) !== expected) {
+    return null;
+  }
+  // Staged releases live under <install>/.pimote-updates/<release>. Never rewrite a sealed app's marker.
+  const parent = dirname(dirname(local));
+  const launcher = basename(parent) === '.pimote-updates' ? join(dirname(parent), expected) : local;
+  return statSync(launcher, { throwIfNoEntry: false })?.isFile() ? launcher : null;
 }
 
 export function installationInfo() {
