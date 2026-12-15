@@ -49,16 +49,18 @@ void test('the packaged admin CLI needs neither a display nor a system JS runtim
 });
 
 void test('the launcher ignores project Bun settings but preserves relative paths and service environment', () => {
-  assert.deepEqual(JSON.parse(run('installation', 'info', '--json')), {
+  // Windows can report the same installation through a short or long temp path.
+  const { launcher, ...info } = JSON.parse(run('installation', 'info', '--json'));
+  assert.equal(realpathSync.native(launcher), realpathSync.native(join(home, windows ? 'pimote.cmd' : 'pimote')));
+  assert.deepEqual(info, {
     distribution: 'portable',
     runtime: 'bun',
     version,
     mode: 'server',
-    launcher: join(home, windows ? 'pimote.cmd' : 'pimote'),
   });
   run('init', '--root', '.', '--port', '3000');
   const config = JSON.parse(readFileSync(join(env.XDG_CONFIG_HOME, 'pimote/config.json'), 'utf8'));
-  assert.deepEqual(config.roots, [cwd]);
+  assert.deepEqual(config.roots.map((path) => realpathSync.native(path)), [realpathSync.native(cwd)]);
 });
 
 void test('the packaged --server --port route serves the built client without launching the desktop', async () => {
