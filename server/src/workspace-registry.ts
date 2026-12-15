@@ -554,17 +554,23 @@ async function probeHubShapes(
     try {
       if (markIncomplete) {
         const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-        const raw = await readdir(path, { withFileTypes: true, encoding: 'buffer' });
-        entries = raw.flatMap((entry) => {
+        // Bun can return bare filename buffers even with withFileTypes. Keep the raw
+        // path through lstat so an invalid UTF-8 name never resolves to another file.
+        const raw: Array<Dirent<Buffer> | Buffer> = await readdir(path, { withFileTypes: true, encoding: 'buffer' });
+        const prefix = Buffer.from(path + sep);
+        const scanned = await mapWithConcurrency(raw, HUB_PROBE_CONCURRENCY, async (entry) => {
+          const name = Buffer.isBuffer(entry) ? entry : entry.name;
+          const info = Buffer.isBuffer(entry) ? await lstat(Buffer.concat([prefix, name])) : entry;
           try {
-            return [{ name: decoder.decode(entry.name), symlink: entry.isSymbolicLink(), directory: entry.isDirectory() }];
+            return { name: decoder.decode(name), symlink: info.isSymbolicLink(), directory: info.isDirectory() };
           } catch {
-            if (entry.isSymbolicLink() || entry.isDirectory()) {
+            if (info.isSymbolicLink() || info.isDirectory()) {
               markIncomplete();
             }
-            return [];
+            return null;
           }
         });
+        entries = scanned.filter((entry) => entry !== null);
       } else {
         entries = (await readdir(path, { withFileTypes: true })).map((entry) => ({ name: entry.name, symlink: entry.isSymbolicLink(), directory: entry.isDirectory() }));
       }

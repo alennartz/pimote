@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -27,12 +27,18 @@ const env = {
   XDG_CONFIG_HOME: join(home, 'config'),
   XDG_STATE_HOME: join(home, 'state'),
   PI_CODING_AGENT_DIR: join(home, 'agent'),
+  PIMOTE_SUPERVISED: undefined,
 };
 
+const cwd = join(home, 'project');
+mkdirSync(cwd);
+writeFileSync(join(cwd, '.env'), 'PIMOTE_SUPERVISED=1\n');
+writeFileSync(join(cwd, 'bunfig.toml'), 'preload = ["./project-only.js"]\n');
+
 function run(...args) {
-  const command = windows ? process.env.ComSpec : './pimote';
-  const argv = windows ? ['/d', '/c', 'pimote.cmd', ...args] : args;
-  return execFileSync(command, argv, { cwd: home, env, encoding: 'utf8', timeout: 15_000 }).trim();
+  const command = windows ? process.env.ComSpec : '../pimote';
+  const argv = windows ? ['/d', '/c', join('..', 'pimote.cmd'), ...args] : args;
+  return execFileSync(command, argv, { cwd, env, encoding: 'utf8', timeout: 15_000 }).trim();
 }
 
 void test('the packaged admin CLI needs neither a display nor a system JS runtime', () => {
@@ -40,6 +46,9 @@ void test('the packaged admin CLI needs neither a display nor a system JS runtim
   assert.match(run('help'), /--connect/);
   assert.match(run('help'), /Usage:/);
   assert.deepEqual(JSON.parse(run('update', '--status')), { current: version, previous: null, pending: null });
+});
+
+void test('the launcher ignores project Bun settings but preserves relative paths and service environment', () => {
   assert.deepEqual(JSON.parse(run('installation', 'info', '--json')), {
     distribution: 'portable',
     runtime: 'bun',
@@ -47,6 +56,9 @@ void test('the packaged admin CLI needs neither a display nor a system JS runtim
     mode: 'server',
     launcher: join(home, windows ? 'pimote.cmd' : 'pimote'),
   });
+  run('init', '--root', '.', '--port', '3000');
+  const config = JSON.parse(readFileSync(join(env.XDG_CONFIG_HOME, 'pimote/config.json'), 'utf8'));
+  assert.deepEqual(config.roots, [cwd]);
 });
 
 void test('the packaged --server --port route serves the built client without launching the desktop', async () => {
@@ -59,9 +71,9 @@ void test('the packaged --server --port route serves the built client without la
 
   // On Windows own the Bun process directly so teardown cannot orphan it under cmd.exe.
   const command = windows ? join(home, 'Pimote/bin/bun.exe') : join(home, 'pimote');
-  const args = windows ? [join(home, 'Pimote/Resources/launch.mjs')] : [];
+  const args = windows ? ['--no-env-file', `--config=${join(home, 'Pimote/Resources/pimote/desktop/runtime.toml')}`, join(home, 'Pimote/Resources/launch.mjs')] : [];
   const server = spawn(command, [...args, '--server', '--loopback', '--port', String(port)], {
-    cwd: home,
+    cwd,
     env,
     stdio: 'inherit',
     timeout: 30_000,
@@ -71,7 +83,9 @@ void test('the packaged --server --port route serves the built client without la
   try {
     while (server.exitCode === null && server.signalCode === null) {
       const response = await fetch(`http://127.0.0.1:${port}/`).catch(() => undefined);
-      if (response) {
+      if (response?.status === 503) {
+        await response.body?.cancel();
+      } else if (response) {
         assert.equal(response.status, 200);
         assert.match(await response.text(), /<!doctype html>/i);
         return;

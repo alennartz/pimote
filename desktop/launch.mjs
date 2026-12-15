@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { spawn } from 'bun';
 import { portable, portableRoot } from './update.mjs';
 import { PIMOTE_STATE_DIR } from './pimote/server/dist/paths.js';
@@ -23,7 +24,8 @@ Updates and rollbacks are staged until you quit Pimote and launch it again.\n`);
       await import('./pimote/bin/pimote.js');
       return;
     }
-    const command = [release.bun, release.cli, ...args];
+    const config = join(import.meta.dirname, 'pimote/desktop/runtime.toml');
+    const command = [release.bun, '--no-env-file', `--config=${config}`, release.cli, ...args];
     if (process.platform !== 'win32') {
       process.execve(release.bun, command, process.env);
     }

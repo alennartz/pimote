@@ -1151,18 +1151,22 @@ function isDirectRun(): boolean {
 }
 
 /**
- * The static-host/download boot allow-list: every session recorded in any
+ * The startup GC allow-list: every session recorded in any
  * workspace the workspace model discovers — canonical entry paths and occurrence
  * reach paths alike, deduplicated across the whole occurrence tree, shortcut
  * descendants included.
  *
- * Returns null when the enumeration cannot be proven complete — a root-access
- * scan warning, an exhausted scan work budget, or a strict session-record
- * failure. Critical: never substitute an empty allow-list on failure; GC
+ * Returns null when the enumeration cannot be proven complete — no roots,
+ * a root-access scan warning, an exhausted scan work budget, or a strict
+ * session-record failure. Never substitute an empty allow-list on failure; GC
  * against one would delete every persisted bundle on a transient I/O hiccup at
  * boot. The sweep is skipped instead and the next clean boot reclaims orphans.
  */
 async function enumerateValidSessionIds(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords, taskPaths: Array<string>): Promise<Set<string> | null> {
+  // Manager and task records alone cannot rule out sessions from prior scan roots.
+  if (roots.length === 0) {
+    return null;
+  }
   try {
     const warnings: Array<WorkspaceScanWarning> = [];
     const tree = await scanWorkspaceModel({
