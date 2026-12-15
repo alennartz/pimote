@@ -17,6 +17,7 @@ import androidx.wear.compose.material3.onehandedgesture.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
@@ -73,7 +74,8 @@ internal fun WatchList(
     val vertical = screen.screenHeightDp.dp * 0.17f
     val margins = PaddingValues(inset, vertical, inset, if (pinned) 4.dp else vertical)
     val list: @Composable BoxScope.(PaddingValues) -> Unit = { padding ->
-        val layout = Modifier.fillMaxSize().padding(bottom = if (pinned) 62.dp else 0.dp)
+        val layout = if (pinned) Modifier.fillMaxSize().padding(bottom = 62.dp).clipToBounds()
+            else Modifier.fillMaxSize()
         TransformingLazyColumn(
             modifier = if (!scrolling) layout else layout.oneHandedGesture(
                 gestureConfiguration = gesture,

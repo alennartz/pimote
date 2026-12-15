@@ -5,7 +5,7 @@ See the [codemap](../../codemap.md) for the module layout.
 
 ## Build toolchain
 
-Gradle runs inside a self-contained Docker image with JDK 17, Android SDK 36, and
+Gradle runs inside a self-contained Docker image with JDK 17, Android SDK 36 (phone) and 37 (watch), and
 build-tools 36.0.0. The host needs Docker, and `adb` for device work.
 
 `versions.env` holds every toolchain pin. `tools/android-image` passes each pin
@@ -52,9 +52,11 @@ adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-
 
 Open **Pimote** on the watch. Enter the server hostname without a scheme or path, choose the same profile as the PWA, then tap **Sign in on phone**. Return to the watch after authorizing. To prefill the hostname, add `-PwearHost=pimote.example.com` to the Gradle arguments. Sign out on the watch to clear the saved grant or change profiles.
 
-- Add **Pimote queue** from the watch’s widget picker for Waiting and Done counts, or the complication for a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
+- Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
 - Leave phone notification mirroring enabled. Alerts still open on the phone. Open Pimote separately on the watch to work through Waiting, then Done.
-- Choose an answer or use the system keyboard or dictation. Confirming the text in the system input screen sends it directly, provided the same decision is still waiting. Archive acts on one Done session, not its whole task. **Skip** only affects this pass on the watch; **Revisit** brings skipped items back. Use the PWA for unsupported dialogs or detailed review.
+- Tap the bottom microphone to dictate, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
+- With one-handed gestures enabled on Pixel Watch, double pinch triggers the primary action, such as opening the microphone. Wear OS controls when animated hints appear. Choose answers and confirm archives by touch.
+- Archive acts on one Done session, not its whole task. **Skip** only affects this pass on the watch; **Revisit** brings skipped items back. Use the PWA for unsupported dialogs or detailed review.
 - If the connection drops while sending, check the session before resending. The watch does not retry writes.
 
 ## Phone configuration

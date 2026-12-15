@@ -43,6 +43,7 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
         access = viewModelScope.launch {
             try {
                 change()
+                app.complication.clear()
                 app.refreshTile()
                 if (foreground) retry()
             } catch (e: Exception) {
@@ -62,6 +63,7 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
                 try {
                     val credentials = if (refresh) app.auth.refresh() else app.auth.credentials()
                     if (credentials == null) {
+                        app.complication.clear()
                         queue.reset(WatchState(login))
                         return@launch
                     }
@@ -71,6 +73,7 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
                         val controller = startQueue(scope, app.sessionsFor(scope, credentials), pass)
                         controller.state.collect {
                             if (it.page is Page.Queue) {
+                                app.complication.publish(it.page.summary)
                                 attempt = 0
                                 refresh = false
                             }
@@ -83,6 +86,7 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
                     queue.disconnect()
                     if (e is SignInRequired) {
                         if (refresh) {
+                            app.complication.clear()
                             queue.reset(WatchState(login, notice = "Please sign in again"))
                             return@launch
                         }

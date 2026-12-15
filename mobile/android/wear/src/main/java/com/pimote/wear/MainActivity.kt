@@ -63,8 +63,12 @@ class WearApp : Application() {
         return sessions(scope, OkHttpWsTransport(authorized), "https://${credentials.host}", credentials.profile)
     }
 
-    suspend fun summary(): Summary? = withContext(Dispatchers.IO.limitedParallelism(1)) {
-        val credentials = auth.credentials(refreshDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4))
+    internal val complication by lazy { com.pimote.wear.tile.QueueComplication(this) }
+
+    suspend fun summary(): Summary? = complication.tileSummary { fetchSummary() }
+
+    internal suspend fun fetchSummary(): Summary? = withContext(Dispatchers.IO.limitedParallelism(1)) {
+        val credentials = auth.credentials(refreshDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3))
             ?: return@withContext null
         try {
             sessionsFor(this, credentials).rotation().summary()

@@ -206,7 +206,7 @@ Native Kotlin phone and Wear OS applications. `mobile/android/protocol/` holds s
 
 Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `car/DriveSheet.kt` reviews a named session or workspace with identity checked by `session/DriveDestinations.kt`. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
 
-**Watch:** `mobile/android/wear/` owns [Wear OS](mobile/android/README.md#wear-os) sign-in, the Tile and shortcut complication. `WatchModel.kt` scopes the connection to foreground use. `Queue.kt` advances through Waiting and Done. `Sessions.kt` maps windowed attachments and actions over the ordered WebSocket stream in `Wire.kt`.
+**Watch:** `mobile/android/wear/` owns [Wear OS](mobile/android/README.md#wear-os) sign-in, the Tile and queue-count complication. `WatchModel.kt` scopes the connection to foreground use. `Queue.kt` advances through Waiting and Done. `PrimaryAction.kt` and `WatchList.kt` bind Wear OS gestures to the edge button and scrolling. `Sessions.kt` maps windowed attachments and actions over the ordered WebSocket stream in `Wire.kt`.
 
 **Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Wear Compose, Tiles, RemoteAuthClient, Jetpack Core-Telecom, Car App, App Actions and WebRTC APIs
 
