@@ -30,12 +30,19 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix desktop
       - run: npm --prefix desktop run check
+        id: check
       - run: bun test desktop/host.test.ts desktop/supervisor.test.ts desktop/checkout.test.mjs
+        env:
+          NODE_DEBUG: pimote-history
       - run: npm test --workspace=@pimote/server -- --run src/registry.test.ts src/supervised.test.ts
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
       - run: npm --prefix desktop run build
+        id: bundle
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
         env:
           PIMOTE_RELEASE_PUBLIC_KEY: ${{ vars.PIMOTE_RELEASE_PUBLIC_KEY }}
       - run: npm --prefix desktop run smoke
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ runner.os }}-${{ runner.arch }}
