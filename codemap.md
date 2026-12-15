@@ -84,7 +84,7 @@ Defines the TypeScript wire contract for the server and web client, including th
 
 `desktop/launch.mjs` dispatches portable CLI invocations to bundled Bun or Electrobun. `main.ts` elects a primary desktop via `server/src/registry.ts`; `host.ts` serializes window and shutdown decisions, `native.ts` binds Electrobun, and `supervisor.ts` discovers a standalone server or supervises a local Bun subprocess over private IPC. The WebView uses the Web Client. `update.mjs` verifies signed release archives and selects staged releases when idle. `scripts/release.mjs` and `.github/workflows/publish-pimote.yml` publish the verified native archives and npm package; see `docs/releasing.md`.
 
-**Files:** `desktop/**`, `.github/workflows/desktop.yml`
+**Files:** `desktop/**`, `.github/workflows/desktop.yml`, `.github/workflows/electrobun-preview.yml`
 **Dependencies:** Server, Web Client
 
 ### Server
