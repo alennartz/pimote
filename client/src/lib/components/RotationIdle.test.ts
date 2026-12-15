@@ -7,6 +7,7 @@ import type { PimoteEvent, RotationRow, SubagentNodeSnapshot } from '@pimote/sha
 import { connection } from '#lib/stores/connection.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { domRect } from '../../test/dom-fixtures.js';
 import RotationIdle from './RotationIdle.svelte';
 
 const root = 'session';
@@ -286,6 +287,79 @@ it.each([
   expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', sessionId: root }]]);
 });
 
+function runningChild(name: string): SubagentNodeSnapshot {
+  return {
+    path: [name],
+    incarnation: name,
+    sessionId: name,
+    state: 'running',
+    task: name,
+    activity: 'Checking changes',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0, cost: 0 },
+    channels: [],
+    waitingFor: [],
+    hasSubgroup: false,
+    held: false,
+  };
+}
+
+it('traces live mentions only between visible teammates and clears them when a tile is replaced', async () => {
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(272);
+  await unmount(component);
+  const socket = { onmessage: null as ((event: MessageEvent) => void) | null, close() {} };
+  vi.stubGlobal(
+    'WebSocket',
+    vi.fn(function () {
+      return socket;
+    }),
+  );
+  const deliver = (event: PimoteEvent) => socket.onmessage!(new MessageEvent('message', { data: JSON.stringify(event) }));
+  try {
+    connection.connect();
+    component = mount(RotationIdle, { target: document.body });
+    const nodes = ['tests', 'review', 'docs'].map(runningChild);
+    deliver({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes });
+    const board = { boardId: 'checkout', parentPath: [], members: ['parent', 'tests', 'review', 'docs'], latest: 0 };
+    deliver({ type: 'subagent_boards', sessionId: root, boards: [board, { ...board, boardId: 'nested', parentPath: ['tests'] }] });
+    await tick();
+    const group = document.querySelector<HTMLElement>('[aria-label="Subagents of Checkout"]')!;
+    group.style.columnGap = '6px';
+    vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(domRect({ y: 172, width: 360, height: 100 }));
+    Array.from(group.children).forEach((tile, i) => {
+      vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(domRect({ x: 6 + i * 177, y: 178, width: 171, height: 88 }));
+    });
+    const traces = () => document.querySelectorAll('.trace');
+    const post = {
+      boardId: board.boardId,
+      sequence: 1,
+      timestamp: Date.now(),
+      kind: 'post' as const,
+      author: 'tests',
+      message: '@all ready',
+      mentions: ['parent', 'review', 'docs'],
+    };
+    const event = { type: 'subagent_board_post' as const, sessionId: root, cursor: 1, post };
+    deliver({ type: 'buffered_events', sessionId: root, events: [event] });
+    deliver({ ...event, cursor: 2, post: { ...post, boardId: 'nested' } });
+    deliver({ ...event, cursor: 3, post: { ...post, sequence: 2, author: 'docs', mentions: ['tests'] } });
+    await tick();
+    expect(traces()).toHaveLength(0);
+
+    deliver({ ...event, cursor: 4, post: { ...post, sequence: 3 } });
+    await tick();
+    expect(traces()).toHaveLength(2);
+    expect(sessionRegistry.subagentRoots[root].boards.current?.unread).toBe(3);
+
+    deliver({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes: [nodes[0], nodes[2]] });
+    await tick();
+    expect(traces()).toHaveLength(0);
+  } finally {
+    connection.disconnect();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps a labeled task conversation and the chips that fit when another subagent starts on a phone', async () => {
   await unmount(component);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
@@ -304,19 +378,7 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   await unmount(component);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(272);
   component = mount(RotationIdle, { target: document.body });
-  const nodes = ['tests', 'review', 'docs'].map((name): SubagentNodeSnapshot => ({
-    path: [name],
-    incarnation: name,
-    sessionId: name,
-    state: 'running',
-    task: name,
-    activity: 'Checking changes',
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0, cost: 0 },
-    channels: [],
-    waitingFor: [],
-    hasSubgroup: false,
-    held: false,
-  }));
+  const nodes = ['tests', 'review', 'docs'].map(runningChild);
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: nodes.slice(0, 2) });
   await tick();
   const chips = () => document.querySelectorAll<HTMLElement>('[aria-label="Subagents of Checkout"] > div');

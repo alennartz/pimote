@@ -14,7 +14,7 @@
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
 
   let { entry, node, nodes }: { entry: Entry; node?: SubagentNodeSnapshot; nodes: SubagentNodeSnapshot[] } = $props();
@@ -38,6 +38,12 @@
     return agentGrid(children.length, Math.max(0, w - 12), Math.max(0, h - 12), { minWidth: narrow ? 146 : 166, minHeight: 78, gap: 6, bounded: true });
   });
   const shown = $derived(children.slice(0, grid.spans.length));
+  const board = $derived.by(() => {
+    if (!shown.length) return;
+    const path = subagentPathKey(node?.path ?? []);
+    return sessionRegistry.subagentRoots[entry.id]?.boards.teams.find((team) => subagentPathKey(team.parentPath) === path);
+  });
+  const traceLayout = $derived(JSON.stringify([board?.boardId, tileWidth, tileHeight, shown.map((child) => [child.path[depth], child.incarnation])]));
   const descendants = $derived(nodes.length - shown.reduce((sum, child) => sum + 1 + (branches.get(child.path[depth])?.length ?? 0), 0));
   const id = $props.id();
   const session = $derived(entry.session);
@@ -143,9 +149,9 @@
         </div>
       {/each}
     </section>
-    {#if article && group}
-      {#key `${tileWidth}:${tileHeight}:${grid.tracks}`}
-        <BoardTraces sessionId={entry.id} parentPath={node?.path ?? []} parent={article} {group} />
+    {#if board && article && group}
+      {#key traceLayout}
+        <BoardTraces {board} parent={article} {group} />
       {/key}
     {/if}
   {/if}

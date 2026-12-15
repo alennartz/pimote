@@ -1,35 +1,36 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
+  import type { TeamBoard } from '#lib/stores/team-boards.svelte.js';
   import { mentionRoute, type Tile } from './mention-route.js';
 
-  let { sessionId, parentPath, parent, group }: { sessionId: string; parentPath: readonly string[]; parent: HTMLElement; group: HTMLElement } = $props();
+  let { board, parent, group }: { board: TeamBoard; parent: HTMLElement; group: HTMLElement } = $props();
   type Trace = ReturnType<typeof mentionRoute> & { source?: Tile; target: Tile };
   let traces = $state.raw<Trace[]>([]);
 
-  onMount(() =>
-    connection.onEvent((event) => {
-      if (event.type !== 'subagent_board_post' || event.sessionId !== sessionId || document.hidden) return;
+  // Listen to live deliveries only. Reconnect history arrives inside buffered_events.
+  onMount(() => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    return connection.onEvent((event) => {
+      if (event.type !== 'subagent_board_post' || event.sessionId !== board.sessionId || event.post.boardId !== board.boardId) return;
       const { post } = event;
-      if (post.kind !== 'post' || !post.mentions.length || post.author === 'user' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      const board = sessionRegistry.subagentRoots[sessionId]?.boards.teams.find((team) => team.boardId === post.boardId);
-      if (!board || subagentPathKey(board.parentPath) !== subagentPathKey(parentPath)) return;
+      if (post.kind !== 'post' || !post.mentions.length || post.author === 'user' || document.hidden || reduced?.matches) return;
 
       const origin = parent.getBoundingClientRect();
-      if (origin.top >= window.innerHeight || group.getBoundingClientRect().bottom <= 0) return;
-      function box(element: Element): Tile {
-        const rect = element.getBoundingClientRect();
+      const region = group.getBoundingClientRect();
+      if (origin.top >= window.innerHeight || region.bottom <= 0) return;
+      function box(rect: DOMRect): Tile {
         return { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height };
       }
       const children = Array.from(group.children);
       function member(name: string) {
-        const element = name === 'parent' ? parent : children.find((child) => child.getAttribute('data-member') === name);
-        if (element) return box(element);
+        if (name === 'parent') return box(origin);
+        const child = children.find((element) => element.getAttribute('data-member') === name);
+        if (child) return box(child.getBoundingClientRect());
       }
       const source = member(post.author);
       if (!source) return;
-      const area = box(group);
+      const area = box(region);
       const gap = parseFloat(getComputedStyle(group).columnGap) / 2;
       const arrivals: Trace[] = [];
       for (const name of post.mentions) {
@@ -39,8 +40,8 @@
       }
       if (!arrivals.length) return;
       traces = [...traces, ...arrivals];
-    }),
-  );
+    });
+  });
 </script>
 
 {#snippet glow(tile: Tile, arrival?: Trace)}
