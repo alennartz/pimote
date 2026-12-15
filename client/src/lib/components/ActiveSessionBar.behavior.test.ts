@@ -160,12 +160,56 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
+  async function openParkingOptions() {
+    if (mobile()) {
+      await swipe('Lock session', 0, -50);
+      await swipe('Park session', 0, -50);
+    } else {
+      await click('Parking options');
+    }
+  }
+
+  it('reveals Lock and Park above Abort without aborting, and collapses after an action', async () => {
+    add('Busy', 'working', 1);
+    sessionRegistry.switchTo('Busy');
+    const onabort = vi.fn();
+    mounted.push(mount(SessionRotationControls, { target: document.body, props: { onabort } }));
+    await tick();
+    const abort = button('Abort');
+    expect(document.querySelectorAll('button')).toHaveLength(1);
+    await swipe('Abort', 0, -50);
+    abort.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(onabort).not.toHaveBeenCalled();
+    expect(button('Park session')).toBeDefined();
+    await click('Lock session');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'lock', sessionId: 'Busy', locked: true });
+    expect(document.querySelectorAll('button')).toHaveLength(1);
+    await click('Abort');
+    expect(onabort).toHaveBeenCalledOnce();
+  });
+
+  it('dismisses the expanded actions on an outside press or Escape', async () => {
+    add('Review', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    await swipe('Lock session', 0, -50);
+    pointer(document.body, 'pointerdown');
+    await tick();
+    expect(document.querySelector('[aria-label="Park session"]')).toBeNull();
+    await swipe('Lock session', 0, -50);
+    button('Park session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await tick();
+    expect(document.querySelector('[aria-label="Park session"]')).toBeNull();
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
   it('parks immediately even without other sessions or tasks', async () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await swipe('Lock session', 0, -50);
-    await click('Park');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await click('Park session');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
   });
 
@@ -178,7 +222,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    await swipe('Lock session', 0, -50);
+    await openParkingOptions();
     await click('Timed parking');
     await click(shortcut);
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
@@ -191,11 +235,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    if (mobile()) {
-      await swipe('Lock session', 0, -50);
-    } else {
-      await click('Parking options');
-    }
+    await openParkingOptions();
     await click('Timed parking');
     await click('Custom…');
   }
@@ -254,11 +294,7 @@ describe('session rotation', () => {
     rotation.snapshot.tasks = [{ id: 'Build', name: 'Docs', primary: '/repo', path: '/docs' }];
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    if (mobile()) {
-      await swipe('Lock session', 0, -50);
-    } else {
-      await click('Parking options');
-    }
+    await openParkingOptions();
     const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
     checkbox().click();
     await tick();
@@ -283,7 +319,7 @@ describe('session rotation', () => {
     add('Build', 'working', 2, { task });
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    await swipe('Lock session', 0, -50);
+    await openParkingOptions();
     const options = [...document.querySelectorAll('label')];
     expect(options.map((label) => label.textContent)).toEqual([expect.stringContaining('Build')]);
     options[0].click();
@@ -292,7 +328,7 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'sessions', sessionIds: ['Build'] } });
   });
 
-  it('locks on tap but parks on hold, excluding its own task and allowing multiple dependencies', async () => {
+  it('locks on tap and reveals Park on hold, excluding its own task and allowing multiple dependencies', async () => {
     vi.useFakeTimers();
     add('Review', 'waiting', 1, { task });
     sessionRegistry.switchTo('Review');
@@ -307,6 +343,7 @@ describe('session rotation', () => {
     lock.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await tick();
     expect(rotation.act).toHaveBeenCalledOnce();
+    await swipe('Park session', 0, -50);
     expect(button('Park').matches(':disabled')).toBe(false);
     expect(document.body.textContent).not.toContain(task.name);
     for (const label of ['Docs', 'Tests']) {
@@ -319,7 +356,7 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'tasks', taskIds: ['docs', 'test'] } });
   });
 
-  it.each(['swipe', 'keyboard', 'menu'])('unparks immediately by %s without toggling the lock', async (method) => {
+  it.each(['swipe', 'keyboard', 'menu'])('unparks from the %s menu without toggling the lock', async (method) => {
     add('Later', 'working', 3, { park: { kind: 'manual' }, locked: true });
     sessionRegistry.switchTo('Later');
     await render(method === 'menu' ? ActiveSessionBar : SessionRotationControls);
@@ -331,8 +368,9 @@ describe('session rotation', () => {
     } else {
       await swipe('New session', 0, -50);
       await click('Current session actions');
-      await click('Unpark session');
     }
+    expect(rotation.act).not.toHaveBeenCalled();
+    await click('Unpark session');
     expect(document.querySelector('[data-rotation-menu]')).toBeNull();
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Later', park: null });
   });

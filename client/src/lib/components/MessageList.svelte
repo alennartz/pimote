@@ -24,7 +24,6 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Pause from '@lucide/svelte/icons/pause';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
-  import OctagonX from '@lucide/svelte/icons/octagon-x';
 
   interface Props {
     /** When true, suppresses mutating actions and non-detached pointer interaction. */
@@ -893,20 +892,10 @@
   </Dialog.Root>
 
   {#if !source && !readOnly && isMobileViewport()}
-    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-20' : 'bottom-3'}">
+    <div class="absolute right-3 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-20' : 'bottom-3'}">
       {#key sessionRegistry.viewedSessionId}
-        <SessionRotationControls />
+        <SessionRotationControls onabort={session?.isStreaming ? handleAbort : undefined} />
       {/key}
-      {#if session?.isStreaming}
-        <button
-          class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 z-10 flex size-11 items-center justify-center rounded-full shadow-lg transition-colors"
-          onpointerdown={(e) => e.preventDefault()}
-          onclick={handleAbort}
-          title="Abort"
-        >
-          <OctagonX class="size-5" />
-        </button>
-      {/if}
     </div>
   {/if}
 
