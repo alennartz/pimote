@@ -7,6 +7,7 @@
   import { recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
   import { agentGrid } from './agent-grid.js';
+  import BoardTraces from './BoardTraces.svelte';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
   import { sessionPrice } from '#lib/session-price.js';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
@@ -25,6 +26,8 @@
       (child) => child.path[depth],
     ),
   );
+  let article = $state<HTMLElement>();
+  let group = $state<HTMLElement>();
   let tileWidth = $state(0);
   let tileHeight = $state(0);
   const narrow = $derived(tileWidth < 554);
@@ -73,7 +76,7 @@
 </script>
 
 <div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
-  <article class="agent" bind:clientWidth={width} bind:clientHeight={height}>
+  <article class="agent" bind:this={article} bind:clientWidth={width} bind:clientHeight={height}>
     <div class="panel" class:waiting class:roomy class:sidebar>
       <div class="heading">
         <span class="signal"></span>
@@ -133,13 +136,18 @@
     <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={open}></button>
   </article>
   {#if shown.length}
-    <section aria-label={`Subagents of ${label}`} style:grid-template={grid.tracks}>
+    <section bind:this={group} aria-label={`Subagents of ${label}`} style:grid-template={grid.tracks}>
       {#each shown as child, i (JSON.stringify([child.path, child.incarnation]))}
-        <div class="tile" style:grid-column={`span ${grid.spans[i]}`}>
+        <div class="tile" data-member={child.path[depth]} style:grid-column={`span ${grid.spans[i]}`}>
           <AgentTile {entry} node={child} nodes={branches.get(child.path[depth]) ?? []} />
         </div>
       {/each}
     </section>
+    {#if article && group}
+      {#key `${tileWidth}:${tileHeight}:${grid.tracks}`}
+        <BoardTraces sessionId={entry.id} parentPath={node?.path ?? []} parent={article} {group} />
+      {/key}
+    {/if}
   {/if}
 </div>
 
@@ -149,6 +157,7 @@
     height: 100%;
   }
   .expanded {
+    position: relative;
     display: grid;
     grid-template: 70% 30% / 100%;
     border-radius: calc(var(--radius) + 3px);

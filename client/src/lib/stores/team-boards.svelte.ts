@@ -88,6 +88,7 @@ export class TeamBoard {
   readonly sessionId: string;
   readonly boardId: string;
   readonly label: string;
+  readonly parentPath: SubagentBoard['parentPath'];
   members = $state.raw<ReadonlyArray<string>>([]);
   latest = $state(0);
   seen = $state(0);
@@ -99,6 +100,7 @@ export class TeamBoard {
   constructor(sessionId: string, board: SubagentBoard) {
     this.sessionId = sessionId;
     this.boardId = board.boardId;
+    this.parentPath = board.parentPath;
     this.label = board.parentPath.length ? board.parentPath.join(' / ') + ' team' : 'Root team';
     this.seen = Math.min(board.latest, getBoardReadPosition(sessionId, board.boardId));
     this.update(board);
