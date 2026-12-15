@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 let tempDir: string;
@@ -86,6 +86,47 @@ describe('cli config initialization', () => {
       roots: [scanRoot],
       port: 3456,
     });
+  });
+
+  it.each([
+    'user-profiles.json',
+    'rotation.json',
+    'session-metadata.json',
+    'push-subscriptions.json',
+    'apps.json',
+    'app-gateways.json',
+    'projects/registry.json',
+    'manager/AGENTS.md',
+    'tasks/records/task.json',
+    'static-host/session.json',
+    'file-downloads/session.json',
+    'session-change-history/session.jsonl',
+  ])('refuses automatic desktop setup over existing %s without the original config', async (entry) => {
+    const config = join(tempDir, 'config', 'pimote', 'config.json');
+    const state = join(tempDir, 'state', 'pimote');
+    const file = join(state, entry);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, '{}');
+
+    const cli = await loadCliModule();
+    const start = cli.ensureConfigForStart({ command: 'start', roots: [] }, true);
+    await expect(start).rejects.toThrow(config);
+    await expect(start).rejects.toThrow(state);
+    await expect(start).rejects.toThrow(/restore/i);
+    await expect(readFile(config)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(state, 'onboarding.pending'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(file, 'utf8')).toBe('{}');
+  });
+
+  it('allows desktop setup with only instance files, desktop preferences and empty stores', async () => {
+    const state = join(tempDir, 'state', 'pimote');
+    await mkdir(join(state, 'static-host'), { recursive: true });
+    for (const entry of ['server.lock.sqlite', 'desktop.lock.sqlite', 'desktop.instance.json', 'skip-local-stop-warning']) {
+      await writeFile(join(state, entry), '');
+    }
+    const cli = await loadCliModule();
+    const result = await cli.ensureConfigForStart({ command: 'start', roots: [] }, true);
+    expect(JSON.parse(await readFile(result.configPath, 'utf8')).roots).toEqual([]);
   });
 
   it('auto-creates missing config before start when roots and port are provided', async () => {

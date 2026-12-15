@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { stdin as input, stdout as output } from 'node:process';
 import { CONFIG_PATH } from './config.js';
-import { PIMOTE_STATE_DIR } from './paths.js';
+import { hasServerData, PIMOTE_STATE_DIR } from './paths.js';
 import { beginDesktopOnboarding } from './onboarding.js';
 import { getVersion } from './version.js';
 import { installationInfo } from './installation.js';
@@ -434,6 +434,14 @@ export async function ensureConfigForStart(parsed: ParsedArgs, embedded = false)
   }
 
   if (embedded) {
+    if (await hasServerData()) {
+      const message =
+        `Pimote found existing data in ${PIMOTE_STATE_DIR} but no config at ${CONFIG_PATH}. ` +
+        'Restore the original config or check XDG_CONFIG_HOME and XDG_STATE_HOME before restarting. ' +
+        'For a fresh setup, choose a separate empty state directory.';
+      process.send?.({ type: 'config_error', message });
+      throw new Error(message);
+    }
     await beginDesktopOnboarding();
     await writeConfig(CONFIG_PATH, { roots: [], port: 3000 });
     return { created: true, configPath: CONFIG_PATH };

@@ -30,7 +30,7 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix desktop
       - run: npm --prefix desktop run check
-      - run: bun test desktop/host.test.ts desktop/supervisor.test.ts
+      - run: bun test desktop/host.test.ts desktop/supervisor.test.ts desktop/checkout.test.mjs
       - run: npm test --workspace=@pimote/server -- --run src/registry.test.ts src/supervised.test.ts
       - run: npm --prefix desktop run build
         env:

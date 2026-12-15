@@ -1,3 +1,4 @@
+import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -40,3 +41,32 @@ export const PIMOTE_FILE_DOWNLOAD_DIR = join(PIMOTE_STATE_DIR, 'file-downloads')
 /** Directory holding tool-result spill files: oversized list results the agent greps/jqs instead of holding in context. */
 export const PIMOTE_TOOL_SPILL_DIR = join(PIMOTE_STATE_DIR, 'tool-spill');
 export const LEGACY_PIMOTE_PUSH_SUBSCRIPTIONS_PATH = join(PIMOTE_CONFIG_DIR, 'push-subscriptions.json');
+
+/** Desktop preferences and instance locks can already exist on a first launch. */
+export async function hasServerData(): Promise<boolean> {
+  for (const path of [
+    PIMOTE_USER_PROFILES_PATH,
+    PIMOTE_SESSION_METADATA_PATH,
+    PIMOTE_PUSH_SUBSCRIPTIONS_PATH,
+    PIMOTE_APPS_PATH,
+    join(PIMOTE_STATE_DIR, 'app-gateways.json'),
+    join(PIMOTE_STATE_DIR, 'rotation.json'),
+    PIMOTE_REGISTRY_STORE_DIR,
+    PIMOTE_STATIC_HOST_DIR,
+    PIMOTE_FILE_DOWNLOAD_DIR,
+    join(PIMOTE_STATE_DIR, 'session-change-history'),
+    join(PIMOTE_STATE_DIR, 'tasks'),
+    join(PIMOTE_STATE_DIR, 'manager'),
+  ]) {
+    try {
+      if (!(await lstat(path)).isDirectory() || (await readdir(path)).length > 0) {
+        return true;
+      }
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
+    }
+  }
+  return false;
+}

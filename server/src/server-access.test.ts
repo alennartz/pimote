@@ -1,7 +1,20 @@
-import { IncomingMessage } from 'node:http';
+import { IncomingMessage, ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { ServerAccess } from './server-access.js';
+
+it('does not signal readiness or restore clients while the Apps catalog is loading', () => {
+  const access = new ServerAccess({ publish: vi.fn(), verify: () => false, release: vi.fn() }, false);
+  const req = new IncomingMessage(new Socket());
+  req.url = '/health';
+  const res = new ServerResponse(req);
+  expect(access.allowRequest(req, res)).toBe(false);
+  expect(res.statusCode).toBe(503);
+  expect(access.allowUpgrade(req)).toBe(false);
+  access.publish(3000);
+  expect(access.allowRequest(req, new ServerResponse(req))).toBe(true);
+  expect(access.allowUpgrade(req)).toBe(true);
+});
 
 describe('standalone WebSocket admission', () => {
   const access = new ServerAccess({ publish: vi.fn(), verify: () => false, release: vi.fn() }, false);
