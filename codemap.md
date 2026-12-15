@@ -86,6 +86,8 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 `bin/pimote.js` delegates to `server/src/cli.ts`. `index.ts` wires services, `server.ts` handles HTTP and upgrades, `ws-handler.ts` dispatches commands, and `session-manager.ts` binds pi runtimes to session slots. `subagent-host.ts` discovers teams through the session's provider; board events do not require an open child view. `session-change-history/extension.ts` binds root hooks and awaited child boundaries to the recorder, which owns Git capture.
 
+`server/src/federation/` composes trusted servers behind the ordinary client protocol. `topology.ts` selects one route per origin; `server.ts` authenticates peer requests and `peer.ts` relays them. `gateway.ts` combines local and routed observers per client, `frames.ts` translates origin identities, `workspaces.ts` merges discovery and task windows, `profile.ts` merges membership and rotation, and `surfaces.ts` routes browser sockets, images, reports and downloads. See [federation](docs/shipped/federation.md).
+
 `server/src/rotation-facts.ts` tracks durable work state and completion evidence; `rotation.ts` combines it with profile scheduling, dispatch receipts and shared archive countdowns. `rotation-cleanup.ts` revalidates archive scope and coordinates session retirement with task cleanup.
 
 `server/src/task-workspaces.ts` owns task records and lifecycle. `task-git.ts` verifies checkout identity and cleanup; `hub-manifest.ts` versions membership. `task-sessions.ts` controls session admission and instructions. `workspace-listing.ts` feeds cached session summaries to `task-index.ts` for paged cross-primary task history and `workspace-search.ts` ranks matches. `user-profiles.ts` supplies distinct open-session counts and holders per checkout.
@@ -106,6 +108,7 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 - `server/src/*.ts`
 - `server/scripts/*.ts`
 - `server/test-utils/**`
+- `server/src/federation/**`
 - `server/src/workspace-model/**`
 - `server/src/manager/**`
 - `server/src/workspace-sources/**`

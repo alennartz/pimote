@@ -141,6 +141,15 @@ _Avoid_: epoch (reserved for the workspace listing's **wire epoch**)
 A connection identity the client presents on the WebSocket URL (`?user=`) and keeps as the per-device `pimote:user` setting. All connections of one user share one open-session set. The name is honor-system; nothing is authenticated.
 _Avoid_: account
 
+**Origin server**:
+The Pimote server that owns a workspace or runs a session, independent of the route used to reach it.
+
+**Effective context**:
+The local workspaces, sessions and rotation visible to a user together with those contributed by reachable origin servers. Each origin contributes through at most one route.
+
+**Projected user**:
+The identity a receiving server assigns to a user arriving over a particular federation link. An explicit mapping can make it the same identity the user has when connecting directly.
+
 **User profile**:
 The server-side open-session set, selection, session rotation preferences and other per-user state persisted in `user-profiles.json`. A user's connections reconcile against it; a user with no profile yet is fresh.
 
