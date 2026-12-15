@@ -388,16 +388,18 @@ private fun reduceDirectory(
         if (before.selectedSessionId == event.oldSessionId) replaced.copy(selectedSessionId = event.newSessionId) else replaced
     }
     is SessionStateChangedEvent -> {
+        val sessionName = event.sessionName
+        val activeCount = event.workspaceActiveSessionCount
         val updated = before.mapSession(event.sessionId) { row ->
             row.copy(
-                name = if (event.sessionName == null) row.name else event.sessionName.ifBlank { null },
+                name = if (sessionName == null) row.name else sessionName.ifBlank { null },
                 messageCount = event.messageCount ?: row.messageCount,
                 firstMessage = event.firstMessage ?: row.firstMessage,
                 liveStatus = event.liveStatus,
             )
         }
-        if (event.workspaceActiveSessionCount == null) updated else updated.copy(workspaces = updated.workspaces.map {
-            if (it.workspacePath == event.workspacePath) it.copy(activeSessionCount = event.workspaceActiveSessionCount) else it
+        if (activeCount == null) updated else updated.copy(workspaces = updated.workspaces.map {
+            if (it.workspacePath == event.workspacePath) it.copy(activeSessionCount = activeCount) else it
         })
     }
     is WorkspacesChangedEvent -> when {

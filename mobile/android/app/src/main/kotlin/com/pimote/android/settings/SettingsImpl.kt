@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pimote.android.auth.SecretVault
+import com.pimote.android.protocol.normalizeUserName
 import com.pimote.android.util.L
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +53,7 @@ class SettingsImpl(
                     pimoteOrigin = origin,
                     accessClientId = prefs[accessClientIdKey]?.takeIf { it.isNotBlank() },
                     accessClientSecret = prefs[accessClientSecretBlobKey]?.let { decodeSecret(it) },
-                    user = Settings.normalizeUserName(prefs[userKey]),
+                    user = normalizeUserName(prefs[userKey]),
                 )
             } catch (error: java.io.IOException) {
                 L.w("Settings", "Could not load saved connection", error)
@@ -63,7 +64,7 @@ class SettingsImpl(
     }
 
     override suspend fun set(config: Settings.Config) {
-        val normalizedUser = Settings.normalizeUserName(config.user)
+        val normalizedUser = normalizeUserName(config.user)
         store.edit { prefs ->
             prefs[originKey] = config.pimoteOrigin
             prefs[userKey] = normalizedUser

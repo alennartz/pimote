@@ -11,7 +11,8 @@ import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.PimoteEventSerializer
 import com.pimote.android.protocol.PimoteResponse
-import com.pimote.android.settings.Settings
+import com.pimote.android.protocol.DEFAULT_USER
+import com.pimote.android.protocol.normalizeUserName
 import java.net.URLEncoder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -110,7 +111,7 @@ interface WsClient {
     /** Most recent transport failure message, or `null` if never failed since the last successful connect. */
     val lastFailure: StateFlow<String?>
 
-    fun connect(pimoteOrigin: String, user: String = Settings.DEFAULT_USER)
+    fun connect(pimoteOrigin: String, user: String = DEFAULT_USER)
 
     /** Permanently stop the reconnect loop. State transitions to [WsState.Disconnected]. */
     fun disconnect()
@@ -203,7 +204,7 @@ class WsClientImpl(
 
     @Synchronized
     override fun connect(pimoteOrigin: String, user: String) {
-        val normalizedUser = Settings.normalizeUserName(user)
+        val normalizedUser = normalizeUserName(user)
         val current = session.value
         if (current != null && current.origin == pimoteOrigin && current.user == normalizedUser) return
         L.i("WS", "connect(origin=$pimoteOrigin, user=$normalizedUser)")
@@ -416,8 +417,9 @@ class WsClientImpl(
             throw e
         }
         watchdog.cancel()
-        val data: T? = if (resp.success && resp.data != null) {
-            try { json.decodeFromJsonElement(responseSerializer, resp.data) } catch (_: Throwable) { null }
+        val payload = resp.data
+        val data: T? = if (resp.success && payload != null) {
+            try { json.decodeFromJsonElement(responseSerializer, payload) } catch (_: Throwable) { null }
         } else null
         return TypedResponse(resp.id, resp.success, data, resp.error)
     }

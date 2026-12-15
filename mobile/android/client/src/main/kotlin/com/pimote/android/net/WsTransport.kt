@@ -22,8 +22,8 @@ interface WsTransport {
         data class TextMessage(val payload: String) : Event
         /** Connection closed cleanly with a status code. */
         data class Closed(val code: Int, val reason: String?) : Event
-        /** Connection failed before or after open. */
-        data class Failed(val reason: String) : Event
+        /** [status] is the HTTP response code when an upgrade request failed. */
+        data class Failed(val reason: String, val status: Int? = null) : Event
     }
 
     /** Live handle to a single connection attempt. */

@@ -33,9 +33,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.pimote.android.app.AppContainer
 import com.pimote.android.net.WsState
+import com.pimote.android.protocol.DEFAULT_USER
 import com.pimote.android.protocol.ListUsersCommand
 import com.pimote.android.protocol.ListUsersResponseData
 import com.pimote.android.protocol.UserSummary
+import com.pimote.android.protocol.normalizeUserName
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.components.PimoteButton
 import com.pimote.android.ui.components.PimoteButtonVariant
@@ -83,9 +85,7 @@ class SetupViewModel(private val container: AppContainer) : ViewModel() {
                 ListUsersResponseData.serializer(),
             )
         }.getOrNull() ?: return
-        if (resp.success && resp.data != null) {
-            _profiles.value = resp.data.users
-        }
+        if (resp.success) resp.data?.let { _profiles.value = it.users }
     }
 
     /**
@@ -112,7 +112,7 @@ class SetupViewModel(private val container: AppContainer) : ViewModel() {
                 ),
             )
         }
-        val user = Settings.normalizeUserName(userRaw)
+        val user = normalizeUserName(userRaw)
         L.i("Setup", "saveAndConnect origin=$origin user=$user accessConfigured=${accessId != null}")
         container.settings.set(
             Settings.Config(
@@ -144,14 +144,14 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
     val wsState by viewModel.wsState.collectAsState()
     val profiles by viewModel.profiles.collectAsState()
     var origin by rememberSaveable { mutableStateOf(current?.pimoteOrigin ?: "") }
-    var user by rememberSaveable { mutableStateOf(current?.user ?: Settings.DEFAULT_USER) }
+    var user by rememberSaveable { mutableStateOf(current?.user ?: DEFAULT_USER) }
     var accessClientId by rememberSaveable { mutableStateOf(current?.accessClientId ?: "") }
     var accessClientSecret by rememberSaveable { mutableStateOf(current?.accessClientSecret ?: "") }
     LaunchedEffect(current) {
         val persistedOrigin = current?.pimoteOrigin
         if (!persistedOrigin.isNullOrBlank() && origin.isBlank()) origin = persistedOrigin
         val persistedUser = current?.user
-        if (!persistedUser.isNullOrBlank() && user == Settings.DEFAULT_USER && persistedUser != Settings.DEFAULT_USER) {
+        if (!persistedUser.isNullOrBlank() && user == DEFAULT_USER && persistedUser != DEFAULT_USER) {
             user = persistedUser
         }
         val persistedId = current?.accessClientId
@@ -207,7 +207,7 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
                 value = user,
                 onValueChange = { user = it },
                 label = "User profile",
-                placeholder = Settings.DEFAULT_USER,
+                placeholder = DEFAULT_USER,
                 singleLine = true,
                 enabled = !inFlight,
             )
@@ -222,7 +222,7 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s),
                         verticalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.xs),
                     ) {
-                        val selectedUser = Settings.normalizeUserName(user)
+                        val selectedUser = normalizeUserName(user)
                         profiles.forEach { profile ->
                             val countText = if (profile.sessionCount == 1) "1 session" else "${profile.sessionCount} sessions"
                             FilterChip(

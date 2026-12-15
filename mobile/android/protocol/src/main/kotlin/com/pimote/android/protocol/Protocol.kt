@@ -9,7 +9,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-// Android's call and directory subset of shared/src/protocol.ts.
+// Android's subset of shared/src/protocol.ts.
+
+const val DEFAULT_USER: String = "default"
+private const val MAX_USER_NAME_LENGTH = 64
+
+/** Matches server `resolveUserName`: trim, cap length, blank/null → "default". */
+fun normalizeUserName(raw: String?): String =
+    raw?.trim().orEmpty().ifEmpty { DEFAULT_USER }.take(MAX_USER_NAME_LENGTH)
 
 // ---------------------------------------------------------------------------
 // Shared data types

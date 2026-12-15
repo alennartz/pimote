@@ -53,7 +53,7 @@ private class OkHttpConnection(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                trySendBlocking(WsTransport.Event.Failed(t.message ?: t::class.java.simpleName))
+                trySendBlocking(WsTransport.Event.Failed(t.message ?: t::class.java.simpleName, response?.code))
                 close()
             }
         }

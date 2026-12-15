@@ -3,7 +3,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
@@ -70,9 +69,8 @@ kotlin {
 }
 
 dependencies {
-    // Kotlin / coroutines
+    implementation(project(":client"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     // AndroidX core
     implementation("androidx.core:core-ktx:1.18.0")
@@ -90,9 +88,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     debugImplementation("androidx.compose.ui:ui-tooling")
-
-    // Networking
-    implementation("com.squareup.okhttp3:okhttp:5.3.2")
 
     // WebRTC (1.3.x ships 16 KB-aligned native libraries for Android 15+)
     implementation("io.getstream:stream-webrtc-android:1.3.10")

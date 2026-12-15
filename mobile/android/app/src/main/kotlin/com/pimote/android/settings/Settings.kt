@@ -1,5 +1,6 @@
 package com.pimote.android.settings
 
+import com.pimote.android.protocol.DEFAULT_USER
 import kotlinx.coroutines.flow.StateFlow
 
 /** Server address, profile name, and optional network credentials for this device. */
@@ -24,18 +25,6 @@ interface Settings {
         val accessClientSecret: String? = null,
         val user: String = DEFAULT_USER,
     )
-
-    companion object {
-        const val DEFAULT_USER: String = "default"
-        private const val MAX_USER_NAME_LENGTH: Int = 64
-
-        /** Matches server `resolveUserName`: trim, cap length, blank/null → `"default"`. */
-        fun normalizeUserName(raw: String?): String {
-            val trimmed = raw?.trim().orEmpty()
-            if (trimmed.isEmpty()) return DEFAULT_USER
-            return trimmed.take(MAX_USER_NAME_LENGTH)
-        }
-    }
 
     /** False while the initial read is in progress, even for a configured device. */
     val loaded: StateFlow<Boolean>

@@ -19,11 +19,6 @@ import javax.crypto.spec.GCMParameterSpec
  * [seal] returns `iv || ciphertext` (12-byte GCM IV prefix). [open]
  * reverses it. Persist the bytes (typically base64) wherever convenient;
  * recovery is impossible without this device's keystore key.
- *
- * Used by [com.pimote.android.settings.SettingsImpl] to store the
- * Cloudflare Access service-token secret. Other secrets can reuse the same
- * vault; the alias is shared because GCM with a fresh IV per call is safe
- * for unrelated plaintexts under the same key.
  */
 object SecretVault {
     private const val KEYSTORE = "AndroidKeyStore"
