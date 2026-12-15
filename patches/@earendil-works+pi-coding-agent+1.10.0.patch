@@ -95,7 +95,7 @@ index 3aac910..2af58da 100644
      private _turnIndex;
      private readonly _entryIdsByMessage;
 +    private readonly _submissionsByMessage;
-+    private _userMessageAuthorInstructions;
++    private _userMessageAuthors;
      private readonly _boundaryDispatchedMessages;
      private _lastAssistantMessage;
      private _lastActivityOutcome;
@@ -103,8 +103,8 @@ index 3aac910..2af58da 100644
      private _normalizePromptSnippet;
      private _normalizePromptGuidelines;
      private _rebuildSystemPrompt;
-+    /** Set model-only author headers and their prompt convention, or clear both for solo chat. */
-+    setUserMessageAuthors(instructions: string | undefined): void;
++    /** Limit model-only author headers to the given submissions, or label all known authors. */
++    setUserMessageAuthors(instructions: string, submissionIds?: ReadonlySet<string>): void;
      /**
       * Apply a prompt and tool loadout for the next request. Sets the executable tools and
       * returns a system message patching the prompt sections the model currently has (replayed
@@ -233,7 +233,7 @@ index 38d0081..a56a7a4 100644
      _turnIndex = 0;
      _entryIdsByMessage = new WeakMap();
 +    _submissionsByMessage = new WeakMap();
-+    _userMessageAuthorInstructions;
++    _userMessageAuthors;
      _boundaryDispatchedMessages = new WeakSet();
      _lastAssistantMessage;
      _lastActivityOutcome = "completed";
@@ -405,34 +405,36 @@ index 38d0081..a56a7a4 100644
              toolGuidelines: Object.fromEntries(this._toolPromptGuidelines),
          });
      }
-+    /** Set model-only author headers and their prompt convention, or clear both for solo chat. */
-+    setUserMessageAuthors(instructions) {
-+        this._userMessageAuthorInstructions = instructions;
++    /** Limit model-only author headers to the given submissions, or label all known authors. */
++    setUserMessageAuthors(instructions, submissionIds) {
++        this._userMessageAuthors = { instructions, submissionIds };
 +    }
      /**
       * Apply a prompt and tool loadout for the next request. Sets the executable tools and
       * returns a system message patching the prompt sections the model currently has (replayed
-@@ -1442,6 +1447,34 @@ export class AgentSession {
+@@ -1424,6 +1429,9 @@ export class AgentSession {
+      * {@link _installAgentForcedPromptProjection}.
+      */
+     _preparePromptAndToolLoadout(options, messages = this.agent.state.messages) {
++        if (this._userMessageAuthors !== undefined) {
++            options.sections["message-authors"] = this._userMessageAuthors.instructions;
++        }
+         options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
+         // The tool list and rules must match the declarations the request carries.
+         options.hiddenTools = [...this._hiddenDeclarations];
+@@ -1442,6 +1450,26 @@ export class AgentSession {
       * collapse into one head holding the forced text and the current tools. Runs after the
       * `context` extension handlers.
       */
 +    _installUserMessageAuthorProjection() {
 +        const previousTransformContext = this.agent.transformContext;
 +        this.agent.transformContext = async (messages, signal) => {
-+            const authors = this._userMessageAuthorInstructions;
-+            const head = messages.find((message) => message.role === "system");
++            const authors = this._userMessageAuthors;
++            if (!authors)
++                return previousTransformContext ? previousTransformContext(messages, signal) : messages;
 +            const projected = messages.map((message) => {
-+                if (message.role === "system") {
-+                    if (message === head && authors !== undefined)
-+                        return { ...message, sections: { ...message.sections, "message-authors": `<message-authors>\n${authors}\n</message-authors>` } };
-+                    if (message.sections && "message-authors" in message.sections) {
-+                        const { "message-authors": _, ...sections } = message.sections;
-+                        return { ...message, sections };
-+                    }
-+                    return message;
-+                }
-+                const submission = authors !== undefined && message.role === "user" && this._submissionsByMessage.get(message);
-+                if (!submission)
++                const submission = message.role === "user" && this._submissionsByMessage.get(message);
++                if (!submission || (authors.submissionIds && !authors.submissionIds.has(submission.id)))
 +                    return message;
 +                const name = submission.username.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 +                const author = `<author name="${name}"/>\n\n`;
@@ -447,18 +449,18 @@ index 38d0081..a56a7a4 100644
      /**
       * Remove the declarations that `prepareLoadout` hooks hide from every request. The whole
       * transcript is filtered with the current set, so the projected declarations stay consistent
-@@ -1478,7 +1511,9 @@ export class AgentSession {
+@@ -1478,7 +1506,9 @@ export class AgentSession {
              const current = getCurrentSystemMessage(transformed);
              const head = {
                  role: "system",
 -                content: forced,
-+                content: this._userMessageAuthorInstructions === undefined
++                content: this._userMessageAuthors === undefined
 +                    ? forced
-+                    : `${forced}\n\n<message-authors>\n${this._userMessageAuthorInstructions}\n</message-authors>`,
++                    : `${forced}\n\n<message-authors>\n${this._userMessageAuthors.instructions}\n</message-authors>`,
                  ...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
                  timestamp: current?.timestamp ?? Date.now(),
              };
-@@ -1528,14 +1563,14 @@ export class AgentSession {
+@@ -1528,14 +1558,14 @@ export class AgentSession {
       * @param onStarted Called once the run's messages are prepared, before the first request.
       */
      async _startRun(trigger, onStarted) {
@@ -476,7 +478,7 @@ index 38d0081..a56a7a4 100644
              this._flushPendingBashMessages();
              this._flushPendingCustomMessages();
              this._resolveIdleWaitIfIdle();
-@@ -1543,38 +1578,53 @@ export class AgentSession {
+@@ -1543,38 +1573,53 @@ export class AgentSession {
          }
          // Messages held while the run was starting go before its starting messages, as they would
          // have while idle. No run exists yet, so they cannot split a tool call from its result.
@@ -552,7 +554,7 @@ index 38d0081..a56a7a4 100644
              await this._emitAgentSettled();
          }
      }
-@@ -1591,8 +1641,9 @@ export class AgentSession {
+@@ -1591,8 +1636,9 @@ export class AgentSession {
          if (lastAssistant) {
              await this._checkCompaction(lastAssistant, false);
          }
@@ -563,7 +565,7 @@ index 38d0081..a56a7a4 100644
          // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
          // which updates the live loadout instead. An explicit edit wins; otherwise the live
          // loadout is authoritative, so a setActiveTools() call is not undone here.
-@@ -1609,11 +1660,14 @@ export class AgentSession {
+@@ -1609,11 +1655,14 @@ export class AgentSession {
              // determines the resize profile used for the request and history.
              const normalized = await this._normalizePromptImages(trigger.images);
              const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
@@ -580,7 +582,7 @@ index 38d0081..a56a7a4 100644
          }
          // Inject any pending "nextTurn" messages as context alongside the starting message
          messages.push(...this._pendingNextTurnMessages);
-@@ -1635,7 +1689,7 @@ export class AgentSession {
+@@ -1635,7 +1684,7 @@ export class AgentSession {
              messages.unshift(updateMessage);
          return messages;
      }
@@ -589,7 +591,7 @@ index 38d0081..a56a7a4 100644
          const message = this._lastAssistantMessage;
          this._lastAssistantMessage = undefined;
          if (this._agentRunAbortRequested) {
-@@ -1643,7 +1697,7 @@ export class AgentSession {
+@@ -1643,7 +1692,7 @@ export class AgentSession {
              return false;
          }
          if (!message)
@@ -598,7 +600,7 @@ index 38d0081..a56a7a4 100644
          if (this._isRetryableError(message) && (await this._prepareRetry(message))) {
              if (this._agentRunAbortRequested)
                  this._finishCancelledRetry();
-@@ -1666,31 +1720,36 @@ export class AgentSession {
+@@ -1666,31 +1715,36 @@ export class AgentSession {
          if (await this._checkCompaction(message)) {
              return !this._agentRunAbortRequested;
          }
@@ -647,7 +649,7 @@ index 38d0081..a56a7a4 100644
              this._isBeforeSettle = false;
          }
      }
-@@ -1738,6 +1797,11 @@ export class AgentSession {
+@@ -1738,6 +1792,11 @@ export class AgentSession {
       */
      async prompt(text, options) {
          if (this._isEmittingAgentSettled) {
@@ -659,7 +661,7 @@ index 38d0081..a56a7a4 100644
              this._deferredSettledActions.push(async () => await this.prompt(text, options));
              return;
          }
-@@ -1782,7 +1846,13 @@ export class AgentSession {
+@@ -1782,7 +1841,13 @@ export class AgentSession {
              await this._queuePrompt(prepared.text, prepared.images, options);
              return;
          }
@@ -674,7 +676,7 @@ index 38d0081..a56a7a4 100644
      }
      /**
       * Run input hooks and expand skills and templates.
-@@ -1799,12 +1869,7 @@ export class AgentSession {
+@@ -1799,12 +1864,7 @@ export class AgentSession {
          }
          const { text: currentText, images: currentImages } = processedInput;
          // Expand skill commands (/skill:name args) and prompt templates (/template args)
@@ -688,7 +690,7 @@ index 38d0081..a56a7a4 100644
      }
      /** Throw when no model is selected or its provider has no usable auth. */
      async _validateModelAndAuth() {
-@@ -1824,16 +1889,14 @@ export class AgentSession {
+@@ -1824,16 +1884,14 @@ export class AgentSession {
          }
      }
      /** Queue an expanded prompt into the active run by its streamingBehavior; throws without one. */
@@ -709,7 +711,7 @@ index 38d0081..a56a7a4 100644
          options.preflightResult?.("queued");
      }
      /**
-@@ -1863,6 +1926,10 @@ export class AgentSession {
+@@ -1863,6 +1921,10 @@ export class AgentSession {
              return true;
          }
      }
@@ -720,7 +722,7 @@ index 38d0081..a56a7a4 100644
      /**
       * Expand skill commands (/skill:name args) to their full content.
       * Returns the expanded text, or the original text if not a skill command or skill not found.
-@@ -1893,21 +1954,24 @@ export class AgentSession {
+@@ -1893,21 +1949,24 @@ export class AgentSession {
              return text; // Return original on error
          }
      }
