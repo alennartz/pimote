@@ -41,6 +41,15 @@ describe('createRenderer', () => {
   // Basic rendering
   // ---------------------------------------------------------------------------
   describe('basic markdown rendering', () => {
+    it('loads server files only as images, preserving URL escapes during streaming', () => {
+      const url = 'file:///tmp/my%20plot%23.png';
+      const container = renderStreamed(`![plot](${url}) [file](${url})`);
+      const src = new URL(container.querySelector('img')!.src);
+      expect(src.pathname).toBe('/api/images/file');
+      expect(src.searchParams.get('url')).toBe(url);
+      expect(container.querySelector('a')!.hasAttribute('href')).toBe(false);
+    });
+
     it('renders a paragraph from plain text', () => {
       const container = renderComplete('Hello world');
       const p = container.querySelector('p');

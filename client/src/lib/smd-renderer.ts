@@ -196,6 +196,10 @@ export function createRenderer(
       mounted.set(host, mountScrollArea(host, content, code ? 'Code block' : 'Table'));
     },
     set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
+      if (type === Attr.Src && /^file:\/\/\//i.test(value.trim())) {
+        default_set_attr(data, type, '/api/images/file?' + new URLSearchParams({ url: value.trim() }));
+        return;
+      }
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes
       if (type === Attr.Href || type === Attr.Src) {
         if (!SAFE_URL_PATTERN.test(value.trim())) {

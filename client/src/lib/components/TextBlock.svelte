@@ -101,6 +101,11 @@
   }
 
   /* Markdown content styles */
+  .markdown-content :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+
   .markdown-content :global(p) {
     margin: 0.5em 0;
   }
