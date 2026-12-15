@@ -17,6 +17,7 @@
     beforeLabel = 'Before',
     afterLabel = 'After',
     scrollElement = null,
+    inline = false,
   }: {
     patch: ChangeHistoryPatch;
     file?: ChangeHistoryFile;
@@ -24,6 +25,7 @@
     beforeLabel?: string;
     afterLabel?: string;
     scrollElement?: HTMLElement | null;
+    inline?: boolean;
   } = $props();
 
   const parsed = $derived(parsePatchDocument('patch' in patch ? patch.patch : ''));
@@ -46,7 +48,7 @@
     const entries: Array<FlatPatchEntry> = [];
     for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex += 1) {
       const hunk = hunks[hunkIndex];
-      entries.push({ kind: 'hunk', hunkIndex, header: hunk.header });
+      if (!inline || hunkIndex > 0) entries.push({ kind: 'hunk', hunkIndex, header: hunk.header });
       if (splitRowsByHunk) {
         for (const row of splitRowsByHunk[hunkIndex]) {
           entries.push({ kind: 'split', row });
@@ -125,7 +127,7 @@
 
 {#snippet source(line: PatchLine | null)}
   {#if line}
-    <code>{line.text}</code>
+    <code class:hljs-addition={inline && line.kind === 'addition'} class:hljs-deletion={inline && line.kind === 'deletion'}>{line.text}</code>
     {#if line.noNewline}<span class="no-newline">No newline at end of file</span>{/if}
   {/if}
 {/snippet}
@@ -151,25 +153,25 @@
   {#if hunks.length === 0}
     <p class="notice">No text hunks in this patch.</p>
   {:else}
-    <p class="notice scope">Changed hunks only. Lines outside these hunks are not shown.</p>
+    {#if !inline}<p class="notice scope">Changed hunks only. Lines outside these hunks are not shown.</p>{/if}
     <ScrollArea
       orientation="horizontal"
       class="min-[741px]:[--scroll-area-horizontal-track:0px]"
       viewportProps={{ class: 'patch-scroll', role: 'region', 'aria-label': 'Patch hunks', 'data-review-focus': 'patch-hunks' }}
     >
-      <table class="patch" class:split={mode === 'split'} bind:this={tableEl} aria-label={mode === 'split' ? 'Side-by-side diff' : 'Unified diff'}>
-        <thead>
-          <tr>
-            {#if mode === 'split'}
-              <th class="snapshot before-heading" colspan="3">{beforeLabel}</th>
-              <th class="snapshot after-heading" colspan="3">{afterLabel}</th>
-            {:else}
-              <th class="snapshot unified-heading" colspan="4">
-                <span>Before: {beforeLabel}</span><span class="snapshot-arrow" aria-hidden="true"> → </span><span>After: {afterLabel}</span>
-              </th>
-            {/if}
-          </tr>
-        </thead>
+      <table class="patch" class:inline class:split={mode === 'split'} bind:this={tableEl} aria-label={mode === 'split' ? 'Side-by-side diff' : 'Unified diff'}>
+        {#if !inline}<thead>
+            <tr>
+              {#if mode === 'split'}
+                <th class="snapshot before-heading" colspan="3">{beforeLabel}</th>
+                <th class="snapshot after-heading" colspan="3">{afterLabel}</th>
+              {:else}
+                <th class="snapshot unified-heading" colspan="4">
+                  <span>Before: {beforeLabel}</span><span class="snapshot-arrow" aria-hidden="true"> → </span><span>After: {afterLabel}</span>
+                </th>
+              {/if}
+            </tr>
+          </thead>{/if}
         {#if shouldVirtualize}
           <tbody>
             {#if virtualPaddingTop > 0}
@@ -182,7 +184,7 @@
               {#if entry.kind === 'hunk'}
                 <tr>
                   <th class="hunk" colspan={mode === 'split' ? 6 : 4} scope="rowgroup" data-index={item.index} use:measureVirtualCell={$virtualizer}>
-                    {#if entry.hunkIndex > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{entry.header}
+                    {#if entry.hunkIndex > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{inline ? '' : entry.header}
                   </th>
                 </tr>
               {:else if entry.kind === 'split'}
@@ -254,11 +256,11 @@
         {:else}
           {#each hunks as hunk, index (index)}
             <tbody>
-              <tr>
-                <th class="hunk" colspan={mode === 'split' ? 6 : 4} scope="rowgroup">
-                  {#if index > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{hunk.header}
-                </th>
-              </tr>
+              {#if !inline || index > 0}<tr>
+                  <th class="hunk" colspan={mode === 'split' ? 6 : 4} scope="rowgroup">
+                    {#if index > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{inline ? '' : hunk.header}
+                  </th>
+                </tr>{/if}
               {#if splitRowsByHunk}
                 {#each splitRowsByHunk[index] as row, rowIndex (rowIndex)}
                   <tr>
@@ -354,6 +356,17 @@
     background: var(--pimote-editor-background, var(--background));
     font: 0.75rem/1.65 var(--font-mono, monospace);
     tab-size: 4;
+  }
+  .patch.inline {
+    font-size: 0.875em;
+    line-height: 1.5;
+    --row-added: var(--pimote-editor-background, var(--background));
+    --row-deleted: var(--pimote-editor-background, var(--background));
+  }
+  .inline .addition,
+  .inline .deletion,
+  .inline .hunk {
+    background: var(--pimote-editor-background, var(--background));
   }
   .patch.split {
     grid-template-columns: 3.25rem 1.125rem minmax(0, 1fr) 3.25rem 1.125rem minmax(0, 1fr);

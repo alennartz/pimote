@@ -6,12 +6,14 @@ import { closeSession, sessionRegistry, switchToSession } from './session-regist
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
 
-type Advance = {
-  sourceId: string;
-  reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
-  visit: number;
-  parkedDraft?: string;
-};
+type Advance =
+  | { sourceId: null; reason: 'overview'; visit: number; parkedDraft?: never }
+  | {
+      sourceId: string;
+      reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
+      visit: number;
+      parkedDraft?: string;
+    };
 
 function isSnapshot(data: unknown): data is RotationSnapshot {
   return (
@@ -30,18 +32,110 @@ function isSnapshot(data: unknown): data is RotationSnapshot {
 class RotationStore {
   snapshot = $state.raw<RotationSnapshot>(empty);
   error = $state<string | null>(null);
+  preservation = $state.raw<Extract<RotationEvent, { type: 'rotation_error' }>>();
   private advance = $state.raw<Advance>();
   private timer?: ReturnType<typeof setTimeout>;
   deadline = $state<number>();
-  private submissions?: { visit: number; count: number };
+  private submissions?: { visit: number; ids: Set<string | symbol> };
+  readonly feedbackTab = crypto.randomUUID();
   private wakeObserver?: MutationObserver;
-  private manualOverview?: { visit: number; until: number; ignored: Map<string, number> };
+  private manualOverview?: { visit: number; ignored: Map<string, number> };
+  private lockedOverviewVisit?: number;
   private parking?: { visit: number; draft: string };
   private reading?: Promise<void>;
   private dirty = false;
   private generation = 0;
   private archiveVersion = 0;
   private pendingLocks = new Set<string>();
+  private unusedSince = new Map<string, number>();
+
+  checkUnusedDrafts(): void {
+    if (!connection.ready) {
+      return;
+    }
+    const now = Date.now();
+    const unused = new Map<string, number>();
+    for (const { sessionId, phase, park, locked, task } of this.snapshot.rows) {
+      const session = sessionRegistry.sessions[sessionId];
+      if (
+        phase !== 'draft' ||
+        park ||
+        locked ||
+        task ||
+        !session ||
+        sessionRegistry.viewedSessionId === sessionId ||
+        session.draftText ||
+        session.chatDraftImages?.length ||
+        Object.values(session.bashExecutions).some((execution) => execution.status === 'running')
+      ) {
+        continue;
+      }
+      const since = this.unusedSince.get(sessionId) ?? now;
+      unused.set(sessionId, since);
+      if (now - since >= 5 * 60_000) {
+        // Wait for the authoritative profile update; the server can veto cleanup.
+        void connection.send({ type: 'expire_draft', sessionId }).catch(() => undefined);
+      }
+    }
+    this.unusedSince = unused;
+  }
+
+  private trackSubmission(id: string, key: string | symbol): void {
+    if (sessionRegistry.viewedSessionId !== id || sessionRegistry.getSelectedSubagentPath(id)) {
+      return;
+    }
+    const visit = sessionRegistry.viewVersion;
+    if (this.submissions?.visit !== visit) {
+      this.submissions = { visit, ids: new Set() };
+    }
+    this.submissions.ids.add(key);
+  }
+
+  listenForFeedback() {
+    if (typeof BroadcastChannel === 'undefined') {
+      return;
+    }
+    const channel = new BroadcastChannel('pimote-feedback-' + this.feedbackTab);
+    channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (!isObject(data) || !('id' in data) || typeof data.id !== 'string') {
+        return;
+      }
+      if ('failed' in data && data.failed) {
+        this.submissions?.ids.delete(data.id);
+      } else if ('sessionId' in data && typeof data.sessionId === 'string') {
+        this.trackSubmission(data.sessionId, data.id);
+        channel.postMessage({ acknowledged: data.id });
+      }
+    };
+    return () => channel.close();
+  }
+
+  async submitFeedback(from: string | null, sessionId: string, send: (id: string) => Promise<void>) {
+    const id = crypto.randomUUID();
+    if (!from || typeof BroadcastChannel === 'undefined') {
+      return send(id);
+    }
+    const channel = new BroadcastChannel('pimote-feedback-' + from);
+    try {
+      // Register before dispatch can arrive, but never require the opener to still be alive.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 200);
+        channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+          if (isObject(data) && 'acknowledged' in data && data.acknowledged === id) {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        channel.postMessage({ sessionId, id });
+      });
+      await send(id);
+    } catch (error) {
+      channel.postMessage({ id, failed: true });
+      throw error;
+    } finally {
+      channel.close();
+    }
+  }
 
   constructor() {
     sessionRegistry.onViewedSessionRemoved = (sourceId) => {
@@ -55,6 +149,7 @@ class RotationStore {
       void this.refresh();
     };
     sessionRegistry.onSessionLeave = (sessionId) => {
+      this.unusedSince.delete(sessionId);
       if (this.pendingLocks.has(sessionId) || this.snapshot.rows.some((row) => row.sessionId === sessionId && row.locked)) {
         void this.act({ op: 'lock', sessionId, locked: false, leaving: true });
       }
@@ -63,28 +158,22 @@ class RotationStore {
       void this.refresh();
     });
     connection.onSubmission = (id, outcome) => {
-      if (sessionRegistry.viewedSessionId !== id || sessionRegistry.getSelectedSubagentPath(id)) {
-        return;
-      }
-      const visit = sessionRegistry.viewVersion;
-      const submissions = this.submissions?.visit === visit ? this.submissions : { visit, count: 0 };
-      this.submissions = submissions;
-      submissions.count++;
+      const key = Symbol();
+      this.trackSubmission(id, key);
       void outcome.then(
         (response) => {
           if (!response.success || (isObject(response.data) && 'outcome' in response.data && response.data.outcome === 'handled')) {
-            submissions.count--;
+            this.submissions?.ids.delete(key);
           }
         },
-        () => {
-          submissions.count--;
-        },
+        () => this.submissions?.ids.delete(key),
       );
     };
     connection.onDisconnect(() => {
       this.fallbackAfterRemoval();
       this.generation++;
       this.pendingLocks.clear();
+      this.unusedSince.clear();
       this.submissions = undefined;
       this.stopWakeObserver();
       this.reading = undefined;
@@ -93,6 +182,7 @@ class RotationStore {
       // Keep the last queue visible through reconnect, but retire live archive countdowns.
       this.snapshot = { ...this.snapshot, archives: [] };
       this.error = null;
+      this.preservation = undefined;
     });
     connection.onEvent((event) => {
       switch (event.type) {
@@ -101,15 +191,19 @@ class RotationStore {
           this.snapshot = { ...this.snapshot, archives: event.archives };
           break;
         case 'rotation_error':
-          this.error = event.message;
+          if (event.retry) {
+            this.preservation = event;
+          } else {
+            this.error = event.message;
+          }
           break;
         case 'rotation_advance': {
           if (event.sourceId !== sessionRegistry.viewedSessionId || !sessionRegistry.isActiveSession(event.sourceId)) {
             return;
           }
-          // Receipts are profile-wide. Only the tab and visit that submitted
-          // this work may yield its current conversation when the hold ends.
-          if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.count)) {
+          // Profile-wide receipts only advance the submitting visit, including
+          // submissions from a browser opened by this conversation tab.
+          if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.ids.size)) {
             return;
           }
           this.cancelAdvance();
@@ -121,15 +215,8 @@ class RotationStore {
             advance.parkedDraft = this.parking.draft;
           }
           this.advance = advance;
-          const delay = this.snapshot.delaySeconds ?? defaultAdvanceDelay;
-          if (event.reason === 'dispatch' && delay > 0) {
-            this.deadline = Date.now() + delay * 1000;
-            this.timer = setTimeout(() => {
-              this.deadline = undefined;
-              // Require a new queue read even if an older request is still in flight.
-              this.advance = { ...advance };
-              void this.refresh();
-            }, delay * 1000);
+          if (event.reason === 'dispatch') {
+            this.startCountdown(advance);
           }
           void this.refresh();
           break;
@@ -146,6 +233,33 @@ class RotationStore {
   private fallbackAfterRemoval(): void {
     if (this.advance?.reason === 'removed' && this.advance.visit === sessionRegistry.viewVersion) {
       sessionRegistry.goIdle();
+    }
+  }
+
+  private startCountdown(advance: Advance): void {
+    const delay = this.snapshot.delaySeconds ?? defaultAdvanceDelay;
+    if (!delay) {
+      return;
+    }
+    this.advance = advance;
+    this.deadline = Date.now() + delay * 1000;
+    this.timer = setTimeout(() => {
+      this.deadline = undefined;
+      // Require a new queue read even if an older request is still in flight.
+      this.advance = { ...advance };
+      void this.refresh();
+    }, delay * 1000);
+  }
+
+  lockHere(): void {
+    if (!this.countingDown || !this.advance) {
+      return;
+    }
+    if (this.advance.reason === 'overview') {
+      this.lockedOverviewVisit = this.advance.visit;
+      this.cancelAdvance();
+    } else {
+      void this.act({ op: 'lock', sessionId: this.advance.sourceId, locked: true });
     }
   }
 
@@ -172,7 +286,7 @@ class RotationStore {
     this.cancelAdvance();
     this.stopWakeObserver();
     sessionRegistry.goIdle();
-    this.manualOverview = { visit: sessionRegistry.viewVersion, until: Date.now() + 5000, ignored: new Map() };
+    this.manualOverview = { visit: sessionRegistry.viewVersion, ignored: new Map(this.readyRows.map((row) => [row.sessionId, row.since])) };
   }
 
   adoptIdleRoute(): void {
@@ -275,10 +389,15 @@ class RotationStore {
           this.cancelAdvance();
         }
       }
+      if (this.advance?.reason === 'overview' && (!this.snapshot.autoAdvance || !this.idle || !this.nextReady)) {
+        this.cancelAdvance();
+      }
       // Give an invalidated queue head one retry, not an indefinite veto.
       if (!this.deadline && visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
         this.navigate(this.advance);
-        this.cancelAdvance();
+        if (!this.deadline) {
+          this.cancelAdvance();
+        }
       }
     } catch (error) {
       if (generation === this.generation && advance === this.advance) {
@@ -313,6 +432,11 @@ class RotationStore {
     this.wakeObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden', 'data-state'] });
   }
 
+  private get nextReady() {
+    const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
+    return this.readyRows.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
+  }
+
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
     if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
@@ -323,13 +447,10 @@ class RotationStore {
     if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
       return;
     }
-    const ready = this.readyRows;
-    const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
-    if (manual && Date.now() < manual.until) {
-      manual.ignored = new Map(ready.map((row) => [row.sessionId, row.since]));
+    if (this.lockedOverviewVisit === sessionRegistry.viewVersion) {
       return;
     }
-    const next = ready.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
+    const next = this.nextReady;
     if (advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();
@@ -337,6 +458,12 @@ class RotationStore {
       return;
     }
     if (next) {
+      if (!advance) {
+        this.startCountdown({ sourceId: null, reason: 'overview', visit: sessionRegistry.viewVersion });
+        if (this.deadline) {
+          return;
+        }
+      }
       sessionRegistry.selectSubagentView(next.sessionId, null);
       sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
       sessionRegistry.selectSession(next.sessionId, { automatic: true });

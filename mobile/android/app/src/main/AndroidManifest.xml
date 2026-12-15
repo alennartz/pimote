@@ -17,26 +17,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!--
-        Required by ContactSyncRunner.ensureAccount() to call
-        ContentResolver.setIsSyncable / setSyncAutomatically when first
-        creating the Pimote AccountManager Account. Normal permission —
-        granted at install, no runtime prompt.
-    -->
-    <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
-
-    <!--
-        ContactSyncRunner reads and writes ContactsContract rows owned by the
-        Pimote AccountManager Account. CALLER_IS_SYNCADAPTER=true on the URIs
-        only relaxes permission checks when the caller is bound as a real
-        SyncAdapter (system holds the binder identity). When called from the
-        Application process directly — which is what we do, because contacts
-        change live with WS events and the sync framework is too async — the
-        system still requires READ_CONTACTS / WRITE_CONTACTS at the caller's
-        UID. Both are runtime ("dangerous") permissions; MainActivity prompts.
-    -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
 
     <application
         android:name=".app.PimoteApp"
@@ -71,7 +51,7 @@
 
         <activity-alias
             android:name=".car.DriveLauncher"
-            android:targetActivity=".shortcuts.CallByNameActivity"
+            android:targetActivity=".app.MainActivity"
             android:enabled="false"
             android:exported="true"
             android:label="@string/drive_launcher">
@@ -80,21 +60,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-
-        <!--
-            Contact-card ACTION_VIEW trampoline. Headless. Receives the per-
-            MIME card-action button click on Pimote contacts.
-        -->
-        <activity
-            android:name=".shortcuts.CallByDataRowActivity"
-            android:exported="true"
-            android:theme="@android:style/Theme.NoDisplay">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="vnd.android.cursor.item/vnd.com.pimote.android.call" />
-            </intent-filter>
-        </activity>
 
         <activity
             android:name=".ui.call.InCallActivity"
@@ -112,55 +77,6 @@
             android:name="com.pimote.android.call.CallForegroundService"
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
-
-        <!--
-            AccountAuthenticator service. Bound by the system AccountManager.
-            The authenticator itself is a stub — Pimote doesn't authenticate
-            users; auth is handled at the network layer (DR-017). The Account
-            exists solely so ContactsContract can group Pimote-synced contacts
-            under a "Pimote" Account, which is what gives us unlimited synced
-            contacts (vs Telecom's 10-PhoneAccount cap; see DR-019).
-        -->
-        <service
-            android:name="com.pimote.android.accounts.PimoteAuthenticatorService"
-            android:exported="true"
-            android:permission="android.permission.BIND_ACCOUNT_AUTHENTICATOR">
-            <intent-filter>
-                <action android:name="android.accounts.AccountAuthenticator" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accounts.AccountAuthenticator"
-                android:resource="@xml/account_authenticator" />
-            <!--
-                Tells the platform that contacts owned by the Pimote Account
-                expose a custom callable data kind (vnd.com.pimote.android.call).
-                Without this, the system contact card has no per-MIME action to
-                render and Assistant / Gemini don't recognize Pimote contacts as
-                callable. See DR-019 supersession.
-            -->
-            <meta-data
-                android:name="android.provider.CONTACTS_STRUCTURE"
-                android:resource="@xml/contacts" />
-        </service>
-
-        <!--
-            Contacts SyncAdapter shim. The adapter's onPerformSync is a no-op;
-            ContactSyncRunner drives reconciliation directly off SessionRepository.
-            Service exists purely so the platform recognizes the Pimote Account as
-            a first-class contacts-syncing source (gates visibility in some
-            pickers and surfaces the account under Settings → Accounts → Pimote
-            → Contacts).
-        -->
-        <service
-            android:name="com.pimote.android.contacts.PimoteSyncAdapterService"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.content.SyncAdapter" />
-            </intent-filter>
-            <meta-data
-                android:name="android.content.SyncAdapter"
-                android:resource="@xml/syncadapter" />
-        </service>
 
         <meta-data
             android:name="androidx.car.app.theme"

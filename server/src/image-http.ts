@@ -1,4 +1,7 @@
+import { constants } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
 import type http from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
 import { getRegisteredImage, persistImageRef, registerImage } from './image-registry.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
@@ -35,15 +38,66 @@ async function readBoundedBody(req: http.IncomingMessage): Promise<Buffer | null
   return Buffer.concat(chunks, length);
 }
 
-/** Handle content-addressed image upload and retrieval routes. */
-export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
-  let pathname: string;
+function imageType(bytes: Buffer): string | undefined {
+  const header = bytes.toString('latin1', 0, 16);
+  if (header.startsWith('\u0089PNG\r\n\u001a\n')) {
+    return 'image/png';
+  }
+  if (header.startsWith('\u00ff\u00d8\u00ff')) {
+    return 'image/jpeg';
+  }
+  if (/^GIF8[79]a/.test(header)) {
+    return 'image/gif';
+  }
+  if (header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  if (/^ftypavi[fs]$/.test(header.slice(4, 12))) {
+    return 'image/avif';
+  }
+  if (/^\s*(?:<\?xml[^>]*>\s*)?<svg(?:\s|\/?>)/.test(bytes.toString('utf8', 0, 4096))) {
+    return 'image/svg+xml';
+  }
+  return undefined;
+}
+
+async function readFileImage(url: string) {
   try {
-    pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const path = fileURLToPath(url);
+    if (!(await stat(path)).isFile()) {
+      return null;
+    }
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || !info.size || info.size > 32 * 1024 * 1024) {
+        return null;
+      }
+      const buffer = Buffer.alloc(info.size);
+      const { bytesRead } = await file.read(buffer);
+      if (bytesRead !== info.size) {
+        return null;
+      }
+      const mimeType = imageType(buffer);
+      return mimeType ? { buffer, mimeType } : null;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Handle image upload and retrieval routes. */
+export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  let requestUrl: URL;
+  try {
+    requestUrl = new URL(req.url ?? '/', 'http://localhost');
   } catch {
     return false;
   }
 
+  const { pathname } = requestUrl;
   if (req.method === 'POST' && pathname === '/api/images') {
     const contentType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
     if (!contentType.startsWith('image/')) {
@@ -76,15 +130,12 @@ export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return false;
   }
-  if (!pathname.startsWith('/i/')) {
+  const fromDisk = pathname === '/api/images/file';
+  if (!fromDisk && !pathname.startsWith('/i/')) {
     return false;
   }
   const match = IMAGE_REF_PATTERN.exec(pathname);
-  if (!match) {
-    replyJson(res, 404, { error: 'image_not_found' });
-    return true;
-  }
-  const image = await getRegisteredImage(match[1]);
+  const image = fromDisk ? await readFileImage(requestUrl.searchParams.get('url') ?? '') : match && (await getRegisteredImage(match[1]));
   if (!image) {
     if (req.method === 'HEAD') {
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -98,7 +149,7 @@ export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.
   const headers: http.OutgoingHttpHeaders = {
     'Content-Type': image.mimeType,
     'Content-Length': image.buffer.length,
-    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Cache-Control': fromDisk ? 'no-store' : 'public, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
   };

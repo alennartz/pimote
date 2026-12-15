@@ -7,6 +7,9 @@
   // registry-driven navigation silently no-ops.
   import '#lib/nav.js';
 
+  import TaskDialog from '#lib/workspaces/TaskDialog.svelte';
+  import PreserveCommits from '#lib/workspaces/PreserveCommits.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
   import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
   import ConfigFileEditor from '#lib/components/ConfigFileEditor.svelte';
   import ExtensionStatus from '#lib/components/ExtensionStatus.svelte';
@@ -138,6 +141,8 @@
 
   onMount(() => {
     const stopPushSubscription = pushSubscription.start();
+    const stopFeedback = rotation.listenForFeedback();
+    const draftCheck = setInterval(() => rotation.checkUnusedDrafts(), 60_000);
 
     // A window opened from a notification must wait until persisted sessions
     // finish restoring before it adopts the notification's owner. The URL is
@@ -277,6 +282,8 @@
     }
 
     return () => {
+      stopFeedback?.();
+      clearInterval(draftCheck);
       stopPushSubscription();
       connection.disconnect();
       viewport?.removeEventListener('resize', scheduleAppHeightUpdate);
@@ -440,6 +447,22 @@
       <!-- Global launcher (Mod+K) -->
       <GlobalLauncher />
       <GlobalSettings />
+
+      {#if rotation.preservation?.retry}
+        {@const retry = rotation.preservation.retry}
+        {@const cancel = () => (rotation.preservation = undefined)}
+        <TaskDialog title="Unpublished commits" busy={false} error="" onClose={cancel}>
+          <PreserveCommits
+            taskName={retry.taskName}
+            reason={rotation.preservation.message}
+            onConfirm={() => {
+              cancel();
+              void rotation.act(retry.action);
+            }}
+          />
+          <Button variant="ghost" class="mt-2 h-11" onclick={cancel}>Cancel</Button>
+        </TaskDialog>
+      {/if}
 
       {#if rotation.error}
         <div

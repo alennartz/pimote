@@ -1,6 +1,7 @@
 package com.pimote.android.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pimote.android.car.DriveSheet
+import com.pimote.android.car.driveLauncher
 import com.pimote.android.ui.contacts.ContactsScreen
 import com.pimote.android.ui.contacts.ContactsViewModel
 import com.pimote.android.ui.setup.SetupScreen
@@ -29,6 +32,7 @@ private enum class Route { Setup, Contacts }
 class MainActivity : ComponentActivity() {
 
     private var currentRoute by mutableStateOf<Route?>(null)
+    private var driveOpen by mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -44,6 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        driveOpen = savedInstanceState?.getBoolean("driveOpen") ?: intent.opensDrive()
 
         requestRuntimePermissionsIfNeeded()
 
@@ -67,9 +72,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             PimoteTheme {
                 currentRoute?.let { route -> Root(route, onNavigate = { currentRoute = it }) }
+                if (driveOpen) DriveSheet(contactsViewModel(), onClose = { driveOpen = false })
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.opensDrive()) driveOpen = true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("driveOpen", driveOpen)
+    }
+
+    private fun Intent.opensDrive(): Boolean = component == driveLauncher() &&
+        action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
 
     /**
      * Request the runtime ("dangerous") permissions Telecom needs for self-managed
@@ -90,11 +110,6 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(Manifest.permission.BLUETOOTH_CONNECT)
             }
-            // ContactSyncRunner writes session/project rows under the Pimote
-            // Account from the Application process. CALLER_IS_SYNCADAPTER does
-            // not waive permission checks for non-SyncAdapter callers.
-            add(Manifest.permission.READ_CONTACTS)
-            add(Manifest.permission.WRITE_CONTACTS)
             // API 33+: the ongoing-call foreground service posts a CallStyle
             // notification; without this grant it would be silently dropped.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -116,9 +131,13 @@ class MainActivity : ComponentActivity() {
                 onConnected = { onNavigate(Route.Contacts) },
             )
             Route.Contacts -> ContactsScreen(
-                viewModel = viewModel<ContactsViewModel>(factory = ContactsViewModel.factory(pimoteContainer)),
+                viewModel = contactsViewModel(),
+                onOpenDrive = { driveOpen = true },
                 onEditSettings = { onNavigate(Route.Setup) },
             )
         }
     }
+
+    @Composable
+    private fun contactsViewModel() = viewModel<ContactsViewModel>(factory = ContactsViewModel.factory(pimoteContainer))
 }

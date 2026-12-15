@@ -31,6 +31,7 @@ afterEach(async () => {
   }
   sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
   connection.ready = false;
+  connection.freshProfile = false;
   connection.managerRoot = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -38,6 +39,19 @@ afterEach(async () => {
 });
 
 describe('Dashboard Manager', () => {
+  it('invites a fresh profile to get started without filling the search box', async () => {
+    connection.ready = true;
+    connection.managerRoot = '/w/manager';
+    connection.freshProfile = true;
+    const target = await renderDashboard();
+    const search = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Search or ask Manager"]')!;
+    expect(search.placeholder).toContain('how to get started');
+    expect(search.value).toBe('');
+
+    connection.freshProfile = false;
+    await tick();
+    expect(search.placeholder).toBe('Search or ask Manager…');
+  });
   it.each(['server rejection', 'transport error'])('keeps the draft after a %s and retries in the opened Manager session', async (failure) => {
     const managerRoot = '/w/manager';
     const sessionId = `manager-${failure.replace(' ', '-')}`;

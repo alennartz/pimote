@@ -2,7 +2,7 @@ package com.pimote.android.telephony
 
 private const val PIMOTE_URI_SCHEME: String = "pimote"
 
-/** Dial URIs and contact labels shared by the app, Contacts and Assistant shortcuts. */
+/** Dial URIs and labels shared by the phone picker, Android Auto and Assistant shortcuts. */
 object PhoneAccountRules {
 
     /**
@@ -26,14 +26,14 @@ object PhoneAccountRules {
         return segments[segments.size - 2]
     }
 
-    /** Encode a workspacePath into the `project:<base64>` source-id / handle id. */
+    /** Encode a workspacePath into the `project:<base64>` dial handle. */
     fun workspaceHandleId(workspacePath: String): String {
         val enc = java.util.Base64.getUrlEncoder().withoutPadding()
             .encodeToString(workspacePath.toByteArray(Charsets.UTF_8))
         return "project:$enc"
     }
 
-    /** Encode a sessionId into the `session:<id>` source-id / handle id. */
+    /** Encode a sessionId into the `session:<id>` dial handle. */
     fun sessionHandleId(sessionId: String): String = "session:$sessionId"
 
     /**
@@ -42,7 +42,7 @@ object PhoneAccountRules {
      * unparseable input.
      */
     fun parseDialUri(uri: String): ParsedDial? {
-        // Accept both literal and percent-encoded separators from existing contact rows.
+        // Accept both literal and percent-encoded separators.
         val parsed = try { java.net.URI(uri) } catch (_: Throwable) { return null }
         if (parsed.scheme != PIMOTE_URI_SCHEME) return null
         val ssp = parsed.schemeSpecificPart ?: return null

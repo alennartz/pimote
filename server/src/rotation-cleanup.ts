@@ -98,12 +98,18 @@ export class RotationCleanup {
             if (!task || !retire || this.deps.manager.getAllSessions().some((slot) => slot.workspacePath === workspacePath && !ids.has(slot.sessionState.id))) {
               throw stale();
             }
-            await retire(ids, landedCommits(members, facts), archiveSessions, async () => {
-              const current = await this.taskMembers(task, ids);
-              if (describeTask(task, current).token !== action.token) {
-                throw stale();
-              }
-            });
+            await retire(
+              ids,
+              landedCommits(members, facts),
+              archiveSessions,
+              async () => {
+                const current = await this.taskMembers(task, ids);
+                if (describeTask(task, current).token !== action.token) {
+                  throw stale();
+                }
+              },
+              action.preserveToken,
+            );
           } else {
             await archiveSessions();
           }

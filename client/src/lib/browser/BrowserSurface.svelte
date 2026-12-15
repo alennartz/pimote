@@ -8,6 +8,7 @@
   let {
     name,
     connect,
+    resize,
     stream,
     mode,
     selected,
@@ -15,6 +16,7 @@
   }: {
     name: string;
     connect: (name: string) => WebSocket;
+    resize: (width: number, height: number) => void;
     stream: BrowserStream;
     mode: 'browse' | 'element' | 'area';
     selected?: Box;
@@ -40,9 +42,17 @@
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   let latest: Point | undefined;
 
+  let initialFit = $state(true);
   $effect(() => {
     const browser = name;
+    initialFit = true;
     return untrack(() => stream.open(canvas, browser, connect, inspect));
+  });
+  $effect(() => {
+    if (initialFit && frame && width && height) {
+      initialFit = false;
+      resize(width, height);
+    }
   });
   let source = $derived(JSON.stringify([mode, name, stream.active?.tabId, stream.url, !!frame]));
   $effect(() => {

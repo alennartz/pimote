@@ -6,6 +6,10 @@ import type { EditEntry } from './edit-diff.js';
 import { imageFromToolData } from './image-content.js';
 import { createWriteContentStreamer } from './write-content.js';
 
+export function isFileTool(name: string): boolean {
+  return name === 'read' || name === 'write' || name === 'edit';
+}
+
 type Draft = string | ReadonlyArray<EditEntry>;
 type DraftStream = { write: (delta: string) => void; dispose: () => void; snapshot: () => Draft };
 
@@ -114,12 +118,58 @@ export function askUserPromptFromArgs(args: unknown): QuestionPrompt | undefined
   return { title: args.title, options };
 }
 
+function legacyVotes(text: string, options: ReadonlyArray<QuestionOption>): QuestionTranscript['outcome'] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(parsed) || !('result' in parsed) || !Array.isArray(parsed.result) || !parsed.result.length) {
+    return undefined;
+  }
+
+  const choices = [];
+  for (const group of parsed.result as Array<unknown>) {
+    if (!isObject(group) || !('choice' in group) || typeof group.choice !== 'string' || !('votes' in group) || !Array.isArray(group.votes)) {
+      return undefined;
+    }
+    if (!group.votes.length || !('count' in group) || group.count !== group.votes.length) {
+      return undefined;
+    }
+    const optionIndex = 'optionIndex' in group ? group.optionIndex : undefined;
+    if (optionIndex !== undefined && (typeof optionIndex !== 'number' || !Number.isInteger(optionIndex))) {
+      return undefined;
+    }
+    const answer = optionIndex === undefined ? group.choice : (options[optionIndex]?.label ?? group.choice);
+    const votes = [];
+    for (const vote of group.votes as Array<unknown>) {
+      if (!isObject(vote) || !('username' in vote) || typeof vote.username !== 'string') {
+        return undefined;
+      }
+      const note = 'annotation' in vote ? vote.annotation : undefined;
+      if (note !== undefined && typeof note !== 'string') {
+        return undefined;
+      }
+      votes.push({ username: vote.username, note });
+    }
+    choices.push({ answer, optionIndex, votes });
+  }
+  return { kind: 'shared', choices };
+}
+
 export function legacyAskUserOutcome(result: unknown, data: unknown, options: ReadonlyArray<QuestionOption>): QuestionTranscript['outcome'] | undefined {
   if (isObject(data) && 'cancelled' in data && data.cancelled === true) {
     return { kind: 'cancelled' };
   }
   if (typeof result !== 'string' || !result.trim()) {
     return undefined;
+  }
+  if (result.trimStart().startsWith('{')) {
+    const votes = legacyVotes(result, options);
+    if (votes) {
+      return votes;
+    }
   }
   for (const [index, option] of options.entries()) {
     const display = `${index + 1}. ${option.label}${option.description ? ` — ${option.description}` : ''}`;

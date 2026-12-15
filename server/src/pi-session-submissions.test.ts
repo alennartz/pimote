@@ -2,10 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { contentText, fauxAssistantMessage, fauxProvider, getCurrentSystemMessage, getSystemMessageText } from '@earendil-works/pi-ai';
+import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage, getSystemMessageText } from '@earendil-works/pi-ai';
 import type { UserMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, createSyntheticSourceInfo, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory, NextTurnUserMessage, PromptTemplate } from '@earendil-works/pi-coding-agent';
+import { createManagerDiscoveryExtension } from './manager/attachment.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurface, SessionSurfaceOptions } from './session-surface.js';
 
@@ -68,6 +69,27 @@ function openChatSurface(session: AgentSession, users: ReadonlyArray<string>, ro
   surfaces.add(surface);
   return surface;
 }
+
+it('addresses live tool calls and their separate persisted results on the same path as a later window read', async () => {
+  const { session, faux } = await openPi();
+  const surface = openChatSurface(session, ['Alice']);
+  const ids: Array<string | undefined> = [];
+  surface.subscribe((event) => {
+    if (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult')) {
+      ids.push(event.message.entryId);
+    }
+  });
+  await surface.ensureInitialized();
+  faux.setResponses([fauxAssistantMessage(fauxToolCall('not_installed', {}), { stopReason: 'toolUse' }), fauxAssistantMessage('Done')]);
+  await session.prompt('Try the unavailable tool');
+  await session.waitForIdle();
+  const entries = surface.history.window({ anchor: { kind: 'tail' }, count: 2 }).entries.filter((entry) => entry.message);
+  expect(entries.map((entry) => entry.message?.role)).toEqual(['assistant', 'toolResult', 'assistant']);
+  expect(ids).toEqual(entries.map((entry) => entry.id));
+  expect(surface.history.reference(entries[1].id)?.ownerEntryId).toBe(entries[0].id);
+  await session.navigateTree(entries[0].id);
+  expect(surface.history.window({ anchor: { kind: 'tail' }, count: 1 }).entries.map((entry) => entry.id)).toEqual([entries[0].id]);
+});
 
 it('rewinds a solo post for editing without replaying it alongside its replacement', async () => {
   const { session, faux } = await openPi();
@@ -203,6 +225,28 @@ it('restores the author convention from older shared sessions', async () => {
     },
   ]);
   await session.prompt('Continue.', { submission: { id: 'legacy', username: 'Alice' } });
+});
+
+it('gives discovery guidance only to the root Manager, not another agent in the same directory', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-manager-discovery-'));
+  const root = SessionManager.create(cwd, cwd);
+  const discovery = createManagerDiscoveryExtension(root);
+  for (const manager of [root, SessionManager.create(cwd, cwd)]) {
+    const { session, faux } = await openPi(manager, discovery);
+    let guidance: string | undefined;
+    faux.setResponses([
+      (context) => {
+        guidance = getCurrentSystemMessage(context.messages)?.sections?.['manager-discovery'];
+        return fauxAssistantMessage('Hello.');
+      },
+    ]);
+    await session.prompt('Where do I start?');
+    if (manager === root) {
+      expect(guidance).toContain('memory.md');
+    } else {
+      expect(guidance).toBeUndefined();
+    }
+  }
 });
 
 it.each([false, true])('keeps a custom system prompt and adds the author convention only for shared=%s', async (shared) => {

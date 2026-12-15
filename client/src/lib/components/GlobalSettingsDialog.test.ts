@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { defaultAdvanceDelay } from '@pimote/shared';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
@@ -132,7 +133,7 @@ describe('Settings dialog rendering', () => {
     await tick();
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     const delay = document.querySelector<HTMLInputElement>('[aria-label="Auto-advance delay in seconds"]')!;
-    expect(delay.value).toBe('3');
+    expect(delay.value).toBe(String(defaultAdvanceDelay));
     delay.value = '6';
     delay.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();

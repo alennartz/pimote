@@ -8,6 +8,13 @@ import { rotation } from '#lib/stores/rotation.svelte.js';
 import type { MenuAnchor } from './rotation-gesture.js';
 
 export type Group = RotationPhase | 'parked';
+export const groupColor: Record<Group, string> = {
+  waiting: 'text-status-reconnecting',
+  done: 'text-status-connected',
+  working: 'text-status-active',
+  parked: 'text-muted-foreground',
+  draft: 'text-muted-foreground',
+};
 export type Panel = { kind: 'queue' | 'done' } | { kind: 'park'; id: string } | { kind: 'actions'; id: string; anchor?: MenuAnchor };
 export interface Entry {
   id: string;
@@ -55,24 +62,19 @@ export function rotationView() {
     if (park?.kind === 'until') {
       subtitle = `Until ${new Date(park.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`;
     }
-    if (park?.kind === 'sessions') {
-      subtitle = `Until archived: ${park.sessionIds
-        .map((sessionId) => {
-          const target = sessions.get(sessionId);
-          return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${sessionId.slice(0, 8)}`;
-        })
-        .join(', ')}`;
-    }
-    if (park?.kind === 'tasks') {
-      subtitle = `Until archived: ${park.taskIds
-        .map((taskId) => taskNames.get(taskId))
-        .filter(Boolean)
-        .join(', ')}`;
+    if (park && ('sessionIds' in park || 'taskIds' in park)) {
+      const sessionIds = 'sessionIds' in park ? park.sessionIds : [];
+      const taskIds = 'taskIds' in park ? park.taskIds : [];
+      const names = sessionIds.map((sessionId) => {
+        const target = sessions.get(sessionId);
+        return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${sessionId.slice(0, 8)}`;
+      });
+      subtitle = `Until archived: ${[...names, ...taskIds.map((taskId) => taskNames.get(taskId))].filter(Boolean).join(', ')}`;
     }
     const entry: Entry = {
       id,
       session,
-      name: getSessionDisplayName(session) ?? session.workspaceName,
+      name: row?.followUp ?? getSessionDisplayName(session) ?? session.workspaceName,
       subtitle,
       row,
       archives: row && !pending.has(id) ? archiveChoices(row) : [],

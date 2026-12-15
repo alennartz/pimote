@@ -10,9 +10,18 @@ class Socket {
   close = vi.fn();
   send = vi.fn<(data: string) => void>();
   onmessage?: (event: MessageEvent) => void;
+  get inputs() {
+    return this.send.mock.calls.map(([data]) => {
+      const input: unknown = JSON.parse(data);
+      if (!input || typeof input !== 'object' || !('type' in input)) {
+        throw new Error('Invalid browser input');
+      }
+      return input;
+    });
+  }
   get lastInput() {
-    const input: unknown = JSON.parse(this.send.mock.calls.at(-1)?.[0] ?? 'null');
-    if (!input || typeof input !== 'object' || !('type' in input)) {
+    const input = this.inputs.at(-1);
+    if (!input) {
       throw new Error('Missing browser input');
     }
     return input;
@@ -29,8 +38,10 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it('picks a parent and an area from different live frames and retries the original annotated captures', async () => {
+it('fits the first frame to the viewer, picks a parent and an area from different live frames and retries the original annotated captures', async () => {
   vi.stubGlobal('ResizeObserver', StubResizeObserver);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(400);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300);
   vi.stubGlobal(
     'Image',
     class {
@@ -93,7 +104,8 @@ it('picks a parent and an area from different live frames and retries the origin
     const url = 'https://example.org';
     await socket.receive({ type: 'url', url });
     await socket.receive({ type: 'frame', seq: 1, data: 'first' });
-    expect(socket.lastInput).toEqual({ type: 'ack', seq: 1 });
+    expect(socket.inputs).toContainEqual({ type: 'ack', seq: 1 });
+    expect(socket.inputs).toContainEqual({ type: 'viewport', width: 400, height: 300 });
     pointer('pointerdown', 100, 75);
     pointer('pointerup', 100, 75);
     expect(socket.lastInput).toMatchObject({ type: 'input_mouse', x: 200, y: 150 });
@@ -106,6 +118,7 @@ it('picks a parent and an area from different live frames and retries the origin
       throw new Error('Missing inspection id');
     }
     await socket.receive({ type: 'frame', seq: 2, data: 'next' });
+    expect(socket.inputs.filter((input) => input.type === 'viewport')).toHaveLength(1);
     const box = { x: 150, y: 120, width: 120, height: 85 };
     await socket.receive({
       type: 'inspection',
@@ -124,7 +137,12 @@ it('picks a parent and an area from different live frames and retries the origin
     pointer('pointerup', 30, 50);
     await tick();
     await type('Simplify');
-    await click('Send 2');
+    const editor = queryHtml(document, 'textarea');
+    const enter = (shiftKey: boolean) => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true }));
+    expect(enter(true)).toBe(true);
+    expect(deliver).not.toHaveBeenCalled();
+    expect(enter(false)).toBe(false);
+    await tick();
     await tick();
     expect(document.body.textContent).toContain('Offline');
     await click('Send 2');

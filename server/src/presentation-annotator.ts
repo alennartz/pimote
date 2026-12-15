@@ -33,7 +33,7 @@ export interface PresentationAnnotatorOptions {
  */
 export interface PresentationAnnotator {
   /** Annotate committed rows. A call pairs with its result in the same list. */
-  annotateMessages(messages: ReadonlyArray<PimoteAgentMessage>): Array<PimoteAgentMessage>;
+  annotateMessages(messages: ReadonlyArray<PimoteAgentMessage>, allowLive?: boolean): Array<PimoteAgentMessage>;
   annotateStreaming(message: StreamingMessage): StreamingMessage;
   /** Annotate one final message as it commits. */
   commitMessage(message: PimoteAgentMessage): PimoteAgentMessage;
@@ -232,7 +232,7 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     }
   };
 
-  const send = (state: CallState): void => {
+  const send = (state: CallState, final?: boolean): void => {
     cancel(state);
     if (closed) {
       return;
@@ -242,15 +242,15 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     state.sent = next;
     if (next === null) {
       if (previous) {
-        options.emit({ toolCallId: state.toolCallId }, null);
+        options.emit({ toolCallId: state.toolCallId, final }, null);
       }
       return;
     }
     const ops = previous ? diffPresentation(previous, next) : undefined;
     if (ops === undefined) {
-      options.emit({ toolCallId: state.toolCallId, presentation: next }, next);
+      options.emit({ toolCallId: state.toolCallId, presentation: next, final }, next);
     } else if (ops.length > 0) {
-      options.emit({ toolCallId: state.toolCallId, ops }, next);
+      options.emit({ toolCallId: state.toolCallId, ops, final }, next);
     }
   };
 
@@ -285,7 +285,7 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     return state;
   };
 
-  const annotateMessages = (messages: ReadonlyArray<PimoteAgentMessage>): Array<PimoteAgentMessage> => {
+  const annotateMessages = (messages: ReadonlyArray<PimoteAgentMessage>, allowLive = true): Array<PimoteAgentMessage> => {
     // Tool-call IDs can repeat across assistant messages. Pair results within
     // the assistant turn that issued them, never by ID across the transcript.
     const results = new Map<ToolCallBlock, ToolResultBlock>();
@@ -309,7 +309,7 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
       }
     }
     const runningIds = new Set(options.runningToolCallIds());
-    const streaming = options.isStreaming();
+    const streaming = allowLive && options.isStreaming();
     const runningProgress = (toolCallId: string): SubagentToolExecution => {
       try {
         return running(presenters.runningToolProgress({ sessionId: options.sessionId(), toolCallId }));
@@ -462,7 +462,7 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
         if (state) {
           state.argsComplete = true;
           state.execution = finished(event.isError === true, isObject(event.result) ? event.result.details : undefined, resultText(event.result));
-          send(state);
+          send(state, true);
         }
         return;
       }

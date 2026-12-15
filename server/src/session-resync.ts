@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FullResyncEvent, FullResyncStartEvent, PimoteSurfaceEvent, RestoreMode } from '../../shared/dist/index.js';
+import type { FullResyncEvent, FullResyncStartEvent, PimoteSurfaceEvent, RestoreMode, TranscriptAttachment } from '../../shared/dist/index.js';
 import type { SessionSurface, SessionSurfaceSync } from './session-surface.js';
 
 const MAX_FRAME_BYTES = 256 * 1024;
@@ -189,6 +189,9 @@ function sendSyncPayload(surface: SessionSurface, sync: SessionSurfaceSync, send
   if (sync.events && !send({ type: 'buffered_events', sessionId, events: [...sync.events] })) {
     return false;
   }
+  if (sync.transcript && !send(sync.transcript)) {
+    return false;
+  }
   const restored = { type: 'connection_restored' as const, sessionId, cursor: sync.cursor, replayId: sync.replayId, state: sync.state };
   if (!send(restored)) {
     return false;
@@ -232,21 +235,29 @@ export class SessionEventGate {
     return this.replayed.has(event.cursor) || event.type === 'message_update' || event.type === 'session_chat';
   }
 
-  synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor', replayId?: string) {
-    const sync = surface.sync(after, replayId);
-    const mode = sync.events ? 'incremental_replay' : after === undefined ? noCursorMode : 'full_resync_cursor_stale';
+  synchronize(
+    surface: SessionSurface,
+    clientId: string,
+    after?: number,
+    noCursorMode: RestoreMode = 'full_resync_no_cursor',
+    replayId?: string,
+    attachment?: TranscriptAttachment,
+  ) {
+    const sync = surface.sync(after, replayId, attachment);
+    const mode = sync.events ? 'incremental_replay' : sync.transcript ? 'transcript_sync' : after === undefined ? noCursorMode : 'full_resync_cursor_stale';
     const delivered = sendSyncPayload(surface, sync, this.forward, mode);
     if (!delivered) {
       throw new Error('WebSocket delivery failed');
     }
-    this.covered = { cursor: sync.cursor, snapshot: sync.snapshot !== undefined, runningToolCallIds: sync.snapshot?.runningToolCallIds ?? [] };
+    const baseline = sync.snapshot ?? sync.transcript;
+    this.covered = { cursor: sync.cursor, snapshot: !sync.events, runningToolCallIds: baseline?.runningToolCallIds ?? [] };
     this.replayed = new Set(sync.events?.flatMap((event) => ('cursor' in event ? [event.cursor] : [])) ?? []);
     this.ready = true;
     const pending = this.pending;
     this.pending = [];
     for (const event of pending) {
       // A snapshot already holds the presentations that queued updates describe.
-      const covered = event.type === 'session_settings_changed' || (sync.snapshot !== undefined && event.type === 'presentation_update');
+      const covered = event.type === 'session_settings_changed' || (baseline !== undefined && event.type === 'presentation_update');
       if (!covered) {
         this.send(event);
       }

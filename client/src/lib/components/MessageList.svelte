@@ -22,6 +22,7 @@
   import ChatKickoff from './ChatKickoff.svelte';
   import SessionRotationControls from './SessionRotationControls.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import Pause from '@lucide/svelte/icons/pause';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
 
@@ -48,6 +49,12 @@
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
+  // Detached rows isolate reused tool call IDs, but chart references address snapshots across rows.
+  const detachedVisuals = $derived(
+    source?.toolExecutionsByMessageKey
+      ? Object.values(source.toolExecutionsByMessageKey).flatMap((row) => Object.values(row).filter((call) => call.name === 'pimote_render'))
+      : undefined,
+  );
   let historyBusy = $derived(Boolean(session?.isStreaming || session?.isCompacting || session?.isNavigatingTree));
   let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
 
@@ -329,7 +336,8 @@
         focusedEntryKey = key;
         row.focus({ preventScroll: true });
       }
-      row.scrollIntoView({ behavior: target ? 'auto' : 'smooth', block: 'center' });
+      // Offscreen blocks fold and correct scrollTop, interrupting smooth scroll mid-jump.
+      row.scrollIntoView({ behavior: 'auto', block: 'center' });
     });
   }
 
@@ -733,6 +741,7 @@
               {showUsernames}
               {readOnly}
               {historyBusy}
+              {detachedVisuals}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
               store={branchTreeStore}
               onRedo={source || readOnly ? undefined : handleRedo}
@@ -798,20 +807,25 @@
     {@const kickoff = !session.isStreaming ? session.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
     {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
-    {#if manualHeld || typingUsers.length > 0}
-      <div class="pointer-events-none absolute right-20 bottom-2 left-3 z-10 md:right-64" role="status">
-        <div class="bg-background text-muted-foreground w-fit max-w-full rounded-md px-2 py-1 text-left text-xs break-words shadow-sm">
-          {#if manualHeld}<p class="text-warning">{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>{/if}
-          {#if typingUsers.length > 0}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
-        </div>
+    {#if kickoff || typingUsers.length}
+      <div class="mx-auto flex w-(--session-column) shrink-0 flex-wrap items-center gap-2.5 max-md:py-1.5">
+        {#if manualHeld || typingUsers.length}
+          <div class="pointer-events-none min-w-0 flex-1" role="status">
+            <div class="text-muted-foreground max-w-full text-left text-[13px] wrap-anywhere">
+              {#if manualHeld}
+                <p class="text-warning flex items-center gap-1"><Pause class="size-3 fill-current" />{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>
+              {/if}
+              {#if typingUsers.length}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+            </div>
+          </div>
+        {/if}
+        {#if kickoff}
+          {#key session.sessionId}
+            <ChatKickoff sessionId={session.sessionId} {kickoff} />
+          {/key}
+        {/if}
       </div>
     {/if}
-  {/if}
-
-  {#if !source && !readOnly && session?.chat?.kickoff && !session.isStreaming}
-    {#key session.sessionId}
-      <ChatKickoff sessionId={session.sessionId} kickoff={session.chat.kickoff} />
-    {/key}
   {/if}
 
   <!-- Draft conflict dialog -->
@@ -877,12 +891,12 @@
     </Dialog.Content>
   </Dialog.Root>
 
-  {#if !source && !readOnly}
-    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-32 md:bottom-14' : 'bottom-3'}">
+  {#if !source && !readOnly && isMobileViewport()}
+    <div class="absolute right-3 flex flex-col items-end gap-2 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-20' : 'bottom-3'}">
       {#key sessionRegistry.viewedSessionId}
         <SessionRotationControls />
       {/key}
-      {#if session?.isStreaming && isMobileViewport()}
+      {#if session?.isStreaming}
         <button
           class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 z-10 flex size-11 items-center justify-center rounded-full shadow-lg transition-colors"
           onpointerdown={(e) => e.preventDefault()}
@@ -932,6 +946,10 @@
     overflow: hidden auto;
     -webkit-overflow-scrolling: touch;
     scroll-behavior: auto;
+  }
+
+  .message-list:focus-visible {
+    outline: none;
   }
 
   .transcript-row {
@@ -999,6 +1017,10 @@
     padding-bottom: 60px;
   }
 
+  .message-list-wrapper:has(:global([data-rotation-controls])) .last-activity {
+    padding-inline-end: 3.25rem;
+  }
+
   .empty-state {
     display: flex;
     align-items: center;
@@ -1009,7 +1031,9 @@
   }
 
   .streaming-indicator-row {
-    padding: 4px 0 4px 38px;
+    /* Use the bottom inset between message_end and agent_end. */
+    height: 0;
+    padding-left: 38px;
   }
 
   .compacting-indicator-row {
@@ -1056,10 +1080,13 @@
   }
 
   .last-activity {
+    /* Replace the composer’s Working row without moving the pinned transcript. */
+    height: var(--session-working-height, auto);
     text-align: right;
     font-size: 0.7rem;
     color: var(--muted-foreground);
     opacity: 0.6;
-    padding: 4px 4px 0;
+    padding-right: 4px;
+    line-height: 24px;
   }
 </style>

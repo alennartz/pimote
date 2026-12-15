@@ -6,7 +6,8 @@
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import XCircle from '@lucide/svelte/icons/x-circle';
-  import { formatCompactToolDuration, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { formatCompactToolDuration, isFileTool, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { hasSubagentRenderer } from '#lib/subagent-card.js';
   import SubagentContent from './SubagentContent.svelte';
   import ToolCallBody from './ToolCallBody.svelte';
 
@@ -39,7 +40,9 @@
 
 {#snippet summary(call: PimoteCodemodeCall, expandable: boolean, expanded: boolean)}
   <span class="call-name" title={call.name}>{call.name}</span>
-  <span class="call-preview" title={call.argsPreview}>{call.argsPreview}</span>
+  {#if !expanded || isFileTool(call.name) || call.details?.args == null}
+    <span class="call-preview" title={call.argsPreview}>{call.argsPreview}</span>
+  {/if}
   <span class="call-status" data-status={call.status}>
     {#if call.status === 'running'}
       <Loader2 size={13} class="motion-safe:animate-spin" aria-hidden="true" /> Running
@@ -80,7 +83,7 @@
         {@const details = call.details}
         {@const expanded = expandedCalls.has(call.id)}
         <li>
-          {#if details?.presentation}
+          {#if details?.presentation && hasSubagentRenderer(details.presentation)}
             <SubagentContent
               presentation={call.status === 'cancelled' ? { ...details.presentation, state: 'aborted' } : details.presentation}
               {rootSessionId}
@@ -95,17 +98,15 @@
             </button>
             <div class="call-details" id={panelId} hidden={!expanded}>
               {#if expanded}
-                <div class="call-details-body">
-                  <ToolCallBody
-                    name={call.name}
-                    args={details.args}
-                    result={details.result}
-                    data={details.data}
-                    images={toolResultImages(call.name, details.images, details.data)}
-                    inProgress={call.status === 'running'}
-                    embedded
-                  />
-                </div>
+                <ToolCallBody
+                  name={call.name}
+                  args={details.args}
+                  result={details.result}
+                  data={details.data}
+                  images={toolResultImages(call.name, details.images, details.data)}
+                  inProgress={call.status === 'running'}
+                  failed={call.status === 'error' || call.status === 'cancelled'}
+                />
               {/if}
             </div>
           {:else}
@@ -120,25 +121,24 @@
 
 <style>
   .codemode-calls {
-    --call-row-height: 2.125rem;
-    border-block: 1px solid var(--border);
-    background: var(--background);
+    --call-row-height: 1.875rem;
+    margin: 9px 0 10px 7px;
   }
 
-  .codemode-calls:last-child {
-    border-bottom: 0;
+  @media (pointer: coarse), (max-width: 40rem) {
+    .codemode-calls {
+      --call-row-height: 2.625rem;
+    }
   }
 
   .call-list-heading {
     display: flex;
-    min-height: 1.875rem;
+    min-height: 23px;
     align-items: center;
     gap: 6px;
-    padding: 0 11px;
-    border-bottom: 1px solid var(--border);
-    color: var(--foreground);
+    color: var(--muted-foreground);
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .call-count {
@@ -160,9 +160,10 @@
   }
 
   .call-viewport {
+    padding-inline-start: clamp(8px, 2.5vw, 17px);
+    border-inline-start: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     max-height: min(55dvh, 24rem);
     overflow: hidden auto;
-    overscroll-behavior-y: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--muted-foreground) var(--surface-subtle);
   }
@@ -178,27 +179,14 @@
     list-style: none;
   }
 
-  .call-list > li {
-    position: relative;
-  }
-
-  .call-list > li:not(:last-child)::after {
-    position: absolute;
-    right: 11px;
-    bottom: 0;
-    left: 11px;
-    border-bottom: 1px solid var(--border);
-    content: '';
-    pointer-events: none;
-  }
-
   .call-summary {
     display: flex;
     width: 100%;
     height: var(--call-row-height);
     align-items: center;
     gap: 9px;
-    padding: 0 11px;
+    padding: 0 6px 0 1px;
+    border-radius: 6px;
     border: 0;
     background: transparent;
     color: var(--foreground);
@@ -210,9 +198,10 @@
     cursor: pointer;
   }
 
-  button.call-summary:hover,
-  button.call-summary[aria-expanded='true'] {
-    background: var(--surface-hover);
+  @media (hover: hover) {
+    button.call-summary:hover {
+      background: var(--muted);
+    }
   }
 
   button.call-summary:focus-visible,
@@ -247,6 +236,7 @@
   .call-status {
     display: inline-flex;
     min-width: 3.75rem;
+    margin-left: auto;
     flex: none;
     align-items: center;
     justify-content: space-between;
@@ -286,25 +276,12 @@
   }
 
   .call-details {
-    padding: 0 11px 9px;
-    background: var(--surface-sunken);
-  }
-
-  .call-details-body {
-    border-inline-start: 2px solid var(--avatar-bg);
+    padding-block-end: 9px;
   }
 
   .call-range {
-    padding: 4px 11px;
-    border-top: 1px solid var(--border);
-    background: var(--surface-subtle);
+    padding-block: 4px;
     color: var(--muted-foreground);
     font-size: 0.6875rem;
-  }
-
-  @media (min-width: 641px) {
-    .codemode-calls {
-      --call-row-height: 1.875rem;
-    }
   }
 </style>

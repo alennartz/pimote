@@ -282,6 +282,8 @@ export interface AssistantRowUsage {
 }
 
 export interface PimoteAgentMessage {
+  /** Some content is a preview. Request the complete entry by native ID. */
+  deferred?: boolean;
   role: string;
   content: Array<PimoteMessageContent>;
   /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
@@ -413,6 +415,7 @@ export interface SubmitChatMessageCommand extends CommandBase {
   delivery: ChatDelivery;
   images?: Array<string>;
   clientMessageId?: string;
+  archiveAfterReplyRevision?: string;
 }
 
 export interface RecallChatMessageCommand extends CommandBase {
@@ -674,8 +677,16 @@ export interface ListChangeHistoriesCommand extends CommandBase {
 
 export interface GetChangeHistoryPreviewCommand extends CommandBase {
   type: 'get_change_history_preview';
+  details?: boolean;
   sessionId: string;
   childSessionId?: string;
+}
+
+export interface ChangeHistoryPreviewDetails {
+  addedLines: number;
+  removedLines: number;
+  unknownLines: boolean;
+  files: ReadonlyArray<Pick<ChangeHistoryFile, 'path' | 'oldPath' | 'status' | 'added' | 'removed'>>;
 }
 
 export interface ChangeHistoryBranchPreview {
@@ -683,6 +694,8 @@ export interface ChangeHistoryBranchPreview {
   repoIds?: ReadonlyArray<string>;
   repositories: ReadonlyArray<{
     label: string;
+    branch?: string | null;
+    details?: ChangeHistoryPreviewDetails;
     counts: Pick<ChangeHistoryCounts, 'addedFiles' | 'modifiedFiles' | 'deletedFiles' | 'renamedFiles' | 'unknownContents'> | null;
   }>;
 }
@@ -1027,7 +1040,54 @@ export interface ListSessionsCommand extends CommandBase {
   includeArchived?: boolean;
 }
 
+export interface TranscriptQuery {
+  anchor: { kind: 'tail' } | { kind: 'before' | 'after' | 'around'; entryId: string } | { kind: 'previous'; role: string; entryId?: string };
+  /** Select a path without navigating the session. Defaults to the active leaf. */
+  leafId?: string;
+  /** Visible conversation items, not raw entries. */
+  count: number;
+  maxBytes?: number;
+  knownEntryIds?: ReadonlyArray<string>;
+}
+
+export interface TranscriptEntry {
+  id: string;
+  parentId: string | null;
+  type: string;
+  visible: boolean;
+  /** Tool result's issuing assistant or a received submission's original post. */
+  ownerEntryId?: string;
+  /** Native user message for tree operations on a staged post after receipt. */
+  actionEntryId?: string;
+  message?: PimoteAgentMessage;
+}
+
+export interface TranscriptWindow {
+  entries: Array<TranscriptEntry>;
+  hasOlder: boolean;
+  hasNewer: boolean;
+  anchorId?: string;
+  /** Paging anchors exclude structural links outside the selected rows. */
+  firstId?: string;
+  lastId?: string;
+}
+
+export interface TranscriptAttachment {
+  initial?: TranscriptQuery;
+}
+
+/** Refresh transient state and presentation, never the entire branch. */
+export interface TranscriptSyncEvent extends Omit<FullResyncEvent, 'type' | 'messages' | 'branchEntryIds'> {
+  type: 'transcript_sync';
+  cursor: number;
+  replayId: string;
+  leafId: string | null;
+  window?: TranscriptWindow;
+}
+
 export interface OpenSessionCommand extends CommandBase {
+  /** Presence selects windowed delivery. An empty object attaches without history. */
+  transcript?: TranscriptAttachment;
   type: 'open_session';
   /**
    * Workspace to open the session in. Required when creating a new session;
@@ -1048,7 +1108,7 @@ export interface OpenSessionCommand extends CommandBase {
  *  before an idle reap), so no retry can succeed. */
 export type OpenSessionErrorCode = 'session_archived' | 'session_not_found';
 
-export type RestoreMode = 'incremental_replay' | 'full_resync_no_cursor' | 'full_resync_cursor_stale' | 'disk_full_resync';
+export type RestoreMode = 'transcript_sync' | 'incremental_replay' | 'full_resync_no_cursor' | 'full_resync_cursor_stale' | 'disk_full_resync';
 
 export interface OpenSessionResponseData {
   sessionId: string;
@@ -1071,6 +1131,12 @@ export interface OpenSessionResponseData {
  *  connections detach from the session; other users' links are untouched. */
 export interface DetachSessionCommand extends CommandBase {
   type: 'detach_session';
+  sessionId: string;
+}
+
+/** Request a guarded user-level detach, never runtime disposal. */
+export interface ExpireDraftCommand extends CommandBase {
+  type: 'expire_draft';
   sessionId: string;
 }
 
@@ -1643,6 +1709,8 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 >;
 
 export type PimoteCommand =
+  | (CommandBase & { type: 'get_transcript_window'; sessionId: string; query: TranscriptQuery })
+  | (CommandBase & { type: 'get_entry_content'; sessionId: string; entryIds: Array<string>; leafId?: string })
   | (CommandBase & { type: 'get_session_browsers'; sessionId: string })
   | (CommandBase & { type: 'get_rotation' })
   | (CommandBase & { type: 'rotation_action'; action: RotationAction })
@@ -1672,6 +1740,7 @@ export type PimoteCommand =
   | ListSessionsCommand
   | OpenSessionCommand
   | DetachSessionCommand
+  | ExpireDraftCommand
   | CloseSessionCommand
   | ListUsersCommand
   | ListSessionInviteesCommand
@@ -1742,6 +1811,7 @@ export interface AgentStartEvent extends SessionEventBase {
 }
 
 export interface AgentEndEvent extends SessionEventBase {
+  leafId?: string | null;
   type: 'agent_end';
   error?: string;
   /** True when this `agent_end` is followed by an automated retry (the SDK
@@ -1845,6 +1915,7 @@ export interface StreamingMessage {
 }
 
 export interface MessageEndEvent extends SessionEventBase {
+  entry?: Omit<TranscriptEntry, 'message'>;
   type: 'message_end';
   message: PimoteAgentMessage;
   /** On a toolResult row of a presented call: the call's final card. `null` removes the card. */
@@ -1860,6 +1931,7 @@ export interface MessageEndEvent extends SessionEventBase {
  * invisible. The message carries fromEntry: true and never re-enters LLM context.
  */
 export interface CustomEntryEvent extends SessionEventBase {
+  entry?: Omit<TranscriptEntry, 'message'>;
   type: 'custom_entry';
   message: PimoteAgentMessage;
 }
@@ -1936,6 +2008,8 @@ export type PresentationPatchOp = { op: 'set'; path: ReadonlyArray<string | numb
  */
 export interface PresentationUpdateEvent extends EphemeralSessionEventBase {
   type: 'presentation_update';
+  /** The following persisted tool result also carries this presentation. */
+  final?: boolean;
   toolCallId: string;
   presentation?: PimoteSubagentPresentation;
   ops?: ReadonlyArray<PresentationPatchOp>;
@@ -2302,6 +2376,7 @@ export interface FullResyncDataChunkEvent {
 
 /** Transcript, settings, recovery, and resync frames for one session surface. */
 export type PimoteSurfaceEvent =
+  | TranscriptSyncEvent
   | PimoteSessionEvent
   | BufferedEventsEvent
   | ConnectionRestoredEvent
@@ -2579,6 +2654,7 @@ export interface VersionMismatchEvent {
 }
 
 export type PimoteEvent =
+  | TranscriptSyncEvent
   | RotationEvent
   | PimoteSessionEvent
   | EventBatchEvent

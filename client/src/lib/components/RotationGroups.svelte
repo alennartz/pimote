@@ -14,7 +14,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
-  import { elapsed, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
+  import { elapsed, groupColor, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
   import { rotationGesture, type MenuAnchor } from './rotation-gesture.js';
   import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
   import SwipeableCard from './SwipeableCard.svelte';
@@ -34,12 +34,13 @@
   } = $props();
 
   const rail = $derived(surface === 'bg-sidebar');
+  const railRow = 'group-hover:bg-foreground/10 focus-visible:bg-foreground/10 aria-current:bg-sidebar-accent aria-current:inset-ring-foreground/10 aria-current:inset-ring-1';
   const headers = {
-    waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: 'text-status-reconnecting' },
-    done: { title: 'Done', icon: CircleCheck, color: 'text-status-connected' },
-    working: { title: 'Working', icon: LoaderCircle, color: 'text-status-active' },
-    parked: { title: 'Parked', icon: Clock, color: 'text-muted-foreground' },
-    draft: { title: 'Drafts', icon: FilePen, color: 'text-muted-foreground' },
+    waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
+    done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
+    working: { title: 'Working', icon: LoaderCircle, color: groupColor.working },
+    parked: { title: 'Parked', icon: Clock, color: groupColor.parked },
+    draft: { title: 'Drafts', icon: FilePen, color: groupColor.draft },
   };
 
   function select(id: string, path: AgentPath | null = null) {
@@ -70,7 +71,7 @@
     type="button"
     data-rotation-row
     class="flex min-h-12 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-sm select-none [-webkit-touch-callout:none] {rail
-      ? 'group-hover:bg-foreground/10 focus-visible:bg-foreground/10 aria-current:bg-sidebar-accent aria-current:inset-ring-foreground/10 aria-current:inset-ring-1'
+      ? railRow
       : `hover:bg-accent active:bg-accent ${current ? 'bg-secondary' : surface}`}"
     aria-label={entry.name}
     aria-current={current ? 'true' : undefined}
@@ -177,11 +178,11 @@
       {#each sessionRegistry.getSubagentAttachments(entry.id).filter((view) => !view.closed) as child (subagentPathKey(child.path))}
         {@const name = child.path.join(' / ')}
         {@const active = child === sessionRegistry.viewedSubagentAttachment}
-        <div class="ml-3 flex items-center rounded-lg {active ? 'bg-secondary' : ''}">
+        <div class="flex items-center rounded-lg {rail ? 'group relative' : `ml-3 ${active ? 'bg-secondary' : ''}`}">
           <button
             type="button"
             data-rotation-row
-            class="hover:bg-accent flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-xs max-md:min-h-11"
+            class="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg text-xs max-md:min-h-11 {rail ? `pr-10 pl-5 ${railRow}` : 'hover:bg-accent px-2'}"
             aria-current={active ? 'true' : undefined}
             title={name}
             onclick={() => select(entry.id, child.path)}
@@ -190,7 +191,9 @@
           </button>
           <button
             type="button"
-            class="text-muted-foreground hover:bg-accent grid size-8 place-items-center rounded-lg max-md:size-11"
+            class="text-muted-foreground grid size-8 place-items-center max-md:size-11 {rail
+              ? 'hover:text-foreground hover:bg-foreground/10 absolute right-1.5 rounded-md'
+              : 'hover:bg-accent rounded-lg'}"
             aria-label={`Close view: ${name}`}
             onclick={() => void sessionRegistry.closeSubagentView(entry.id, child.path)}
           >

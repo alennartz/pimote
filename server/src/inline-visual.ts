@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { arr, num, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
+import { arr, bool, num, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { StaticObject } from '@earendil-works/pi-schema';
 import { readVisualItems, visualSource } from './inline-visual-source.js';
 import { MAX_LINE_POINTS, isInlineVisual } from '../../shared/dist/index.js';
@@ -40,16 +41,23 @@ export const inlineVisualExtension: ExtensionFactory = (pi) => {
     exposure: 'model-only',
     promptSnippet: 'Show a native chart or metric cards directly in chat.',
     promptGuidelines: [
-      'For any numerical data, always use pimote_render rather than listing figures in prose: bars for comparisons, lines for trends, and metric cards for individual values.',
-      'For visual answers, prefer pimote_render over a standalone report.',
-      'For existing or programmatically generated data, pass a CSV or JSON source to pimote_render instead of transcribing rows.',
-      'After pimote_render, explain the takeaway briefly without repeating every value.',
+      'For numerical data, weave fenced Markdown blocks directly into your answer and explain the takeaway: chart for comparisons or trends, metrics for individual values. Use pimote_render items JSON (type, title, optional unit, items); type defaults to metrics in a metrics fence.',
+      'For existing or generated data, call pimote_render with source and embed:true, then paste the returned JSON unchanged in a chart fence rather than transcribing rows.',
+      'Use standard Markdown tables for side-by-side comparisons. For timelines or locations, use named Markdown fences containing JSON: timeline {"events":[{"date":"May","title":"Launch","description":"Optional"}]}, map {"markers":[{"label":"London","lat":51.5,"lon":-0.1}]}. Each accepts a title.',
+      'For diagrams use a mermaid fence; for a single-file unified patch use a diff fence including @@ hunk headers. For data visualizations, prefer native blocks over standalone reports.',
     ],
     description:
-      'Display one native visual from either items or source, never both, and return a confirmation. The transcript saves the selected data in row order, not a live file link.',
-    parameters: toolObject(fields),
-    execute: async (_id, input, signal, _update, ctx) => {
+      'Snapshot one native visual from either items or source, never both. By default it appears at the tool call. With embed:true, put the returned JSON in a chart fence in your answer instead. The transcript saves the selected data in row order, not a live file link.',
+    parameters: toolObject({
+      ...fields,
+      embed: opt(bool({ description: 'Return a reference for a chart fence instead of displaying the visual here.' })),
+    }),
+    execute: async (_id, { embed, ...input }, signal, _update, ctx) => {
       const details = await resolveVisual(input, ctx.cwd, signal);
+      if (embed) {
+        const ref = createHash('sha256').update(JSON.stringify(details)).digest('hex').slice(0, 12);
+        return { content: [{ type: 'text', text: JSON.stringify({ ref }) }], details: { ref, visual: details } };
+      }
       return { content: [{ type: 'text', text: 'Visual shown in chat.' }], details };
     },
   });

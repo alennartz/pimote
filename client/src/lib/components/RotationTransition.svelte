@@ -12,6 +12,7 @@
   const session = $derived(sessionRegistry.viewed);
   const visit = $derived(sessionRegistry.automaticVisit);
   const blocked = $derived(!!session && queue.hasRequestForSession(session.sessionId));
+  let reminder = $state<HTMLDivElement>();
   let dismissed = $state<number>();
   let seconds = $state(0);
 
@@ -73,6 +74,9 @@
 </script>
 
 <svelte:window
+  onclickcapture={(event) => {
+    if (reminder && !event.composedPath().includes(reminder)) dismiss();
+  }}
   onbeforeinput={dismiss}
   oninput={dismiss}
   onkeydown={(event) => {
@@ -80,27 +84,27 @@
   }}
 />
 
-{#if session && !blocked}
+{#if !blocked}
   {#if rotation.countingDown}
-    {@const sessionId = session.sessionId}
     <div class="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
       <button
         class="bg-popover text-popover-foreground border-border hover:bg-accent pointer-events-auto flex items-center gap-3 rounded-full border px-4 py-2.5 text-sm shadow-lg"
-        onclick={() => void rotation.act({ op: 'lock', sessionId, locked: true })}
+        onclick={() => rotation.lockHere()}
       >
         <span class="tabular-nums">Switching in {seconds}s</span>
         <span class="flex items-center gap-1 font-semibold"><Lock size={14} />Lock here</span>
       </button>
     </div>
-  {:else if visit !== undefined && dismissed !== visit}
+  {:else if session && visit !== undefined && dismissed !== visit}
     {#key visit}
       {@const task = rotation.snapshot.tasks.find((item) => item.path === session?.workspacePath)}
       {#if interaction?.createdAtMs !== undefined && sessionRegistry.automaticVisitAtMs - interaction.createdAtMs > 60_000}
         <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden p-4">
           <div
+            bind:this={reminder}
             role="status"
             style:--reminder-duration="{reminderMs}ms"
-            class="arrival border-border bg-popover/95 text-popover-foreground relative max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
+            class="arrival border-border bg-popover/95 text-popover-foreground pointer-events-auto relative max-h-full w-full max-w-md overflow-hidden rounded-2xl border p-5 shadow-xl backdrop-blur-sm"
           >
             <button
               type="button"

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import type { WorkspaceInfo, TaskCheckout, TaskChoice, TaskRequest, TaskResult, 
 import { isTaskWorkspace } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { readHubMembers } from './hub-manifest.js';
-import { addWorktree, checkRemoval, inspectRepo, readHead, removeWorktree, resolveBranch, resolveCommit } from './task-git.js';
+import { addWorktree, checkRemoval, inspectRepo, preserveCommits, readHead, removeWorktree, resolveBranch, resolveCommit, UnprotectedCommitsError } from './task-git.js';
 
 interface TaskEnvironment {
   discover(): Promise<Array<WorkspaceSource>>;
@@ -23,7 +23,18 @@ export type RetireTask = (
   landed: Record<string, string>,
   archiveSessions: () => Promise<void>,
   verifyMembership: () => Promise<void>,
+  preserveToken?: string,
 ) => Promise<void>;
+
+export class TaskPreservationRequiredError extends Error {
+  constructor(
+    readonly taskName: string,
+    readonly preserveToken: string,
+    reason: string,
+  ) {
+    super(reason);
+  }
+}
 
 type Start = Extract<TaskRequest, { op: 'create' }>;
 type WorkspaceSource = Pick<WorkspaceInfo, 'path' | 'nature'> & Partial<Pick<WorkspaceInfo, 'missing' | 'hub' | 'members'>>;
@@ -357,14 +368,14 @@ export class TaskWorkspaces {
       if (this.require(task.id) !== task || task.state === 'archived') {
         throw new Error('Task changed. Review the archive options again.');
       }
-      const retire: RetireTask = async (ids, landed, archiveSessions, verifyMembership) => {
+      const retire: RetireTask = async (ids, landed, archiveSessions, verifyMembership, preserveToken) => {
         const next = { ...task, checkouts: task.checkouts.map((c) => ({ ...c })) };
         recordLanded(next.checkouts, landed);
         if (this.prepared.has(task.id)) {
           await this.requireIdle(task, ids);
         }
         await this.validateSources(next);
-        await this.archive(next, async () => {
+        await this.archive(next, preserveToken, async () => {
           await this.requireIdle(task, ids);
           await archiveSessions();
           await this.requireIdle(task);
@@ -389,9 +400,9 @@ export class TaskWorkspaces {
           if (t.primary !== r.primary || t.state !== 'ready') {
             throw new Error('Task is not ready for this workspace');
           }
-          await this.exclusive(t, () => this.archive(t));
+          await this.exclusive(t, () => this.archive(t, r.preserveToken));
         } catch (error) {
-          skipped.push({ id, reason: message(error) });
+          skipped.push({ id, reason: message(error), preserveToken: error instanceof TaskPreservationRequiredError ? error.preserveToken : undefined });
         }
       }
       this.env.changed?.(r.primary);
@@ -518,10 +529,10 @@ export class TaskWorkspaces {
       throw error;
     }
   }
-  private async remove(t: TaskWorkspace, c: TaskCheckout, commit?: string) {
+  private async remove(t: TaskWorkspace, c: TaskCheckout, commit?: string, preservedTask?: string) {
     const path = checkoutPath(t, c);
     if (c.mode === 'worktree') {
-      await removeWorktree(c.source, path, commit, c.landedCommit, c.checkoutId);
+      await removeWorktree(c.source, path, commit, c.landedCommit, c.checkoutId, preservedTask);
     } else {
       await verifyLink(path, c.source);
       await unlink(path);
@@ -560,7 +571,7 @@ export class TaskWorkspaces {
     }
     return next;
   }
-  private async archive(t: TaskWorkspace, archiveSessions?: () => Promise<void>) {
+  private async archive(t: TaskWorkspace, preserveToken?: string, archiveSessions?: () => Promise<void>) {
     const next: TaskWorkspace = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
     // A crash can leave a prepared archive partway through removing members.
     // Reconstruct absent members from the saved tips before repeating every guard.
@@ -581,13 +592,35 @@ export class TaskWorkspaces {
         }
       }
     }
+    const risks = new Map<TaskCheckout, UnprotectedCommitsError>();
     for (const [i, c] of next.checkouts.entries()) {
       const path = checkoutPath(next, c);
       if (c.mode !== 'worktree') {
         await verifyLink(path, c.source);
         continue;
       }
-      c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, i === 0 ? next.checkouts.slice(1).map((m) => m.name) : [], c.checkoutId);
+      try {
+        c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, i === 0 ? next.checkouts.slice(1).map((m) => m.name) : [], c.checkoutId);
+      } catch (error) {
+        if (!(error instanceof UnprotectedCommitsError)) {
+          throw error;
+        }
+        c.finalCommit = error.head;
+        risks.set(c, error);
+      }
+    }
+    if (risks.size) {
+      const review = [...risks].map(([checkout, risk]) => [checkout.name, risk.tips]);
+      const token = createHash('sha256')
+        .update(JSON.stringify([next, review]))
+        .digest('base64url');
+      if (preserveToken !== token) {
+        const reason = [...risks].map(([checkout, risk]) => `${checkout.name}: ${risk.message}`).join(' ');
+        throw new TaskPreservationRequiredError(next.name, token, reason);
+      }
+      for (const [checkout, risk] of risks) {
+        await preserveCommits(checkout.source, next.id, risk.tips);
+      }
     }
     await archiveSessions?.();
     // An interrupted retirement is retryable from manual task management.
@@ -596,7 +629,7 @@ export class TaskWorkspaces {
     const removed: Array<TaskCheckout> = [];
     try {
       for (const c of [...next.checkouts].reverse()) {
-        await this.remove(next, c, c.finalCommit);
+        await this.remove(next, c, c.finalCommit, risks.has(c) ? next.id : undefined);
         removed.push(c);
       }
       await this.save({ ...next, state: 'archived' });

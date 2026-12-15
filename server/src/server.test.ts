@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
 import type { DownloadManager } from './file-download/manager.js';
@@ -284,6 +285,23 @@ describe('createServer — app name branding', () => {
 
     const spaFallback = await (await fetch(`${base}/some/client/route`)).text();
     expect(spaFallback).toContain('<meta name="application-name" content="Desk Pi" />');
+  });
+
+  it('reads inline images from disk without serving non-image files or caching stale bytes', async () => {
+    const base = await startWith({});
+    const path = join(tmp, 'my plot#.png');
+    const url = new URL('/api/images/file', base);
+    url.searchParams.set('url', pathToFileURL(path).href);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
+    writeFileSync(path, svg);
+    const image = await fetch(url);
+    expect(image.headers.get('content-type')).toBe('image/svg+xml');
+    expect(blocksScripts(image.headers.get('content-security-policy'))).toBe(true);
+    expect(image.headers.get('cache-control')).toBe('no-store');
+    expect(await image.text()).toBe(svg);
+
+    writeFileSync(path, 'not an image');
+    expect((await fetch(url)).status).toBe(404);
   });
 
   it('serves content-addressed images and enables WebSocket compression', async () => {

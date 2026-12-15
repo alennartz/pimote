@@ -3,6 +3,9 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
 
   let { visual }: { visual: InlineVisual } = $props();
+  const gradientId = $props.id();
+  const chartColor = (index: number) => `var(--chart-${(index % 5) + 1})`;
+  const pointColor = (x: number) => `color-mix(in srgb, var(--chart-1), var(--chart-2) ${x}%)`;
   let expanded = $state(true);
   let showValues = $state(false);
   let selected = $state<number>();
@@ -43,7 +46,7 @@
       {#if visual.type === 'metrics'}
         <dl class="metrics grid gap-2">
           {#each visual.items as item, i (i)}
-            <div class="bg-muted/60 rounded-lg p-3">
+            <div class="metric rounded-lg p-3" style:--tint={chartColor(i + 3)}>
               <dt class="text-muted-foreground text-xs">{item.label}</dt>
               <dd class="mt-1 text-xl font-semibold tracking-tight">{format(item.value)}</dd>
               {#if item.delta}<dd class="text-muted-foreground mt-1 text-xs">{item.delta}</dd>{/if}
@@ -63,9 +66,15 @@
           </div>
           <div class="plot relative my-2 mr-2 h-32">
             <svg class="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="0" x2="100">
+                  <stop stop-color="var(--chart-1)" />
+                  <stop offset="1" stop-color="var(--chart-2)" />
+                </linearGradient>
+              </defs>
               <polyline
                 points={chart.points.map((p) => `${p.x},${p.y}`).join(' ')}
-                stroke="var(--chart-2)"
+                stroke={`url(#${gradientId})`}
                 stroke-width="2.5"
                 vector-effect="non-scaling-stroke"
                 stroke-linejoin="round"
@@ -73,7 +82,7 @@
               />
             </svg>
             {#if chart.points.length > 24}
-              <span class="point pointer-events-none" aria-hidden="true" style:left={`${active.x}%`} style:top={`${active.y}%`}></span>
+              <span class="point pointer-events-none" style:--tint={pointColor(active.x)} aria-hidden="true" style:left={`${active.x}%`} style:top={`${active.y}%`}></span>
               <input
                 type="range"
                 class="absolute inset-0 h-full w-full cursor-crosshair opacity-0"
@@ -92,6 +101,7 @@
                   aria-pressed={point === active}
                   onclick={() => (selected = i)}
                   class="point"
+                  style:--tint={pointColor(point.x)}
                   style:left={`${point.x}%`}
                   style:top={`${point.y}%`}
                   style:width={`min(32px, ${100 / (chart.points.length - 1)}%)`}
@@ -112,7 +122,12 @@
               {#if visual.type === 'bar'}
                 {@const end = 100 - point.y}
                 <div class="bg-muted relative col-span-2 h-2 rounded-sm" aria-hidden="true">
-                  <div class="absolute h-full rounded-sm bg-[var(--chart-2)]" style:left={`${Math.min(chart.zero, end)}%`} style:width={`${Math.abs(end - chart.zero)}%`}></div>
+                  <div
+                    class="absolute h-full rounded-sm"
+                    style:background={chartColor(i)}
+                    style:left={`${Math.min(chart.zero, end)}%`}
+                    style:width={`${Math.abs(end - chart.zero)}%`}
+                  ></div>
                   {#if chart.min < 0 && chart.max > 0}<div class="bg-muted-foreground absolute -top-0.5 h-3 w-px" style:left={`${chart.zero}%`}></div>{/if}
                 </div>
               {/if}
@@ -131,6 +146,10 @@
   .metrics {
     grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
   }
+  .metric {
+    background: color-mix(in srgb, var(--tint) 11%, var(--card));
+    box-shadow: inset 0 2px var(--tint);
+  }
   .plot {
     background: linear-gradient(var(--border) 1px, transparent 1px) 0 0 / 100% 25%;
     border-bottom: 1px solid var(--border);
@@ -147,12 +166,12 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--chart-2);
+    background: var(--tint);
   }
   .point[aria-pressed='true']::after,
   .point:hover::after {
     box-shadow:
       0 0 0 2px var(--card),
-      0 0 0 4px var(--chart-2);
+      0 0 0 4px var(--tint);
   }
 </style>

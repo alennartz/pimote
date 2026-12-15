@@ -19,4 +19,14 @@ android_print_server_url
 [[ -f "$ANDROID_APK_PATH" ]] || android_error "debug APK is missing: $ANDROID_APK_PATH"
 
 android_log "installing $ANDROID_APK_PATH on $serial"
-"$ANDROID_ADB" -s "$serial" install -r "$ANDROID_APK_PATH"
+adb=("$ANDROID_ADB" -s "$serial")
+"${adb[@]}" install -r "$ANDROID_APK_PATH"
+
+if ! services=$("${adb[@]}" shell cmd package query-services --components --user current \
+    -a androidx.car.app.CarAppService -c androidx.car.app.category.CALLING -p com.pimote.android); then
+    android_log "Phone install succeeded. Could not check Android Auto service registration."
+elif [[ "$services" != *com.pimote.android/* ]]; then
+    android_log "Phone install succeeded, but Android did not report a Pimote calling service for the current user."
+else
+    android_log "Pimote Calls is registered on the phone. Android Auto may hide ADB installs in real cars."
+fi

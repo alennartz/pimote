@@ -418,7 +418,7 @@
   {@const path = workspace.path}
   {@const details = !workspace.missing && expandedPaths.has(path)}
   {@const sessions = details ? workspaceStore.visibleSessions(path) : searching ? workspaceStore.matchingSessions(path) : []}
-  <div class="border-border/70 border-b {details ? 'bg-sidebar/70 rounded-[10px]' : ''}">
+  <div class="border-border/70 border-b {details ? 'bg-home-expanded rounded-[10px]' : ''}">
     <PrimaryWorkspaceHeader
       {workspace}
       expanded={details}
@@ -454,7 +454,15 @@
       {/if}
       {#if !searching}
         <button
-          class="text-muted-foreground hover:bg-accent hover:text-foreground ml-auto grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:size-11"
+          class="{link} ml-auto max-md:w-11 max-md:justify-center md:mr-2"
+          aria-label="Create workspace"
+          disabled={connection.status !== 'connected'}
+          onclick={() => showHome({ kind: 'workspace' })}
+        >
+          <Plus class="size-4" /> <span class="max-md:hidden">Create workspace</span>
+        </button>
+        <button
+          class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:size-11"
           title={grouped ? 'Recent first' : 'Group by folder'}
           aria-label={grouped ? 'Recent first' : 'Group by folder'}
           aria-pressed={grouped}
@@ -531,11 +539,8 @@
         </div>
       </div>
     {/if}
-    {#if !searching}
-      {#if grouped && workspaceStore.more}
-        <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
-      {/if}
-      <button class="{link} mt-1.5" disabled={connection.status !== 'connected'} onclick={() => showHome({ kind: 'workspace' })}><Plus class="size-4" /> Create workspace</button>
+    {#if !searching && grouped && workspaceStore.more}
+      <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
     {/if}
   </section>
 {/if}

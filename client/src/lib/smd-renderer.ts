@@ -111,27 +111,71 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   wrapper.append(btn);
 }
 
+interface RichFence {
+  host: HTMLElement;
+  preview(read: () => string): void;
+  finish(source: string): (() => void) | undefined;
+  discard(): void;
+}
+
 export function createRenderer(
   container: HTMLElement,
   mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void,
-): Default_Renderer & { dispose: () => void } {
+  openBlock?: (language: string, wrapper: HTMLElement) => RichFence | undefined,
+  mountImage?: (host: HTMLElement, src: string, alt: string) => () => void,
+): Default_Renderer & { dispose: () => void; preview: () => void; discardPreview: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
   const mathRenderer = createMathRenderer();
-  const scrollAreas: Array<() => void> = [];
-  const codeBuffers = new WeakMap<HTMLElement, { chunks: Array<string>; language: string | null; getText: () => string }>();
+  const mounted = new Map<HTMLElement, () => void>();
+  type CodeBuffer = { chunks: Array<string>; language: string | null; fence?: RichFence; getText: () => string };
+  const codeBuffers = new WeakMap<HTMLElement, CodeBuffer>();
+  let open: CodeBuffer | undefined;
+  function startBuffer(codeEl: HTMLElement) {
+    codeEl.classList.add('hljs');
+    const chunks: Array<string> = [];
+    const language = languageFromCodeEl(codeEl);
+    const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
+    const buffer = {
+      fence: language && wrapper ? openBlock?.(language, wrapper) : undefined,
+      chunks,
+      language,
+      getText: () => {
+        if (chunks.length > 1) {
+          const joined = chunks.join('');
+          chunks.length = 1;
+          chunks[0] = joined;
+        }
+        return chunks[0] ?? '';
+      },
+    };
+    codeBuffers.set(codeEl, buffer);
+    open = buffer;
+    return buffer;
+  }
+
+  function discardPreview() {
+    open?.fence?.discard();
+    open = undefined;
+  }
 
   return {
     ...base,
+    preview() {
+      open?.fence?.preview(open.getText);
+    },
+    discardPreview,
     // Release the highlighter's trailing-edge timer. smd never calls this; the
     // owning component must call it on teardown so a pending re-highlight can't
     // fire into a detached node after the component is destroyed.
     dispose() {
+      discardPreview();
       highlighter.dispose();
       mathRenderer.dispose();
-      for (const dispose of scrollAreas.splice(0)) {
+      for (const dispose of mounted.values()) {
         dispose();
       }
+      mounted.clear();
     },
     add_token(data, type) {
       default_add_token(data, type);
@@ -150,16 +194,29 @@ export function createRenderer(
       const host = container.ownerDocument.createElement('div');
       host.className = code ? 'code-block-wrapper' : 'markdown-table-wrapper';
       content.before(host);
-      scrollAreas.push(mountScrollArea(host, content, code ? 'Code block' : 'Table'));
+      mounted.set(host, mountScrollArea(host, content, code ? 'Code block' : 'Table'));
     },
     set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
+      if (type === Attr.Src && /^file:\/\/\//i.test(value.trim())) {
+        value = '/api/images/file?' + new URLSearchParams({ url: value.trim() });
+      }
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes
       if (type === Attr.Href || type === Attr.Src) {
         if (!SAFE_URL_PATTERN.test(value.trim())) {
           return; // silently drop unsafe URLs
         }
       }
+      const node = data.nodes[data.index];
+      if (type === Attr.Src && mountImage && node.localName === 'img' && !node.closest('a')) {
+        const host = container.ownerDocument.createElement('span');
+        node.replaceWith(host);
+        mounted.set(host, mountImage(host, value, node.textContent || 'Image'));
+        return;
+      }
       default_set_attr(data, type, value);
+      if (type === Attr.Lang && openBlock) {
+        startBuffer(data.nodes[data.index]);
+      }
       if (type === Attr.Href && NEW_TAB_URL_PATTERN.test(value.trim())) {
         const link = data.nodes[data.index];
         const staysInCurrentTab = shouldNavigateStaticReportInCurrentTab(value.trim(), isMobileViewport(), container.ownerDocument.location.origin);
@@ -177,27 +234,11 @@ export function createRenderer(
       // joined when the 100ms throttled highlight pass (or end_token flush) runs.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
         const codeEl = node;
-        let buffer = codeBuffers.get(codeEl);
-        if (!buffer) {
-          codeEl.classList.add('hljs');
-          const chunks: Array<string> = [];
-          const language = languageFromCodeEl(codeEl);
-          buffer = {
-            chunks,
-            language,
-            getText: () => {
-              if (chunks.length > 1) {
-                const joined = chunks.join('');
-                chunks.length = 1;
-                chunks[0] = joined;
-              }
-              return chunks[0] ?? '';
-            },
-          };
-          codeBuffers.set(codeEl, buffer);
-        }
+        const buffer = codeBuffers.get(codeEl) ?? startBuffer(codeEl);
         buffer.chunks.push(text);
-        highlighter.schedule(codeEl, buffer.getText, buffer.language);
+        if (!buffer.fence || (buffer.language === 'diff' && !buffer.fence.host.parentNode)) {
+          highlighter.schedule(codeEl, buffer.getText, buffer.language);
+        }
       }
     },
     end_token(data: Default_Renderer_Data) {
@@ -210,15 +251,28 @@ export function createRenderer(
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
         const codeEl = node;
         codeEl.classList.add('hljs');
+        const buffer = codeBuffers.get(codeEl);
+        codeBuffers.delete(codeEl);
+        const wrapper = codeEl.closest<HTMLElement>('.code-block-wrapper');
+        open = undefined;
+        if (buffer?.fence && wrapper) {
+          const dispose = buffer.fence.finish(buffer.getText());
+          if (dispose) {
+            wrapper.remove();
+            mounted.get(wrapper)?.();
+            mounted.delete(wrapper);
+            mounted.set(buffer.fence.host, dispose);
+            return default_end_token(data);
+          }
+          highlighter.schedule(codeEl, buffer.getText, buffer.language);
+        }
         try {
           highlighter.flush();
         } catch {
           // Leave code unhighlighted — don't let hljs errors corrupt smd's node stack
         }
-        codeBuffers.delete(codeEl);
-        const preEl = codeEl.parentElement;
-        if (preEl) {
-          attachCopyButton(preEl, codeEl);
+        if (codeEl.parentElement) {
+          attachCopyButton(codeEl.parentElement, codeEl);
         }
       }
       default_end_token(data);

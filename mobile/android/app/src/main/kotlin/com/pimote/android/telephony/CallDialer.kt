@@ -4,6 +4,8 @@ import com.pimote.android.call.CallController
 import com.pimote.android.call.CallState
 import com.pimote.android.call.SessionTarget
 import com.pimote.android.session.CallDirectory
+import com.pimote.android.session.DriveDestination
+import com.pimote.android.session.driveBlocker
 import com.pimote.android.util.L
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -33,19 +35,37 @@ internal class CallDialer(
     private val current = AtomicReference<PimoteConnection?>(null)
     val currentCall: CallPresentation? get() = current.get()?.presentation
 
-    /** Only the wait for admission belongs to the caller. Telecom owns the call until disconnect. */
-    suspend fun placeCall(dialUri: String, fromCar: Boolean = false, handsFree: Boolean = false): Boolean {
-        currentCoroutineContext().ensureActive()
+    suspend fun placeCall(dialUri: String, fromCar: Boolean = false): Boolean {
         val target = when (val dial = PhoneAccountRules.parseDialUri(dialUri)) {
             is PhoneAccountRules.ParsedDial.Workspace -> SessionTarget.NewSessionInWorkspace(dial.workspacePath)
             is PhoneAccountRules.ParsedDial.Session -> SessionTarget.ExistingSession(dial.sessionId)
             null -> return false
         }
-        val state = controller.state.value
-        if (state !is CallState.Idle && state !is CallState.Ended) return false
         val snapshot = directory.value
         if (snapshot.voiceSupported == false) return false
-        val name = snapshot.callerName(target)
+        return admit(dialUri, target, snapshot.callerName(target), fromCar = fromCar, handsFree = false)
+    }
+
+    suspend fun placeDriveCall(destination: DriveDestination, isReady: () -> Boolean): Boolean {
+        val name = PhoneAccountRules.sanitize(destination.title) ?: return false
+        return admit(
+            destination.dialUri, destination.target, name, fromCar = false, handsFree = true,
+            canStart = { isReady() && directory.value.driveBlocker(destination) == null },
+        )
+    }
+
+    /** Only the wait for admission belongs to the caller. Telecom owns the call until disconnect. */
+    private suspend fun admit(
+        dialUri: String,
+        target: SessionTarget,
+        name: String,
+        fromCar: Boolean,
+        handsFree: Boolean,
+        canStart: () -> Boolean = { true },
+    ): Boolean {
+        currentCoroutineContext().ensureActive()
+        val state = controller.state.value
+        if ((state !is CallState.Idle && state !is CallState.Ended) || !canStart()) return false
         val connection = PimoteConnection(controller, scope)
         if (!current.compareAndSet(null, connection)) return false
 
@@ -67,6 +87,7 @@ internal class CallDialer(
         }
 
         return connection.dispatch(target, startForeground) {
+            if (!canStart()) return@dispatch null
             val inCar = fromCar || projected()
             CallPresentation(name, fromCar = inCar, handsFree = inCar || handsFree)
         }

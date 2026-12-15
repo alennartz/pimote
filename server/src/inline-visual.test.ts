@@ -1,8 +1,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { resolveVisual } from './inline-visual.js';
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { isEmbeddedVisual } from '../../shared/dist/index.js';
+import { inlineVisualExtension, resolveVisual } from './inline-visual.js';
 
 let cwd: string;
 beforeEach(async () => {
@@ -68,6 +70,28 @@ it('accepts longer series but never silently truncates them', async () => {
 it.each(['time,p95\na,', 'time,p95\na,not-a-number', 'time,p95,p95\na,1,2', 'time,p50\na,1'])('rejects ambiguous or invalid input: %s', async (csv) => {
   await writeFile(join(cwd, source.path), csv);
   await expect(resolveVisual({ type: 'bar', title: 'Latency', source }, cwd)).rejects.toThrow();
+});
+
+it('returns a stable chart reference to a file snapshot only when embedding', async () => {
+  const registerTool = vi.fn<(tool: ToolDefinition) => void>();
+  await inlineVisualExtension({ registerTool } as unknown as ExtensionAPI);
+  const [[tool]] = registerTool.mock.calls;
+  const render = (id: string, embed?: boolean) => tool.execute(id, { type: 'bar', title: 'Latency', source, embed }, undefined, undefined, { cwd } as ExtensionToolContext);
+  const path = join(cwd, source.path);
+  await writeFile(path, 'time,p95\nMon,12');
+  const legacy = await render('first');
+  expect(legacy.content).toEqual([{ type: 'text', text: 'Visual shown in chat.' }]);
+  expect(legacy.details).toEqual({ type: 'bar', title: 'Latency', items: [{ label: 'Mon', value: 12 }] });
+  const embedded = await render('second', true);
+  if (!isEmbeddedVisual(embedded.details)) {
+    throw new Error('Missing embedded visual');
+  }
+  const { ref, visual } = embedded.details;
+  expect(visual).toEqual(legacy.details);
+  expect(embedded.content).toEqual([{ type: 'text', text: JSON.stringify({ ref }) }]);
+  expect((await render('third', true)).content).toEqual(embedded.content);
+  await writeFile(path, 'time,p95\nMon,20');
+  expect((await render('fourth', true)).content).not.toEqual(embedded.content);
 });
 
 it('requires exactly one data input', async () => {

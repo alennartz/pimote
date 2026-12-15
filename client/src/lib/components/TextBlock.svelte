@@ -1,13 +1,26 @@
 <script lang="ts">
   import * as smd from 'streaming-markdown';
+  import ImagePreview from './ImagePreview.svelte';
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
+  import { richBlocks, type ResolveVisual } from '../rich/blocks.js';
   import '#lib/highlight-theme.css';
 
-  let { text, streaming = false, decorate }: { text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
+  let {
+    text,
+    streaming = false,
+    decorate,
+    rich = false,
+    resolveVisual,
+  }: { rich?: boolean; resolveVisual?: ResolveVisual; text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
 
   let container: HTMLDivElement;
+
+  function mountImage(host: HTMLElement, image: string, alt: string): () => void {
+    const preview = mount(ImagePreview, { target: host, props: { image, alt } });
+    return () => void unmount(preview);
+  }
 
   function mountScrollArea(host: HTMLElement, content: HTMLElement, label: string): () => void {
     const area = mount(ScrollArea, {
@@ -29,7 +42,8 @@
 
     const decorateSettled = decorate;
     let cleanup: (() => void) | undefined;
-    let renderer = createRenderer(container, mountScrollArea);
+    const openBlock = rich ? richBlocks(resolveVisual) : undefined;
+    let renderer = createRenderer(container, mountScrollArea, openBlock, mountImage);
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -47,7 +61,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container, mountScrollArea);
+        renderer = createRenderer(container, mountScrollArea, openBlock, mountImage);
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;
@@ -59,8 +73,11 @@
         writtenText = nextText;
       }
 
-      if (!isStreaming) {
+      if (isStreaming) {
+        renderer.preview();
+      } else {
         smd.parser_end(parser);
+        renderer.discardPreview();
         ended = true;
         cleanup = decorateSettled?.(container);
       }
@@ -90,6 +107,11 @@
   }
 
   /* Markdown content styles */
+  .markdown-content :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+
   .markdown-content :global(p) {
     margin: 0.5em 0;
   }
@@ -133,10 +155,10 @@
   }
 
   .markdown-content :global(blockquote) {
-    border-left: 3px solid var(--border);
+    border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
     padding-left: 1em;
     margin: 0.5em 0;
-    color: var(--muted-foreground);
+    color: color-mix(in srgb, var(--foreground) 78%, transparent);
   }
 
   .markdown-content :global(hr) {
@@ -156,7 +178,7 @@
   }
 
   /* Inline code */
-  .markdown-content :global(code) {
+  .markdown-content :global(code:not(.rich-block *)) {
     background: var(--surface-subtle);
     padding: 0.15em 0.4em;
     border-radius: 4px;
@@ -189,20 +211,35 @@
 
   .markdown-content :global(.code-block-wrapper) {
     position: relative;
-    border-radius: 8px;
-    background: var(--surface-sunken);
-    border: 1px solid var(--border);
+  }
+
+  /* A multi-line payload can be much taller than its first rendered record. */
+  .markdown-content :global([data-pending-visual] > .horizontal-scroll-area) {
+    display: none;
+  }
+
+  .markdown-content :global([data-pending-visual]::before) {
+    content: attr(data-pending-visual) '…';
+    display: block;
+    color: var(--muted-foreground);
+    text-transform: capitalize;
+    font-size: 0.8em;
+    padding: 6px 12px;
+  }
+
+  .markdown-content :global(.patch-header pre) {
+    max-height: calc(1.6em + 24px);
+    overflow: hidden;
+  }
+
+  .markdown-content :global(.diagram-source pre) {
+    max-height: 6rem;
+    overflow-y: auto;
   }
 
   .markdown-content :global(pre) {
     margin: 0;
     padding: 12px;
-  }
-
-  /* Reserve right padding inside the code block so single-line snippets don't
-     sit underneath the copy button. */
-  .markdown-content :global(pre.code-block-with-copy) {
-    padding-right: 56px;
   }
 
   .markdown-content :global(.code-block-wrapper > .code-copy-btn) {
@@ -222,22 +259,21 @@
   }
 
   /* Tables */
-  .markdown-content :global(table) {
+  .markdown-content :global(table:not(.rich-block *)) {
     width: 100%;
     border-collapse: collapse;
     font-size: 0.9em;
   }
 
-  .markdown-content :global(th),
-  .markdown-content :global(td) {
-    padding: 6px 12px;
-    border: 1px solid var(--border);
+  .markdown-content :global(th:not(.rich-block *)),
+  .markdown-content :global(td:not(.rich-block *)) {
+    padding: 8px 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
     text-align: left;
   }
 
-  .markdown-content :global(th) {
-    background: var(--surface-subtle);
-    font-weight: 600;
+  .markdown-content :global(th:not(.rich-block *)) {
+    background: var(--surface-sunken);
   }
 
   .markdown-content :global(strong) {

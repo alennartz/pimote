@@ -36,6 +36,7 @@ async function fixture() {
   const connected = new Set(['Alice', 'Bob']);
   const rotation = new Rotation({
     profiles,
+    scheduleFollowUp: (user, source, workspacePath, message) => profiles.linkFollowUp(user, { sessionId: 'next', workspacePath }, source, message),
     facts: rows,
     tasks: () => activeTasks,
     cleanup: { summary: async () => undefined, affected: async (_path, action) => (action.scope === 'task' ? ['a', 'b'] : [action.sessionId]), commit },
@@ -47,6 +48,39 @@ async function fixture() {
 const archive = { op: 'archive', scope: 'session', sessionId: 'a', revision: 'a1' } as const;
 
 describe('session rotation', () => {
+  it('keeps a fileless follow-up across restart and close, then starts it once on archive', async () => {
+    const { rotation, profiles, events } = await fixture();
+    await rotation.action('Alice', { op: 'follow_up', sessionId: 'a', message: 'Review' });
+    expect(events.some(({ event }) => event.type === 'rotation_advance')).toBe(false);
+    expect((await rotation.snapshot('Alice')).rows.find((row) => row.sessionId === 'next')).toMatchObject({
+      workspacePath: '/repo',
+      phase: 'draft',
+      park: { kind: 'sessions', sessionIds: ['a'] },
+      followUp: 'Review',
+    });
+    await profiles.load();
+    await profiles.gc(new Set(['a', 'b', 'c']));
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await profiles.unlinkAll('a', 'close');
+    expect(start).not.toHaveBeenCalled();
+    expect(profiles.hasFollowUp('next')).toBe(true);
+    await profiles.unlinkAll('a', 'archive');
+    await profiles.unlinkAll('a', 'archive');
+    expect(start).toHaveBeenCalledExactlyOnceWith('Alice', { sessionId: 'next', workspacePath: '/repo' }, 'Review');
+    expect(profiles.hasFollowUp('next')).toBe(false);
+  });
+
+  it('cancels a scheduled prompt on manual unpark', async () => {
+    const { rotation, profiles } = await fixture();
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await rotation.action('Alice', { op: 'follow_up', sessionId: 'a', message: 'Review' });
+    await rotation.action('Alice', { op: 'park', sessionId: 'next', park: null });
+    await profiles.unlinkAll('a', 'archive');
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('orders both queues by the work handoff, not selection; parking is personal and survives restart', async () => {
     const { rotation } = await fixture();
     await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'manual' } });
@@ -57,12 +91,12 @@ describe('session rotation', () => {
     expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
     await expect(after.action('Bob', { op: 'lock', sessionId: 'a', locked: true })).rejects.toThrow();
   });
-  it('persists the advance delay per profile and accepts zero for immediate switching', async () => {
+  it('persists the advance delay per profile and defaults to immediate switching', async () => {
     const { rotation } = await fixture();
-    await rotation.action('Alice', { op: 'auto', enabled: true, delaySeconds: 0 });
+    await rotation.action('Alice', { op: 'auto', enabled: true, delaySeconds: 5 });
     const { rotation: after } = await fixture();
-    expect((await after.snapshot('Alice')).delaySeconds).toBe(0);
-    expect((await after.snapshot('Bob')).delaySeconds).toBe(3);
+    expect((await after.snapshot('Alice')).delaySeconds).toBe(5);
+    expect((await after.snapshot('Bob')).delaySeconds).toBe(0);
   });
   it('keeps personal cost colors across restarts and independent auto-advance edits', async () => {
     const { rotation } = await fixture();
@@ -113,6 +147,35 @@ describe('session rotation', () => {
     expect(await parked()).toEqual({ kind: 'sessions', sessionIds: ['c'] });
     await after.profiles.link('Alice', { sessionId: 'b', workspacePath: '/repo' });
     await after.profiles.unlinkAll('c', 'archive');
+    expect(await parked()).toBeUndefined();
+  });
+  it.each(['sessions', 'tasks'])('waits for all mixed dependencies across restart when %s are archived first', async (first) => {
+    const { rotation } = await fixture();
+    const park = { kind: 'mixed' as const, sessionIds: ['b', 'c'], taskIds: ['other'] };
+    const action = { op: 'park', sessionId: 'a', park } as const;
+    expect(isPimoteCommandEnvelope({ type: 'rotation_action', action })).toBe(true);
+    await expect(rotation.action('Alice', { ...action, park: { ...action.park, sessionIds: ['a'] } })).rejects.toThrow();
+    await expect(rotation.action('Alice', { ...action, park: { ...action.park, taskIds: ['missing'] } })).rejects.toThrow();
+    await rotation.action('Alice', action);
+    const after = await fixture();
+    const parked = async () => (await after.rotation.snapshot('Alice')).rows.find((row) => row.sessionId === 'a')?.park;
+    expect(await parked()).toEqual(park);
+    await after.profiles.unlinkAll('b', 'archive');
+    expect(await parked()).toEqual({ ...park, sessionIds: ['c'] });
+    const archiveTask = async () => {
+      const old = after.activeTasks.splice(0);
+      await after.rotation.tasksChanged();
+      after.activeTasks.push(...old);
+    };
+    if (first === 'sessions') {
+      await after.profiles.unlinkAll('c', 'archive');
+      expect(await parked()).toEqual({ kind: 'tasks', taskIds: ['other'] });
+      await archiveTask();
+    } else {
+      await archiveTask();
+      expect(await parked()).toEqual({ kind: 'sessions', sessionIds: ['c'] });
+      await after.profiles.unlinkAll('c', 'archive');
+    }
     expect(await parked()).toBeUndefined();
   });
   it('wakes for elapsed time or after the final selected task is archived', async () => {
@@ -204,6 +267,8 @@ describe('session rotation', () => {
       { op: 'preferences', costBands: [3, 2, 4, 5] },
       { op: 'park', sessionId: 'b', park: { kind: 'manual', surplus: { ignored: true } } },
       { op: 'park', sessionId: 'b', park: { kind: 'tasks', taskIds: [] } },
+      { op: 'park', sessionId: 'b', park: { kind: 'mixed', taskIds: ['other'], sessionIds: [] } },
+      { op: 'park', sessionId: 'b', park: { kind: 'mixed', taskIds: [null], sessionIds: ['a'] } },
       { op: 'lock', sessionId: 'a', locked: 1 },
       null,
     ]) {

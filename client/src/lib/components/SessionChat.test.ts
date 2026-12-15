@@ -345,6 +345,8 @@ it('keeps two running groups and recalls only the selected owned message, with i
   const steers = queue.querySelector('[role="group"][aria-label="Steers"]')!;
   const followUps = queue.querySelector('[role="group"][aria-label="Follow-ups"]')!;
   expect(steers.textContent).toContain('Sam');
+  expect(followUps.textContent).toContain('Ada');
+  expect(queue.textContent).not.toMatch(/After the current turn|When current work ends/);
   expect(button(steers, 'Recall message: same text')).toBeUndefined();
   button(followUps, 'Recall message: same text')!.click();
   await vi.waitFor(() => expect(field.value).toBe('same text\nkeep this draft'));

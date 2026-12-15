@@ -61,7 +61,7 @@ import { LoginOrchestrator } from './login-orchestrator.js';
 import { createVoiceExtension } from './voice/index.js';
 import { createSessionResumeExtension } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { loadManagerExtension } from './manager/attachment.js';
+import { createManagerDiscoveryExtension, loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -71,7 +71,7 @@ import { createSubagentHost } from './subagent-host.js';
 import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { SessionInteractionState, SessionSurface, SessionSurfaceSnapshot } from './session-surface.js';
-import { projectChatEntries } from './session-chat-posts.js';
+import { CHAT_POST_REWOUND, projectChatEntries, stagedChatPosts } from './session-chat-posts.js';
 
 export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
   const { personaExtensions } = config;
@@ -103,6 +103,7 @@ export interface SessionManagerOptions {
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
+  askManagerFactory?: ExtensionFactory;
   taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'> & Partial<Pick<TaskWorkspaces, 'getByPath'>>;
   rotationFacts?: RotationFacts;
   rotationDispatch?: (sessionId: string, users: ReadonlyArray<string>) => void;
@@ -140,6 +141,7 @@ interface SlotRef {
 /** One live client observer of a managed session. The event cursor is the last
  * buffered event delivered to this observer. */
 export interface SessionObserver {
+  windowed?: boolean;
   clientId: string;
   username?: string;
   ws: EventSocket;
@@ -160,7 +162,8 @@ export interface SessionState {
   unsubscribe: () => void;
   pendingUiResponses: Map<string, PendingUiEntry>;
   rotationPending?: (pending: boolean) => void;
-  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
+  archiveAfterReplyBy?: string;
   rotationInputChanged?: () => void;
   rotationReset?: () => void;
   extensionsBound: boolean;
@@ -747,6 +750,10 @@ export function createSessionState(
     visibility,
     Date.now() * 1000,
     () => {
+      const observers = slotRef.slot?.observers;
+      if (observers?.size && [...observers.values()].every((observer) => observer.windowed)) {
+        return undefined;
+      }
       const branch = session.sessionManager.getBranch();
       const context = session.sessionManager.buildContextEntries?.() ?? branch;
       return extractMessageEntryIds(projectChatEntries(context, branch), visibility);
@@ -778,10 +785,21 @@ export function createSessionState(
     hasPendingChildren: () => !slotRef.slot || hasPendingChildren(slotRef.slot),
   });
   if (rotation) {
-    state.rotationPending = rotation.pending;
-    state.rotationInputChanged = () => rotation.input(state.pendingUiResponses.size > 0);
+    state.rotationPending = (pending) => {
+      if (pending) {
+        state.archiveAfterReplyBy = undefined;
+      }
+      rotation.pending(pending);
+    };
+    state.rotationInputChanged = () => {
+      if (state.pendingUiResponses.size) {
+        state.archiveAfterReplyBy = undefined;
+      }
+      rotation.input(state.pendingUiResponses.size > 0);
+    };
     state.rotationReset = rotation.reset;
-    state.rotationDispatch = (users) => {
+    state.rotationDispatch = (users, archiveAfterReply) => {
+      state.archiveAfterReplyBy = archiveAfterReply ? users[0] : undefined;
       if (rotation.dispatch()) {
         callbacks.rotationDispatch?.(sessionId, users);
       }
@@ -814,6 +832,7 @@ export function createSessionState(
       if (!event.aborted && slotRef.slot) {
         callbacks.onSessionIdle?.(sessionId, slotRef.slot);
       }
+      state.archiveAfterReplyBy = undefined;
       callbacks.onStatusChange?.(sessionId, workspacePath);
     }
   });
@@ -966,6 +985,7 @@ export class PimoteSessionManager {
   private lastKnownGitScopeBySession = new Map<string, GitScope>();
 
   onStatusChange?: (sessionId: string, workspacePath: string) => void;
+  onArchiveAfterReply?: (user: string, sessionId: string, path: string) => Promise<void>;
   onSessionClosed?: (sessionId: string, workspacePath: string) => void;
   onGitBranchChange?: (sessionId: string, workspacePath: string) => void;
   /** Fired synchronously before a session's state is torn down (e.g. idle
@@ -989,6 +1009,7 @@ export class PimoteSessionManager {
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
+  private readonly askManagerFactory?: ExtensionFactory;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
   private readonly rotationFacts?: RotationFacts;
   private readonly rotationDispatch?: SessionManagerOptions['rotationDispatch'];
@@ -1010,6 +1031,7 @@ export class PimoteSessionManager {
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
+    this.askManagerFactory = options.askManagerFactory;
     this.taskWorkspaces = options.taskWorkspaces;
     this.rotationFacts = options.rotationFacts;
     this.rotationDispatch = options.rotationDispatch;
@@ -1098,10 +1120,10 @@ export class PimoteSessionManager {
    * first. New sessions (no file) create a fresh file each time, so they need
    * no coalescing.
    */
-  async openSession(workspacePath: string, sessionFilePath?: string): Promise<string> {
+  async openSession(workspacePath: string, sessionFilePath?: string, draftId?: string): Promise<string> {
     return withWorkspaceOpen(this.taskWorkspaces, workspacePath, async () => {
       if (!sessionFilePath) {
-        return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath));
+        return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath, undefined, { id: draftId }));
       }
       const id = await singleFlight(this.inFlightOpens, sessionFilePath, async () => {
         const alreadyOpenId = this.findSlotIdBySessionFile(sessionFilePath);
@@ -1166,6 +1188,10 @@ export class PimoteSessionManager {
       fork = PiSessionManager.create(workspacePath, undefined, { parentSession: previousSessionFile });
     }
 
+    const submissionId = entry.message.role === 'user' ? entry.submission?.id : undefined;
+    if (submissionId && stagedChatPosts(fork.getBranch()).some((post) => post.submission.id === submissionId)) {
+      fork.appendCustomEntry(CHAT_POST_REWOUND, submissionId, { persist: true });
+    }
     const content = entry.message.role === 'user' ? entry.message.content : undefined;
     const selectedText = Array.isArray(content) ? content.map((part) => (part.type === 'text' ? part.text : '')).join('') : content;
     const sessionId = await this.openSessionRuntime(workspacePath, fork, { type: 'session_start', reason: 'fork', previousSessionFile });
@@ -1232,6 +1258,10 @@ export class PimoteSessionManager {
       interaction: slot.sessionState.interaction,
       rotationPending: slot.sessionState.rotationPending,
       rotationDispatch: slot.sessionState.rotationDispatch,
+      doneRevision: () => {
+        const fact = this.rotationFacts?.get(slot.sessionState.id);
+        return fact?.phase === 'done' ? fact.revision : undefined;
+      },
       connectedUsers: () => connectedSlotUsers(slot),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
@@ -1250,7 +1280,12 @@ export class PimoteSessionManager {
           surface.invalidateReplay();
           return;
         }
-        const shared: SessionResetShared = { snapshot: surface.refreshSnapshot() };
+        const shared: SessionResetShared = {};
+        if (observers.some((observer) => !observer.windowed)) {
+          shared.snapshot = surface.refreshSnapshot();
+        } else {
+          surface.invalidateReplay();
+        }
         for (const observer of observers) {
           void observer
             .onSessionReset?.(slot, { kind: 'compacted' }, undefined, shared)
@@ -1460,7 +1495,6 @@ export class PimoteSessionManager {
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
-    const managerExtensionFactory = this.managerExtensionFactory;
     const pimoteDocsFactory = this.pimoteDocsFactory;
     const sessionResumeFactory = createSessionResumeExtension({
       isRuntimeTeardown: () => this.isRuntimeTeardown(),
@@ -1515,6 +1549,16 @@ export class PimoteSessionManager {
         if (changeHistoryRuntime) {
           this.changeHistoryRuntimes.set(eventBus, changeHistoryRuntime);
         }
+        const managerTools: Array<ExtensionFactory> = [];
+        if (this.managerExtensionFactory || this.askManagerFactory) {
+          if (await loadManagerExtension({ cwd }, this.config)) {
+            if (this.managerExtensionFactory) {
+              managerTools.push(this.managerExtensionFactory, createManagerDiscoveryExtension(sessionManager));
+            }
+          } else if (this.askManagerFactory) {
+            managerTools.push(this.askManagerFactory);
+          }
+        }
         const extensionFactories = [
           inlineVisualExtension,
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
@@ -1523,7 +1567,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory] : []),
+          ...managerTools,
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and
@@ -1723,6 +1767,21 @@ export class PimoteSessionManager {
   }
 
   private handleSessionIdle(sessionId: string, slot: ManagedSlot): void {
+    const by = slot.sessionState.archiveAfterReplyBy;
+    const last = by ? slot.session.messages.at(-1) : undefined;
+    if (by && this.onArchiveAfterReply && last?.role === 'assistant' && last.stopReason === 'stop') {
+      void this.onArchiveAfterReply(by, sessionId, slot.workspacePath).catch((error: unknown) => {
+        console.warn('[rotation] Could not archive after reply', error);
+        if (this.getSession(sessionId) === slot && slot.sessionState.status === 'idle') {
+          this.notifyIdle(sessionId, slot);
+        }
+      });
+      return;
+    }
+    this.notifyIdle(sessionId, slot);
+  }
+
+  private notifyIdle(sessionId: string, slot: ManagedSlot): void {
     const workspacePath = slot.workspacePath;
     const workspaceName = workspacePath.split('/').pop() ?? 'Unknown';
     const firstMessage = this.extractFirstMessage(slot);
@@ -1897,7 +1956,7 @@ export class PimoteSessionManager {
       // branch before the unchanged reset reaches observers.
       let snapshot: SessionSurfaceSnapshot | undefined;
       try {
-        if (observers.length > 0) {
+        if (observers.some((observer) => !observer.windowed)) {
           snapshot = slot.sessionSurface?.refreshSnapshot();
         } else if (slot.sessionSurface?.invalidateReplay) {
           slot.sessionSurface.invalidateReplay();
@@ -2104,7 +2163,7 @@ export class PimoteSessionManager {
     return Array.from(this.sessions.values());
   }
 
-  startIdleCheck(idleTimeout: number | (() => number), isCallActive?: (sessionId: string) => boolean): void {
+  startIdleCheck(idleTimeout: number | (() => number), isCallActive?: (sessionId: string) => boolean, keepDraft?: (sessionId: string) => boolean): void {
     this.stopIdleCheck();
     this.callActiveCheck = isCallActive;
     const readIdleTimeout = typeof idleTimeout === 'function' ? idleTimeout : () => idleTimeout;
@@ -2117,7 +2176,7 @@ export class PimoteSessionManager {
           if (slot !== candidate) {
             return;
           }
-          if (this.isSlotBusy(slot, isCallActive?.(sessionId) === true)) {
+          if (keepDraft?.(sessionId) || this.isSlotBusy(slot, isCallActive?.(sessionId) === true)) {
             return;
           }
           // Only settled sessions reap; the busy rule already kept working slots.

@@ -17,9 +17,13 @@ import type {
   SessionMeta,
   SessionState,
   StreamingMessage,
+  TranscriptAttachment,
+  TranscriptSyncEvent,
 } from '../../shared/dist/index.js';
 import type { BorrowedAgentSession, SubagentJsonObject, SubagentPresenters } from '@pimote/sdk/subagents';
 import type { RecapAccess, RecapSurfaceCommand } from './session-recap.js';
+import { transcriptEvent } from './transcript-event.js';
+import { createTranscriptHistory } from './transcript-history.js';
 import { CodemodeCalls } from './codemode-calls.js';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
@@ -122,6 +126,7 @@ export interface SessionSurfaceSync {
   replayId: string;
   state: SessionState;
   snapshot?: SessionSurfaceSnapshot;
+  transcript?: TranscriptSyncEvent;
   events?: ReadonlyArray<PimoteSessionEvent>;
 }
 
@@ -213,7 +218,7 @@ type NativeSessionExtras = Pick<
 
 /** Native extras may be absent on a provider-borrowed session; every access guards for that. */
 type NativeSessionView = BorrowedAgentSession & { [K in keyof NativeSessionExtras]?: NativeSessionExtras[K] } & {
-  sessionManager: Partial<Pick<AgentSession['sessionManager'], 'getLeafEntry' | 'appendCustomEntry'>>;
+  sessionManager: Partial<Pick<AgentSession['sessionManager'], 'getLeafEntry' | 'appendCustomEntry' | 'getEntry'>>;
 };
 
 function nativeSessionView(session: BorrowedAgentSession): NativeSessionView {
@@ -227,7 +232,8 @@ export interface SessionSurfaceOptions {
   capabilities?: SessionSurfaceCapabilities;
   interaction?: SessionInteractionState;
   connectedUsers?: () => ReadonlyArray<string>;
-  rotationDispatch?: (users: ReadonlyArray<string>) => void;
+  rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
+  doneRevision?: () => string | undefined;
   rotationPending?: (pending: boolean) => void;
   beforeAbort?: () => void;
   sendToClient?: (clientId: string, event: PimoteSurfaceEvent) => boolean;
@@ -282,7 +288,9 @@ export interface SessionSurface {
   restoreQueuedDrafts(clientId: string): void;
   /** Stop observing the native session without disposing it. */
   close(): void;
-  sync(after?: number, replayId?: string): SessionSurfaceSync;
+  readonly history: ReturnType<typeof createTranscriptHistory>;
+  transcriptSync(attachment?: TranscriptAttachment): TranscriptSyncEvent;
+  sync(after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync;
   /** Replay a cursor already known to belong to this surface. */
   replay(after?: number): SessionSurfaceReplay;
   dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
@@ -546,31 +554,24 @@ function codemodeEntryId(session: BorrowedAgentSession, toolCallId: string): str
   return undefined;
 }
 
-function snapshotFor(
+function snapshotStateFor(
   options: SessionSurfaceOptions,
   capabilities: SessionSurfaceCapabilities,
   cursor: number,
   replayId: string,
   annotator: PresentationAnnotator | undefined,
-  visible?: (customType: string) => boolean,
   navigation?: { inProgress: boolean; summarizing: boolean },
-): SessionSurfaceSnapshot {
+): Omit<SessionSurfaceSnapshot, 'messages' | 'branchEntryIds'> {
   const session = options.session;
-  const branchEntryIds = nativeBranchEntryIds(session);
   const pending = session.state?.pendingToolCalls;
   const pendingToolCallIds = pending ? [...pending] : [];
   const partial = mapStreamingMessage(session.state?.streamingMessage);
-  const nativeMessages = fullMessagesFor(options, capabilities, visible);
-  const snapshot: SessionSurfaceSnapshot = {
+  const snapshot: Omit<SessionSurfaceSnapshot, 'messages' | 'branchEntryIds'> = {
     cursor,
     replayId,
     state: stateFor(session, capabilities, navigation),
-    messages: annotator ? annotator.annotateMessages(nativeMessages) : nativeMessages,
     pendingSteeringMessages: [...(session.getSteeringMessages?.({ legacyOnly: options.kind === 'root' }) ?? [])],
   };
-  if (branchEntryIds !== undefined) {
-    snapshot.branchEntryIds = branchEntryIds;
-  }
   if (partial) {
     snapshot.streamingMessage = annotator ? annotator.annotateStreaming(partial) : partial;
   }
@@ -730,6 +731,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       ? new SessionChat({
           connectedUsers: options.connectedUsers ?? (() => []),
           rotationDispatch: options.rotationDispatch,
+          doneRevision: options.doneRevision,
           rotationPending: options.rotationPending,
           busy: () => Boolean(native.isStreaming || native.isCompacting || navigation.inProgress),
           streaming: () => Boolean(native.isStreaming),
@@ -809,6 +811,16 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         })
       : undefined;
   let annotator = createAnnotator(options.presenters);
+  const history = () =>
+    createTranscriptHistory(
+      {
+        getBranch: (leaf) => manager.getBranch(leaf),
+        getLeafId: () => manager.getLeafId(),
+        getEntry: (id) => manager.getEntry?.(id),
+      },
+      customEntryVisible,
+      annotator?.annotateMessages.bind(annotator),
+    );
 
   type MessageEnd = Extract<IncomingSdkEvent, { type: 'message_end' }>;
   let pendingMessageEnd: MessageEnd | undefined;
@@ -837,9 +849,15 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   };
 
   const annotateEvent = (event: PimoteSessionEvent, source: IncomingSdkEvent): PimoteSessionEvent => {
+    if (event.type === 'agent_end' && manager?.getLeafId) {
+      return { ...event, leafId: manager.getLeafId() };
+    }
     if (event.type === 'message_end' && source.type === 'message_end') {
       const entry = manager?.getLeafEntry?.();
-      if (entry?.type === 'message' && entry.message === source.message) {
+      if (
+        (entry?.type === 'message' && entry.message === source.message) ||
+        (entry?.type === 'custom_message' && source.message.role === 'custom' && entry.content === source.message.content)
+      ) {
         event = { ...event, message: { ...event.message, entryId: entry.id } };
       }
     }
@@ -943,7 +961,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         return;
       }
       // Pi appends the message synchronously after notifying its listeners.
-      if (event.type === 'message_end' && (event.message.role === 'user' || event.message.role === 'assistant') && manager?.getLeafEntry) {
+      if (event.type === 'message_end' && manager?.getLeafEntry && ['user', 'assistant', 'toolResult', 'system', 'custom'].includes(event.message.role)) {
         pendingMessageEnd = event;
         void Promise.resolve()
           .then(() => flushMessageEnd(event))
@@ -960,17 +978,30 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     });
   };
 
-  const currentSnapshot = (): SessionSurfaceSnapshot => {
+  const snapshotState = () => {
     annotator?.flush();
-    const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, eventBuffer.replayId, annotator, customEntryVisible, navigation);
+    const snapshot = snapshotStateFor(options, capabilities, eventBuffer.currentCursor, eventBuffer.replayId, annotator, navigation);
     if (chat) {
       snapshot.chat = chat.snapshot();
     }
+    return snapshot;
+  };
+
+  const transcriptSync = (attachment?: TranscriptAttachment): TranscriptSyncEvent => {
+    assertOpen();
+    const state = snapshotState();
+    const window = attachment?.initial && history().window(attachment.initial);
+    const codemodeExecutions = codemode.runningSnapshot();
+    return { ...state, type: 'transcript_sync', sessionId: options.sessionId, leafId: manager.getLeafId(), window, codemodeExecutions };
+  };
+
+  const currentSnapshot = (): SessionSurfaceSnapshot => {
+    const snapshot = { ...snapshotState(), branchEntryIds: nativeBranchEntryIds(options.session), messages: readMessages() };
     const codemodeExecutions = codemode.snapshot(snapshot.messages);
     return codemodeExecutions.length > 0 ? { ...snapshot, codemodeExecutions } : snapshot;
   };
 
-  const readMessages = (): ReadonlyArray<PimoteAgentMessage> => {
+  const readMessages = (): Array<PimoteAgentMessage> => {
     const messages = fullMessagesFor(options, capabilities, customEntryVisible);
     return annotator ? annotator.annotateMessages(messages) : messages;
   };
@@ -1478,7 +1509,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     return currentSnapshot();
   };
 
-  const sync = (after?: number, replayId?: string): SessionSurfaceSync => {
+  const sync = (after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync => {
     if (closed || !initialized) {
       throw new Error('session surface is not initialized');
     }
@@ -1487,7 +1518,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     // Presentation updates carry no cursor. While they can still arrive, a
     // replay at any cursor, even the current one, can miss them.
     const ephemeral = state.isStreaming || annotator?.hasCallsInFlight() === true;
-    const events = after === undefined || ephemeral ? null : eventBuffer.replayFor(after, replayId);
+    const reader = attachment && history();
+    const events = after === undefined || ephemeral ? null : eventBuffer.replayFor(after, replayId, reader ? (event) => transcriptEvent(event, reader) : undefined);
+    if (attachment) {
+      const transcript = transcriptSync(attachment);
+      return { cursor: transcript.cursor, replayId: transcript.replayId, state: transcript.state, transcript, events: events ?? undefined };
+    }
     if (events === null) {
       const snapshot = currentSnapshot();
       return { cursor: snapshot.cursor, replayId: snapshot.replayId, state: snapshot.state, snapshot };
@@ -1504,6 +1540,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     get replayId() {
       return eventBuffer.replayId;
     },
+    get history() {
+      return history();
+    },
+    transcriptSync,
     snapshot: currentSnapshot,
     ensureInitialized,
     initialize,

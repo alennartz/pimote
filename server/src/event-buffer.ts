@@ -78,7 +78,7 @@ export class EventBuffer {
     private readonly baseCursor = 0,
     /** Entry ids of the session's context messages, attached to each final
      *  agent_end so clients can target messages that arrived by streaming. */
-    private readonly getMessageEntryIds?: () => Array<string>,
+    private readonly getMessageEntryIds?: () => Array<string> | undefined,
     private readonly getSessionMeta?: () => SessionMeta | undefined,
   ) {
     this.buffer = new Array<BufferEntry | undefined>(capacity);
@@ -189,11 +189,11 @@ export class EventBuffer {
   }
 
   /** Replay a client cursor only when it names this buffer. */
-  replayFor(fromCursor: number, replayId: string | undefined): Array<PimoteSessionEvent> | null {
+  replayFor(fromCursor: number, replayId: string | undefined, project?: (event: PimoteSessionEvent) => PimoteSessionEvent): Array<PimoteSessionEvent> | null {
     if (replayId !== this.replayId || !Number.isSafeInteger(fromCursor)) {
       return null;
     }
-    return this.replay(fromCursor);
+    return this.replay(fromCursor, project);
   }
 
   /**
@@ -201,7 +201,7 @@ export class EventBuffer {
    * Returns null if fromCursor is too old (full resync needed).
    * Returns empty array if client is caught up.
    */
-  replay(fromCursor: number): Array<PimoteSessionEvent> | null {
+  replay(fromCursor: number, project?: (event: PimoteSessionEvent) => PimoteSessionEvent): Array<PimoteSessionEvent> | null {
     if (fromCursor < this.baseCursor || fromCursor < this.replayFloor || fromCursor > this._cursor) {
       return null;
     }
@@ -229,12 +229,21 @@ export class EventBuffer {
       const entry = this.buffer[idx];
       if (entry && entry.cursor > fromCursor) {
         if (entry.event) {
-          entry.byteLength ??= Buffer.byteLength(JSON.stringify(entry.event)) + 1;
-          bytes += entry.byteLength;
+          // A legacy observer needs the complete ID zip, omitted on windowed-only turns.
+          if (!project && this.getMessageEntryIds && entry.event.type === 'agent_end' && !entry.event.willRetry && !entry.event.messageEntryIds) {
+            return null;
+          }
+          const event = project ? project(entry.event) : entry.event;
+          if (event === entry.event) {
+            entry.byteLength ??= Buffer.byteLength(JSON.stringify(event)) + 1;
+            bytes += entry.byteLength;
+          } else {
+            bytes += Buffer.byteLength(JSON.stringify(event)) + 1;
+          }
           if (bytes > MAX_REPLAY_BYTES) {
             return null;
           }
-          events.push(entry.event);
+          events.push(event);
         } else if (this.latestChat && entry.cursor === this.latestChat.cursor) {
           if (this.latestChatByteLength === 0) {
             this.latestChatByteLength = Buffer.byteLength(JSON.stringify(this.latestChat)) + 1;

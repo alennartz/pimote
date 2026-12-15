@@ -184,6 +184,37 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
   });
 
+  it.each(['mobile', 'desktop'])('keeps independent session and task selections when switching tabs on %s', async (device) => {
+    mobile.mockReturnValue(device === 'mobile');
+    add('Review', 'waiting', 1);
+    add('Build', 'working', 2);
+    rotation.snapshot.tasks = [{ id: 'Build', name: 'Docs', primary: '/repo', path: '/docs' }];
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    if (mobile()) {
+      await swipe('Lock session', 0, -50);
+    } else {
+      await click('Parking options');
+    }
+    const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
+    checkbox().click();
+    await tick();
+    await click('Tasks');
+    expect(checkbox().checked).toBe(false);
+    checkbox().click();
+    await tick();
+    await click('Sessions (1)');
+    expect(checkbox().checked).toBe(true);
+    expect(button('Tasks (1)')).toBeDefined();
+    expect(document.body.textContent).toContain('Unpark after archiving: 1 session and 1 task.');
+    await click('Park until archived');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({
+      op: 'park',
+      sessionId: 'Review',
+      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: ['Build'] },
+    });
+  });
+
   it('parks until another session in the same task is archived', async () => {
     add('Review', 'waiting', 1, { task });
     add('Build', 'working', 2, { task });
@@ -297,14 +328,36 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Sibling');
     rotation.snapshot.archives.push({ id: 'countdown', sessionIds: ['Other', 'Sibling'], by: 'Sam', scope: 'task', held, deadline: Date.now() + 12_000 });
     await render();
-    expect(document.body.textContent).toMatch(/Sam.*Archiving entire task/);
+    expect(document.body.textContent).toContain('Sam wants to archive the entire task “History export”');
     expect(document.body.textContent).not.toContain('Archive session');
     await click(held ? 'Resume' : 'Hold');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: held ? 'resume' : 'hold' });
-    await click('Cancel');
+    await click('Keep open');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'cancel' });
     await click('Archive now');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: 'now' });
+  });
+
+  it('keeps another session’s shared archive separate from the current desktop completion', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'done', 5, { task });
+    add('Draft labels', 'done', 4);
+    sessionRegistry.switchTo('Current');
+    rotation.snapshot.archives.push({ id: 'other', sessionIds: ['Draft labels'], by: 'Maya', scope: 'session', held: true, deadline: Date.now() + 10_000 });
+    await render();
+    const pending = document.querySelector('[aria-label="Pending archive"]')!;
+    expect(pending.textContent).toContain('Maya wants to archive the session “Draft labels”');
+    expect(pending.textContent).toContain('Paused');
+    await click('Keep open');
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'other', action: 'cancel' });
+    const completion = document.querySelector('[aria-label="Session completion"]')!;
+    expect(completion.textContent).toContain('Marked done');
+    expect(completion.textContent).not.toContain(task.name);
+    expect(completion.querySelector('label')?.textContent).toContain('Archive this session after next reply');
+    await click('Archive entire task (2 sessions)');
+    expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', scope: 'task', sessionId: 'Current', token: task.token }));
+    await click('Resume');
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'control', id: 'other', action: 'resume' });
   });
 
   it.each([true, false])('focuses Archive session and tabs to the composer on desktop (automatic: %s)', async (automatic) => {
@@ -325,7 +378,9 @@ describe('session rotation', () => {
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
     button('Archive session').dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(false);
-    button('Archive entire task (2 sessions)').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    const afterReply = document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')!;
+    afterReply.focus();
+    afterReply.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(document.querySelector('#session-composer'));
 
     sessionRegistry.switchTo('Last', { automatic });
@@ -343,6 +398,73 @@ describe('session rotation', () => {
     await tick();
     expect(button('Archive entire task')).toBeTruthy();
     expect(document.activeElement).toBe(composer);
+  });
+
+  it('keeps archive after reply checked while drafting and sends it only with that follow-up', async ({ onTestFinished }) => {
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4);
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const checkbox = document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')!;
+    checkbox.click();
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    composer.value = 'One last edit';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(checkbox.isConnected && checkbox.checked).toBe(true);
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick();
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit', archiveAfterReplyRevision: 'observed' }));
+    expect(composer.value).toBe('');
+    expect(document.body.textContent).not.toContain('Marked done');
+    expect(document.body.textContent).not.toContain('Archive session');
+    expect(checkbox.isConnected).toBe(false);
+    add('Other', 'waiting', 1);
+    sessionRegistry.switchTo('Other');
+    await tick();
+    rotation.snapshot.rows[0].revision = 'new-completion';
+    sessionRegistry.switchTo('Finished');
+    await tick();
+    expect(button('Archive session')).toBeTruthy();
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')?.checked).toBe(false);
+  });
+
+  it('restores Done actions when a rejected follow-up is cleared', async ({ onTestFinished }) => {
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4);
+    sessionRegistry.sessions.Finished.chat = { participants: ['Ada'], pending: [] };
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    composer.value = 'Try again';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(connection.send).mockImplementation(async (command) => {
+      if (command.type !== 'submit_chat_message') {
+        return { id: 'ok', success: true };
+      }
+      await pending.promise;
+      return { id: 'rejected', success: false, error: 'Rejected' };
+    });
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick();
+    expect(composer.value).toBe('');
+    expect(document.body.textContent).not.toContain('Marked done');
+    pending.resolve();
+    await vi.waitFor(() => expect(composer.value).toBe('Try again'));
+    composer.value = '';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Archive session')).toBeTruthy();
   });
 
   it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {
@@ -409,8 +531,27 @@ describe('session rotation', () => {
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
     await click('Park session');
-    await click('Park');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
+  });
+
+  it('schedules from another row with Enter without switching transcripts', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'waiting', 1);
+    add('Source', 'working', 2);
+    sessionRegistry.switchTo('Current');
+    await render((await import('./RotationRail.svelte')).default);
+    button('Source').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
+    await tick();
+    await click('Schedule follow-up');
+    const input = document.querySelector<HTMLTextAreaElement>('[aria-label="Follow-up prompt"]')!;
+    input.value = 'Review implementation';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await tick();
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'follow_up', sessionId: 'Source', message: 'Review implementation' });
+    expect(sessionRegistry.viewedSessionId).toBe('Current');
+    expect(rotation.select).not.toHaveBeenCalled();
   });
 
   it('copies a session file from its desktop menu', async () => {
@@ -480,11 +621,19 @@ describe('session rotation', () => {
     expect(rotation.openOverview).not.toHaveBeenCalled();
   });
 
-  it('omits the desktop Live shortcut when already on the overview', async () => {
+  it('starts desktop Live with a collapsible queue and no redundant Live shortcut', async () => {
     mobile.mockReturnValue(false);
+    add('Review', 'waiting', 2);
     rotation.idle = true;
     await render((await import('./RotationRail.svelte')).default);
     expect(document.querySelector('[aria-label="Live overview"]')).toBeNull();
+    expect(document.querySelector('[data-rotation-row]')).toBeNull();
+    await click('Show work queue');
+    expect(button('Review')).toBeDefined();
+    await click('Hide work queue');
+    expect(document.querySelector('[data-rotation-row]')).toBeNull();
+    await click('New…');
+    expect(launcher).toHaveBeenCalledOnce();
   });
 
   it('keeps the empty Live prompt and New action outside mobile navigation', async () => {
@@ -498,7 +647,7 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
-  it('keeps parked sessions inline without duplicating queue actions in the mobile Live header', async () => {
+  it('omits parked sessions and duplicate queue actions from mobile Live', async () => {
     add('Busy', 'working', 8);
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
@@ -507,9 +656,7 @@ describe('session rotation', () => {
     expect(header.textContent).toContain('You’re caught up');
     expect(header.textContent).not.toContain('New…');
     expect(document.body.textContent).toMatch(/1\s+session\b/);
-    expect(document.body.textContent).toMatch(/Parked.*Later/);
-    await click('Later');
-    expect(rotation.select).toHaveBeenCalledWith('Later');
+    expect(document.body.textContent).not.toMatch(/Parked|Later/);
   });
 
   it('leaves Open next to the queue bar while monitoring work on mobile', async () => {

@@ -118,6 +118,12 @@ export class CodemodeCalls {
     return false;
   }
 
+  runningSnapshot(): Array<PimoteCodemodeExecution> {
+    return [...this.executions.values()].flatMap(({ toolCallId, running, calls }) =>
+      running && calls.size ? [{ toolCallId, calls: [...calls.values()].map(({ row: { details: _details, ...preview } }) => preview) }] : [],
+    );
+  }
+
   snapshot(messages: ReadonlyArray<PimoteAgentMessage>): Array<PimoteCodemodeExecution> {
     if (this.executions.size === 0) {
       return [];

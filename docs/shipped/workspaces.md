@@ -6,6 +6,8 @@ Folders organize workspaces. A **workspace** is where you start or resume a [ses
 
 Press **/** or focus **Search or ask Manager**. Typing filters tasks, workspaces, sessions and apps in place. **↑** and **↓** select a result; **Enter** opens the selection. With text but no selection, **Enter** sends your question to Manager, even when there are matches. Use **Shift+Enter** for a newline. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
 
+If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
+
 **Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. The expanded session count includes closed, non-archived conversations too. Primary counts exclude task checkouts. The queue shows only your open sessions.
 
 **Mod+K** opens a separate launcher. Use **#** for workspaces, **@** for sessions, or **>** for commands. Selecting a session resumes it. Selecting a workspace starts a new session there. Use **Actions** or **→** to [start a task](tasks.md#start-a-task) instead.

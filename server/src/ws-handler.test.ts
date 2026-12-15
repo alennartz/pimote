@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
 import type { ClientRegistry, WsWorkspaceRegistry, WsRepoIndex, WsServerDependencies, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
-import { sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import { PimoteSessionManager, sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
 import { publishSubagentEvent, sendObserverEvent } from './session-slot.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import { WorkspaceListing } from './workspace-listing.js';
@@ -320,7 +320,7 @@ function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null 
   });
   mockSurfaceBindings.set(slot, { session: slot.session, buffer: slot.sessionState.eventBuffer });
   slot.sessionSurface.subscribe((event) => sendSlotEvent(slot, event));
-  void slot.sessionSurface.initialize();
+  void slot.sessionSurface.ensureInitialized();
 }
 
 class MockSessionManagerRef {
@@ -760,6 +760,132 @@ describe('task workspace transport', () => {
     expect(findResponse(sent, 'wrong-path')).toMatchObject({ success: false });
     expect(findResponse(sent, 'busy')).toMatchObject({ success: false });
     expect(slot.observers.size).toBe(0);
+  });
+});
+
+describe('windowed transcript attachment', () => {
+  function conversation() {
+    const slot = createMockSlot({ id: 'history', eventBuffer: new EventBuffer(20) });
+    const entries: ReturnType<typeof slot.session.sessionManager.getBranch> = Array.from({ length: 100 }, (_, i) => ({
+      id: `${i}`,
+      parentId: i ? `${i - 1}` : null,
+      timestamp: '2026-01-01T00:00:00Z',
+      type: 'message',
+      message: { role: 'user', content: `body-${i}`, timestamp: i },
+    }));
+    Object.assign(slot.session.sessionManager, {
+      getBranch: (leaf = '99') => entries.slice(0, Number(leaf) + 1),
+      getEntry: (id: string) => entries[Number(id)],
+      getLeafId: () => '99',
+      buildContextEntries: () => {
+        throw new Error('unexpected full projection');
+      },
+    });
+    const sessions = new Map([['history', slot]]);
+    const tab = createTestHandler('reader', { sessions });
+    const send = async (id: string, command: Record<string, unknown>) => {
+      await tab.handler.handleMessage(JSON.stringify({ id, sessionId: 'history', ...command }));
+      return findResponse(tab.sent, id);
+    };
+    return { ...tab, slot, send };
+  }
+
+  it('attaches with a bounded tail, serves distant reads only after attachment and delivers light live messages', async () => {
+    const { sent, send, slot } = conversation();
+    const lookup = { type: 'get_transcript_window', query: { anchor: { kind: 'around', entryId: '5' }, count: 1 } };
+    expect(await send('early', lookup)).toMatchObject({ success: false });
+    expect(await send('open', { type: 'open_session', transcript: { initial: { anchor: { kind: 'tail' }, count: 1 } } })).toMatchObject({ success: true });
+    expect(findEvents(sent, 'transcript_sync')).toMatchObject([{ leafId: '99', window: { entries: [{ id: '99' }] } }]);
+    expect(JSON.stringify(sent)).not.toContain('body-98');
+    expect(await send('jump', lookup)).toMatchObject({ success: true, data: { entries: [{ id: '5' }] } });
+    expect(await send('content', { type: 'get_entry_content', entryIds: ['6'] })).toMatchObject({
+      success: true,
+      data: { entries: [{ id: '6', message: { content: [{ text: 'body-6' }] } }] },
+    });
+    expect(await send('invalid', { ...lookup, query: { anchor: { kind: 'tail' }, count: -1 } })).toMatchObject({ success: false });
+    sendSlotEvent(slot, {
+      type: 'message_end',
+      sessionId: 'history',
+      cursor: 5,
+      timestamp: new Date().toISOString(),
+      message: { role: 'assistant', entryId: '100', content: [{ type: 'thinking', text: 'hidden'.repeat(10_000) }] },
+    });
+    expect(JSON.stringify(sent)).not.toContain('hidden'.repeat(9000));
+    expect(findEvents(sent, 'message_end').at(-1)?.message.deferred).toBe(true);
+  });
+
+  it('keeps a streaming baseline and finalized previews separate from a simultaneous full observer', async () => {
+    const { slot, sent, send, sessions, clientRegistry } = conversation();
+    const legacy = createTestHandler('desktop', { sessions, clientRegistry });
+    const session = mockSessionFixture(slot);
+    session.isStreaming = true;
+    const pending = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'In flight' }] };
+    Object.assign(session.state!, { streamingMessage: pending, pendingToolCalls: new Set(['read-1']) });
+    await send('attach', { type: 'open_session', transcript: {} });
+    expect(findEvents(sent, 'transcript_sync')[0]).toMatchObject({ streamingMessage: { content: [{ text: 'In flight' }] }, runningToolCallIds: ['read-1'] });
+    slot.session.sessionManager.buildContextEntries = () => slot.session.sessionManager.getBranch();
+    await legacy.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'history', id: 'desktop' }));
+    const text = 'wide output'.repeat(10_000);
+    const base = { sessionId: 'history', timestamp: new Date().toISOString() };
+    sendSlotEvent(slot, { ...base, type: 'tool_execution_start', cursor: 11, toolCallId: 'w', toolName: 'write', args: { content: text } });
+    sendSlotEvent(slot, { ...base, type: 'presentation_update', toolCallId: 'w', final: true, ops: [{ op: 'append', path: ['output'], text }] });
+    sendSlotEvent(slot, { ...base, type: 'agent_end', cursor: 12, messageEntryIds: ['a', 'b'] });
+    expect(JSON.stringify(sent)).not.toContain(text);
+    expect(findEvents(sent, 'agent_end')[0].messageEntryIds).toBeUndefined();
+    expect(findEvents(legacy.sent, 'agent_end')[0].messageEntryIds).toEqual(['a', 'b']);
+    expect(findEvents(legacy.sent, 'tool_execution_start')[0].args).toEqual({ content: text });
+    expect(findEvents(legacy.sent, 'full_resync')[0].messages).toHaveLength(100);
+  });
+
+  it('replays lightweight finals, pending UI and the requested window independently', async () => {
+    const { sent, send, slot } = conversation();
+    const buffer = slot.sessionState.eventBuffer;
+    const position = { lastReplayId: buffer.replayId, lastCursor: buffer.currentCursor };
+    const question = { type: 'extension_ui_request', sessionId: 'history', requestId: 'confirm', method: 'confirm', title: 'Proceed?' } as const;
+    const answer = waitForSlotUiResponse(slot, question.requestId, question);
+    const text = 'tool details'.repeat(30_000);
+    buffer.onEvent({ type: 'tool_execution_end', toolCallId: 'call', toolName: 'read', result: text, isError: false }, 'history', () => {});
+    buffer.onEvent(
+      { type: 'message_end', message: { role: 'toolResult', toolName: 'read', toolCallId: 'call', timestamp: 1, content: [{ type: 'text', text }], isError: false } },
+      'history',
+      () => {},
+    );
+    expect(await send('resume', { type: 'open_session', ...position, transcript: { initial: { anchor: { kind: 'previous', role: 'user' }, count: 1 } } })).toMatchObject({
+      success: true,
+    });
+    expect(findEvents(sent, 'buffered_events')[0].events).toContainEqual(expect.objectContaining({ type: 'message_end', message: expect.objectContaining({ deferred: true }) }));
+    expect(findEvents(sent, 'transcript_sync')[0].window?.anchorId).toBe('99');
+    expect(JSON.stringify(sent)).not.toContain(text);
+    expect(findEvents(sent, 'extension_ui_request')).toContainEqual(question);
+    await send('answer', { type: 'extension_ui_response', requestId: 'confirm', confirmed: true });
+    await expect(answer).resolves.toBe(true);
+  });
+
+  it('does not refresh a detached observer after asynchronous extension reload', async () => {
+    const { sent, send, slot } = conversation();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockSessionFixture(slot).reload = () => pending;
+    await send('open', { type: 'open_session', transcript: {} });
+    const reload = send('reload', { type: 'prompt', message: '/reload' });
+    await send('detach', { type: 'detach_session' });
+    expect(slot.observers.has('reader')).toBe(false);
+    release();
+    expect(await reload).toMatchObject({ success: true });
+    expect(findEvents(sent, 'transcript_sync')).toHaveLength(1);
+    expect(findEvents(sent, 'full_resync')).toEqual([]);
+  });
+
+  it('recovers without history on stale replay and after navigation', async () => {
+    const { sent, send, slot } = conversation();
+    expect(await send('open', { type: 'open_session', transcript: {}, lastReplayId: 'expired', lastCursor: 42 })).toMatchObject({ success: true });
+    await slot.observers.get('reader')!.onSessionReset!(slot, { kind: 'unchanged' }, true, {});
+    expect(findEvents(sent, 'transcript_sync')).toHaveLength(2);
+    expect(findEvents(sent, 'connection_restored')).toHaveLength(1);
+    expect(findEvents(sent, 'full_resync')).toHaveLength(0);
+    expect(JSON.stringify(sent)).not.toContain('body-');
   });
 });
 
@@ -1771,6 +1897,40 @@ describe('observer command boundary', () => {
     expect(findEvents(second.sent, 'session_closed')).toEqual([]);
     first.handler.cleanup();
     expect([...slot.observers.keys()]).toEqual(['b']);
+  });
+
+  it('detaches an expired draft only after bash dispatch and execution finish, without closing its runtime', async () => {
+    const manager = await PimoteSessionManager.create({ roots: [], managerRoot: '/tmp/manager', port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
+    const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
+    const sessions = new Map([['session-1', slot]]);
+    let finish!: () => void;
+    const running = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const execute = vi.fn(async () => {
+      await running;
+      return { output: 'finished', exitCode: 0, cancelled: false, truncated: false };
+    });
+    mockSessionFixture(slot).executeBash = execute;
+    const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(), canExpireDraft: () => true };
+    const ctx = createTestHandler('a', { sessions, rotation });
+    ctx.sessionManager.canArchive = manager.canArchive.bind(manager);
+    await open(ctx);
+    const expire = () => ctx.handler.handleMessage(JSON.stringify({ type: 'expire_draft', sessionId: 'session-1', id: 'expire' }));
+    try {
+      const bash = ctx.handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bang', sessionId: 'session-1', command: 'sleep 1', excludeFromContext: true }));
+      await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+      await expire();
+      expect(slot.observers.has('a')).toBe(true);
+      finish();
+      await bash;
+      expect(findResponse(ctx.sent, 'bang')).toMatchObject({ success: true, data: { result: { output: 'finished' } } });
+      await expire();
+      expect(slot.observers.has('a')).toBe(false);
+      expect(sessions.get('session-1')).toBe(slot);
+    } finally {
+      await manager.dispose();
+    }
   });
 
   it('treats detach_session as a pre-attach no-op', async () => {

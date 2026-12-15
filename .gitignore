@@ -1,5 +1,6 @@
 node_modules/
 .eslintcache
+.vitest/
 dist/
 tsconfig.tsbuildinfo
 .artifacts/

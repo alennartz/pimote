@@ -9,13 +9,10 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { rotationView, type Entry, type Panel } from './rotation-view.js';
-  import RotationGroups from './RotationGroups.svelte';
-  import RotationPanel from './RotationPanel.svelte';
+  import { rotationView, type Entry } from './rotation-view.js';
   import { agentGrid } from './agent-grid.js';
-  import WorkingSession from './WorkingSession.svelte';
+  import AgentTile from './AgentTile.svelte';
 
-  let panel = $state<Panel | null>(null);
   const view = $derived(rotationView());
   const drafts = $derived(view.groups.draft.filter((entry) => entry.row));
   const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? drafts[0]);
@@ -36,18 +33,12 @@
   const mobileQueue = $derived(mobile && count > 0);
   const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
 
-  // Aim for landscape tiles. Give busier rows proportionally more height so
-  // every agent gets the same area, even when the last row has fewer tiles.
-  const layout = $derived.by(() => {
-    if (width < 560) {
-      return { tracks: `repeat(${count}, minmax(150px, 1fr)) / minmax(0, 1fr)`, spans: agents.map(() => 1) };
-    }
-    const minWidth = height / count >= 96 ? 224 : 168;
-    const minRows = Math.ceil(count / Math.max(1, Math.floor(width / minWidth)));
-    const idealRows = count === 2 && width >= height ? 1 : Math.round(Math.sqrt((1.4 * count * height) / Math.max(width, 1)));
-    const rows = Math.max(1, minRows, Math.min(count, idealRows, Math.floor(height / 84)));
-    return agentGrid(count, rows, 84);
-  });
+  const layout = $derived(
+    agentGrid(count, width, height, {
+      minWidth: width < 560 ? width : height / count >= 96 ? 224 : 168,
+      minHeight: width < 560 ? 150 : 84,
+    }),
+  );
 </script>
 
 {#snippet backButton()}
@@ -108,18 +99,12 @@
     <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
       {#each agents as { entry, nodes }, i (entry.id)}
         <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
-          <WorkingSession {entry} {nodes} />
+          <AgentTile {entry} {nodes} />
         </div>
       {/each}
     </section>
   {/if}
-  {#if mobile && view.groups.parked.length}
-    <div class="parked border-border border-t text-left">
-      <RotationGroups {view} groups={['parked']} surface="bg-background" menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
-    </div>
-  {/if}
 </div>
-<RotationPanel {view} bind:panel />
 
 <style>
   .rotation-idle {
@@ -139,9 +124,6 @@
   }
   .rotation-idle:not(.monitor) p {
     margin-bottom: 16px;
-  }
-  .parked {
-    margin-top: 20px;
   }
   .monitor {
     display: flex;
@@ -179,12 +161,6 @@
   }
   .tile {
     padding: 5px;
-  }
-  .monitor .parked {
-    margin: 0;
-    padding: 0 8px 8px;
-    max-height: 24%;
-    overflow-y: auto;
   }
   @media (width < 768px) {
     .monitor .queue {

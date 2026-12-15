@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
@@ -14,7 +15,7 @@
   const current = $derived(view.current);
   let panel = $state<Panel | null>(null);
   const icon =
-    'text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring aria-pressed:bg-primary aria-pressed:text-primary-foreground flex size-8 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none';
+    'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-ring aria-pressed:bg-primary/10 aria-pressed:text-primary flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none';
 </script>
 
 {#if current?.row}
@@ -44,7 +45,7 @@
       {#if row.locked}<Lock class="mt-1.5 size-[18px]" />{:else}<LockOpen class="mt-1.5 size-[18px]" />{/if}
     </button>
   {:else}
-    <div data-rotation-controls class="bg-popover border-border z-10 flex items-center gap-0.5 rounded-full border p-0.5 shadow-sm">
+    <div data-rotation-controls class="flex shrink-0 items-center gap-2">
       <button
         type="button"
         class={icon}
@@ -58,7 +59,28 @@
       {#if row.park}
         <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={() => toggleParking(row)}><Clock size={16} /></button>
       {:else}
-        <button type="button" class={icon} aria-label="Park session" title="Park session" onclick={() => (panel = { kind: 'park', id: entry.id })}><Clock size={16} /></button>
+        <div class="flex items-center">
+          <button
+            type="button"
+            class="{icon} rounded-r-none"
+            aria-label="Park session"
+            title="Park until I unpark"
+            onclick={() => void rotation.act({ op: 'park', sessionId: entry.id, park: { kind: 'manual' } })}
+          >
+            <Clock size={16} />
+          </button>
+          <button
+            type="button"
+            class="{icon} border-border w-6 rounded-l-none border-l"
+            aria-label="Parking options"
+            title="Parking options"
+            aria-haspopup="dialog"
+            aria-expanded={panel?.kind === 'park'}
+            onclick={() => (panel = { kind: 'park', id: entry.id })}
+          >
+            <ChevronDown size={14} />
+          </button>
+        </div>
       {/if}
     </div>
   {/if}

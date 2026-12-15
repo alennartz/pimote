@@ -1,5 +1,7 @@
 # Bug: Pimote contact-card action button not rendered on Google Contacts
 
+**Closed:** Pimote no longer syncs system Contacts or exposes a contact-card call action. Assistant App Actions remain independent of Contacts.
+
 **Surface:** Android client — system Contacts app (Google Contacts, Play-distributed)
 **First observed device:** Pixel 8, Android 16 build CP1A.260405.005, Google Contacts stock
 **Severity:** Functional — one of the three intended surfaces for project calling does not work in practice; voice and dialer name-search still function so the topic ships, but the contact-card surface is dead on this device.

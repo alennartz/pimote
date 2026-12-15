@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent } from '@pimote/shared';
-  import { isInlineVisual } from '@pimote/shared';
+  import { isEmbeddedVisual, isInlineVisual } from '@pimote/shared';
+  import { resolve } from '$app/paths';
   import NativeVisual from './NativeVisual.svelte';
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
-  import { askUserPromptFromArgs, formatToolDuration, legacyAskUserOutcome, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { askUserPromptFromArgs, formatToolDuration, isFileTool, legacyAskUserOutcome, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Wrench from '@lucide/svelte/icons/wrench';
@@ -58,8 +59,8 @@
   let question = $derived(isCompleted && !failed ? questionFromToolData(resultData) : undefined);
   let questionPrompt = $derived(toolName === 'ask_user' ? askUserPromptFromArgs(content.args) : undefined);
   let effectiveDurationMs = $derived(content.durationMs ?? durationMs);
-  let durationSuffix = $derived(effectiveDurationMs === undefined ? '' : ` · ${formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : '')}`);
-  let isWriting = $derived(isCodemode && streaming && !inProgress && !isCompleted);
+  let durationText = $derived(effectiveDurationMs === undefined ? '' : formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : ''));
+  let isWriting = $derived(streaming && !inProgress && !isCompleted);
   let resultImages = $derived(toolResultImages(toolName, content.type === 'tool_result' ? content.images : images, isResult ? undefined : data));
   let hasReadImages = $derived(toolName === 'read' && resultImages.length > 0);
   let resultValue = $derived(isResult ? content.result : completed || result !== undefined ? result : partialResult);
@@ -97,10 +98,12 @@
   }
 
   let toolDetail = $derived.by(() => {
+    if (expanded && content.args && !isFileTool(toolName)) return '';
+    if (toolName === 'pimote_render' && isCompleted && !failed && isEmbeddedVisual(resultData)) return resultData.visual.title;
     const args = content.args;
     if (!args || typeof args !== 'object') return '';
     const a = args as Record<string, unknown>;
-    if ((toolName === 'read' || toolName === 'write' || toolName === 'edit') && typeof a.path === 'string') {
+    if (isFileTool(toolName) && typeof a.path === 'string') {
       return shortenPath(a.path, sessionRegistry.viewed?.workspacePath ?? '');
     }
     if (toolName === 'bash' && typeof a.command === 'string') {
@@ -124,20 +127,12 @@
 {:else if question || questionPrompt}
   <QuestionResult title={question?.title ?? questionPrompt?.title ?? ''} options={questionPrompt?.options} outcome={questionOutcome} pending={!isCompleted} {failed} />
 {:else}
-  <div
-    class="tool-block"
-    bind:this={rootEl}
-    class:tool-codemode={isCodemode}
-    class:tool-result={isResult}
-    class:tool-completed={isCompleted}
-    class:tool-error={isError}
-    class:in-progress={inProgress}
-  >
-    <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+  <div class="tool-block" bind:this={rootEl} class:tool-result={isResult} class:tool-completed={isCompleted} class:tool-error={failed} class:in-progress={inProgress}>
+    <button type="button" class="tool-header transcript-disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
       <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
       {#if inProgress || isWriting}
         <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-      {:else if isCompleted && isError}
+      {:else if isCompleted && failed}
         <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
       {:else if isCompleted}
         <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
@@ -149,20 +144,28 @@
       {/if}
       <span class="tool-name">{toolName}</span>
       {#if toolDetail}
-        <span class="tool-detail">{toolDetail}</span>
+        <span class="tool-detail" title={toolDetail}>{toolDetail}</span>
       {/if}
       {#if isWriting || inProgress || isCompleted}
         <span class="tool-status">
           {#if isWriting}
-            Writing script
+            {isCodemode || toolName === 'bash' ? 'Writing script' : 'Preparing…'}
           {:else if inProgress}
             {isCodemode ? 'Running' : 'running…'}
           {:else}
-            {isCodemode ? (isError ? 'Error' : 'Completed') : 'completed'}{durationSuffix}
+            {#if failed}
+              Error{durationText ? ` · ${durationText}` : ''}
+            {:else}
+              <span class="sr-only">{isCodemode ? 'Completed' : 'completed'}{durationText ? ' · ' : ''}</span>{durationText}
+            {/if}
           {/if}
         </span>
       {/if}
     </button>
+
+    {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'sessionId' in resultData && typeof resultData.sessionId === 'string'}
+      <a class="ml-6 text-sm underline" href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(resultData.sessionId) })}>Open Manager session</a>
+    {/if}
 
     <ToolCallBody
       name={toolName}
@@ -170,6 +173,8 @@
       argumentText={content.text}
       streaming={streaming && !isCompleted}
       {inProgress}
+      {failed}
+      hasCalls={!!codemodeCalls?.length}
       {expanded}
       result={resultValue}
       {data}
@@ -182,33 +187,6 @@
 <style>
   .tool-block {
     margin: 0.25em 0;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-
-  .tool-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 6px 10px;
-    background: var(--surface-raised);
-    color: var(--muted-foreground);
-    font-size: 0.8rem;
-    cursor: pointer;
-    border: none;
-    text-align: left;
-    transition: background-color 0.15s;
-  }
-
-  .tool-header:hover {
-    background: var(--surface-hover);
-  }
-
-  .tool-header:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
   }
 
   .tool-header :global(.tool-chevron) {
@@ -220,7 +198,11 @@
   }
 
   .tool-name {
-    flex-shrink: 0;
+    min-width: 0;
+    overflow: hidden;
+    max-width: 60%;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-family: var(--font-mono, 'JetBrains Mono Variable', monospace);
     font-variant-ligatures: none;
     font-weight: 500;
@@ -243,7 +225,7 @@
     flex-shrink: 0;
     margin-left: auto;
     font-size: 0.75rem;
-    font-style: italic;
+    padding-inline-end: 6px;
     opacity: 0.7;
   }
 
@@ -251,30 +233,27 @@
     color: var(--muted-foreground);
   }
 
-  .in-progress .tool-header {
-    background: var(--surface-raised);
-  }
-
-  .tool-completed:not(.tool-error) .tool-header :global(svg) {
+  .tool-completed .tool-header :global(.tool-icon-success) {
     color: var(--status-connected);
   }
 
-  .tool-completed.tool-error .tool-header :global(svg) {
+  .tool-completed .tool-header :global(.tool-icon-error) {
     color: var(--destructive);
   }
 
-  .tool-codemode {
-    border-radius: 8px;
+  .tool-block > :global(.tool-content) {
+    padding-block-start: 4px;
+    padding-inline-start: var(--transcript-indent, 20px);
   }
 
-  .tool-codemode .tool-header {
-    min-height: 2.375rem;
-    padding: 6px 12px 6px 10px;
+  .in-progress .tool-status,
+  .in-progress .tool-header :global(svg:not(.tool-chevron)) {
+    color: var(--status-active);
+    opacity: 1;
   }
 
-  @media (min-width: 641px) {
-    .tool-codemode .tool-header {
-      min-height: 2.125rem;
-    }
+  .tool-error .tool-status {
+    color: var(--destructive);
+    opacity: 1;
   }
 </style>

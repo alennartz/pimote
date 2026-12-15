@@ -10,12 +10,14 @@
   import { connection } from '#lib/stores/connection.svelte.js';
   import InviteToChatDialog from './InviteToChatDialog.svelte';
   import RotationActions from './RotationActions.svelte';
+  import ScheduleFollowUp from './ScheduleFollowUp.svelte';
   import RotationGroups from './RotationGroups.svelte';
   import RotationParking from './RotationParking.svelte';
   import { toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
 
   let { view, panel = $bindable(), onBar = false }: { view: View; panel: Panel | null; onBar?: boolean } = $props();
   let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
+  let followUp = $state.raw<Entry | null>(null);
   let deleting = $state.raw<Entry | null>(null);
   let deleteError = $state('');
   let busy = $state(false);
@@ -114,6 +116,10 @@
             invitation = { sessionId: entry.id, users };
             dismiss();
           }}
+          followUp={() => {
+            followUp = entry;
+            dismiss();
+          }}
           confirmDelete={() => {
             deleteError = '';
             deleting = entry;
@@ -186,6 +192,9 @@
   {/if}
 {/if}
 
+{#if followUp}
+  <ScheduleFollowUp entry={followUp} dismiss={() => (followUp = null)} />
+{/if}
 {#if invitation}
   <InviteToChatDialog {...invitation} onClose={() => (invitation = null)} />
 {/if}

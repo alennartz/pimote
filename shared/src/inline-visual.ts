@@ -10,6 +10,10 @@ export type InlineVisual = { title: string; unit?: string } & (
   { type: 'metrics'; items: Array<VisualItem> } | { type: 'bar' | 'line'; items: Array<VisualItem & { value: number }> }
 );
 
+export function isEmbeddedVisual(value: unknown): value is { ref: string; visual: InlineVisual } {
+  return !!value && typeof value === 'object' && 'ref' in value && typeof value.ref === 'string' && 'visual' in value && isInlineVisual(value.visual);
+}
+
 function label(value: unknown, limit: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && Array.from(value).length <= limit;
 }

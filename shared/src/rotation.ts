@@ -1,5 +1,21 @@
 export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done';
-export type RotationPark = { kind: 'manual' } | { kind: 'until'; at: number } | { kind: 'tasks'; taskIds: Array<string> } | { kind: 'sessions'; sessionIds: Array<string> };
+export type RotationPark =
+  | { kind: 'manual' }
+  | { kind: 'until'; at: number }
+  | { kind: 'tasks'; taskIds: Array<string> }
+  | { kind: 'sessions'; sessionIds: Array<string> }
+  | { kind: 'mixed'; sessionIds: Array<string>; taskIds: Array<string> };
+
+export function archivePark(sessionIds: Array<string>, taskIds: Array<string>): RotationPark | undefined {
+  if (sessionIds.length && taskIds.length) {
+    return { kind: 'mixed', sessionIds, taskIds };
+  }
+  if (sessionIds.length) {
+    return { kind: 'sessions', sessionIds };
+  }
+  return taskIds.length ? { kind: 'tasks', taskIds } : undefined;
+}
+
 export interface RotationFact {
   phase: RotationPhase;
   since: number;
@@ -9,6 +25,7 @@ export interface RotationRow extends RotationFact {
   sessionId: string;
   workspacePath: string;
   park?: RotationPark;
+  followUp?: string;
   locked?: boolean;
   task?: { id: string; name: string; remaining: number; allDone: boolean; token: string };
 }
@@ -20,7 +37,7 @@ export interface RotationArchive {
   deadline: number;
   held: boolean;
 }
-export const defaultAdvanceDelay = 3;
+export const defaultAdvanceDelay = 0;
 export function isAdvanceDelay(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 60;
 }
@@ -54,8 +71,9 @@ export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
   | { op: 'preferences'; costBands: CostBands; enabled?: boolean; delaySeconds?: number }
   | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
+  | { op: 'follow_up'; sessionId: string; message: string }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
-  | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
+  | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string; preserveToken?: string }
   | { op: 'control'; id: string; action: 'hold' | 'resume' | 'cancel' | 'now' };
 interface RotationFields {
   kind?: unknown;
@@ -63,6 +81,7 @@ interface RotationFields {
   taskIds?: unknown;
   sessionIds?: unknown;
   op?: unknown;
+  message?: unknown;
   sessionId?: unknown;
   id?: unknown;
   revision?: unknown;
@@ -74,6 +93,7 @@ interface RotationFields {
   locked?: unknown;
   leaving?: unknown;
   token?: unknown;
+  preserveToken?: unknown;
   park?: unknown;
 }
 function record(value: unknown): value is RotationFields {
@@ -81,6 +101,10 @@ function record(value: unknown): value is RotationFields {
 }
 function identifier(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 512;
+}
+
+function dependencyIds(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.length > 0 && value.length <= 100 && value.every(identifier);
 }
 
 export function isRotationPark(value: unknown): value is RotationPark {
@@ -94,10 +118,11 @@ export function isRotationPark(value: unknown): value is RotationPark {
     case 'until':
       return keys === 2 && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at > 0 && value.at <= 8_640_000_000_000_000;
     case 'sessions':
-    case 'tasks': {
-      const ids = value.kind === 'sessions' ? value.sessionIds : value.taskIds;
-      return keys === 2 && Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every(identifier);
-    }
+      return keys === 2 && dependencyIds(value.sessionIds);
+    case 'tasks':
+      return keys === 2 && dependencyIds(value.taskIds);
+    case 'mixed':
+      return keys === 3 && dependencyIds(value.sessionIds) && dependencyIds(value.taskIds);
     default:
       return false;
   }
@@ -117,6 +142,8 @@ export function isRotationAction(value: unknown): value is RotationAction {
       return typeof value.enabled === 'boolean' && (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds));
     case 'lock':
       return identifier(value.sessionId) && typeof value.locked === 'boolean' && (value.leaving === undefined || (value.leaving === true && !value.locked));
+    case 'follow_up':
+      return identifier(value.sessionId) && typeof value.message === 'string' && value.message.trim().length > 0 && value.message.length <= 32_000;
     case 'park':
       return identifier(value.sessionId) && (value.park === null || isRotationPark(value.park));
     case 'control':
@@ -126,6 +153,7 @@ export function isRotationAction(value: unknown): value is RotationAction {
         identifier(value.sessionId) &&
         typeof value.revision === 'string' &&
         value.revision.length <= 512 &&
+        (value.preserveToken === undefined || (value.scope === 'task' && identifier(value.preserveToken))) &&
         (value.scope === 'task' ? identifier(value.token) : value.scope === 'session' && (value.token === undefined || identifier(value.token)))
       );
     default:
@@ -138,4 +166,4 @@ export type RotationEvent =
   | { type: 'rotation_restore'; sourceId: string }
   | { type: 'rotation_changed' }
   | { type: 'rotation_advance'; sourceId: string; reason: 'dispatch' | 'archive' | 'unlock' | 'park' }
-  | { type: 'rotation_error'; message: string };
+  | { type: 'rotation_error'; message: string; retry?: { taskName: string; action: Extract<RotationAction, { op: 'archive' }> } };

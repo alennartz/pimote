@@ -4,8 +4,11 @@
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
-  import { defaultCostBands, recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
-  import AgentSnapshot from './AgentSnapshot.svelte';
+  import { recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
+  import AgentTile from './AgentTile.svelte';
+  import { agentGrid } from './agent-grid.js';
+  import LiveAgentFeed from './LiveAgentFeed.svelte';
+  import { sessionPrice } from '#lib/session-price.js';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
@@ -13,7 +16,26 @@
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
 
-  let { entry, node, descendants = 0 }: { entry: Entry; node?: SubagentNodeSnapshot; descendants?: number } = $props();
+  let { entry, node, nodes }: { entry: Entry; node?: SubagentNodeSnapshot; nodes: SubagentNodeSnapshot[] } = $props();
+  const depth = $derived(node?.path.length ?? 0);
+  const children = $derived(nodes.filter((child) => child.path.length === depth + 1));
+  const branches = $derived(
+    Map.groupBy(
+      nodes.filter((child) => child.path.length > depth + 1),
+      (child) => child.path[depth],
+    ),
+  );
+  let tileWidth = $state(0);
+  let tileHeight = $state(0);
+  const narrow = $derived(tileWidth < 554);
+  const side = $derived(tileWidth >= 800 && tileWidth > tileHeight * 1.5);
+  const grid = $derived.by(() => {
+    const w = tileWidth * (side ? 0.3 : 1);
+    const h = narrow ? Math.min(tileHeight - 144, tileHeight * 0.4) : tileHeight * (side ? 1 : 0.3);
+    return agentGrid(children.length, Math.max(0, w - 12), Math.max(0, h - 12), { minWidth: narrow ? 146 : 166, minHeight: 78, gap: 6, bounded: true });
+  });
+  const shown = $derived(children.slice(0, grid.spans.length));
+  const descendants = $derived(nodes.length - shown.reduce((sum, child) => sum + 1 + (branches.get(child.path[depth])?.length ?? 0), 0));
   const id = $props.id();
   const session = $derived(entry.session);
   const conversation = $derived.by(() => {
@@ -30,24 +52,16 @@
   const waiting = $derived(phase === 'waiting');
   let width = $state(0);
   let height = $state(0);
-  const compactSidebar = $derived(width >= 940 && height >= 380 && height < 600);
-  const roomy = $derived((width >= 470 && height >= 600) || compactSidebar);
+  const sidebar = $derived(width >= 720 && height >= 340);
+  const roomy = $derived(sidebar || (width >= 470 && height >= 600));
   const updated = $derived(roomy && conversation?.lastBotActivityTimestamp ? new Date(conversation.lastBotActivityTimestamp).toLocaleTimeString() : null);
   const model = $derived(node ? node.model : session.model?.name);
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
   const context = $derived(node ? node.contextFill : session.contextUsage?.percent);
   const cost = $derived(node ? node.usage?.cost : session.lifetimeCostUsd);
-  const price = $derived(cost == null ? null : formatCostUsd(cost));
+  const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
   let observed = $state.raw<SubagentStepEvent['step']>(null);
   const mean = $derived(conversation ? recentTurnCost(conversation.messages, (message) => message) : observed?.recentCost);
-  const band = $derived.by(() => {
-    if (cost == null) return;
-    const [typical, elevated, high, veryHigh] = rotation.snapshot.costBands ?? defaultCostBands;
-    if (cost < typical) return 'low';
-    if (cost < elevated) return 'typical';
-    if (cost < high) return 'elevated';
-    return cost < veryHigh ? 'high' : 'very-high';
-  });
   const tokens = $derived(node ? node.usage : session.usageBreakdown?.tokens);
 
   function open() {
@@ -58,65 +72,105 @@
   }
 </script>
 
-<article class="agent" bind:clientWidth={width} bind:clientHeight={height}>
-  <div class="panel" class:waiting class:roomy>
-    <div class="heading">
-      <span class="signal"></span>
-      <strong class="truncate">
-        {name}
-      </strong>
-      {#if descendants}
-        {@const count = `${descendants} ${descendants === 1 ? 'subagent' : 'subagents'}`}
-        <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{descendants}</span>
-      {/if}
-      {#if node?.held}<span class="held">Held</span>{/if}
-      {#if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
-      {#if !node && entry.row?.phase === 'working'}
-        <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
-      {/if}
-      {#if price}<span class="price" data-band={band} title="Total cost" aria-label={`Total cost: ${price}`}>{price}</span>{/if}
-      <ArrowUpRight class="open size-4 shrink-0" />
-    </div>
-    <div class="lineage">
-      {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
-      {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
-      <span class="truncate">{task?.name ?? parent}</span>
-      {#if node?.persona}<span class="truncate">· {node.persona}</span>
-      {:else if !roomy && !node && !primary && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
-      {#if roomy && !node}
-        {#if entry.row?.locked}<span>· Locked</span>{/if}
-        {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
-        {#if queued}<span>· {queued} queued</span>{/if}
-      {/if}
-      <span class="ml-auto flex shrink-0 items-center gap-3 text-xs">
-        {#if updated}<span class="updated">Last activity {updated}</span>{/if}
-        {#if mean}<span class="turn-cost">Avg {formatCostUsd(mean.meanUsd)}/turn · last {mean.turns}</span>{/if}
-      </span>
-    </div>
-
-    <AgentSnapshot {id} rootId={entry.id} session={conversation} {node} bind:observed />
-    {#if roomy}
-      <WorkingAgentDetails {entry} {node} {conversation} compact={compactSidebar} />
-    {:else if model || context != null}
-      <span class="stats" class:subagent={node != null}>
-        <span class="model truncate" title={model}>
-          {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
-          {#if level && level !== 'off'}<span class="level">· {level}</span>{/if}
-        </span>
-        {#if node?.usage}<span class="turns">{node.usage.turns} {node.usage.turns === 1 ? 'turn' : 'turns'}</span>{/if}
-        {#if tokens}<span class="tokens" title="Input and output tokens">↑{formatTokenCount(tokens.input)} ↓{formatTokenCount(tokens.output)}</span>{/if}
-        {#if context != null}
-          <span class="context" data-tone={getContextTone(context)} title="Context used">
-            <span class="meter"><span style:width={`${Math.min(context, 100)}%`}></span></span>{Math.round(context)}%
-          </span>
+<div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
+  <article class="agent" bind:clientWidth={width} bind:clientHeight={height}>
+    <div class="panel" class:waiting class:roomy class:sidebar>
+      <div class="heading">
+        <span class="signal"></span>
+        <strong class="truncate">
+          {name}
+        </strong>
+        {#if descendants}
+          {@const count = `${descendants} ${descendants === 1 ? 'subagent' : 'subagents'}`}
+          <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{descendants}</span>
         {/if}
-      </span>
-    {/if}
-  </div>
-  <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={open}></button>
-</article>
+        {#if node?.held}<span class="held">Held</span>{/if}
+        {#if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
+        {#if !node && entry.row?.phase === 'working'}
+          <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
+        {/if}
+        {#if price}<span class="price" data-band={price.band} style:--price-color={price.color} title="Total cost" aria-label={`Total cost: ${price.label}`}>
+            {price.label}
+          </span>{/if}
+        <ArrowUpRight class="open size-4 shrink-0" />
+      </div>
+      <div class="lineage">
+        {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
+        {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
+        <span class="truncate">{task?.name ?? parent}</span>
+        {#if node?.persona}<span class="truncate">· {node.persona}</span>
+        {:else if !roomy && !node && !primary && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
+        {#if roomy && !node}
+          {#if entry.row?.locked}<span>· Locked</span>{/if}
+          {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
+          {#if queued}<span>· {queued} queued</span>{/if}
+        {/if}
+        <span class="ml-auto flex shrink-0 items-center gap-3 text-xs">
+          {#if updated}<span class="updated">Last activity {updated}</span>{/if}
+          {#if mean}<span class="turn-cost">Avg {formatCostUsd(mean.meanUsd)}/turn · last {mean.turns}</span>{/if}
+        </span>
+      </div>
+
+      <LiveAgentFeed {id} rootId={entry.id} session={conversation} {node} bind:observed />
+      {#if roomy}
+        <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
+      {:else if model || context != null}
+        <span class="stats">
+          <span class="model truncate" title={model}>
+            {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
+            {#if level && level !== 'off'}<span class="level">· {level}</span>{/if}
+          </span>
+          {#if node?.usage}<span class="turns">{node.usage.turns} {node.usage.turns === 1 ? 'turn' : 'turns'}</span>{/if}
+          {#if tokens}<span class="tokens" title="Input and output tokens">↑{formatTokenCount(tokens.input)} ↓{formatTokenCount(tokens.output)}</span>{/if}
+          {#if context != null}
+            <span class="context" data-tone={getContextTone(context)} title="Context used">
+              <span class="meter"><span style:width={`${Math.min(context, 100)}%`}></span></span>{Math.round(context)}%
+            </span>
+          {/if}
+        </span>
+      {/if}
+    </div>
+    <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={open}></button>
+  </article>
+  {#if shown.length}
+    <section aria-label={`Subagents of ${label}`} style:grid-template={grid.tracks}>
+      {#each shown as child, i (JSON.stringify([child.path, child.incarnation]))}
+        <div class="tile" style:grid-column={`span ${grid.spans[i]}`}>
+          <AgentTile {entry} node={child} nodes={branches.get(child.path[depth]) ?? []} />
+        </div>
+      {/each}
+    </section>
+  {/if}
+</div>
 
 <style>
+  .session {
+    width: 100%;
+    height: 100%;
+  }
+  .expanded {
+    display: grid;
+    grid-template: 70% 30% / 100%;
+    border-radius: calc(var(--radius) + 3px);
+    background: color-mix(in oklab, var(--border) 55%, var(--card));
+    box-shadow: 0 0 0 1px var(--border);
+  }
+  .expanded.side {
+    grid-template: 100% / 70% 30%;
+  }
+  .expanded.narrow {
+    grid-template-rows: minmax(0, 1fr) minmax(30%, max-content);
+  }
+  .tile {
+    min-width: 0;
+    min-height: 0;
+  }
+  section {
+    display: grid;
+    padding: 6px;
+    gap: 6px;
+  }
+
   .agent {
     container-type: size;
     position: relative;
@@ -224,7 +278,6 @@
     color: var(--status-reconnecting);
   }
   .stats {
-    border-top: 1px solid var(--border);
     padding-top: clamp(10px, 4cqh, 19px);
     margin-top: 8px;
     gap: clamp(10px, 4cqw, 24px);
@@ -241,21 +294,6 @@
     letter-spacing: -0.045em;
     line-height: 1.05;
     color: color-mix(in oklab, var(--price-color, var(--muted-foreground)) 85%, var(--card-foreground));
-  }
-  .price[data-band='low'] {
-    --price-color: var(--status-connected);
-  }
-  .price[data-band='typical'] {
-    --price-color: var(--foreground);
-  }
-  .price[data-band='elevated'] {
-    --price-color: var(--primary);
-  }
-  .price[data-band='high'] {
-    --price-color: var(--warning);
-  }
-  .price[data-band='very-high'] {
-    --price-color: var(--destructive);
   }
   .context {
     color: var(--status-streaming);
@@ -291,17 +329,15 @@
   .roomy .heading {
     font-size: 14px;
   }
-  @container (width >= 940px) {
-    .roomy {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) clamp(280px, 27cqw, 410px);
-      grid-template-rows: auto auto minmax(0, 1fr);
-      column-gap: var(--pad);
-    }
-    .roomy .heading,
-    .roomy .lineage {
-      grid-column: 1 / -1;
-    }
+  .sidebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 27cqw, 410px);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    column-gap: var(--pad);
+  }
+  .sidebar .heading,
+  .sidebar .lineage {
+    grid-column: 1 / -1;
   }
   @container (width < 560px) {
     .updated:has(+ .turn-cost) {
@@ -350,13 +386,11 @@
       display: none;
     }
   }
-  @media (min-width: 768px) {
-    @container (220px <= height < 268px) and (width >= 320px) {
-      .stats.subagent {
-        display: flex;
-        padding-top: 6px;
-        margin-top: 4px;
-      }
+  @container (220px <= height < 268px) and (width >= 320px) {
+    .stats {
+      display: flex;
+      padding-top: 6px;
+      margin-top: 4px;
     }
   }
   .primary {

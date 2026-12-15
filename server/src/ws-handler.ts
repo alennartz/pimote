@@ -1,10 +1,12 @@
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { isPimoteCommandEnvelope, isTaskResult } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
   PimoteSessionSurfaceCommand,
+  TranscriptAttachment,
   ChatCommand,
   PimoteResponse,
   PimoteEvent,
@@ -37,6 +39,7 @@ import type {
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionResetShared, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
 import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
+import { validateTranscriptRequest } from './transcript-request.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
@@ -152,6 +155,12 @@ function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
     case 'get_change_history_preview':
     case 'list_change_histories':
       allowed = [...common, 'childSessionId'];
+      if (command.type === 'get_change_history_preview') {
+        allowed.push('details');
+        if (command.details !== undefined && typeof command.details !== 'boolean') {
+          return false;
+        }
+      }
       if (command.childSessionId !== undefined && !isNonemptyString(command.childSessionId)) {
         return false;
       }
@@ -281,6 +290,7 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
       return (
         typeof value.message === 'string' &&
         (value.delivery === 'steer' || value.delivery === 'followUp' || value.delivery === 'nextTurn') &&
+        isOptionalString(value.archiveAfterReplyRevision) &&
         isOptionalStringArray(value.images) &&
         isOptionalString(value.clientMessageId)
       );
@@ -410,7 +420,7 @@ export interface WsVoiceOrchestrator {
 
 export interface WsServerDependencies {
   onboarding?: Pick<DesktopOnboarding, 'status' | 'dismiss'>;
-  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
   taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'> & Partial<Pick<TaskWorkspaces, 'decorate'>>;
@@ -969,16 +979,30 @@ export class WsHandler {
           break;
         }
 
+        case 'get_transcript_window':
+        case 'get_entry_content': {
+          validateTranscriptRequest(command);
+          const slot = this.sessionManager.getSession(command.sessionId);
+          if (!slot?.sessionSurface || isSlotClosing(slot) || !this.isAttachedTo(slot)) {
+            throw new Error('Open the session before reading its transcript');
+          }
+          const history = slot.sessionSurface.history;
+          const result = command.type === 'get_transcript_window' ? history.window(command.query) : history.content(command.entryIds, command.leafId);
+          this.sendResponse(id, true, result);
+          break;
+        }
+
         case 'open_session': {
+          validateTranscriptRequest(command);
           // New session creation
           if (!command.sessionId) {
             if (!command.workspacePath) {
               this.sendResponse(id, false, undefined, 'workspace_required');
               break;
             }
-            const attached = await this.openNewSessionInWorkspace(command.workspacePath);
+            const attached = await this.openNewSessionInWorkspace(command.workspacePath, command.transcript);
             const slot = this.sessionManager.getSession(attached.sessionId);
-            this.sendResponse(id, true, { ...attached, initialSnapshot: slot && this.makeFullResyncEvent(attached.sessionId, slot) });
+            this.sendResponse(id, true, { ...attached, initialSnapshot: slot && !command.transcript ? this.makeFullResyncEvent(attached.sessionId, slot) : undefined });
             await this.sendConflictEventIfNeeded(attached.sessionId, attached.workspacePath);
             break;
           }
@@ -1008,7 +1032,7 @@ export class WsHandler {
               sessionId = requestedSessionId;
               slot = existing;
               restoreMode = await withWorkspaceOpen(tasks, existing.workspacePath, () =>
-                this.syncSessionToClient(requestedSessionId, existing, command.lastCursor, command.lastReplayId),
+                this.syncSessionToClient(requestedSessionId, existing, command.lastCursor, command.lastReplayId, undefined, command.transcript),
               );
             } else {
               // Reopen from disk. A ID-only deep link carries no workspace: resolve
@@ -1032,8 +1056,7 @@ export class WsHandler {
                 throw new Error(`Session slot disappeared after opening ${sessionId}`);
               }
               slot = reopenedSlot;
-              await this.syncSessionToClient(sessionId, slot, undefined, undefined, 'disk_full_resync');
-              restoreMode = 'disk_full_resync';
+              restoreMode = await this.syncSessionToClient(sessionId, slot, undefined, undefined, 'disk_full_resync', command.transcript);
               reopenedFromDisk = true;
             }
 
@@ -1054,13 +1077,14 @@ export class WsHandler {
           break;
         }
 
+        case 'expire_draft':
         case 'detach_session': {
           const detachSessionId = command.sessionId;
           if (!detachSessionId) {
             this.sendResponse(id, false, undefined, 'sessionId is required');
             break;
           }
-          await this.detachSessionForUser(detachSessionId, this.clientId);
+          await this.detachSessionForUser(detachSessionId, command.type === 'expire_draft' ? { expireDraft: true } : { exceptClientId: this.clientId });
           this.sendResponse(id, true);
           break;
         }
@@ -2154,7 +2178,8 @@ export class WsHandler {
         slot.sessionState.treeNavigationInProgress = true;
         slot.sessionState.treeNavigationSummarizing = surfaceCommand.summarize === true;
         try {
-          const result = await surface.dispatch(surfaceCommand, caller);
+          const targetId = surface.history.actionTarget(surfaceCommand.targetId);
+          const result = await surface.dispatch({ ...surfaceCommand, targetId }, caller);
           slot.sessionState.treeNavigationInProgress = false;
           slot.sessionState.treeNavigationSummarizing = false;
           if (!isCancelledResult(result)) {
@@ -2231,21 +2256,22 @@ export class WsHandler {
           }
           workspacePath = resolve(command.workspacePath);
         }
+        const windowed = slot.observers.get(this.clientId)?.windowed;
         const result = await runSlotLifecycle(slot, 'reset', async () => {
           if (workspacePath !== slot.workspacePath) {
             await this.runOpenHooks(workspacePath);
           }
-          return this.sessionManager.forkSession(slot, command.entryId, workspacePath);
+          return this.sessionManager.forkSession(slot, slot.sessionSurface?.history.actionTarget(command.entryId) ?? command.entryId, workspacePath);
         });
         if (result.cancelled) {
           this.sendResponse(id, true, result);
           return;
         }
-        const attached = await this.attachCreatedSession(result.sessionId);
+        const attached = await this.attachCreatedSession(result.sessionId, windowed ? {} : undefined);
         this.sendResponse(id, true, { ...attached, ...result });
         const forkedSlot = this.sessionManager.getSession(attached.sessionId);
-        if (forkedSlot) {
-          this.sendFullResyncForSession(attached.sessionId, forkedSlot);
+        if (forkedSlot && !windowed) {
+          this.sendSessionBaseline(attached.sessionId, forkedSlot);
         }
         await this.sendConflictEventIfNeeded(attached.sessionId, attached.workspacePath);
         return;
@@ -2266,7 +2292,7 @@ export class WsHandler {
       // carries the new session pointer — otherwise the actor would display a
       // session it no longer receives until its next reconnect.
       const oldId = slot.sessionState.id;
-      const created = await this.openNewSessionInWorkspace(slot.workspacePath);
+      const created = await this.openNewSessionInWorkspace(slot.workspacePath, slot.observers.get(this.clientId)?.windowed ? {} : undefined);
       await this.detachSessionForUser(oldId);
       this.sendResponse(id, true, { sessionId: created.sessionId, workspacePath: created.workspacePath });
       await this.sendConflictEventIfNeeded(created.sessionId, created.workspacePath);
@@ -2405,9 +2431,12 @@ export class WsHandler {
 
   /** Notify this observer after the session manager has rebuilt and re-keyed a slot. */
   private async handleSessionReset(slot: ManagedSlot, outcome: SessionResetOutcome, firstObserver?: boolean, shared?: SessionResetShared): Promise<void> {
+    if (!this.isAttachedTo(slot)) {
+      return;
+    }
     if (outcome.kind !== 'rekeyed') {
-      const snapshot = shared ? (shared.snapshot ??= slot.sessionSurface?.snapshot()) : undefined;
-      this.sendFullResyncForSession(slot.sessionState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined, snapshot);
+      const snapshot = shared && !slot.observers.get(this.clientId)?.windowed ? (shared.snapshot ??= slot.sessionSurface?.snapshot()) : undefined;
+      this.sendSessionBaseline(slot.sessionState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined, snapshot);
       this.sendSilentDownloadSnapshot(slot);
       return;
     }
@@ -2421,6 +2450,9 @@ export class WsHandler {
 
     const isFirstObserver = firstObserver ?? slot.observers.keys().next().value === this.clientId;
     const workspace = await (shared ? (shared.workspacePromise ??= this.resolveWorkspaceInfo(workspacePath)) : this.resolveWorkspaceInfo(workspacePath));
+    if (!this.isAttachedTo(slot)) {
+      return;
+    }
     const meta = shared
       ? (shared.meta ??= makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId)))
       : makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId));
@@ -2434,6 +2466,9 @@ export class WsHandler {
       meta,
       commands,
     });
+    if (slot.observers.get(this.clientId)?.windowed && slot.sessionSurface) {
+      this.sendEvent(slot.sessionSurface.transcriptSync());
+    }
     this.sendSilentDownloadSnapshot(slot);
 
     if (isFirstObserver) {
@@ -2529,7 +2564,7 @@ export class WsHandler {
     }
     const source = await this.changeHistoryRoot(command.sessionId, recorder, command.type === 'get_change_history' || command.type === 'get_change_transcript');
     if (command.type === 'get_change_history_preview') {
-      const preview = await recorder.branchPreview(command.sessionId, command.childSessionId);
+      const preview = await recorder.branchPreview(command.sessionId, command.childSessionId, command.details);
       this.sendResponse(id, true, { preview });
       return;
     }
@@ -2704,17 +2739,21 @@ export class WsHandler {
    *  hooks run before the session does: a source can materialize a
    *  listed-but-missing workspace on first open. The caller sends its response
    *  first, then pushes the conflict event (response before conflict push). */
-  private async openNewSessionInWorkspace(workspacePath: string): Promise<OpenSessionResponsePayload> {
+  private async openNewSessionInWorkspace(workspacePath: string, attachment?: TranscriptAttachment): Promise<OpenSessionResponsePayload> {
     await this.runOpenHooks(workspacePath);
-    return this.attachCreatedSession(await this.sessionManager.openSession(workspacePath));
+    return this.attachCreatedSession(await this.sessionManager.openSession(workspacePath), attachment);
   }
 
-  private async attachCreatedSession(sessionId: string): Promise<OpenSessionResponsePayload> {
+  private async attachCreatedSession(sessionId: string, attachment?: TranscriptAttachment): Promise<OpenSessionResponsePayload> {
     const newSlot = this.sessionManager.getSession(sessionId);
     if (!newSlot) {
       throw new Error(`Session slot disappeared after opening ${sessionId}`);
     }
-    await this.claimSession(sessionId, newSlot);
+    if (attachment) {
+      await this.syncSessionToClient(sessionId, newSlot, undefined, undefined, undefined, attachment);
+    } else {
+      await this.claimSession(sessionId, newSlot);
+    }
     const workspace = await WsHandler.broadcastSessionOpened(
       sessionId,
       newSlot.workspacePath,
@@ -2743,9 +2782,24 @@ export class WsHandler {
    *  reaches here: cleanup() stays detach-only (sticky membership).
    *  `exceptClientId` omits a connection that applied the change locally
    *  (no echo); the forwarded-/new guard passes none, so its actor is told. */
-  private async detachSessionForUser(sessionId: string, exceptClientId?: string): Promise<void> {
+  private async detachSessionForUser(sessionId: string, { exceptClientId, expireDraft }: { exceptClientId?: string; expireDraft?: boolean } = {}): Promise<void> {
     await this.sessionManager.withSessionOperation(sessionId, async () => {
       const detachSlot = this.sessionManager.getSession(sessionId);
+      if (expireDraft) {
+        this.assertCurrentConnection();
+        // Other observers may have private composer text. A lazy session path
+        // alone proves neither persistence nor idleness (notably during !!).
+        if (
+          !detachSlot ||
+          detachSlot.observers.size !== 1 ||
+          !detachSlot.observers.has(this.clientId) ||
+          !this.globalSettings?.rotation?.canExpireDraft?.(this.user, sessionId) ||
+          (detachSlot.session.sessionFile && statSync(detachSlot.session.sessionFile, { throwIfNoEntry: false })) ||
+          !this.sessionManager.canArchive?.(detachSlot)
+        ) {
+          return;
+        }
+      }
       for (const handler of this.clientRegistry.values()) {
         if (handler.user !== this.user) {
           continue;
@@ -2787,6 +2841,7 @@ export class WsHandler {
     lastCursor?: number,
     lastReplayId?: string,
     noCursorRestoreMode: RestoreMode = 'full_resync_no_cursor',
+    attachment?: TranscriptAttachment,
   ): Promise<RestoreMode> {
     const surface = slot.sessionSurface;
     if (!surface) {
@@ -2799,6 +2854,7 @@ export class WsHandler {
     }
     const previousObserver = slot.observers.get(this.clientId);
     const observer = this.makeSessionObserver(slot);
+    observer.windowed = !!attachment;
     const target = { observer };
     const gate = new SessionEventGate((event) => sendObserverEvent(slot, target.observer, event, true));
     observer.deliver = (event) => isPimoteSurfaceEvent(event) && gate.send(event);
@@ -2807,7 +2863,7 @@ export class WsHandler {
       if (slot.observers.get(this.clientId) !== observer) {
         throw new Error('WebSocket is no longer connected');
       }
-      const result = gate.synchronize(surface, this.clientId, lastCursor, noCursorRestoreMode, lastReplayId);
+      const result = gate.synchronize(surface, this.clientId, lastCursor, noCursorRestoreMode, lastReplayId, attachment);
       if (slot.observers.get(this.clientId) !== observer) {
         throw new Error('WebSocket is no longer connected');
       }
@@ -2966,9 +3022,18 @@ export class WsHandler {
   }
 
   /** Send the refreshed transcript, topology, and panels after compaction or a reset. */
-  private sendFullResyncForSession(pimoteSessionId: string, slot: ManagedSlot, reason?: FullResyncEvent['reason'], precomputed?: SessionSurfaceSnapshot): void {
-    const snapshot: FullResyncEvent = precomputed ? { ...precomputed, type: 'full_resync', sessionId: pimoteSessionId } : this.makeFullResyncEvent(pimoteSessionId, slot);
-    sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event));
+  private sendSessionBaseline(pimoteSessionId: string, slot: ManagedSlot, reason?: FullResyncEvent['reason'], precomputed?: SessionSurfaceSnapshot): void {
+    if (!this.isAttachedTo(slot)) {
+      return;
+    }
+    if (slot.observers.get(this.clientId)?.windowed) {
+      if (slot.sessionSurface) {
+        this.sendEvent({ ...slot.sessionSurface.transcriptSync(), reason });
+      }
+    } else {
+      const snapshot: FullResyncEvent = precomputed ? { ...precomputed, type: 'full_resync', sessionId: pimoteSessionId } : this.makeFullResyncEvent(pimoteSessionId, slot);
+      sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event));
+    }
     this.sendSubagentSnapshot(slot);
     this.sendEvent({ type: 'panel_update', sessionId: pimoteSessionId, cards: getMergedPanelCards(slot.sessionState.panelState) });
   }
@@ -2998,12 +3063,13 @@ export class WsHandler {
   private async reloadSession(sessionId: string, slot: ManagedSlot): Promise<void> {
     await this.reloadPimoteExtensions?.();
     await slot.session.reload();
-    // The refresh targets this connection; a closed socket has nothing to show.
-    if (this.ws.readyState !== 1) {
+    if (this.sessionManager.getSession(sessionId) !== slot) {
       return;
     }
     this.sendReloadToObservers(sessionId, slot);
-    this.sendSilentDownloadSnapshot(slot);
+    if (this.isAttachedTo(slot)) {
+      this.sendSilentDownloadSnapshot(slot);
+    }
   }
 
   /** Run a `/reload` that arrived mid-run once the session reaches idle. */
@@ -3027,18 +3093,24 @@ export class WsHandler {
     })();
   }
 
-  /** Reload keeps the historical full transcript refresh for the requesting
-   * observer. Other observers receive settings, commands, and panel updates,
-   * so a reload cannot erase their local transient state. */
+  /** Reload can change visibility for every windowed observer. Only the requesting
+   * legacy observer should have its entire local transcript replaced. */
   private sendReloadToObservers(pimoteSessionId: string, slot: ManagedSlot): void {
-    this.sendFullResyncForSession(pimoteSessionId, slot);
+    const requester = this.isAttachedTo(slot) ? this.clientId : undefined;
+    if (requester) {
+      this.sendSessionBaseline(pimoteSessionId, slot);
+    }
+    for (const observer of slot.observers.values()) {
+      if (observer.clientId !== requester && observer.windowed && slot.sessionSurface) {
+        sendObserverEvent(slot, observer, slot.sessionSurface.transcriptSync());
+      }
+    }
     const settings = makeSessionSettingsEvent(pimoteSessionId, slot.session);
     const commands = this.makeSessionCommandsEvent(pimoteSessionId, slot);
     const panelUpdate = { type: 'panel_update' as const, sessionId: pimoteSessionId, cards: getMergedPanelCards(slot.sessionState.panelState) };
-    this.sendEvent(commands);
-    sendSlotEvent(slot, settings, { exceptClientId: this.clientId });
-    sendSlotEvent(slot, commands, { exceptClientId: this.clientId });
-    sendSlotEvent(slot, panelUpdate, { exceptClientId: this.clientId });
+    sendSlotEvent(slot, settings, { exceptClientId: requester });
+    sendSlotEvent(slot, commands);
+    sendSlotEvent(slot, panelUpdate, { exceptClientId: requester });
   }
 
   /** Send only while the observer still owns this connected socket. */

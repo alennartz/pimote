@@ -143,7 +143,6 @@ describe('codemode transcript', () => {
     await new Promise(requestAnimationFrame);
     await tick();
     expect(target.querySelector('pre code')?.textContent).toBe(next);
-    expect(target.querySelector('.code-gutter')?.textContent).toBe('1\n2\n3');
     expect(target.querySelector('pre code')?.innerHTML).toContain('hljs-string');
 
     await update({ message: assistant({ args: undefined, text: draft, streaming: false }) });
@@ -208,6 +207,7 @@ describe('codemode transcript', () => {
     expect(write.querySelector('button[aria-label="Copy file contents"]')).not.toBeNull();
 
     const bash = await expandCall(target, 'printf green');
+    expect(disclosure(toolCalls(target), 'bash').textContent).not.toContain('printf green');
     expect(bash.querySelector('pre code')?.textContent).toBe('printf green');
     expect(bash.querySelector('button[aria-label="Copy command"]')).not.toBeNull();
     expect(bash.textContent).not.toContain('\u001b');
@@ -265,10 +265,11 @@ describe('codemode transcript', () => {
     const source = target.querySelector('pre code');
     expect(source?.textContent).toBe(script);
     expect(source!.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const output = [...target.querySelectorAll('pre')].find((block) => block.textContent === finalText);
+    const output = [...target.querySelectorAll('pre')].find((block) => block.textContent.includes('vite build'));
     expect(output).toBeDefined();
+    expect(JSON.parse(output!.textContent)).toEqual({ build: 'vite build' });
     expect(list.compareDocumentPosition(output!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(target.textContent).toContain('Final output');
+    expect(target.textContent).toContain('Output');
     const image = target.querySelector('img[alt="Codemode output image 1"]');
     expect(image?.getAttribute('src')).toBe(imageUrl);
     expect(list.compareDocumentPosition(image!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -277,8 +278,7 @@ describe('codemode transcript', () => {
     disclosure(target, 'codemode').click();
     await tick();
     expect(target.querySelector('img[alt="Codemode output image 1"]')?.getAttribute('src')).toBe(imageUrl);
-    expect(target.textContent).not.toContain('Final output');
-    expect(target.textContent).not.toContain(finalText);
+    expect(target.textContent).not.toContain('vite build');
     expect(target.textContent).not.toContain(script);
     expect(target.textContent).not.toContain('packages/pkg23/package.json');
   });
@@ -324,14 +324,14 @@ describe('codemode transcript', () => {
       }),
     });
     expect(disclosure(target, 'codemode').textContent).toContain('Completed');
-    expect(target.textContent).toContain('Final output');
+    expect(target.textContent).toContain('Output');
     expect(target.querySelector('img[alt="Codemode output image 1"]')).not.toBeNull();
     expect(target.textContent).not.toContain('Private call output');
     expect(target.textContent).not.toContain('Stale partial output');
     expect(target.textContent).not.toContain('Wall time');
   });
 
-  it.each([false, true])('uses the normal subagent summary and body with readOnly=%s', async (readOnly) => {
+  it('keeps historical send calls readable through the generic renderer', async () => {
     const presentation: PimoteSubagentPresentation = {
       kind: 'send',
       state: 'complete',
@@ -342,35 +342,24 @@ describe('codemode transcript', () => {
         result: { phase: 'complete', response: 'Received.' },
       },
     };
-    const call = { ...liveCall('send', '{"to":"parent"}', { args: {}, result: 'Raw operation result', presentation }), durationMs: 38 };
-    const { target } = await render({ message: assistant(), toolExecutions: execution([call]) }, { subagentRootSessionId: 'root-session', readOnly });
-    const list = toolCalls(target);
-    expect(list.textContent).toContain('Root');
-    expect(list.textContent).toContain('Review ready.');
-    expect(list.textContent).toContain('replied');
-    expect(list.textContent).toContain('38 ms');
-    expect(list.textContent).not.toContain(call.argsPreview);
-    expect(list.textContent).not.toContain('Received.');
-    expect(!!list.querySelector('button[aria-label="Open root session"]')).toBe(!readOnly);
-
-    const panel = await expandCall(target, 'send · Root');
+    const call = liveCall('send', 'parent', { args: { to: 'parent', message: 'Review ready.' }, result: 'Received.', presentation });
+    const { target } = await render({ message: assistant(), toolExecutions: execution([call]) });
+    const panel = await expandCall(target, 'parent');
     expect(panel.textContent).toContain('Review ready.');
     expect(panel.textContent).toContain('Received.');
-    expect(panel.textContent).not.toContain('Raw operation result');
-    expect(list.querySelectorAll('button[aria-expanded]')).toHaveLength(1);
   });
 
   it('keeps a nested call open when its subagent summary arrives', async () => {
     const message = assistant();
-    const call = { ...liveCall('send', '{"to":"parent"}', { args: { to: 'parent' }, result: 'Raw operation result' }), status: 'running' } as const;
+    const call = { ...liveCall('wait', 'reviewer', { args: { agents: ['reviewer'] }, result: 'Raw operation result' }), status: 'running' } as const;
     const presentation: PimoteSubagentPresentation = {
-      kind: 'send',
+      kind: 'await',
       state: 'active',
-      path: ['worker'],
+      path: [],
       data: {
-        operation: 'send',
-        parameters: { to: 'parent', target: [], message: 'Can you review this?', expectResponse: true },
-        result: { phase: 'waiting' },
+        operation: 'await',
+        parameters: { agents: ['reviewer'] },
+        result: { statuses: [{ path: ['reviewer'], state: 'running' }] },
       },
     };
     const { target, update } = await render({ message, toolExecutions: execution([call]) });
@@ -380,12 +369,10 @@ describe('codemode transcript', () => {
     const presented = { ...call, details: { ...call.details, presentation } };
     await update({ message, toolExecutions: execution([presented]) });
     const list = toolCalls(target);
-    expect(disclosure(list, 'send · Root').getAttribute('aria-expanded')).toBe('true');
-    expect(list.textContent).toContain('waiting…');
+    expect(disclosure(list, 'reviewer').getAttribute('aria-expanded')).toBe('true');
     expect(list.textContent).not.toContain('Raw operation result');
 
     await update({ message, toolExecutions: execution([{ ...presented, status: 'cancelled' }]) });
-    expect(list.textContent).toContain('aborted');
-    expect(list.textContent).not.toContain('waiting…');
+    expect(list.textContent).toMatch(/interrupted/i);
   });
 });

@@ -31,6 +31,24 @@ const trend = {
   ],
 };
 
+const ref = 'abcdef123456';
+const chartFence = '```chart\n' + JSON.stringify({ ref }) + '\n```';
+const execution = { name: 'pimote_render', args: { embed: true }, status: 'completed' as const, partialResult: '', data: { ref, visual: trend } };
+
+it.each([
+  { role: 'user', tool: execution },
+  { role: 'assistant', tool: { ...execution, isError: true } },
+  { role: 'assistant', tool: { ...execution, name: 'read' } },
+  { role: 'assistant', tool: { ...execution, status: 'running' } },
+] as const)('does not resolve a chart for $role from $tool.name ($tool.status, error: $tool.isError)', async ({ role, tool }) => {
+  component = mount(Message, {
+    target: document.body,
+    props: { message: { role, content: [{ type: 'text', text: chartFence }] }, toolExecutions: { tc: tool } },
+  });
+  await tick();
+  expect(document.querySelector('figure')).toBeNull();
+});
+
 it('lets readers select a point and switch to exact values in the transcript', async () => {
   await render(trend);
   const figure = document.querySelector('figure');

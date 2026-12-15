@@ -234,6 +234,7 @@
       {stream}
       {name}
       {connect}
+      {resize}
       {mode}
       {pick}
       selected={draft?.capture.name === name && draft.capture.url === stream.url ? selection : undefined}
@@ -267,7 +268,14 @@
         bind:value={text}
         onkeydown={(e) => {
           if (e.key === 'Escape') cancel();
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
+          if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            save();
+          } else if (!isMobileViewport() && !e.altKey) {
+            e.preventDefault();
+            if (text.trim()) void send();
+          }
         }}></textarea>
     </section>
   {:else if notes.length}

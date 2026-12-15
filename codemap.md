@@ -101,6 +101,8 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 `server/src/workspace-model/` retains navigation folders and workspace occurrences. `server/src/workspace-sources/tree.ts` validates nested source entries. `RepoIndex.tree()` caches both hierarchies. `list_workspace_parents` and creation commands use only the navigation folders.
 
+`server/src/transcript-history.ts` selects native branch windows and resolves entry content and chat action targets. `transcript-light.ts` builds previews; `transcript-event.ts` adapts live and replayed events for windowed observers. `session-surface.ts` and `session-resync.ts` coordinate both attachment modes. See [windowed transcripts](docs/windowed-transcripts.md).
+
 `server/src/recap-transcript.ts` selects conversation entries for private recaps. `server/src/session-recap.ts` tracks participation anchors, resolves recap progress on the active branch and requests a tool-free completion. User profiles store progress, not recap text.
 
 `pimote-extensions/` loads process-global extensions separately from pi session extensions. The server owns the voice orchestrator and shared JSON store that connect session extensions to server lifecycle and persistence. Deployment supplies client access control.
@@ -111,6 +113,7 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 - `bin/**`
 - `server/src/*.ts`
+- `server/scripts/*.ts`
 - `server/test-utils/**`
 - `server/src/workspace-model/**`
 - `server/src/manager/**`
@@ -145,11 +148,17 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 `client/src/routes/+layout.svelte` hosts the shared shell and dialogs. `FirstLaunch.svelte` connects the global provider login flow to the shared `manager-request.ts` action. `client/src/lib/stores/connection.svelte.ts` manages the socket; `session-registry.svelte.ts` reconciles streamed state. `rotation.svelte.ts` drives personal navigation across the session routes and the caught-up view. `RotationRail` and `ActiveSessionBar` expose the queue on Home as well as session routes. Home is passive; Live overview shows working agents. `voice-call.svelte.ts` coordinates call state with browser media and signalling adapters in `voice-call-seams.ts`.
 
+`client/src/routes/sessions/[sessionId]/+page.svelte` centers the desktop draft composer and docks it below the conversation once work starts. `StatusBar.svelte` hosts session identity, rotation controls, cost and Git preview; `InputBar.svelte` owns message delivery and the desktop model, thinking and usage controls. `ComposerTools.svelte` opens attachment, file and command pickers. `RotationParking.svelte` selects session and task dependencies on both desktop and mobile.
+
+`Message.svelte` routes transcript blocks. `ToolCall.svelte` and `CodemodeCallList.svelte` share `ToolCallBody.svelte` for top-level and nested previews, with shared preview limits owned by `CollapsibleText.svelte`. `SubagentContent.svelte` presents delegation, usage and board activity. `InlineSelect.svelte` handles live questions and `QuestionResult.svelte` displays their outcomes.
+
 `client/src/lib/components/Dashboard.svelte` combines inline Home search, Manager submission, Apps and the virtualized primary directory. `client/src/lib/workspaces/` owns the task list, cleanup, creation and checkout pickers. `client/src/lib/launcher/` and `GlobalLauncher.svelte` own Mod+K search, selection and scoped actions. `client/src/lib/home/` shares the menu, activity summary and navigation targets.
 
 `client/src/lib/components/Panel.svelte` renders the desktop panels and mobile Session pane content. In the same directory, `MobileSessionPane.svelte` presents the mobile view, `SessionPaneSettings.svelte` renders its run settings and details, and `DesktopSidePane.svelte` provides the resizable desktop container. `client/src/lib/mobile-session-navigation.ts` owns the mobile pane's URL and history transitions. `mobile-session-router.ts` connects them to SvelteKit and the panel store.
 
 `client/src/lib/stores/team-boards.svelte.ts` reconciles each root's board directory, read positions and active history with live and replayed posts. `BoardPane.svelte` and `BoardThread.svelte` in `client/src/lib/components/` share the team picker, history and composer between desktop and mobile.
+
+`client/src/lib/smd-renderer.ts` streams Markdown into `TextBlock.svelte`. Assistant answers opt into `client/src/lib/rich/` for fenced visuals, diagrams and patch views. `shared/src/inline-visual.ts` validates charts and metric cards; `server/src/inline-visual*.ts` snapshots tool data for direct display or later chart references.
 
 `client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The desktop workspace shows the timeline with the full-session diff and wraps patch lines to fit each column. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` reconciles the selected file and patch across interactive comparisons and atomic refreshes. `patch.ts` parses and aligns unified patch hunks.
 
@@ -178,11 +187,11 @@ Published `@pimote/sdk` package for session and process-global extensions.
 
 Native Kotlin client for voice-first access and Android Auto.
 
-**Responsibilities:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, phone Drive setup and optional launcher, Compose call picker, Jetpack Telecom and WebRTC calls, Contacts and Assistant integration, server and user settings, optional network credentials
+**Responsibilities:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, explicit phone Drive destination picker and optional launcher, Jetpack Telecom and WebRTC calls, Assistant App Actions, server and user settings, optional network credentials
 
-Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
+Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `car/DriveSheet.kt` reviews a named session or workspace with identity checked by `session/DriveDestinations.kt`. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
 
-**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Jetpack Core-Telecom, Contacts, Car App and WebRTC APIs
+**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Jetpack Core-Telecom, Car App, App Actions and WebRTC APIs
 
 **Files:**
 

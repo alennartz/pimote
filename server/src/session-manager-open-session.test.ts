@@ -236,12 +236,14 @@ describe('PimoteSessionManager.openSession', () => {
     serviceArgs.length = 0;
     try {
       const managerExtensionFactory = (() => undefined) as any;
-      const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService(), { managerExtensionFactory });
+      const askManagerFactory = () => undefined;
+      const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService(), { managerExtensionFactory, askManagerFactory });
       const sessionId = await manager.openSession(root);
-      expect(PiSessionManager.create).toHaveBeenCalledWith(root);
+      expect(vi.mocked(PiSessionManager.create).mock.calls[0]?.[0]).toBe(root);
       expect(manager.getSession(sessionId)?.workspacePath).toBe(root);
       // `?? []` keeps the assertion non-vacuous: vitest's toContain passes on undefined.
       expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories ?? []).toContain(managerExtensionFactory);
+      expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).not.toContain(askManagerFactory);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -272,10 +274,12 @@ describe('PimoteSessionManager.openSession', () => {
     const root = await mkdtemp(join(tmpdir(), 'manager-exclusive-'));
     serviceArgs.length = 0;
     try {
+      const askManagerFactory = () => undefined;
       const managerExtensionFactory = (() => undefined) as any;
-      const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService(), { managerExtensionFactory });
+      const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService(), { managerExtensionFactory, askManagerFactory });
       await manager.openSession(tmpdir());
       expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories ?? []).not.toContain(managerExtensionFactory);
+      expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).toContain(askManagerFactory);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

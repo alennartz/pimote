@@ -97,7 +97,7 @@ export function currentStep(session: PerSessionState): AgentStep | undefined {
   return undefined;
 }
 
-export interface SnapshotRow {
+export interface FeedRow {
   key: string;
   message: StreamingMessage;
   streaming?: boolean;
@@ -105,8 +105,8 @@ export interface SnapshotRow {
 }
 
 /** Only the tail of this reply, in transcript order. The pinned request is never part of the scrolling area. */
-export function transcriptTail(session: PerSessionState, limit: number): Array<SnapshotRow> {
-  const rows: Array<SnapshotRow> = [];
+export function transcriptTail(session: PerSessionState, limit: number): Array<FeedRow> {
+  const rows: Array<FeedRow> = [];
   const results: Array<PimoteAgentMessage> = [];
   function add(message: StreamingMessage, key: string, streaming: boolean) {
     const content = message.content.filter((block) => block && block.type !== 'thinking' && block.type !== 'tool_result');

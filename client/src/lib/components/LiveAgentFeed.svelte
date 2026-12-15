@@ -1,10 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
-  import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type SnapshotRow } from '#lib/agent-activity.js';
+  import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type FeedRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Message from './Message.svelte';
 
   let {
@@ -24,11 +23,9 @@
   let width = $state(0);
   let tailHeight = $state(0);
   let contentHeight = $state(0);
-  let scrollTop = $state(0);
-  const mobile = $derived(isMobileViewport());
-  const detailed = $derived(!mobile && height >= 230 && width >= 230);
-  const labeled = $derived(!detailed && height >= 54 && (node ? !mobile && width >= 190 : width >= 230 && (mobile || width < 540)));
-  const request = $derived(node ? (node.task ? textMessage(node.task) : undefined) : session && lastRequest(session));
+  const detailed = $derived(height >= 230 && width >= 230);
+  const labeled = $derived(!detailed && height >= 54 && width >= 190);
+  const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
   const waiting = $derived(node?.state === 'waiting' && node.waitingFor.length > 0);
@@ -54,7 +51,7 @@
   const step = $derived(waiting ? undefined : session ? currentStep(session) : observed ? childStep(observed) : undefined);
   const summary = $derived(describeStep(step, node));
   const executions = $derived(session?.toolExecutions ?? (step?.execution && step.block.toolCallId ? { [step.block.toolCallId]: step.execution } : {}));
-  const rows = $derived.by((): SnapshotRow[] => {
+  const rows = $derived.by((): FeedRow[] => {
     if (!detailed || waiting) return [];
     const limit = Math.max(1, Math.ceil(tailHeight / 64));
     if (session && !session.isCompacting) return transcriptTail(session, limit);
@@ -66,21 +63,15 @@
   const clipped = $derived(contentHeight > tailHeight + 1);
 </script>
 
-<div class="snapshot" class:labeled bind:clientHeight={height} bind:clientWidth={width}>
-  <span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
+<span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
+<div class="feed" inert class:labeled bind:clientHeight={height} bind:clientWidth={width}>
   {#if detailed}
     {#if request}
       <div class="request">
         <Message message={request} readOnly hideSpeaker />
       </div>
     {/if}
-    <div
-      class="tail"
-      class:clipped
-      class:fade={clipped && contentHeight + scrollTop > tailHeight + 1}
-      bind:clientHeight={tailHeight}
-      onscroll={(event) => (scrollTop = event.currentTarget.scrollTop)}
-    >
+    <div class="tail" class:fade={clipped} bind:clientHeight={tailHeight}>
       <div class="messages" bind:clientHeight={contentHeight}>
         {#each rows as row (row.key)}
           <Message
@@ -117,18 +108,15 @@
 </div>
 
 <style>
-  .snapshot {
+  .feed {
     container-type: size;
     min-height: 0;
     min-width: 0;
     flex: 1;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: clip;
     margin-top: clamp(5px, 2.5cqh, 24px);
-    position: relative;
-    z-index: 1;
-    pointer-events: none;
   }
   .compact {
     height: 100%;
@@ -148,7 +136,7 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
-  .snapshot:not(.labeled) .question {
+  .feed:not(.labeled) .question {
     color: var(--muted-foreground);
   }
   .labeled .compact {
@@ -186,9 +174,8 @@
   }
   .request {
     flex: none;
-    max-height: max(124px, 36%);
-    pointer-events: auto;
-    overflow-y: auto;
+    max-height: 36%;
+    overflow: clip;
   }
   /* One chronological stack anchored at its newest edge as live output grows. */
   .tail {
@@ -196,17 +183,13 @@
     min-height: 0;
     display: flex;
     flex-direction: column-reverse;
-    overflow-y: auto;
+    overflow: clip;
   }
   .messages {
     flex: none;
     margin-bottom: auto;
   }
   .fade {
-    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 9%), rgb(0 0 0 / 45%) min(60px, 20%), black min(120px, 36%));
-  }
-  .clipped,
-  .snapshot :global(:is(button, a, input, [role='region'], .collapsible-body[data-state='expanded'])) {
-    pointer-events: auto;
+    mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 8%) min(24px, 4%), rgb(0 0 0 / 45%) min(60px, 10%), black min(120px, 20%));
   }
 </style>

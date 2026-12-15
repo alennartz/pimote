@@ -2,6 +2,8 @@
 
 Pimote's **native config** is its own JSON file. The **Settings** dialog contains Appearance and User tabs plus the **global Settings catalog** of instruction and settings files. This page describes the native config and file catalog, plus what each native field changes and when it applies. See [Themes](themes.md) for Appearance and theme files.
 
+To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, set `sessionDoneCriteria` in native config. For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
+
 Project-scoped pi settings never appear in the catalog. Use pi's own `.pi` files for those.
 
 ## Native config

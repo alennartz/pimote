@@ -17,6 +17,8 @@ import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
+import com.pimote.android.session.driveWorkspaces
+import com.pimote.android.session.driveSessions
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +78,7 @@ class CallDialerTest {
         val directory = MutableStateFlow(CallDirectory(
             workspaces = listOf(WorkspaceMeta("/work/persona", "persona", personaName = "Coach")),
             openSessions = listOf(SessionMeta("s1", "/work/app", "app", "Fix\n  login", false)),
+            voiceSupported = true, profileLoaded = true, workspacesLoaded = true,
         ))
         val names = mutableListOf<String>()
         var projected = false
@@ -177,6 +180,40 @@ class CallDialerTest {
         old.disconnectedByTelecom()
         assertFalse(calls.controller.isHeld.value)
         assertTrue(calls.controller.state.value is CallState.Dialing)
+        calls.controller.endCurrentCall()
+    }
+
+    @Test
+    fun `a removed session is never bound or redirected even if Telecom was already admitting it`() = runTest {
+        val calls = Calls(backgroundScope)
+        val reviewed = calls.directory.value.driveSessions().single().destination
+        val request = async { calls.dialer.placeDriveCall(reviewed) { true } }
+        runCurrent()
+        assertEquals(listOf("Fix login"), calls.names)
+
+        val replacement = calls.directory.value.openSessions.single().copy(sessionId = "s2")
+        calls.directory.value = calls.directory.value.copy(openSessions = listOf(replacement), selectedSessionId = "s2")
+        calls.ready.complete(Unit)
+        assertFalse(request.await())
+        runCurrent()
+        assertTrue(calls.ws.sent.isEmpty())
+        assertEquals(1, calls.controls.disconnects)
+        assertFalse(calls.dialer.placeDriveCall(reviewed) { true })
+        assertEquals(listOf("Fix login"), calls.names)
+    }
+
+    @Test
+    fun `Drive opens a new session in the reviewed workspace without repurposing an open session`() = runTest {
+        val calls = Calls(backgroundScope)
+        val reviewed = calls.directory.value.driveWorkspaces().single().destination
+        calls.directory.value = calls.directory.value.copy(selectedSessionId = "s1", managerRoot = "/manager")
+        calls.ready.complete(Unit)
+        assertTrue(calls.dialer.placeDriveCall(reviewed) { true })
+        runCurrent()
+        assertTrue(calls.dialer.currentCall!!.handsFree)
+        assertFalse(calls.dialer.currentCall!!.fromCar)
+        assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertTrue(calls.ws.sent.none { it is CallBindCommand })
         calls.controller.endCurrentCall()
     }
 

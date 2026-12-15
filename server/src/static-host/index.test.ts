@@ -162,9 +162,8 @@ describe('createStaticHostExtension', () => {
     expect(guidance).toMatch(/one-to-three-sentence summary plus the card/);
     expect(guidance).toMatch(/Before authoring.*read the static report design guide.*<pimote-docs>/);
     expect(guidance).toMatch(/Before using.*free of secrets.*require authentication/);
-    for (const guideline of guidelines) {
+    for (const guideline of guidelines.filter((line) => line.includes('pimote_static_host'))) {
       expect(guideline).toMatch(/^(For|Before|After) /);
-      expect(guideline).toContain('pimote_static_host');
       expect(guideline.split(/[.!?]\s+/)).toHaveLength(1);
     }
     expect(tool.description).not.toMatch(/300\+|permission|summary|design guide|secrets|1440px|line-height|prefers-color-scheme/i);

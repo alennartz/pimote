@@ -2,6 +2,8 @@
 
 On Home, choose **New task** and pick a repository or [hub](hubs.md) for a separate checkout. If you already expanded a primary workspace, **New task** there skips the picker. **New session** uses the files in the workspace you choose: the original files in a primary or the existing checkout in a task.
 
+For example, if a refactor is underway and you need a separate bug fix, start a new task from the default branch. It won't copy your uncommitted refactor. If you want a second opinion on those uncommitted edits, start a new session in the same checkout instead.
+
 Each task belongs to one primary, never to its members. Personas, teams, and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
 
 ## Start a task
@@ -47,7 +49,9 @@ For manual cleanup on Home, choose **… → Mark ready for cleanup** on a task.
 On the **Cleanup** tab, use the trash icon for one task or **Clean up all** for a group under the same primary. Check the named worktrees before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
 
 - Close active sessions and observers. Replaced links or checkouts, uncommitted changes, and non-ignored untracked files block removal. Archiving deletes Git-ignored files in dedicated checkouts. Back up any you need first.
-- Each dedicated checkout’s tip must be reachable from a local or remote-tracking branch. Alternatively, supply a landed commit reachable from such a branch that contains the tip or matches its Git tree, as after a squash merge. Protect unpublished commits left only in a worktree’s reflog too.
+- A dedicated checkout’s tip is safe if any local or remote-tracking branch contains it. For a squash merge, supply the **squash commit itself**, not the latest branch tip. Pimote checks that a branch contains it and uses Git to simulate merging the task into that commit’s parent. The merge must be conflict-free and reproduce the squash commit’s tree exactly. Unrelated branch changes before or after the squash are fine.
+
+If Pimote can’t verify a squash, or a checkout has commits reachable only through its private reflog, review the warning in **Cleanup** or **Archive entire task**. Cancel to keep working, or choose **Archive and preserve commits** for that task. This keeps the affected checkout’s final commit and otherwise unpublished reflog tips under `refs/pimote/archived/<task-id>/` in the local repository, even after Git garbage collection. It does not create a branch, push or merge anything. Other safety checks still apply. Manager tools cannot confirm this option.
 
 Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup from Home does not change session archive flags.
 

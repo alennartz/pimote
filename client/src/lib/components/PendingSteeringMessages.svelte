@@ -44,12 +44,12 @@
   }
 </script>
 
-{#snippet pendingGroup(label: string, timing: string, messages: readonly ChatPendingMessage[])}
+{#snippet pendingGroup(label: string, messages: readonly ChatPendingMessage[])}
   {#if messages.length}
-    <div role="group" aria-label={label} class="grid min-w-0 gap-1">
-      <p class="text-muted-foreground text-xs"><span class="font-medium">{label}</span> · {timing}</p>
+    <div role="group" aria-label={label} class="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-1">
+      <p class="text-muted-foreground text-[13px] font-medium">{label}</p>
       {#each messages as message (message.submissionId)}
-        <div class="flex min-w-0 items-center gap-2 text-xs">
+        <div class="pending-message col-start-2 flex min-h-6 min-w-0 items-center gap-2 text-sm md:gap-2.5">
           {#if showUsernames}<AgentChip leading="user" path={[]} name={message.username} title={message.username} />{/if}
           <span class="min-w-0 flex-1 truncate" title={message.message}>{message.message || 'Image attachment'}</span>
           {#if message.username === userIdentity.connectionName}
@@ -72,22 +72,22 @@
 
 {#if session?.chat}
   {#if steering.length || followUps.length || (failure && failure.sessionId === session.sessionId)}
-    <section aria-label="Pending messages" class="border-border bg-background max-h-36 shrink-0 overflow-y-auto border-t">
-      <div class="mx-auto grid max-w-3xl gap-2 px-4 py-2">
-        {@render pendingGroup('Steers', 'After the current turn', steering)}
-        {@render pendingGroup('Follow-ups', 'When current work ends', followUps)}
+    <section aria-label="Pending messages" class="bg-background max-h-36 shrink-0 overflow-y-auto">
+      <div class="mx-auto grid grid-cols-1 gap-2 max-md:max-w-3xl max-md:px-4 max-md:py-2 md:pb-3">
+        {@render pendingGroup('Steers', steering)}
+        {@render pendingGroup('Follow-ups', followUps)}
         {#if failure && failure.sessionId === session.sessionId}<p class="text-destructive text-xs" role="alert">{failure.message}</p>{/if}
       </div>
     </section>
   {/if}
 {:else if pending.length > 0}
   <button
-    class="border-border bg-background hover:bg-accent/50 active:bg-accent w-full border-t transition-colors"
+    class="border-border bg-background hover:bg-accent/50 active:bg-accent w-full transition-colors max-md:border-t md:max-h-36 md:overflow-y-auto"
     onclick={dequeue}
     disabled={loading}
     title="Pull back pending steering messages for editing"
   >
-    <div class="mx-auto flex max-w-3xl items-start gap-2 px-4 py-2">
+    <div class="mx-auto flex items-start gap-2 px-4 py-2 max-md:max-w-3xl">
       <Undo2 class="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         {#each pending as msg, i (i)}
@@ -98,3 +98,12 @@
     </div>
   </button>
 {/if}
+
+<style>
+  .pending-message :global([data-agent-chip]) {
+    max-width: 35%;
+    color: var(--primary);
+    background: color-mix(in oklab, var(--primary) 15%, transparent);
+    border: none;
+  }
+</style>

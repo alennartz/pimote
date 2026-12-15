@@ -15,10 +15,7 @@ class PimoteApp : Application() {
         container.applicationScope.launch {
             container.settings.current.collect { config ->
                 container.applyConnectionSettings()
-                if (config != null) {
-                    container.contactSyncRunner.start()
-                    container.shortcutsRunner.start()
-                }
+                if (config != null) container.shortcutsRunner.start()
             }
         }
     }

@@ -87,6 +87,29 @@ afterEach(() => {
 });
 
 describe('personal session rotation', () => {
+  it('requests cleanup only after an empty draft has been left alone for the full delay', async () => {
+    vi.useFakeTimers();
+    snapshot.rows = [row('a', 'draft'), row('b', 'draft'), { ...row('c', 'draft'), park: { kind: 'manual' } }, row('d', 'draft')];
+    sessionRegistry.sessions.b.draftText = 'unfinished';
+    sessionRegistry.sessions.d.bashExecutions.cmd = { id: 'cmd', command: 'sleep 1', excludeFromContext: true, status: 'running', output: '' };
+    await rotation.refresh();
+    const check = () => rotation.checkUnusedDrafts();
+    const requests = () => send.mock.calls.flatMap(([command]) => (command.type === 'expire_draft' ? [command.sessionId] : []));
+    check();
+    vi.advanceTimersByTime(5 * 60_000);
+    check();
+    expect(requests()).toEqual([]);
+    sessionRegistry.sessions.d.bashExecutions.cmd.status = 'complete';
+    check();
+    vi.advanceTimersByTime(4 * 60_000);
+    check();
+    expect(requests()).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    check();
+    expect(requests()).toEqual(['d']);
+    expect(sessionRegistry.sessions.d).toBeDefined();
+  });
+
   it.each(['switch', 'home', 'back', 'overview'] as const)('releases the lock only when leaving via %s', async (destination) => {
     snapshot.rows = [{ ...row('a', 'working'), locked: true }];
     await rotation.refresh();
@@ -140,9 +163,18 @@ describe('personal session rotation', () => {
     expect(rotation.idle).toBe(true);
   });
 
-  it('counts down for three seconds by default and rechecks the destination before leaving', async () => {
+  it('switches immediately by default', async () => {
+    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'waiting')] };
+    await rotation.refresh();
+    dispatchHere();
+    await settle();
+    expect(rotation.countingDown).toBe(false);
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it('rechecks the destination after a configured countdown', async () => {
     vi.useFakeTimers();
-    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'working')] };
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'working'), row('b', 'working')] };
     await rotation.refresh();
     dispatchHere();
     await vi.advanceTimersByTimeAsync(2999);
@@ -184,21 +216,50 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', workspacePath: '/work/b', automatic: true });
   });
 
-  it('keeps manual Live overview open until new work is ready after five seconds', async () => {
+  it('skips existing work on manual overview and counts down for newly ready work', async () => {
     vi.useFakeTimers();
-    snapshot.rows = [row('b', 'waiting'), row('a', 'working')];
+    snapshot = { ...snapshot, delaySeconds: 2, rows: [row('b', 'waiting'), row('a', 'working')] };
+    await rotation.refresh();
     rotation.openOverview();
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(rotation.idle).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rotation.countingDown).toBe(false);
     snapshot.rows.push(row('c', 'done'));
+    await rotation.refresh();
+    expect(rotation.countingDown).toBe(true);
+    await vi.advanceTimersByTimeAsync(1999);
     await rotation.refresh();
     expect(rotation.idle).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
+    expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it('lets me lock the caught-up overview for this visit when work becomes ready', async () => {
+    dispatchHere();
+    await settle();
+    vi.useFakeTimers();
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('b', 'waiting')] };
     await rotation.refresh();
+    expect(rotation.countingDown).toBe(true);
+    rotation.lockHere();
+    snapshot.rows.push(row('c', 'done'));
+    await rotation.refresh();
+    await vi.advanceTimersByTimeAsync(4000);
     expect(rotation.idle).toBe(true);
-    snapshot.rows.push(row('a', 'done'));
+    expect(rotation.countingDown).toBe(false);
+  });
+
+  it('cancels the overview warning when the queue clears', async () => {
+    vi.useFakeTimers();
+    rotation.openOverview();
+    await vi.advanceTimersByTimeAsync(0);
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('b', 'waiting')] };
     await rotation.refresh();
-    expect(sessionRegistry.viewedSessionId).toBe('a');
+    expect(rotation.countingDown).toBe(true);
+    snapshot.rows = [row('b', 'working')];
+    await rotation.refresh();
+    expect(rotation.countingDown).toBe(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(rotation.idle).toBe(true);
   });
 
   it('opens the oldest unparked draft before Live, but only after Done', async () => {
@@ -244,6 +305,28 @@ describe('personal session rotation', () => {
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'view_session' }));
     connection.onUserSessionFacts?.({ ...facts, selectedSessionId: 'c' });
     expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it('advances the matching conversation tab on feedback dispatch, not a different session', async () => {
+    snapshot.rows.unshift(row('b', 'waiting'));
+    const stop = rotation.listenForFeedback();
+    try {
+      await expect(
+        rotation.submitFeedback(rotation.feedbackTab, 'a', async () => {
+          throw new Error('Feedback rejected');
+        }),
+      ).rejects.toThrow('Feedback rejected');
+      await rotation.submitFeedback(rotation.feedbackTab, 'b', async () => emit({ ...dispatch, sourceId: 'b' }));
+      emit(dispatch);
+      await settle();
+      expect(sessionRegistry.viewedSessionId).toBe('a');
+
+      await rotation.submitFeedback(rotation.feedbackTab, 'a', async () => emit(dispatch));
+      await settle();
+      expect(sessionRegistry.viewedSessionId).toBe('b');
+    } finally {
+      stop?.();
+    }
   });
 
   it('only follows receipts submitted by this tab on this visit, including a delayed shared kickoff', async () => {

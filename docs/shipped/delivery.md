@@ -2,15 +2,18 @@
 
 Two tools put files in front of the reader: `pimote_static_host` serves an HTML bundle as a page, and `pimote_send_file` offers a one-shot download. Both belong to extensions that load in every session.
 
-`static-reports.md` covers how to design a report.
+`static-reports.md` covers how to design reports and mockups.
 
 ## Show a chart or metric cards in chat
 
-Present numerical data with `pimote_render`, not in prose. Use bars for comparisons, lines for trends, and metric cards even for a single figure. Use prose to explain what the numbers mean.
+Write a fenced block directly between paragraphs in an assistant answer. Charts and cards grow as complete entries arrive. Put the title, type and column names before the data so readers can see the first entries immediately. Diffs stream as code until the first patch lines are available. Mermaid shows its source until the fence closes. Introduce the question before the block and explain the takeaway after it. To show the syntax literally, wrap the example in a four-backtick Markdown fence.
 
-Prefer inline visuals over standalone reports. Pimote draws them from data in the transcript without files, HTML, or panel entries.
+For data visualizations, prefer inline charts and metric cards over standalone reports. Pimote draws them from data in the transcript without files, HTML, or panel entries.
 
-```json
+````markdown
+The build finished sooner after we enabled caching.
+
+```chart
 {
   "type": "bar",
   "title": "Build time",
@@ -22,11 +25,13 @@ Prefer inline visuals over standalone reports. Pimote draws them from data in th
 }
 ```
 
+Most of the savings came from dependency installation.
+````
+
 Use `bar` for up to 24 categories or `line` for 2–512 equally spaced points in display order. Both take a single numeric series. Use `metrics` for 1–6 cards with numeric or short text values and optional `delta` text. For example:
 
-```json
+```metrics
 {
-  "type": "metrics",
   "title": "Release checks",
   "items": [
     { "label": "Tests", "value": 309, "delta": "+12 since Monday" },
@@ -37,10 +42,11 @@ Use `bar` for up to 24 categories or `line` for 2–512 equally spaced points in
 
 ### Load data from a file
 
-For existing or generated data, pass `source` instead of `items`. Use a UTF-8 CSV with a unique header row or a JSON array of objects, up to 1 MiB. Paths may be absolute or relative to the workspace. Map the exact column names or object keys:
+For existing or generated data, call `pimote_render` with `embed: true` and `source` instead of `items`. Use a UTF-8 CSV with a unique header row or a JSON array of objects, up to 1 MiB. Paths may be absolute or relative to the workspace. Map the exact column names or object keys:
 
 ```json
 {
+  "embed": true,
   "type": "line",
   "title": "API latency",
   "unit": "ms",
@@ -48,7 +54,44 @@ For existing or generated data, pass `source` instead of `items`. Use a UTF-8 CS
 }
 ```
 
+Paste the returned JSON (for example, `{"ref":"abcdef123456"}`) unchanged inside a `chart` fence in the same conversation. A reference needs its tool result; it does not travel with copied Markdown. Omit `embed` to display the result at the tool call instead.
+
 For metrics, `source.delta` can name a change column. Pimote snapshots just the mapped values in file order. Editing or deleting the source does not change the chart. The same item limits apply; filter or aggregate larger datasets before rendering.
+
+## Other assistant Markdown blocks
+
+Use a named fence with the following body. Timeline and map accept an optional `title` and up to 100 entries. Keep each block under 128 Ki characters. Invalid data stays readable as source.
+
+```timeline
+{"events":[{"date":"May","title":"Launch","description":"Opened registration"}]}
+```
+
+```map
+{"markers":[{"label":"Lisbon","lat":38.72,"lon":-9.14}]}
+```
+
+Use decimal degrees. Selecting a location highlights its pin on the offline world map.
+
+```mermaid
+flowchart LR
+  Draft --> Review --> Publish
+```
+
+Mermaid diagrams render locally as static images. Omit front matter, configuration directives, external images and links. Keep diagrams under 16,000 characters and 250 edges. Unsupported diagrams remain source text.
+
+```diff
+--- a/config
++++ b/config
+@@ -1 +1 @@
+-mode=preview
++mode=live
+```
+
+Use one file per unified diff and include hunk headers. Readers can switch between unified, split and source views. Displaying a diff never applies it.
+
+## Explore designs with mockups
+
+For UI/UX brainstorming, visual design exploration, or layout proposals, use `pimote_static_host` to show high-fidelity mockups without waiting for a report request. Prefer showing alternatives side by side or with a switch over describing them in prose or ASCII diagrams.
 
 ## Host a report
 
@@ -158,7 +201,8 @@ A click that finds the source missing consumes the offer and answers `404`. Offe
 | Intent                         | Tool                                 |
 | ------------------------------ | ------------------------------------ |
 | A report to read or to share   | `pimote_static_host`                 |
-| A chart or key figures in chat | `pimote_render`                      |
+| UI/UX or layout alternatives   | `pimote_static_host`                 |
+| A chart or key figures in chat | `chart` or `metrics` Markdown fence  |
 | A custom interactive page      | `pimote_static_host`                 |
 | An artifact to save or upload  | `pimote_send_file`                   |
 | A short prose answer           | Neither. Answer in the conversation. |

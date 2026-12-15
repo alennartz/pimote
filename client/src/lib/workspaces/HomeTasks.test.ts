@@ -292,6 +292,28 @@ describe('Home tasks', () => {
     expect(document.body.textContent).toContain('Ready mark removed.');
   });
 
+  it('offers preservation only for the affected task and waits for a second confirmation', async () => {
+    tasks.push({ ...ready, id: 'dirty', name: 'Dirty' });
+    render();
+    await press(/^Cleanup\s*3$/);
+    await press(/^Clean up all ready tasks in stack$/);
+    await vi.waitFor(() => control(/^Clean up 2 tasks$/));
+    requested.mockReturnValueOnce({
+      skipped: [
+        { id: ready.id, reason: 'Unpublished commits', preserveToken: 'reviewed' },
+        { id: 'dirty', reason: 'Untracked file' },
+      ],
+    });
+    await press(/^Clean up 2 tasks$/);
+    await vi.waitFor(() => control(/^Archive and preserve commits$/));
+    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ preserveToken: 'reviewed' }));
+    requested.mockReturnValueOnce({ skipped: [] });
+    await press(/^Archive and preserve commits$/);
+    expect(requested).toHaveBeenCalledWith({ op: 'archive', primary, ids: [ready.id], preserveToken: 'reviewed' });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Archived 1. 1 skipped.'));
+    expect(document.body.textContent).toContain('Dirty: Untracked file');
+  });
+
   it('does not clean up until a specific ready task is confirmed', async () => {
     render();
     await press(/^Cleanup\s*2$/);
