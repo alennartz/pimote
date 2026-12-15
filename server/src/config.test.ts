@@ -165,7 +165,7 @@ describe('loadConfig — managerRoot', () => {
   });
 });
 
-describe('loadConfig — roots behavior is unchanged', () => {
+describe('loadConfig — scan roots', () => {
   beforeEach(() => {
     fs.readFile.mockReset();
   });
@@ -178,22 +178,22 @@ describe('loadConfig — roots behavior is unchanged', () => {
     expect(config.managerRoot).toBe('/srv/manager');
   });
 
-  it('keeps the existing roots validation error and its precedence over managerRoot', async () => {
-    fs.readFile.mockResolvedValue(JSON.stringify({ roots: [], managerRoot: 42 }));
+  it('accepts an intentionally empty list without supplying implicit scan roots', async () => {
+    fs.readFile.mockResolvedValue(JSON.stringify({ roots: [] }));
 
-    await expect(loadConfig()).rejects.toThrow(`Config "roots" must be a non-empty array of strings in ${CONFIG_PATH}`);
+    expect((await loadConfig()).roots).toEqual([]);
   });
 
   it('still rejects non-string roots members', async () => {
     fs.readFile.mockResolvedValue(JSON.stringify({ roots: ['/ok', 7], managerRoot: '~' }));
 
-    await expect(loadConfig()).rejects.toThrow(`Config "roots" must be a non-empty array of strings in ${CONFIG_PATH}`);
+    await expect(loadConfig()).rejects.toThrow(`Config "roots" must be an array of strings in ${CONFIG_PATH}`);
   });
 
   it('still requires roots even when managerRoot is valid', async () => {
     fs.readFile.mockResolvedValue(JSON.stringify({ managerRoot: '~' }));
 
-    await expect(loadConfig()).rejects.toThrow(`Config "roots" must be a non-empty array of strings in ${CONFIG_PATH}`);
+    await expect(loadConfig()).rejects.toThrow(`Config "roots" must be an array of strings in ${CONFIG_PATH}`);
   });
 });
 

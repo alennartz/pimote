@@ -1,18 +1,141 @@
 name: Publish @pimote/pimote
 
 on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/publish-pimote.yml'
+      - '.github/workflows/packages.yml'
+      - 'scripts/release*.mjs'
+      - 'scripts/npm-upgrade.test.mjs'
   push:
-    tags: ['pimote-v*']
+    tags:
+      - 'pimote-v*'
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'push' && 'publish-pimote' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
   prepare:
     uses: ./.github/workflows/packages.yml
+    with:
+      portable: true
+
+  upgrade:
+    needs: [prepare, desktop]
+    strategy:
+      matrix:
+        node: ['22.19.0', '${{ needs.prepare.outputs.node }}']
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-Linux-X64
+      - name: Upgrade a Node-only npm service, then migrate to the portable server
+        env:
+          PIMOTE_PORTABLE: ${{ github.workspace }}/pimote-linux-x64.tar.gz
+          PIMOTE_TARBALL: ${{ github.workspace }}/release.tgz
+        run: |
+          PIMOTE_PREVIOUS_VERSION=$(npm view @pimote/pimote@latest version)
+          export PIMOTE_PREVIOUS_VERSION
+          node --test scripts/npm-upgrade.test.mjs
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pimote-v')
+    needs: [desktop, upgrade]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      PIMOTE_RELEASE_PUBLIC_KEY: ${{ vars.PIMOTE_RELEASE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - run: mv release.tgz "assets/pimote-pimote-${GITHUB_REF_NAME#pimote-v}.tgz"
+      - name: Sign the tested archives
+        env:
+          PIMOTE_RELEASE_PRIVATE_KEY: ${{ secrets.PIMOTE_RELEASE_PRIVATE_KEY }}
+        run: node scripts/release.mjs sign "$GITHUB_REF_NAME" assets
+      - name: Verify and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          channel=$(node scripts/release.mjs verify "$GITHUB_REF_NAME" assets)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          node scripts/release-promotion.mjs "$channel"
+          flags=(--latest)
+          if [[ "$channel" == next ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/shipped/updates.md"
+          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag "${flags[@]}" \
+            --title "Pimote ${GITHUB_REF_NAME#pimote-v}" --generate-notes \
+            --notes "Download the portable archive for your platform below. Existing npm installations are supported. See [updating, migration and rollback]($guide) before switching."
+
+  verify:
+    needs: release
+    outputs:
+      attempt: ${{ steps.verified.outputs.attempt }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Retrieve the published GitHub assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --dir assets
+      - name: Verify downloads and recheck the channel for npm retries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIMOTE_RELEASE_PUBLIC_KEY: ${{ vars.PIMOTE_RELEASE_PUBLIC_KEY }}
+        run: |
+          channel=$(node scripts/release.mjs verify "$GITHUB_REF_NAME" assets)
+          node scripts/release-promotion.mjs "$channel"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - id: verified
+        run: |
+          cmp release.tgz assets/*.tgz
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: prepare
+    needs: [prepare, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm
@@ -30,6 +153,10 @@ jobs:
           name: release
       - name: Publish verified tarball
         run: |
+          if [[ "${{ needs.verify.outputs.attempt }}" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Re-run verify and its dependent jobs to recheck the release channel."
+            exit 1
+          fi
           dist_tag=latest
           if [[ "${GITHUB_REF_NAME#pimote-v}" == *-* ]]; then dist_tag=next; fi
           npm publish ./release.tgz --ignore-scripts --access public --tag "$dist_tag"

@@ -2,8 +2,7 @@ name: Desktop packages
 
 on:
   workflow_dispatch:
-  push:
-    tags: ['pimote-v*']
+  workflow_call:
   pull_request:
     paths:
       - 'desktop/**'
@@ -34,10 +33,12 @@ jobs:
       - run: bun test desktop/host.test.ts desktop/supervisor.test.ts
       - run: npm test --workspace=@pimote/server -- --run src/registry.test.ts src/supervised.test.ts
       - run: npm --prefix desktop run build
+        env:
+          PIMOTE_RELEASE_PUBLIC_KEY: ${{ vars.PIMOTE_RELEASE_PUBLIC_KEY }}
       - run: npm --prefix desktop run smoke
       - uses: actions/upload-artifact@v7
         with:
-          name: pimote-${{ runner.os }}-${{ runner.arch }}
+          name: release-${{ runner.os }}-${{ runner.arch }}
           path: desktop/artifacts/pimote-*.tar.gz
           if-no-files-found: error
           compression-level: 0

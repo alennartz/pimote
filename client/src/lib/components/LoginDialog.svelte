@@ -1,10 +1,10 @@
 <script lang="ts">
   import { loginStore } from '#lib/stores/login-store.js';
 
+  import LoginLink from './LoginLink.svelte';
+
   let inputValue = $state('');
   let pickBusyMessage = $state('');
-
-  const linkClass = 'bg-primary text-primary-foreground hover:bg-primary/85 rounded-md px-3 py-2 text-center font-medium';
 
   const view = $derived(loginStore.state);
   const step = $derived(view.currentStep);
@@ -60,9 +60,12 @@
 
 {#if view.flow !== 'idle'}
   <div class="fixed inset-0 z-50 bg-black/60" role="presentation" onclick={() => (view.flow === 'done' ? close() : cancel())}>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class="bg-background fixed top-1/2 left-1/2 z-[60] flex max-h-[92dvh] w-[min(94vw,480px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-xl border p-5 shadow-xl"
+      role="dialog"
+      tabindex="-1"
+      aria-modal="true"
+      aria-labelledby="login-title"
+      class="bg-background fixed top-1/2 left-1/2 z-[60] flex max-h-[92dvh] w-[min(94vw,480px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-xl border p-5 shadow-xl"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => {
         if (e.key === 'Escape') handleWindowKeydown(e);
@@ -70,7 +73,7 @@
       }}
     >
       <div class="flex items-center justify-between gap-3">
-        <h2 class="text-foreground text-base font-semibold">Providers</h2>
+        <h2 id="login-title" class="text-foreground text-base font-semibold">Providers</h2>
         <button class="text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-sm" onclick={() => (view.flow === 'done' ? close() : cancel())}>Close</button>
       </div>
 
@@ -110,9 +113,7 @@
                 {#if infoStep.links?.length}
                   <div class="flex flex-col items-start gap-1">
                     {#each infoStep.links as link (link)}
-                      <!-- link.url is a provider-supplied external URL, not a SPA route, so resolve() does not apply. -->
-                      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-                      <a class="text-primary hover:text-primary/85 underline" href={link.url} target="_blank" rel="noopener noreferrer">{link.label ?? link.url}</a>
+                      <LoginLink url={link.url} label={link.label ?? link.url} />
                     {/each}
                   </div>
                 {/if}
@@ -129,9 +130,7 @@
             {#if view.authInfo.instructions}
               <p class="text-muted-foreground">{view.authInfo.instructions}</p>
             {/if}
-            <!-- view.authInfo.url is an external provider-hosted OAuth URL, not a SPA route, so resolve() does not apply. -->
-            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-            <a class={linkClass} href={view.authInfo.url} target="_blank" rel="noopener noreferrer">Open auth page</a>
+            {#key view.authInfo.url}<LoginLink url={view.authInfo.url} label="Open auth page" />{/key}
             <p class="text-muted-foreground text-xs">
               After authorizing, your browser may show a connection-error page — that is expected. Copy the code shown (or from the page URL) and paste it below.
             </p>
@@ -146,6 +145,8 @@
                 <input
                   class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring rounded-md border px-3 py-2 focus:ring-1 focus:outline-none"
                   type="text"
+                  aria-label="Authorization code"
+                  autocomplete="off"
                   placeholder={step.placeholder ?? 'Paste the authorization code'}
                   bind:value={inputValue}
                 />
@@ -167,9 +168,7 @@
           <div class="flex flex-col gap-3 text-sm">
             <p class="text-muted-foreground">Enter this code at the verification page:</p>
             <div class="bg-secondary text-foreground rounded-md px-3 py-2 text-center font-mono text-lg tracking-widest">{step.userCode}</div>
-            <!-- step.verificationUri is an external provider-hosted device-verification URL, not a SPA route, so resolve() does not apply. -->
-            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-            <a class={linkClass} href={step.verificationUri} target="_blank" rel="noopener noreferrer">Open verification page</a>
+            {#key step.verificationUri}<LoginLink url={step.verificationUri} label="Open verification page" />{/key}
             <div class="text-muted-foreground flex items-center gap-2 text-xs">
               <span class="border-muted-foreground/40 border-t-foreground inline-block size-3 animate-spin rounded-full border-2"></span>
               Waiting for authorization…
@@ -187,6 +186,8 @@
             <input
               class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring rounded-md border px-3 py-2 focus:ring-1 focus:outline-none"
               type="text"
+              aria-label={step.message}
+              autocomplete="off"
               placeholder={step.placeholder ?? ''}
               bind:value={inputValue}
             />

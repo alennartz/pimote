@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ const target = `${mac ? 'macos' : windows ? 'win' : 'linux'}-${process.arch}`;
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 // Unpack outside the checkout so missing runtime dependencies cannot resolve from it.
-const home = mkdtempSync(join(tmpdir(), 'Pimote smoke '));
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'Pimote smoke ')));
 after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
 execFileSync('tar', ['xf', join(import.meta.dirname, `artifacts/pimote-${target}.tar.gz`), '-C', home]);
 const env = {
@@ -39,6 +39,14 @@ void test('the packaged admin CLI needs neither a display nor a system JS runtim
   assert.equal(run('version'), version);
   assert.match(run('help'), /--connect/);
   assert.match(run('help'), /Usage:/);
+  assert.deepEqual(JSON.parse(run('update', '--status')), { current: version, previous: null, pending: null });
+  assert.deepEqual(JSON.parse(run('installation', 'info', '--json')), {
+    distribution: 'portable',
+    runtime: 'bun',
+    version,
+    mode: 'server',
+    launcher: join(home, windows ? 'pimote.cmd' : 'pimote'),
+  });
 });
 
 void test('the packaged --server --port route serves the built client without launching the desktop', async () => {

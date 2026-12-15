@@ -31,6 +31,7 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
   import LoginDialog from '#lib/components/LoginDialog.svelte';
+  import FirstLaunch from '#lib/components/FirstLaunch.svelte';
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
   import DesktopTeamPane from '#lib/components/DesktopTeamPane.svelte';
   import SubagentDialogs from '#lib/components/SubagentDialogs.svelte';
@@ -60,6 +61,7 @@
 
   let { children } = $props();
   let appShellEl: HTMLDivElement | undefined = $state();
+  let onboarding = $state(false);
   let mobileHeaderEl: HTMLElement | undefined = $state();
   let appHeight = $state('100dvh');
   let mobileSurfaceTop = $state(48);
@@ -405,6 +407,7 @@
 <HotkeysProvider>
   <div
     bind:this={appShellEl}
+    inert={onboarding}
     bind:clientWidth={shellWidth}
     class="bg-background flex overflow-hidden"
     style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}
@@ -514,11 +517,12 @@
       <!-- Keyboard shortcuts cheat sheet (?) -->
       <ShortcutHelpDialog />
 
-      <!-- Provider login dialog -->
-      <LoginDialog />
-
       <!-- PWA install prompt (mobile only) -->
       {#if !phone.connected}<InstallBanner />{/if}
     {/if}
   </div>
+  {#if !browserRoute}
+    <FirstLaunch bind:visible={onboarding} />
+    <LoginDialog />
+  {/if}
 </HotkeysProvider>

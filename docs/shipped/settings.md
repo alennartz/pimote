@@ -23,7 +23,7 @@ Project-scoped pi settings never appear in the catalog. Use pi's own `.pi` files
 
 ## Native config
 
-The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/pimote/config.json`. `roots` is the only required field.
+The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/pimote/config.json`. `roots` is the only required field. Use `[]` to start with Manager and choose projects later.
 
 ```json
 {
@@ -62,7 +62,7 @@ To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUr
 The server rejects a native config write, and leaves the file unchanged, when:
 
 - the JSON does not parse, or is not an object;
-- `roots` is not a non-empty array of strings;
+- `roots` is not an array of strings;
 - `managerRoot` is set and is not a non-empty string;
 - `sessionDoneCriteria` is set and is not a string with non-whitespace text;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;

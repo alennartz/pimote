@@ -5,7 +5,9 @@ import { homedir } from 'node:os';
 import { stdin as input, stdout as output } from 'node:process';
 import { CONFIG_PATH } from './config.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
+import { beginDesktopOnboarding } from './onboarding.js';
 import { getVersion } from './version.js';
+import { installationInfo } from './installation.js';
 import type { JsonValue } from './tool-result.js';
 
 export { getVersion } from './version.js';
@@ -33,6 +35,7 @@ Usage:
   pimote [--port <port>]             Start Pimote (runs first-time setup if needed)
   pimote start [--port <port>]       Start Pimote using your existing config
   pimote init [options]              Create or update Pimote config
+  pimote installation info [--json]  Identify this installation and runtime
   pimote help                        Show this help
   pimote version                     Show the installed version
 
@@ -238,7 +241,7 @@ async function promptForRoots(rl: ReturnType<typeof createInterface>, defaultRoo
     const answer = await promptWithDefault(rl, 'Scan roots (comma-separated parent directories to scan for workspaces)', defaultRoots.join(', '));
 
     try {
-      return await normalizeRoots([answer]);
+      return answer ? await normalizeRoots([answer]) : [];
     } catch (error) {
       console.error(`[pimote] ${error instanceof Error ? error.message : error}`);
       console.error('[pimote] Example: ~/projects, ~/work');
@@ -269,8 +272,8 @@ interface ResolveInitConfigOptions {
 
 async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ roots: Array<string>; port: number }> {
   const { configPath, stateDir, existingConfig, cliPort, cliRoots } = options;
-  const existingRoots = isStringArray(existingConfig.roots) ? [...existingConfig.roots] : [];
-  const defaultRoots = cliRoots.length > 0 ? await normalizeRoots(cliRoots) : existingRoots.length > 0 ? existingRoots : [await suggestDefaultRoot()];
+  const existingRoots = isStringArray(existingConfig.roots) ? [...existingConfig.roots] : undefined;
+  const defaultRoots = cliRoots.length > 0 ? await normalizeRoots(cliRoots) : (existingRoots ?? [await suggestDefaultRoot()]);
   const defaultPort = cliPort ?? (typeof existingConfig.port === 'number' ? existingConfig.port : 3000);
 
   printSetupIntro(configPath, stateDir, Object.keys(existingConfig).length > 0);
@@ -431,11 +434,8 @@ export async function ensureConfigForStart(parsed: ParsedArgs, embedded = false)
   }
 
   if (embedded) {
-    const candidates = ['projects', 'work', 'repos'].map((name) => join(homedir(), name));
-    const existing = await Promise.all(candidates.map(isDirectory));
-    const root = candidates.find((_, index) => existing[index]) ?? candidates[0];
-    await mkdir(root, { recursive: true });
-    await writeConfig(CONFIG_PATH, { roots: [root], port: 3000 });
+    await beginDesktopOnboarding();
+    await writeConfig(CONFIG_PATH, { roots: [], port: 3000 });
     return { created: true, configPath: CONFIG_PATH };
   }
 
@@ -459,6 +459,18 @@ export async function startServer(parsed: ParsedArgs): Promise<void> {
 }
 
 export async function runCli(argv: Array<string> = process.argv.slice(2)): Promise<void> {
+  if (argv[0] === 'installation' && argv[1] === 'info' && (argv.length === 2 || (argv.length === 3 && argv[2] === '--json'))) {
+    const info = installationInfo();
+    console.log(
+      argv[2] === '--json'
+        ? JSON.stringify(info)
+        : Object.entries(info)
+            .filter(([, value]) => value !== null)
+            .map(([field, value]) => `${field}: ${value}`)
+            .join('\n'),
+    );
+    return;
+  }
   const parsed = parseArgs(argv);
 
   if (parsed.error) {

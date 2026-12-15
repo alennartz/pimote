@@ -2,6 +2,10 @@ name: Packages
 
 on:
   workflow_call:
+    inputs:
+      portable:
+        type: boolean
+        default: false
     outputs:
       node:
         value: ${{ jobs.verify.outputs.node }}
@@ -35,6 +39,16 @@ jobs:
           version=$(node -p "require('./package.json').version")
           [[ "$GITHUB_REF_NAME" == "pimote-v$version" || "$GITHUB_REF_NAME" == "sdk-v$version" ]]
 
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.portable
+        with:
+          bun-version: '1.4.4'
+      - name: Check portable release contract
+        if: inputs.portable
+        run: |
+          test -s docs/shipped/updates.md
+          node --test scripts/release.test.mjs
+
       - run: npm ci
       - run: npm run build
       - run: npm run test:types --workspace=@pimote/sdk
@@ -46,14 +60,14 @@ jobs:
           sdk=$(npm pack --workspace=@pimote/sdk --ignore-scripts --silent)
           app=$(npm pack --ignore-scripts --silent)
           bash scripts/smoke-package.sh "$app"
-          if [[ "$GITHUB_REF_NAME" == sdk-v* ]]; then
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == sdk-v* && "${{ inputs.portable }}" != true ]]; then
             mv "$sdk" release.tgz
           else
             mv "$app" release.tgz
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
+        if: inputs.portable || github.ref_type == 'tag'
         with:
           name: release
           path: release.tgz

@@ -1,6 +1,8 @@
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installationInfo } from '../installation.js';
+import { PIMOTE_CONFIG_PATH } from '../paths.js';
 
 /** Prompt section name. Pi renders it as the `<pimote-docs>` tag. */
 export const PIMOTE_DOCS_SECTION = 'pimote-docs';
@@ -90,6 +92,27 @@ export function pimoteDocsSection(root: string = PACKAGE_ROOT): string {
   return ['Pimote documentation ships with this installation. Read the file that matches your task before you act on it:', ...entries].join('\n');
 }
 
+/** The Manager extension owns the complete section at the Manager root, regardless of hook order. */
+export function registerManagerDocs(pi: ExtensionAPI): void {
+  const install = installationInfo();
+  const guidance = [
+    pimoteDocsSection(),
+    `- ${join(PACKAGE_ROOT, 'docs/shipped/onboarding.md')}: When asked to get started with Pimote, read this first. Check prerequisites, offer the full global my-pi package for subagents (verify in a fresh session), and help find repositories and choose scan roots. Each step is optional; ask before changes.`,
+    `- ${join(PACKAGE_ROOT, 'docs/shipped/updates.md')}: Read before Pimote maintenance, updates or migration. Ask before changing or restarting the installation.`,
+    `Running Pimote: ${JSON.stringify(install)}. Native config: ${PIMOTE_CONFIG_PATH}.`,
+  ];
+  if (install.distribution === 'npm') {
+    guidance.push(
+      'Existing npm updates are supported. Only during relevant Pimote maintenance, offer optional migration to the portable distribution. Check memory.md first; record a decline there and do not ask again unless the user brings it up.',
+    );
+  } else if (install.distribution === 'portable') {
+    guidance.push('Use the listed launcher to stage portable updates. Never overwrite the running installation.');
+  }
+  pi.on('before_agent_start', (event) => {
+    event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION] = guidance.join('\n');
+  });
+}
+
 /**
  * The pi `ExtensionFactory` that injects the documentation section into every
  * session. Same pattern as my-pi's `my-pi-docs`: a `before_agent_start` hook
@@ -98,7 +121,7 @@ export function pimoteDocsSection(root: string = PACKAGE_ROOT): string {
 export function createPimoteDocsExtension(): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on('before_agent_start', (event) => {
-      event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION] = pimoteDocsSection();
+      event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION] ??= pimoteDocsSection();
     });
   };
 }

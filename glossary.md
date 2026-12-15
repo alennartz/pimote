@@ -1,8 +1,11 @@
 # Pimote Glossary
 
-Pimote provides remote access to pi through a Bun server, an Electrobun desktop app, a PWA, and native Android phone and Wear OS clients. Folders organize workspaces; workspaces group sessions.
+Pimote provides remote access to pi through a Node.js or Bun server, an Electrobun desktop app, a PWA, and native Android phone and Wear OS clients. Folders organize workspaces; workspaces group sessions.
 
 ## Language
+
+**Portable installation**:
+The self-contained distribution with a stable launcher, bundled Bun, desktop application and server. The server-only npm package instead uses the user's runtime.
 
 **Embedded server**:
 A local Pimote server owned by the desktop application. Closing its local window stops it.

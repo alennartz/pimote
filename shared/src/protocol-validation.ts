@@ -77,6 +77,8 @@ const commandTypeList = [
   'get_session_browsers',
   'get_rotation',
   'rotation_action',
+  'get_onboarding_status',
+  'dismiss_onboarding',
   'get_global_settings',
   'get_integrations',
   'get_theme_catalog',

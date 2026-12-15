@@ -22,7 +22,7 @@ describe('Native config runtime', () => {
   it.each([
     '{',
     '[]',
-    '{"roots":[]}',
+    '{"roots":null}',
     '{"roots":["/roots"],"settingsFiles":[3]}',
     '{"roots":["/roots"],"personaExtensions":"notes.ts"}',
     '{"roots":["/roots"],"personaExtensions":[3]}',
@@ -32,6 +32,12 @@ describe('Native config runtime', () => {
     await expect(config.putFile(path, content)).rejects.toThrow();
     expect(await readFile(path, 'utf8')).toBe(JSON.stringify(initial));
     expect(config.snapshot().roots).toEqual(initial.roots);
+  });
+
+  it('allows removing every scan root from an existing setup', async () => {
+    const config = runtime();
+    await config.putFile(path, JSON.stringify({ ...initial, roots: [] }));
+    expect(config.snapshot().roots).toEqual([]);
   });
 
   it('accepts omitted settingsFiles and preserves configured order when present', () => {

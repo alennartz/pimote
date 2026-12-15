@@ -10,6 +10,7 @@
     "types": ["bun"],
     "allowImportingTsExtensions": true,
     "strict": true,
+    "allowJs": true,
     "skipLibCheck": true,
     "noEmit": true
   },

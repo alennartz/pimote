@@ -1306,6 +1306,24 @@ export interface GlobalSettingsFile {
   kind?: 'pimote' | 'pi' | 'instructions';
 }
 
+export interface GetOnboardingStatusCommand extends CommandBase {
+  type: 'get_onboarding_status';
+}
+
+export interface DismissOnboardingCommand extends CommandBase {
+  type: 'dismiss_onboarding';
+}
+
+export interface OnboardingStatusResponseData {
+  /** Only new local desktop installations can have pending onboarding. */
+  pending: boolean;
+  /** Pi has an available chat model; no request has been sent to validate credentials. */
+  managerReady: boolean;
+  /** Present when the Manager's initial model is unambiguous. */
+  provider?: string;
+  model?: string;
+}
+
 export interface GetGlobalSettingsCommand extends CommandBase {
   type: 'get_global_settings';
 }
@@ -1852,6 +1870,8 @@ export type PimoteCommand =
   | TakeoverWorkspaceCommand
   | ViewSessionCommand
   | ReorderSessionsCommand
+  | GetOnboardingStatusCommand
+  | DismissOnboardingCommand
   | GetGlobalSettingsCommand
   | GetIntegrationsCommand
   | GetThemeCatalogCommand
