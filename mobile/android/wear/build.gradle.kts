@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "com.pimote.wear"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         minSdk = 30
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.1.1"
         resValue("string", "host", providers.gradleProperty("wearHost").orElse("").get())
     }
     buildFeatures {
@@ -35,8 +35,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
-    implementation("androidx.wear.compose:compose-material3:1.6.2")
-    implementation("androidx.wear.compose:compose-foundation:1.6.2")
+    implementation("androidx.wear.compose:compose-material3:1.7.2")
+    implementation("androidx.wear.compose:compose-foundation:1.7.2")
     implementation("androidx.wear:wear-input:1.2.0")
     implementation("androidx.wear.tiles:tiles:1.6.2")
     implementation("androidx.wear.protolayout:protolayout:1.4.2")

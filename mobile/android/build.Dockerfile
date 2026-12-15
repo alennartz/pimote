@@ -59,6 +59,10 @@ RUN set -eux; \
     test "$java_major" = "$ANDROID_JDK_MAJOR_VERSION"; \
     sdkmanager --version
 
+ARG ANDROID_WEAR_PLATFORM_VERSION
+RUN sdkmanager "platforms;android-${ANDROID_WEAR_PLATFORM_VERSION}" \
+    && test -s "${ANDROID_HOME}/platforms/android-${ANDROID_WEAR_PLATFORM_VERSION}/android.jar"
+
 # Containers run as the caller's uid, so the SDK and the cache root must be
 # readable and writable by any uid.
 RUN mkdir -p "${GRADLE_USER_HOME}" \
