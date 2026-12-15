@@ -25,9 +25,9 @@ function renderComplete(markdown: string): HTMLDivElement {
 }
 
 /** Helper: render markdown by streaming one character at a time */
-function renderStreamed(markdown: string): HTMLDivElement {
+function renderStreamed(markdown: string, options?: Parameters<typeof createRenderer>[1]): HTMLDivElement {
   const container = document.createElement('div');
-  const renderer = createRenderer(container);
+  const renderer = createRenderer(container, options);
   const p = smd.parser(renderer);
   for (const char of markdown) {
     smd.parser_write(p, char);
@@ -41,7 +41,26 @@ describe('createRenderer', () => {
   // Basic rendering
   // ---------------------------------------------------------------------------
   describe('basic markdown rendering', () => {
-    it('loads server files only as images, preserving URL escapes during streaming', () => {
+    it('opens streamed file links relative to the conversation, without intercepting web links', () => {
+      const openFile = vi.fn();
+      const container = renderStreamed('[source](src/main.ts) [notes](/work/project/notes.md) [report](/s/demo/) [web](https://example.org)', { cwd: '/work/project', openFile });
+      expect(openFile).not.toHaveBeenCalled();
+      for (const button of container.querySelectorAll('button')) {
+        button.click();
+      }
+      expect(openFile.mock.calls).toEqual([['/work/project/src/main.ts'], ['/work/project/notes.md']]);
+      expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/s/demo/', 'https://example.org']);
+    });
+
+    it('leaves remote, malformed and unsafe targets inert even with a file editor', () => {
+      const container = renderStreamed(
+        '[host](file://other/tmp/x) [bad](file:///tmp/%zz) [null](file:///tmp/%00) [url](//other/x) [js](javascript:bad) [data](data:text/plain,bad)',
+        { cwd: '/work/project', openFile: vi.fn() },
+      );
+      expect(container.querySelector('button, [href]')).toBeNull();
+    });
+
+    it('proxies inline file images without exposing file URLs to the browser', () => {
       const url = 'file:///tmp/my%20plot%23.png';
       const container = renderStreamed(`![plot](${url}) [file](${url})`);
       const src = new URL(container.querySelector('img')!.src);

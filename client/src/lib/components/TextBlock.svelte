@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as smd from 'streaming-markdown';
+  import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
   import ImagePreview from './ImagePreview.svelte';
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
@@ -9,11 +10,12 @@
 
   let {
     text,
+    cwd,
     streaming = false,
     decorate,
     rich = false,
     resolveVisual,
-  }: { rich?: boolean; resolveVisual?: ResolveVisual; text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
+  }: { cwd?: string | null; rich?: boolean; resolveVisual?: ResolveVisual; text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
 
   let container: HTMLDivElement;
 
@@ -43,7 +45,8 @@
     const decorateSettled = decorate;
     let cleanup: (() => void) | undefined;
     const openBlock = rich ? richBlocks(resolveVisual) : undefined;
-    let renderer = createRenderer(container, mountScrollArea, openBlock, mountImage);
+    const options = { mountScrollArea, openBlock, mountImage, cwd, openFile: (path: string) => void fileEditorStore.openLinkedFile(path) };
+    let renderer = createRenderer(container, options);
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -61,7 +64,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container, mountScrollArea, openBlock, mountImage);
+        renderer = createRenderer(container, options);
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;
@@ -167,13 +170,22 @@
     margin: 1em 0;
   }
 
-  .markdown-content :global(a) {
+  .markdown-content :global(.file-link) {
+    display: inline;
+    cursor: pointer;
+    text-align: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .markdown-content :global(a),
+  .markdown-content :global(.file-link) {
     color: var(--link);
     text-decoration: underline;
     text-underline-offset: 2px;
   }
 
-  .markdown-content :global(a:hover) {
+  .markdown-content :global(a:hover),
+  .markdown-content :global(.file-link:hover) {
     color: var(--link-hover);
   }
 

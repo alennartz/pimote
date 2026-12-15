@@ -6,8 +6,8 @@ import { isFileGetData } from '../wire-guards.js';
 export type SendCommand = (command: PimoteCommand) => Promise<PimoteResponse>;
 
 /**
- * State and operations for the config-file editor dialog (first citizen:
- * `~/.pi/agent/AGENTS.md`). File reads/writes are last-write-wins `file_get` /
+ * Shared editor for linked text files and workspace instructions.
+ * File reads/writes are last-write-wins `file_get` /
  * `file_put` round trips; `close()` is unconditional — the unsaved-changes
  * confirmation is the dialog's concern.
  */
@@ -35,15 +35,21 @@ export class FileEditorStore {
     return this.content !== this.baseline;
   }
 
-  /** Opens the dialog on `path` and loads the file. A missing file opens empty (will-create). */
-  async openFile(path: string, title: string): Promise<void> {
+  async openLinkedFile(path: string): Promise<void> {
+    if (this.dirty || this.saving) {
+      return;
+    }
+    await this.openFile(path, path.split('/').at(-1) || path, 'error');
+  }
+
+  async openFile(path: string, title: string, missing: 'create' | 'error' = 'create'): Promise<void> {
     const generation = ++this.generation;
     this.resetFileState();
     this.open = true;
     this.loading = true;
     this.path = path;
     this.title = title;
-    await this.loadFile(path, generation);
+    await this.loadFile(path, generation, missing);
   }
 
   /** Opens the instructions file belonging to this workspace, never a relative server-cwd target. */
@@ -112,7 +118,7 @@ export class FileEditorStore {
     this.error = null;
   }
 
-  private async loadFile(path: string, generation: number): Promise<void> {
+  private async loadFile(path: string, generation: number, missing: 'create' | 'error'): Promise<void> {
     try {
       const response = await this.send({ type: 'file_get', path });
       if (generation !== this.generation) {
@@ -127,6 +133,10 @@ export class FileEditorStore {
         return;
       }
       const data = response.data;
+      if (!data.exists && missing === 'error') {
+        this.error = 'File not found.';
+        return;
+      }
       this.exists = data.exists;
       this.content = data.content;
       this.baseline = data.content;

@@ -37,6 +37,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { fileEditorStore } = await import('#lib/stores/file-editor.svelte.js');
 const { default: ConfigFileEditor } = await import('./ConfigFileEditor.svelte');
+const { default: TextBlock } = await import('./TextBlock.svelte');
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -124,6 +125,46 @@ afterEach(async () => {
 });
 
 describe('ConfigFileEditor', () => {
+  it('opens a linked source file only on click and saves edits back to its decoded path', async () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+    component = mount(ConfigFileEditor, { target });
+    const message = mount(TextBlock, { target, props: { text: '[Review code](file:///tmp/my%20file%23.ts#L2)' } });
+    const path = '/tmp/my file#.ts';
+    respond((command) => {
+      if (command.type === 'file_get') {
+        return { id: '1', success: true, data: { path, exists: true, content: 'let a = 1;' } };
+      }
+      return { id: '2', success: true, data: { path } };
+    });
+    try {
+      await tick();
+      expect(connection.send).not.toHaveBeenCalled();
+      button('Review code').click();
+      const view = await editor();
+      expect(connection.send).toHaveBeenCalledWith({ type: 'file_get', path });
+      expect(view.state.doc.toString()).toBe('let a = 1;');
+      expect(editorDialog()?.textContent).toContain(path);
+      expect(editorDialog()?.querySelector('[aria-label="Wrap selection with a tag"]')).toBeNull();
+      view.dispatch({ changes: { from: 8, to: 9, insert: '2' } });
+      await tick();
+      button('Save').click();
+      await vi.waitFor(() => expect(fileEditorStore.open).toBe(false));
+      expect(connection.send).toHaveBeenCalledWith({ type: 'file_put', path, content: 'let a = 2;' });
+    } finally {
+      await unmount(message);
+    }
+  });
+
+  it('does not offer to create a missing linked file', async () => {
+    component = mount(ConfigFileEditor, { target: document.body });
+    respond(() => ({ id: '1', success: true, data: { path: '/gone.md', exists: false, content: '' } }));
+    await fileEditorStore.openLinkedFile('/gone.md');
+    await tick();
+    expect(document.body.textContent).toContain('File not found');
+    expect(button('Save').disabled).toBe(true);
+  });
+
   it('opens the editor with content and title', async () => {
     await openEditor('# Hello\n');
 

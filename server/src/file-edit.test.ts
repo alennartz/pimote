@@ -82,6 +82,18 @@ describe('readEditableFile', () => {
     await expect(readEditableFile(dirPath)).rejects.toThrow();
   });
 
+  it('rejects binary content even when it is valid UTF-8', async () => {
+    const path = join(tempDir, 'data.txt');
+    await writeFile(path, 'header\0payload');
+    await expect(readEditableFile(path)).rejects.toThrow(/binary/i);
+  });
+
+  it('rejects oversized files rather than returning partial content for editing', async () => {
+    const path = join(tempDir, 'log');
+    await writeFile(path, Buffer.alloc(4 * 1024 * 1024 + 1, 'a'));
+    await expect(readEditableFile(path)).rejects.toThrow(/too large/i);
+  });
+
   it('rejects on non-UTF-8 content', async () => {
     const filePath = join(tempDir, 'binary.md');
     await writeFile(filePath, Buffer.from([0xff, 0xfe, 0xfd]));
@@ -118,6 +130,13 @@ describe('writeEditableFile', () => {
     const result = await writeEditableFile(filePath, '# instructions');
     expect(result).toEqual({ path: resolve(filePath) });
     expect(await readFile(filePath, 'utf8')).toBe('# instructions');
+  });
+
+  it('preserves the original if a draft would be too large to reopen', async () => {
+    const path = join(tempDir, 'notes');
+    await writeFile(path, 'original');
+    await expect(writeEditableFile(path, 'é'.repeat(2 * 1024 * 1024 + 1))).rejects.toThrow(/too large/i);
+    expect(await readFile(path, 'utf8')).toBe('original');
   });
 
   it('overwrites an existing file (last-write-wins)', async () => {
