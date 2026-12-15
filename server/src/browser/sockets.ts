@@ -6,7 +6,7 @@ import type { ClientRegistry } from '../ws-handler.js';
 import { attachBrowser } from './bridge.js';
 import { browserNamespace, isBrowserName } from './runtime.js';
 
-function sameOrigin(request: IncomingMessage): boolean {
+export function sameOrigin(request: IncomingMessage): boolean {
   const { origin, host } = request.headers;
   if (!host || !origin || !URL.canParse(origin)) {
     return false;
