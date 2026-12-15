@@ -29,7 +29,8 @@
     // The host is an imperative module. Read the reactive snapshot first so
     // Svelte re-evaluates this projection when a request changes.
     editorWorkspaces.length;
-    return editorHost.active;
+    const active = editorHost.active;
+    return active?.minimized ? null : active;
   });
 
   onMount(() => {
@@ -112,6 +113,7 @@
     language={language?.id ?? null}
     editorKey={workspaceKeyId(workspace.key)}
     bind:value={() => editorHost.getValue(workspace.key) ?? '', (value: string) => editorHost.setValue(workspace.key, value)}
+    onminimize={() => editorHost.setMinimized(workspace.key, true)}
     onclose={() => handleEditorClose(workspace)}
     oninteractoutside={() => handleEditorInteractOutside(workspace)}
     onsave={() => handleEditorSave(workspace)}

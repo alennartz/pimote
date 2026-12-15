@@ -22,6 +22,7 @@ export interface EditorWorkspaceRecord {
   value: string;
   readonly baseline: string;
   dirty: boolean;
+  minimized: boolean;
   status: EditorWorkspaceStatus;
   readonly sequence: number;
 }
@@ -121,6 +122,7 @@ export class ExtensionEditorWorkspaceHost {
       value: prefill,
       baseline: prefill,
       dirty: false,
+      minimized: false,
       status: 'pending',
       sequence: this.nextSequence++,
       attempt: 0,
@@ -132,6 +134,15 @@ export class ExtensionEditorWorkspaceHost {
       this.workspacesBySession.set(request.key.sessionId, sessionWorkspaces);
     }
     sessionWorkspaces.set(request.key.requestId, workspace);
+    this.notify();
+  }
+
+  setMinimized(key: EditorWorkspaceKey, minimized: boolean): void {
+    const workspace = this.find(key);
+    if (workspace?.status !== 'pending' || workspace.minimized === minimized) {
+      return;
+    }
+    workspace.minimized = minimized;
     this.notify();
   }
 

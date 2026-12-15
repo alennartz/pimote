@@ -5,6 +5,7 @@
   import type { Snippet } from 'svelte';
   import type { EditorView } from '@codemirror/view';
   import type { EditorLanguage } from '#lib/editor-language.js';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
 
   /**
@@ -42,6 +43,7 @@
     /** Forwarded to the dialog portal; `disabled` keeps the content inline. */
     portalProps = undefined,
     onclose,
+    onminimize,
     oninteractoutside = null,
     onsave,
     onkeydowncapture = null,
@@ -85,6 +87,7 @@
     portalProps?: { to?: Element | string; disabled?: boolean };
     /** Every explicit close affordance and unhandled Escape route here; the consumer owns veto and confirm semantics. */
     onclose: () => void;
+    onminimize?: () => void;
     /** Outside interaction policy. Defaults to the explicit close policy. */
     oninteractoutside?: (() => void) | null;
     onsave: () => void;
@@ -192,6 +195,11 @@
     interactOutsideBehavior={sessionSurface ? 'ignore' : undefined}
     hidden={preserveMount && !open}
     inert={preserveMount && !open ? true : undefined}
+    onOpenAutoFocus={(event) => {
+      if (!sessionSurface || flow || !editorView) return;
+      event.preventDefault();
+      editorView.focus();
+    }}
     onEscapeKeydown={onDismissAttempt}
     {onInteractOutside}
     {portalProps}
@@ -243,6 +251,20 @@
           </div>
           {#if badge}
             <Badge variant="outline" class="hidden shrink-0 whitespace-nowrap sm:inline-flex">{badge}</Badge>
+          {/if}
+          {#if onminimize}
+            <Button
+              variant="ghost"
+              type="button"
+              class="size-11 shrink-0 sm:h-8 sm:w-auto sm:px-3"
+              aria-label="Minimize editor"
+              title="Minimize editor"
+              disabled={saving}
+              onclick={onminimize}
+            >
+              <ChevronDown class="size-5" />
+              <span class="hidden sm:inline">Minimize</span>
+            </Button>
           {/if}
           {#if viewport !== 'desktop'}
             <Button type="submit" class={viewport === 'mobile' ? 'h-11' : 'h-11 sm:hidden'} disabled={saving || saveDisabled}>

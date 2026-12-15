@@ -156,6 +156,8 @@ On desktop, the header shows the workspace, task (when applicable) and session n
 
 Expand a tool to read its inputs and results. **Show more** doubles the preview height when space permits. Scroll inside the preview to see the rest. For formatted JSON, Copy preserves the original text.
 
+When the agent opens a text editor, choose **Minimize editor** (the down arrow) to read and interact with the transcript or send a steer. The agent keeps waiting for your answer. Choose **Reopen editor** above the composer to continue editing. Switching sessions keeps your edits and leaves the editor minimized.
+
 ## Codemode calls
 
 The transcript shows the script as Pi writes it. When the script runs, each tool call appears on one line. Open a live call to inspect its arguments and output in the tool's usual view. The script's final output appears below the call list.
