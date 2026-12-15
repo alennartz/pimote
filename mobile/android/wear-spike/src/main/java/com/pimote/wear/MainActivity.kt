@@ -116,24 +116,13 @@ class MainActivity : Activity() {
         require(request.redirectUrl == redirect)
         val response = authorize(request)
         step("Phone callback")
-        val expected = Uri.parse(redirect)
-        val mismatch = when {
-            response.scheme != expected.scheme -> "scheme"
-            response.encodedAuthority != expected.encodedAuthority -> "host"
-            response.encodedPath != expected.encodedPath -> "path"
-            response.buildUpon().clearQuery().fragment(null).build().toString() != redirect -> "format"
-            else -> null
+        // The phone companion verifies the redirect. Its relayed URI need not be the HTTPS URL.
+        if (response.getQueryParameters("state").singleOrNull() != state) {
+            throw ProbeFailure("Invalid sign-in state")
         }
-        val stateStatus = when (response.getQueryParameter("state")) {
-            null -> "missing"
-            state -> "matched"
-            else -> "mismatch"
-        }
-        if (mismatch != null || stateStatus != "matched") {
-            val hasCode = response.getQueryParameter("code") != null
-            throw ProbeFailure("URL: ${mismatch ?: "matched"}, state: $stateStatus, code present: $hasCode")
-        }
-        val code = response.getQueryParameter("code") ?: throw ProbeFailure("No authorization code")
+        if (response.getQueryParameter("error") != null) throw ProbeFailure("Authorization declined")
+        val code = response.getQueryParameters("code").singleOrNull()?.takeIf { it.isNotBlank() }
+            ?: throw ProbeFailure("Expected one authorization code")
         step("Exchange PKCE code")
         val form = FormBody.Builder().add("grant_type", "authorization_code")
             .add("code", code).add("client_id", client).add("redirect_uri", redirect)
