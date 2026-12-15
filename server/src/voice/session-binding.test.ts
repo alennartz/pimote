@@ -4,7 +4,8 @@ import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
 
 const mock = vi.hoisted(() => ({
   factory: null as CreateAgentSessionRuntimeFactory | null,
-  factories: [] as Array<ExtensionFactory>,
+  voiceFactories: [] as Array<ExtensionFactory>,
+  loadedFactories: [] as Array<ReadonlyArray<unknown>>,
   sessions: [] as Array<AgentSession>,
   getSessions: [] as Array<() => AgentSession>,
 }));
@@ -12,9 +13,9 @@ const mock = vi.hoisted(() => ({
 vi.mock('./index.js', () => ({
   createVoiceExtension: (options: { getSession: () => AgentSession }) => {
     mock.getSessions.push(options.getSession);
-    const voiceFactory: ExtensionFactory = () => {};
-    mock.factories.push(voiceFactory);
-    return voiceFactory;
+    const voice: ExtensionFactory = () => {};
+    mock.voiceFactories.push(voice);
+    return voice;
   },
 }));
 vi.mock('../git-branch.js', () => ({ getGitBranch: async () => null }));
@@ -22,7 +23,7 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
   ...(await importOriginal<typeof PiCodingAgent>()),
   ModelRuntime: { create: async () => ({ getAvailable: async () => [] }) },
   createAgentSessionServices: async (options: CreateAgentSessionServicesOptions) => {
-    expect(options.resourceLoaderOptions?.extensionFactories).toContain(mock.factories.at(-1));
+    mock.loadedFactories.push(options.resourceLoaderOptions?.extensionFactories ?? []);
     return { diagnostics: [] };
   },
   createAgentSessionFromServices: async () => {
@@ -70,7 +71,10 @@ describe('voice session binding', () => {
       sessionManager: {} as Parameters<CreateAgentSessionRuntimeFactory>[0]['sessionManager'],
       sessionStartEvent: { type: 'session_start', reason: 'new' },
     });
-    expect(mock.factories[1]).not.toBe(mock.factories[0]);
+    expect(mock.voiceFactories).toHaveLength(2);
+    expect(mock.loadedFactories[0]).toContain(mock.voiceFactories[0]);
+    expect(mock.loadedFactories[1]).toContain(mock.voiceFactories[1]);
+    expect(mock.loadedFactories[1]).not.toContain(mock.voiceFactories[0]);
     expect(mock.getSessions[0]()).toBe(mock.sessions[0]);
     expect(mock.getSessions[1]()).toBe(mock.sessions[1]);
   });
