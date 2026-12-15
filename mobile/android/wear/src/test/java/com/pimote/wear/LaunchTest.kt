@@ -2,7 +2,11 @@ package com.pimote.wear
 
 import android.speech.RecognizerIntent
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -21,7 +25,7 @@ import org.robolectric.annotation.Config
 class LaunchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    @Test fun voiceReplyIsVisibleWithoutScrollingAndOpensSystemSpeechDirectly() {
+    @Test fun voiceReplyScrollsIntoViewAtTheEndAndOpensSystemSpeechDirectly() {
         val item = Item(Decision("session", "v1"), "Pimote", "Question", false, "Long reply. ".repeat(200))
         val watch = object : Watch {
             override val state = MutableStateFlow(WatchState(Page.Queue(Summary(1, 0, "Pimote"), item, 0)))
@@ -32,7 +36,10 @@ class LaunchTest {
             override fun act(key: Decision, action: Action) = error("No speech result yet")
         }
         screen.runOnUiThread { screen.activity.setContent { WatchScreen(watch) } }
-        screen.onNodeWithText("Reply").assertIsDisplayed().performClick()
+        val reply = screen.onNodeWithText("Reply")
+        reply.assertIsNotDisplayed()
+        screen.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        reply.assertIsDisplayed().performClick()
         screen.runOnIdle {
             assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, shadowOf(screen.activity).nextStartedActivityForResult.intent.action)
         }

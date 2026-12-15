@@ -54,9 +54,10 @@ Open **Pimote** on the watch. Enter the server hostname without a scheme or path
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
 - Leave phone notification mirroring enabled. Alerts still open on the phone. Open Pimote separately on the watch to work through Waiting, then Done.
-- Tap the bottom microphone to dictate, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
-- With one-handed gestures enabled on Pixel Watch, double pinch triggers the primary action, such as opening the microphone. Wear OS controls when animated hints appear. Choose answers and confirm archives by touch.
-- Archive acts on one Done session, not its whole task. **Skip** only affects this pass on the watch; **Revisit** brings skipped items back. Use the PWA for unsupported dialogs or detailed review.
+- Scroll to the end of the message to reveal the microphone for dictation, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
+- With one-handed gestures enabled on Pixel Watch, double pinch scrolls down while there’s more to read, then triggers the primary action, such as opening the microphone. Wear OS controls when animated hints appear. Choose answers and confirm archives by touch.
+- Archive acts on one Done session, not its whole task. Use the PWA for unsupported dialogs or detailed review.
+- **Skip** moves on without answering or parking. Skipped sessions remain in the PWA and in queue counts. The watch remembers skips across refreshes until **Revisit**, a new session revision, or the end of the app’s in-memory pass.
 - If the connection drops while sending, check the session before resending. The watch does not retry writes.
 
 ## Phone configuration

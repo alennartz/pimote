@@ -30,7 +30,7 @@ internal class PrimaryAction(
 )
 
 @Composable
-internal fun ActionButton(action: PrimaryAction, scroll: TransformingLazyColumnState, modifier: Modifier = Modifier) {
+internal fun ActionButton(action: PrimaryAction, scroll: TransformingLazyColumnState) {
     val enabled = action.enabled && !LocalBusy.current
     val scope = rememberCoroutineScope()
     val presses = remember { MutableInteractionSource() }
@@ -41,8 +41,8 @@ internal fun ActionButton(action: PrimaryAction, scroll: TransformingLazyColumnS
         priority = OneHandedGesturePriority.Clickable,
     )
     // A collapsed scaffold edge is still composed. Never bind a gesture to an invisible action.
-    val active = enabled && action.gesture && (action.voice || !scroll.canScrollForward)
-    val button = modifier.scrollable(scroll, Orientation.Vertical, reverseDirection = true)
+    val active = enabled && action.gesture && !scroll.canScrollForward
+    val button = Modifier.scrollable(scroll, Orientation.Vertical, reverseDirection = true)
     EdgeButton(
         onClick = action.run,
         enabled = enabled,

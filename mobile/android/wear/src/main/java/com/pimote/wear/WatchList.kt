@@ -17,7 +17,6 @@ import androidx.wear.compose.material3.onehandedgesture.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
@@ -65,17 +64,15 @@ internal fun WatchList(
     val gesture = rememberOneHandedGestureConfiguration(
         OneHandedGestureAction.Primary, gestureId = "read", priority = OneHandedGesturePriority.Scrollable,
     )
-    val pinned = primary?.voice == true
-    val scrolling = !pinned && !LocalBusy.current && scroll.canScrollForward
+    val scrolling = !LocalBusy.current && scroll.canScrollForward
     val indicator: @Composable BoxScope.() -> Unit = {
         OneHandedGestureScrollIndicator(gesture, hint, scroll, Modifier.align(Alignment.CenterEnd))
     }
     val inset = screen.screenWidthDp.dp * 0.085f
     val vertical = screen.screenHeightDp.dp * 0.17f
-    val margins = PaddingValues(inset, vertical, inset, if (pinned) 4.dp else vertical)
+    val margins = PaddingValues(horizontal = inset, vertical = vertical)
     val list: @Composable BoxScope.(PaddingValues) -> Unit = { padding ->
-        val layout = if (pinned) Modifier.fillMaxSize().padding(bottom = 62.dp).clipToBounds()
-            else Modifier.fillMaxSize()
+        val layout = Modifier.fillMaxSize()
         TransformingLazyColumn(
             modifier = if (!scrolling) layout else layout.oneHandedGesture(
                 gestureConfiguration = gesture,
@@ -92,9 +89,8 @@ internal fun WatchList(
             }
             content()
         }
-        if (primary != null && pinned) ActionButton(primary, scroll, Modifier.align(Alignment.BottomCenter))
     }
-    if (primary == null || pinned) {
+    if (primary == null) {
         ScreenScaffold(scrollState = scroll, contentPadding = margins, scrollIndicator = indicator, content = list)
     } else {
         ScreenScaffold(scrollState = scroll, contentPadding = margins, scrollIndicator = indicator,
