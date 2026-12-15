@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { archivePark } from '../../shared/dist/index.js';
 import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
+import { TaskPreservationRequiredError } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
 
 type Archive = Extract<RotationAction, { op: 'archive' }>;
@@ -456,6 +457,15 @@ export class Rotation {
         item.admitted = true;
       });
       this.advance(item.state.by, item.request.sessionId, 'archive');
+    } catch (error) {
+      if (!(error instanceof TaskPreservationRequiredError)) {
+        throw error;
+      }
+      this.ports.emit(item.state.by, {
+        type: 'rotation_error',
+        message: error.message,
+        retry: { taskName: error.taskName, action: { ...item.request, preserveToken: error.preserveToken } },
+      });
     } finally {
       this.remove(item);
     }

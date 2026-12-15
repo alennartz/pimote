@@ -112,6 +112,33 @@ describe('task workspace lifecycle', () => {
     expect(result.skipped).toHaveLength(1);
     expect(await readFile(join(t.path, 'file'), 'utf8')).toBe('new');
   });
+  it('preserves only reviewed work, including abandoned tips, across garbage collection and restore', async () => {
+    const t = await create('Keep history');
+    const archive = (preserveToken?: string) => service.request({ op: 'archive', primary, ids: [t.id], preserveToken });
+    await service.request({ op: 'ready', id: t.id });
+    git(t.path, 'commit', '--allow-empty', '-qm', 'abandoned');
+    const abandoned = git(t.path, 'rev-parse', 'HEAD');
+    git(t.path, 'switch', '--detach', '-q', 'main');
+    const initial = (await archive()).skipped?.[0].preserveToken;
+    expect(initial).toBeTruthy();
+    await writeFile(join(t.path, 'file'), 'unpublished');
+    git(t.path, 'commit', '-qam', 'final');
+    const final = git(t.path, 'rev-parse', 'HEAD');
+    const updated = (await archive(initial)).skipped?.[0].preserveToken;
+    expect(updated).toBeTruthy();
+    expect(updated).not.toBe(initial);
+    await writeFile(join(t.path, 'extra'), 'not committed');
+    expect((await archive(updated)).skipped?.[0]).toMatchObject({ reason: expect.stringMatching(/untracked/i) });
+    expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+    await rm(join(t.path, 'extra'));
+    expect((await archive(updated)).skipped).toEqual([]);
+    git(primary, 'reflog', 'expire', '--expire=now', '--all');
+    git(primary, 'gc', '--prune=now');
+    expect(git(primary, 'cat-file', '-t', abandoned)).toBe('commit');
+    expect(git(primary, 'branch', '--contains', final)).toBe('');
+    await service.request({ op: 'restore', id: t.id, replacements: {} });
+    expect(git(t.path, 'rev-parse', 'HEAD')).toBe(final);
+  });
   it('uses a root worktree even with all shared members, isolates late and protects symlinks', async () => {
     const hub = await repo(join(root, 'hub'), {
       '.gitignore': '/api\n/web\n',

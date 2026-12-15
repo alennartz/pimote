@@ -5,6 +5,7 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
+  import PreserveCommits from './PreserveCommits.svelte';
   import TaskDialog from './TaskDialog.svelte';
 
   let {
@@ -22,7 +23,8 @@
   type Task = NonNullable<TaskResult['tasks']>[number];
   let busy = $state(false);
   let error = $state('');
-  let report = $state<string[]>([]);
+  type Skip = NonNullable<TaskResult['skipped']>[number] & { name: string };
+  let skipped = $state.raw<Skip[]>();
   const check = $derived(connection.status === 'connected' ? candidates(primary, ids) : null);
 
   async function candidates(path: string, selection: string[]) {
@@ -33,26 +35,26 @@
       const open = task?.sessions.filter((session) => session.openUsers?.length) ?? [];
       const names = open.map((session) => `${session.name || session.id} (${openUsersLabel(session.openUsers)})`);
       const blocked = task?.primary === path && task.state === 'ready' ? '' : 'No longer ready for cleanup.';
-      return { id, task, blocked, names };
+      return { id, task, name: task?.name ?? id, reason: blocked, names };
     });
   }
 
-  async function archive(rows: Awaited<ReturnType<typeof candidates>>) {
+  async function archive(rows: Skip[], retry?: Skip) {
     if (busy) return;
-    const eligible = rows.flatMap((row) => (row.blocked ? [] : [row.id]));
-    if (!eligible.length) return;
+    const eligible = new Set(retry ? [retry.id] : rows.filter((row) => !row.reason).map((row) => row.id));
+    if (!eligible.size) return;
     busy = true;
     error = '';
     try {
-      const { skipped = [] } = await taskWorkspace({ op: 'archive', primary, ids: eligible });
-      const reasons = new Map(skipped.map(({ id, reason }) => [id, reason]));
-      const details = rows.flatMap(({ id, task, blocked }) => {
-        const reason = blocked || reasons.get(id);
-        return reason ? [`${task?.name ?? id}: ${reason}`] : [];
+      const result = await taskWorkspace({ op: 'archive', primary, ids: [...eligible], preserveToken: retry?.preserveToken });
+      const reasons = new Map(result.skipped?.map((row) => [row.id, row]));
+      skipped = rows.flatMap((row) => {
+        if (!eligible.has(row.id)) return [row];
+        const failure = reasons.get(row.id);
+        return failure ? [{ ...failure, name: row.name }] : [];
       });
-      report = [`Archived ${rows.length - details.length}. ${details.length} skipped.`, ...details];
-      if (onComplete) {
-        onComplete(report);
+      if (onComplete && !skipped.some((row) => row.preserveToken)) {
+        onComplete([summary(skipped), ...skipped.map((row) => `${row.name}: ${row.reason}`)]);
         onClose();
       }
     } catch (reason) {
@@ -60,6 +62,10 @@
     } finally {
       busy = false;
     }
+  }
+
+  function summary(failures: Skip[]) {
+    return `Archived ${ids.length - failures.length}. ${failures.length} skipped.`;
   }
 
   function worktrees(task: Task) {
@@ -71,27 +77,35 @@
 </script>
 
 <TaskDialog title="Cleanup" {busy} {error} {onClose}>
-  {#if report.length}
-    <div role="status" class="space-y-1">
-      {#each report as line, i (i)}<p>{line}</p>{/each}
-    </div>
-    <Button class="mt-4 h-11" onclick={onClose}>Close</Button>
+  {#if skipped}
+    {@const failures = skipped}
+    <p role="status">{summary(failures)}</p>
+    {#each failures as row (row.id)}
+      <div class="mt-3 border-t pt-3">
+        {#if row.preserveToken}
+          <PreserveCommits taskName={row.name} reason={row.reason} onConfirm={() => archive(failures, row)} />
+        {:else}
+          <p>{row.name}: {row.reason}</p>
+        {/if}
+      </div>
+    {/each}
+    <Button variant="ghost" class="mt-4 h-11" onclick={onClose}>Close</Button>
   {:else if check}
     {#await check}
       <p role="status">Checking tasks…</p>
     {:then rows}
-      {@const count = rows.filter((row) => !row.blocked).length}
+      {@const count = rows.filter((row) => !row.reason).length}
       <p class="leading-relaxed">
         {#if count}Archive {rows.length === 1 ? 'this task' : 'eligible tasks'} in <strong>{primary}</strong> and remove {rows.length === 1 ? 'its' : 'their'} dedicated worktrees?
         {:else}Cleanup is blocked in <strong>{primary}</strong>. No files have been removed.{/if}
       </p>
       <ul class="my-3 space-y-1.5">
-        {#each rows as { task, blocked, id, names } (id)}
+        {#each rows as { task, name, reason, id, names } (id)}
           <li class="bg-sidebar rounded-lg px-3 py-2.5">
-            <strong class="font-semibold">{task?.name ?? id}</strong>
+            <strong class="font-semibold">{name}</strong>
             {#if task}<p class="text-muted-foreground text-[13px]">Task worktrees: {worktrees(task)}</p>{/if}
             {#if names.length}<p class="text-status-reconnecting text-[13px]">Open: {names.join(', ')}. Close active sessions before cleanup.</p>{/if}
-            {#if blocked}<p class="text-status-reconnecting text-[13px]">{blocked}</p>{/if}
+            {#if reason}<p class="text-status-reconnecting text-[13px]">{reason}</p>{/if}
           </li>
         {/each}
       </ul>

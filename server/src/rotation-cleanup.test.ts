@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { RotationAction, RotationFact } from '../../shared/dist/index.js';
+import type { RotationAction, RotationEvent, RotationFact } from '../../shared/dist/index.js';
 import { RotationCleanup } from './rotation-cleanup.js';
 import { Rotation } from './rotation.js';
 import { UserProfiles } from './user-profiles.js';
@@ -383,6 +383,26 @@ describe('archiving from session rotation', () => {
     expect(live.has('one')).toBe(true);
     expect(archived.size).toBe(0);
     await tasks.verify(path);
+  });
+
+  it('keeps the task and sessions open until the initiator confirms preserving unpublished commits', async () => {
+    const { path } = await create();
+    const file = await record(path, 'one', 'done', true);
+    git(path, 'commit', '--allow-empty', '-qm', 'unpublished');
+    const profiles = new UserProfiles(join(root, 'profiles.json'));
+    await profiles.load();
+    await profiles.link('Alice', { sessionId: 'one', workspacePath: path });
+    const events: Array<RotationEvent> = [];
+    const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: (_, event) => events.push(event), participants: () => [], cleanup });
+    await rotation.action('Alice', await action(path));
+    const prompt = events.find((event) => event.type === 'rotation_error');
+    expect(prompt?.retry?.action.preserveToken).toBeTruthy();
+    expect(metadata.isArchived(file)).toBe(false);
+    expect(live.has('one')).toBe(true);
+    expect(tasks.isArchived(path)).toBe(false);
+    await rotation.action('Alice', prompt!.retry!.action);
+    expect(metadata.isArchived(file)).toBe(true);
+    expect(tasks.isArchived(path)).toBe(true);
   });
 
   it('verifies squash evidence retained from individually archived sessions instead of trusting detached HEAD', async () => {

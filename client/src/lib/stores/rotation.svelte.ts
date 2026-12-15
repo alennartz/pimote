@@ -32,6 +32,7 @@ function isSnapshot(data: unknown): data is RotationSnapshot {
 class RotationStore {
   snapshot = $state.raw<RotationSnapshot>(empty);
   error = $state<string | null>(null);
+  preservation = $state.raw<Extract<RotationEvent, { type: 'rotation_error' }>>();
   private advance = $state.raw<Advance>();
   private timer?: ReturnType<typeof setTimeout>;
   deadline = $state<number>();
@@ -181,6 +182,7 @@ class RotationStore {
       // Keep the last queue visible through reconnect, but retire live archive countdowns.
       this.snapshot = { ...this.snapshot, archives: [] };
       this.error = null;
+      this.preservation = undefined;
     });
     connection.onEvent((event) => {
       switch (event.type) {
@@ -189,7 +191,11 @@ class RotationStore {
           this.snapshot = { ...this.snapshot, archives: event.archives };
           break;
         case 'rotation_error':
-          this.error = event.message;
+          if (event.retry) {
+            this.preservation = event;
+          } else {
+            this.error = event.message;
+          }
           break;
         case 'rotation_advance': {
           if (event.sourceId !== sessionRegistry.viewedSessionId || !sessionRegistry.isActiveSession(event.sourceId)) {

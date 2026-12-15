@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
-import { runRecorderGit } from './git-process.js';
+import { RecorderGitError, runRecorderGit } from './git-process.js';
 import { resolveCwdCheckout, sameCheckout } from './session-change-history/git.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -208,44 +208,97 @@ async function requireClean(path: string, gitDir: string, memberNames: Array<str
   }
 }
 
-async function requireProtection(source: string, head: string, landed?: string) {
-  const protectedTip = landed === undefined ? head : await verifyCommit(source, landed);
-  if (await git(source, 'rev-list', '--max-count=1', protectedTip, '--not', '--branches', '--remotes')) {
-    throw new Error(`${landed ? 'Landed commit' : 'HEAD'} is not protected by a local or remote branch`);
-  }
-  if (protectedTip === head || !(await git(source, 'rev-list', '--max-count=1', head, '--not', protectedTip))) {
-    return;
-  }
-  const [actual, result] = (await git(source, 'rev-parse', `${head}^{tree}`, `${protectedTip}^{tree}`)).split('\n');
-  if (actual !== result) {
-    throw new Error('Landed commit does not contain HEAD or match its tree');
+async function verifiedSquash(source: string, head: string, landed: string): Promise<boolean> {
+  try {
+    const commit = await verifyCommit(source, landed);
+    if (await git(source, 'rev-list', '--max-count=1', commit, '--not', '--branches', '--remotes')) {
+      return false;
+    }
+    const [tree, parent, other] = (await git(source, 'show', '-s', '--format=%T %P', commit)).split(' ');
+    if (!parent || other) {
+      return false;
+    }
+    // Replay at landing time, not against today's branch tip. An empty commit is not evidence of a squash.
+    return tree !== (await git(source, 'rev-parse', `${parent}^{tree}`)) && tree === (await git(source, 'merge-tree', '--write-tree', parent, head));
+  } catch (error) {
+    // Conflicts, missing objects and unsupported Git versions cannot prove a squash.
+    if (error instanceof RecorderGitError) {
+      return false;
+    }
+    throw error;
   }
 }
 
-export async function checkRemoval(source: string, path: string, landed?: string, memberNames: Array<string> = [], expectedId?: string): Promise<string> {
+export class UnprotectedCommitsError extends Error {
+  constructor(
+    readonly head: string,
+    readonly tips: Array<string>,
+    reason: string,
+  ) {
+    super(reason);
+  }
+}
+
+const archiveRefs = (taskId: string) => `refs/pimote/archived/${taskId}`;
+
+export async function preserveCommits(source: string, taskId: string, tips: Array<string>) {
+  const commands = tips.map((oid) => `update ${archiveRefs(taskId)}/${oid} ${oid}\n`);
+  await runRecorderGit(source, [...gitOptions, 'update-ref', '--no-deref', '--stdin'], { input: Buffer.from(commands.join('')), rejectStderr: true });
+}
+
+async function removalRisk(source: string, path: string, head: string, landed?: string, preservedTask?: string): Promise<UnprotectedCommitsError | undefined> {
+  const refs = ['--branches', '--remotes'];
+  if (preservedTask) {
+    refs.push(`--glob=${archiveRefs(preservedTask)}/*`);
+  }
+  const unpublished = await git(source, 'rev-list', '--max-count=1', head, '--not', ...refs);
+  const unverified = unpublished && !(landed && (await verifiedSquash(source, head, landed)));
+  // Removing the checkout drops its private reflog. Keep tips of abandoned lines, not one ref per commit.
+  const history = [...new Set((await git(path, 'reflog', 'show', '--format=%H', 'HEAD')).split('\n').filter((oid) => oid && oid !== head))];
+  const abandoned = new Set<string>();
+  for (let i = 0; i < history.length; i += 256) {
+    const batch = history.slice(i, i + 256);
+    const excluded = [head, ...refs];
+    // Each protected tip covers its full ancestry. Avoid materializing that history in the server.
+    for (;;) {
+      const tip = await git(source, 'rev-list', '--max-count=1', ...batch, '--not', ...excluded);
+      if (!tip) {
+        break;
+      }
+      abandoned.add(tip);
+      excluded.push(tip);
+    }
+  }
+  if (unverified || abandoned.size) {
+    const reason = abandoned.size
+      ? 'Unpublished commits would lose their worktree reflog.'
+      : landed
+        ? 'HEAD is not protected by a branch and the reported squash could not be verified.'
+        : 'HEAD is not protected by a local or remote branch.';
+    return new UnprotectedCommitsError(head, [head, ...abandoned], reason);
+  }
+  return undefined;
+}
+
+export async function checkRemoval(source: string, path: string, landed?: string, memberNames: Array<string> = [], expectedId?: string, preservedTask?: string): Promise<string> {
   if (source === path) {
     throw new Error('Cannot remove a primary workspace');
   }
   const { primary, target, head } = await verifiedHead(source, path, expectedId);
-  await requireProtection(source, head.commit, landed);
-  // Removing the checkout also drops its private reflog, including commits left behind by a detached switch.
-  const tips = new Set((await git(path, 'reflog', 'show', '--format=%H', 'HEAD')).split('\n').filter((oid) => oid && oid !== head.commit));
-  const history = [...tips];
-  for (let i = 0; i < history.length; i += 256) {
-    if (await git(source, 'rev-list', '--max-count=1', ...history.slice(i, i + 256), '--not', head.commit, '--branches', '--remotes')) {
-      throw new Error('An unpublished commit would lose its worktree reflog. Protect it with a branch first.');
-    }
-  }
+  const risk = await removalRisk(source, path, head.commit, landed, preservedTask);
   await requireClean(path, target.gitDir, memberNames);
   const current = await verifiedHead(source, path);
   if (current.head.commit !== head.commit || !sameCheckout(primary, current.primary) || !sameCheckout(target, current.target)) {
     throw new Error(`Git checkout changed during archive: ${path}`);
   }
+  if (risk) {
+    throw risk;
+  }
   return head.commit;
 }
 
-export async function removeWorktree(source: string, path: string, expectedCommit?: string, landed?: string, expectedId?: string): Promise<void> {
-  const actual = await checkRemoval(source, path, landed, [], expectedId);
+export async function removeWorktree(source: string, path: string, expectedCommit?: string, landed?: string, expectedId?: string, preservedTask?: string): Promise<void> {
+  const actual = await checkRemoval(source, path, landed, [], expectedId, preservedTask);
   if (expectedCommit !== undefined && actual !== expectedCommit) {
     throw new Error(`Git HEAD changed during archive: ${path}`);
   }

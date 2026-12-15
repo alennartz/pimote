@@ -73,7 +73,7 @@ export type RotationAction =
   | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
   | { op: 'follow_up'; sessionId: string; message: string }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
-  | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string }
+  | { op: 'archive'; sessionId: string; scope: 'task' | 'session'; revision: string; token?: string; preserveToken?: string }
   | { op: 'control'; id: string; action: 'hold' | 'resume' | 'cancel' | 'now' };
 interface RotationFields {
   kind?: unknown;
@@ -93,6 +93,7 @@ interface RotationFields {
   locked?: unknown;
   leaving?: unknown;
   token?: unknown;
+  preserveToken?: unknown;
   park?: unknown;
 }
 function record(value: unknown): value is RotationFields {
@@ -152,6 +153,7 @@ export function isRotationAction(value: unknown): value is RotationAction {
         identifier(value.sessionId) &&
         typeof value.revision === 'string' &&
         value.revision.length <= 512 &&
+        (value.preserveToken === undefined || (value.scope === 'task' && identifier(value.preserveToken))) &&
         (value.scope === 'task' ? identifier(value.token) : value.scope === 'session' && (value.token === undefined || identifier(value.token)))
       );
     default:
@@ -164,4 +166,4 @@ export type RotationEvent =
   | { type: 'rotation_restore'; sourceId: string }
   | { type: 'rotation_changed' }
   | { type: 'rotation_advance'; sourceId: string; reason: 'dispatch' | 'archive' | 'unlock' | 'park' }
-  | { type: 'rotation_error'; message: string };
+  | { type: 'rotation_error'; message: string; retry?: { taskName: string; action: Extract<RotationAction, { op: 'archive' }> } };

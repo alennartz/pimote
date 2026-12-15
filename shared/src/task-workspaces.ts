@@ -77,7 +77,7 @@ export type TaskRequest =
   | { op: 'isolate'; id: string; name: string; branch: string }
   | { op: 'ready'; id: string; landed?: Record<string, string> }
   | { op: 'reopen'; id: string }
-  | { op: 'archive'; primary: string; ids: Array<string> }
+  | { op: 'archive'; primary: string; ids: Array<string>; preserveToken?: string }
   | { op: 'restore'; id: string; replacements: Record<string, string> }
   | { op: 'transcript'; id: string; sessionId: string };
 export interface TaskResult {
@@ -85,6 +85,6 @@ export interface TaskResult {
   tasks?: Array<TaskWorkspace & { sessions: Array<TaskSession> }>;
   choices?: Array<TaskChoice>;
   task?: TaskWorkspace;
-  skipped?: Array<{ id: string; reason: string }>;
+  skipped?: Array<{ id: string; reason: string; preserveToken?: string }>;
   transcript?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }

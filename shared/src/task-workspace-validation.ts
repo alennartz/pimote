@@ -69,7 +69,7 @@ function isTaskRequest(value: unknown): value is TaskRequest {
     case 'reopen':
       return matches(params, { id: text });
     case 'archive':
-      return matches(params, { primary: text, ids: listOf(text) });
+      return matches(params, { primary: text, ids: listOf(text), preserveToken: optionalText });
     case 'restore':
       return matches(params, { id: text, replacements: (map) => refs(map, false) });
     case 'transcript':
@@ -147,7 +147,7 @@ export function isTaskResult(op: TaskRequest['op'], value: unknown): value is Ta
     case 'choices':
       return matches(value, { choices: listOf((item) => matches(item, choice)) });
     case 'archive':
-      return matches(value, { skipped: listOf((item) => matches(item, { id: text, reason: string })) });
+      return matches(value, { skipped: listOf((item) => matches(item, { id: text, reason: string, preserveToken: optionalText })) });
     case 'transcript':
       return matches(value, { transcript: listOf((item) => matches(item, { role: (role) => role === 'user' || role === 'assistant', text: string })) });
     default:

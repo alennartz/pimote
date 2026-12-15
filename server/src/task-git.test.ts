@@ -202,15 +202,34 @@ describe('safe task retirement', () => {
     await expect(removeWorktree(source, task)).rejects.toThrow(/reflog/);
   });
 
+  it('rejects partial squashes and conflict resolutions even when the resolved tree matches HEAD', async () => {
+    await writeFile(join(task, 'file'), 'task');
+    await git(task, 'commit', '-qam', 'task');
+    const first = await git(task, 'rev-parse', 'HEAD');
+    await git(source, 'merge', '--squash', first);
+    await git(source, 'commit', '-qm', 'partial');
+    const partial = await git(source, 'rev-parse', 'HEAD');
+    await writeFile(join(task, 'file'), 'finished');
+    await git(task, 'commit', '-qam', 'more work');
+    await expect(checkRemoval(source, task, partial)).rejects.toThrow();
+    await writeFile(join(source, 'file'), 'finished');
+    await git(source, 'commit', '-qam', 'manual resolution');
+    await expect(checkRemoval(source, task, await git(source, 'rev-parse', 'HEAD'))).rejects.toThrow();
+  });
+
   it('accepts a verified squash, not an unrelated or dangling landed ID, and returns the actual final commit', async () => {
     await writeFile(join(task, 'file'), 'finished');
     await git(task, 'commit', '-qam', 'finished');
     const head = await git(task, 'rev-parse', 'HEAD');
     await expect(checkRemoval(source, task, base)).rejects.toThrow();
     await expect(checkRemoval(source, task, head)).rejects.toThrow();
+    await writeFile(join(source, 'unrelated'), 'another task');
+    await git(source, 'add', 'unrelated');
+    await git(source, 'commit', '-qm', 'concurrent work');
     await git(source, 'merge', '--squash', head);
     await git(source, 'commit', '-qm', 'squashed');
     const landed = await git(source, 'rev-parse', 'HEAD');
+    await git(source, 'commit', '--allow-empty', '-qm', 'later work');
     expect(landed).not.toBe(head);
     await expect(checkRemoval(source, task)).rejects.toThrow();
     expect(await checkRemoval(source, task, landed)).toBe(head);
