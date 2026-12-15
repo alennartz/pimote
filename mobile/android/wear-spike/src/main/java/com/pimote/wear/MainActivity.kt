@@ -115,8 +115,24 @@ class MainActivity : Activity() {
             .setCodeChallenge(CodeChallenge(verifier)).build()
         require(request.redirectUrl == redirect)
         val response = authorize(request)
-        require(response.buildUpon().clearQuery().fragment(null).build().toString() == redirect)
-        require(response.getQueryParameter("state") == state)
+        step("Phone callback")
+        val expected = Uri.parse(redirect)
+        val mismatch = when {
+            response.scheme != expected.scheme -> "scheme"
+            response.encodedAuthority != expected.encodedAuthority -> "host"
+            response.encodedPath != expected.encodedPath -> "path"
+            response.buildUpon().clearQuery().fragment(null).build().toString() != redirect -> "format"
+            else -> null
+        }
+        val stateStatus = when (response.getQueryParameter("state")) {
+            null -> "missing"
+            state -> "matched"
+            else -> "mismatch"
+        }
+        if (mismatch != null || stateStatus != "matched") {
+            val hasCode = response.getQueryParameter("code") != null
+            throw ProbeFailure("URL: ${mismatch ?: "matched"}, state: $stateStatus, code present: $hasCode")
+        }
         val code = response.getQueryParameter("code") ?: throw ProbeFailure("No authorization code")
         step("Exchange PKCE code")
         val form = FormBody.Builder().add("grant_type", "authorization_code")
