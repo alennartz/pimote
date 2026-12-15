@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import type { TaskIndexRow, WorkspaceInfo } from '../../../shared/dist/index.js';
-import { fromOrigin, toOrigin } from './frames.js';
+import type { PimoteCommand, TaskWorkspace, WorkspaceInfo, WorkspacesChangedEvent } from '../../../shared/dist/index.js';
+import { WorkspaceListing } from '../workspace-listing.js';
+import { isCatalogRead, catalogReader, readCatalog } from './catalog.js';
 import { qualifyId, qualifyPath } from './identity.js';
-import type { Frame, Request } from './wire.js';
+import type { Request } from './wire.js';
 import { Workspaces } from './workspaces.js';
 
 const peer = 'd6833da3-e37c-4778-b159-aa454cdbf65c';
@@ -25,29 +26,59 @@ function row(name: string, fields: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
   };
 }
 
-function browser(read: Request) {
+function task(primary: string, fields: Partial<TaskWorkspace> = {}): TaskWorkspace {
+  return { id: 't', name: 'build', state: 'active', primary, path: '/tasks/t', createdAt: 1, checkouts: [{ name: 'a', source: primary, mode: 'worktree' }], ...fields };
+}
+
+function listing(
+  rows: Array<WorkspaceInfo>,
+  { tasks = [], sessions = [], live = [] }: { tasks?: Array<TaskWorkspace>; sessions?: Array<[string, string, number]>; live?: Array<string> } = {},
+) {
+  return new WorkspaceListing({
+    listRows: async () => rows,
+    listTasks: () => tasks,
+    listLiveSessions: () => live.map((workspacePath) => ({ workspacePath })),
+    enrichRows: async () => {},
+    sessionSummaries: {
+      listMany: async () =>
+        new Map(
+          sessions.map(([cwd, name, time]) => [cwd, [{ cwd, name, id: 's', path: '/s', created: new Date(1), modified: new Date(time), firstMessage: '', messageCount: 1 }]]),
+        ),
+    },
+    archivedLookup: () => new Map(),
+  });
+}
+
+function browser(
+  local: WorkspaceListing,
+  remote: WorkspaceListing,
+  request: Request = async () => {
+    throw new Error('Unexpected command');
+  },
+) {
   const origins = ['', peer];
-  const events: Array<Frame> = [];
+  const events: Array<WorkspacesChangedEvent> = [];
   const service = new Workspaces(
-    (event) => events.push(event),
-    async (origin, command) => fromOrigin(origin, JSON.stringify(await read(origin, toOrigin(origin, command))), 'browser', 'forwarded'),
+    (event) => {
+      if (event.type === 'workspaces_changed') {
+        events.push(event);
+      }
+    },
+    request,
     () => origins,
+    catalogReader(async (origin, query) => {
+      if (!isCatalogRead(query)) {
+        throw new Error('Invalid catalog read');
+      }
+      return { success: true, data: await readCatalog(origin ? remote : local, 'client', ['/work'], '/manager', query) };
+    }),
   );
   return { service, origins, events };
 }
 
-function page(command: Frame, rows: Array<WorkspaceInfo>) {
-  const offset = Number(command.offset);
-  const end = offset + Number(command.limit);
-  return {
-    success: true,
-    data: { workspaces: rows.slice(offset, end), roots: ['/work'], managerRoot: '/manager', more: rows.length > end, total: rows.length, orderToken: 'pin', epoch: 23 },
-  };
-}
-
 it('merges pinned windows over identical paths, honors fresh facts without moving offsets, and reaches beyond the origin page cap', async () => {
-  const remote = [row('a', { favorite: true }), ...Array.from({ length: 205 }, (_, n) => row(`repo-${n}`))];
-  const { service } = browser(async (origin, command) => page(command, origin ? remote : [row('a', { lastActivity: 100 })]));
+  const remote = [row('a', { favorite: true }), ...Array.from({ length: 205 }, (_, n) => row(`repo-${String(n).padStart(3, '0')}`))];
+  const { service } = browser(listing([row('a')], { live: ['/work/a'] }), listing(remote));
   const first = await service.command({ type: 'list_workspaces', limit: 1 });
   expect(first).toMatchObject({
     success: true,
@@ -61,40 +92,47 @@ it('merges pinned windows over identical paths, honors fresh facts without movin
   expect(await service.command({ type: 'list_workspaces', repin: true, limit: 1 })).toMatchObject({ data: { workspaces: [{ path: '/work/a' }] } });
 });
 
-it('ranks matches before limiting, projects hub checkouts, and routes launcher/session hits to the same origin', async () => {
-  const member = { name: 'lib', path: '/work/lib', worktreePath: '/work/project/lib', nature: 'code', representation: 'worktree' } as const;
-  const { service } = browser(async (origin, command) => {
-    const workspace = origin ? row('project', { members: [member] }) : row('my-project', { favorite: true });
-    if (command.type === 'list_workspaces') {
-      if (command.query !== 'db') {
-        return page(command, command.query === workspace.path ? [workspace] : []);
-      }
-      return page(command, origin ? [row('project', { matchedSessionIds: ['session'] })] : [row('db')]);
-    }
-    if (command.type === 'list_sessions') {
-      expect(origin).toBe(peer);
-      expect(command.workspacePath).toBe('/work/project');
-      return { success: true, data: { sessions: [{ id: 'session', cwd: '/work/project/lib' }] } };
-    }
-    const session = { sessionId: 'session', name: workspace.name, workspacePath: workspace.path, modified: 1, firstMessage: '' };
-    return { success: true, data: { workspaces: [workspace], sessions: [session], tasks: [{ name: workspace.name, primary: workspace.path, id: 'task', path: '/tasks/task' }] } };
+it('uses the original pin for previously unseen rows and keeps additions at the tail across origins', async () => {
+  const remote = [row('a'), row('z')];
+  const peerListing = listing(remote);
+  const { service } = browser(listing([row('b'), row('c')]), peerListing);
+  expect(await service.command({ type: 'list_workspaces', limit: 1 })).toMatchObject({ data: { workspaces: [{ name: 'a' }] } });
+  remote[1].favorite = true;
+  remote.push(row('new', { favorite: true }));
+  service.event(peer, await peerListing.buildDelta(['/work/z', '/work/new'], []));
+  expect(await service.command({ type: 'list_workspaces', offset: 1 })).toMatchObject({
+    data: { workspaces: [{ name: 'b' }, { name: 'c' }, { name: 'z', favorite: true }, { name: 'new' }] },
   });
-  expect(await service.command({ type: 'list_workspaces', query: 'db' })).toMatchObject({ data: { workspaces: [{ name: 'db' }, { matchedSessionIds: [id('session')] }] } });
-  expect(await service.command({ type: 'list_workspaces', query: path('/work/project') })).toMatchObject({ data: { workspaces: [{ path: path('/work/project') }] } });
-  expect(await service.command({ type: 'search_launcher', query: 'project', limit: 1 })).toMatchObject({
+  expect(await service.command({ type: 'list_workspaces', repin: true, limit: 1 })).toMatchObject({ data: { workspaces: [{ name: 'new' }] } });
+});
+
+it('ranks by native primary name and session metadata, projects hub checkouts and routes launcher hits to the same origin', async () => {
+  const member = { name: 'lib', path: '/work/lib', worktreePath: '/work/project/lib', nature: 'code', representation: 'worktree' } as const;
+  const remote = row('project', { path: '/work/alias', members: [member] });
+  const { service } = browser(
+    listing([row('my-project', { favorite: true }), row('db')], { tasks: [task('/work/my-project', { name: 'project build' })] }),
+    listing([remote], {
+      tasks: [task(remote.path), task(remote.path, { state: 'archived', path: '/tasks/old', id: 'old' })],
+      sessions: [
+        [remote.path, 'db', 1],
+        ['/tasks/t', 'project', 2],
+      ],
+    }),
+  );
+  expect(await service.command({ type: 'search_launcher', query: 'project', limit: 1, includeArchived: true })).toMatchObject({
     data: {
-      workspaces: [{ path: path('/work/project'), members: [{ path: path('/work/lib'), worktreePath: path('/work/project/lib') }] }],
-      sessions: [{ sessionId: id('session'), workspacePath: path('/work/project') }],
-      tasks: [{ id: id('task'), primary: path('/work/project'), path: path('/tasks/task') }],
+      workspaces: [{ path: path(remote.path), members: [{ path: path('/work/lib'), worktreePath: path('/work/project/lib') }] }],
+      sessions: [{ sessionId: id('s'), workspacePath: path('/tasks/t'), taskId: id('t'), primary: path(remote.path) }],
+      tasks: [{ id: id('t'), primary: path(remote.path), path: path('/tasks/t') }],
+      archivedTasks: [{ id: id('old'), primary: path(remote.path) }],
     },
   });
-  expect(await service.command({ type: 'list_sessions', workspacePath: path('/work/project') })).toMatchObject({
-    data: { sessions: [{ id: id('session'), cwd: path('/work/project/lib') }] },
-  });
+  expect(await service.command({ type: 'list_workspaces', query: 'db' })).toMatchObject({ data: { workspaces: [{ name: 'db' }, { matchedSessionIds: [id('s')] }] } });
+  expect(await service.command({ type: 'list_workspaces', query: path(remote.path) })).toMatchObject({ data: { workspaces: [{ path: path(remote.path) }] } });
 });
 
 it('orders deltas on one clock, retires lost origins and announces workspaces on reconnect', async () => {
-  const { service, events, origins } = browser(async (_, command) => page(command, [row('a')]));
+  const { service, events, origins } = browser(listing([row('a')]), listing([row('a')]));
   const pending = service.command({ type: 'list_workspaces' });
   service.event('', { type: 'workspaces_changed', epoch: 858, changed: [], removedPaths: ['/work/old'] });
   service.event(peer, { type: 'workspaces_changed', epoch: 1, changed: [row('b')], removedPaths: ['/work/old'] });
@@ -112,8 +150,8 @@ it('orders deltas on one clock, retires lost origins and announces workspaces on
 });
 
 it('refuses cross-server hubs and tasks, and sends same-server mutations with native identifiers', async () => {
-  const calls: Array<Frame> = [];
-  const { service } = browser(async (origin, command) => {
+  const calls: Array<PimoteCommand> = [];
+  const { service } = browser(listing([]), listing([]), async (origin, command) => {
     expect(origin).toBe(peer);
     calls.push(command);
     if (command.type === 'create_hub') {
@@ -121,9 +159,9 @@ it('refuses cross-server hubs and tasks, and sends same-server mutations with na
     }
     return { success: true, data: { skipped: [{ id: 't', reason: 'keep' }] } };
   });
-  const hub = { type: 'create_hub', name: 'hub', root: path('/work') };
+  const hub = { type: 'create_hub', name: 'hub', root: path('/work') } as const;
   expect(await service.command({ ...hub, memberPaths: ['/work/a'] })).toMatchObject({ success: false });
-  const archive = { op: 'archive', primary: path('/work/a') };
+  const archive = { op: 'archive', primary: path('/work/a') } as const;
   expect(await service.command({ type: 'task_workspace', request: { ...archive, ids: ['t'] } })).toMatchObject({ success: false });
   expect(calls).toHaveLength(0);
   expect(await service.command({ ...hub, memberPaths: [path('/work/a')] })).toMatchObject({ data: { workspacePath: path('/work/hub') } });
@@ -132,24 +170,9 @@ it('refuses cross-server hubs and tasks, and sends same-server mutations with na
 });
 
 it('merges task counts and primary choices independently of task pagination and selection', async () => {
-  const { service } = browser(async (origin) => {
-    const task: TaskIndexRow = {
-      id: 't',
-      primary: '/work/a',
-      path: '/tasks/t',
-      name: 'build',
-      state: 'active',
-      createdAt: 1,
-      lastActivity: origin ? 2 : 1,
-      checkouts: [{ name: 'a', source: '/work/a', mode: 'worktree' }],
-      openUsers: [],
-      openSessionCount: 0,
-      matchedSessions: [{ id: 's', name: 'test', updatedAt: 1, archived: false }],
-      matchedSessionIds: ['s'],
-    };
-    return { success: true, data: { index: { rows: [task], total: 1, counts: { active: 1, ready: 0, archived: 0 }, primaries: [{ name: 'a', path: '/work/a' }] } } };
-  });
-  const request = { op: 'index', tab: 'active', limit: 1, query: 'test' };
+  const source = (activity: number) => listing([row('a')], { tasks: [task('/work/a')], sessions: [['/tasks/t', 'test', activity]] });
+  const { service } = browser(source(1), source(2));
+  const request = { op: 'index', tab: 'active', limit: 1, query: 'test' } as const;
   const first = await service.command({ type: 'task_workspace', request });
   expect(first).toMatchObject({
     data: {

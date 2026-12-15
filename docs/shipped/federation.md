@@ -29,7 +29,7 @@ Federation is an opt-in prototype for machines you control. Connect the usual cl
    PIMOTE_FEDERATION="$HOME/.config/pimote/federation.json" pimote start
    ```
 
-   A reverse proxy must pass the Authorization and `X-Pimote-Origin` headers and allow WebSocket upgrades on `/_federation/ws` and `/ws/browser`. The front server needs network access to its direct upstreams; the phone does not.
+   A reverse proxy must pass the `Authorization`, `X-Pimote-Origin` and `X-Pimote-Via` headers and allow WebSocket upgrades on `/_federation/control/v1`, `/_federation/ws` and `/ws/browser`. Keep the browser's `Origin` and `Sec-WebSocket-Protocol` headers intact. The front server needs network access to its direct upstreams; the phone does not.
 
 5. Connect as `alex` on Home. A session opened as `alex` on Desktop should enter Home's rotation. Park it on Home and check Desktop: it should be parked there too. Desktop does not see Home's local sessions.
 
@@ -40,8 +40,12 @@ Remove the environment variable and restart to disable federation. This does not
 - `incoming[].users` maps an incoming username to a local username **at that hop**. Use `{"default":"default"}` if you use the default profile on both machines. Unmapped names receive separate identities derived from the link token and username. Rotating a token changes these default identities. Mapping is not an allowlist.
 - Each server creates `federation-id` under its Pimote state directory on first use. Preserve that UUID on restart; do not copy it to another machine. Remote workspace paths and session IDs carry the origin UUID, so identical checkout paths don't collide. The synthetic `/.pimote/<uuid>/…` paths are client addresses, not local directories.
 - Open membership, participation, locks and parking live at the origin. The server you connect to holds the combined order and selection in `federation-profiles.json` and supplies rotation preferences. A projected user can share an origin profile without sharing the whole view.
-- To add a hop, configure both `incoming` and `upstreams` on the intermediate server. Servers poll their direct peers every two seconds by default (`pollMs`). A server advertises its tree and ancestry. Back edges are rejected. The front server subscribes to each selected origin once, through the chosen path. In a diamond, established routes take precedence; new routes in the same poll are considered in config order.
-- When a branch disconnects its rows leave the live view, and requests to its origins fail. The other branches stay available. Lost routes are reserved in memory rather than automatically switching to a path that might map to a different user. Rows return on reconnect. Restarting the aggregator rebuilds route selection; keep mappings consistent across alternative paths.
+- To add a hop, configure both `incoming` and `upstreams` on the intermediate server. Each configured upstream has a persistent control connection, even when no browser is connected. Peers send their tree and ancestry at connection time and push changes. Back edges are rejected. In a diamond, established routes take precedence; the first discovery round breaks ties in config order.
+- When a branch disconnects its rows leave the live view, and requests to its origins fail. The other branches stay available. Lost routes are reserved in memory rather than automatically switching to a path that might map to a different user. Failed connections retry after two seconds by default (`retryMs`; the old `pollMs` setting is accepted as a fallback). Rows return on reconnect. Failed commands are not replayed: if the connection dropped after sending a command, check the session before retrying. Restarting the aggregator rebuilds route selection; keep mappings consistent across alternative paths.
+
+## Connections
+
+The control connection carries discovery, workspace and task queries, and rotation snapshots for all clients. Each browser also has an observer connection to each selected origin for its mapped profile, live events and session commands. Intermediate servers authenticate each hop and relay these observer connections without interpreting session traffic. Shared browser video and input use a separate connection; downloads and reports stream over HTTP. All connections are initiated toward the configured upstream: a reverse tunnel into an unreachable machine is not provided.
 
 ## Prototype limits
 

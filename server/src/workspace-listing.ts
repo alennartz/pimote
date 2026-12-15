@@ -24,8 +24,9 @@ import type {
 } from '../../shared/dist/index.js';
 import { randomUUID } from 'node:crypto';
 import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
-import { buildTaskIndex } from './task-index.js';
-import { nameRank, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
+import { rankTaskIndex } from './task-index.js';
+import { compareMatches, compareOrder, nameRank, normalizeLauncherLimit, normalizeWindow, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
+import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
 import { enrichActiveSessionCounts } from './workspace-registry.js';
@@ -112,7 +113,19 @@ export type SearchLauncherResult = SearchLauncherResponseData;
 
 export type { LauncherSessionHit };
 
+type RankedLauncher = {
+  [K in keyof SearchLauncherResult]: Array<Ranked<NonNullable<SearchLauncherResult[K]>[number]>>;
+};
+
+export type CatalogPage =
+  | ({ type: 'list_workspaces' } & Omit<WorkspaceQueryResult, 'rows'> & { rows: Array<Ranked<WorkspaceInfo>> })
+  | ({ type: 'search_launcher' } & RankedLauncher)
+  | ({ type: 'task_workspace' } & ReturnType<typeof rankTaskIndex>);
+
 export interface WorkspaceListingService {
+  /** Return native ordering facts and the prefix needed for a global window, which may exceed the public page-size cap. */
+  readCatalog(connectionId: string, read: CatalogRead): Promise<CatalogPage>;
+
   /** Metadata scans are background-only. Cold calls use empty activity; refresh
    * failures retain the last good snapshot and never fail pin/query. Completion
    * affects fresh pins only; registry failures propagate.
@@ -177,11 +190,6 @@ interface SessionSearchEntry {
   readonly archived: boolean;
 }
 
-interface NormalizedWindow {
-  offset: number;
-  limit: number;
-}
-
 export interface SessionMetadata {
   readonly lastActivity: number;
   readonly sessions: ReadonlyArray<SessionSearchEntry>;
@@ -190,8 +198,7 @@ export interface SessionMetadata {
 interface OrderSnapshot {
   readonly token: string;
   readonly owner?: string;
-  readonly paths: ReadonlyArray<string>;
-  readonly pathSet: ReadonlySet<string>;
+  readonly order: ReadonlyMap<string, OrderKey>;
   readonly expiresAt: number;
 }
 
@@ -236,12 +243,26 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
   );
 }
 
-function orderedPaths(rows: ReadonlyArray<WorkspaceInfo>, metadata: ReadonlyMap<string, SessionMetadata>, live: ReadonlyArray<LiveSessionRef>): ReadonlyArray<string> {
-  const activePaths = new Set(live.map((session) => session.workspacePath));
-  const activity = (path: string): number => (activePaths.has(path) ? Number.MAX_SAFE_INTEGER : (metadata.get(path)?.lastActivity ?? 0));
-  return [...rows]
-    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || activity(b.path) - activity(a.path) || a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
-    .map((row) => row.path);
+function workspaceKey(row: WorkspaceInfo | LauncherTaskHit, rank: number, activity: number): OrderKey {
+  return { rank, favorite: Number('favorite' in row && row.favorite), activity, name: row.name, id: row.path };
+}
+
+function activityLookup(metadata: ReadonlyMap<string, SessionMetadata>, live: ReadonlyArray<LiveSessionRef>) {
+  const active = new Set(live.map((session) => session.workspacePath));
+  return (path: string) => (active.has(path) ? Number.MAX_SAFE_INTEGER : (metadata.get(path)?.lastActivity ?? 0));
+}
+
+function appendToOrder(order: ReadonlyMap<string, OrderKey>, rows: ReadonlyArray<WorkspaceInfo>) {
+  const additions = rows.filter((row) => !order.has(row.path));
+  if (!additions.length) {
+    return order;
+  }
+  // Beneath both favorite tiers, preserve insertion order even when merged with another pin.
+  const next = new Map(order);
+  for (const row of additions) {
+    next.set(row.path, { rank: 1, favorite: -1, activity: -next.size, name: '', id: row.path });
+  }
+  return next;
 }
 
 function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, query: string, includeArchived: boolean) {
@@ -262,31 +283,19 @@ function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, que
   return rank ? { row: annotated, rank } : undefined;
 }
 
-function normalizeLauncherLimit(limit: number | undefined): number {
-  return typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit))) : 10;
-}
-
 function workspaceDisplayName(row: WorkspaceInfo | LauncherTaskHit): string {
   return 'primary' in row ? row.name : (row.persona?.name ?? row.name);
 }
 
-function rankLauncherMatches<T extends WorkspaceInfo | LauncherTaskHit>(rows: Array<T>, score: (row: T) => number, limit: number, activity: (path: string) => number): Array<T> {
+function rankLauncherMatches<T extends WorkspaceInfo | LauncherTaskHit>(rows: Array<T>, score: (row: T) => number, limit: number, activity: (path: string) => number) {
   const matched = [];
   for (const row of rows) {
     const rank = score(row);
     if (rank) {
-      matched.push({ row, rank, favorite: Number('favorite' in row && row.favorite), activity: activity(row.path) });
+      matched.push({ row, key: workspaceKey(row, rank, activity(row.path)) });
     }
   }
-  matched.sort((a, b) => b.rank - a.rank || b.favorite - a.favorite || b.activity - a.activity || a.row.name.localeCompare(b.row.name) || a.row.path.localeCompare(b.row.path));
-  return matched.slice(0, limit).map(({ row }) => row);
-}
-
-function normalizeWindow(offset: number | undefined, limit: number | undefined): NormalizedWindow {
-  return {
-    offset: typeof offset === 'number' && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0,
-    limit: typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.trunc(limit))) : 100,
-  };
+  return matched.sort(compareMatches).slice(0, limit);
 }
 
 export class WorkspaceListing implements WorkspaceListingService {
@@ -345,7 +354,24 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
   }
 
+  async readCatalog(connectionId: string, read: CatalogRead): Promise<CatalogPage> {
+    const { type } = read;
+    switch (type) {
+      case 'list_workspaces':
+        return { type, ...(await this.rankedQuery({ ...read, connectionId }, normalizeWindow(read, Number.MAX_SAFE_INTEGER))) };
+      case 'search_launcher':
+        return { type, ...(await this.rankedLauncher(read)) };
+      case 'task_workspace':
+        return { type, ...(await this.rankedTasks(read.request, normalizeWindow(read.request, Number.MAX_SAFE_INTEGER))) };
+    }
+  }
+
   async query(req: WorkspaceQueryRequest): Promise<WorkspaceQueryResult> {
+    const result = await this.rankedQuery(req, normalizeWindow(req));
+    return { ...result, rows: result.rows.map(({ row }) => row) };
+  }
+
+  private async rankedQuery(req: WorkspaceQueryRequest, window: { offset: number; limit: number }) {
     // Capture before any asynchronous work. A later delta cannot make this
     // computation claim that it observed the delta's row changes.
     const epoch = this.epoch;
@@ -373,28 +399,29 @@ export class WorkspaceListing implements WorkspaceListingService {
     // pin never received: a row can appear in the registry between a pin's
     // snapshot and its delta broadcast (or with no delta at all), and search
     // must still cover it. Tail placement matches `buildDelta`'s addition rule.
-    const pinned = snapshot?.paths ?? [];
-    const seen = snapshot?.pathSet;
-    const searched = seen ? [...pinned, ...currentRows.filter((row) => !seen.has(row.path)).map((row) => row.path)] : currentRows.map((row) => row.path);
-    const matches = searched.flatMap((path) => {
+    const order = appendToOrder(snapshot?.order ?? new Map<string, OrderKey>(), currentRows);
+    const matches: Array<Ranked<WorkspaceInfo>> = [];
+    for (const [path, key] of order) {
       const row = byPath.get(path);
       if (!row || (row.archived && !req.includeArchived)) {
-        return [];
+        continue;
       }
       const match = matchRow(row, metadata.get(path), query, req.includeArchived === true);
-      return match ? [match] : [];
-    });
-    if (query) {
-      matches.sort((a, b) => b.rank - a.rank);
+      if (match) {
+        matches.push({ row: match.row, key: query ? { ...key, rank: match.rank } : key });
+      }
     }
-    const window = normalizeWindow(req.offset, req.limit);
-    const rows = matches.slice(window.offset, window.offset + window.limit).map(({ row }) => row);
+    if (query) {
+      matches.sort(compareMatches);
+    }
+    const page = matches.slice(window.offset, window.offset + window.limit);
+    const rows = page.map(({ row }) => row);
     // Lazy status enrichment: the pin order never sorted on git facts, so
     // only the served rows wait on probes — never the whole set.
     await this.deps.enrichRows(rows);
     this.enrichCounts(rows);
     return {
-      rows,
+      rows: page,
       total: matches.length,
       more: window.offset + rows.length < matches.length,
       orderToken: pin.token,
@@ -427,13 +454,9 @@ export class WorkspaceListing implements WorkspaceListingService {
     // delta past the fetched frontier (the brainstorm's stated intent) and
     // join windows, search, and totals without reordering anyone's pagination.
     for (const [token, snapshot] of this.pins) {
-      const additions = changed.flatMap((row) => (!snapshot.pathSet.has(row.path) ? [row.path] : []));
-      if (additions.length > 0) {
-        const nextPathSet = new Set(snapshot.pathSet);
-        for (const path of additions) {
-          nextPathSet.add(path);
-        }
-        this.pins.set(token, { ...snapshot, paths: [...snapshot.paths, ...additions], pathSet: nextPathSet });
+      const order = appendToOrder(snapshot.order, changed);
+      if (order !== snapshot.order) {
+        this.pins.set(token, { ...snapshot, order });
       }
     }
     this.enrichCounts(changed);
@@ -468,12 +491,12 @@ export class WorkspaceListing implements WorkspaceListingService {
     const metadata = this.metadata;
     const rows = await this.deps.listRows();
     this.scheduleRefresh(rows);
-    const paths = orderedPaths(rows, metadata, this.deps.listLiveSessions());
+    const activity = activityLookup(metadata, this.deps.listLiveSessions());
+    const keys = rows.map((row) => workspaceKey(row, 1, activity(row.path)));
     const snapshot: OrderSnapshot = {
       token: randomUUID(),
       owner: connectionId,
-      paths,
-      pathSet: new Set(paths),
+      order: new Map(keys.sort(compareOrder).map((key) => [key.id, key])),
       expiresAt: Date.now() + ORPHAN_PIN_TTL_MS,
     };
     // Deleting/replacing the owner state also invalidates pending pin writes.
@@ -518,15 +541,30 @@ export class WorkspaceListing implements WorkspaceListingService {
   }
 
   async taskIndex(req: TaskIndexRequest): Promise<TaskIndex> {
+    const result = await this.rankedTasks(req, normalizeWindow(req));
+    return { ...result, rows: result.rows.map(({ row }) => row) };
+  }
+
+  private async rankedTasks(req: TaskIndexRequest, window: { offset: number; limit: number }) {
     const rows = await this.deps.listRows();
     this.scheduleRefresh(rows);
     if (this.metadata.size === 0 || req.query?.trim()) {
       await this.refreshPending;
     }
-    return buildTaskIndex(req, normalizeWindow(req.offset, req.limit), rows, this.deps.listTasks?.() ?? [], this.metadata, this.deps.openSessions?.());
+    return rankTaskIndex(req, window, rows, this.deps.listTasks?.() ?? [], this.metadata, this.deps.openSessions?.());
   }
 
   async searchLauncher(req: SearchLauncherRequest): Promise<SearchLauncherResult> {
+    const { workspaces, sessions, tasks, archivedTasks } = await this.rankedLauncher(req);
+    return {
+      workspaces: workspaces.map(({ row }) => row),
+      sessions: sessions.map(({ row }) => row),
+      tasks: tasks?.map(({ row }) => row),
+      ...(archivedTasks && { archivedTasks: archivedTasks.map(({ row }) => row) }),
+    };
+  }
+
+  private async rankedLauncher(req: SearchLauncherRequest): Promise<RankedLauncher> {
     const scope: LauncherSearchScope = req.scope === 'workspaces' || req.scope === 'sessions' ? req.scope : 'all';
     const limit = normalizeLauncherLimit(req.limit);
     const query = (req.query ?? '').trim().toLowerCase();
@@ -551,54 +589,47 @@ export class WorkspaceListing implements WorkspaceListingService {
           return primary && isTaskPrimary(primary) && (includeArchived || (!primary.archived && task.state !== 'archived'));
         });
     const scoreTask = (task: TaskWorkspace) => taskRank(task, rowsByPath.get(task.primary), query);
-    let workspaces: Array<WorkspaceInfo> = [];
-    let tasks: Array<LauncherTaskHit> = [];
-    let archivedTasks: SearchLauncherResponseData['archivedTasks'];
+    let workspaces: RankedLauncher['workspaces'] = [];
+    let tasks: RankedLauncher['tasks'] = [];
+    let archivedTasks: RankedLauncher['archivedTasks'];
     if (scope !== 'sessions') {
-      const activePaths = new Set(live.map((session) => session.workspacePath));
-      const activity = (path: string) => (activePaths.has(path) ? Number.MAX_SAFE_INTEGER : (metadata.get(path)?.lastActivity ?? 0));
+      const activity = activityLookup(metadata, live);
       if (scope === 'all' && includeArchived && !req.taskCapableOnly) {
         const retired = eligibleTasks.filter((task) => task.state === 'archived');
-        archivedTasks = rankLauncherMatches(retired, scoreTask, limit, activity).map(({ id, name, primary }) => ({ id, name, primary }));
+        archivedTasks = rankLauncherMatches(retired, scoreTask, limit, activity).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
       }
       const active = eligibleTasks.filter((task) => task.state !== 'archived');
-      tasks = rankLauncherMatches(active, scoreTask, limit, activity).map(({ id, name, path, primary, state }) => ({
-        id,
-        name,
-        path,
-        primary,
-        ...(state === 'ready' && { ready: true }),
+      tasks = rankLauncherMatches(active, scoreTask, limit, activity).map(({ key, row: { id, name, path, primary, state } }) => ({
+        key,
+        row: {
+          id,
+          name,
+          path,
+          primary,
+          ...(state === 'ready' && { ready: true }),
+        },
       }));
-      workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), limit, activity).map((row) => {
+      workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), limit, activity).map(({ row, key }) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
-        return lastActivity ? { ...copy, lastActivity } : copy;
+        return { key, row: lastActivity ? { ...copy, lastActivity } : copy };
       });
       if (workspaces.length > 0) {
-        this.enrichCounts(workspaces, live);
+        const hits = workspaces.map(({ row }) => row);
+        this.enrichCounts(hits, live);
         // Never block launcher keystrokes on uncached live git probes: serve
         // cached status immediately and refresh stale checkouts asynchronously.
         if (this.deps.requestStatusRefresh) {
-          void this.deps.requestStatusRefresh(workspaces).catch(() => {});
+          void this.deps.requestStatusRefresh(hits).catch(() => {});
         } else {
-          const clones = workspaces.map((row) => {
-            const clone: WorkspaceInfo = { ...row };
-            if (row.repo) {
-              clone.repo = { ...row.repo };
-            }
-            if (row.repos) {
-              clone.repos = row.repos.map((member) => ({ ...member }));
-            }
-            return clone;
-          });
-          void this.deps.enrichRows(clones).catch(() => {});
+          void this.deps.enrichRows(structuredClone(hits)).catch(() => {});
         }
       }
     }
 
-    let sessions: Array<LauncherSessionHit> = [];
+    let sessions: RankedLauncher['sessions'] = [];
     if (scope !== 'workspaces' && !req.taskCapableOnly) {
-      const candidates: Array<{ hit: LauncherSessionHit; rank: number }> = [];
+      const candidates: Array<Ranked<LauncherSessionHit>> = [];
       for (const row of [...eligibleRows, ...eligibleTasks]) {
         const workspaceMeta = metadata.get(row.path);
         if (!workspaceMeta) {
@@ -625,11 +656,10 @@ export class WorkspaceListing implements WorkspaceListingService {
             archived: session.archived,
             ...(name !== undefined && { name }),
           };
-          candidates.push({ rank, hit });
+          candidates.push({ key: { rank, favorite: 0, activity: hit.modified, name: '', id }, row: hit });
         }
       }
-      candidates.sort((a, b) => b.rank - a.rank || b.hit.modified - a.hit.modified || a.hit.sessionId.localeCompare(b.hit.sessionId));
-      sessions = candidates.slice(0, limit).map((entry) => entry.hit);
+      sessions = candidates.sort(compareMatches).slice(0, limit);
     }
 
     return { workspaces, tasks, sessions, ...(archivedTasks && { archivedTasks }) };

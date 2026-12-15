@@ -2,8 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { WebSocket, WebSocketServer } from 'ws';
+import type { ClientRegistry, WsHandler } from '../ws-handler.js';
+import type { WebSocketHeartbeat } from '../ws-heartbeat.js';
+import { Control, controlPath } from './control.js';
 import { Gateway } from './gateway.js';
-import { relay } from './peer.js';
+import { authorize } from './peer.js';
 import { ProfileStore } from './profile.js';
 import { Surfaces } from './surfaces.js';
 import type { Topology } from './topology.js';
@@ -11,36 +14,40 @@ import type { Topology } from './topology.js';
 export class Federation {
   private readonly surfaces: Surfaces;
   private readonly profiles?: ProfileStore;
+  private readonly control: Control;
 
-  constructor(private readonly topology: Topology) {
+  constructor(
+    private readonly topology: Topology,
+    clients: ClientRegistry,
+  ) {
     this.surfaces = new Surfaces(topology);
     if (topology.aggregates) {
       this.profiles = new ProfileStore(join(topology.stateDir, 'federation-profiles.json'));
     }
+    this.control = new Control(topology, async (id, user, read) => {
+      const observer = clients.get(id);
+      if (!observer) {
+        throw new Error('Observer disconnected');
+      }
+      return observer.readContribution(read, user);
+    });
   }
 
-  gateway(ws: WebSocket, clientId: string, user: string, invites: boolean, local: (raw: string) => Promise<void>) {
+  start() {
+    this.control.start();
+  }
+
+  gateway(ws: WebSocket, clientId: string, user: string, invites: boolean, local: WsHandler, autoAdvance: () => boolean) {
     if (this.profiles) {
-      return new Gateway(this.topology, this.surfaces, this.profiles, ws, clientId, user, invites, local);
+      return new Gateway(this.topology, this.surfaces, this.profiles, this.control, ws, clientId, user, invites, local, autoAdvance);
     }
-  }
-
-  private authorize(req: IncomingMessage, user: string) {
-    const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) {
-      return;
-    }
-    return this.topology.accept(header.slice(7), user);
   }
 
   http(req: IncomingMessage, res: ServerResponse): boolean {
-    if (this.surfaces.http(req, res)) {
-      return true;
-    }
     if (req.url !== '/_federation/tree') {
-      return false;
+      return this.surfaces.http(req, res);
     }
-    if (req.method !== 'GET' || this.authorize(req, '') === undefined) {
+    if (req.method !== 'GET' || authorize(this.topology, req) === undefined) {
       res.writeHead(403).end();
     } else {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(this.topology.advertise()));
@@ -48,37 +55,30 @@ export class Federation {
     return true;
   }
 
-  upgrade(wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
-    if (url.pathname === '/ws/browser') {
-      return this.surfaces.upgrade(req, socket, head, url);
+  upgrade(wss: WebSocketServer, heartbeat: WebSocketHeartbeat, req: IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
+    if (url.pathname === controlPath) {
+      if (authorize(this.topology, req) === undefined) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        return true;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        heartbeat.track(ws);
+        this.control.accept(ws, req);
+      });
+      return true;
+    }
+    if (this.surfaces.upgrade(req, socket, head, url)) {
+      return true;
     }
     if (url.pathname !== '/_federation/ws') {
       return false;
     }
-    if (url.searchParams.getAll('via').includes(this.topology.id)) {
-      socket.end('HTTP/1.1 508 Loop Detected\r\nConnection: close\r\n\r\n');
-      return true;
-    }
-    const origin = req.headers['x-pimote-origin'];
-    const user = this.authorize(req, url.searchParams.get('user') ?? 'default');
-    if (typeof origin !== 'string' || user === undefined || (origin !== this.topology.id && !this.topology.next(origin))) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      return true;
-    }
-    url.searchParams.set('user', user);
-    req.url = url.pathname + url.search;
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      if (origin === this.topology.id) {
-        wss.emit('connection', ws, req);
-      } else {
-        relay(this.topology, origin, ws, url.searchParams);
-      }
-    });
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     return true;
   }
 
   close() {
     this.surfaces.close();
-    this.topology.close();
+    this.control.close();
   }
 }

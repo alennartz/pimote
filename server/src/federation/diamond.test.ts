@@ -40,7 +40,7 @@ async function launch(name: string, config: FederationConfig, port = 0) {
   const federation = join(configDir, 'federation.json');
   await mkdir(configDir, { recursive: true });
   await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }));
-  await writeFile(federation, JSON.stringify({ ...config, incoming: [...(config.incoming ?? []), { token: 'probe' }], pollMs: 100 }));
+  await writeFile(federation, JSON.stringify({ ...config, incoming: [...(config.incoming ?? []), { token: 'probe' }], retryMs: 100 }));
   const boot = `import { main } from './src/index.ts'; await main({ loopback: true, portOverride: ${port} });`;
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', boot], {
     cwd: join(import.meta.dirname, '../..'),
@@ -202,6 +202,10 @@ it('maps a user at both hops, merges rotation, and routes session events, reatta
   await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } });
   await expect.poll(() => client.events, eventual).toContainEqual({ type: 'rotation_advance', sourceId: sessionId, reason: 'park' });
   expect(owner.events.some((event) => event.type === 'rotation_advance')).toBe(false);
+  await mirror.send({ type: 'rotation_action', action: { op: 'auto', enabled: false } });
+  await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: null } });
+  await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } });
+  expect(client.events.filter((event) => event.type === 'rotation_advance')).toHaveLength(1);
   const rows = await client.rotation();
   expect(rows).toHaveLength(2);
   expect(rows).toContainEqual(expect.objectContaining({ sessionId, workspacePath: remotePath, park: { kind: 'manual' } }));
@@ -224,16 +228,28 @@ it('maps a user at both hops, merges rotation, and routes session events, reatta
 }, 40_000);
 
 it('does not silently switch to the other mapped user on loss, then recovers the original route and rejects a back edge', async () => {
+  const url = root.url.replace('http:', 'ws:') + '/_federation/control/v1';
+  await expect(once(new WebSocket(url), 'open')).rejects.toThrow('403');
+  const subscription = new WebSocket(url, { headers: { authorization: 'Bearer probe' } });
+  sockets.push(subscription);
+  let routes: Awaited<ReturnType<typeof tree>>['routes'] = [];
+  subscription.on('message', (raw) => {
+    routes = JSON.parse(raw.toString()).routes;
+  });
+  const branchOnline = () => routes.find((item) => item.id === leaf.id)?.online;
+  await expect.poll(branchOnline, eventual).toBe(true);
   const client = await connect(root, 'outage');
   expect(await client.paths()).toEqual(allPaths);
   const { sessionId } = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: remotePath });
   expect(await client.rotation()).toMatchObject([{ sessionId }]);
   await left.stop();
+  await expect.poll(branchOnline, eventual).toBe(false);
   await expect.poll(client.paths, eventual).toEqual([workspace, qualifyPath(right.id, workspace)].sort());
   expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: false });
   expect(await client.rotation()).toEqual([]);
   const recovered = await branch('left', left);
   expect(recovered.id).toBe(left.id);
+  await expect.poll(branchOnline, eventual).toBe(true);
   await expect.poll(client.paths, eventual).toEqual(allPaths);
   const upstream = await connect(recovered, 'outage');
   expect(await upstream.paths()).toEqual([workspace, remotePath].sort());

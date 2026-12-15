@@ -394,7 +394,8 @@ export async function createServer(
   appService?: AppService,
 ): Promise<PimoteServer> {
   const topology = globalSettings?.topology;
-  const federation = topology && new Federation(topology);
+  const clientRegistry: ClientRegistry = new Map();
+  const federation = topology && new Federation(topology, clientRegistry);
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
   const currentAppService = (): AppService | undefined => globalSettings?.getAppService?.() ?? effectiveAppService;
@@ -559,7 +560,6 @@ export async function createServer(
       serverNoContextTakeover: true,
     },
   });
-  const clientRegistry: ClientRegistry = new Map();
   const browsers = browserSockets(clientRegistry);
   const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
     const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
@@ -589,7 +589,7 @@ export async function createServer(
       socket.destroy();
       return;
     }
-    if (federation?.upgrade(wss, req, socket, head, url)) {
+    if (federation?.upgrade(wss, heartbeat, req, socket, head, url)) {
       return;
     }
     if (url.pathname === '/ws/browser') {
@@ -650,12 +650,11 @@ export async function createServer(
     // live in takeOverClientSlot.
     const peer = url.pathname === '/_federation/ws';
     const invites = url.searchParams.get('sessionInvites') === '1';
-    const gateway = peer ? undefined : federation?.gateway(ws, clientId, user, invites, (raw): Promise<void> => handler.handleMessage(raw));
-    const handler: WsHandler = new WsHandler(
+    const handler = new WsHandler(
       config.managerRoot,
       sessionManager,
       sessionRecords,
-      gateway?.localSocket() ?? ws,
+      ws,
       pushNotificationService,
       sessionMetadataStore,
       clientId,
@@ -671,7 +670,7 @@ export async function createServer(
       themePreferences,
       effectiveAppService,
       invites,
-      peer ? 'peer' : gateway ? 'gateway' : undefined,
+      peer ? 'peer' : federation,
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
 
@@ -701,7 +700,7 @@ export async function createServer(
 
     ws.on('message', (data) => {
       recordInboundFrame('message');
-      (gateway ?? handler).handleMessage(data.toString()).catch((error: unknown) => {
+      handler.handleMessage(data.toString()).catch((error: unknown) => {
         console.error('[pimote] Unhandled error in message handler:', error);
       });
     });
@@ -746,7 +745,7 @@ export async function createServer(
             reject(new Error('Expected a TCP listener'));
             return;
           }
-          topology?.start();
+          federation?.start();
           resolve(address.port);
         });
       });

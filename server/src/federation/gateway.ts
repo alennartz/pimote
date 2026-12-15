@@ -1,92 +1,86 @@
-import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { isPimoteCommandEnvelope } from '../../../shared/dist/index.js';
-import type { EventSocket } from '../session-manager.js';
-import { destination, fromOrigin, isFrame, toOrigin } from './frames.js';
-import { connectPeer } from './peer.js';
-import { qualifyPath } from './identity.js';
+import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
+import type { PimoteCommand, PimoteEvent } from '../../../shared/dist/index.js';
+import type { WsHandler } from '../ws-handler.js';
+import { catalogReader } from './catalog.js';
 import type { Peer } from './config.js';
+import type { Control } from './control.js';
+import { destination, fromOrigin, projectReply, toOrigin } from './frames.js';
+import { connectPeer, Requests, offline } from './peer.js';
 import { Profile } from './profile.js';
 import type { ProfileStore } from './profile.js';
 import type { Surfaces } from './surfaces.js';
 import type { Topology } from './topology.js';
-import type { Frame, Request } from './wire.js';
+import type { Read, Reply, Request, Send } from './wire.js';
 import { Workspaces } from './workspaces.js';
 
-const offline = { success: false, error: 'Origin server is unavailable' };
+type Observer = { route: Peer; requests: Requests; ready: Promise<boolean> };
 
-type Pending = { origin: string; finish: (response: Frame) => void };
-
-/** One client connection. Each selected server gets exactly one native
- * observer, even if several upstreams advertise it. */
+/** One browser's effective context. The native handler keeps local commands,
+ * responses and session events unless composition or delegation is needed. */
 export class Gateway {
   private readonly workspaces: Workspaces;
   private readonly profile: Profile;
-  private readonly pending = new Map<string, Pending>();
-  private readonly peers = new Map<string, { route: Peer; socket: WebSocket; ready: Promise<boolean> }>();
+  private readonly peers = new Map<string, Observer>();
   private readonly retries = new Map<string, NodeJS.Timeout>();
-  private readonly unsubscribe: () => void;
   private readonly peerClientId: string;
   private readonly query: URLSearchParams;
-  private closed = false;
+  private readonly send: Send;
 
   constructor(
     private readonly topology: Topology,
     private readonly surfaces: Surfaces,
     store: ProfileStore,
-    private readonly ws: WebSocket,
+    private readonly control: Control,
+    ws: WebSocket,
     private readonly clientId: string,
-    user: string,
+    private readonly user: string,
     invites: boolean,
-    private readonly local: (raw: string) => Promise<void>,
+    private readonly local: Pick<WsHandler, 'readContribution' | 'viewSession'>,
+    autoAdvance: () => boolean,
   ) {
     this.peerClientId = `${topology.id}:${clientId}`;
     this.query = new URLSearchParams({ clientId: this.peerClientId, user, sessionInvites: invites ? '1' : '0' });
     const origins = () => ['', ...this.peers.keys()];
-    this.workspaces = new Workspaces(this.send, this.request, origins);
-    this.profile = new Profile(this.send, this.request, origins, store, user);
-    this.unsubscribe = topology.onChange(this.reconcile);
-    this.reconcile();
-    ws.once('close', () => this.close());
-  }
-
-  /** Keep local observers in the existing registry (including the browser
-   * attachment check), with replies delivered through the same merge step. */
-  localSocket(): EventSocket & { close(): void } {
-    const ws = this.ws;
-    return {
-      get readyState() {
-        return ws.readyState;
-      },
-      close: () => ws.close(),
-      send: (data, cb) => {
-        this.receive('', data);
-        cb?.();
-      },
+    this.send = (event) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(event));
+      }
     };
+    this.workspaces = new Workspaces(
+      this.send,
+      this.request,
+      origins,
+      catalogReader((origin, query) => this.read(origin, query)),
+    );
+    this.profile = new Profile(this.send, this.request, origins, store, user, autoAdvance);
+    const unsubscribe = topology.onChange(this.reconcile);
+    this.reconcile();
+    ws.once('close', () => {
+      unsubscribe();
+      this.profile.close();
+      for (const retry of this.retries.values()) {
+        clearTimeout(retry);
+      }
+      for (const { requests } of this.peers.values()) {
+        requests.socket.terminate();
+      }
+      this.peers.clear();
+    });
   }
-
-  private readonly send = (frame: Frame) => {
-    if (this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(frame));
-    }
-  };
 
   private readonly reconcile = () => {
-    if (this.closed) {
-      return;
-    }
     for (const [origin, peer] of this.peers) {
       if (this.topology.next(origin) !== peer.route) {
-        this.drop(origin, peer.socket);
+        this.drop(origin, peer);
       }
     }
     for (const origin of this.topology.routes()) {
       if (this.peers.has(origin) || this.retries.has(origin)) {
         continue;
       }
-      const next = this.topology.next(origin);
-      if (!next) {
+      const route = this.topology.next(origin);
+      if (!route) {
         continue;
       }
       const socket = connectPeer(this.topology, origin, this.query);
@@ -94,156 +88,113 @@ export class Gateway {
         socket.once('open', () => resolve(true));
         socket.once('close', () => resolve(false));
       });
-      this.peers.set(origin, { route: next, socket, ready });
-      socket.on('error', () => socket.terminate());
+      const requests = new Requests(socket, 120_000);
+      const peer = { route, requests, ready };
+      this.peers.set(origin, peer);
       socket.on('message', (data) => {
-        if (this.peers.get(origin)?.socket === socket) {
-          this.receive(origin, data.toString());
+        if (this.peers.get(origin) !== peer) {
+          return;
+        }
+        try {
+          this.receive(origin, requests, data.toString());
+        } catch (error) {
+          console.error('[pimote] Invalid observer reply', error);
+          socket.terminate();
         }
       });
       socket.once('close', () => {
-        if (this.peers.get(origin)?.socket !== socket || this.closed) {
+        if (this.peers.get(origin) !== peer) {
           return;
         }
-        this.drop(origin, socket);
+        this.drop(origin, peer);
         this.retries.set(
           origin,
           setTimeout(() => {
             this.retries.delete(origin);
             this.reconcile();
-          }, 1500).unref(),
+          }, this.topology.retryMs).unref(),
         );
       });
     }
     this.workspaces.changed();
   };
 
-  private drop(origin: string, socket: WebSocket) {
+  private drop(origin: string, peer: Observer) {
     this.peers.delete(origin);
-    socket.terminate();
-    for (const pending of this.pending.values()) {
-      if (pending.origin === origin) {
-        pending.finish(offline);
-      }
-    }
+    peer.requests.socket.terminate();
     this.profile.disconnected(origin);
     this.workspaces.changed();
   }
 
-  private close() {
-    this.closed = true;
-    this.unsubscribe();
-    this.profile.close();
-    for (const retry of this.retries.values()) {
-      clearTimeout(retry);
+  event(event: PimoteEvent, origin = '') {
+    return this.profile.event(origin, event) || this.workspaces.event(origin, event);
+  }
+
+  private receive(origin: string, requests: Requests, raw: string) {
+    const message: unknown = JSON.parse(raw);
+    if (!isPimoteServerMessageEnvelope(message)) {
+      return;
     }
-    for (const { socket } of this.peers.values()) {
-      socket.terminate();
+    if (!('type' in message)) {
+      requests.receive(message);
+      return;
     }
-    this.peers.clear();
-    for (const pending of this.pending.values()) {
-      pending.finish(offline);
+    if (this.event(message, origin)) {
+      return;
+    }
+    // Global settings, capabilities and Apps are always local.
+    if (
+      'sessionId' in message ||
+      'oldSessionId' in message ||
+      'sourceId' in message ||
+      message.type === 'event_batch' ||
+      message.type === 'rotation_changed' ||
+      message.type === 'rotation_error'
+    ) {
+      this.send(fromOrigin(origin, message, this.clientId, this.peerClientId));
     }
   }
 
-  private receive(origin: string, raw: string) {
-    if (this.closed) {
-      return;
+  private async read(origin: string, read: Read): Promise<Reply> {
+    if (!origin) {
+      try {
+        return { success: true, data: await this.local.readContribution(read) };
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Local read failed' };
+      }
     }
-    try {
-      const frame = fromOrigin(origin, raw, this.clientId, this.peerClientId);
-      if (typeof frame.success === 'boolean' && typeof frame.id === 'string') {
-        const pending = this.pending.get(frame.id);
-        if (pending?.origin === origin) {
-          pending.finish(frame);
-        }
-        return;
-      }
-      if (this.profile.event(origin, frame) || this.workspaces.event(origin, frame)) {
-        return;
-      }
-      // A remote server's settings, Apps and version are never those of this client.
-      if (
-        origin &&
-        !(
-          'sessionId' in frame ||
-          'oldSessionId' in frame ||
-          'sourceId' in frame ||
-          frame.type === 'event_batch' ||
-          frame.type === 'rotation_changed' ||
-          frame.type === 'rotation_error'
-        )
-      ) {
-        return;
-      }
-      this.send(frame);
-    } catch (error) {
-      console.error('[pimote] Invalid federation reply', error);
+    const peer = this.peers.get(origin);
+    if (!peer || !(await peer.ready)) {
+      return offline;
     }
+    const result = await this.control.read({ origin, clientId: this.peerClientId, user: this.user }, read);
+    return peer === this.peers.get(origin) ? result : offline;
   }
 
   private readonly request: Request = async (origin, command) => {
+    if (command.type === 'get_rotation' || command.type === 'list_repos' || command.type === 'list_workspace_parents') {
+      return this.read(origin, command);
+    }
+    if (!origin && command.type === 'view_session') {
+      await this.local.viewSession(command);
+      return { success: true };
+    }
     const peer = this.peers.get(origin);
-    if (origin && (!peer || !(await peer.ready))) {
+    if (!peer || !(await peer.ready)) {
       return offline;
     }
-    // Bash output and call acknowledgements also correlate by command id.
-    const id = (command.type === 'bash' || command.type === 'call_bind') && command.id ? command.id : randomUUID();
-    if (this.pending.has(id)) {
-      return { success: false, error: 'Command already in progress' };
-    }
-    const native = toOrigin(origin, { ...command, id });
-    if (origin && Array.isArray(native.images)) {
-      await this.surfaces.upload(origin, native);
-    }
-    if (this.closed || (peer && peer.socket.readyState !== WebSocket.OPEN)) {
-      return offline;
-    }
-    const raw = JSON.stringify(native);
-    return new Promise<Frame>((resolve) => {
-      const finish = (response: Frame) => {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        if (origin && (command.type === 'file_get' || command.type === 'file_put') && isFrame(response.data) && typeof response.data.path === 'string') {
-          response.data.path = qualifyPath(origin, response.data.path);
-        }
-        resolve({ ...response, id: command.id });
-      };
-      const timer = setTimeout(() => finish({ success: false, error: 'Origin request timed out' }), 120_000).unref();
-      this.pending.set(id, { origin, finish });
-      if (peer) {
-        peer.socket.send(raw, (error) => {
-          if (error) {
-            finish(offline);
-          }
-        });
-      } else {
-        void this.local(raw).catch(() => finish({ success: false, error: 'Local request failed' }));
-      }
-    });
+    const native = toOrigin(origin, command);
+    await this.surfaces.upload(origin, native);
+    const reply = await peer.requests.send(native, command.id);
+    return projectReply(origin, command, reply);
   };
 
-  async handleMessage(raw: string) {
-    let id = 'unknown';
-    try {
-      const frame: unknown = JSON.parse(raw);
-      if (!isFrame(frame)) {
-        throw new Error('Invalid command');
-      }
-      if (typeof frame.id === 'string') {
-        id = frame.id;
-      }
-      if (!isPimoteCommandEnvelope(frame)) {
-        throw new Error('Invalid command');
-      }
-      if (frame.type === 'client_log') {
-        await this.local(raw);
-        return;
-      }
-      const result = await (this.profile.command(frame) ?? this.workspaces.command(frame) ?? this.request(destination(frame), frame));
-      this.send({ ...result, id });
-    } catch (error) {
-      this.send({ id, success: false, error: error instanceof Error ? error.message : 'Invalid request' });
+  command(command: PimoteCommand): Promise<Reply> | undefined {
+    const aggregate = this.profile.command(command) ?? this.workspaces.command(command);
+    if (aggregate || command.type === 'rotation_action') {
+      return aggregate;
     }
+    const origin = destination(command);
+    return origin ? this.request(origin, command) : undefined;
   }
 }

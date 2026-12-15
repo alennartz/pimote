@@ -2,7 +2,7 @@ import type { TaskIndex, TaskIndexRequest, TaskSession, TaskWorkspace, Workspace
 import type { SessionSummary } from './session-summaries.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
-import { sessionRank, taskRank } from './workspace-search.js';
+import { compareMatches, sessionRank, taskRank } from './workspace-search.js';
 import type { SessionMetadata } from './workspace-listing.js';
 
 export function taskSession(record: SessionSummary, archived: boolean): TaskSession {
@@ -27,14 +27,19 @@ function inTab(task: TaskWorkspace, request: TaskIndexRequest): boolean {
   }
 }
 
-export function buildTaskIndex(
+export function buildTaskIndex(...args: Parameters<typeof rankTaskIndex>): TaskIndex {
+  const result = rankTaskIndex(...args);
+  return { ...result, rows: result.rows.map(({ row }) => row) };
+}
+
+export function rankTaskIndex(
   request: TaskIndexRequest,
   window: { offset: number; limit: number },
   workspaces: ReadonlyArray<WorkspaceInfo>,
   tasks: ReadonlyArray<TaskWorkspace>,
   metadata: ReadonlyMap<string, SessionMetadata>,
   open: ReturnType<UserProfiles['openSessions']> | undefined,
-): TaskIndex {
+) {
   const query = request.query?.trim().toLowerCase() ?? '';
   const eligible = workspaces.filter((row) => isTaskPrimary(row) && (!row.archived || request.includeArchived));
   const primaries = new Map(eligible.map((row) => [row.path, row]));
@@ -63,19 +68,23 @@ export function buildTaskIndex(
       counts.active++;
     }
     if (inTab(task, request)) {
-      matches.push({ task, sessions, rank, lastActivity: Math.max(task.createdAt, meta?.lastActivity ?? 0) });
+      const activity = Math.max(task.createdAt, meta?.lastActivity ?? 0);
+      matches.push({ task, sessions, key: { rank, activity, favorite: 0, name: '', id: task.id } });
     }
   }
-  matches.sort((a, b) => b.rank - a.rank || b.lastActivity - a.lastActivity || a.task.id.localeCompare(b.task.id));
-  const rows = matches.slice(window.offset, window.offset + window.limit).map(({ task, sessions, lastActivity }) => {
+  matches.sort(compareMatches);
+  const rows = matches.slice(window.offset, window.offset + window.limit).map(({ task, sessions, key }) => {
     const base = task.basedOn ? byId.get(task.basedOn) : undefined;
     const matchedSessions = sessions?.map(({ summary, archived }) => ({ ...taskSession(summary, archived), openUsers: open?.users(task.path, summary.id) ?? [] }));
     return {
-      ...task,
-      lastActivity,
-      ...(open?.summary(task.path) ?? { openSessionCount: 0, openUsers: [] }),
-      ...(base?.primary === task.primary && { basedOnName: base.name }),
-      ...(matchedSessions?.length && { matchedSessions, matchedSessionIds: matchedSessions.map((session) => session.id) }),
+      key,
+      row: {
+        ...task,
+        lastActivity: key.activity,
+        ...(open?.summary(task.path) ?? { openSessionCount: 0, openUsers: [] }),
+        ...(base?.primary === task.primary && { basedOnName: base.name }),
+        ...(matchedSessions?.length && { matchedSessions, matchedSessionIds: matchedSessions.map((session) => session.id) }),
+      },
     };
   });
   return {

@@ -20,6 +20,7 @@ import type {
   SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
 import { SessionEventGate } from './session-resync.js';
+import type { SnapshotProjection } from './session-resync.js';
 import { SUBAGENT_BOARD_MESSAGE_LIMIT } from '../../shared/dist/index.js';
 import type { PimoteSurfaceEvent, SubagentOpenViewErrorCode, SubagentOpenViewResponseData, SubagentStepEvent } from '../../shared/dist/index.js';
 import { followStep } from './subagent-step.js';
@@ -49,6 +50,7 @@ export type SubagentViewChange =
 export interface SubagentViewObserver {
   /** Tab identity for queue attribution. Never used as observer identity. */
   readonly clientId: string;
+  readonly projectSnapshot?: SnapshotProjection;
   deliver(change: SubagentViewChange, path: AgentPath, incarnation: string, viewCursor: number, viewGeneration: string): boolean;
 }
 
@@ -518,7 +520,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         opened.linger = undefined;
       }
       const previous = opened.observers.get(observer);
-      const gate = new SessionEventGate((event) => emitTo(observer, opened, { type: 'event', event }));
+      const gate = new SessionEventGate((event) => emitTo(observer, opened, { type: 'event', event }), observer.projectSnapshot);
       opened.observers.set(observer, gate);
       try {
         if (!emitTo(observer, opened, { type: 'generation', childSessionId: surface.sessionId })) {

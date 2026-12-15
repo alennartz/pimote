@@ -1,12 +1,14 @@
 import http from 'node:http';
 import https from 'node:https';
-import { pipeline } from 'node:stream';
+import { addAbortSignal, pipeline } from 'node:stream';
 import type { Duplex } from 'node:stream';
+import type { PimoteCommand } from '../../../shared/dist/index.js';
 import { sameOrigin } from '../browser/sockets.js';
 import { getRegisteredImage } from '../image-registry.js';
 import { originOf, unqualify } from './identity.js';
+import type { Peer } from './config.js';
+import { authorize } from './peer.js';
 import type { Topology } from './topology.js';
-import type { Frame } from './wire.js';
 
 const PEER_ASSETS = '/_federation/assets/';
 const IMAGE = /^\/i\/([a-f0-9]{64})$/;
@@ -59,7 +61,7 @@ function destination(path: string, method: string | undefined, peer: boolean) {
 
 function via(req: http.IncomingMessage, self: string) {
   const hops = String(req.headers['x-pimote-via'] ?? '')
-    .split(',')
+    .split(/\s*,\s*/)
     .filter(Boolean);
   return hops.includes(self) ? undefined : [...hops, self].join(',');
 }
@@ -72,8 +74,11 @@ function reject(res: http.ServerResponse, status: number) {
   }
 }
 
-function deny(socket: Duplex, status: number) {
-  socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+function deny(socket: Duplex, status: number): true {
+  if (!socket.destroyed) {
+    socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+  }
+  return true;
 }
 
 function forwardHeaders(req: http.IncomingMessage, names: Array<string>): http.OutgoingHttpHeaders {
@@ -120,13 +125,16 @@ function sendUpgrade(socket: Duplex, head: Buffer, response: http.IncomingMessag
 
 export class Surfaces {
   private readonly lifetime = new AbortController();
-  private readonly browsers = new Set<Duplex>();
 
-  constructor(private readonly topology: Pick<Topology, 'next' | 'id' | 'accept'>) {}
+  constructor(private readonly topology: Pick<Topology, 'next' | 'id' | 'accept' | 'onChange'>) {}
 
-  private authorized(req: http.IncomingMessage) {
-    const auth = req.headers.authorization;
-    return auth?.startsWith('Bearer ') && this.topology.accept(auth.slice(7), '') !== undefined;
+  private request(next: Peer, path: string, trail: string, headers: http.OutgoingHttpHeaders, method = 'GET') {
+    const transport = next.url.startsWith('https:') ? https : http;
+    return transport.request(next.url + path, {
+      method,
+      headers: { ...headers, authorization: `Bearer ${next.token}`, 'x-pimote-via': trail },
+      signal: this.lifetime.signal,
+    });
   }
 
   http(req: http.IncomingMessage, res: http.ServerResponse): boolean {
@@ -135,7 +143,7 @@ export class Surfaces {
     if (!peer && !/^\/[sdi]\/~/.test(raw)) {
       return false;
     }
-    if (peer && !this.authorized(req)) {
+    if (peer && authorize(this.topology, req) === undefined) {
       reject(res, 403);
       return true;
     }
@@ -161,11 +169,8 @@ export class Surfaces {
       return true;
     }
     const headers = forwardHeaders(req, req.method === 'POST' ? ['content-type', 'content-length'] : ['accept-encoding', 'if-none-match']);
-    headers.authorization = `Bearer ${next.token}`;
-    headers['x-pimote-via'] = trail;
-    const request = next.url.startsWith('https:') ? https.request : http.request;
-    const target = `${next.url}${PEER_ASSETS}${origin}${asset}${url.search}`;
-    const upstream = request(target, { method: req.method, headers, signal: this.lifetime.signal }, (response) => {
+    const upstream = this.request(next, `${PEER_ASSETS}${origin}${asset}${url.search}`, trail, headers, req.method);
+    upstream.on('response', (response) => {
       const out = forwardHeaders(response, ASSET_HEADERS);
       const location = response.headers.location;
       if (location?.startsWith('/s/')) {
@@ -191,8 +196,8 @@ export class Surfaces {
 
   /** Transfer local uploads only to the owner that will resolve the prompt.
    * Recalled attachments already live there; their public URLs are reversible. */
-  async upload(origin: string, command: Frame): Promise<void> {
-    if (!origin || !Array.isArray(command.images)) {
+  async upload(origin: string, command: PimoteCommand): Promise<void> {
+    if (!origin || !('images' in command) || !Array.isArray(command.images)) {
       return;
     }
     const refs: Array<string> = [];
@@ -218,7 +223,7 @@ export class Surfaces {
         const response = await fetch(`${next.url}${PEER_ASSETS}${origin}/api/images`, {
           method: 'POST',
           redirect: 'error',
-          headers: { authorization: `Bearer ${next.token}`, 'content-type': image.mimeType },
+          headers: { authorization: `Bearer ${next.token}`, 'content-type': image.mimeType, 'x-pimote-via': this.topology.id },
           body: new Uint8Array(image.buffer),
           signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30_000)]),
         });
@@ -233,66 +238,81 @@ export class Surfaces {
     command.images = refs;
   }
 
-  /** Tunnel the browser handshake too: the owning server checks the session
-   * attachment and browser key before the viewer sees a successful upgrade. */
+  /** Only the owner accepts a session or browser socket. Intermediates map the
+   * user and tunnel the handshake and frames without becoming WS endpoints. */
   upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
-    if (url.pathname !== '/ws/browser') {
+    const browser = url.pathname === '/ws/browser';
+    if (!browser && url.pathname !== '/_federation/ws') {
       return false;
+    }
+    if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') {
+      return deny(socket, 400);
     }
     const query = url.searchParams;
     const session = query.get('sessionId') ?? '';
     const target = req.headers['x-pimote-origin'];
-    const origin = target ?? originOf(session);
-    if (!origin) {
+    const origin = target ?? (browser ? originOf(session) : '');
+    if (browser && !origin) {
       return false;
     }
-    if (typeof origin !== 'string' || !sameOrigin(req) || (target && !this.authorized(req))) {
-      deny(socket, 403);
-      return true;
+    if (typeof origin !== 'string' || !origin || (browser && !sameOrigin(req))) {
+      return deny(socket, 403);
+    }
+    if (target) {
+      const user = authorize(this.topology, req, query.get('user') ?? 'default');
+      if (user === undefined) {
+        return deny(socket, 403);
+      }
+      if (!browser) {
+        query.set('user', user);
+        req.url = url.pathname + url.search;
+      }
+    } else {
+      query.set('sessionId', unqualify(origin, session));
+      query.set('clientId', `${this.topology.id}:${query.get('clientId') ?? ''}`);
     }
     const trail = via(req, this.topology.id);
     if (!trail) {
-      deny(socket, 508);
-      return true;
+      return deny(socket, 508);
     }
     if (target === this.topology.id) {
       return false;
     }
     const next = this.topology.next(origin);
     if (!next) {
-      deny(socket, 503);
-      return true;
+      return deny(socket, browser ? 503 : 403);
     }
-    if (!target) {
-      query.set('sessionId', unqualify(origin, session));
-      query.set('clientId', `${this.topology.id}:${query.get('clientId') ?? ''}`);
-    }
-    const request = next.url.startsWith('https:') ? https.request : http.request;
-    const upstream = request(`${next.url}/ws/browser?${query}`, {
-      signal: this.lifetime.signal,
-      headers: {
-        ...forwardHeaders(req, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
-        origin: next.url,
-        upgrade: 'websocket',
-        connection: 'Upgrade',
-        authorization: `Bearer ${next.token}`,
-        'x-pimote-origin': origin,
-        'x-pimote-via': trail,
-      },
+    const upstream = this.request(next, url.pathname + url.search, trail, {
+      ...forwardHeaders(req, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
+      origin: next.url,
+      upgrade: 'websocket',
+      connection: 'Upgrade',
+      'x-pimote-origin': origin,
     });
-    this.browsers.add(socket);
-    socket.on('error', () => socket.destroy());
+    const unsubscribe = this.topology.onChange(() => {
+      if (this.topology.next(origin) !== next) {
+        socket.destroy();
+      }
+    });
+    // HTTP upgrade sockets allow half-close: a cancelled handshake can emit
+    // only 'end' while we're still waiting for the owner.
+    const cancel = () => socket.destroy();
+    socket.on('error', cancel);
+    socket.once('end', cancel);
     socket.once('close', () => {
-      this.browsers.delete(socket);
+      unsubscribe();
       upstream.destroy();
     });
-    upstream.setTimeout(15_000, () => upstream.destroy(new Error('Browser handshake timed out')));
+    addAbortSignal(this.lifetime.signal, socket);
+    upstream.setTimeout(15_000, () => upstream.destroy(new Error('Peer handshake timed out')));
     upstream.on('error', () => deny(socket, 502));
     upstream.on('response', (response) => {
       response.resume();
-      deny(socket, response.statusCode === 403 ? 403 : 502);
+      const status = response.statusCode;
+      deny(socket, status === 403 || status === 508 || status === 503 ? status : 502);
     });
     upstream.on('upgrade', (response, peer, peerHead) => {
+      socket.off('end', cancel);
       peer.setTimeout(0);
       if (socket.destroyed) {
         peer.destroy();
@@ -306,8 +326,5 @@ export class Surfaces {
 
   close() {
     this.lifetime.abort();
-    for (const socket of this.browsers) {
-      socket.destroy();
-    }
   }
 }

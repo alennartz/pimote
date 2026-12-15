@@ -6,6 +6,8 @@ const MAX_FRAME_BYTES = 256 * 1024;
 const MAX_CHUNK_PAYLOAD_BYTES = MAX_FRAME_BYTES - 1024;
 const JSON_CHUNK_BYTES = 32 * 1024;
 
+export type SnapshotProjection = (snapshot: FullResyncEvent) => FullResyncEvent;
+
 type SendFrame = (event: PimoteSurfaceEvent) => boolean;
 
 function* jsonFragments(parts: Iterable<string>): Generator<{ offset: number; data: string; final: boolean }> {
@@ -46,7 +48,10 @@ function* serializedMessageJson(serializedMessages: ReadonlyArray<string>): Gene
   yield ']';
 }
 
-export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): boolean {
+export function sendFullResync(source: FullResyncEvent, send: SendFrame, project?: SnapshotProjection): boolean {
+  // Project before computing JSON offsets. A forwarded envelope also needs
+  // room for the gateway's qualified IDs and child-view wrapper.
+  const snapshot = project ? project(source) : source;
   let bytes = Buffer.byteLength(JSON.stringify({ ...snapshot, messages: [], branchEntryIds: [] }));
   const serializedMessages: Array<string> = [];
   const messageBytes: Array<number> = [];
@@ -73,7 +78,7 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
       }
     }
   }
-  if (bytes <= MAX_FRAME_BYTES) {
+  if (bytes <= (project ? MAX_CHUNK_PAYLOAD_BYTES : MAX_FRAME_BYTES)) {
     return send(snapshot);
   }
 
@@ -178,12 +183,12 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
   return true;
 }
 
-function sendSyncPayload(surface: SessionSurface, sync: SessionSurfaceSync, send: SendFrame, mode: RestoreMode): boolean {
+function sendSyncPayload(surface: SessionSurface, sync: SessionSurfaceSync, send: SendFrame, mode: RestoreMode, project?: SnapshotProjection): boolean {
   const sessionId = surface.sessionId;
   if (!send({ type: 'session_restore', sessionId, mode, status: 'started' })) {
     return false;
   }
-  if (sync.snapshot && !sendFullResync({ ...sync.snapshot, type: 'full_resync', sessionId }, send)) {
+  if (sync.snapshot && !sendFullResync({ ...sync.snapshot, type: 'full_resync', sessionId }, send, project)) {
     return false;
   }
   if (sync.events && !send({ type: 'buffered_events', sessionId, events: [...sync.events] })) {
@@ -205,7 +210,10 @@ export class SessionEventGate {
   private covered?: { cursor: number; snapshot: boolean; runningToolCallIds: ReadonlyArray<string> };
   private replayed = new Set<number>();
 
-  constructor(private readonly forward: (event: PimoteSurfaceEvent) => boolean) {}
+  constructor(
+    private readonly forward: SendFrame,
+    private readonly project?: SnapshotProjection,
+  ) {}
 
   send(event: PimoteSurfaceEvent): boolean {
     if (!this.ready) {
@@ -245,7 +253,7 @@ export class SessionEventGate {
   ) {
     const sync = surface.sync(after, replayId, attachment);
     const mode = sync.events ? 'incremental_replay' : sync.transcript ? 'transcript_sync' : after === undefined ? noCursorMode : 'full_resync_cursor_stale';
-    const delivered = sendSyncPayload(surface, sync, this.forward, mode);
+    const delivered = sendSyncPayload(surface, sync, this.forward, mode, this.project);
     if (!delivered) {
       throw new Error('WebSocket delivery failed');
     }

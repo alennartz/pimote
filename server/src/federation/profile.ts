@@ -1,9 +1,19 @@
-import { isPimoteServerMessageEnvelope, isRotationAction } from '../../../shared/dist/index.js';
-import type { RotationAction, RotationArchive, RotationSnapshot, UserSessionsChangedEvent } from '../../../shared/dist/index.js';
+import type {
+  PimoteCommand,
+  PimoteEvent,
+  ReorderSessionsCommand,
+  RotationAction,
+  RotationArchive,
+  RotationPark,
+  RotationSnapshot,
+  UserSessionsChangedEvent,
+  ViewSessionCommand,
+} from '../../../shared/dist/index.js';
 import { compareRotationRows } from '../rotation.js';
+import type { SessionRef } from '../user-profiles.js';
 import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
 import type { ProfileStore } from './profile-store.js';
-import type { Frame, Origin, Request } from './wire.js';
+import type { Origin, Reply, Request, Send } from './wire.js';
 
 export { ProfileStore } from './profile-store.js';
 
@@ -22,19 +32,55 @@ function isSnapshot(value: unknown): value is RotationSnapshot {
   );
 }
 
-function qualifyArchives(origin: Origin, archives: Array<RotationArchive>) {
-  return archives.map((archive) => ({ ...archive, id: qualifyId(origin, archive.id) }));
+function qualifySession(origin: Origin, { sessionId, workspacePath }: SessionRef): SessionRef {
+  return { sessionId: qualifyId(origin, sessionId), workspacePath: qualifyPath(origin, workspacePath) };
 }
 
-function qualifyRotation(origin: Origin, snapshot: RotationSnapshot) {
-  const taskId = (id: string) => qualifyId(origin, id);
+function qualifyProfile(origin: Origin, profile: UserSessionsChangedEvent): UserSessionsChangedEvent {
+  if (!origin) {
+    return profile;
+  }
+  const id = (value: string) => qualifyId(origin, value);
   return {
+    ...profile,
+    sessions: profile.sessions.map((ref) => qualifySession(origin, ref)),
+    views: profile.views.map((view) => ({ ...qualifySession(origin, view), rootSessionId: id(view.rootSessionId), path: view.path })),
+    order: profile.order.map(id),
+    selectedSessionId: profile.selectedSessionId && id(profile.selectedSessionId),
+  };
+}
+
+function qualifyArchives(origin: Origin, archives: Array<RotationArchive>) {
+  return archives.map((archive) => ({ ...archive, id: qualifyId(origin, archive.id), sessionIds: archive.sessionIds.map((id) => qualifyId(origin, id)) }));
+}
+
+function mapPark(park: RotationPark, id: (value: string) => string): RotationPark {
+  switch (park.kind) {
+    case 'mixed':
+      return { kind: park.kind, sessionIds: park.sessionIds.map(id), taskIds: park.taskIds.map(id) };
+    case 'sessions':
+      return { kind: park.kind, sessionIds: park.sessionIds.map(id) };
+    case 'tasks':
+      return { kind: park.kind, taskIds: park.taskIds.map(id) };
+    default:
+      return park;
+  }
+}
+
+function qualifyRotation(origin: Origin, snapshot: RotationSnapshot): RotationSnapshot {
+  if (!origin) {
+    return snapshot;
+  }
+  const id = (value: string) => qualifyId(origin, value);
+  return {
+    ...snapshot,
     rows: snapshot.rows.map((row) => ({
       ...row,
-      task: row.task && { ...row.task, id: taskId(row.task.id) },
-      park: row.park && 'taskIds' in row.park ? { ...row.park, taskIds: row.park.taskIds.map(taskId) } : row.park,
+      ...qualifySession(origin, row),
+      task: row.task && { ...row.task, id: id(row.task.id) },
+      park: row.park && mapPark(row.park, id),
     })),
-    tasks: snapshot.tasks.map((task) => ({ ...task, id: taskId(task.id), path: qualifyPath(origin, task.path), primary: qualifyPath(origin, task.primary) })),
+    tasks: snapshot.tasks.map((task) => ({ ...task, id: id(task.id), path: qualifyPath(origin, task.path), primary: qualifyPath(origin, task.primary) })),
     archives: qualifyArchives(origin, snapshot.archives),
   };
 }
@@ -50,15 +96,15 @@ export class Profile {
   private expired = false;
   private loaded = false;
   private closed = false;
-  private autoAdvance = true;
   private fresh = true;
 
   constructor(
-    private readonly send: (event: Frame) => void,
+    private readonly send: Send,
     private readonly request: Request,
     private readonly origins: () => Array<Origin>,
     private readonly store: ProfileStore,
     private readonly user: string,
+    private readonly autoAdvance: () => boolean,
   ) {
     this.unsubscribe = store.subscribe(user, this.publish);
     this.timeout = setTimeout(() => {
@@ -87,45 +133,39 @@ export class Profile {
     this.send({ type: 'rotation_changed' });
   }
 
-  event(origin: Origin, event: Frame): boolean {
-    if (event.type === 'rotation_advance') {
-      return !this.autoAdvance;
-    }
-    if (event.type !== 'user_sessions_changed' && event.type !== 'rotation_archives') {
-      return false;
-    }
-    const message: unknown = event;
-    if (!isPimoteServerMessageEnvelope(message) || !('type' in message)) {
-      return true;
-    }
-    if (message.type === 'rotation_archives') {
-      this.archives.set(origin, qualifyArchives(origin, message.archives));
-      this.sendArchives();
-    } else if (message.type === 'user_sessions_changed') {
-      const joined = this.started && !this.profiles.has(origin);
-      this.fresh &&= message.fresh;
-      this.profiles.set(origin, { ...message, order: message.order.map((id) => qualifyId(origin, id)) });
-      this.publish(message.automatic, event.federationSilent === true, origin);
-      if (joined && origin) {
-        this.send({ type: 'rotation_changed' });
+  event(origin: Origin, event: PimoteEvent & { federationSilent?: boolean }): boolean {
+    switch (event.type) {
+      case 'rotation_advance':
+        return !this.autoAdvance();
+      case 'rotation_archives':
+        this.archives.set(origin, qualifyArchives(origin, event.archives));
+        this.sendArchives();
+        return true;
+      case 'user_sessions_changed': {
+        const joined = this.started && !this.profiles.has(origin);
+        this.fresh &&= event.fresh;
+        this.profiles.set(origin, qualifyProfile(origin, event));
+        this.publish(event.automatic, event.federationSilent, origin);
+        if (joined && origin) {
+          this.send({ type: 'rotation_changed' });
+        }
+        return true;
       }
+      default:
+        return false;
     }
-    return true;
   }
 
-  command(command: Frame): Promise<Frame> | undefined {
+  command(command: PimoteCommand): Promise<Reply> | undefined {
     switch (command.type) {
       case 'reorder_sessions':
         return this.reorder(command);
       case 'view_session':
         return this.view(command);
       case 'get_rotation':
-        return this.rotation(command);
+        return this.rotation();
       case 'rotation_action':
-        if (isRotationAction(command.action)) {
-          return this.action(command, command.action);
-        }
-        return Promise.resolve({ success: false, error: 'Invalid rotation action' });
+        return this.action(command.action);
       default:
         return undefined;
     }
@@ -162,7 +202,7 @@ export class Profile {
     } satisfies UserSessionsChangedEvent);
   };
 
-  private async view(command: Frame) {
+  private async view(command: ViewSessionCommand) {
     const { sessionId } = command;
     const origin = originOf(sessionId);
     if (typeof sessionId !== 'string' || (command.workspacePath !== undefined && originOf(command.workspacePath) !== origin)) {
@@ -176,7 +216,7 @@ export class Profile {
     return response;
   }
 
-  private async reorder(command: Frame) {
+  private async reorder(command: ReorderSessionsCommand) {
     if (!Array.isArray(command.order) || !command.order.every((id) => typeof id === 'string')) {
       return { success: false, error: 'Invalid session order' };
     }
@@ -192,20 +232,25 @@ export class Profile {
     this.send({ type: 'rotation_archives', archives: [...this.archives.values()].flat() });
   }
 
-  private async rotation(command: Frame) {
-    const parts = await Promise.all(this.origins().map(async (origin) => ({ origin, previous: this.archives.get(origin), response: await this.request(origin, command) })));
-    const local = parts.find((part) => !part.origin)?.response;
-    if (!local?.success || !isSnapshot(local.data)) {
+  private async rotation() {
+    const parts = await Promise.all(
+      this.origins().map(async (origin) => {
+        const previous = this.archives.get(origin);
+        const { success, data, error } = await this.request(origin, { type: 'get_rotation' });
+        const snapshot = success && isSnapshot(data) ? qualifyRotation(origin, data) : undefined;
+        return { origin, previous, snapshot, error };
+      }),
+    );
+    const local = parts.find((part) => !part.origin);
+    if (!local?.snapshot) {
       return { success: false, error: local?.error ?? 'Session rotation is not available' };
     }
-    this.autoAdvance = local.data.autoAdvance;
     const online = new Set(this.origins());
     const snapshots = [];
-    for (const { origin, previous, response } of parts) {
+    for (const { origin, previous, snapshot } of parts) {
       if (!online.has(origin)) {
         continue;
       }
-      const snapshot = response.success && isSnapshot(response.data) ? qualifyRotation(origin, response.data) : undefined;
       if (snapshot) {
         snapshots.push(snapshot);
       }
@@ -217,7 +262,7 @@ export class Profile {
     return {
       success: true,
       data: {
-        ...local.data,
+        ...local.snapshot,
         rows: snapshots.flatMap(({ rows }) => rows).sort(compareRotationRows),
         tasks: snapshots.flatMap(({ tasks }) => tasks),
         archives: [...this.archives.values()].flat(),
@@ -225,30 +270,25 @@ export class Profile {
     };
   }
 
-  private async action(command: Frame, action: RotationAction) {
+  private action(action: RotationAction): Promise<Reply> | undefined {
     if (action.op === 'preferences' || action.op === 'auto') {
-      const response = await this.request('', command);
-      if (response.success && action.enabled !== undefined) {
-        this.autoAdvance = action.enabled;
-      }
-      return response;
+      return undefined;
     }
     if (action.op === 'control') {
       const origin = originOf(action.id);
-      return this.request(origin, { ...command, action: { ...action, id: unqualify(origin, action.id) } });
+      return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, id: unqualify(origin, action.id) } }) : undefined;
     }
     const origin = originOf(action.sessionId);
+    const native = (id: string) => unqualify(origin, id);
+    const sessionId = native(action.sessionId);
     if (action.op === 'park' && action.park) {
       const { park } = action;
-      const sessions = 'sessionIds' in park ? park.sessionIds : [];
-      const tasks = 'taskIds' in park ? park.taskIds : [];
-      if ([...sessions, ...tasks].some((id) => originOf(id) !== origin)) {
-        return { success: false, error: 'Choose parking dependencies on the same server as the session' };
+      const foreign = (id: string) => originOf(id) !== origin;
+      if (('sessionIds' in park && park.sessionIds.some(foreign)) || ('taskIds' in park && park.taskIds.some(foreign))) {
+        return Promise.resolve({ success: false, error: 'Choose parking dependencies on the same server as the session' });
       }
-      if ('taskIds' in park) {
-        return this.request(origin, { ...command, action: { ...action, park: { ...park, taskIds: tasks.map((id) => unqualify(origin, id)) } } });
-      }
+      return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, sessionId, park: mapPark(park, native) } }) : undefined;
     }
-    return this.request(origin, command);
+    return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, sessionId } }) : undefined;
   }
 }

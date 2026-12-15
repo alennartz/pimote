@@ -12,8 +12,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -57,103 +55,76 @@ describe('federation configuration', () => {
   });
 });
 
-function network() {
-  vi.useFakeTimers();
-  const servers = new Map<string, Topology>();
-  vi.stubGlobal('fetch', (input: string, init: RequestInit) => {
-    const url = new URL(input);
-    const server = servers.get(url.hostname);
-    if (!server || url.pathname !== '/_federation/tree') {
-      return Promise.reject(new Error('unavailable'));
-    }
-    const token = new Headers(init.headers).get('Authorization')?.replace(/^Bearer /, '');
-    return Promise.resolve(token && server.accept(token, '') ? Response.json(server.advertise()) : new Response(null, { status: 401 }));
-  });
-  function add(name: string, ...sources: Array<string>) {
-    const upstreams = sources.map((source) => ({ url: `http://${source}`, token: `to-${source}` }));
-    const server = new Topology({ upstreams, incoming: [{ token: `to-${name}` }], pollMs: 100 }, join(root, name));
-    servers.set(name, server);
-    return server;
-  }
-  async function start(...nodes: Array<Topology>) {
-    for (const node of nodes) {
-      node.start();
-    }
-    await vi.advanceTimersByTimeAsync(0);
-  }
-  return { servers, add, start, tick: () => vi.advanceTimersByTimeAsync(100) };
+function node(name: string, ...sources: Array<string>) {
+  return new Topology({ upstreams: sources.map((source) => ({ url: 'https://' + source, token: 'key' })) }, join(root, name));
 }
 
 describe('federation discovery', () => {
-  it('reserves a winning branch through an outage, including when a higher-priority branch appears later', async () => {
-    const { add, servers, start, tick } = network();
-    const leaf = add('leaf');
-    const left = add('left', 'leaf');
-    const right = add('right', 'leaf');
-    const root = add('root', 'left', 'right');
-    const changes = vi.fn();
-    root.onChange(changes);
-    await start(right);
-    await start(root);
-    expect(root.next(leaf.id)?.url).toBe('http://right');
-    await start(left);
-    await tick();
-    expect(root.next(leaf.id)?.url).toBe('http://right');
-    expect(changes).toHaveBeenCalledTimes(1);
+  it('retains a route through an outage rather than switching to a later, higher-priority branch', () => {
+    const leaf = node('leaf');
+    const left = node('left', 'leaf');
+    const right = node('right', 'leaf');
+    const front = node('front', 'left', 'right');
+    const [a, b] = front.peers;
+    right.update(right.peers[0], leaf.advertise());
+    front.update(b, right.advertise());
+    front.update(a, left.advertise());
+    expect(front.next(leaf.id)).toBe(b);
+    left.update(left.peers[0], leaf.advertise());
+    front.update(a, left.advertise());
+    expect(front.next(leaf.id)).toBe(b);
 
-    servers.delete('right');
-    await tick();
-    expect(root.routes()).toEqual([left.id]);
-    expect(root.next(leaf.id)).toBeUndefined();
-    expect(root.advertise().routes).toContainEqual({ id: leaf.id, parent: right.id, online: false });
-    servers.set('right', right);
-    await tick();
-    expect(root.next(leaf.id)?.url).toBe('http://right');
-    expect(changes).toHaveBeenCalledTimes(3);
-
-    right.close();
-    add('right');
-    await tick();
-    expect(root.next(leaf.id)?.url).toBe('http://left');
-    expect(changes).toHaveBeenCalledTimes(4);
+    front.update(b);
+    expect(front.routes()).toEqual([left.id]);
+    expect(front.next(leaf.id)).toBeUndefined();
+    expect(front.advertise().routes).toContainEqual({ id: leaf.id, parent: right.id, online: false });
+    const restarting = node('right', 'leaf');
+    front.update(b, restarting.advertise());
+    expect(front.next(leaf.id)).toBeUndefined();
+    restarting.update(restarting.peers[0], leaf.advertise());
+    front.update(b, restarting.advertise());
+    expect(front.next(leaf.id)).toBe(b);
+    front.update(b, node('right').advertise());
+    expect(front.next(leaf.id)).toBe(a);
   });
 
-  it('prunes an entire duplicate subtree, yet rejects a back edge hidden by the prune', async () => {
-    const { add, start } = network();
-    const root = add('root', 'left', 'right');
-    const left = add('left', 'shared');
-    const right = add('right', 'shared');
-    const shared = add('shared', 'leaf');
-    const leaf = add('leaf', 'root');
-    // Left has the older snapshot of shared, before leaf came online.
-    await start(left);
-    await start(shared);
-    await start(right);
-    await start(root);
-    expect(root.routes()).toEqual([left.id, shared.id, right.id]);
-    expect(root.next(shared.id)?.url).toBe('http://left');
-    expect(root.advertise().ancestry).toContainEqual([right.id, shared.id, leaf.id]);
-    await start(leaf);
+  it('prunes a duplicate subtree in configuration order and rejects a back edge hidden by the prune', () => {
+    const front = node('front', 'left', 'right');
+    const left = node('left', 'shared');
+    const right = node('right', 'shared');
+    const shared = node('shared', 'leaf');
+    const leaf = node('leaf', 'front');
+    // Only the right branch has heard that leaf came online.
+    left.update(left.peers[0], shared.advertise());
+    shared.update(shared.peers[0], leaf.advertise());
+    right.update(right.peers[0], shared.advertise());
+    front.update(front.peers[1], right.advertise());
+    front.update(front.peers[0], left.advertise());
+    expect(front.routes()).toEqual([left.id, shared.id, right.id]);
+    expect(front.advertise().ancestry).toContainEqual([right.id, shared.id, leaf.id]);
+    leaf.update(leaf.peers[0], front.advertise());
     expect(leaf.routes()).toEqual([]);
     expect(leaf.advertise().ancestry).toEqual([]);
   });
 
-  it('converges on simultaneous cycles and recovers when the cycle is removed', async () => {
-    const { add, start, tick } = network();
-    const a = add('a', 'b');
-    const b = add('b', 'c');
-    const c = add('c', 'a');
-    await start(a, b, c);
-    await tick();
-    await tick();
+  it('converges on simultaneous cycles and recovers when the cycle is removed', () => {
+    const a = node('a', 'b'),
+      b = node('b', 'c'),
+      c = node('c', 'a');
+    function exchange() {
+      const initial = [b.advertise(), c.advertise(), a.advertise()];
+      [a, b, c].forEach((node, i) => node.update(node.peers[0], initial[i]));
+    }
+    exchange();
+    exchange();
+    exchange();
     const changes = vi.fn();
     a.onChange(changes);
-    await vi.advanceTimersByTimeAsync(1000);
+    exchange();
     expect(changes).not.toHaveBeenCalled();
     expect(a.routes()).toEqual([]);
-    c.close();
-    add('c');
-    await vi.advanceTimersByTimeAsync(500);
+    b.update(b.peers[0], node('c').advertise());
+    a.update(a.peers[0], b.advertise());
     expect(a.routes()).toEqual([b.id, c.id]);
   });
 });

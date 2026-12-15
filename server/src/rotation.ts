@@ -221,12 +221,12 @@ export class Rotation {
   async dispatch(id: string, users: ReadonlyArray<string>) {
     await Promise.all(
       [...new Set(users)].map(async (user) => {
-        if (!this.users.hasOpenSession(user, id) || !this.needsAdvanceReceipt(user)) {
+        if (!this.users.hasOpenSession(user, id)) {
           return;
         }
         const pref = this.users.schedule(user).find((p) => p.sessionId === id);
         if (pref?.locked) {
-          if (!pref.dispatched) {
+          if (!pref.dispatched && this.needsAdvanceReceipt(user)) {
             await this.users.scheduleSession(user, { ...pref, dispatched: true });
           }
           return;

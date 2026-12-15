@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
@@ -10,16 +11,17 @@ export type { FederationConfig };
 const uuid = T.String({ pattern: serverIdPattern });
 const advertisement = T.Object({
   id: uuid,
+  ready: T.Boolean(),
   routes: T.Array(T.Object({ id: uuid, parent: uuid, online: T.Boolean() })),
   ancestry: T.Array(T.Array(uuid, { minItems: 1 })),
 });
 
-type Tree = Static<typeof advertisement>;
+export type Tree = Static<typeof advertisement>;
 type Route = Tree['routes'][number];
 type Link = { peer: Peer; tree?: Tree; status?: 'online' | 'offline' | 'cycle' };
 type Reservation = Route & { peer: Peer };
 
-function validTree(value: unknown): value is Tree {
+export function validTree(value: unknown): value is Tree {
   if (!Value.Check(advertisement, value)) {
     return false;
   }
@@ -32,26 +34,6 @@ function validTree(value: unknown): value is Tree {
     seen.add(id);
   }
   return true;
-}
-
-async function poll(peer: Peer, signal: AbortSignal): Promise<Tree | undefined> {
-  try {
-    const res = await fetch(`${peer.url}/_federation/tree`, {
-      headers: { Authorization: `Bearer ${peer.token}` },
-      redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-    });
-    if (!res.ok) {
-      await res.body?.cancel();
-      return undefined;
-    }
-    const value: unknown = await res.json();
-    if (validTree(value)) {
-      return value;
-    }
-  } catch {
-    // Keep the last tree reserved when the upstream can't be reached.
-  }
 }
 
 function cyclic(self: string, tree: Tree): boolean {
@@ -133,22 +115,21 @@ export class Topology {
   readonly id: string;
   readonly accept: (token: string, user: string) => string | undefined;
   private readonly links: Array<Link>;
-  private readonly pollMs: number;
+  readonly retryMs: number;
+  readonly peers: ReadonlyArray<Peer>;
   private readonly listeners = new Set<() => void>();
-  private readonly controller = new AbortController();
-  private timer?: NodeJS.Timeout;
-  private started = false;
   private reservations = new Map<string, Reservation>();
 
   constructor(
     config: FederationConfig,
     readonly stateDir = PIMOTE_STATE_DIR,
   ) {
-    const { accept, peers, pollMs } = parseFederation(config);
+    const { accept, peers, retryMs } = parseFederation(config);
     this.id = serverId(stateDir);
     this.accept = accept;
     this.links = peers.map((peer) => ({ peer }));
-    this.pollMs = pollMs;
+    this.retryMs = retryMs;
+    this.peers = peers;
   }
 
   get aggregates(): boolean {
@@ -165,10 +146,12 @@ export class Topology {
   }
 
   advertise(): Tree {
+    const ready = this.links.every((link) => link.status);
     return {
       id: this.id,
+      ready,
       routes: [...this.reservations.values()].map(({ id, parent, online }) => ({ id, parent, online })),
-      ancestry: ancestry(this.id, this.links),
+      ancestry: ready ? ancestry(this.id, this.links) : [],
     };
   }
 
@@ -177,40 +160,28 @@ export class Topology {
     return () => this.listeners.delete(fn);
   }
 
-  start(): void {
-    if (this.started || !this.links.length || this.controller.signal.aborted) {
+  /** Resolve initial ties in configured order, not TCP connection order.
+   * A failed first attempt counts as an answer from that peer. */
+  update(peer: Peer, tree?: Tree) {
+    const link = this.links.find((item) => item.peer === peer);
+    if (!link) {
+      throw new Error('Unknown peer');
+    }
+    // A restarting peer's initial greeting isn't a withdrawal of its subtree.
+    if (tree && !tree.ready && link.tree?.id === tree.id) {
       return;
     }
-    this.started = true;
-    void this.refresh();
-  }
-
-  private async refresh(): Promise<void> {
-    const trees = await Promise.all(this.links.map(({ peer }) => poll(peer, this.controller.signal)));
-    if (this.controller.signal.aborted) {
+    const previous = this.advertise();
+    updateLink(this.id, link, tree);
+    if (this.links.some((item) => item.status === undefined)) {
       return;
     }
-    this.links.forEach((link, i) => updateLink(this.id, link, trees[i]));
-    const previous = this.reservations;
-    const next = reserve(this.id, this.links, previous);
-    this.reservations = next;
-    const changed =
-      previous.size !== next.size ||
-      [...next.values()].some(({ id, parent, peer, online }) => {
-        const old = previous.get(id);
-        return old?.peer !== peer || old.parent !== parent || old.online !== online;
-      });
-    this.timer = setTimeout(() => void this.refresh(), this.pollMs).unref();
-    if (changed) {
-      for (const fn of this.listeners) {
-        fn();
+    const old = this.reservations;
+    this.reservations = reserve(this.id, this.links, old);
+    if (!isDeepStrictEqual(previous, this.advertise()) || [...this.reservations].some(([id, r]) => old.get(id)?.peer !== r.peer)) {
+      for (const notify of this.listeners) {
+        notify();
       }
     }
-  }
-
-  close(): void {
-    clearTimeout(this.timer);
-    this.controller.abort();
-    this.listeners.clear();
   }
 }

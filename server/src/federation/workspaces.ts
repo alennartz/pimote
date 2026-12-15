@@ -1,46 +1,27 @@
 import { randomUUID } from 'node:crypto';
-import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
 import type {
-  LauncherSessionHit,
   ListReposResponseData,
-  ListWorkspaceParentsResponseData,
+  ListWorkspacesCommand,
   ListWorkspacesResponseData,
+  PimoteCommand,
+  PimoteEvent,
+  SearchLauncherCommand,
   SearchLauncherResponseData,
-  SessionInfo,
   WorkspaceInfo,
 } from '../../../shared/dist/index.js';
-import { nameRank, sessionRank, workspaceRank } from '../workspace-search.js';
+import { normalizeLauncherLimit, normalizeWindow } from '../workspace-search.js';
+import { aggregate, merge } from './catalog.js';
+import type { ReadCatalog } from './catalog.js';
 import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
-import type { Frame, Origin, Request } from './wire.js';
+import type { Origin, Reply, Request, Send } from './wire.js';
 import { tasks } from './workspaces-tasks.js';
-import { aggregate, checked, mergeWindow, prefix, windowOf } from './workspaces-window.js';
-
-function object(value: unknown): value is Frame {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function paths(value: unknown): value is Array<string> {
   return Array.isArray(value) && value.every((path) => typeof path === 'string');
 }
 
-function isListing(data: unknown): data is ListWorkspacesResponseData {
-  return object(data) && Array.isArray(data.workspaces) && paths(data.roots) && typeof data.total === 'number' && typeof data.more === 'boolean';
-}
-
-function isLauncher(data: unknown): data is SearchLauncherResponseData {
-  return object(data) && Array.isArray(data.workspaces) && Array.isArray(data.sessions);
-}
-
-function isSessionList(data: unknown): data is { sessions: Array<SessionInfo> } {
-  return object(data) && Array.isArray(data.sessions);
-}
-
 function isRepos(data: unknown): data is ListReposResponseData {
-  return object(data) && Array.isArray(data.repos);
-}
-
-function isParents(data: unknown): data is ListWorkspaceParentsResponseData {
-  return object(data) && paths(data.paths);
+  return typeof data === 'object' && data !== null && 'repos' in data && Array.isArray(data.repos);
 }
 
 function member<T extends { path: string; worktreePath?: string }>(origin: Origin, row: T): T {
@@ -61,115 +42,92 @@ export function qualifyWorkspace(origin: Origin, row: WorkspaceInfo): WorkspaceI
   };
 }
 
-function orderKey(row: WorkspaceInfo) {
-  return {
-    favorite: Number(row.favorite),
-    activity: row.activeSessionCount ? Number.MAX_SAFE_INTEGER : (row.lastActivity ?? 0),
-    name: row.name,
-    path: row.path,
-  };
-}
-
-function compare(a: ReturnType<typeof orderKey>, b: ReturnType<typeof orderKey>) {
-  return b.favorite - a.favorite || b.activity - a.activity || a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-}
-
-function searchQuery(command: Frame) {
-  return typeof command.query === 'string' ? command.query.trim().toLowerCase() : '';
-}
-
-function searchOn(origin: Origin, command: Frame): Frame {
-  const query = command.query;
-  return origin && typeof query === 'string' && originOf(query.trim()) === origin ? { ...command, query: unqualify(origin, query.trim()) } : command;
+function searchOn(origin: Origin, query?: string) {
+  return typeof query === 'string' ? unqualify(origin, query.trim()) : '';
 }
 
 function taskHit<T extends { id: string; primary: string }>(origin: Origin, row: T) {
   return { ...row, id: qualifyId(origin, row.id), primary: qualifyPath(origin, row.primary) };
 }
 
-function launcher(request: Request, origins: Array<Origin>, command: Frame) {
-  const query = searchQuery(command);
-  const limit = typeof command.limit === 'number' && Number.isFinite(command.limit) ? Math.min(25, Math.max(1, Math.trunc(command.limit))) : 10;
-  const window = { start: 0, end: limit };
-  const sessionScore = (row: LauncherSessionHit) => (query ? nameRank(row.name ?? '', query) || Number(row.firstMessage.toLowerCase().includes(query)) : 0);
-  const taskScore = (row: { name: string; primary: string }) => (query ? Math.max(nameRank(row.name, query), nameRank(row.primary.split('/').at(-1) ?? '', query)) : 0);
+function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLauncherCommand) {
+  const window = { offset: 0, limit: normalizeLauncherLimit(command.limit) };
   return aggregate(
     origins,
-    (origin) => checked(request(origin, searchOn(origin, command)), isLauncher),
+    (origin) => read(origin, { ...command, query: searchOn(origin, command.query) }),
     (parts) =>
       ({
-        workspaces: mergeWindow(
-          parts.map(({ origin, data }) => data.workspaces.map((row) => qualifyWorkspace(origin, row))),
-          (a, b) => workspaceRank(b, query) - workspaceRank(a, query) || compare(orderKey(a), orderKey(b)),
+        workspaces: merge(parts, (data) => data.workspaces, window, qualifyWorkspace),
+        sessions: merge(
+          parts,
+          (data) => data.sessions,
           window,
+          (origin, row) => ({
+            ...row,
+            sessionId: qualifyId(origin, row.sessionId),
+            workspacePath: qualifyPath(origin, row.workspacePath),
+            ...(row.taskId && { taskId: qualifyId(origin, row.taskId) }),
+            ...(row.primary && { primary: qualifyPath(origin, row.primary) }),
+          }),
         ),
-        sessions: mergeWindow(
-          parts.map(({ origin, data }) =>
-            data.sessions.map((row) => ({
-              ...row,
-              ...(row.taskId && { taskId: qualifyId(origin, row.taskId) }),
-              ...(row.primary && { primary: qualifyPath(origin, row.primary) }),
-            })),
-          ),
-          (a, b) => sessionScore(b) - sessionScore(a) || b.modified - a.modified || a.sessionId.localeCompare(b.sessionId),
+        tasks: merge(
+          parts,
+          (data) => data.tasks,
           window,
+          (origin, row) => ({ ...taskHit(origin, row), path: qualifyPath(origin, row.path) }),
         ),
-        tasks: mergeWindow(
-          parts.map(({ origin, data }) => (data.tasks ?? []).map((row) => ({ ...taskHit(origin, row), path: qualifyPath(origin, row.path) }))),
-          (a, b) => taskScore(b) - taskScore(a),
-          window,
-        ),
-        archivedTasks: mergeWindow(
-          parts.map(({ origin, data }) => (data.archivedTasks ?? []).map((row) => taskHit(origin, row))),
-          (a, b) => taskScore(b) - taskScore(a),
-          window,
-        ),
+        archivedTasks: merge(parts, (data) => data.archivedTasks, window, taskHit),
       }) satisfies SearchLauncherResponseData,
   );
 }
 
-function newPin() {
-  return { token: randomUUID(), order: new Map<string, ReturnType<typeof orderKey>>() };
-}
+type Mutation = Extract<PimoteCommand, { type: 'create_workspace' | 'create_persona_workspace' | 'create_hub' | 'add_hub_member' | 'remove_hub_member' | 'disband_hub' }>;
 
 /** One browser connection, with its own order token and delta clock. */
 export class Workspaces {
-  private pin = newPin();
+  private token = randomUUID();
   private epoch = 0;
   private readonly known = new Map<Origin, Set<string>>();
 
   constructor(
-    private readonly send: (event: Frame) => void,
+    private readonly send: Send,
     private readonly request: Request,
     private readonly origins: () => Array<Origin>,
+    private readonly read: ReadCatalog,
   ) {}
 
-  command(command: Frame): Promise<Frame> | undefined {
+  command(command: PimoteCommand): Promise<Reply> | undefined {
     switch (command.type) {
       case 'list_workspaces':
         return this.list(command);
       case 'search_launcher':
-        return launcher(this.request, this.origins(), command);
+        return launcher(this.read, this.origins(), command);
       case 'list_workspace_parents':
         return aggregate(
           this.origins(),
-          (origin) => checked(this.request(origin, command), isParents),
-          (parts) => ({
-            paths: parts.flatMap(({ origin, data }) => data.paths.map((path) => qualifyPath(origin, path))),
-          }),
+          async (origin) => {
+            const { data, error } = await this.request(origin, command);
+            if (!data || typeof data !== 'object' || !('paths' in data) || !paths(data.paths)) {
+              throw new Error(error ?? 'Invalid parent listing');
+            }
+            return data.paths.map((path) => qualifyPath(origin, path));
+          },
+          (parts) => ({ paths: parts.flatMap(({ data }) => data) }),
         );
       case 'list_repos':
         return aggregate(
           this.origins(),
-          (origin) => checked(this.request(origin, command), isRepos),
-          (parts) => ({
-            repos: parts.flatMap(({ origin, data }) => data.repos.map((row) => member(origin, row))),
-          }),
+          async (origin) => {
+            const { data, error } = await this.request(origin, command);
+            if (!isRepos(data)) {
+              throw new Error(error ?? 'Invalid repository listing');
+            }
+            return data.repos.map((row) => member(origin, row));
+          },
+          (parts) => ({ repos: parts.flatMap(({ data }) => data) }),
         );
-      case 'list_sessions':
-        return this.sessions(command);
       case 'task_workspace':
-        return tasks(this.request, this.origins(), command);
+        return tasks(this.request, this.origins(), command, this.read);
       case 'create_workspace':
       case 'create_persona_workspace':
       case 'create_hub':
@@ -182,94 +140,94 @@ export class Workspaces {
     }
   }
 
-  private async mutate(command: Frame): Promise<Frame> {
-    const key = command.type === 'create_workspace' || command.type === 'create_persona_workspace' || command.type === 'create_hub' ? 'root' : 'hubPath';
-    const target = command[key];
+  private mutate(command: Mutation): Promise<Reply> | undefined {
+    const target = 'root' in command ? command.root : command.hubPath;
     if (typeof target !== 'string') {
-      return { success: false, error: 'A workspace path is required.' };
+      return Promise.resolve({ success: false, error: 'A workspace path is required.' });
     }
     const origin = originOf(target);
-    const native: Frame = { ...command, [key]: unqualify(origin, target) };
-    const members = command.type === 'create_hub' ? command.memberPaths : command.type === 'add_hub_member' || command.type === 'remove_hub_member' ? [command.memberPath] : [];
+    const native = { ...command };
+    const members = command.type === 'create_hub' ? command.memberPaths : 'memberPath' in command ? [command.memberPath] : [];
     if (!paths(members) || members.some((path) => originOf(path) !== origin)) {
-      return { success: false, error: 'Hub members must be on the same server as the hub.' };
+      return Promise.resolve({ success: false, error: 'Hub members must be on the same server as the hub.' });
     }
-    if (command.type === 'create_hub') {
+    if (!origin) {
+      return undefined;
+    }
+    if ('root' in native) {
+      native.root = unqualify(origin, target);
+    } else {
+      native.hubPath = unqualify(origin, target);
+    }
+    if (native.type === 'create_hub') {
       native.memberPaths = members.map((path) => unqualify(origin, path));
-    } else if (members.length) {
-      native.memberPath = unqualify(origin, members[0]);
+    } else if ('memberPath' in native) {
+      native.memberPath = unqualify(origin, native.memberPath);
     }
-    const response = await this.request(origin, native);
-    if (!response.success || command.type !== 'disband_hub') {
+    return this.request(origin, native).then((response) => this.mutationResult(origin, response));
+  }
+
+  private mutationResult(origin: Origin, response: Reply) {
+    const { data } = response;
+    if (!response.success || !data || typeof data !== 'object') {
       return response;
     }
-    if (!object(response.data) || !paths(response.data.removedWorktreePaths)) {
-      return { success: false, error: 'Invalid hub response' };
+    if ('workspacePath' in data && typeof data.workspacePath === 'string') {
+      return { ...response, data: { ...data, workspacePath: qualifyPath(origin, data.workspacePath) } };
     }
-    const { removedWorktreePaths } = response.data;
-    return { ...response, data: { removedWorktreePaths: removedWorktreePaths.map((path) => qualifyPath(origin, path)) } };
+    if ('removedWorktreePaths' in data && paths(data.removedWorktreePaths)) {
+      return { ...response, data: { ...data, removedWorktreePaths: data.removedWorktreePaths.map((path) => qualifyPath(origin, path)) } };
+    }
+    return response;
   }
 
-  private async sessions(command: Frame) {
-    const origin = originOf(command.workspacePath);
-    const reply = await checked(this.request(origin, command), isSessionList);
-    if ('failure' in reply) {
-      return reply.failure;
-    }
-    return { success: true, data: { sessions: reply.data.sessions.map((row) => ({ ...row, id: qualifyId(origin, row.id) })) } };
-  }
-
-  private list(command: Frame) {
+  private list(command: ListWorkspacesCommand) {
     const origins = this.origins();
     for (const origin of origins) {
       if (!this.known.has(origin)) {
         this.known.set(origin, new Set());
       }
     }
-    const repin = command.repin || (command.orderToken !== undefined && command.orderToken !== this.pin.token);
+    const repin = command.repin || (command.orderToken !== undefined && command.orderToken !== this.token);
     if (repin) {
-      this.pin = newPin();
+      this.token = randomUUID();
     }
-    const { pin, epoch } = this;
-    const query = searchQuery(command);
-    const window = windowOf({ offset: command.offset, limit: command.limit });
-    const read = (origin: Origin) =>
-      prefix(
-        window.end,
-        (offset, limit) => checked(this.request(origin, { ...searchOn(origin, command), offset, limit, orderToken: undefined, repin: offset === 0 && repin }), isListing),
-        (data) => ({ rows: data.workspaces, total: data.total }),
-      );
-    return aggregate(origins, read, (parts) => {
-      const streams = parts.map(({ origin, data }) =>
-        data.rows.map((row) => {
-          const workspace = qualifyWorkspace(origin, row);
-          const key = pin.order.get(workspace.path) ?? orderKey(workspace);
-          pin.order.set(workspace.path, key);
-          const rank = row.matchedSessionIds?.length ? sessionRank : workspaceRank(row, query);
-          return { workspace, key, rank };
+    const { token, epoch } = this;
+    const window = normalizeWindow(command);
+    return aggregate(
+      origins,
+      (origin) =>
+        this.read(origin, {
+          type: 'list_workspaces',
+          repin,
+          query: searchOn(origin, command.query),
+          includeArchived: command.includeArchived,
+          offset: 0,
+          limit: window.offset + window.limit,
         }),
-      );
-      const workspaces = mergeWindow(streams, (a, b) => b.rank - a.rank || compare(a.key, b.key), window).map(({ workspace }) => workspace);
-      if (epoch === this.epoch) {
-        for (const row of workspaces) {
-          this.known.get(originOf(row.path))?.add(row.path);
+      (parts) => {
+        const workspaces = merge(parts, (data) => data.rows, window, qualifyWorkspace);
+        if (epoch === this.epoch) {
+          for (const row of workspaces) {
+            this.known.get(originOf(row.path))?.add(row.path);
+          }
         }
-      }
-      const total = parts.reduce((sum, { data }) => sum + data.first.total, 0);
-      return {
-        workspaces,
-        roots: parts.flatMap(({ origin, data }) => data.first.roots.map((path) => qualifyPath(origin, path))),
-        managerRoot: parts.find(({ origin }) => !origin)?.data.first.managerRoot ?? '',
-        epoch,
-        total,
-        orderToken: pin.token,
-        more: window.start + workspaces.length < total,
-      } satisfies ListWorkspacesResponseData;
-    });
+        const total = parts.reduce((sum, { data }) => sum + data.total, 0);
+        return {
+          workspaces,
+          roots: parts.flatMap(({ origin, data }) => data.roots.map((path) => qualifyPath(origin, path))),
+          managerRoot: parts.find(({ origin }) => !origin)?.data.managerRoot ?? '',
+          epoch,
+          total,
+          orderToken: token,
+          more: window.offset + workspaces.length < total,
+        } satisfies ListWorkspacesResponseData;
+      },
+    );
   }
 
-  event(origin: Origin, event: unknown): boolean {
-    if (!isPimoteServerMessageEnvelope(event) || !('type' in event) || event.type !== 'workspaces_changed') {
+  event(origin: Origin, event: PimoteEvent): boolean {
+    if (event.type !== 'workspaces_changed') {
       return false;
     }
     this.delta(origin, event.changed, event.removedPaths);
@@ -305,32 +263,35 @@ export class Workspaces {
       }
     }
     const added = [...origins].filter((origin) => !this.known.has(origin));
-    this.pin = newPin();
+    this.token = randomUUID();
     this.send({ type: 'workspaces_changed', changed: [], removedPaths, epoch: ++this.epoch });
     for (const origin of added) {
-      const paths = new Set<string>();
-      this.known.set(origin, paths);
-      void this.announce(origin, paths);
+      const known = new Set<string>();
+      this.known.set(origin, known);
+      void this.announce(origin, known);
     }
   }
 
-  private async announce(origin: Origin, paths: Set<string>) {
+  private async announce(origin: Origin, known: Set<string>) {
     let offset = 0;
-    while (this.known.get(origin) === paths) {
+    while (this.known.get(origin) === known) {
       const epoch = this.epoch;
-      const reply = await this.request(origin, { type: 'list_workspaces', offset, limit: 200, includeArchived: true });
-      if (!reply.success || !isListing(reply.data) || this.known.get(origin) !== paths) {
+      const reply = await this.read(origin, { type: 'list_workspaces', offset, limit: 200, includeArchived: true }).catch(() => undefined);
+      if (!reply || this.known.get(origin) !== known) {
         return;
       }
       if (epoch !== this.epoch) {
         continue;
       }
-      const { workspaces, more } = reply.data;
-      this.delta(origin, workspaces, []);
-      if (!more || !workspaces.length) {
+      this.delta(
+        origin,
+        reply.rows.map(({ row }) => row),
+        [],
+      );
+      if (!reply.more || !reply.rows.length) {
         return;
       }
-      offset += workspaces.length;
+      offset += reply.rows.length;
     }
   }
 }

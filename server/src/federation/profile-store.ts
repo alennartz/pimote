@@ -1,13 +1,11 @@
 import { basename, dirname } from 'node:path';
+import type { ReorderSessionsResponseData, UserSessionsChangedEvent } from '../../../shared/dist/index.js';
 import { FileSessionJsonStore } from '../session-json-store.js';
+import { sessionOrder } from '../user-profiles.js';
 import { originOf } from './identity.js';
 import type { Origin } from './wire.js';
 
-interface Preferences {
-  order: Array<string>;
-  selectedSessionId: string | null;
-  orderVersion: number;
-}
+type Preferences = Pick<UserSessionsChangedEvent, 'order' | 'selectedSessionId' | 'orderVersion'>;
 
 type Listener = (automatic: boolean) => void;
 
@@ -86,7 +84,7 @@ export class ProfileStore {
       void this.save(user, { ...current, order, selectedSessionId });
     }
     return {
-      order: [...new Set([...order.filter((id) => members.has(id)), ...members])],
+      order: sessionOrder(members, order),
       selectedSessionId: selectedSessionId && members.has(selectedSessionId) ? selectedSessionId : null,
       orderVersion: current.orderVersion,
     };
@@ -100,13 +98,12 @@ export class ProfileStore {
     }
   }
 
-  async reorder(user: string, requested: Array<string>, version: unknown, actor: Listener) {
+  async reorder(user: string, requested: Array<string>, version: number, actor: Listener): Promise<ReorderSessionsResponseData> {
     const current = this.users.get(user) ?? { order: [], orderVersion: 0, selectedSessionId: null };
     if (current.orderVersion !== version) {
       return { accepted: false, orderVersion: current.orderVersion };
     }
-    const members = new Set(current.order);
-    const order = [...new Set([...requested.filter((id) => members.has(id)), ...members])];
+    const order = sessionOrder(new Set(current.order), requested);
     const orderVersion = current.orderVersion + 1;
     await this.save(user, { ...current, order, orderVersion });
     this.notify(user, actor);

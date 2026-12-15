@@ -16,7 +16,7 @@ afterEach(async () => {
   vi.useRealTimers();
   await rm(directory, { recursive: true, force: true });
 });
-async function fixture() {
+async function fixture(peerUsers: Array<string> = []) {
   const profiles = new UserProfiles(join(directory, 'profiles.json'));
   await profiles.load();
   const rows = new Map<string, RotationFact>([
@@ -41,6 +41,7 @@ async function fixture() {
     tasks: () => activeTasks,
     cleanup: { summary: async () => undefined, affected: async (_path, action) => (action.scope === 'task' ? ['a', 'b'] : [action.sessionId]), commit },
     participants: (ids) => [...connected].filter((user) => ids.some((id) => profiles.hasOpenSession(user, id))),
+    hasPeer: (user) => peerUsers.includes(user),
     emit: (user, event) => events.push({ user, event }),
   });
   return { rotation, profiles, events, commit, connected, activeTasks };
@@ -221,6 +222,19 @@ describe('session rotation', () => {
     const { rotation: after, events: result } = await fixture();
     await after.dispatch('b', ['Alice', 'Bob']);
     expect(result.filter((x) => x.event.type === 'rotation_advance').map((x) => x.user)).toEqual(['Bob']);
+  });
+  it('retains a locked dispatch for a peer even when the mapped user has auto-advance off', async () => {
+    const { rotation, events } = await fixture(['Alice']);
+    for (const user of ['Alice', 'Bob']) {
+      await rotation.action(user, { op: 'auto', enabled: false });
+      await rotation.action(user, { op: 'lock', sessionId: 'b', locked: true });
+    }
+    await rotation.dispatch('b', ['Alice', 'Bob']);
+    await rotation.action('Bob', { op: 'auto', enabled: true });
+    for (const user of ['Alice', 'Bob']) {
+      await rotation.action(user, { op: 'lock', sessionId: 'b', locked: false });
+    }
+    expect(events.filter(({ event }) => event.type === 'rotation_advance')).toEqual([{ user: 'Alice', event: { type: 'rotation_advance', sourceId: 'b', reason: 'unlock' } }]);
   });
   it('archives immediately when alone, including when others are offline', async () => {
     const { rotation, commit, connected } = await fixture();

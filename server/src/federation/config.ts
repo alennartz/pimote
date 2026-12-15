@@ -13,6 +13,7 @@ const configSchema = T.Object(
   {
     upstreams: T.Optional(T.Array(upstream)),
     incoming: T.Optional(T.Array(incoming)),
+    retryMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
     pollMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
   },
   { additionalProperties: false },
@@ -63,7 +64,7 @@ export function parseFederation(raw: FederationConfig) {
   });
   return {
     peers,
-    pollMs: config.pollMs ?? 2000,
+    retryMs: config.retryMs ?? config.pollMs ?? 2000,
     accept(this: void, token: string, user: string): string | undefined {
       const presented = Buffer.from(token);
       const link = incoming.find(({ secret }) => secret.length === presented.length && timingSafeEqual(secret, presented));

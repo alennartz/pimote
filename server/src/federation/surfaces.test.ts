@@ -5,9 +5,10 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { browserSockets } from '../browser/sockets.js';
 import type { WsHandler } from '../ws-handler.js';
 import { handleImageHttpRoute } from '../image-http.js';
@@ -15,6 +16,7 @@ import { persistImageRef, registerImage } from '../image-registry.js';
 import { InMemoryStaticHostRegistry } from '../static-host/registry.js';
 import { serveStaticHostRoute } from '../static-host/http-handler.js';
 import { qualifyId } from './identity.js';
+import { connectPeer } from './peer.js';
 import { Surfaces, surfaceUrl } from './surfaces.js';
 
 vi.mock('../browser/bridge.js', () => ({
@@ -23,17 +25,35 @@ vi.mock('../browser/bridge.js', () => ({
   },
 }));
 
-async function chain(handler?: http.RequestListener) {
-  const owner = randomUUID();
+async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: Duplex) => void) {
+  const owner: string = randomUUID();
   const gateway = randomUUID();
   const key = randomUUID();
   const viewer = { canViewBrowser: (id: string, protocol: string) => id === 'session' && protocol === key } as WsHandler;
   const browsers = browserSockets(new Map([[`${gateway}:tab`, viewer]]));
   onTestFinished(() => browsers.close());
+  const sessions = new WebSocketServer({ noServer: true });
+  onTestFinished(() => {
+    for (const socket of sessions.clients) {
+      socket.terminate();
+    }
+    sessions.close();
+  });
 
   async function node(id: string, next?: { url: string; token: string }) {
     const token = randomUUID();
-    const surfaces = new Surfaces({ id, next: (target) => (target === owner ? next : undefined), accept: (secret) => (secret === token ? 'verified' : undefined) });
+    const routes = new Map([[owner, next]]);
+    const listeners = new Set<() => void>();
+    const topology = {
+      id,
+      next: (target: string) => routes.get(target),
+      accept: (secret: string, user: string) => (secret === token ? `mapped:${user}` : undefined),
+      onChange(fn: () => void) {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+    const surfaces = new Surfaces(topology);
     const server = http.createServer((req, res) => {
       if (!surfaces.http(req, res)) {
         if (handler && id === owner) {
@@ -46,7 +66,16 @@ async function chain(handler?: http.RequestListener) {
     server.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url!, 'http://localhost');
       if (!surfaces.upgrade(req, socket, head, url)) {
-        if (id === owner) {
+        if (id === owner && url.pathname === '/_federation/ws') {
+          if (pendingUpgrade) {
+            pendingUpgrade(socket);
+            return;
+          }
+          sessions.handleUpgrade(req, socket, head, (ws) => {
+            ws.send(new URL(req.url!, 'http://localhost').searchParams.get('user')!);
+            ws.on('message', (data, binary) => ws.send(data, { binary }));
+          });
+        } else if (id === owner) {
           browsers.upgrade(req, socket, head, url.searchParams);
         } else {
           socket.destroy();
@@ -60,11 +89,17 @@ async function chain(handler?: http.RequestListener) {
       server.close();
       server.closeAllConnections();
     });
-    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, surfaces, token };
+    function disconnect() {
+      routes.clear();
+      for (const fn of listeners) {
+        fn();
+      }
+    }
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, surfaces, topology, token, disconnect };
   }
   const leaf = await node(owner);
   const middle = await node(randomUUID(), leaf);
-  return { ...(await node(gateway, middle)), owner, leaf, key };
+  return { ...(await node(gateway, middle)), owner, leaf, key, middle };
 }
 
 async function temporaryFolder() {
@@ -132,7 +167,9 @@ it('stops reading at the owner when the viewer abandons a download', async () =>
 it('sends staged images to their owner and retrieves transcript, recalled and file images there', async () => {
   const folder = await temporaryFolder();
   vi.stubEnv('XDG_CACHE_HOME', folder);
-  onTestFinished(() => vi.unstubAllEnvs());
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   const file = join(folder, 'some image.svg');
   const svg = '<svg viewBox="0 0 50 50"></svg>';
   await writeFile(file, svg);
@@ -146,7 +183,7 @@ it('sends staged images to their owner and retrieves transcript, recalled and fi
   const ref = registerImage('image/svg+xml', Buffer.from(svg))!;
   await persistImageRef(ref);
   const qualified = surfaceUrl(owner, 'images', ref);
-  const command = { images: [ref, qualified, ref] };
+  const command = { type: 'prompt' as const, message: 'Look', images: [ref, qualified, ref] };
   await surfaces.upload(owner, command);
   expect(command.images).toEqual([ref, ref, ref]);
   expect(uploads).toHaveBeenCalledExactlyOnceWith('/api/images');
@@ -177,6 +214,41 @@ it('keeps browser traffic on a second socket and authorizes the original client,
   socket.send('frame');
   const [reply] = await once(socket, 'message');
   expect(String(reply)).toBe('test:frame');
-  socket.close();
+  socket.close(1000, 'done');
+  expect(await once(socket, 'close')).toEqual([1000, Buffer.from('done')]);
+});
+
+it('tunnels the owner handshake, initial session frames and binary traffic, and closes on route loss', async () => {
+  const { topology, owner, middle } = await chain();
+  const socket = connectPeer(topology, owner, new URLSearchParams({ user: 'alice' }));
+  const [greeting] = await once(socket, 'message');
+  expect(String(greeting)).toBe('mapped:mapped:alice');
+  const bytes = Buffer.from([0, 128, 255]);
+  socket.send(bytes);
+  expect(await once(socket, 'message')).toEqual([bytes, true]);
+  middle.disconnect();
   await once(socket, 'close');
+});
+
+it('cancels an abandoned upgrade while the owner is still deciding whether to accept it', async () => {
+  const pending = Promise.withResolvers<Duplex>();
+  const { owner, topology } = await chain(undefined, pending.resolve);
+  const socket = connectPeer(topology, owner, new URLSearchParams());
+  socket.on('error', () => {});
+  const upstream = await pending.promise;
+  onTestFinished(() => {
+    upstream.destroy();
+  });
+  upstream.resume();
+  socket.terminate();
+  await once(upstream, 'end');
+});
+
+it('rejects unauthorized session sockets and forwarding loops before acknowledging the upgrade', async () => {
+  const { owner, middle } = await chain();
+  const target = `${middle.url}/_federation/ws`;
+  const headers = { 'x-pimote-origin': owner };
+  await expect(once(new WebSocket(target, { headers }), 'open')).rejects.toThrow('403');
+  const loop = new WebSocket(target, { headers: { ...headers, authorization: `Bearer ${middle.token}`, 'x-pimote-via': owner } });
+  await expect(once(loop, 'open')).rejects.toThrow('508');
 });

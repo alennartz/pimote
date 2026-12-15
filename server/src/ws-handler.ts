@@ -40,9 +40,16 @@ import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from 
 import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { validateTranscriptRequest } from './transcript-request.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
+import type { SnapshotProjection } from './session-resync.js';
+import { projectSnapshotContent } from './federation/session-content.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
 import type { Topology } from './federation/topology.js';
+import type { Gateway } from './federation/gateway.js';
+import type { Federation } from './federation/server.js';
+import type { Read } from './federation/wire.js';
+import { readCatalog } from './federation/catalog.js';
+import type { WebSocket } from 'ws';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -598,6 +605,7 @@ export class WsHandler {
   /** AbortController for the in-flight login flow this connection initiated, if any. */
   private loginAbort: AbortController | null = null;
   private readonly workspaceConnectionId = randomUUID();
+  private readonly gateway?: Gateway;
   private readonly browserKey = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
@@ -607,13 +615,14 @@ export class WsHandler {
   /** Slots with a `/reload` waiting for their next idle boundary. */
   private readonly deferredReloads = new Set<ManagedSlot>();
   private readonly changeHistoryReview: ChangeHistoryReview | undefined;
+  private readonly projectSnapshot?: SnapshotProjection;
   readonly clientId: string;
 
   constructor(
     private readonly managerRoot: string,
     private readonly sessionManager: WsSessionManager,
     private readonly sessionRecords: WsSessionRecords,
-    private readonly ws: EventSocket & { close(): void },
+    private readonly ws: WebSocket,
     private readonly pushNotificationService: PushNotificationService,
     private readonly sessionMetadataStore: WsSessionMetadataStore,
     clientId: string,
@@ -630,9 +639,16 @@ export class WsHandler {
     private readonly themePreferences?: ThemePreferences,
     private readonly appService?: AppService,
     private readonly acceptsSessionInvites = false,
-    private readonly federationRole?: 'peer' | 'gateway',
+    private readonly federationRole?: 'peer' | Federation,
   ) {
     this.clientId = clientId;
+    if (federationRole && federationRole !== 'peer') {
+      this.gateway = federationRole.gateway(ws, clientId, user, acceptsSessionInvites, this, () => userProfiles?.autoAdvance(user) ?? true);
+    }
+    const origin = globalSettings?.topology?.id;
+    if (federationRole === 'peer' && origin) {
+      this.projectSnapshot = (snapshot) => projectSnapshotContent(origin, snapshot);
+    }
     this.changeHistoryReview = globalSettings?.changeHistoryRecorder ? new ChangeHistoryReview(globalSettings.changeHistoryRecorder) : undefined;
     // Open-time pin initialization, nonblocking: a workspace command arriving
     // before it completes awaits the pending pin. A start failure (including a
@@ -665,6 +681,47 @@ export class WsHandler {
     return this.viewedSessionId;
   }
 
+  async readContribution(read: Read, projectedUser?: string) {
+    if (projectedUser !== undefined || read.type === 'get_rotation') {
+      this.assertCurrentConnection();
+    }
+    if (projectedUser !== undefined && (this.federationRole !== 'peer' || this.user !== projectedUser)) {
+      throw new Error('Peer observer unavailable');
+    }
+    if (read.type === 'get_rotation') {
+      const rotation = this.globalSettings?.rotation;
+      if (!rotation) {
+        throw new Error('Session rotation is not available');
+      }
+      return rotation.snapshot(this.user);
+    }
+    const { workspaceListing, repoIndex } = this.requireWorkspaceDeps();
+    if (read.type === 'list_workspace_parents') {
+      return { paths: await repoIndex.listWorkspaceParents() };
+    }
+    if (read.type === 'list_repos') {
+      const repos = await repoIndex.listLazy();
+      void repoIndex.requestStatusRefresh(repos.map((repo) => repo.path)).catch(() => {});
+      return { repos };
+    }
+    if (!workspaceListing) {
+      throw new Error('Workspace listing is unavailable');
+    }
+    return readCatalog(workspaceListing, this.workspaceConnectionId, repoIndex.roots, this.managerRoot, read);
+  }
+
+  async viewSession(command: Extract<PimoteCommand, { type: 'view_session' }>) {
+    this.viewedSessionId = command.sessionId;
+    const viewedSlot = this.sessionManager.getSession(command.sessionId);
+    if (viewedSlot) {
+      viewedSlot.sessionState.needsAttention = false;
+      // Always send current panel state so the client syncs after switching sessions
+      this.sendEvent({ type: 'panel_update', sessionId: command.sessionId, cards: getMergedPanelCards(viewedSlot.sessionState.panelState) });
+      this.sendSilentDownloadSnapshot(viewedSlot);
+    }
+    await this.selectSessionForUser(command.sessionId, command.workspacePath, command.automatic === true);
+  }
+
   async handleMessage(raw: string): Promise<void> {
     let parsed: unknown;
     try {
@@ -686,12 +743,19 @@ export class WsHandler {
 
     const command = parsed;
     const id = command.id ?? 'unknown';
+    // Gateway and native commands share validation and size limits.
     if (command.type === 'rotation_action' && Buffer.byteLength(raw) > 64 * 1024) {
       this.sendResponse(id, false, undefined, 'Rotation action is too large');
       return;
     }
 
     try {
+      const pending = this.gateway?.command(command);
+      if (pending) {
+        const { success, data, error } = await pending;
+        this.sendResponse(id, success, data, error);
+        return;
+      }
       if (isSubagentCommand(command)) {
         const promptWireBytes =
           command.type === 'subagent_submit_chat_message' || command.type === 'subagent_prompt' || command.type === 'subagent_steer' || command.type === 'subagent_follow_up'
@@ -794,17 +858,10 @@ export class WsHandler {
           break;
         }
 
-        case 'list_workspace_parents': {
-          const { repoIndex } = this.requireWorkspaceDeps();
-          this.sendResponse(id, true, { paths: await repoIndex.listWorkspaceParents() });
-          break;
-        }
-
-        case 'list_repos': {
-          const { repoIndex } = this.requireWorkspaceDeps();
-          const repos = await repoIndex.listLazy();
-          this.sendResponse(id, true, { repos });
-          void repoIndex.requestStatusRefresh(repos.map((repo) => repo.path)).catch(() => {});
+        case 'list_workspace_parents':
+        case 'list_repos':
+        case 'get_rotation': {
+          this.sendResponse(id, true, await this.readContribution(command));
           break;
         }
 
@@ -1437,15 +1494,7 @@ export class WsHandler {
 
         // ---- Multi-session & push commands ----
         case 'view_session': {
-          this.viewedSessionId = command.sessionId;
-          const viewedSlot = this.sessionManager.getSession(command.sessionId);
-          if (viewedSlot) {
-            viewedSlot.sessionState.needsAttention = false;
-            // Always send current panel state so the client syncs after switching sessions
-            this.sendEvent({ type: 'panel_update', sessionId: command.sessionId, cards: getMergedPanelCards(viewedSlot.sessionState.panelState) });
-            this.sendSilentDownloadSnapshot(viewedSlot);
-          }
-          await this.selectSessionForUser(command.sessionId, command.workspacePath, command.automatic === true);
+          await this.viewSession(command);
           this.sendResponse(id, true);
           break;
         }
@@ -1460,19 +1509,14 @@ export class WsHandler {
           break;
         }
 
-        case 'get_rotation':
         case 'rotation_action': {
           this.assertCurrentConnection();
           const rotation = this.globalSettings?.rotation;
           if (!rotation) {
             throw new Error('Session rotation is not available');
           }
-          if (command.type === 'get_rotation') {
-            this.sendResponse(id, true, await rotation.snapshot(this.user));
-          } else {
-            await rotation.action(this.user, command.action);
-            this.sendResponse(id, true);
-          }
+          await rotation.action(this.user, command.action);
+          this.sendResponse(id, true);
           break;
         }
         case 'reorder_sessions': {
@@ -1832,6 +1876,7 @@ export class WsHandler {
     if (!observer) {
       observer = {
         clientId: this.clientId,
+        projectSnapshot: this.projectSnapshot,
         deliver: (change, path, incarnation, viewCursor, viewGeneration) => this.sendSubagentViewChange(slot, change, path, incarnation, viewCursor, viewGeneration),
       };
       this.viewObservers.set(slot, observer);
@@ -1934,8 +1979,10 @@ export class WsHandler {
       } satisfies SubagentViewGenerationEvent);
     }
     if (change.type === 'snapshot') {
-      return sendFullResync({ ...change.snapshot, type: 'full_resync', sessionId: change.snapshot.state.sessionId }, (event) =>
-        this.sendSubagentViewChange(slot, { type: 'event', event }, path, incarnation, viewCursor, viewGeneration),
+      return sendFullResync(
+        { ...change.snapshot, type: 'full_resync', sessionId: change.snapshot.state.sessionId },
+        (event) => this.sendSubagentViewChange(slot, { type: 'event', event }, path, incarnation, viewCursor, viewGeneration),
+        this.projectSnapshot,
       );
     }
     if (change.type === 'event') {
@@ -2692,7 +2739,7 @@ export class WsHandler {
       }
       changed = await this.userProfiles.link(this.user, { sessionId, workspacePath: record.workspacePath });
     }
-    if (this.federationRole !== 'peer' && (await this.userProfiles.select(this.user, sessionId))) {
+    if (!this.gateway && this.federationRole !== 'peer' && (await this.userProfiles.select(this.user, sessionId))) {
       changed = true;
     }
     if (changed) {
@@ -2854,7 +2901,7 @@ export class WsHandler {
     const observer = this.makeSessionObserver(slot);
     observer.windowed = !!attachment;
     const target = { observer };
-    const gate = new SessionEventGate((event) => sendObserverEvent(slot, target.observer, event, true));
+    const gate = new SessionEventGate((event) => sendObserverEvent(slot, target.observer, event, true), this.projectSnapshot);
     observer.deliver = (event) => isPimoteSurfaceEvent(event) && gate.send(event);
     try {
       await this.claimSession(sessionId, slot, false, observer);
@@ -2963,7 +3010,7 @@ export class WsHandler {
   }
 
   private sendEvent(event: PimoteEvent): boolean {
-    return sendBatchedEvent(this.ws, event);
+    return this.gateway?.event(event) || sendBatchedEvent(this.ws, event);
   }
 
   /** Reject + clear any outstanding login prompt/select inputs for this
@@ -3030,7 +3077,7 @@ export class WsHandler {
       }
     } else {
       const snapshot: FullResyncEvent = precomputed ? { ...precomputed, type: 'full_resync', sessionId: pimoteSessionId } : this.makeFullResyncEvent(pimoteSessionId, slot);
-      sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event));
+      sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event), this.projectSnapshot);
     }
     this.sendSubagentSnapshot(slot);
     this.sendEvent({ type: 'panel_update', sessionId: pimoteSessionId, cards: getMergedPanelCards(slot.sessionState.panelState) });
@@ -3135,7 +3182,7 @@ export class WsHandler {
       if (filter && !filter(handler, clientId)) {
         continue;
       }
-      if (handler.sendToClient === WsHandler.prototype.sendToClient) {
+      if (!handler.gateway && handler.sendToClient === WsHandler.prototype.sendToClient) {
         serialized ??= JSON.stringify(event);
         handler.sendRawToClient(serialized);
       } else {
@@ -3236,9 +3283,14 @@ export class WsHandler {
       if (typeof except === 'function' ? except(handler.clientId) : handler.clientId === except) {
         // The gateway maintains a membership snapshot even for changes the
         // originating tab already knows about. Never echo these to that tab.
-        if (handler.federationRole) {
+        if (handler.federationRole === 'peer' || handler.gateway) {
           event ??= WsHandler.userSessionsEvent(userProfiles, user);
-          handler.sendRawToClient(JSON.stringify({ ...event, federationSilent: true }));
+          const silent = { ...event, federationSilent: true };
+          if (handler.gateway) {
+            handler.gateway.event(silent);
+          } else {
+            handler.sendRawToClient(JSON.stringify(silent));
+          }
         }
         continue;
       }
@@ -3246,7 +3298,7 @@ export class WsHandler {
       if (automatic) {
         event.automatic = true;
       }
-      if (handler.sendToClient === WsHandler.prototype.sendToClient) {
+      if (!handler.gateway && handler.sendToClient === WsHandler.prototype.sendToClient) {
         serialized ??= JSON.stringify(event);
         handler.sendRawToClient(serialized);
       } else {
