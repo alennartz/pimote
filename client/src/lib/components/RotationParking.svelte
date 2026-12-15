@@ -109,7 +109,7 @@
       <Button class="h-12 flex-1 rounded-r-none" onclick={() => park(dependencies ?? { kind: 'manual' })}>{dependencies ? 'Park until archived' : 'Park'}</Button>
       <Popover.Root bind:open={shortcuts}>
         <Popover.Trigger aria-label="Timed parking" class={buttonVariants({ class: 'border-l-primary-foreground/25 h-12 w-13 rounded-l-none' })}><Clock /></Popover.Trigger>
-        <Popover.Content portalProps={{ disabled: isMobileViewport() }} side="top" align="end" class="w-auto p-1" aria-label="Timed parking">
+        <Popover.Content portalProps={{ disabled: isMobileViewport() }} side={isMobileViewport() ? 'top' : 'bottom'} align="end" class="w-auto p-1" aria-label="Timed parking">
           <Button variant="ghost" class="flex h-11 w-full justify-start gap-3" onclick={() => park({ kind: 'until', at: Date.now() + 3_600_000 })}><Timer /> For 1 hour</Button>
           <Button variant="ghost" class="flex h-11 w-full justify-start gap-3" onclick={() => park({ kind: 'until', at: tomorrow() })}><Sunrise /> Until tomorrow at 9:00</Button>
           <div class="border-border my-1 border-t"></div>

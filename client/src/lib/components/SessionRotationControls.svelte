@@ -76,7 +76,7 @@
             title="Parking options"
             aria-haspopup="dialog"
             aria-expanded={panel?.kind === 'park'}
-            onclick={() => (panel = { kind: 'park', id: entry.id })}
+            onclick={(event) => (panel = panel?.kind === 'park' ? null : toggleParking(row, event.currentTarget))}
           >
             <ChevronDown size={14} />
           </button>
