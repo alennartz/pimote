@@ -428,7 +428,7 @@
               {@const p = option.parsed}
               {@const draft = editor?.kind === 'note' && editor.optionIndex === i ? editor : null}
               {@const voted = questionVote && 'optionIndex' in questionVote && questionVote.optionIndex === i}
-              <div class="option-row" class:desktop-note-row={desktopNotes} class:voted>
+              <div class="option-row" class:desktop-note-row={desktopNotes} class:mobile-note-row={mobile && canEdit} class:voted>
                 <button
                   class="select-option"
                   data-inline-answer
@@ -455,7 +455,9 @@
                   <Button
                     variant="ghost"
                     size="sm"
-                    class={mobile ? 'text-muted-foreground size-11 self-start px-0' : 'annotate-action text-muted-foreground mr-1 h-9 min-w-[6.25rem] transition-colors'}
+                    class={mobile
+                      ? 'mobile-note-action text-muted-foreground size-11 self-start px-0'
+                      : 'annotate-action text-muted-foreground mr-1 h-9 min-w-[6.25rem] transition-colors'}
                     aria-label={mobile ? `Add note to ${p.label}` : `Annotate ${p.label}`}
                     aria-expanded={draft !== null}
                     onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value, optionIndex: i })}
@@ -682,6 +684,28 @@
   .other-option {
     min-height: 44px;
     align-items: center;
+  }
+
+  .mobile-note-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 0;
+  }
+
+  .mobile-note-row .select-option {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+
+  .mobile-note-row :global(.mobile-note-action) {
+    grid-area: 1 / 2;
+  }
+
+  .mobile-note-row .option-heading {
+    padding-inline-end: 36px;
+  }
+
+  .mobile-note-row .option-heading:has(+ .option-desc) {
+    min-height: 35px;
   }
 
   .desktop-note-row {
