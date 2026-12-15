@@ -1,6 +1,6 @@
 # Pimote Glossary
 
-Pimote is a PWA, Node.js server, and native Android client for remote access to pi. Folders organize workspaces; workspaces group sessions.
+Pimote provides remote access to pi through a Node.js server, a PWA, and native Android phone and Wear OS clients. Folders organize workspaces; workspaces group sessions.
 
 ## Language
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pimote is a Node.js server, SvelteKit PWA and native Kotlin client for working with remote pi sessions. Each session runs on its origin server, where multiple observers can share one `AgentSession` with independent replay cursors. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
+Pimote is a Node.js server and SvelteKit PWA for remote pi sessions, with Kotlin clients for phone calls, Android Auto and Wear OS. The server embeds pi `AgentSession`s, serves the clients over WebSocket, and records Git snapshots at root and managed-child turn boundaries. `shared/` defines the TypeScript wire protocol; `@pimote/sdk` lets extensions such as `my-pi` supply optional capabilities, while voice calls use an externally managed `speechmux` service.
 
 ```mermaid
 graph LR
@@ -200,11 +200,15 @@ Provides the installable SvelteKit PWA for desktop and mobile.
 
 ### Android Client
 
-Provides native voice calls from the phone, Android Auto and Assistant App Actions.
+Native Kotlin phone and Wear OS applications. `mobile/android/protocol/` holds shared Kotlin wire types and profile normalization. `client/` provides WebSocket transport, reconnect utilities and Keystore encryption.
 
-**Responsibilities:** directory and open-session sync, spoken search, rotation queue and redial (`car/`), Drive destination checks (`session/`), call admission and remote controls (`telephony/`), screen-independent media lifetime (`call/CallController.kt`), settings and network credentials, Dockerized Gradle builds and device tools
+**Phone:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, explicit phone Drive destination picker and optional launcher, Jetpack Telecom and WebRTC calls, Assistant App Actions, server and user settings, optional network credentials
 
-**Dependencies:** Server for WebSocket commands, hand-maintained Protocol subset in `protocol/Protocol.kt`, Jetpack Core-Telecom, Car App and speechmux WebRTC. See [Android Auto](mobile/android/README.md#android-auto).
+Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `car/DriveSheet.kt` reviews a named session or workspace with identity checked by `session/DriveDestinations.kt`. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
+
+**Watch:** `mobile/android/wear/` owns [Wear OS](mobile/android/README.md#wear-os) sign-in, the Tile and shortcut complication. `WatchModel.kt` scopes the connection to foreground use. `Queue.kt` advances through Waiting and Done. `Sessions.kt` maps windowed attachments and actions over the ordered WebSocket stream in `Wire.kt`.
+
+**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Wear Compose, Tiles, RemoteAuthClient, Jetpack Core-Telecom, Car App, App Actions and WebRTC APIs
 
 **Files:**
 

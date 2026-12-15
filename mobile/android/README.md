@@ -1,6 +1,6 @@
-# Pimote Native Android Client
+# Pimote native Android clients
 
-Pimote's native client for voice calls. Android Auto is the main call picker.
+The phone app handles calls and Android Auto. The standalone [Wear OS app](#wear-os) handles the session rotation.
 See the [codemap](../../codemap.md) for the module layout.
 
 ## Build toolchain
@@ -39,7 +39,25 @@ make android-gradle ARGS="<task>"     # arbitrary gradle task
 make android-clean                    # gradle clean
 ```
 
-## Device configuration
+## Wear OS
+
+The watch connects directly to a Pimote server with [windowed transcripts](../../docs/windowed-transcripts.md). Sign-in requires a paired Android phone and [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/). In the Access application’s Managed OAuth settings, allow the exact redirect URI `https://wear.googleapis.com/3p_auth/com.pimote.wear`.
+
+Build and install from the repository root with the **watch** connected to ADB:
+
+```bash
+make android-gradle ARGS=":wear:assembleDebug"
+adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
+```
+
+Open **Pimote** on the watch. Enter the server hostname without a scheme or path, choose the same profile as the PWA, then tap **Sign in on phone**. Return to the watch after authorizing. To prefill the hostname, add `-PwearHost=pimote.example.com` to the Gradle arguments. Sign out on the watch to clear the saved grant or change profiles.
+
+- Add the Pimote Tile for Waiting and Done counts, or the complication for a shortcut. The Tile requests a refresh on entry; open the app for current work.
+- Leave phone notification mirroring enabled. Alerts still open on the phone. Open Pimote separately on the watch to work through Waiting, then Done.
+- Choose an answer or use the system keyboard or dictation to compose and review a reply. Archive acts on one Done session, not its whole task. **Skip** only affects this pass on the watch; **Revisit** brings skipped items back. Use the PWA for unsupported dialogs or detailed review.
+- If the connection drops while sending, check the session before resending. The watch does not retry writes.
+
+## Phone configuration
 
 Copy the example and edit the ignored local file:
 
