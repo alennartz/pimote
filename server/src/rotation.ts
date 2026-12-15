@@ -31,7 +31,7 @@ interface Pending {
 }
 const grace = 15_000;
 const priority = { waiting: 0, done: 1, working: 2, draft: 3 };
-function order(a: RotationRow, b: RotationRow) {
+export function compareRotationRows(a: RotationRow, b: RotationRow) {
   return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
 }
 function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {
@@ -201,7 +201,7 @@ export class Rotation {
     });
     const archives = this.archivesFor(ids);
     return {
-      rows: rows.sort(order),
+      rows: rows.sort(compareRotationRows),
       archives,
       tasks,
       autoAdvance: this.users.autoAdvance(user),
