@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { join, extname } from 'node:path';
+import { join, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
@@ -9,6 +9,7 @@ import { PIMOTE_STATE_DIR } from './paths.js';
 import { serverId } from './federation/config.js';
 import { unqualify } from './federation/identity.js';
 import { Federation } from './federation/server.js';
+import type { ServerAccess } from './server-access.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
 import type { EventSocket, PimoteSessionManager } from './session-manager.js';
@@ -277,7 +278,7 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
   const filePath = join(dir, urlPath);
 
   // Prevent directory traversal — ensure path is within the client dir
-  if (!filePath.startsWith(dir + '/') && filePath !== dir) {
+  if (!filePath.startsWith(dir + sep) && filePath !== dir) {
     return false;
   }
 
@@ -393,7 +394,7 @@ export async function createServer(
   repoIndex?: RepoIndex,
   workspaceRegistry?: WorkspaceRegistry,
   workspaceListing?: WorkspaceListingService,
-  globalSettings?: WsServerDependencies,
+  globalSettings?: WsServerDependencies & { access?: ServerAccess },
   userProfiles?: UserProfiles,
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>,
   appService?: AppService,
@@ -440,7 +441,7 @@ export async function createServer(
       return serveFileDownloadRoute(req, res, fileDownloads);
     }
     if ((req.method === 'GET' || req.method === 'HEAD') && req.url?.startsWith('/s/')) {
-      return serveStaticHostRoute(req, res, staticHostRegistry);
+      return serveStaticHostRoute(req, res, staticHostRegistry, globalSettings?.access?.embedded);
     }
     return false;
   }
@@ -451,6 +452,9 @@ export async function createServer(
       return;
     }
     void (async () => {
+      if (globalSettings?.access && !globalSettings.access.allowRequest(req, res)) {
+        return;
+      }
       if (federation?.http(req, res)) {
         return;
       }
@@ -634,6 +638,10 @@ export async function createServer(
 
   httpServer.on('upgrade', (req, socket, head) => {
     if (keys && req.headers.host?.toLowerCase() === keys.host) {
+      socket.destroy();
+      return;
+    }
+    if (globalSettings?.access && !globalSettings.access.allowUpgrade(req)) {
       socket.destroy();
       return;
     }

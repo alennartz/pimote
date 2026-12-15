@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pimote combines a Node.js server, a SvelteKit PWA and native Kotlin clients for working with remote pi sessions. Each session runs on its origin server, where multiple observers can share one `AgentSession` with independent replay cursors. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
+Pimote combines a Bun server, an Electrobun desktop host, a SvelteKit PWA and native Kotlin clients for working with remote pi sessions. Each session runs on its origin server, where multiple observers can share one `AgentSession` with independent replay cursors. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
 
 ```mermaid
 graph LR
@@ -10,6 +10,8 @@ graph LR
   Tools --> Android[Android Client]
   Tools --> Server
   Web --> Server
+  Desktop --> Web
+  Desktop --> Server
   Android --> Server
   Android -->|opens in browser| Web
   Web --> Protocol
@@ -91,11 +93,20 @@ sequenceDiagram
 
 ## Modules
 
+### Desktop
+
+`desktop/launch.mjs` dispatches portable CLI invocations to bundled Bun or Electrobun. `main.ts` elects a primary desktop via `server/src/registry.ts`; `host.ts` serializes window and shutdown decisions, `native.ts` binds Electrobun, and `supervisor.ts` discovers a standalone server or supervises a local Bun subprocess over private IPC. The WebView uses the Web Client unchanged.
+
+**Files:** `desktop/**`, `.github/workflows/desktop.yml`
+**Dependencies:** Server, Web Client
+
 ### Server
 
 Starts Pimote and routes client requests to local services or a federation gateway.
 
 **Responsibilities:** `bin/pimote.js` → `server/src/cli.ts` → `index.ts` startup and service wiring, HTTP and WebSocket upgrades (`server.ts`), command dispatch (`ws-handler.ts`), session-scoped `agent-browser` shells and separate `/ws/browser` streams (`browser/`), opt-in WebAuthn forwarding from the bundled Chromium extension to a dedicated approval origin (`browser/security-key/`), images, temporary composer uploads (`server-attachments.ts`) and file editing, live configuration and the global settings catalog (`global-settings.ts`, built-in file identities and local model choices), process-wide Pimote extension loading and reload (`pimote-extensions/`), theme resolution, watching and preferences (`theme-*.ts`), web push and updates
+
+`bin/pimote.js` delegates to `server/src/cli.ts`. `index.ts` owns server lifetime and supervised IPC, `registry.ts` handles state leases and verified discovery, `server-access.ts` guards HTTP and upgrades, `server.ts` handles HTTP and upgrades, `ws-handler.ts` dispatches commands, and `session-manager.ts` binds pi runtimes to session slots. `subagent-host.ts` discovers teams through the session's provider; board events do not require an open child view. `session-change-history/extension.ts` binds root hooks and awaited child boundaries to the recorder, which owns Git capture.
 
 **Dependencies:** Protocol for wire validation, SDK for global registrations, Workspaces and Sessions for local operations, Voice and Delivery for call control and HTTP routes, Federation for remote routing. User authentication belongs to the deployment.
 

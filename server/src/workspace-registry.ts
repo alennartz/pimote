@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, readlink, rename, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { WorkspaceInfo, WorkspaceMemberInfo, HubMemberRepresentation, RepoInfo } from '../../shared/dist/index.js';
-import { includedWorkspaces, walkWorkspaces } from './workspace-model/index.js';
+import { includedWorkspaces, isWithin, walkWorkspaces } from './workspace-model/index.js';
 import type { WorkspaceEntry, WorkspaceNature, SparseTree } from './workspace-model/index.js';
 import type { WorkspaceRegistryPort, WorkspaceUpdatePatch, HubActivityPort } from './manager/types.js';
 import type { HubWorktreePort } from './hub-worktrees.js';
@@ -266,11 +266,6 @@ interface StrictHubProbe {
   markIncomplete: () => void;
 }
 
-/** Whether `target` lies inside directory `dir` — the scanner's shortcut rule. */
-function isInside(target: string, dir: string): boolean {
-  return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
-}
-
 async function canonicalUtf8(path: string): Promise<string> {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await realpath(path, { encoding: 'buffer' }));
 }
@@ -479,7 +474,7 @@ async function symlinkMember(
       markIncomplete?.();
       // Keep the existing missing-member identity for workspace management.
       const lexical = resolve(path, await readlink(child));
-      if (lexical === hubCanonical || isInside(lexical, hubCanonical)) {
+      if (lexical === hubCanonical || isWithin(lexical, hubCanonical)) {
         return null;
       }
       return { name, target: lexical, nature, representation: 'symlink', missing: true };
@@ -490,7 +485,7 @@ async function symlinkMember(
       return null;
     }
     const target = await canonicalUtf8(child);
-    if (target === hubCanonical || isInside(target, hubCanonical)) {
+    if (target === hubCanonical || isWithin(target, hubCanonical)) {
       return null;
     }
     // Live targets need a known workspace-model identity. Managed provenance
@@ -648,7 +643,7 @@ async function probeHubShapes(
         const exact = known.filter((candidate) => candidate.exactName);
         const target = (exact.length === 1 ? exact[0] : exact.length === 0 && known.length === 1 ? known[0] : null)?.path;
         if (!target) {
-          if (recognition.sourceCandidates.some((candidate) => candidate !== hubCanonical && !isInside(candidate, hubCanonical))) {
+          if (recognition.sourceCandidates.some((candidate) => candidate !== hubCanonical && !isWithin(candidate, hubCanonical))) {
             markIncomplete?.();
           }
           return null;
@@ -657,7 +652,7 @@ async function probeHubShapes(
         // something inside it, is not a member: a plain repository holding a
         // top-level linked worktree (or submodule) must never read as a
         // worktree hub — disbanding it would delete the repository.
-        if (target === hubCanonical || isInside(target, hubCanonical)) {
+        if (target === hubCanonical || isWithin(target, hubCanonical)) {
           return null;
         }
         return { name: entry.name, target, nature: 'code', representation: 'worktree', worktreePath: recognition.worktreePath, missing: false };
@@ -1230,7 +1225,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       // not leak the alias into worktree registrations.
       const target = join(await realpath(root).catch(() => root), name);
       for (const memberPath of memberPaths) {
-        if (isInside(memberPath, target) || isInside(target, memberPath)) {
+        if (relative(target, memberPath) === '' || isWithin(memberPath, target) || isWithin(target, memberPath)) {
           throw new Error(`A hub member cannot contain or live inside the hub: ${memberPath}`);
         }
       }
@@ -1298,7 +1293,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         const child = join(target, basename(memberPath));
         // Personas are never worktrees — only code members detach.
         if (natures.get(memberPath) === 'persona') {
-          await symlink(memberPath, child);
+          await symlink(memberPath, child, 'dir');
         } else {
           await this.worktrees.createDetached({ sourcePath: memberPath, worktreePath: child });
           created.push({ sourcePath: memberPath, worktreePath: child });
@@ -1573,10 +1568,10 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       if (!isManageableHub(hub)) {
         throw new Error(`Not a hub workspace: ${hubPath}`);
       }
-      if (memberPath === hubPath) {
+      if (relative(hubPath, memberPath) === '') {
         throw new Error(`A hub cannot be its own member: ${memberPath}`);
       }
-      if (isInside(memberPath, hubPath) || isInside(hubPath, memberPath)) {
+      if (isWithin(memberPath, hubPath) || isWithin(hubPath, memberPath)) {
         throw new Error(`A hub member cannot contain or live inside the hub: ${memberPath}`);
       }
       const worktreeHub = hub.hub?.representation === 'worktree' && this.worktrees.sourceCandidates !== undefined;
@@ -1654,7 +1649,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
           await this.worktrees.pruneStale(memberPath).catch(() => {});
         });
       } else {
-        await symlink(memberPath, linkPath);
+        await symlink(memberPath, linkPath, 'dir');
         undo.push(() => unlink(linkPath));
       }
       try {

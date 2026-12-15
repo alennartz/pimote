@@ -23,6 +23,7 @@ describe('serveStaticHostRoute', () => {
   let registry: InMemoryStaticHostRegistry;
   let server: http.Server;
   let port: number;
+  let embedded: boolean;
   let lastHandled: boolean | null = null;
   let lastCompletion: Promise<boolean>;
 
@@ -44,9 +45,10 @@ describe('serveStaticHostRoute', () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'static-host-http-'));
     registry = new InMemoryStaticHostRegistry();
+    embedded = false;
 
     server = http.createServer(async (req, res) => {
-      lastCompletion = serveStaticHostRoute(req, res, registry);
+      lastCompletion = serveStaticHostRoute(req, res, registry, embedded);
       const handled = await lastCompletion;
       lastHandled = handled;
       if (!handled) {
@@ -77,6 +79,16 @@ describe('serveStaticHostRoute', () => {
     }
     return folder;
   }
+
+  it('confines embedded reports to an opaque origin without workers', async () => {
+    embedded = true;
+    const folderPath = await bundle('report', { 'index.html': '<script>run()</script>' });
+    registry.register({ slug: 'report', folderPath, sessionId: 's', cardMetadata: { title: 'Report' } });
+    const { csp } = await get('/s/report/');
+    expect(csp).toContain('sandbox allow-scripts');
+    expect(csp).not.toContain('allow-same-origin');
+    expect(csp).toContain("worker-src 'none'");
+  });
 
   it('serves index.html when the path points at the bundle root', async () => {
     const folder = await bundle('demo', { 'index.html': '<h1>hi</h1>' });

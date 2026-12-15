@@ -80,7 +80,7 @@ const mocks = vi.hoisted(() => {
   };
   const server = {
     clientRegistry: new Map(),
-    start: vi.fn(async () => undefined),
+    start: vi.fn(async (port: number) => port),
     close: vi.fn(async () => undefined),
   };
   const sessionManagerCreate = vi.fn(
@@ -220,6 +220,8 @@ vi.mock('./update-check.js', () => ({
   fetchLatestVersionFromNpm: mocks.fetchLatestVersionFromNpm,
 }));
 
+vi.mock('./registry.js', () => ({ acquireServer: async () => ({ publish: vi.fn(), release: vi.fn() }) }));
+
 import { main } from './index.js';
 import { PimoteSessionManager } from './session-manager.js';
 import { RepoIndex } from './repo-index.js';
@@ -262,7 +264,7 @@ function resetMocks(): void {
   mocks.mkdir.mockReset().mockResolvedValue(undefined);
   mocks.seedManagerRoot.mockReset().mockResolvedValue(undefined);
   mocks.server.clientRegistry.clear();
-  mocks.server.start.mockReset().mockResolvedValue(undefined);
+  mocks.server.start.mockReset();
   mocks.bootstrapFileDownloads.mockReset().mockResolvedValue({ manager: mocks.downloadManager, extensionFactory: mocks.downloadFactory });
   mocks.createServer.mockReset().mockResolvedValue(mocks.server);
   mocks.gcStaticHostStore.mockReset().mockResolvedValue(undefined);
@@ -545,6 +547,37 @@ describe('main — Apps configuration reload', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('blocks the assigned ephemeral port in persisted routes, registrations and reconfigured Apps', async () => {
+    const apps = {
+      publicUrlTemplate: 'https://{slug}.apps.example.com',
+      caddyAdminUrl: 'http://127.0.0.1:2019',
+      caddyListen: '127.0.0.1:8080',
+      caddyServerName: 'pimote_apps',
+    };
+    mocks.server.start.mockResolvedValueOnce(45_231);
+    const bootConfig = { ...mocks.config, apps };
+    mocks.loadConfig.mockResolvedValueOnce(bootConfig);
+    const self = { slug: 'self', title: 'Self', target: 'http://127.0.0.1:45231' };
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    vi.spyOn(FileAppStore.prototype, 'read').mockResolvedValue({ version: 1, apps: [{ ...self, createdAt: timestamp, updatedAt: timestamp }] });
+    vi.spyOn(FileAppGatewayStore.prototype, 'read').mockResolvedValue([apps]);
+    vi.spyOn(FileAppGatewayStore.prototype, 'write').mockResolvedValue(undefined);
+    const reconcile = vi.spyOn(CaddyAdminClient.prototype, 'reconcile').mockResolvedValue(undefined);
+
+    await main({ portOverride: 0, loopback: true });
+    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsServerDependencies;
+    const service = settings.getAppService?.();
+    if (!service) {
+      throw new Error('Apps were not configured');
+    }
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith([]);
+    expect(service.list()).toEqual([]);
+    await expect(service.register(self)).rejects.toThrow('Pimote server port');
+    await service.reconfigure(apps);
+    await expect(service.register({ ...self, target: 'http://localhost:4400', icon: self.target + '/icon.png' })).rejects.toThrow('Pimote server port');
+    service.stop();
   });
 
   it('closes and restores routes on config changes, and warns when Caddy cannot confirm removal', async () => {

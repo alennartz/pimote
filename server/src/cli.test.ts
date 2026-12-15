@@ -41,6 +41,11 @@ afterEach(async () => {
 });
 
 describe('cli parseArgs', () => {
+  it('accepts --server as an alias for start, preserving overrides', async () => {
+    const cli = await loadCliModule();
+    expect(cli.parseArgs(['--server', '--loopback', '--port', '4321'])).toEqual(cli.parseArgs(['start', '--loopback', '--port', '4321']));
+  });
+
   it('parses init options with repeatable roots and port', async () => {
     const cli = await loadCliModule();
 
