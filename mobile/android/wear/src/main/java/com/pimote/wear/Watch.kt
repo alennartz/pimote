@@ -1,0 +1,47 @@
+package com.pimote.wear
+
+import kotlinx.coroutines.flow.StateFlow
+
+data class Summary(val waiting: Int, val done: Int, val next: String?)
+
+data class Decision(val sessionId: String, val revision: String, val requestId: String? = null)
+
+data class Item(
+    val key: Decision,
+    val workspace: String,
+    val title: String?,
+    val done: Boolean,
+    val text: String,
+    val options: List<String> = emptyList(),
+    val canReply: Boolean = true,
+    val canArchive: Boolean = false,
+    val deferred: Boolean = false,
+    val previous: String? = null,
+)
+
+sealed interface Page {
+    data class Login(val host: String, val profile: String) : Page
+    data class Loading(val label: String) : Page
+    data class Queue(val summary: Summary, val item: Item?, val skipped: Int) : Page
+    data object Offline : Page
+}
+
+data class WatchState(val page: Page, val busy: Boolean = false, val notice: String? = null)
+
+sealed interface Action {
+    data class Choose(val index: Int) : Action
+    data class Reply(val text: String) : Action
+    data object Archive : Action
+    data object Skip : Action
+    data object Expand : Action
+    data object Previous : Action
+}
+
+interface Watch {
+    val state: StateFlow<WatchState>
+    fun signIn(host: String, profile: String)
+    fun signOut()
+    fun retry()
+    fun revisit()
+    fun act(key: Decision, action: Action)
+}
