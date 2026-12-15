@@ -1,6 +1,7 @@
 export const STATIC_HOST_TOOL_SNIPPET = 'Publish standalone HTML reports, mockups, and interactive pages.';
 
 export const STATIC_HOST_TOOL_GUIDELINES = [
+  'Images returned by read are already visible to the user in chat and can be opened full screen. Do not show them again or offer a download unless the user asks.',
   'To show a server image inline in chat, use ![description](file:///absolute/path/image.png) with URL-encoded paths. Keep the file available; no upload or hosting is needed.',
   'For a requested standalone report or a visual that needs a custom layout or interaction beyond pimote_render, use pimote_static_host.',
   'For UI/UX brainstorming, visual design exploration, or layout proposals, proactively use pimote_static_host to show high-fidelity mockups even without an explicit report request.',
