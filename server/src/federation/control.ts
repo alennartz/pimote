@@ -1,47 +1,41 @@
 import type { IncomingMessage } from 'node:http';
+import { Value } from 'typebox/value';
 import { WebSocket } from 'ws';
 import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
 import { startWebSocketHeartbeat } from '../ws-heartbeat.js';
 import { isCatalogRead } from './catalog.js';
-import type { WsHandler } from '../ws-handler.js';
 import type { Peer } from './config.js';
 import { authorize, offline, Requests } from './peer.js';
 import { validTree } from './topology.js';
 import type { Topology } from './topology.js';
-import type { Address, Read, Query, Reply } from './wire.js';
+import { watchSchema } from './wire.js';
+import type { Notice, Notify, Read, Subscription, Watch } from './wire.js';
 
-type LocalRead = (clientId: string, user: string, read: Read) => ReturnType<WsHandler['readContribution']>;
+type Link = { requests: Requests; watches: Map<string, Notify> };
 
-function isQuery(value: unknown): value is Query & { id: string } {
+function isRead(value: unknown): value is Read {
   return (
-    !!value &&
-    typeof value === 'object' &&
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'user' in value &&
-    typeof value.user === 'string' &&
-    'clientId' in value &&
-    typeof value.clientId === 'string' &&
-    'origin' in value &&
-    typeof value.origin === 'string' &&
-    'via' in value &&
-    Array.isArray(value.via) &&
-    value.via.every((item) => typeof item === 'string') &&
-    'read' in value &&
-    (isCatalogRead(value.read) ||
-      (!!value.read &&
-        typeof value.read === 'object' &&
-        'type' in value.read &&
-        (value.read.type === 'get_rotation' || value.read.type === 'list_repos' || value.read.type === 'list_workspace_parents')))
+    isCatalogRead(value) ||
+    (!!value && typeof value === 'object' && 'type' in value && (value.type === 'get_rotation' || value.type === 'list_repos' || value.type === 'list_workspace_parents'))
   );
 }
 
-export const controlPath = '/_federation/control/v1';
+function isNotice(value: unknown): value is Notice & { watch: string } {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'watch' in value &&
+    typeof value.watch === 'string' &&
+    (('event' in value && typeof value.event === 'string') || ('status' in value && (value.status === 'ready' || value.status === 'active' || value.status === 'closed')))
+  );
+}
 
-/** One subscription per configured edge, independent of browsers. Only
- * read-only operations share this socket; mutations are never queued here. */
+export const controlPath = '/_federation/control/v2';
+
+/** A watch binds reads and passive events to one tab on one route. Opening,
+ * reading and releasing travel in order on the same link at every hop. */
 export class Control {
-  private readonly connections = new Map<Peer, Requests>();
+  private readonly connections = new Map<Peer, Link>();
   private readonly clients = new Set<WebSocket>();
   private readonly heartbeat = startWebSocketHeartbeat({ clients: this.clients }, 20_000);
   private readonly retries = new Set<NodeJS.Timeout>();
@@ -49,7 +43,7 @@ export class Control {
 
   constructor(
     private readonly topology: Topology,
-    private readonly local: LocalRead,
+    private readonly local: (spec: Watch, notify: Notify) => Subscription | undefined,
   ) {}
 
   start() {
@@ -63,7 +57,8 @@ export class Control {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(url, { headers: { authorization: `Bearer ${peer.token}` }, handshakeTimeout: 5000, perMessageDeflate: false });
     const requests = new Requests(socket, 15_000);
-    this.connections.set(peer, requests);
+    const watches = new Map<string, Notify>();
+    this.connections.set(peer, { requests, watches });
     const firstTree = setTimeout(() => socket.terminate(), 6000).unref();
     socket.on('open', () => {
       this.clients.add(socket);
@@ -72,7 +67,9 @@ export class Control {
     socket.on('message', (data) => {
       try {
         const message: unknown = JSON.parse(data.toString());
-        if (validTree(message)) {
+        if (isNotice(message)) {
+          watches.get(message.watch)?.(message);
+        } else if (validTree(message)) {
           clearTimeout(firstTree);
           this.topology.update(peer, message);
         } else if (isPimoteServerMessageEnvelope(message) && !('type' in message)) {
@@ -88,61 +85,106 @@ export class Control {
       clearTimeout(firstTree);
       this.clients.delete(socket);
       this.connections.delete(peer);
-      if (this.closed) {
-        return;
+      if (!this.closed) {
+        this.topology.update(peer);
+        const timer = setTimeout(() => {
+          this.retries.delete(timer);
+          this.connect(peer);
+        }, this.topology.retryMs).unref();
+        this.retries.add(timer);
       }
-      this.topology.update(peer);
-      const timer = setTimeout(() => {
-        this.retries.delete(timer);
-        this.connect(peer);
-      }, this.topology.retryMs).unref();
-      this.retries.add(timer);
+      for (const notify of watches.values()) {
+        notify({ status: 'closed' });
+      }
     });
   }
 
+  watch(spec: Watch, notify: Notify): Subscription | undefined {
+    const { origin, watch } = spec;
+    const next = this.topology.next(origin);
+    const link = next && this.connections.get(next);
+    if (!link || link.requests.socket.readyState !== WebSocket.OPEN || link.watches.has(watch)) {
+      return;
+    }
+    const { requests, watches } = link;
+    watches.set(watch, notify);
+    requests.socket.send(JSON.stringify({ ...spec, via: [...spec.via, this.topology.id] }));
+    return {
+      read: (read) => requests.send({ watch, read }),
+      close: () => {
+        if (watches.delete(watch) && requests.socket.readyState === WebSocket.OPEN) {
+          requests.socket.send(JSON.stringify({ watch, close: true }));
+        }
+      },
+    };
+  }
+
   accept(socket: WebSocket, req: IncomingMessage) {
-    socket.on('error', () => socket.terminate());
-    const publish = () => {
+    const watches = new Map<string, Subscription>();
+    const send = (message: unknown) => {
       if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify(this.topology.advertise()));
+        socket.send(JSON.stringify(message));
       }
     };
-    socket.once('close', this.topology.onChange(publish));
-    publish();
+    const release = (watch: string) => {
+      const subscription = watches.get(watch);
+      watches.delete(watch);
+      subscription?.close();
+    };
+    socket.on('error', () => socket.terminate());
+    socket.once(
+      'close',
+      this.topology.onChange(() => send(this.topology.advertise())),
+    );
+    socket.once('close', () => {
+      for (const watch of watches.keys()) {
+        release(watch);
+      }
+    });
+    send(this.topology.advertise());
     socket.on('message', (data) => {
       try {
-        const query: unknown = JSON.parse(data.toString());
-        if (!isQuery(query)) {
+        const message: unknown = JSON.parse(data.toString());
+        if (!message || typeof message !== 'object' || !('watch' in message) || typeof message.watch !== 'string') {
           socket.close(1008);
           return;
         }
-        const user = authorize(this.topology, req, query.user);
-        if (!user || query.via.includes(this.topology.id)) {
-          socket.send(JSON.stringify({ ...offline, id: query.id }));
+        const { watch } = message;
+        if ('close' in message && message.close === true) {
+          release(watch);
           return;
         }
-        void this.read({ ...query, user }, query.read, query.via).then((reply) => {
-          if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ ...reply, id: query.id }));
+        if ('id' in message && typeof message.id === 'string' && 'read' in message && isRead(message.read)) {
+          const result = watches.get(watch)?.read(message.read) ?? offline;
+          void Promise.resolve(result).then((reply) => send({ ...reply, id: message.id }));
+          return;
+        }
+        if (!Value.Check(watchSchema, message) || watches.has(watch)) {
+          socket.close(1008);
+          return;
+        }
+        const user = authorize(this.topology, req, message.user);
+        if (!user || message.via.includes(this.topology.id)) {
+          send({ watch, status: 'closed' });
+          return;
+        }
+        const notify: Notify = (notice) => {
+          if ('status' in notice && notice.status === 'closed') {
+            release(watch);
           }
-        });
+          send({ ...notice, watch });
+        };
+        const spec = { ...message, user };
+        const subscription = spec.origin === this.topology.id ? this.local(spec, notify) : this.watch(spec, notify);
+        if (subscription) {
+          watches.set(watch, subscription);
+        } else {
+          notify({ status: 'closed' });
+        }
       } catch {
         socket.close(1008);
       }
     });
-  }
-
-  async read({ origin, clientId, user }: Address, read: Read, via: Array<string> = []): Promise<Reply> {
-    if (origin === this.topology.id) {
-      try {
-        return { success: true, data: await this.local(clientId, user, read) };
-      } catch (error) {
-        return { success: false, error: error instanceof Error ? error.message : 'Peer read failed' };
-      }
-    }
-    const next = this.topology.next(origin);
-    const requests = next && this.connections.get(next);
-    return requests ? requests.send({ origin, user, clientId, read, via: [...via, this.topology.id] }) : offline;
   }
 
   close() {
@@ -151,8 +193,8 @@ export class Control {
     for (const timer of this.retries) {
       clearTimeout(timer);
     }
-    for (const { socket } of this.connections.values()) {
-      socket.terminate();
+    for (const { requests } of this.connections.values()) {
+      requests.socket.terminate();
     }
   }
 }

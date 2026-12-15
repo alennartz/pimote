@@ -1,9 +1,25 @@
+import { Type as T } from 'typebox';
+import type { Static } from 'typebox';
 import type { PimoteCommand, PimoteEvent, PimoteResponse } from '../../../shared/dist/index.js';
 import type { CatalogRead } from './catalog.js';
 
 export type Read = CatalogRead | { type: 'get_rotation' } | { type: 'list_repos' } | { type: 'list_workspace_parents' };
-export type Address = { origin: string; clientId: string; user: string };
-export type Query = Address & { via: Array<string>; read: Read };
+export const watchSchema = T.Object(
+  {
+    watch: T.String(),
+    origin: T.String(),
+    clientId: T.String(),
+    user: T.String(),
+    invites: T.Boolean(),
+    via: T.Array(T.String()),
+  },
+  { additionalProperties: false },
+);
+export type Watch = Static<typeof watchSchema>;
+export type Query = { watch: string; read: Read };
+export type Notice = { event: string } | { status: 'ready' | 'active' | 'closed' };
+export type Notify = (notice: Notice) => void;
+export type Subscription = { read: (read: Read) => Promise<Reply>; close: () => void };
 
 /** Empty for this server, otherwise the persistent server UUID. */
 export type Origin = string;

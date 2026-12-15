@@ -1,20 +1,17 @@
-import { WebSocket } from 'ws';
-import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
+import type { EventSocket } from '../session-manager.js';
 import type { PimoteCommand, PimoteEvent } from '../../../shared/dist/index.js';
 import type { WsHandler } from '../ws-handler.js';
 import { catalogReader } from './catalog.js';
-import type { Peer } from './config.js';
+import { Observer } from './observer.js';
 import type { Control } from './control.js';
 import { destination, fromOrigin, projectReply, toOrigin } from './frames.js';
-import { connectPeer, Requests, offline } from './peer.js';
+import { offline } from './peer.js';
 import { Profile } from './profile.js';
 import type { ProfileStore } from './profile.js';
 import type { Surfaces } from './surfaces.js';
 import type { Topology } from './topology.js';
 import type { Read, Reply, Request, Send } from './wire.js';
 import { Workspaces } from './workspaces.js';
-
-type Observer = { route: Peer; requests: Requests; ready: Promise<boolean> };
 
 /** One browser's effective context. The native handler keeps local commands,
  * responses and session events unless composition or delegation is needed. */
@@ -24,7 +21,7 @@ export class Gateway {
   private readonly peers = new Map<string, Observer>();
   private readonly retries = new Map<string, NodeJS.Timeout>();
   private readonly peerClientId: string;
-  private readonly query: URLSearchParams;
+  private readonly unsubscribe: () => void;
   private readonly send: Send;
 
   constructor(
@@ -32,18 +29,17 @@ export class Gateway {
     private readonly surfaces: Surfaces,
     store: ProfileStore,
     private readonly control: Control,
-    ws: WebSocket,
+    ws: EventSocket,
     private readonly clientId: string,
     private readonly user: string,
-    invites: boolean,
+    private readonly invites: boolean,
     private readonly local: Pick<WsHandler, 'readContribution' | 'viewSession'>,
     autoAdvance: () => boolean,
   ) {
     this.peerClientId = `${topology.id}:${clientId}`;
-    this.query = new URLSearchParams({ clientId: this.peerClientId, user, sessionInvites: invites ? '1' : '0' });
     const origins = () => ['', ...this.peers.keys()];
     this.send = (event) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws.readyState === 1) {
         ws.send(JSON.stringify(event));
       }
     };
@@ -54,19 +50,20 @@ export class Gateway {
       catalogReader((origin, query) => this.read(origin, query)),
     );
     this.profile = new Profile(this.send, this.request, origins, store, user, autoAdvance);
-    const unsubscribe = topology.onChange(this.reconcile);
+    this.unsubscribe = topology.onChange(this.reconcile);
     this.reconcile();
-    ws.once('close', () => {
-      unsubscribe();
-      this.profile.close();
-      for (const retry of this.retries.values()) {
-        clearTimeout(retry);
-      }
-      for (const { requests } of this.peers.values()) {
-        requests.socket.terminate();
-      }
-      this.peers.clear();
-    });
+  }
+
+  close() {
+    this.unsubscribe();
+    this.profile.close();
+    for (const retry of this.retries.values()) {
+      clearTimeout(retry);
+    }
+    for (const peer of this.peers.values()) {
+      peer.close();
+    }
+    this.peers.clear();
   }
 
   private readonly reconcile = () => {
@@ -83,45 +80,34 @@ export class Gateway {
       if (!route) {
         continue;
       }
-      const socket = connectPeer(this.topology, origin, this.query);
-      const ready = new Promise<boolean>((resolve) => {
-        socket.once('open', () => resolve(true));
-        socket.once('close', () => resolve(false));
-      });
-      const requests = new Requests(socket, 120_000);
-      const peer = { route, requests, ready };
+      const peer = new Observer(
+        route,
+        this.topology,
+        this.control,
+        { origin, clientId: this.peerClientId, user: this.user, invites: this.invites },
+        (event) => this.receive(origin, event),
+        () => {
+          if (this.peers.get(origin) !== peer) {
+            return;
+          }
+          this.drop(origin, peer);
+          this.retries.set(
+            origin,
+            setTimeout(() => {
+              this.retries.delete(origin);
+              this.reconcile();
+            }, this.topology.retryMs).unref(),
+          );
+        },
+      );
       this.peers.set(origin, peer);
-      socket.on('message', (data) => {
-        if (this.peers.get(origin) !== peer) {
-          return;
-        }
-        try {
-          this.receive(origin, requests, data.toString());
-        } catch (error) {
-          console.error('[pimote] Invalid observer reply', error);
-          socket.terminate();
-        }
-      });
-      socket.once('close', () => {
-        if (this.peers.get(origin) !== peer) {
-          return;
-        }
-        this.drop(origin, peer);
-        this.retries.set(
-          origin,
-          setTimeout(() => {
-            this.retries.delete(origin);
-            this.reconcile();
-          }, this.topology.retryMs).unref(),
-        );
-      });
     }
     this.workspaces.changed();
   };
 
   private drop(origin: string, peer: Observer) {
     this.peers.delete(origin);
-    peer.requests.socket.terminate();
+    peer.close();
     this.profile.disconnected(origin);
     this.workspaces.changed();
   }
@@ -130,15 +116,7 @@ export class Gateway {
     return this.profile.event(origin, event) || this.workspaces.event(origin, event);
   }
 
-  private receive(origin: string, requests: Requests, raw: string) {
-    const message: unknown = JSON.parse(raw);
-    if (!isPimoteServerMessageEnvelope(message)) {
-      return;
-    }
-    if (!('type' in message)) {
-      requests.receive(message);
-      return;
-    }
+  private receive(origin: string, message: PimoteEvent) {
     if (this.event(message, origin)) {
       return;
     }
@@ -163,12 +141,7 @@ export class Gateway {
         return { success: false, error: error instanceof Error ? error.message : 'Local read failed' };
       }
     }
-    const peer = this.peers.get(origin);
-    if (!peer || !(await peer.ready)) {
-      return offline;
-    }
-    const result = await this.control.read({ origin, clientId: this.peerClientId, user: this.user }, read);
-    return peer === this.peers.get(origin) ? result : offline;
+    return this.peers.get(origin)?.read(read) ?? offline;
   }
 
   private readonly request: Request = async (origin, command) => {
@@ -180,12 +153,12 @@ export class Gateway {
       return { success: true };
     }
     const peer = this.peers.get(origin);
-    if (!peer || !(await peer.ready)) {
+    if (!peer) {
       return offline;
     }
     const native = toOrigin(origin, command);
     await this.surfaces.upload(origin, native);
-    const reply = await peer.requests.send(native, command.id);
+    const reply = await peer.send(native, command.id);
     return projectReply(origin, command, reply);
   };
 

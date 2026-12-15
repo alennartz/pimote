@@ -29,7 +29,7 @@ Federation is an opt-in prototype for machines you control. Connect the usual cl
    PIMOTE_FEDERATION="$HOME/.config/pimote/federation.json" pimote start
    ```
 
-   A reverse proxy must pass the `Authorization`, `X-Pimote-Origin` and `X-Pimote-Via` headers and allow WebSocket upgrades on `/_federation/control/v1`, `/_federation/ws` and `/ws/browser`. Keep the browser's `Origin` and `Sec-WebSocket-Protocol` headers intact. The front server needs network access to its direct upstreams; the phone does not.
+   A reverse proxy must pass the `Authorization`, `X-Pimote-Origin` and `X-Pimote-Via` headers and allow WebSocket upgrades on `/_federation/control/v2`, `/_federation/ws` and `/ws/browser`. Keep the browser's `Origin` and `Sec-WebSocket-Protocol` headers intact. The front server needs network access to its direct upstreams; the phone does not.
 
 5. Connect as `alex` on Home. A session opened as `alex` on Desktop should enter Home's rotation. Park it on Home and check Desktop: it should be parked there too. Desktop does not see Home's local sessions.
 
@@ -45,7 +45,9 @@ Remove the environment variable and restart to disable federation. This does not
 
 ## Connections
 
-The control connection carries discovery, workspace and task queries, and rotation snapshots for all clients. Each browser also has an observer connection to each selected origin for its mapped profile, live events and session commands. Intermediate servers authenticate each hop and relay these observer connections without interpreting session traffic. Shared browser video and input use a separate connection; downloads and reports stream over HTTP. All connections are initiated toward the configured upstream: a reverse tunnel into an unreachable machine is not provided.
+Home, search, rotation and live profile updates share the existing control connections. Opening another tab does not require a new connection to every server.
+
+The first direct command to a remote server, such as opening a session or reading a file, opens a dedicated WebSocket for that tab along the selected route. The tab reuses it until the tab or route disconnects. Intermediate servers authenticate each hop and relay the session traffic. Shared browser video and input use a separate connection; downloads and reports stream over HTTP. All connections are initiated toward the configured upstream: a reverse tunnel into an unreachable machine is not provided.
 
 ## Prototype limits
 

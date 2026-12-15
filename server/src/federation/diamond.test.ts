@@ -19,6 +19,7 @@ import type {
   UserSessionsChangedEvent,
 } from '../../../shared/dist/index.js';
 import type { FederationConfig } from './config.js';
+import { controlPath } from './control.js';
 import { qualifyId, qualifyPath } from './identity.js';
 
 let directory: string;
@@ -41,7 +42,13 @@ async function launch(name: string, config: FederationConfig, port = 0) {
   await mkdir(configDir, { recursive: true });
   await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }));
   await writeFile(federation, JSON.stringify({ ...config, incoming: [...(config.incoming ?? []), { token: 'probe' }], retryMs: 100 }));
-  const boot = `import { main } from './src/index.ts'; await main({ loopback: true, portOverride: ${port} });`;
+  const boot = `
+    import { subscribe } from 'node:diagnostics_channel';
+    import { main } from './src/index.ts';
+    subscribe('http.client.request.start', ({ request }) => {
+      if (request.getHeader('upgrade')?.toLowerCase() === 'websocket') console.log('upgrade:', request.path.split('?')[0]);
+    });
+    await main({ loopback: true, portOverride: ${port} });`;
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', boot], {
     cwd: join(import.meta.dirname, '../..'),
     env: { PATH: process.env.PATH, HOME: home, PI_OFFLINE: '1', AWS_EC2_METADATA_DISABLED: 'true', PIMOTE_FEDERATION: federation },
@@ -60,10 +67,16 @@ async function launch(name: string, config: FederationConfig, port = 0) {
     diagnostics = (diagnostics + chunk).slice(-4000);
   });
   const lines = createInterface({ input: child.stdout });
+  const upgrades: Array<string> = [];
+  lines.on('line', (line) => {
+    if (line.startsWith('upgrade: ')) {
+      upgrades.push(line.slice('upgrade: '.length));
+    }
+  });
   for await (const [line] of on(lines, 'line', { close: ['close'], signal: AbortSignal.timeout(30_000) })) {
     const url = /Server listening on (http:\/\/127\.0\.0\.1:\d+)/u.exec(line)?.[1];
     if (url) {
-      return { url, id: (await tree(url)).id, stop };
+      return { url, id: (await tree(url)).id, stop, upgrades };
     }
   }
   throw new Error(`${name} failed to launch: ${diagnostics}`);
@@ -168,15 +181,21 @@ afterAll(async () => {
   await rm(directory, { recursive: true, force: true, maxRetries: 3 });
 });
 
-it('keeps equal workspace paths distinct but lists and searches the shared leaf only once', async () => {
-  const client = await connect(root, 'searcher');
+it('shares control links across Home tabs, lists the leaf once and opens only the requested command route', async () => {
+  const [client, mirror] = await Promise.all([connect(root, 'searcher'), connect(root, 'searcher')]);
   expect(await client.paths()).toEqual(allPaths);
+  expect(await mirror.paths()).toEqual(allPaths);
+  expect(await mirror.rotation()).toEqual([]);
+  const upgrades = () => [root, left, right].flatMap((server) => server.upgrades).sort();
+  const control = Array<string>(4).fill(controlPath);
+  expect(upgrades()).toEqual(control);
   const results = await client.send<SearchLauncherResponseData>({ type: 'search_launcher', query: 'notebook' });
   expect(results.workspaces.map((item) => item.path).sort()).toEqual(allPaths);
   expect((await fetch(`${root.url}/_federation/tree`)).status).toBe(403);
   const path = join(remotePath, 'notes.md');
-  await client.send({ type: 'file_put', path, content: 'on the leaf' });
+  await Promise.all([client.send({ type: 'file_put', path, content: 'on the leaf' }), client.send({ type: 'list_sessions', workspacePath: remotePath })]);
   expect(await client.send({ type: 'file_get', path })).toMatchObject({ path, content: 'on the leaf' });
+  expect(upgrades()).toEqual([...control, '/_federation/ws', '/_federation/ws']);
 }, 20_000);
 
 it('maps a user at both hops, merges rotation, and routes session events, reattachment and close to the owner', async () => {
@@ -228,7 +247,7 @@ it('maps a user at both hops, merges rotation, and routes session events, reatta
 }, 40_000);
 
 it('does not silently switch to the other mapped user on loss, then recovers the original route and rejects a back edge', async () => {
-  const url = root.url.replace('http:', 'ws:') + '/_federation/control/v1';
+  const url = root.url.replace('http:', 'ws:') + controlPath;
   await expect(once(new WebSocket(url), 'open')).rejects.toThrow('403');
   const subscription = new WebSocket(url, { headers: { authorization: 'Bearer probe' } });
   sockets.push(subscription);
@@ -254,6 +273,7 @@ it('does not silently switch to the other mapped user on loss, then recovers the
   const upstream = await connect(recovered, 'outage');
   expect(await upstream.paths()).toEqual([workspace, remotePath].sort());
   await expect.poll(client.profile, eventual).toMatchObject({ order: [sessionId] });
+  expect(recovered.upgrades).not.toContain('/_federation/ws');
   expect(await client.send({ type: 'open_session', sessionId })).toMatchObject({ sessionId, workspacePath: remotePath });
   await client.send({ type: 'close_session', sessionId });
 }, 50_000);

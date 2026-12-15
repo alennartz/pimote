@@ -49,7 +49,6 @@ import type { Gateway } from './federation/gateway.js';
 import type { Federation } from './federation/server.js';
 import type { Read } from './federation/wire.js';
 import { readCatalog } from './federation/catalog.js';
-import type { WebSocket } from 'ws';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -622,7 +621,7 @@ export class WsHandler {
     private readonly managerRoot: string,
     private readonly sessionManager: WsSessionManager,
     private readonly sessionRecords: WsSessionRecords,
-    private readonly ws: WebSocket,
+    private readonly ws: EventSocket & { close(): void },
     private readonly pushNotificationService: PushNotificationService,
     private readonly sessionMetadataStore: WsSessionMetadataStore,
     clientId: string,
@@ -3394,6 +3393,7 @@ export class WsHandler {
   }
 
   cleanup(): void {
+    this.gateway?.close();
     // If this connection had a login flow in flight, abort it and settle any
     // dangling input promises (mirror of `login_cancel`). The LoginOrchestrator
     // is single-flight and server-wide, so leaving it busy would wedge logins
