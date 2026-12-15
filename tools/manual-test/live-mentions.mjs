@@ -1,9 +1,10 @@
-// After npm run build:shared, run node tools/manual-test/live-mentions.mjs and open /sessions.
+// After npm run build:shared, run node tools/manual-test/live-mentions.mjs [--busy] and open /sessions.
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createServer } from 'vite';
 import { WebSocketServer } from 'ws';
 
+const busy = process.argv.includes('--busy');
 const sessionId = 'search';
 const workspacePath = '/work/atlas';
 const team = [
@@ -69,12 +70,30 @@ socket.on('connection', (ws) => {
   const send = (event) => ws.send(JSON.stringify(event));
   send({ type: 'user_sessions_changed', fresh: false, sessions: [{ sessionId, workspacePath }], order: [sessionId] });
   let sequence = 0;
-  const timer = setInterval(() => {
-    const [author, ...mentions] = exchanges[sequence % exchanges.length];
+  function publish(author, ...mentions) {
     const post = { author, mentions, boardId: board.boardId, message: mentions.map((id) => `@${id}`).join(' '), kind: 'post', timestamp: Date.now(), sequence: ++sequence };
     send({ type: 'subagent_board_post', sessionId, cursor: sequence, post });
-  }, 2300);
-  ws.on('close', () => clearInterval(timer));
+  }
+  const timers = busy
+    ? [380, 510, 670, 890].map((ms, i) => {
+        let turn = i;
+        return setInterval(() => {
+          publish(...exchanges[turn % exchanges.length]);
+          turn += 4;
+        }, ms);
+      })
+    : [setInterval(() => publish(...exchanges[sequence % exchanges.length]), 2300)];
+  if (busy) {
+    timers.push(
+      setInterval(() => {
+        publish('tests', 'index', 'ranking', 'a11y');
+        publish('index', 'tests', 'client');
+        publish('bench', 'parent', 'ranking');
+        publish('client', 'bench', 'tests');
+      }, 4100),
+    );
+  }
+  ws.on('close', () => timers.forEach(clearInterval));
   ws.on('message', (data) => {
     const { id, type } = JSON.parse(data);
     if (type === 'open_session') {
