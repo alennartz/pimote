@@ -9,6 +9,7 @@ import { resolveAppName } from './branding.js';
 import { browserShell } from './browser/shell.js';
 import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
+import { DesktopOnboarding } from './onboarding.js';
 import { createPimoteExtensionHost } from './pimote-extensions/index.js';
 import { closeSessionForObservers, WsHandler } from './ws-handler.js';
 import type { WsServerDependencies } from './ws-handler.js';
@@ -72,6 +73,7 @@ import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, cre
 import { AppService, CaddyAdminClient, FileAppGatewayStore, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { getVersion } from './version.js';
+import { installationInfo, migrationGuide } from './installation.js';
 import { createUpdateChecker, fetchLatestVersionFromNpm } from './update-check.js';
 import type { UpdateChecker } from './update-check.js';
 import { ThemeCatalog } from './theme-catalog.js';
@@ -807,6 +809,7 @@ export async function main(options: StartOptions = {}) {
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
   };
   const globalSettingsBase: WsServerDependencies = {
+    onboarding: embedded ? new DesktopOnboarding(sessionManager) : undefined,
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -1052,6 +1055,9 @@ export async function main(options: StartOptions = {}) {
   }
   await configRuntime.startWatching();
   const authority = `${host ?? 'localhost'}:${listeningPort}`;
+  if (installationInfo().distribution === 'npm') {
+    console.log(`[pimote] Running the npm server. For the recommended self-contained desktop and server package, see ${migrationGuide}`);
+  }
   console.log(`[pimote] Server listening on http://${authority}`);
   console.log(`[pimote] WebSocket endpoint: ws://${authority}/ws`);
   console.log(`[pimote] Configured roots:`);

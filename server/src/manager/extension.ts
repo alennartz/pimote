@@ -6,6 +6,7 @@ import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/
 import { toolObject } from '../tool-parameters.js';
 import { startQueueSession } from '../federation/queue-workspaces.js';
 import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
+import { registerManagerDocs } from '../pimote-docs/index.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -577,6 +578,7 @@ export function createManagerChildExtension(context: ManagerToolContext): Extens
 function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'): ExtensionFactory {
   const registerOrchestration = orchestrationExtension(context, { includeSubscriptions: scope === 'root' });
   return (pi) => {
+    if (scope === 'root') registerManagerDocs(pi);
     registerOrchestration(pi);
 
     pi.registerTool({

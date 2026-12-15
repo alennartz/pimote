@@ -1460,6 +1460,12 @@ describe('global settings wire command', () => {
     }
   });
 
+  it('does not offer desktop onboarding on a standalone connection', async () => {
+    const { handler, sent } = createTestHandler('remote-client');
+    await handler.handleMessage(JSON.stringify({ type: 'get_onboarding_status', id: 'remote-status' }));
+    expect(findResponse(sent, 'remote-status')).toMatchObject({ success: true, data: { pending: false } });
+  });
+
   it('returns a session-independent manifest using the request response envelope', async () => {
     const { handler, sent } = createTestHandler('settings-client');
     await handler.handleMessage(JSON.stringify({ type: 'get_global_settings', id: 'settings-request' }));

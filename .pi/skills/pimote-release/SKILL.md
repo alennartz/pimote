@@ -1,6 +1,6 @@
 ---
 name: pimote-release
-description: Release workflow for this repo's npm packages. Use when preparing or executing a new release of @pimote/pimote or @pimote/sdk, deciding the next version number, bumping versions with npm, tagging the correct commit, or checking the publish GitHub Actions run.
+description: Release the portable Pimote app and @pimote/pimote together or @pimote/sdk independently. Use for version bumps, release tags, signing setup, or checking and recovering GitHub Actions publish runs.
 ---
 
 # Pimote Release
@@ -19,7 +19,7 @@ Use it when the user wants to:
 
 There are two independently published npm packages in this repo:
 
-1. **App package**: `@pimote/pimote`
+1. **App**: `@pimote/pimote` and the Linux, macOS and Windows portable archives. Read [Releasing Pimote](../../../docs/releasing.md) before tagging for signing setup and build-only rehearsal.
 2. **SDK package**: `@pimote/sdk` at `packages/sdk/`
 
 Always confirm which package is being released before making changes.
@@ -72,7 +72,7 @@ npm run test:versions && node --input-type=module -e "import { realpathSync } fr
 If both checks pass, run:
 
 ```bash
-npm run build && make test && npm pack --dry-run
+npm run build && make test && node --test scripts/release.test.mjs && npm pack --dry-run
 ```
 
 Optionally smoke-test the packed app install:
@@ -129,9 +129,10 @@ The running server shows an update banner whose **View release** button links to
 
 The release workflow checks the tag against the manifest version and requires the commit to be on `main`. Release tags are immutable. Check for an existing tag before creating one and follow the recovery procedure below if it already exists.
 
-If the tag convention ever changes, update the URL template in `server/src/update-check.ts` in the
-same change. A GitHub Release object is not required — GitHub renders the tag page with its commit
-list for any pushed tag, which is the intended fallback when release notes are absent.
+The portable updater also uses this exact
+tag to locate the signed GitHub Release. Check the native builds and npm upgrade smoke tests before
+approving the `release` environment. The workflow publishes the downloadable release first and
+verifies its assets again before promoting the npm tarball.
 
 ### SDK tags
 
@@ -186,9 +187,11 @@ For the SDK:
 npm view @pimote/sdk@X.Y.Z version
 ```
 
+For the app, also verify the published GitHub assets using the [verification procedure](../../../docs/releasing.md#verify-a-release).
+
 ## Recover from a failed publish
 
-Check the registry first. If the requested version is already published, verify it and do not republish. If the failure was transient, rerun the failed jobs for the same tag with `gh run rerun <run-id> --failed`. If the artifact expired, rerun the entire workflow on that same tag.
+Check the registry first. If the requested version is already published, verify it and do not republish. For a transient SDK failure, rerun the failed jobs for the same tag with `gh run rerun <run-id> --failed`. For the app, follow the [recovery steps](../../../docs/releasing.md#validate-and-publish). Never replace public assets.
 
 If source, packaging or workflow changes are needed, land them through a PR, agree a new version with the user and release that version. Never move, delete or decorate a release tag.
 

@@ -48,6 +48,7 @@ import { projectSnapshotContent } from './federation/session-content.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
 import type { QueueLink, ServeQueue } from './federation/queue-link.js';
+import type { DesktopOnboarding } from './onboarding.js';
 import type { Topology } from './federation/topology.js';
 import type { Gateway } from './federation/gateway.js';
 import type { Federation } from './federation/server.js';
@@ -476,6 +477,7 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
+  onboarding?: Pick<DesktopOnboarding, 'status' | 'dismiss'>;
   topology?: Topology;
   workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
   rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft'>>;
@@ -1710,6 +1712,16 @@ export class WsHandler {
           break;
         }
 
+        case 'get_onboarding_status': {
+          const status = await this.globalSettings?.onboarding?.status();
+          this.sendResponse(id, true, status ?? { pending: false, managerReady: false });
+          break;
+        }
+        case 'dismiss_onboarding': {
+          await this.globalSettings?.onboarding?.dismiss();
+          this.sendResponse(id, true);
+          break;
+        }
         case 'get_global_settings': {
           const manifest = this.globalSettings?.manifest ? await this.globalSettings.manifest() : { files: [] };
           this.sendResponse(id, true, manifest);

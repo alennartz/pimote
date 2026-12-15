@@ -12,6 +12,7 @@ import {
   createToolSearchExtension,
   createEventBus,
   ModelRuntime,
+  SettingsManager,
   getAgentDir,
   SessionManager as PiSessionManager,
 } from '@earendil-works/pi-coding-agent';
@@ -36,6 +37,7 @@ import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
 import type {
   PimoteEvent,
+  OnboardingStatusResponseData,
   Card,
   CommandInfo,
   DownloadItem,
@@ -2196,6 +2198,22 @@ export class PimoteSessionManager {
   /** The process-lifetime model/auth runtime every session shares (manager sessions included). */
   getModelRuntime(): ModelRuntime {
     return this.modelRuntime;
+  }
+
+  getManagerModelStatus(): Promise<Omit<OnboardingStatusResponseData, 'pending'>> {
+    return this.serializeModelRuntimeStartup(async () => {
+      await this.modelRuntime.refresh({ allowNetwork: false });
+      const available = this.modelRuntime.getAvailableSnapshot();
+      if (!available.length) {
+        return { managerReady: false };
+      }
+      const settings = SettingsManager.create(this.config.managerRoot);
+      const provider = settings.getDefaultProvider();
+      const id = settings.getDefaultModel();
+      // Leave fallback selection to Pi when more than one model could be chosen.
+      const model = available.length === 1 ? available[0] : available.find((entry) => entry.provider === provider && entry.id === id);
+      return model ? { managerReady: true, provider: model.provider, model: model.id } : { managerReady: true };
+    });
   }
 
   getAllSessions(): Array<ManagedSlot> {

@@ -1,7 +1,7 @@
 {
   "name": "@pimote/pimote",
   "version": "0.18.3",
-  "description": "Web client and embedded server for pi with multi-session browser access, streaming, and extension UI support",
+  "description": "Server-only Pimote for Node or Bun. For the self-contained desktop and server application, see https://github.com/alennartz/pimote/releases/latest",
   "type": "module",
   "license": "MIT",
   "author": "Antoine Lennartz <alennartz@gmail.com>",
@@ -42,8 +42,7 @@
     "tools/theme-demo/index.html"
   ],
   "engines": {
-    "node": ">=26.14.0",
-    "npm": ">=11.21.3"
+    "node": ">=22.19.0"
   },
   "workspaces": [
     "server",
@@ -54,7 +53,7 @@
     "build": "npm run patch:dependencies && npm run build --workspace=@pimote/sdk && npm run build:shared && npm run build --workspace=@pimote/server && npm run build --workspace=client",
     "patch:dependencies": "node ./scripts/patch-dependencies.mjs",
     "build:shared": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('shared/dist', { recursive: true, force: true }); rmSync('shared/tsconfig.tsbuildinfo', { force: true });\" && tsc -b shared --force",
-    "start": "bun ./bin/pimote.js --server",
+    "start": "node ./bin/pimote.js start",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint && eslint . --cache",
