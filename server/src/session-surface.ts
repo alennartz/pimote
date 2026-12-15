@@ -210,7 +210,7 @@ type NativeSessionExtras = Pick<
   | 'recallUserMessage'
   | 'dequeueSteeringMessage'
   | 'expandPromptText'
-  | 'enableUserMessageAuthors'
+  | 'setUserMessageAuthors'
   | 'extensionRunner'
   | 'resourceLoader'
   | 'promptTemplates'
@@ -771,13 +771,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       : undefined;
 
   const chatPresence =
-    chat && native.enableUserMessageAuthors && appendCustomEntry
+    chat && native.setUserMessageAuthors && appendCustomEntry
       ? new SessionChatPresence(
-          manager.getEntries(),
-          (change) => {
-            appendCustomEntry(CHAT_SHARED, change, { persist: true });
-          },
-          native.enableUserMessageAuthors.bind(native),
+          manager.getEntries().some((entry) => entry.type === 'custom' && entry.customType === CHAT_SHARED),
+          () => appendCustomEntry(CHAT_SHARED, true, { persist: true }),
+          native.setUserMessageAuthors.bind(native),
         )
       : undefined;
   function refreshChatPresence(): void {
