@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { rejects } from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -46,7 +46,7 @@ function install(root, version, overrides) {
 }
 
 function fixture(options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'pimote update '));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pimote update ')));
   dirs.push(dir);
   const root = join(dir, 'portable');
   const state = join(dir, 'state');
