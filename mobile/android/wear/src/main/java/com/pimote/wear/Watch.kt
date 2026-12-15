@@ -22,7 +22,7 @@ data class Item(
 sealed interface Page {
     data class Login(val host: String, val profile: String) : Page
     data class Loading(val label: String) : Page
-    data class Queue(val summary: Summary, val item: Item?, val skipped: Int) : Page
+    data class Queue(val summary: Summary, val item: Item?, val skipped: Int, val answered: Int = 0) : Page
     data object Offline : Page
 }
 

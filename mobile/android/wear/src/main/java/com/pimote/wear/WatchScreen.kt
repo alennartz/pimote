@@ -145,6 +145,8 @@ private fun Queue(
             if (page.skipped > 0) {
                 heading("${page.skipped} skipped", "This pass")
                 command("Revisit", Tone.Primary, run = watch::revisit)
+            } else if (page.answered > 0) {
+                heading("Waiting for others", "Answered")
             } else {
                 heading("All caught up", "Pimote")
                 counts(page.summary, done = false)
@@ -179,7 +181,7 @@ private fun Queue(
                     session(current, act, reply)
                     if (current.canArchive) command("Archive session") { archiving = true }
                     command("Skip") { act(Action.Skip) }
-                    if (current.key.requestId == null) command("Your last message") {
+                    if (current.key.requestId == null && (current.canReply || current.canArchive)) command("Your last message") {
                         reading = true
                         if (current.previous == null) act(Action.Previous)
                     }

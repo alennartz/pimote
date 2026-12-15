@@ -37,11 +37,16 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
     private var opening = false
     private var invalid = false
     private var archiveFailed = false
+    private var unanswered = false
     override fun takeArchiveFailure(): Boolean = archiveFailed.also { archiveFailed = false }
 
     private fun event(frame: JSONObject) {
         when (frame.string("type")) {
-            "rotation_changed", "rotation_archives" -> invalidations.trySend(Unit)
+            "rotation_changed", "rotation_archives", "user_sessions_changed" -> invalidations.trySend(Unit)
+            "session_replaced" -> if (frame.string("oldSessionId") == attached?.id) {
+                invalid = true
+                invalidations.trySend(Unit)
+            }
             "rotation_error" -> {
                 archiveFailed = true
                 invalidations.trySend(Unit)
@@ -50,7 +55,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
                 when (frame.string("type")) {
                     "transcript_sync" -> {
                         baseline = frame
-                        invalid = !frame.has("window")
+                        invalid = !opening || !frame.has("window")
                     }
                     "extension_ui_request" -> {
                         if (frame.string("method") !in listOf("select", "confirm", "input", "editor")) return
@@ -60,7 +65,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
                         dialogs.remove(frame.getString("requestId"))
                         invalid = true
                     }
-                    "agent_start", "agent_end", "session_closed", "session_replaced" -> invalid = true
+                    "agent_start", "agent_end", "session_closed" -> invalid = true
                     else -> return
                 }
                 if (!opening) invalidations.trySend(Unit)
@@ -96,21 +101,44 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
     }
 
     override suspend fun open(row: Row): Item {
-        if (attached != row || invalid) {
+        if (!matches(row)) {
             release()
             attached = row
+            invalid = false
+            unanswered = false
             opening = true
             try {
                 wire.request("open_session", row.id) {
                     put("workspacePath", row.path)
                     put("transcript", JSONObject().put("initial", previousQuery("assistant")))
                 }
+                val sync = baseline ?: throw CommandRejected()
+                val window = sync.getJSONObject("window")
+                val anchor = window.string("anchorId")
+                if (dialogs.isEmpty() && anchor != null && window.optBoolean("hasNewer")) {
+                    val leaf = sync.string("leafId")
+                    unanswered = previousUser(row.id, leaf, null) != previousUser(row.id, leaf, anchor)
+                }
+            } catch (e: CommandRejected) {
+                baseline = null
+                throw e
             } finally {
                 opening = false
             }
         }
+        if (baseline == null) throw CommandRejected()
         return current(row)
     }
+
+    private fun matches(row: Row) = !invalid && attached?.copy(taskToken = row.taskToken) == row
+
+    // An interrupted turn can leave a newer user message after the last assistant row.
+    private suspend fun previousUser(session: String, leaf: String?, before: String?): String? =
+        wire.request("get_transcript_window", session) {
+            val query = previousQuery("user").put("leafId", leaf)
+            query.getJSONObject("anchor").put("entryId", before)
+            put("query", query)
+        }.string("anchorId")
 
     private fun current(row: Row): Item {
         val sync = checkNotNull(baseline)
@@ -126,6 +154,8 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             return Item(key, row.workspace, title, row.done, dialog.getString("title"),
                 List(options.length()) { options.getString(it) }, canReply = dialog.optBoolean("allowCustomAnswer"))
         }
+        if (unanswered) return Item(key, row.workspace, title, row.done,
+            "No reply to the latest message. Check your phone.", canReply = false, canArchive = row.done)
         if ((sync.optJSONObject("chat")?.optJSONArray("pending")?.length() ?: 0) > 0) {
             return Item(key, row.workspace, title, row.done, "Messages are pending. Check the chat on your phone.", canReply = false)
         }
@@ -133,7 +163,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
         val assistant = window.message(window.string("anchorId"))
         val text = assistant?.text().orEmpty()
         return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the session on your phone." },
-            canReply = !state.optBoolean("isStreaming"), canArchive = row.done && text.isNotBlank(),
+            canReply = !state.optBoolean("isStreaming"), canArchive = row.done,
             deferred = assistant?.optBoolean("deferred") == true)
     }
 
@@ -156,7 +186,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
     override suspend fun submit(item: Item, action: Action) {
         val id = item.key.sessionId
         val row = rotation().firstOrNull { it.id == id } ?: throw StaleDecision()
-        if (attached != row || invalid || current(row).key != item.key) throw StaleDecision()
+        if (!matches(row) || baseline == null || current(row).key != item.key) throw StaleDecision()
         val dialog = dialogs.values.firstOrNull()
         when {
             dialog != null -> wire.request("extension_ui_response", id) {

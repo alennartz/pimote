@@ -2,6 +2,8 @@ package com.pimote.wear
 
 import android.app.Application
 import android.os.Bundle
+import android.hardware.display.DisplayManager
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -14,7 +16,8 @@ import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
+    private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private val watch by viewModels<WatchModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,10 +27,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        watch.start()
+        displays.registerDisplayListener(this, null)
+        updateDisplay()
     }
 
+    // Wear can keep the activity started while the display dozes.
+    private fun updateDisplay() {
+        if (displays.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON) watch.start() else watch.stop()
+    }
+
+    override fun onDisplayChanged(displayId: Int) {
+        if (displayId == Display.DEFAULT_DISPLAY) updateDisplay()
+    }
+    override fun onDisplayAdded(displayId: Int) = Unit
+    override fun onDisplayRemoved(displayId: Int) = Unit
+
     override fun onStop() {
+        displays.unregisterDisplayListener(this)
         watch.stop()
         super.onStop()
     }
@@ -48,7 +64,8 @@ class WearApp : Application() {
     }
 
     suspend fun summary(): Summary? = withContext(Dispatchers.IO.limitedParallelism(1)) {
-        val credentials = auth.credentials() ?: return@withContext null
+        val credentials = auth.credentials(refreshDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4))
+            ?: return@withContext null
         try {
             sessionsFor(this, credentials).rotation().summary()
         } finally {

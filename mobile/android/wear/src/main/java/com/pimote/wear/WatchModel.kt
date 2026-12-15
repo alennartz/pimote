@@ -18,6 +18,7 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
     private var queue: QueueController? = null
 
     fun start() {
+        if (foreground) return
         foreground = true
         if (access?.isActive != true && state.value.page !is Page.Login) retry()
     }

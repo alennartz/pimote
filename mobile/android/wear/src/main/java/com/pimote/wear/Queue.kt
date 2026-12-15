@@ -28,6 +28,7 @@ interface QueueController {
 
 class Pass {
     internal val skipped = mutableMapOf<String, String>()
+    internal val answered = mutableMapOf<String, String>()
     internal var current: Decision? = null
 }
 
@@ -56,10 +57,18 @@ private class Rotation(
         val failed = source.takeArchiveFailure()
         val revisions = rows.associate { it.id to it.revision }
         pass.skipped.entries.removeAll { revisions[it.key] != it.value }
-        val remaining = rows.filterNot { pass.skipped[it.id] == it.revision }
+        pass.answered.entries.removeAll { revisions[it.key] != it.value }
+        val remaining = rows.filterNot { it.id in pass.skipped || it.id in pass.answered }
         val next = remaining.find { it.id == pass.current?.sessionId && it.revision == pass.current?.revision }
             ?: remaining.firstOrNull()
-        val selected = next?.let { source.open(it) }
+        val selected = next?.let { row ->
+            try {
+                source.open(row)
+            } catch (_: CommandRejected) {
+                Item(Decision(row.id, row.revision), row.workspace, null, row.done,
+                    "Couldn’t open this session. Skip it or check your phone.", canReply = false)
+            }
+        }
         if (next == null) source.release()
         val existing = item
         val shown = if (selected != null && existing != null && existing.key == selected.key) {
@@ -68,7 +77,7 @@ private class Rotation(
                 deferred = selected.deferred && existing.deferred)
         } else selected
         pass.current = shown?.key
-        state.value = WatchState(Page.Queue(rows.summary(), shown, pass.skipped.size),
+        state.value = WatchState(Page.Queue(rows.summary(), shown, pass.skipped.size, pass.answered.size),
             notice = if (failed) "Archive failed. Check Pimote on your phone." else notice)
     }
 
@@ -98,7 +107,8 @@ private class Rotation(
                         }
                         else -> {
                             if (action != Action.Skip) source.submit(target, action)
-                            if (action != Action.Archive) pass.skipped[key.sessionId] = key.revision
+                            if (action == Action.Skip) pass.skipped[key.sessionId] = key.revision
+                            else if (action != Action.Archive) pass.answered[key.sessionId] = key.revision
                             pass.current = null
                             refresh()
                         }

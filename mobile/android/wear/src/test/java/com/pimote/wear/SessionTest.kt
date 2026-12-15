@@ -5,6 +5,8 @@ import com.pimote.android.net.WsTransport.Event
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -80,13 +82,50 @@ class SessionTest {
         assertEquals(2, server.writes.size)
     }
 
+    @Test fun `a detached session and a replacement both invalidate the watch even without rotation events`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        remote.open(remote.rotation().first())
+        server.push("""{"type":"user_sessions_changed","sessions":[]}""")
+        withTimeout(1_000) { remote.changes.first() }
+        server.push("""{"type":"session_replaced","oldSessionId":"s","newSessionId":"replacement"}""")
+        withTimeout(1_000) { remote.changes.first() }
+    }
+
+    @Test fun `interrupted user turns cannot show an earlier answer and tool-only Done can be archived`() = runTest {
+        val server = Server().apply { newer = true }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val interrupted = remote.open(remote.rotation().last())
+        assertNotEquals("Implemented", interrupted.text)
+        assertFalse(interrupted.canReply)
+        server.newer = false
+        server.assistantText = ""
+        server.revision = "tools only"
+        val done = remote.open(remote.rotation().last())
+        assertTrue(done.canArchive)
+    }
+
+    @Test fun `changing sibling task token does not reconnect or replace this decision`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val row = remote.rotation().last()
+        val before = remote.open(row)
+        assertEquals(before, remote.open(row.copy(taskToken = "updated")))
+        assertEquals(1, server.connections)
+    }
+
     private class Server : WsTransport {
+        var assistantText = "Implemented"
+        var newer = false
+        var connections = 0
+        lateinit var push: (String) -> Unit
         var method = "select"
         var pending = false
         val writes = mutableListOf<JSONObject>()
         var revision = "b"
         override fun open(url: String): WsTransport.Connection = object : WsTransport.Connection {
             val frames = Channel<Event>(Channel.UNLIMITED).apply { trySend(Event.Open) }
+            init { connections++; push = ::emit }
             override val events = frames.receiveAsFlow()
             override fun close(code: Int, reason: String?) { frames.close() }
             private fun emit(frame: String) { frames.trySend(Event.TextMessage(frame)) }
@@ -105,12 +144,16 @@ class SessionTest {
                         val window = command.getJSONObject("transcript").getJSONObject("initial")
                         assertEquals(1, window.getInt("count"))
                         assertEquals("assistant", window.getJSONObject("anchor").getString("role"))
-                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","entries":[
-                            {"id":"msg","message":{"role":"assistant","deferred":true,"content":[{"type":"text","text":"Implemented"}]}},
+                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","hasNewer":$newer,"entries":[
+                            {"id":"msg","message":{"role":"assistant","deferred":true,"content":[{"type":"text","text":"$assistantText"}]}},
                             {"id":"tail","message":{"role":"toolResult","content":[{"type":"text","text":"tool"}]}}
                         ]}}""")
                         if (session == "s") emit("""{"type":"event_batch","events":[{"type":"extension_ui_request","sessionId":"s","requestId":"ask","method":"$method","question":{"voteCount":0},"title":"Where?","options":["North","South"],"allowCustomAnswer":true}]}""")
                         JSONObject().put("sessionId", session)
+                    }
+                    "get_transcript_window" -> {
+                        val before = command.getJSONObject("query").getJSONObject("anchor").has("entryId")
+                        JSONObject().put("anchorId", if (before) "old-user" else "new-user")
                     }
                     "get_entry_content" -> JSONObject("""{"entries":[{"id":"msg","message":{"role":"assistant","content":[{"type":"text","text":"Implemented the feature"}]}}]}""")
                     else -> { writes.add(command); null }

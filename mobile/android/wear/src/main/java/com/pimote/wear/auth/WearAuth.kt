@@ -115,11 +115,11 @@ class WearAuth internal constructor(
 
     suspend fun signOut() = safely("Could not sign out.") { lock.withLock { replace(null) } }
 
-    suspend fun credentials(): Credentials? = credentials(force = false)
+    suspend fun credentials(refreshDeadline: Long? = null): Credentials? = credentials(force = false, refreshDeadline)
 
     suspend fun refresh(): Credentials? = credentials(force = true)
 
-    private suspend fun credentials(force: Boolean): Credentials? {
+    private suspend fun credentials(force: Boolean, refreshDeadline: Long? = null): Credentials? {
         val before = revision
         return safely("Could not refresh sign-in. Try again.") {
             lock.withLock {
@@ -135,7 +135,7 @@ class WearAuth internal constructor(
                         .add("refresh_token", refresh).add("client_id", grant.required("client_id"))
                         .add("resource", "https://$host/").build()
                     val issued = try {
-                        json(endpoint(grant, "token_endpoint"), form)
+                        json(endpoint(grant, "token_endpoint"), form, refreshDeadline)
                     } catch (_: RejectedGrant) {
                         replace(null)
                         return@withLock null
@@ -171,9 +171,11 @@ class WearAuth internal constructor(
 
     private class RejectedGrant : Exception()
 
-    private fun json(url: HttpUrl, body: RequestBody? = null): JSONObject {
+    private fun json(url: HttpUrl, body: RequestBody? = null, deadline: Long? = null): JSONObject {
         val request = Request.Builder().url(url).apply { if (body != null) post(body) }.build()
-        return http.newCall(request).execute().use { response ->
+        val call = http.newCall(request)
+        if (deadline != null) call.timeout().deadlineNanoTime(deadline)
+        return call.execute().use { response ->
             if (response.code == 401 || response.code == 403) throw RejectedGrant()
             check(response.isSuccessful || response.code == 400)
             check(!response.body.source().request(64 * 1024L + 1))

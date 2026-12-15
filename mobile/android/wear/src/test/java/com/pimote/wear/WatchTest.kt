@@ -48,17 +48,44 @@ class WatchTest {
         assertEquals(done, watch.queue().item)
     }
 
+    @Test fun `waiting for shared votes does not turn my answer into a skip`() = runTest {
+        val remote = FakeQueue(question).apply { waitForOthers = true }
+        val watch = startQueue(backgroundScope, remote)
+        runCurrent()
+        watch.act(first, Action.Choose(1))
+        runCurrent()
+        assertEquals(0, watch.queue().skipped)
+        assertNull(watch.queue().item)
+        assertEquals(1, watch.queue().answered)
+    }
+
+    @Test fun `a session that cannot be opened can still be skipped`() = runTest {
+        val remote = FakeQueue(question, done).apply { inaccessible = first.sessionId }
+        val watch = startQueue(backgroundScope, remote)
+        runCurrent()
+        val unavailable = requireNotNull(watch.queue().item)
+        assertFalse(unavailable.canReply)
+        watch.act(unavailable.key, Action.Skip)
+        runCurrent()
+        assertEquals(done, watch.queue().item)
+    }
+
     private fun QueueController.queue() = state.value.page as Page.Queue
 
     private class FakeQueue(vararg initial: Item) : QueueSource {
+        var waitForOthers = false
+        var inaccessible: String? = null
         val items = MutableStateFlow(initial.toList())
         override val changes = items
         val sent = mutableListOf<Pair<Decision, Action>>()
         override suspend fun rotation() = items.value.map { Row(it.key.sessionId, it.key.revision, it.workspace, it.done) }
-        override suspend fun open(row: Row) = items.value.first { it.key.sessionId == row.id }
+        override suspend fun open(row: Row): Item {
+            if (row.id == inaccessible) throw CommandRejected()
+            return items.value.first { it.key.sessionId == row.id }
+        }
         override suspend fun submit(item: Item, action: Action) {
             sent += item.key to action
-            items.value = items.value - item
+            if (!waitForOthers) items.value = items.value - item
         }
         override suspend fun read(item: Item, previous: Boolean) = error("not expected")
     }
