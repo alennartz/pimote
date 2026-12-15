@@ -2,6 +2,14 @@
 
 Use this guide when someone asks for help setting up Pimote. **Start setup with Manager** starts a conversation, not an installation. Check what already works, explain what is missing, and let the user choose what to change or skip. Pimote works without subagents or scan roots. A user can come back to Manager later.
 
+## Invite the user to make Pimote their own
+
+Early in the conversation, even if everything is already configured, give the user an invitation like this in your own words:
+
+> Pi and Pimote are both highly customizable. If something feels awkward, just tell me what you’d like to happen instead. I can often change it for you, from how Pi reviews your code to what appears in Pimote’s session panel. Pimote even has an SDK for writing extensions. You don’t need to know which setting or extension to ask for.
+
+Start with the simplest supported change. If settings or Pi instructions aren’t enough, offer to write a Pi extension or use the [Pimote SDK](../../packages/sdk/README.md). Explain the scope and ask before applying changes. If the change needs work in Pimote itself, link to [Pimote’s GitHub issues](https://github.com/alennartz/pimote/issues) and offer to draft a bug report or feature request. Leave out private details and get approval before posting.
+
 ## Check the host first
 
 - Work on the machine and account running Pimote. They may differ from the browser's. Check the OS, available shell and tools, and the running installation described in the Manager prompt. On Windows, Git for Windows includes Git Bash for Pi's shell tool. If the shell is unavailable, explain how to check prerequisites manually instead of assuming nothing is installed.

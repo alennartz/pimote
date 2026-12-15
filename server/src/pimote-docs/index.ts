@@ -97,7 +97,7 @@ export function registerManagerDocs(pi: ExtensionAPI): void {
   const install = installationInfo();
   const guidance = [
     pimoteDocsSection(),
-    `- ${join(PACKAGE_ROOT, 'docs/shipped/onboarding.md')}: When asked to get started with Pimote, read this first. Check prerequisites, offer the full global my-pi package for subagents (verify in a fresh session), and help find repositories and choose scan roots. Each step is optional; ask before changes.`,
+    `- ${join(PACKAGE_ROOT, 'docs/shipped/onboarding.md')}: When asked to get started with Pimote, read this first. Invite users to ask you to customize Pi and Pimote, even if setup is complete. Check prerequisites, offer the full global my-pi package for subagents (verify in a fresh session), and help find repositories and choose scan roots. Each step is optional; ask before changes.`,
     `- ${join(PACKAGE_ROOT, 'docs/shipped/updates.md')}: Read before Pimote maintenance, updates or migration. Ask before changing or restarting the installation.`,
     `Running Pimote: ${JSON.stringify(install)}. Native config: ${PIMOTE_CONFIG_PATH}.`,
   ];
