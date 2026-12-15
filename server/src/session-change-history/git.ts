@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, open, readlink, realpath, rm, stat, writeFile } 
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { TextDecoder } from 'node:util';
+import { debuglog, TextDecoder } from 'node:util';
 import type { WorkspaceRegistry } from '../workspace-registry.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
@@ -29,6 +29,7 @@ export type GitObservation = { readonly kind: 'available'; readonly tree: string
 
 export type GitDiscovery<T> = { readonly kind: 'found'; readonly value: T } | { readonly kind: 'none' } | { readonly kind: 'unavailable' };
 
+const debug = debuglog('pimote-history');
 const MAX_CONTENT_BYTES = 10 * 1024 * 1024;
 /** Upper bound on in-memory blob bytes retained during one capture so missing
  *  blobs do not need a second disk read while keeping memory bounded. */
@@ -779,6 +780,7 @@ export async function matchingWorktreePaths(checkout: Checkout, paths: ReadonlyS
 async function captureSnapshot(checkout: Checkout, previous?: CheckoutSnapshot, dirty?: ReadonlySet<string>): Promise<CheckoutSnapshot | undefined> {
   const current = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
   if (current.kind !== 'found' || !sameCheckout(checkout, current.value)) {
+    debug('Checkout identity not confirmed before capture: %s', current.kind);
     return;
   }
   const gitMarkerBefore = await fileInfo(join(checkout.checkoutPath, '.git'));
@@ -786,14 +788,18 @@ async function captureSnapshot(checkout: Checkout, previous?: CheckoutSnapshot, 
     return;
   }
   const snapshot = await scanCheckout(checkout, previous, dirty);
-  return (await verifyCheckoutUnchanged(checkout, gitMarkerBefore)) ? snapshot : undefined;
+  if (await verifyCheckoutUnchanged(checkout, gitMarkerBefore)) {
+    return snapshot;
+  }
+  debug('Checkout identity changed during capture');
 }
 
 /** Capture one checkout without modifying its index, refs, or files. */
 export async function captureCheckout(checkout: Checkout): Promise<GitObservation> {
   try {
     return (await captureSnapshot(checkout))?.observation ?? { kind: 'unavailable' };
-  } catch {
+  } catch (error) {
+    debug('Could not capture Git tree: %s', error);
     return { kind: 'unavailable' };
   }
 }
