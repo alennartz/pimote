@@ -14,23 +14,26 @@ class WatchTest {
     private val question = Item(first, "work", "Coffee", false, "Which?", listOf("Tea", "Coffee"))
     private val done = Item(last, "work", "Payment", true, "Ready", canArchive = true)
 
-    @Test fun `skip is local and only lasts for this revision, cleared decisions advance`() = runTest {
+    @Test fun `Next cycles through every item without mutating the rotation and Park removes it everywhere`() = runTest {
         val remote = FakeQueue(question, done)
         val watch = startQueue(backgroundScope, remote)
         runCurrent()
         assertEquals(question, watch.queue().item)
-        watch.act(first, Action.Skip)
+        watch.act(first, Action.Next)
         runCurrent()
         assertEquals(done, watch.queue().item)
+        watch.act(last, Action.Next)
+        runCurrent()
+        assertEquals(question, watch.queue().item)
+        assertTrue(remote.sent.isEmpty())
+        watch.act(first, Action.Park)
+        runCurrent()
+        assertEquals(done, watch.queue().item)
+        assertEquals(0, watch.queue().summary.waiting)
         watch.act(last, Action.Archive)
         runCurrent()
         assertNull(watch.queue().item)
-        assertEquals(1, watch.queue().skipped)
-        val updated = question.copy(key = first.copy(revision = "new"))
-        remote.items.value = listOf(updated)
-        runCurrent()
-        assertEquals(updated, watch.queue().item)
-        assertEquals(listOf(last to Action.Archive), remote.sent)
+        assertEquals(listOf(first to Action.Park, last to Action.Archive), remote.sent)
     }
 
     @Test fun `a late dictation cannot answer a replacement question, and double taps submit once`() = runTest {
@@ -48,24 +51,25 @@ class WatchTest {
         assertEquals(done, watch.queue().item)
     }
 
-    @Test fun `waiting for shared votes does not turn my answer into a skip`() = runTest {
-        val remote = FakeQueue(question).apply { waitForOthers = true }
+    @Test fun `a pending shared vote remains in rotation until the server resolves it`() = runTest {
+        val remote = FakeQueue(question, done).apply { waitForOthers = true }
         val watch = startQueue(backgroundScope, remote)
         runCurrent()
         watch.act(first, Action.Choose(1))
         runCurrent()
-        assertEquals(0, watch.queue().skipped)
-        assertNull(watch.queue().item)
-        assertEquals(1, watch.queue().answered)
+        assertEquals(done, watch.queue().item)
+        watch.act(last, Action.Next)
+        runCurrent()
+        assertEquals(question, watch.queue().item)
     }
 
-    @Test fun `a session that cannot be opened can still be skipped`() = runTest {
+    @Test fun `Next works even if the current session cannot be opened`() = runTest {
         val remote = FakeQueue(question, done).apply { inaccessible = first.sessionId }
         val watch = startQueue(backgroundScope, remote)
         runCurrent()
         val unavailable = requireNotNull(watch.queue().item)
         assertFalse(unavailable.canReply)
-        watch.act(unavailable.key, Action.Skip)
+        watch.act(unavailable.key, Action.Next)
         runCurrent()
         assertEquals(done, watch.queue().item)
     }

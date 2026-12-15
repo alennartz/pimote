@@ -91,17 +91,9 @@ private fun Queue(
 ) {
     val current = page.item
     if (current == null) {
-        val refresh = if (page.skipped > 0) PrimaryAction("Revisit", run = watch::revisit)
-            else PrimaryAction("Refresh", run = watch::retry)
-        WatchList(notice, refresh) {
-            when {
-                page.skipped > 0 -> heading("${page.skipped} skipped", "This pass")
-                page.answered > 0 -> heading("Waiting for others", "Answered")
-                else -> {
-                    heading("All caught up", "Pimote")
-                    counts(page.summary, done = false)
-                }
-            }
+        WatchList(notice, PrimaryAction("Refresh", run = watch::retry)) {
+            heading("All caught up", "Pimote")
+            counts(page.summary, done = false)
             command("Sign out", Tone.Quiet, run = signOut)
         }
         return
@@ -133,7 +125,6 @@ private fun Queue(
                         reading = true
                         if (current.previous == null) act(Action.Previous)
                     }
-                    if (page.skipped > 0) command("Revisit skipped", run = watch::revisit)
                     command("Sign out", Tone.Quiet, run = signOut)
                 }
             }
@@ -142,17 +133,20 @@ private fun Queue(
                     current.canReply -> PrimaryAction(if (current.options.isEmpty()) "Reply" else "Answer", voice = true) {
                         reply(current.key, true)
                     }
-                    else -> PrimaryAction("Skip") { act(Action.Skip) }
+                    page.hasNext -> PrimaryAction("Next") { act(Action.Next) }
+                    current.canPark -> PrimaryAction("Park", gesture = false) { act(Action.Park) }
+                    else -> PrimaryAction("Retry", run = watch::retry)
                 }
                 WatchList(notice, primary) {
                     counts(page.summary, current.done)
                     session(current, act)
+                    if (current.canPark && (current.canReply || page.hasNext)) command("Park") { act(Action.Park) }
                     if (current.canArchive) command("Archive session") { archiving = true }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
                             if (current.canReply) {
                                 Tool(R.drawable.ic_keyboard, "Type reply") { reply(current.key, false) }
-                                Tool(R.drawable.ic_skip, "Skip") { act(Action.Skip) }
+                                if (page.hasNext) Tool(R.drawable.ic_next, "Next") { act(Action.Next) }
                             }
                             Tool(R.drawable.ic_more, "More actions") { more = true }
                         }

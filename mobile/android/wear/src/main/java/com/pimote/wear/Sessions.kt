@@ -189,6 +189,10 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
         if (!matches(row) || baseline == null || current(row).key != item.key) throw StaleDecision()
         val dialog = dialogs.values.firstOrNull()
         when {
+            action == Action.Park && item.canPark -> wire.request("rotation_action") {
+                put("action", JSONObject().put("op", "park").put("sessionId", id)
+                    .put("park", JSONObject().put("kind", "manual")))
+            }
             dialog != null -> wire.request("extension_ui_response", id) {
                 put("requestId", item.key.requestId)
                 if (dialog.has("question")) {

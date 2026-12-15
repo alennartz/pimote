@@ -12,6 +12,19 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class SessionTest {
+    @Test fun `manual Park uses the profile rotation and never responds to a pending question`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val item = remote.open(remote.rotation().first())
+        remote.submit(item, Action.Park)
+        val command = server.writes.single()
+        assertEquals("rotation_action", command.getString("type"))
+        val park = command.getJSONObject("action")
+        assertEquals("park", park.getString("op"))
+        assertEquals("s", park.getString("sessionId"))
+        assertEquals("manual", park.getJSONObject("park").getString("kind"))
+    }
+
     @Test fun `a pending question overrides tool history and is answered as a vote`() = runTest {
         val server = Server()
         val remote = sessions(backgroundScope, server, "https://example.org", "alex")

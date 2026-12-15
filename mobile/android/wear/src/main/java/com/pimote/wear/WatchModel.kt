@@ -14,7 +14,6 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
     private var access: Job? = null
     private var live: Job? = null
     private var login = Page.Login(app.getString(R.string.host), "default")
-    private var pass = Pass()
 
     fun start() {
         if (foreground) return
@@ -38,7 +37,6 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
     private fun changeAccess(label: String, change: suspend () -> Unit) {
         if (access?.isActive == true) return
         live?.cancel()
-        pass = Pass()
         queue.reset(WatchState(Page.Loading(label)))
         access = viewModelScope.launch {
             try {
@@ -70,7 +68,8 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
                     login = Page.Login(credentials.host, credentials.profile)
                     coroutineScope {
                         val scope = CoroutineScope(coroutineContext + worker)
-                        val controller = startQueue(scope, app.sessionsFor(scope, credentials), pass)
+                        val selected = (state.value.page as? Page.Queue)?.item?.key
+                        val controller = startQueue(scope, app.sessionsFor(scope, credentials), selected)
                         controller.state.collect {
                             if (it.page is Page.Queue) {
                                 app.complication.publish(it.page.summary)
@@ -103,6 +102,5 @@ class WatchModel(application: android.app.Application) : AndroidViewModel(applic
         }
     }
 
-    override fun revisit() { queue.revisit() }
     override fun act(key: Decision, action: Action) { queue.act(key, action) }
 }

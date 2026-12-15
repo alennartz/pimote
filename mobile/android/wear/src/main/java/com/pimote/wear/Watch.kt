@@ -15,6 +15,7 @@ data class Item(
     val options: List<String> = emptyList(),
     val canReply: Boolean = true,
     val canArchive: Boolean = false,
+    val canPark: Boolean = true,
     val deferred: Boolean = false,
     val previous: String? = null,
 )
@@ -22,7 +23,9 @@ data class Item(
 sealed interface Page {
     data class Login(val host: String, val profile: String) : Page
     data class Loading(val label: String) : Page
-    data class Queue(val summary: Summary, val item: Item?, val skipped: Int, val answered: Int = 0) : Page
+    data class Queue(val summary: Summary, val item: Item?) : Page {
+        val hasNext get() = summary.waiting + summary.done > 1
+    }
     data object Offline : Page
 }
 
@@ -38,7 +41,8 @@ sealed interface Action {
     data class Choose(val index: Int) : Action
     data class Reply(val text: String) : Action
     data object Archive : Action
-    data object Skip : Action
+    data object Next : Action
+    data object Park : Action
     data object Expand : Action
     data object Previous : Action
 }
@@ -48,6 +52,5 @@ interface Watch {
     fun signIn(host: String, profile: String)
     fun signOut()
     fun retry()
-    fun revisit()
     fun act(key: Decision, action: Action)
 }

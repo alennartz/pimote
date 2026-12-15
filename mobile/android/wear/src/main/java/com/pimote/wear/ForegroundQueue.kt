@@ -39,8 +39,6 @@ internal class ForegroundQueue {
         reset(WatchState(queue ?: Page.Offline, notice = notice, offline = true))
     }
 
-    fun revisit() { live?.revisit() }
-
     fun act(key: Decision, action: Action) {
         val controller = live
         if (controller == null) {

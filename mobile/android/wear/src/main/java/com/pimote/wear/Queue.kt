@@ -22,23 +22,16 @@ interface QueueSource {
 
 interface QueueController {
     val state: StateFlow<WatchState>
-    fun revisit()
     fun act(key: Decision, action: Action)
 }
 
-class Pass {
-    internal val skipped = mutableMapOf<String, String>()
-    internal val answered = mutableMapOf<String, String>()
-    internal var current: Decision? = null
-}
-
-fun startQueue(scope: CoroutineScope, source: QueueSource, pass: Pass = Pass()): QueueController =
-    Rotation(scope, source, pass)
+fun startQueue(scope: CoroutineScope, source: QueueSource, selected: Decision? = null): QueueController =
+    Rotation(scope, source, selected)
 
 private class Rotation(
     private val scope: CoroutineScope,
     private val source: QueueSource,
-    private val pass: Pass,
+    private var selected: Decision?,
 ) : QueueController {
     override val state = MutableStateFlow(WatchState(Page.Loading("Checking queue")))
     private val lock = Mutex()
@@ -52,41 +45,29 @@ private class Rotation(
         }
     }
 
-    private suspend fun refresh(notice: String? = null) {
+    private suspend fun refresh(notice: String? = null, advance: Boolean = false) {
         val rows = source.rotation()
         val failed = source.takeArchiveFailure()
-        val revisions = rows.associate { it.id to it.revision }
-        pass.skipped.entries.removeAll { revisions[it.key] != it.value }
-        pass.answered.entries.removeAll { revisions[it.key] != it.value }
-        val remaining = rows.filterNot { it.id in pass.skipped || it.id in pass.answered }
-        val next = remaining.find { it.id == pass.current?.sessionId && it.revision == pass.current?.revision }
-            ?: remaining.firstOrNull()
-        val selected = next?.let { row ->
+        val index = rows.indexOfFirst { it.id == selected?.sessionId && it.revision == selected?.revision }
+        val next = rows.getOrNull(if (advance) index + 1 else index) ?: rows.firstOrNull()
+        val loaded = next?.let { row ->
             try {
                 source.open(row)
             } catch (_: CommandRejected) {
                 Item(Decision(row.id, row.revision), row.workspace, null, row.done,
-                    "Couldn’t open this session. Skip it or check your phone.", canReply = false)
+                    "Couldn’t open this session. Check your phone.", canReply = false, canPark = false)
             }
         }
         if (next == null) source.release()
         val existing = item
-        val shown = if (selected != null && existing != null && existing.key == selected.key) {
-            selected.copy(previous = existing.previous,
-                text = if (selected.deferred && !existing.deferred) existing.text else selected.text,
-                deferred = selected.deferred && existing.deferred)
-        } else selected
-        pass.current = shown?.key
-        state.value = WatchState(Page.Queue(rows.summary(), shown, pass.skipped.size, pass.answered.size),
+        val shown = if (loaded != null && existing != null && existing.key == loaded.key) {
+            loaded.copy(previous = existing.previous,
+                text = if (loaded.deferred && !existing.deferred) existing.text else loaded.text,
+                deferred = loaded.deferred && existing.deferred)
+        } else loaded
+        selected = shown?.key
+        state.value = WatchState(Page.Queue(rows.summary(), shown),
             notice = if (failed) "Archive failed. Check Pimote on your phone." else notice)
-    }
-
-    override fun revisit() {
-        scope.launch { lock.withLock {
-            pass.skipped.clear()
-            pass.current = null
-            refresh()
-        } }
     }
 
     override fun act(key: Decision, action: Action) {
@@ -106,11 +87,8 @@ private class Rotation(
                             state.value = WatchState((state.value.page as Page.Queue).copy(item = updated))
                         }
                         else -> {
-                            if (action != Action.Skip) source.submit(target, action)
-                            if (action == Action.Skip) pass.skipped[key.sessionId] = key.revision
-                            else if (action != Action.Archive) pass.answered[key.sessionId] = key.revision
-                            pass.current = null
-                            refresh()
+                            if (action != Action.Next) source.submit(target, action)
+                            refresh(advance = true)
                         }
                     }
                 } catch (_: StaleDecision) {
@@ -125,8 +103,9 @@ private class Rotation(
 
 private fun Item.allows(action: Action) = when (action) {
     Action.Archive -> canArchive && done
+    Action.Park -> canPark
     Action.Expand -> deferred
-    Action.Previous, Action.Skip -> true
+    Action.Previous, Action.Next -> true
     is Action.Choose -> action.index in options.indices && key.requestId != null
     is Action.Reply -> canReply && action.text.isNotBlank()
 }

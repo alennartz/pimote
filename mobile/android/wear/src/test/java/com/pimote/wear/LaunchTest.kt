@@ -28,11 +28,10 @@ class LaunchTest {
     @Test fun voiceReplyScrollsIntoViewAtTheEndAndOpensSystemSpeechDirectly() {
         val item = Item(Decision("session", "v1"), "Pimote", "Question", false, "Long reply. ".repeat(200))
         val watch = object : Watch {
-            override val state = MutableStateFlow(WatchState(Page.Queue(Summary(1, 0, "Pimote"), item, 0)))
+            override val state = MutableStateFlow(WatchState(Page.Queue(Summary(1, 0, "Pimote"), item)))
             override fun signIn(host: String, profile: String) = error("Unexpected login")
             override fun signOut() = error("Unexpected sign out")
             override fun retry() = error("Unexpected retry")
-            override fun revisit() = error("Unexpected revisit")
             override fun act(key: Decision, action: Action) = error("No speech result yet")
         }
         screen.runOnUiThread { screen.activity.setContent { WatchScreen(watch) } }
