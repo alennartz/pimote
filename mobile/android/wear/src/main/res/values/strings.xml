@@ -3,4 +3,8 @@
     <string name="tile_label">Pimote queue</string>
     <string name="tile_description">See waiting and done counts and the next workspace.</string>
     <string name="open_queue">Open Pimote queue</string>
+    <plurals name="open_queue_count">
+        <item quantity="one">Open Pimote queue. %1$d session waiting or done.</item>
+        <item quantity="other">Open Pimote queue. %1$d sessions waiting or done.</item>
+    </plurals>
 </resources>
