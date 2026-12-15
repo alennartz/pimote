@@ -119,6 +119,7 @@ private fun count(label: String, value: Int, color: LayoutColor, width: Int) = c
     width = dp(width * 0.4f),
 )
 
+@androidx.annotation.OptIn(androidx.wear.protolayout.expression.ProtoLayoutExperimental::class)
 private fun text(value: String, size: Float, color: LayoutColor) = basicText(
     value.layoutString,
     fontStyle(size, color = color, weight = FONT_WEIGHT_MEDIUM),

@@ -1,0 +1,123 @@
+package com.pimote.wear
+
+import com.pimote.android.net.WsTransport
+import com.pimote.android.net.WsTransport.Event
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class SessionTest {
+    @Test fun `a pending question overrides tool history and is answered as a vote`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val rows = remote.rotation()
+        assertEquals(listOf("s", "finished"), rows.map { it.id })
+        val item = remote.open(rows.first())
+        assertEquals("Where?", item.text)
+        assertEquals(listOf("North", "South"), item.options)
+        remote.submit(item, Action.Choose(1))
+        val answer = server.writes.single()
+        assertEquals("extension_ui_response", answer.getString("type"))
+        assertEquals("ask", answer.getString("requestId"))
+        assertEquals(1, answer.getJSONObject("vote").getInt("optionIndex"))
+    }
+
+    @Test fun `windowed session reads the assistant not the tool result and archives only that revision`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val item = remote.open(remote.rotation().last())
+        assertEquals("Implemented", item.text)
+        assertTrue(item.deferred)
+        assertEquals("Implemented the feature", remote.read(item, previous = false))
+        remote.submit(item, Action.Archive)
+        val archive = server.writes.single().getJSONObject("action")
+        assertEquals("session", archive.getString("scope"))
+        assertEquals("b", archive.getString("revision"))
+        assertEquals("fresh", archive.getString("token"))
+    }
+
+    @Test fun `a rotation change while dictating prevents the reply from becoming a steer`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val item = remote.open(remote.rotation().last())
+        server.revision = "new"
+        val failure = runCatching { remote.submit(item, Action.Reply("Long answer")) }.exceptionOrNull()
+        assertTrue(failure is StaleDecision)
+        assertTrue(server.writes.isEmpty())
+    }
+
+    @Test fun `unsupported dialogs never fall back to an ordinary reply`() = runTest {
+        val server = Server().apply { method = "editor" }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val item = remote.open(remote.rotation().first())
+        assertFalse(item.canReply)
+        assertTrue(item.options.isEmpty())
+        assertFalse(item.canArchive)
+    }
+
+    @Test fun `a pending chat does not offer an older assistant response as the current decision`() = runTest {
+        val server = Server().apply { pending = true }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val item = remote.open(remote.rotation().last())
+        assertFalse(item.canReply)
+        assertFalse(item.canArchive)
+        assertNotEquals("Implemented", item.text)
+    }
+
+    @Test fun `reply targets the displayed session and custom answers are votes, never prompts`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val rows = remote.rotation()
+        remote.submit(remote.open(rows.first()), Action.Reply("East"))
+        remote.submit(remote.open(rows.last()), Action.Reply("Keep going"))
+        assertEquals("East", server.writes.first().getJSONObject("vote").getString("customAnswer"))
+        assertEquals("prompt", server.writes.last().getString("type"))
+        assertEquals("finished", server.writes.last().getString("sessionId"))
+        assertEquals("Keep going", server.writes.last().getString("message"))
+        assertEquals(2, server.writes.size)
+    }
+
+    private class Server : WsTransport {
+        var method = "select"
+        var pending = false
+        val writes = mutableListOf<JSONObject>()
+        var revision = "b"
+        override fun open(url: String): WsTransport.Connection = object : WsTransport.Connection {
+            val frames = Channel<Event>(Channel.UNLIMITED).apply { trySend(Event.Open) }
+            override val events = frames.receiveAsFlow()
+            override fun close(code: Int, reason: String?) { frames.close() }
+            private fun emit(frame: String) { frames.trySend(Event.TextMessage(frame)) }
+            override fun send(text: String): Boolean {
+                val command = JSONObject(text)
+                val data = when (command.getString("type")) {
+                    "get_rotation" -> JSONObject("""{"rows":[
+                        {"sessionId":"skip","phase":"waiting","park":{"kind":"manual"}},
+                        {"sessionId":"busy","phase":"working"},{"sessionId":"new","phase":"draft"},
+                        {"sessionId":"leaving","phase":"done"},
+                        {"sessionId":"s","workspacePath":"/a/work","revision":"a","phase":"waiting"},
+                        {"sessionId":"finished","workspacePath":"/a/repo","revision":"$revision","phase":"done","task":{"token":"fresh"}}
+                    ],"archives":[{"sessionIds":["leaving"]}]}""")
+                    "open_session" -> {
+                        val session = command.getString("sessionId")
+                        val window = command.getJSONObject("transcript").getJSONObject("initial")
+                        assertEquals(1, window.getInt("count"))
+                        assertEquals("assistant", window.getJSONObject("anchor").getString("role"))
+                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","entries":[
+                            {"id":"msg","message":{"role":"assistant","deferred":true,"content":[{"type":"text","text":"Implemented"}]}},
+                            {"id":"tail","message":{"role":"toolResult","content":[{"type":"text","text":"tool"}]}}
+                        ]}}""")
+                        if (session == "s") emit("""{"type":"event_batch","events":[{"type":"extension_ui_request","sessionId":"s","requestId":"ask","method":"$method","question":{"voteCount":0},"title":"Where?","options":["North","South"],"allowCustomAnswer":true}]}""")
+                        JSONObject().put("sessionId", session)
+                    }
+                    "get_entry_content" -> JSONObject("""{"entries":[{"id":"msg","message":{"role":"assistant","content":[{"type":"text","text":"Implemented the feature"}]}}]}""")
+                    else -> { writes.add(command); null }
+                }
+                emit(JSONObject().put("id", command.getString("id")).put("success", true).put("data", data).toString())
+                return true
+            }
+        }
+    }
+}

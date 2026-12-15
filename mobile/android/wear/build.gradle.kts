@@ -26,9 +26,8 @@ android {
 
 dependencies {
     implementation("androidx.wear:wear-phone-interactions:1.1.1")
-    implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    implementation(project(":client"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation(platform("androidx.compose:compose-bom:2026.04.01"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")

@@ -1,0 +1,192 @@
+package com.pimote.wear
+
+import com.pimote.android.net.WsTransport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+class SignInRequired : Exception()
+class StaleDecision : Exception()
+class CommandRejected : Exception()
+
+fun sessions(scope: CoroutineScope, transport: WsTransport, origin: String, profile: String): QueueSource =
+    Sessions { events -> Wire(scope, transport, origin, profile, events) }
+
+private fun previousQuery(role: String) = JSONObject()
+    .put("anchor", JSONObject().put("kind", "previous").put("role", role))
+    .put("count", 1)
+
+private fun JSONObject.message(id: String?) = getJSONArray("entries").objects()
+    .firstOrNull { it.string("id") == id }?.optJSONObject("message")
+
+private fun JSONObject.text() = getJSONArray("content").objects()
+    .filter { it.string("type") == "text" }
+    .mapNotNull { it.string("text") }.joinToString("\n").trim()
+    .ifEmpty { string("errorMessage").orEmpty() }
+
+private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : QueueSource {
+    private val invalidations = Channel<Unit>(Channel.CONFLATED)
+    override val changes = invalidations.receiveAsFlow()
+    private var wire = connect(::event)
+    private var attached: Row? = null
+    private var baseline: JSONObject? = null
+    private val dialogs = linkedMapOf<String, JSONObject>()
+    private var opening = false
+    private var invalid = false
+    private var archiveFailed = false
+    override fun takeArchiveFailure(): Boolean = archiveFailed.also { archiveFailed = false }
+
+    private fun event(frame: JSONObject) {
+        when (frame.string("type")) {
+            "rotation_changed", "rotation_archives" -> invalidations.trySend(Unit)
+            "rotation_error" -> {
+                archiveFailed = true
+                invalidations.trySend(Unit)
+            }
+            else -> if (attached != null && frame.string("sessionId") == attached?.id) {
+                when (frame.string("type")) {
+                    "transcript_sync" -> {
+                        baseline = frame
+                        invalid = !frame.has("window")
+                    }
+                    "extension_ui_request" -> {
+                        if (frame.string("method") !in listOf("select", "confirm", "input", "editor")) return
+                        dialogs[frame.getString("requestId")] = frame
+                    }
+                    "extension_ui_resolved" -> {
+                        dialogs.remove(frame.getString("requestId"))
+                        invalid = true
+                    }
+                    "agent_start", "agent_end", "session_closed", "session_replaced" -> invalid = true
+                    else -> return
+                }
+                if (!opening) invalidations.trySend(Unit)
+            }
+        }
+    }
+
+    override suspend fun rotation(): List<Row> {
+        val data = wire.request("get_rotation")
+        val pending = data.getJSONArray("archives").objects().flatMap { archive ->
+            val ids = archive.getJSONArray("sessionIds")
+            (0 until ids.length()).map { ids.getString(it) }
+        }.toSet()
+        return data.getJSONArray("rows").objects().mapNotNull { entry ->
+            val id = entry.getString("sessionId")
+            val phase = entry.getString("phase")
+            if (phase !in listOf("waiting", "done") || !entry.isNull("park") || id in pending) return@mapNotNull null
+            val task = entry.optJSONObject("task")
+            val workspace = task?.string("name") ?: entry.getString("workspacePath").substringAfterLast('/')
+            Row(id, entry.getString("revision"), workspace, phase == "done", task?.string("token"), entry.getString("workspacePath"))
+        }
+    }
+
+    override suspend fun release() {
+        if (attached == null) return
+        // detach_session unlinks the user's session on every device. Drop just our observer instead.
+        wire.close()
+        attached = null
+        baseline = null
+        dialogs.clear()
+        wire = connect(::event)
+        invalidations.trySend(Unit)
+    }
+
+    override suspend fun open(row: Row): Item {
+        if (attached != row || invalid) {
+            release()
+            attached = row
+            opening = true
+            try {
+                wire.request("open_session", row.id) {
+                    put("workspacePath", row.path)
+                    put("transcript", JSONObject().put("initial", previousQuery("assistant")))
+                }
+            } finally {
+                opening = false
+            }
+        }
+        return current(row)
+    }
+
+    private fun current(row: Row): Item {
+        val sync = checkNotNull(baseline)
+        val state = sync.getJSONObject("state")
+        val title = state.string("sessionName")
+        val dialog = dialogs.values.firstOrNull()
+        val key = Decision(row.id, row.revision, dialog?.getString("requestId"))
+        if (dialog != null) {
+            val options = dialog.optJSONArray("options")
+            if (dialog.string("method") != "select" || options == null || options.length() == 0) {
+                return Item(key, row.workspace, title, row.done, "Open Pimote on your phone to answer this request.", canReply = false)
+            }
+            return Item(key, row.workspace, title, row.done, dialog.getString("title"),
+                List(options.length()) { options.getString(it) }, canReply = dialog.optBoolean("allowCustomAnswer"))
+        }
+        if ((sync.optJSONObject("chat")?.optJSONArray("pending")?.length() ?: 0) > 0) {
+            return Item(key, row.workspace, title, row.done, "Messages are pending. Check the chat on your phone.", canReply = false)
+        }
+        val window = sync.getJSONObject("window")
+        val assistant = window.message(window.string("anchorId"))
+        val text = assistant?.text().orEmpty()
+        return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the session on your phone." },
+            canReply = !state.optBoolean("isStreaming"), canArchive = row.done && text.isNotBlank(),
+            deferred = assistant?.optBoolean("deferred") == true)
+    }
+
+    override suspend fun read(item: Item, previous: Boolean): String {
+        val sync = checkNotNull(baseline)
+        val id = item.key.sessionId
+        val window = if (previous) wire.request("get_transcript_window", id) {
+            put("query", previousQuery("user").put("leafId", sync.string("leafId")))
+        } else sync.getJSONObject("window")
+        val anchor = window.string("anchorId") ?: return ""
+        val preview = window.message(anchor) ?: return ""
+        if (!preview.optBoolean("deferred")) return preview.text()
+        val full = wire.request("get_entry_content", id) {
+            put("entryIds", JSONArray().put(anchor))
+            put("leafId", sync.string("leafId"))
+        }
+        return full.message(anchor)?.text().orEmpty()
+    }
+
+    override suspend fun submit(item: Item, action: Action) {
+        val id = item.key.sessionId
+        val row = rotation().firstOrNull { it.id == id } ?: throw StaleDecision()
+        if (attached != row || invalid || current(row).key != item.key) throw StaleDecision()
+        val dialog = dialogs.values.firstOrNull()
+        when {
+            dialog != null -> wire.request("extension_ui_response", id) {
+                put("requestId", item.key.requestId)
+                if (dialog.has("question")) {
+                    val vote = when (action) {
+                        is Action.Choose -> JSONObject().put("optionIndex", action.index)
+                        is Action.Reply -> JSONObject().put("customAnswer", action.text)
+                        else -> error("Expected an answer")
+                    }
+                    put("vote", vote)
+                } else {
+                    put("value", when (action) {
+                        is Action.Choose -> item.options[action.index]
+                        is Action.Reply -> action.text
+                        else -> error("Expected an answer")
+                    })
+                }
+            }
+            action == Action.Archive && item.canArchive -> wire.request("rotation_action") {
+                put("action", JSONObject().put("op", "archive").put("scope", "session").put("sessionId", id)
+                    .put("revision", row.revision).put("token", row.taskToken))
+            }
+            action is Action.Reply && item.canReply -> {
+                if (action.text.trimStart().startsWith("/")) throw CommandRejected()
+                wire.request("prompt", id) {
+                    put("message", action.text).put("clientMessageId", UUID.randomUUID().toString())
+                }
+            }
+            else -> throw StaleDecision()
+        }
+    }
+}

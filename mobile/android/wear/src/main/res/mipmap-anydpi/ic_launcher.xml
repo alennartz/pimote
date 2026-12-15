@@ -5,4 +5,7 @@
     <foreground>
         <inset android:drawable="@drawable/ic_pimote" android:inset="21%" />
     </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ic_pimote" android:inset="21%" />
+    </monochrome>
 </adaptive-icon>

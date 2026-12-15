@@ -18,7 +18,7 @@ class QueueShortcutService : SuspendingComplicationDataSourceService() {
     override fun getPreviewData(type: ComplicationType) = shortcut(type, null)
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
-        val open = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = Intent(this, MainActivity::class.java)
         val tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE)
         return shortcut(request.complicationType, tap)
     }
