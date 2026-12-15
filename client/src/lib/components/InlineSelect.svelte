@@ -694,18 +694,33 @@
 
   .mobile-note-row .select-option {
     grid-area: 1 / 1 / 2 / -1;
+    padding-top: 10px;
   }
 
   .mobile-note-row :global(.mobile-note-action) {
     grid-area: 1 / 2;
   }
 
-  .mobile-note-row .option-heading {
-    padding-inline-end: 36px;
+  .mobile-note-row .option-body {
+    display: block;
+    flex: 1;
   }
 
-  .mobile-note-row .option-heading:has(+ .option-desc) {
-    min-height: 35px;
+  /* Let details flow back to full width below the note tap target. */
+  .mobile-note-row .option-body::before {
+    content: '';
+    float: inline-end;
+    width: 36px;
+    height: 1lh;
+  }
+
+  .mobile-note-row .option-body:has(.option-desc)::before {
+    height: 32px;
+  }
+
+  .mobile-note-row .option-desc {
+    display: block;
+    margin-top: 1px;
   }
 
   .desktop-note-row {
