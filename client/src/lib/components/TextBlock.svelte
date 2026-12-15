@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as smd from 'streaming-markdown';
+  import ImagePreview from './ImagePreview.svelte';
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
@@ -15,6 +16,11 @@
   }: { rich?: boolean; resolveVisual?: ResolveVisual; text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
 
   let container: HTMLDivElement;
+
+  function mountImage(host: HTMLElement, image: string, alt: string): () => void {
+    const preview = mount(ImagePreview, { target: host, props: { image, alt } });
+    return () => void unmount(preview);
+  }
 
   function mountScrollArea(host: HTMLElement, content: HTMLElement, label: string): () => void {
     const area = mount(ScrollArea, {
@@ -37,7 +43,7 @@
     const decorateSettled = decorate;
     let cleanup: (() => void) | undefined;
     const openBlock = rich ? richBlocks(resolveVisual) : undefined;
-    let renderer = createRenderer(container, mountScrollArea, openBlock);
+    let renderer = createRenderer(container, mountScrollArea, openBlock, mountImage);
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -55,7 +61,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container, mountScrollArea, openBlock);
+        renderer = createRenderer(container, mountScrollArea, openBlock, mountImage);
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;

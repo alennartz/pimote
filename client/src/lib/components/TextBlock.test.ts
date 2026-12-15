@@ -36,6 +36,20 @@ function render(initialText: string, initialStreaming = false, rich = false) {
 }
 
 describe('TextBlock', () => {
+  it('opens a streamed file image in the full-screen viewer and closes it on replacement', () => {
+    const { target, text, streaming } = render('![Plot](file:///tmp/', true);
+    text.current += 'plot.png)';
+    streaming.current = false;
+    flushSync();
+    const thumbnail = target.querySelector<HTMLImageElement>('img[alt="Plot"]')!;
+    thumbnail.click();
+    flushSync();
+    expect(target.querySelector('[role="dialog"] img')?.getAttribute('src')).toBe(thumbnail.getAttribute('src'));
+    text.current = 'Updated';
+    flushSync();
+    expect(document.body.style.overflow).toBe('');
+  });
+
   const metrics = '```metrics\n{"title":"Checks","items":[{"label":"Build","value":"Passed"}]}\n```';
 
   it('weaves visuals between paragraphs without resetting them as the answer streams', () => {

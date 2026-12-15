@@ -122,6 +122,7 @@ export function createRenderer(
   container: HTMLElement,
   mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void,
   openBlock?: (language: string, wrapper: HTMLElement) => RichFence | undefined,
+  mountImage?: (host: HTMLElement, src: string, alt: string) => () => void,
 ): Default_Renderer & { dispose: () => void; preview: () => void; discardPreview: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
@@ -197,14 +198,20 @@ export function createRenderer(
     },
     set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
       if (type === Attr.Src && /^file:\/\/\//i.test(value.trim())) {
-        default_set_attr(data, type, '/api/images/file?' + new URLSearchParams({ url: value.trim() }));
-        return;
+        value = '/api/images/file?' + new URLSearchParams({ url: value.trim() });
       }
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes
       if (type === Attr.Href || type === Attr.Src) {
         if (!SAFE_URL_PATTERN.test(value.trim())) {
           return; // silently drop unsafe URLs
         }
+      }
+      const node = data.nodes[data.index];
+      if (type === Attr.Src && mountImage && node.localName === 'img' && !node.closest('a')) {
+        const host = container.ownerDocument.createElement('span');
+        node.replaceWith(host);
+        mounted.set(host, mountImage(host, value, node.textContent || 'Image'));
+        return;
       }
       default_set_attr(data, type, value);
       if (type === Attr.Lang && openBlock) {

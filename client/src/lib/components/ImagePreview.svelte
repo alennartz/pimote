@@ -24,7 +24,7 @@
   const MAX_ZOOM = 8;
   const ZOOM_STEP = 1.25;
 
-  let { image, alt = 'Image' }: { image: PimoteImageContent; alt?: string } = $props();
+  let { image, alt = 'Image' }: { image: PimoteImageContent | string; alt?: string } = $props();
   let viewerOpen = $state(false);
   let viewerScale = $state(1);
   let offsetX = $state(0);
@@ -34,7 +34,7 @@
   let canvasEl: HTMLDivElement | undefined = $state();
   let viewerImageEl: HTMLImageElement | undefined = $state();
   let previousFocus: HTMLElement | null = null;
-  let src = $derived(imageToDataUrl(image));
+  let src = $derived(typeof image === 'string' ? image : imageToDataUrl(image));
   let zoomLabel = $derived(`${Math.round(viewerScale * 100)}%`);
   let imageTransform = $derived(`translate3d(${offsetX}px, ${offsetY}px, 0) scale(${viewerScale})`);
   const pointers = new SvelteMap<number, PointerPoint>();
