@@ -66,7 +66,7 @@ dev-client: ## Run the Vite dev server (proxies /ws to localhost:PORT)
 # ── Production start ──────────────────────────────────────────────────────────
 
 start: ## Run the production app from the repo checkout (optional PORT=)
-	node ./bin/pimote.js start $(if $(PORT),--port $(PORT),)
+	bun ./bin/pimote.js --server $(if $(PORT),--port $(PORT),)
 
 # ── Lint & Format ─────────────────────────────────────────────────────────────
 

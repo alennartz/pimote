@@ -44,12 +44,11 @@ describe('createAppsExtension', () => {
         caddyListen: '127.0.0.1:8080',
         caddyServerName: 'pimote_apps',
       },
-      pimotePort: 3000,
       store: new FileAppStore(join(dir, 'apps.json')),
       gatewayStore: new FileAppGatewayStore(join(dir, 'gateways.json')),
       createReconciler: () => reconciler,
     });
-    await service.initialize();
+    await service.initialize(3000);
 
     tools = new Map();
     const api = {

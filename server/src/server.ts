@@ -1,10 +1,11 @@
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { join, extname } from 'node:path';
+import { join, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import type { ServerAccess } from './server-access.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
 import type { PimoteSessionManager } from './session-manager.js';
@@ -271,7 +272,7 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
   const filePath = join(dir, urlPath);
 
   // Prevent directory traversal — ensure path is within the client dir
-  if (!filePath.startsWith(dir + '/') && filePath !== dir) {
+  if (!filePath.startsWith(dir + sep) && filePath !== dir) {
     return false;
   }
 
@@ -387,7 +388,7 @@ export async function createServer(
   repoIndex?: RepoIndex,
   workspaceRegistry?: WorkspaceRegistry,
   workspaceListing?: WorkspaceListingService,
-  globalSettings?: WsServerDependencies,
+  globalSettings?: WsServerDependencies & { access?: ServerAccess },
   userProfiles?: UserProfiles,
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>,
   appService?: AppService,
@@ -422,6 +423,9 @@ export async function createServer(
   }
   const httpServer = http.createServer((req, res) => {
     void (async () => {
+      if (globalSettings?.access && !globalSettings.access.allowRequest(req, res)) {
+        return;
+      }
       // Content-addressed image bodies stay off the WebSocket transcript path.
       if (await handleImageHttpRoute(req, res)) {
         return;
@@ -458,7 +462,7 @@ export async function createServer(
       // 3b. Static-host route — /s/<slug>/* serves agent-registered bundles.
       // Unknown slugs return 404 from the handler and do NOT fall through to the SPA.
       if ((req.method === 'GET' || req.method === 'HEAD') && req.url?.startsWith('/s/')) {
-        const handled = await serveStaticHostRoute(req, res, staticHostRegistry);
+        const handled = await serveStaticHostRoute(req, res, staticHostRegistry, globalSettings?.access?.embedded);
         if (handled) {
           return;
         }
@@ -574,6 +578,10 @@ export async function createServer(
   const heartbeat = startWebSocketHeartbeat(wss, 20_000);
 
   httpServer.on('upgrade', (req, socket, head) => {
+    if (globalSettings?.access && !globalSettings.access.allowUpgrade(req)) {
+      socket.destroy();
+      return;
+    }
     // Only pathname/searchParams are read, so a fixed base is sufficient — and
     // avoids an uncaught `new URL` throw when a malformed Host header arrives.
     let url: URL;

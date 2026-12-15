@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pimote is a Node.js server and SvelteKit PWA for remote pi sessions, with a Kotlin Android client for voice-first use. The server embeds pi `AgentSession`s, serves both clients over WebSocket, and records Git snapshots at root and managed-child turn boundaries. `shared/` defines the TypeScript wire protocol; `@pimote/sdk` lets extensions such as `my-pi` supply optional capabilities, while voice calls use an externally managed `speechmux` service.
+Pimote is a Bun server and SvelteKit PWA for Pi sessions, with an Electrobun desktop host and a Kotlin Android client for voice-first use. The server embeds pi `AgentSession`s, serves both clients over WebSocket, and records Git snapshots at root and managed-child turn boundaries. `shared/` defines the TypeScript wire protocol; `@pimote/sdk` lets extensions such as `my-pi` supply optional capabilities, while voice calls use an externally managed `speechmux` service.
 
 ```mermaid
 graph LR
@@ -10,6 +10,8 @@ graph LR
   Server --> SDK
   Server --> Agent_Extensions[Agent Extensions]
   Web_Client[Web Client] --> Server
+  Desktop --> Web_Client
+  Desktop --> Server
   Web_Client --> Protocol
   Android_Client[Android Client] --> Server
   Android_Client -.mirrors.-> Protocol
@@ -78,13 +80,20 @@ Defines the TypeScript wire contract for the server and web client, including th
 
 - `shared/**`
 
+### Desktop
+
+`desktop/launch.mjs` dispatches portable CLI invocations to bundled Bun or Electrobun. `main.ts` elects a primary desktop via `server/src/registry.ts`; `host.ts` serializes window and shutdown decisions, `native.ts` binds Electrobun, and `supervisor.ts` discovers a standalone server or supervises a local Bun subprocess over private IPC. The WebView uses the Web Client unchanged.
+
+**Files:** `desktop/**`, `.github/workflows/desktop.yml`
+**Dependencies:** Server, Web Client
+
 ### Server
 
 Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, including theme catalog and preference services.
 
 **Responsibilities:** CLI and startup, validated runtime configuration, Pimote extension host and Settings catalog, HTTP/PWA and WebSocket APIs, pi session lifecycle and wire projection, observer delivery and replay/resync, shared chat kickoff, typing timeouts, manual holds and durable attribution, subagent card annotation through provider presenters, subagent topology hosting, child views and holds, root-scoped team board discovery, paged reads, guarded human posts and live replay, workspace discovery/indexing/listing/curation, tracked hub manifests, guarded task worktrees, archive and restore, manager tools, session records and metadata, root, hub-member and outside-checkout history capture, retention and per-root cleanup, trusted child-to-history routing, recorded-tree comparisons, read-only transcript anchors and history notifications, image/file delivery, provider login, web push and update checks, built-in/extension/user theme catalog validation and resolution, token graph resolution, theme source watching and revision notifications, theme normalization tooling, live default configuration and per-user theme persistence
 
-`bin/pimote.js` delegates to `server/src/cli.ts`. `index.ts` wires services, `server.ts` handles HTTP and upgrades, `ws-handler.ts` dispatches commands, and `session-manager.ts` binds pi runtimes to session slots. `subagent-host.ts` discovers teams through the session's provider; board events do not require an open child view. `session-change-history/extension.ts` binds root hooks and awaited child boundaries to the recorder, which owns Git capture.
+`bin/pimote.js` delegates to `server/src/cli.ts`. `index.ts` owns server lifetime and supervised IPC, `registry.ts` handles state leases and verified discovery, `server-access.ts` guards HTTP and upgrades, `server.ts` handles HTTP and upgrades, `ws-handler.ts` dispatches commands, and `session-manager.ts` binds pi runtimes to session slots. `subagent-host.ts` discovers teams through the session's provider; board events do not require an open child view. `session-change-history/extension.ts` binds root hooks and awaited child boundaries to the recorder, which owns Git capture.
 
 `server/src/rotation-facts.ts` tracks durable work state and completion evidence; `rotation.ts` combines it with profile scheduling, dispatch receipts and shared archive countdowns. `rotation-cleanup.ts` revalidates archive scope and coordinates session retirement with task cleanup.
 

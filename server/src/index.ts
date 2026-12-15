@@ -14,6 +14,8 @@ import type { WsServerDependencies } from './ws-handler.js';
 import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { createServer } from './server.js';
+import { acquireServer } from './registry.js';
+import { ServerAccess } from './server-access.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -77,9 +79,29 @@ interface CurrentRef<T> {
 export interface StartOptions {
   portOverride?: number;
   loopback?: boolean;
+  prepareConfig?: (embedded: boolean) => Promise<void>;
+}
+
+function abortStartup(): never {
+  process.exit(1);
 }
 
 export async function main(options: StartOptions = {}) {
+  const embedded = process.env.PIMOTE_SUPERVISED === '1';
+  if (embedded) {
+    if (!process.connected || !process.send) {
+      throw new Error('Supervised Pimote requires a parent IPC channel');
+    }
+    process.on('disconnect', abortStartup);
+    delete process.env.PIMOTE_SUPERVISED;
+  }
+  const lease = await acquireServer(PIMOTE_STATE_DIR);
+  if (!lease) {
+    throw new Error(`Another Pimote server owns ${PIMOTE_STATE_DIR}`);
+  }
+  process.on('exit', () => lease.release());
+  const access = new ServerAccess(lease, embedded);
+  await options.prepareConfig?.(embedded);
   let config = await loadConfig();
   config = await ensureVapidKeys(config);
   // Manager-root boot contract (plan: manager-lifecycle; review finding 1):
@@ -97,25 +119,18 @@ export async function main(options: StartOptions = {}) {
   await seedManagerRoot(config.managerRoot);
 
   // Allow explicit CLI override first, then PORT env var, then config
-  const port = options.portOverride ?? (process.env.PORT ? Number.parseInt(process.env.PORT, 10) : config.port);
+  const port = embedded ? 0 : (options.portOverride ?? (process.env.PORT ? Number.parseInt(process.env.PORT, 10) : config.port));
 
   // Native Pimote configuration is the single live source for dynamic policy.
   // Startup-only fields (port, managerRoot) remain captured from boot.
   const voiceOrchestratorRef: CurrentRef<ReturnType<typeof buildVoiceOrchestrator>> = { current: null };
   const initialAppService = new AppService({
     config: config.apps,
-    pimotePort: port,
     store: new FileAppStore(PIMOTE_APPS_PATH),
     gatewayStore: new FileAppGatewayStore(join(PIMOTE_STATE_DIR, 'app-gateways.json')),
     createReconciler: (appsConfig) => CaddyAdminClient.fromConfig(appsConfig),
   });
-  const initialApps = await initialAppService.initialize();
   const appServiceRef: CurrentRef<AppService | undefined> = { current: initialAppService };
-  if (initialApps.sync.status === 'error') {
-    console.warn(`[apps] Boot reconciliation failed (${initialApps.apps.length} app(s) loaded): ${initialApps.sync.error}`);
-  } else if (config.apps) {
-    console.log(`[apps] Gateway active (${initialApps.apps.length} app(s) reconciled to ${config.apps.caddyAdminUrl})`);
-  }
   const configRuntime = new ConfigRuntime({
     configPath: PIMOTE_CONFIG_PATH,
     config,
@@ -747,7 +762,8 @@ export async function main(options: StartOptions = {}) {
   if (appServiceRef.current) {
     globalSettingsBase.appService = appServiceRef.current;
   }
-  const globalSettings: WsServerDependencies = {
+  const globalSettings: WsServerDependencies & { access: ServerAccess } = {
+    access,
     ...globalSettingsBase,
     rotation,
     onSessionDeleted: (id) => rotationFacts.clear(id),
@@ -918,16 +934,21 @@ export async function main(options: StartOptions = {}) {
     console.log('[pimote] Hot-reloaded config');
   });
 
-  await configRuntime.startWatching();
-
   // Start idle session reaping while no observers or voice call holders remain.
   sessionManager.startIdleCheck(
     () => configRuntime.snapshot().idleTimeout,
     (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
   );
 
-  const host = options.loopback ? '127.0.0.1' : undefined;
+  const host = embedded || options.loopback ? '127.0.0.1' : undefined;
   const listeningPort = await server.start(port, host);
+  const initialApps = await initialAppService.initialize(listeningPort);
+  if (initialApps.sync.status === 'error') {
+    console.warn(`[apps] Boot reconciliation failed (${initialApps.apps.length} app(s) loaded): ${initialApps.sync.error}`);
+  } else if (config.apps) {
+    console.log(`[apps] Gateway active (${initialApps.apps.length} app(s) reconciled to ${config.apps.caddyAdminUrl})`);
+  }
+  await configRuntime.startWatching();
   const authority = `${host ?? 'localhost'}:${listeningPort}`;
   console.log(`[pimote] Server listening on http://${authority}`);
   console.log(`[pimote] WebSocket endpoint: ws://${authority}/ws`);
@@ -937,7 +958,15 @@ export async function main(options: StartOptions = {}) {
   }
 
   // Graceful shutdown
+  const stopping = new AbortController();
   const shutdown = () => {
+    if (stopping.signal.aborted) {
+      return;
+    }
+    stopping.abort();
+    if (embedded) {
+      setTimeout(() => process.exit(1), 10_000).unref();
+    }
     void (async () => {
       console.log('\n[pimote] Shutting down...');
       configRuntime.close();
@@ -951,12 +980,30 @@ export async function main(options: StartOptions = {}) {
       process.exit(0);
     })().catch((error: unknown) => {
       console.error('[pimote] Shutdown failed:', error);
-      process.exitCode = 1;
+      process.exit(1);
     });
   };
 
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  const url = access.publish(listeningPort);
+  if (embedded) {
+    process.off('disconnect', abortStartup);
+    process.on('disconnect', shutdown);
+    process.on('message', (message: unknown) => {
+      if (!message || typeof message !== 'object' || !('type' in message)) {
+        return;
+      }
+      if (message.type === 'stop') {
+        shutdown();
+      }
+      if (message.type === 'busy' && 'id' in message && typeof message.id === 'number') {
+        const busy = sessionManager.getAllSessions().some((slot) => !sessionManager.canArchive(slot));
+        process.send?.({ type: 'busy', id: message.id, busy });
+      }
+    });
+    process.send?.({ type: 'ready', url });
+  }
 }
 
 /** Canonicalize one path for the manager-root placement guard. An unresolvable

@@ -138,12 +138,11 @@ describe('Apps server integration', () => {
         caddyListen: '127.0.0.1:8080',
         caddyServerName: 'pimote_apps',
       },
-      pimotePort: 3000,
       store: new FileAppStore(join(dir, 'apps.json')),
       gatewayStore: new FileAppGatewayStore(join(dir, 'gateways.json')),
       createReconciler: () => reconciler,
     });
-    await appService.initialize();
+    await appService.initialize(3000);
     await startServer();
   });
 
@@ -344,12 +343,11 @@ describe('Apps server integration', () => {
     appService.stop();
     await server.close();
     appService = new AppService({
-      pimotePort: 3000,
       store: new FileAppStore(join(dir, 'apps.json')),
       gatewayStore: new FileAppGatewayStore(join(dir, 'gateways.json')),
       createReconciler: () => reconciler,
     });
-    await appService.initialize();
+    await appService.initialize(3000);
     await startServer();
 
     const charlie = await connectClient(port, 'charlie');

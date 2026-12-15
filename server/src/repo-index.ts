@@ -4,7 +4,7 @@ import type { RepoInfo } from '../../shared/dist/index.js';
 import type { HubSourceEntry, WorkspaceSource } from './workspace-sources/index.js';
 import { sourceWorkspaces, sourceTree } from './workspace-sources/tree.js';
 import type { SourceTree } from './workspace-sources/tree.js';
-import { classifyWorkspace, includedWorkspaces, nodeWorkspaceFs, scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
+import { classifyWorkspace, includedWorkspaces, isWithin, nodeWorkspaceFs, scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
 import type { WorkspaceEntry, WorkspaceNature, PersonaInfo, SparseTree } from './workspace-model/index.js';
 import { creationParents, isCurrentParent } from './workspace-model/parents.js';
 import { materializeHubWorkspace } from './workspace-sources/materialize.js';
@@ -258,11 +258,6 @@ function buildDependentHubMap(tree: SparseTree | null, sourceHubs: ReadonlyArray
   return hubsByMember;
 }
 
-/** Whether `target` lies inside directory `dir` (never equal). */
-function isInsideDir(target: string, dir: string): boolean {
-  return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
-}
-
 /** Discovered entries whose row contains any of `paths`: a nested checkout's
  *  git facts move the workspace row that contains it. Containment only — the
  *  index knows no membership. */
@@ -272,7 +267,7 @@ function containingEntryPathsForMany(paths: ReadonlyArray<string>, tree: SparseT
   }
   const containers = new Set<string>();
   for (const { entry } of walkWorkspaces(tree)) {
-    if (paths.some((path) => isInsideDir(path, entry.path))) {
+    if (paths.some((path) => isWithin(path, entry.path))) {
       containers.add(entry.path);
     }
   }
