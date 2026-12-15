@@ -13,23 +13,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.input.wearableExtender
 
-internal data class ReplyDraft(val destination: Decision, val text: String? = null) {
-    companion object {
-        val Saver = listSaver<ReplyDraft?, String?>(
-            save = { draft ->
-                if (draft == null) emptyList() else with(draft.destination) {
-                    listOf(sessionId, revision, requestId, draft.text)
-                }
-            },
-            restore = { (session, revision, request, text) ->
-                ReplyDraft(Decision(requireNotNull(session), requireNotNull(revision), request), text)
-            },
-        )
-    }
-}
+internal val DecisionSaver = listSaver<Decision?, String?>(
+    save = { key -> if (key == null) emptyList() else listOf(key.sessionId, key.revision, key.requestId) },
+    restore = { (session, revision, request) -> Decision(requireNotNull(session), requireNotNull(revision), request) },
+)
 
 @Composable
-internal fun rememberInput(label: String, onResult: (String) -> Unit): () -> Unit {
+internal fun rememberInput(label: String, confirm: String = "Done", onResult: (String) -> Unit): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         val data = result.data ?: return@rememberLauncherForActivityResult
@@ -46,7 +36,7 @@ internal fun rememberInput(label: String, onResult: (String) -> Unit): () -> Uni
         val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
         RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(input))
         RemoteInputIntentHelper.putTitleExtra(intent, label)
-        RemoteInputIntentHelper.putConfirmLabelExtra(intent, "Done")
+        RemoteInputIntentHelper.putConfirmLabelExtra(intent, confirm)
         RemoteInputIntentHelper.putInProgressLabelExtra(intent, "Returning…")
         try {
             launcher.launch(intent)

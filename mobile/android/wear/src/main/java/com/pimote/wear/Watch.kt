@@ -26,7 +26,13 @@ sealed interface Page {
     data object Offline : Page
 }
 
-data class WatchState(val page: Page, val busy: Boolean = false, val notice: String? = null)
+data class WatchState(
+    val page: Page,
+    val busy: Boolean = false,
+    val notice: String? = null,
+    val refreshing: Boolean = false,
+    val offline: Boolean = false,
+)
 
 sealed interface Action {
     data class Choose(val index: Int) : Action

@@ -1,8 +1,6 @@
 package com.pimote.wear
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -12,58 +10,53 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 
 @Composable
 fun WatchScreen(watch: Watch) {
     val state by watch.state.collectAsStateWithLifecycle()
-    var draft by rememberSaveable(stateSaver = ReplyDraft.Saver) { mutableStateOf(null) }
-    val input = rememberInput("Reply") { answer -> draft = draft?.copy(text = answer) }
+    var destination by rememberSaveable(stateSaver = DecisionSaver) { mutableStateOf(null) }
+    val input = rememberInput("Reply", confirm = "Send") { answer ->
+        val key = destination
+        destination = null
+        if (key != null) watch.act(key, Action.Reply(answer))
+    }
     var signingOut by remember { mutableStateOf(false) }
 
     MaterialTheme(colorScheme = WatchColors) {
         AppScaffold {
-            CompositionLocalProvider(LocalBusy provides state.busy) {
+            CompositionLocalProvider(LocalBusy provides (state.busy || state.refreshing)) {
                 val page = state.page
                 when {
                     page is Page.Loading -> WatchList(state.notice) {
-                        item { CircularProgressIndicator(Modifier.size(28.dp)) }
                         heading(page.label)
                     }
                     page is Page.Login -> {
                         LaunchedEffect(Unit) {
-                            draft = null
+                            destination = null
                             signingOut = false
                         }
                         Login(page, state.notice, watch::signIn)
                     }
                     signingOut -> {
                         Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
-                            draft = null
+                            destination = null
                             signingOut = false
                             watch.signOut()
                         }
                     }
                     page is Page.Queue -> {
-                        val pending = draft
-                        if (pending?.text != null) {
-                            ReviewReply(watch, page.item, pending.destination, pending.text, input) { draft = null }
-                        } else {
-                            Queue(
-                                watch, page, state.notice,
-                                reply = { destination ->
-                                    draft = ReplyDraft(destination)
-                                    input()
-                                },
-                                signOut = { signingOut = true },
-                            )
-                        }
+                        Queue(
+                            watch, page, state.notice, state.offline,
+                            reply = { key ->
+                                destination = key
+                                input()
+                            },
+                            signOut = { signingOut = true },
+                        )
                     }
                     else -> {
                         WatchList(state.notice) {
@@ -72,9 +65,6 @@ fun WatchScreen(watch: Watch) {
                             command("Sign out", Tone.Quiet) { signingOut = true }
                         }
                     }
-                }
-                if (state.busy && page !is Page.Loading) {
-                    CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 2.dp)
                 }
             }
         }
@@ -98,48 +88,26 @@ private fun Login(page: Page.Login, notice: String?, signIn: (String, String) ->
 }
 
 @Composable
-private fun ReviewReply(
-    watch: Watch,
-    current: Item?,
-    destination: Decision,
-    text: String,
-    startOver: () -> Unit,
-    discard: () -> Unit,
-) {
-    BackHandler(onBack = discard)
-    if (current?.key != destination || !current.canReply) {
-        WatchList {
-            heading("Session changed")
-            message("Your reply wasn’t sent.")
-            command("Continue", Tone.Primary, run = discard)
-        }
-        return
-    }
-    WatchList {
-        heading("Your reply", current.title ?: current.workspace)
-        message(text)
-        command("Send", Tone.Primary) {
-            val latest = watch.state.value
-            val item = (latest.page as? Page.Queue)?.item
-            if (!latest.busy && item?.key == destination && item.canReply) {
-                discard()
-                watch.act(destination, Action.Reply(text))
-            }
-        }
-        command("Start over", run = startOver)
-        command("Cancel", Tone.Quiet, run = discard)
-    }
-}
-
-@Composable
 private fun Queue(
     watch: Watch,
     page: Page.Queue,
     notice: String?,
+    offline: Boolean,
     reply: (Decision) -> Unit,
     signOut: () -> Unit,
 ) {
     val current = page.item
+    if (offline) {
+        WatchList(notice) {
+            command("Retry", Tone.Primary, run = watch::retry)
+            if (current != null) {
+                heading(current.title ?: current.workspace)
+                message(current.text)
+            }
+            command("Sign out", Tone.Quiet, run = signOut)
+        }
+        return
+    }
     if (current == null) {
         WatchList(notice) {
             if (page.skipped > 0) {
