@@ -15,7 +15,7 @@ export const groupColor: Record<Group, string> = {
   parked: 'text-muted-foreground',
   draft: 'text-muted-foreground',
 };
-export type Panel = { kind: 'queue' | 'done' } | { kind: 'park'; id: string } | { kind: 'actions'; id: string; anchor?: MenuAnchor };
+export type Panel = { kind: 'queue' | 'done' } | { kind: 'park' | 'actions'; id: string; anchor?: MenuAnchor };
 export interface Entry {
   id: string;
   name: string;
@@ -25,9 +25,9 @@ export interface Entry {
   archives: Array<{ label: string; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
 
-export function toggleParking(row: RotationRow): Panel | null {
+export function toggleParking(row: RotationRow, anchor?: MenuAnchor): Panel | null {
   if (!row.park) {
-    return { kind: 'park', id: row.sessionId };
+    return { kind: 'park', id: row.sessionId, anchor };
   }
   void rotation.act({ op: 'park', sessionId: row.sessionId, park: null });
   return null;

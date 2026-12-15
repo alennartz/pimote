@@ -52,6 +52,7 @@
     messageKey = '',
     assistantRowUsage = null,
     sessionId = '',
+    cwd,
     subagentRootSessionId = '',
     agentPath = undefined,
     abandonedBranchCount = 0,
@@ -71,6 +72,7 @@
     messageKey?: string;
     assistantRowUsage?: AssistantRowUsage | null;
     sessionId?: string;
+    cwd?: string | null;
     /** Root identity for resolving subagent metadata from a child transcript. */
     subagentRootSessionId?: string;
     /** The speaker path when this message belongs to a child view. */
@@ -466,7 +468,7 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} />
+            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}

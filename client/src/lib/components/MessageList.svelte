@@ -734,6 +734,7 @@
               messageKey={entry.key}
               {assistantRowUsage}
               sessionId={session?.sessionId ?? ''}
+              cwd={session?.cwd}
               subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}
               agentPath={childSurface?.path}
               abandonedBranchCount={alternateCount(entry)}

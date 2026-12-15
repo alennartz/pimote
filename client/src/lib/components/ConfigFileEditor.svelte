@@ -5,11 +5,13 @@
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import CodeEditorDialog from '#lib/components/CodeEditorDialog.svelte';
+  import { inferLanguageFromPath } from '#lib/editor-language.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
   import { isValidTagName, wrapWithTag } from '#lib/tag-wrap.js';
   import type { EditorView } from '@codemirror/view';
   import TagIcon from '@lucide/svelte/icons/tag';
 
+  const language = $derived(inferLanguageFromPath(fileEditorStore.path ?? ''));
   let editorView = $state<EditorView | null>(null);
 
   let tagInputVisible = $state(false);
@@ -90,10 +92,12 @@
   saving={fileEditorStore.saving}
   saveDisabled={!fileEditorStore.loaded}
   ready={fileEditorStore.loaded}
-  language="markdown"
+  {language}
+  editorKey={fileEditorStore.path}
+  toolbarVisible={language === 'markdown' && fileEditorStore.loaded}
   bind:value={fileEditorStore.content}
   bind:editorView
-  onkeydowncapture={onShortcutKeydown}
+  onkeydowncapture={language === 'markdown' ? onShortcutKeydown : null}
   onclose={requestClose}
   onsave={() => void fileEditorStore.save()}
 >

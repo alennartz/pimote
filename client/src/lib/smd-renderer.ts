@@ -38,10 +38,6 @@ function languageFromCodeEl(codeEl: HTMLElement): string | null {
   return null;
 }
 
-/**
- * Create an smd renderer targeting the given container element,
- * with highlight.js syntax highlighting applied when code blocks close.
- */
 // Absolute http(s)/mailto URLs, or a root-relative path (`/s/slug/`).
 // Protocol-relative (`//host`) is deliberately excluded — it leaves the
 // origin — as are all other schemes (`javascript:`, `data:`, ...).
@@ -50,11 +46,37 @@ const SAFE_URL_PATTERN = /^(?:https?:\/\/|mailto:|\/[^/])/i;
 // static reports on mobile, which stay in the current tab.
 const NEW_TAB_URL_PATTERN = /^(?:https?:\/\/|\/[^/])/i;
 
-/**
- * Create an smd renderer targeting the given container element,
- * with highlight.js syntax highlighting applied when code blocks close
- * and URL sanitization for links and images.
- */
+/** Root-relative URLs outside the conversation's working directory belong to the web app. */
+function linkedFilePath(href: string, cwd?: string | null): string | null {
+  const fileUrl = /^file:\/\/\//i.test(href);
+  const encoded = (fileUrl ? href.slice('file://'.length) : href).split(/[?#]/, 1)[0];
+  if (!encoded || /^(?:\/\/|[a-z][a-z\d+.-]*:)/i.test(encoded) || /%2f/i.test(encoded)) {
+    return null;
+  }
+
+  let path: string;
+  try {
+    path = decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+  if (path.endsWith('/') || path.includes('\\') || path.includes('\0') || /[\r\n]/.test(path)) {
+    return null;
+  }
+  if (fileUrl || path.startsWith('~/')) {
+    return path;
+  }
+  if (!cwd?.startsWith('/')) {
+    return null;
+  }
+
+  const base = cwd.replace(/\/+$/, '');
+  if (path.startsWith('/')) {
+    return base && path.startsWith(base + '/') ? path : null;
+  }
+  return `${base}/${path}`;
+}
+
 /**
  * Wrap a <pre> in a non-scrolling positioned container and attach a copy
  * button to that wrapper. The button is anchored to the wrapper (not <pre>),
@@ -118,11 +140,17 @@ interface RichFence {
   discard(): void;
 }
 
+interface RendererOptions {
+  mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void;
+  openBlock?: (language: string, wrapper: HTMLElement) => RichFence | undefined;
+  mountImage?: (host: HTMLElement, src: string, alt: string) => () => void;
+  openFile?: (path: string) => void;
+  cwd?: string | null;
+}
+
 export function createRenderer(
   container: HTMLElement,
-  mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void,
-  openBlock?: (language: string, wrapper: HTMLElement) => RichFence | undefined,
-  mountImage?: (host: HTMLElement, src: string, alt: string) => () => void,
+  { mountScrollArea, openBlock, mountImage, openFile, cwd }: RendererOptions = {},
 ): Default_Renderer & { dispose: () => void; preview: () => void; discardPreview: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
@@ -200,13 +228,26 @@ export function createRenderer(
       if (type === Attr.Src && /^file:\/\/\//i.test(value.trim())) {
         value = '/api/images/file?' + new URLSearchParams({ url: value.trim() });
       }
+      const node = data.nodes[data.index];
+      if (type === Attr.Href && openFile) {
+        const path = linkedFilePath(value.trim(), cwd);
+        if (path) {
+          const button = container.ownerDocument.createElement('button');
+          button.type = 'button';
+          button.className = 'file-link';
+          button.title = `Open in editor: ${path}`;
+          button.append(...node.childNodes);
+          button.addEventListener('click', () => openFile(path));
+          node.replaceWith(button);
+          return;
+        }
+      }
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes
       if (type === Attr.Href || type === Attr.Src) {
         if (!SAFE_URL_PATTERN.test(value.trim())) {
           return; // silently drop unsafe URLs
         }
       }
-      const node = data.nodes[data.index];
       if (type === Attr.Src && mountImage && node.localName === 'img' && !node.closest('a')) {
         const host = container.ownerDocument.createElement('span');
         node.replaceWith(host);

@@ -125,7 +125,7 @@
             deleting = entry;
             dismiss();
           }}
-          parking={() => (panel = entry.row ? toggleParking(entry.row) : null)}
+          parking={() => (panel = entry.row ? toggleParking(entry.row, panel?.kind === 'actions' ? panel.anchor : undefined) : null)}
         />
       {:else}
         <RotationParking {entry} {dismiss} />
@@ -154,7 +154,8 @@
         {@render contents()}
       </div>
     </div>
-  {:else if panel.kind === 'actions' && panel.anchor}
+  {:else if 'anchor' in panel && panel.anchor}
+    {@const parking = panel.kind === 'park'}
     <Popover.Root
       open
       onOpenChange={(open) => {
@@ -166,10 +167,22 @@
         role="dialog"
         aria-label={title}
         customAnchor={panel.anchor}
+        side="bottom"
+        align={parking ? 'center' : 'start'}
+        sideOffset={parking ? 8 : 4}
         collisionPadding={8}
-        class="max-h-[calc(100dvh-1rem)] w-64 overflow-y-auto overscroll-contain p-1 text-sm"
+        class={parking
+          ? 'grid max-h-(--bits-popover-content-available-height) w-[440px] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto overscroll-contain rounded-xl text-sm shadow-xl'
+          : 'max-h-[calc(100dvh-1rem)] w-64 overflow-y-auto overscroll-contain p-1 text-sm'}
       >
-        <h2 class="text-muted-foreground truncate px-3 py-2 font-medium">{title}</h2>
+        {#if parking}
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-medium">{title}</h2>
+            <Button variant="ghost" class="-my-1.5 -mr-2" size="icon-sm" aria-label="Close" onclick={dismiss}><X /></Button>
+          </div>
+        {:else}
+          <h2 class="text-muted-foreground truncate px-3 py-2 font-medium">{title}</h2>
+        {/if}
         {@render contents()}
       </Popover.Content>
     </Popover.Root>

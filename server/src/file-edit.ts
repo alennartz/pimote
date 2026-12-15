@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { chmod, lstat, mkdir, open, readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import type { FileGetResponseData, FilePutResponseData } from '../../shared/dist/index.js';
@@ -19,8 +20,16 @@ export function resolveFilePath(path: string, homeDir: string): string {
   return resolve(path);
 }
 
-/** Pure. Decodes bytes as strict UTF-8; throws on invalid sequences. */
+function checkEditableSize(bytes: number): void {
+  if (bytes > 4 * 1024 * 1024) {
+    throw new Error('File is too large to edit (4 MiB maximum).');
+  }
+}
+
 function decodeUtf8Strict(bytes: Buffer, path: string): string {
+  if (bytes.includes(0)) {
+    throw new Error(`Cannot edit a binary file: ${path}`);
+  }
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch (error) {
@@ -55,7 +64,10 @@ async function locateWriteTarget(resolved: string): Promise<{ target: string; mo
       throw error;
     }
     if (!info.isSymbolicLink()) {
-      return { target, mode: info.isFile() ? info.mode & 0o7777 : undefined };
+      if (!info.isFile()) {
+        throw new Error(`Not a regular file: ${resolved}`);
+      }
+      return { target, mode: info.mode & 0o7777 };
     }
     if (hop === MAX_SYMLINK_HOPS) {
       throw new Error(`Too many levels of symbolic links: ${resolved}`);
@@ -72,16 +84,39 @@ async function locateWriteTarget(resolved: string): Promise<{ target: string; mo
  */
 export async function readEditableFile(path: string): Promise<FileGetResponseData> {
   const resolved = resolveFilePath(path, homedir());
-  let bytes: Buffer;
+  let file;
   try {
-    bytes = await readFile(resolved);
+    file = await open(resolved, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch (error) {
     if (isMissingFileError(error)) {
       return { path: resolved, exists: false, content: '' };
     }
     throw error;
   }
-  return { path: resolved, exists: true, content: decodeUtf8Strict(bytes, resolved) };
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) {
+      throw new Error(`Not a regular file: ${resolved}`);
+    }
+    const size = info.size;
+    checkEditableSize(size);
+    // Probe one byte past the reported size rather than handing the editor a truncated file.
+    const bytes = Buffer.alloc(size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, null);
+      if (!bytesRead) {
+        break;
+      }
+      offset += bytesRead;
+    }
+    if (offset !== size) {
+      throw new Error('File changed while opening. Please reopen it.');
+    }
+    return { path: resolved, exists: true, content: decodeUtf8Strict(bytes.subarray(0, size), resolved) };
+  } finally {
+    await file.close();
+  }
 }
 
 /**
@@ -92,6 +127,10 @@ export async function readEditableFile(path: string): Promise<FileGetResponseDat
  */
 export async function writeEditableFile(path: string, content: string): Promise<FilePutResponseData> {
   const resolved = resolveFilePath(path, homedir());
+  checkEditableSize(Buffer.byteLength(content));
+  if (content.includes('\0')) {
+    throw new Error('Cannot save binary content in the text editor.');
+  }
   const { target, mode } = await locateWriteTarget(resolved);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });

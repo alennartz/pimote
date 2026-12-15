@@ -4,6 +4,14 @@ Two tools put files in front of the reader: `pimote_static_host` serves an HTML 
 
 `static-reports.md` covers how to design reports and mockups.
 
+## Link a file in chat
+
+Use `[Review the plan](file:///tmp/project%20plan.md)` to open an existing server file in Pimote’s editor. URL-encode the path. The file is read when the reader opens the link, and **Save** writes back to the original. The editor accepts UTF-8 text files up to 4 MiB. Use `pimote_send_file` for a downloadable copy or a binary file.
+
+In assistant replies, paths like `[Source](src/main.ts)` resolve from the conversation’s working directory. Use `file:///` for absolute paths so they won’t be mistaken for web links.
+
+For an inline image, use `![Plot](file:///tmp/plot.png)` instead.
+
 ## Show a chart or metric cards in chat
 
 Write a fenced block directly between paragraphs in an assistant answer. Charts and cards grow as complete entries arrive. Put the title, type and column names before the data so readers can see the first entries immediately. Diffs stream as code until the first patch lines are available. Mermaid shows its source until the fence closes. Introduce the question before the block and explain the takeaway after it. To show the syntax literally, wrap the example in a four-backtick Markdown fence.
@@ -200,6 +208,7 @@ A click that finds the source missing consumes the offer and answers `404`. Offe
 
 | Intent                         | Tool                                 |
 | ------------------------------ | ------------------------------------ |
+| A text file to edit in place   | Markdown link to a `file:///` URL    |
 | A report to read or to share   | `pimote_static_host`                 |
 | UI/UX or layout alternatives   | `pimote_static_host`                 |
 | A chart or key figures in chat | `chart` or `metrics` Markdown fence  |
