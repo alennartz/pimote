@@ -1,6 +1,12 @@
 package com.pimote.wear
 
+import android.speech.RecognizerIntent
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.robolectric.Shadows.shadowOf
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +20,23 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w227dp-h227dp-round-watch")
 class LaunchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
+
+    @Test fun voiceReplyIsVisibleWithoutScrollingAndOpensSystemSpeechDirectly() {
+        val item = Item(Decision("session", "v1"), "Pimote", "Question", false, "Long reply. ".repeat(200))
+        val watch = object : Watch {
+            override val state = MutableStateFlow(WatchState(Page.Queue(Summary(1, 0, "Pimote"), item, 0)))
+            override fun signIn(host: String, profile: String) = error("Unexpected login")
+            override fun signOut() = error("Unexpected sign out")
+            override fun retry() = error("Unexpected retry")
+            override fun revisit() = error("Unexpected revisit")
+            override fun act(key: Decision, action: Action) = error("No speech result yet")
+        }
+        screen.runOnUiThread { screen.activity.setContent { WatchScreen(watch) } }
+        screen.onNodeWithText("Reply").assertIsDisplayed().performClick()
+        screen.runOnIdle {
+            assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, shadowOf(screen.activity).nextStartedActivityForResult.intent.action)
+        }
+    }
 
     @Test fun signedOutLaunchOffersServerSetup() {
         screen.waitUntil(5_000) { screen.onAllNodesWithText("Server").fetchSemanticsNodes().isNotEmpty() }

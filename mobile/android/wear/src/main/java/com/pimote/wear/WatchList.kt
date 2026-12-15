@@ -1,6 +1,7 @@
 package com.pimote.wear
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +11,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.wear.compose.material3.onehandedgesture.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,18 +52,35 @@ internal val WatchColors = ColorScheme(
 internal val LocalBusy = compositionLocalOf { false }
 
 @Composable
-internal fun WatchList(notice: String? = null, content: TransformingLazyColumnScope.() -> Unit) = key(notice) {
+internal fun WatchList(
+    notice: String? = null,
+    primary: PrimaryAction? = null,
+    content: TransformingLazyColumnScope.() -> Unit,
+) = key(notice) {
     val screen = LocalConfiguration.current
     val scroll = rememberTransformingLazyColumnState()
-    ScreenScaffold(
-        scrollState = scroll,
-        contentPadding = PaddingValues(
-            horizontal = screen.screenWidthDp.dp * 0.085f,
-            vertical = screen.screenHeightDp.dp * 0.17f,
-        ),
-    ) { padding ->
+    val scope = rememberCoroutineScope()
+    val hint = remember { OneHandedGestureScrollIndicatorState() }
+    val gesture = rememberOneHandedGestureConfiguration(
+        OneHandedGestureAction.Primary, gestureId = "read", priority = OneHandedGesturePriority.Scrollable,
+    )
+    val pinned = primary?.voice == true
+    val scrolling = !pinned && !LocalBusy.current && scroll.canScrollForward
+    val indicator: @Composable BoxScope.() -> Unit = {
+        OneHandedGestureScrollIndicator(gesture, hint, scroll, Modifier.align(Alignment.CenterEnd))
+    }
+    val inset = screen.screenWidthDp.dp * 0.085f
+    val vertical = screen.screenHeightDp.dp * 0.17f
+    val margins = PaddingValues(inset, vertical, inset, if (pinned) 4.dp else vertical)
+    val list: @Composable BoxScope.(PaddingValues) -> Unit = { padding ->
+        val layout = Modifier.fillMaxSize().padding(bottom = if (pinned) 62.dp else 0.dp)
         TransformingLazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (!scrolling) layout else layout.oneHandedGesture(
+                gestureConfiguration = gesture,
+                onGestureLabel = "Scroll down",
+                onGestureAvailable = { scope.launch { hint.showIndicator() } },
+                onGesture = { OneHandedGestureDefaults.scrollDown(scroll, wrapAround = false) },
+            ),
             state = scroll,
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
@@ -68,6 +90,13 @@ internal fun WatchList(notice: String? = null, content: TransformingLazyColumnSc
             }
             content()
         }
+        if (primary != null && pinned) ActionButton(primary, scroll, Modifier.align(Alignment.BottomCenter))
+    }
+    if (primary == null || pinned) {
+        ScreenScaffold(scrollState = scroll, contentPadding = margins, scrollIndicator = indicator, content = list)
+    } else {
+        ScreenScaffold(scrollState = scroll, contentPadding = margins, scrollIndicator = indicator,
+            edgeButton = { ActionButton(primary, scroll) }, content = list)
     }
 }
 
@@ -130,7 +159,7 @@ internal fun TransformingLazyColumnScope.message(text: String) {
     }
 }
 
-internal enum class Tone { Primary, Choice, Secondary, Quiet }
+internal enum class Tone { Choice, Secondary, Quiet }
 
 internal fun TransformingLazyColumnScope.command(
     label: String,
@@ -143,9 +172,8 @@ internal fun TransformingLazyColumnScope.command(
         onClick = run,
         modifier = Modifier.fillMaxWidth(),
         enabled = enabled && !LocalBusy.current,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = when (tone) {
-            Tone.Primary -> ButtonDefaults.buttonColors()
             Tone.Choice -> ButtonDefaults.buttonColors(
                 containerColor = WatchColors.primaryContainer,
                 contentColor = WatchColors.onPrimaryContainer,

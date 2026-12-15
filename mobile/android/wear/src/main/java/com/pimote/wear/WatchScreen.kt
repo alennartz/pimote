@@ -1,29 +1,30 @@
 package com.pimote.wear
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
-import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.*
 
 @Composable
 fun WatchScreen(watch: Watch) {
     val state by watch.state.collectAsStateWithLifecycle()
     var destination by rememberSaveable(stateSaver = DecisionSaver) { mutableStateOf(null) }
-    val input = rememberInput("Reply", confirm = "Send") { answer ->
+    val send: (String) -> Unit = { answer ->
         val key = destination
         destination = null
         if (key != null) watch.act(key, Action.Reply(answer))
     }
+    val type = rememberInput("Reply", confirm = "Send", onResult = send)
+    val dictate = rememberDictation(type, send)
     var signingOut by remember { mutableStateOf(false) }
 
     MaterialTheme(colorScheme = WatchColors) {
@@ -31,9 +32,7 @@ fun WatchScreen(watch: Watch) {
             CompositionLocalProvider(LocalBusy provides (state.busy || state.refreshing)) {
                 val page = state.page
                 when {
-                    page is Page.Loading -> WatchList(state.notice) {
-                        heading(page.label)
-                    }
+                    page is Page.Loading -> WatchList(state.notice) { heading(page.label) }
                     page is Page.Login -> {
                         LaunchedEffect(Unit) {
                             destination = null
@@ -41,30 +40,27 @@ fun WatchScreen(watch: Watch) {
                         }
                         Login(page, state.notice, watch::signIn)
                     }
-                    signingOut -> {
-                        Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
-                            destination = null
-                            signingOut = false
-                            watch.signOut()
+                    signingOut -> Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
+                        destination = null
+                        signingOut = false
+                        watch.signOut()
+                    }
+                    state.offline || page is Page.Offline -> WatchList(state.notice, PrimaryAction("Retry", run = watch::retry)) {
+                        val item = (page as? Page.Queue)?.item
+                        if (item == null) heading("Can’t connect", "Pimote") else {
+                            heading(item.title ?: item.workspace)
+                            message(item.text)
                         }
+                        command("Sign out", Tone.Quiet) { signingOut = true }
                     }
-                    page is Page.Queue -> {
-                        Queue(
-                            watch, page, state.notice, state.offline,
-                            reply = { key ->
-                                destination = key
-                                input()
-                            },
-                            signOut = { signingOut = true },
-                        )
-                    }
-                    else -> {
-                        WatchList(state.notice) {
-                            heading("Can’t connect", "Pimote")
-                            command("Retry", Tone.Primary, run = watch::retry)
-                            command("Sign out", Tone.Quiet) { signingOut = true }
-                        }
-                    }
+                    page is Page.Queue -> Queue(
+                        watch, page, state.notice,
+                        reply = { key, voice ->
+                            destination = key
+                            if (voice) dictate() else type()
+                        },
+                        signOut = { signingOut = true },
+                    )
                 }
             }
         }
@@ -77,13 +73,11 @@ private fun Login(page: Page.Login, notice: String?, signIn: (String, String) ->
     var profile by rememberSaveable(page.profile) { mutableStateOf(page.profile) }
     val editHost = rememberInput("Server hostname") { host = it }
     val editProfile = rememberInput("Pimote profile") { profile = it }
-    WatchList(notice) {
+    val login = PrimaryAction("Sign in", enabled = host.isNotBlank() && profile.isNotBlank()) { signIn(host, profile) }
+    WatchList(notice, login) {
         heading("Pimote")
         command("Server", detail = host.ifBlank { "Enter hostname" }, run = editHost)
         command("Profile", detail = profile, run = editProfile)
-        command("Sign in on phone", Tone.Primary, enabled = host.isNotBlank() && profile.isNotBlank()) {
-            signIn(host, profile)
-        }
     }
 }
 
@@ -92,34 +86,22 @@ private fun Queue(
     watch: Watch,
     page: Page.Queue,
     notice: String?,
-    offline: Boolean,
-    reply: (Decision) -> Unit,
+    reply: (Decision, Boolean) -> Unit,
     signOut: () -> Unit,
 ) {
     val current = page.item
-    if (offline) {
-        WatchList(notice) {
-            command("Retry", Tone.Primary, run = watch::retry)
-            if (current != null) {
-                heading(current.title ?: current.workspace)
-                message(current.text)
-            }
-            command("Sign out", Tone.Quiet, run = signOut)
-        }
-        return
-    }
     if (current == null) {
-        WatchList(notice) {
-            if (page.skipped > 0) {
-                heading("${page.skipped} skipped", "This pass")
-                command("Revisit", Tone.Primary, run = watch::revisit)
-            } else if (page.answered > 0) {
-                heading("Waiting for others", "Answered")
-            } else {
-                heading("All caught up", "Pimote")
-                counts(page.summary, done = false)
+        val refresh = if (page.skipped > 0) PrimaryAction("Revisit", run = watch::revisit)
+            else PrimaryAction("Refresh", run = watch::retry)
+        WatchList(notice, refresh) {
+            when {
+                page.skipped > 0 -> heading("${page.skipped} skipped", "This pass")
+                page.answered > 0 -> heading("Waiting for others", "Answered")
+                else -> {
+                    heading("All caught up", "Pimote")
+                    counts(page.summary, done = false)
+                }
             }
-            command("Refresh", run = watch::retry)
             command("Sign out", Tone.Quiet, run = signOut)
         }
         return
@@ -127,6 +109,7 @@ private fun Queue(
     key(current.key) {
         var archiving by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(false) }
+        var more by remember { mutableStateOf(false) }
         val act: (Action) -> Unit = { watch.act(current.key, it) }
         when {
             archiving && current.canArchive -> Confirm(
@@ -137,18 +120,15 @@ private fun Queue(
             }
             reading && current.previous != null -> {
                 BackHandler { reading = false }
-                WatchList {
+                WatchList(primary = PrimaryAction("Back") { reading = false }) {
                     heading("Your last message", current.workspace)
                     message(current.previous.ifBlank { "No previous message." })
-                    command("Back") { reading = false }
                 }
             }
-            else -> key(current.deferred) {
-                WatchList(notice) {
-                    counts(page.summary, current.done)
-                    session(current, act, reply)
-                    if (current.canArchive) command("Archive session") { archiving = true }
-                    command("Skip") { act(Action.Skip) }
+            more -> {
+                BackHandler { more = false }
+                WatchList(notice, PrimaryAction("Back") { more = false }) {
+                    heading(current.title ?: current.workspace)
                     if (current.key.requestId == null && (current.canReply || current.canArchive)) command("Your last message") {
                         reading = true
                         if (current.previous == null) act(Action.Previous)
@@ -157,11 +137,40 @@ private fun Queue(
                     command("Sign out", Tone.Quiet, run = signOut)
                 }
             }
+            else -> key(current.deferred) {
+                val primary = when {
+                    current.canReply -> PrimaryAction(if (current.options.isEmpty()) "Reply" else "Answer", voice = true) {
+                        reply(current.key, true)
+                    }
+                    else -> PrimaryAction("Skip") { act(Action.Skip) }
+                }
+                WatchList(notice, primary) {
+                    counts(page.summary, current.done)
+                    session(current, act)
+                    if (current.canArchive) command("Archive session") { archiving = true }
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
+                            if (current.canReply) {
+                                Tool(R.drawable.ic_keyboard, "Type reply") { reply(current.key, false) }
+                                Tool(R.drawable.ic_skip, "Skip") { act(Action.Skip) }
+                            }
+                            Tool(R.drawable.ic_more, "More actions") { more = true }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-private fun TransformingLazyColumnScope.session(item: Item, act: (Action) -> Unit, reply: (Decision) -> Unit) {
+@Composable
+private fun Tool(icon: Int, label: String, run: () -> Unit) {
+    FilledTonalIconButton(onClick = run, enabled = !LocalBusy.current, modifier = Modifier.size(48.dp)) {
+        Icon(painterResource(icon), label, Modifier.size(22.dp))
+    }
+}
+
+private fun TransformingLazyColumnScope.session(item: Item, act: (Action) -> Unit) {
     heading(item.title ?: item.key.sessionId.take(8), item.workspace)
     message(item.text)
     if (item.deferred) command("Read more") { act(Action.Expand) }
@@ -172,20 +181,13 @@ private fun TransformingLazyColumnScope.session(item: Item, act: (Action) -> Uni
         } else option
         command(label, Tone.Choice) { act(Action.Choose(index)) }
     }
-    if (item.canReply) {
-        val custom = item.options.isNotEmpty()
-        command(if (custom) "Custom answer" else "Reply", if (custom) Tone.Secondary else Tone.Primary) {
-            reply(item.key)
-        }
-    }
 }
 
 @Composable
 private fun Confirm(title: String, label: String, context: String? = null, cancel: () -> Unit, confirm: () -> Unit) {
     BackHandler(onBack = cancel)
-    WatchList {
+    WatchList(primary = PrimaryAction(label, gesture = false, run = confirm)) {
         heading(title, context)
-        command(label, Tone.Primary, run = confirm)
         command("Cancel", run = cancel)
     }
 }
