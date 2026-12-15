@@ -184,6 +184,69 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
   });
 
+  async function openCustomParking(device: 'desktop' | 'mobile') {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 15, 16));
+    mobile.mockReturnValue(device === 'mobile');
+    add('Review', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    if (mobile()) {
+      await swipe('Lock session', 0, -50);
+    } else {
+      await click('Parking options');
+    }
+    await click('Timed parking');
+    await click('Custom…');
+  }
+
+  async function fill(label: string, value: string) {
+    const input = [...document.querySelectorAll('label')].find((el) => el.textContent.trim() === label)!.querySelector('input')!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+  }
+
+  it('validates shorthand and starts the duration when parking, not when opening the dialog', async () => {
+    await openCustomParking('desktop');
+    await fill('Duration', '1h nope');
+    expect(button('Park session', document.querySelector('form')!).hasAttribute('disabled')).toBe(true);
+    await fill('Duration', '2h15m');
+    vi.setSystemTime(new Date(2026, 11, 15, 16, 5));
+    await click('Park for 2h 15m');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 15, 18, 20).getTime() } });
+  });
+
+  it('combines mobile duration fields and preserves them across mode changes', async () => {
+    await openCustomParking('mobile');
+    await fill('Days', '1');
+    await fill('Hours', '0');
+    await fill('Minutes', '45');
+    await click('Until');
+    await click('For');
+    await click('Park for 1d 45m');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 16, 16, 45).getTime() } });
+  });
+
+  it('rejects an elapsed local time and parks until the chosen calendar day', async () => {
+    await openCustomParking('mobile');
+    await click('Until');
+    const chooseDay = async (day: string) => {
+      const days = document.querySelectorAll<HTMLElement>('[role=grid] [role=button]');
+      [...days].find((el) => el.textContent.trim() === day)!.click();
+      await tick();
+    };
+    await chooseDay('15');
+    expect(button('Park session').hasAttribute('disabled')).toBe(true);
+    await chooseDay('20');
+    const hour = document.querySelector<HTMLElement>('[role=spinbutton]')!;
+    hour.focus();
+    hour.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    await tick();
+    await click('Park session');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 20, 10).getTime() } });
+  });
+
   it.each(['mobile', 'desktop'])('keeps independent session and task selections when switching tabs on %s', async (device) => {
     mobile.mockReturnValue(device === 'mobile');
     add('Review', 'waiting', 1);
