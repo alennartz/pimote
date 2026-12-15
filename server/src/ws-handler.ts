@@ -1,4 +1,3 @@
-import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { isPimoteCommandEnvelope, isTaskResult } from '../../shared/dist/index.js';
@@ -43,6 +42,7 @@ import { validateTranscriptRequest } from './transcript-request.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
+import type { Topology } from './federation/topology.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -418,6 +418,7 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
+  topology?: Topology;
   rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
@@ -612,7 +613,7 @@ export class WsHandler {
     private readonly managerRoot: string,
     private readonly sessionManager: WsSessionManager,
     private readonly sessionRecords: WsSessionRecords,
-    private readonly ws: WebSocket,
+    private readonly ws: EventSocket & { close(): void },
     private readonly pushNotificationService: PushNotificationService,
     private readonly sessionMetadataStore: WsSessionMetadataStore,
     clientId: string,
@@ -629,6 +630,7 @@ export class WsHandler {
     private readonly themePreferences?: ThemePreferences,
     private readonly appService?: AppService,
     private readonly acceptsSessionInvites = false,
+    private readonly federationRole?: 'peer' | 'gateway',
   ) {
     this.clientId = clientId;
     this.changeHistoryReview = globalSettings?.changeHistoryRecorder ? new ChangeHistoryReview(globalSettings.changeHistoryRecorder) : undefined;
@@ -2390,9 +2392,17 @@ export class WsHandler {
     return [...names];
   }
 
+  static hasPeer(registry: ClientRegistry, user: string) {
+    return [...registry.values()].some((handler) => handler.federationRole === 'peer' && handler.user === user && handler.isCurrentConnection());
+  }
+
   static sendToUser(registry: ClientRegistry, user: string, event: PimoteEvent) {
     for (const handler of registry.values()) {
       if (handler.user === user && handler.userProfiles && handler.isCurrentConnection()) {
+        // Each peer applies its own view's preference to the dispatch receipt.
+        if (event.type === 'rotation_advance' && handler.federationRole !== 'peer' && !handler.userProfiles.autoAdvance(user)) {
+          continue;
+        }
         handler.sendToClient(event);
       }
     }
@@ -2682,7 +2692,7 @@ export class WsHandler {
       }
       changed = await this.userProfiles.link(this.user, { sessionId, workspacePath: record.workspacePath });
     }
-    if (await this.userProfiles.select(this.user, sessionId)) {
+    if (this.federationRole !== 'peer' && (await this.userProfiles.select(this.user, sessionId))) {
       changed = true;
     }
     if (changed) {
@@ -3224,6 +3234,12 @@ export class WsHandler {
         continue;
       }
       if (typeof except === 'function' ? except(handler.clientId) : handler.clientId === except) {
+        // The gateway maintains a membership snapshot even for changes the
+        // originating tab already knows about. Never echo these to that tab.
+        if (handler.federationRole) {
+          event ??= WsHandler.userSessionsEvent(userProfiles, user);
+          handler.sendRawToClient(JSON.stringify({ ...event, federationSilent: true }));
+        }
         continue;
       }
       event ??= WsHandler.userSessionsEvent(userProfiles, user);

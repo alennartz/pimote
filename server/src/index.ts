@@ -13,6 +13,7 @@ import { closeSessionForObservers, WsHandler } from './ws-handler.js';
 import type { WsServerDependencies } from './ws-handler.js';
 import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
+import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
@@ -411,6 +412,7 @@ export async function main(options: StartOptions = {}) {
     facts: rotationFacts,
     tasks: activeTasks,
     participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
+    hasPeer: (user) => WsHandler.hasPeer(managerClientRegistryRef.current, user),
     emit: (user, event) => WsHandler.sendToUser(managerClientRegistryRef.current, user, event),
     cleanup: new RotationCleanup({
       tasks: taskWorkspaces,
@@ -766,6 +768,7 @@ export async function main(options: StartOptions = {}) {
   }
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
+    topology: loadFederation(),
     rotation,
     onSessionDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),

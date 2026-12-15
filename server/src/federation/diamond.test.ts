@@ -174,6 +174,9 @@ it('keeps equal workspace paths distinct but lists and searches the shared leaf 
   const results = await client.send<SearchLauncherResponseData>({ type: 'search_launcher', query: 'notebook' });
   expect(results.workspaces.map((item) => item.path).sort()).toEqual(allPaths);
   expect((await fetch(`${root.url}/_federation/tree`)).status).toBe(403);
+  const path = join(remotePath, 'notes.md');
+  await client.send({ type: 'file_put', path, content: 'on the leaf' });
+  expect(await client.send({ type: 'file_get', path })).toMatchObject({ path, content: 'on the leaf' });
 }, 20_000);
 
 it('maps a user at both hops, merges rotation, and routes session events, reattachment and close to the owner', async () => {
@@ -190,10 +193,15 @@ it('maps a user at both hops, merges rotation, and routes session events, reatta
     .toMatchObject({ sessions: expect.arrayContaining([{ sessionId, workspacePath: remotePath }]), order: expect.arrayContaining([local.sessionId, sessionId]) });
   expect(mirror.events.filter((event) => event.type === 'session_opened' && event.sessionId === sessionId)).toMatchObject([{ workspace: { path: remotePath } }]);
 
+  const execution = await client.send({ type: 'bash', sessionId, command: 'printf %s "$HOME"', excludeFromContext: true });
+  expect(execution).toMatchObject({ result: { exitCode: 0, output: join(directory, 'leaf') } });
   await client.send({ type: 'set_session_name', sessionId, name: 'Two hops' });
   expect(await client.send({ type: 'list_sessions', workspacePath: remotePath })).toMatchObject({ sessions: [{ id: sessionId, name: 'Two hops' }] });
   expect(await owner.send({ type: 'list_sessions', workspacePath: workspace })).toMatchObject({ sessions: [{ id: nativeId, openUsers: ['mapped-alice'] }] });
+  await owner.send({ type: 'rotation_action', action: { op: 'auto', enabled: false } });
   await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } });
+  await expect.poll(() => client.events, eventual).toContainEqual({ type: 'rotation_advance', sourceId: sessionId, reason: 'park' });
+  expect(owner.events.some((event) => event.type === 'rotation_advance')).toBe(false);
   const rows = await client.rotation();
   expect(rows).toHaveLength(2);
   expect(rows).toContainEqual(expect.objectContaining({ sessionId, workspacePath: remotePath, park: { kind: 'manual' } }));

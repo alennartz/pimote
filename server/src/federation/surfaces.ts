@@ -57,6 +57,13 @@ function destination(path: string, method: string | undefined, peer: boolean) {
   }
 }
 
+function via(req: http.IncomingMessage, self: string) {
+  const hops = String(req.headers['x-pimote-via'] ?? '')
+    .split(',')
+    .filter(Boolean);
+  return hops.includes(self) ? undefined : [...hops, self].join(',');
+}
+
 function reject(res: http.ServerResponse, status: number) {
   if (res.headersSent) {
     res.destroy();
@@ -132,6 +139,11 @@ export class Surfaces {
       reject(res, 403);
       return true;
     }
+    const trail = via(req, this.topology.id);
+    if (!trail) {
+      reject(res, 508);
+      return true;
+    }
     const url = new URL(raw, 'http://localhost');
     const route = destination(url.pathname, req.method, peer);
     if (!route) {
@@ -150,6 +162,7 @@ export class Surfaces {
     }
     const headers = forwardHeaders(req, req.method === 'POST' ? ['content-type', 'content-length'] : ['accept-encoding', 'if-none-match']);
     headers.authorization = `Bearer ${next.token}`;
+    headers['x-pimote-via'] = trail;
     const request = next.url.startsWith('https:') ? https.request : http.request;
     const target = `${next.url}${PEER_ASSETS}${origin}${asset}${url.search}`;
     const upstream = request(target, { method: req.method, headers, signal: this.lifetime.signal }, (response) => {
@@ -237,6 +250,11 @@ export class Surfaces {
       deny(socket, 403);
       return true;
     }
+    const trail = via(req, this.topology.id);
+    if (!trail) {
+      deny(socket, 508);
+      return true;
+    }
     if (target === this.topology.id) {
       return false;
     }
@@ -259,6 +277,7 @@ export class Surfaces {
         connection: 'Upgrade',
         authorization: `Bearer ${next.token}`,
         'x-pimote-origin': origin,
+        'x-pimote-via': trail,
       },
     });
     this.browsers.add(socket);

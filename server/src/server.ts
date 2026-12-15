@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { Federation } from './federation/server.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
 import type { PimoteSessionManager } from './session-manager.js';
@@ -392,6 +393,8 @@ export async function createServer(
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>,
   appService?: AppService,
 ): Promise<PimoteServer> {
+  const topology = globalSettings?.topology;
+  const federation = topology && new Federation(topology);
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
   const currentAppService = (): AppService | undefined => globalSettings?.getAppService?.() ?? effectiveAppService;
@@ -422,6 +425,9 @@ export async function createServer(
   }
   const httpServer = http.createServer((req, res) => {
     void (async () => {
+      if (federation?.http(req, res)) {
+        return;
+      }
       // Content-addressed image bodies stay off the WebSocket transcript path.
       if (await handleImageHttpRoute(req, res)) {
         return;
@@ -583,6 +589,9 @@ export async function createServer(
       socket.destroy();
       return;
     }
+    if (federation?.upgrade(wss, req, socket, head, url)) {
+      return;
+    }
     if (url.pathname === '/ws/browser') {
       browsers.upgrade(req, socket, head, url.searchParams);
     } else if (url.pathname === '/ws') {
@@ -639,11 +648,14 @@ export async function createServer(
 
     // Same-id takeover semantics (register replacement first, then evict)
     // live in takeOverClientSlot.
-    const handler = new WsHandler(
+    const peer = url.pathname === '/_federation/ws';
+    const invites = url.searchParams.get('sessionInvites') === '1';
+    const gateway = peer ? undefined : federation?.gateway(ws, clientId, user, invites, (raw): Promise<void> => handler.handleMessage(raw));
+    const handler: WsHandler = new WsHandler(
       config.managerRoot,
       sessionManager,
       sessionRecords,
-      ws,
+      gateway?.localSocket() ?? ws,
       pushNotificationService,
       sessionMetadataStore,
       clientId,
@@ -658,7 +670,8 @@ export async function createServer(
       user,
       themePreferences,
       effectiveAppService,
-      url.searchParams.get('sessionInvites') === '1',
+      invites,
+      peer ? 'peer' : gateway ? 'gateway' : undefined,
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
 
@@ -688,7 +701,7 @@ export async function createServer(
 
     ws.on('message', (data) => {
       recordInboundFrame('message');
-      handler.handleMessage(data.toString()).catch((error: unknown) => {
+      (gateway ?? handler).handleMessage(data.toString()).catch((error: unknown) => {
         console.error('[pimote] Unhandled error in message handler:', error);
       });
     });
@@ -733,6 +746,7 @@ export async function createServer(
             reject(new Error('Expected a TCP listener'));
             return;
           }
+          topology?.start();
           resolve(address.port);
         });
       });
@@ -742,6 +756,7 @@ export async function createServer(
         stopThemeCatalogSubscription?.();
         stopAppsSubscription?.();
         stopChangeHistorySubscription?.();
+        federation?.close();
         browsers.close();
         heartbeat.stop();
 

@@ -20,6 +20,7 @@ interface RotationPorts {
   };
   participants(ids: Array<string>): Array<string>;
   emit(user: string, event: RotationEvent): void;
+  hasPeer?(user: string): boolean;
 }
 interface Pending {
   request: Archive;
@@ -64,8 +65,11 @@ export class Rotation {
   private invalidate(user: string) {
     this.ports.emit(user, { type: 'rotation_changed' });
   }
+  private needsAdvanceReceipt(user: string) {
+    return this.users.autoAdvance(user) || this.ports.hasPeer?.(user);
+  }
   private advance(user: string, sourceId: string, reason: Advance['reason']) {
-    if (this.users.autoAdvance(user)) {
+    if (this.needsAdvanceReceipt(user)) {
       this.ports.emit(user, { type: 'rotation_advance', sourceId, reason });
     }
   }
@@ -217,7 +221,7 @@ export class Rotation {
   async dispatch(id: string, users: ReadonlyArray<string>) {
     await Promise.all(
       [...new Set(users)].map(async (user) => {
-        if (!this.users.hasOpenSession(user, id) || !this.users.autoAdvance(user)) {
+        if (!this.users.hasOpenSession(user, id) || !this.needsAdvanceReceipt(user)) {
           return;
         }
         const pref = this.users.schedule(user).find((p) => p.sessionId === id);

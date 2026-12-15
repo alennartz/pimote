@@ -30,7 +30,7 @@ function browser(read: Request) {
   const events: Array<Frame> = [];
   const service = new Workspaces(
     (event) => events.push(event),
-    async (origin, command) => fromOrigin(origin, await read(origin, toOrigin(origin, command)), 'browser', 'forwarded'),
+    async (origin, command) => fromOrigin(origin, JSON.stringify(await read(origin, toOrigin(origin, command))), 'browser', 'forwarded'),
     () => origins,
   );
   return { service, origins, events };
