@@ -55,10 +55,15 @@ export class ServerAccess {
   }
 
   allowUpgrade(req: IncomingMessage): boolean {
-    return this.embedded ? this.trusted(req, true) && this.admitted(req) : matchesBrowserOrigin(req.headers);
+    return !!this.authority && (this.embedded ? this.trusted(req, true) && this.admitted(req) : matchesBrowserOrigin(req.headers));
   }
 
   allowRequest(req: IncomingMessage, res: ServerResponse): boolean {
+    // We must bind first to reserve a port, but Apps and config may still be loading.
+    if (!this.authority) {
+      res.writeHead(503, { 'Retry-After': '1', 'Cache-Control': 'no-store' }).end();
+      return false;
+    }
     if (this.embedded && !this.trusted(req, false)) {
       res.writeHead(403).end();
       return false;

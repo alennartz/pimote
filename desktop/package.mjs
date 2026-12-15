@@ -64,9 +64,17 @@ const marker = {
 writeFileSync(join(server, 'portable.json'), JSON.stringify(marker));
 cpSync('update.mjs', join('dist', resources, 'update.mjs'));
 cpSync('launch.mjs', join('dist', resources, 'launch.mjs'));
+cpSync('runtime.toml', join(server, 'desktop/runtime.toml'));
 if (windows) {
-  writeFileSync('dist/pimote.cmd', '@"%~dp0Pimote\\bin\\bun.exe" "%~dp0Pimote\\Resources\\launch.mjs" %*\r\n');
+  writeFileSync(
+    'dist/pimote.cmd',
+    '@"%~dp0Pimote\\bin\\bun.exe" --no-env-file --config="%~dp0Pimote\\Resources\\pimote\\desktop\\runtime.toml" "%~dp0Pimote\\Resources\\launch.mjs" %*\r\n',
+  );
 } else {
-  writeFileSync('dist/pimote', `#!/bin/sh\nexec "\${0%/*}/${bin}/bun" "\${0%/*}/${resources}/launch.mjs" "$@"\n`, { mode: 0o755 });
+  writeFileSync(
+    'dist/pimote',
+    `#!/bin/sh\nexec "\${0%/*}/${bin}/bun" --no-env-file --config="\${0%/*}/${resources}/pimote/desktop/runtime.toml" "\${0%/*}/${resources}/launch.mjs" "$@"\n`,
+    { mode: 0o755 },
+  );
 }
 execFileSync('tar', ['czf', `artifacts/pimote-${target}.tar.gz`, '-C', 'dist', '.']);

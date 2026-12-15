@@ -1,3 +1,4 @@
+import { dirname, resolve } from 'node:path';
 import { discoverServer } from '../server/src/registry';
 import type { Backend } from './host';
 
@@ -30,12 +31,16 @@ export async function openLocal(stateDir: string, cli: string, env: NodeJS.Proce
 
   const ready = Promise.withResolvers<string>();
   const status = { id: 0, pending: Promise.withResolvers<boolean>() };
-  const child = Bun.spawn([process.execPath, cli, 'start', '--loopback'], {
+  const config = resolve(dirname(cli), '../desktop/runtime.toml');
+  const child = Bun.spawn([process.execPath, '--no-env-file', `--config=${config}`, cli, 'start', '--loopback'], {
     env: { ...env, PIMOTE_SUPERVISED: '1' },
     stdin: 'ignore',
     stdout: 'inherit',
     stderr: 'inherit',
-    ipc(message: { type?: unknown; id?: unknown; url?: unknown; busy?: unknown } | null) {
+    ipc(message: { type?: unknown; id?: unknown; url?: unknown; busy?: unknown; message?: unknown } | null) {
+      if (message?.type === 'config_error' && typeof message.message === 'string') {
+        ready.reject(new Error(message.message));
+      }
       if (message?.type === 'ready' && typeof message.url === 'string') {
         ready.resolve(message.url);
       }
