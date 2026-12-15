@@ -92,6 +92,8 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 `server/src/workspace-model/` retains navigation folders and workspace occurrences. `server/src/workspace-sources/tree.ts` validates nested source entries. `RepoIndex.tree()` caches both hierarchies. `list_workspace_parents` and creation commands use only the navigation folders.
 
+`server/src/transcript-history.ts` selects native branch windows and resolves entry content and chat action targets. `transcript-light.ts` builds previews; `transcript-event.ts` adapts live and replayed events for windowed observers. `session-surface.ts` and `session-resync.ts` coordinate both attachment modes. See [windowed transcripts](docs/windowed-transcripts.md).
+
 `server/src/recap-transcript.ts` selects conversation entries for private recaps. `server/src/session-recap.ts` tracks participation anchors, resolves recap progress on the active branch and requests a tool-free completion. User profiles store progress, not recap text.
 
 `pimote-extensions/` loads process-global extensions separately from pi session extensions. The server owns the voice orchestrator and shared JSON store that connect session extensions to server lifecycle and persistence. Deployment supplies client access control.
@@ -102,6 +104,7 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 - `bin/**`
 - `server/src/*.ts`
+- `server/scripts/*.ts`
 - `server/test-utils/**`
 - `server/src/workspace-model/**`
 - `server/src/manager/**`

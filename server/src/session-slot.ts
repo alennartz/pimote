@@ -10,6 +10,7 @@ import type {
 import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
 import type { SubagentHostEvent } from './subagent-host.js';
 import type { QuestionOutcome } from '@pimote/sdk';
+import { transcriptEvent } from './transcript-event.js';
 import { SharedQuestion } from './shared-question.js';
 
 const LIVE_BATCH_DELAY_MS = 16;
@@ -189,6 +190,9 @@ function deliverObserverEvent(slot: ManagedSlot, observer: SessionObserver, even
   if (observer.deliver && !bypassGate) {
     return observer.deliver(event);
   }
+  if (observer.windowed && event.type === 'presentation_update' && event.final) {
+    return true;
+  }
   if (isStreamingEvent(event)) {
     queueLiveEventEntry(observer.ws, { slot, observer, event });
     return true;
@@ -196,7 +200,8 @@ function deliverObserverEvent(slot: ManagedSlot, observer: SessionObserver, even
 
   flushLiveBatch(observer.ws);
   try {
-    observer.ws.send(serialized ?? JSON.stringify(event));
+    const payload = observer.windowed && slot.sessionSurface ? transcriptEvent(event, slot.sessionSurface.history) : event;
+    observer.ws.send(payload === event && serialized !== undefined ? serialized : JSON.stringify(payload));
     if ('cursor' in event && typeof event.cursor === 'number') {
       observer.cursor = event.cursor;
     }
@@ -234,9 +239,12 @@ export function sendSlotEvent(slot: ManagedSlot, event: PimoteEvent, options?: {
   if (exceptClientId !== undefined && slot.observers.size === 1 && slot.observers.has(exceptClientId)) {
     return;
   }
-  const serialized = isStreamingEvent(event) ? undefined : JSON.stringify(event);
+  let serialized: string | undefined;
   for (const observer of slot.observers.values()) {
     if (observer.clientId !== exceptClientId) {
+      if (!observer.windowed && !isStreamingEvent(event)) {
+        serialized ??= JSON.stringify(event);
+      }
       deliverObserverEvent(slot, observer, event, serialized);
     }
   }

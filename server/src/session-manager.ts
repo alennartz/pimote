@@ -69,7 +69,7 @@ import { createSubagentHost } from './subagent-host.js';
 import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { SessionInteractionState, SessionSurface, SessionSurfaceSnapshot } from './session-surface.js';
-import { projectChatEntries } from './session-chat-posts.js';
+import { CHAT_POST_REWOUND, projectChatEntries, stagedChatPosts } from './session-chat-posts.js';
 
 export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
   const { personaExtensions } = config;
@@ -139,6 +139,7 @@ interface SlotRef {
 /** One live client observer of a managed session. The event cursor is the last
  * buffered event delivered to this observer. */
 export interface SessionObserver {
+  windowed?: boolean;
   clientId: string;
   username?: string;
   ws: EventSocket;
@@ -747,6 +748,10 @@ export function createSessionState(
     visibility,
     Date.now() * 1000,
     () => {
+      const observers = slotRef.slot?.observers;
+      if (observers?.size && [...observers.values()].every((observer) => observer.windowed)) {
+        return undefined;
+      }
       const branch = session.sessionManager.getBranch();
       const context = session.sessionManager.buildContextEntries?.() ?? branch;
       return extractMessageEntryIds(projectChatEntries(context, branch), visibility);
@@ -1181,6 +1186,10 @@ export class PimoteSessionManager {
       fork = PiSessionManager.create(workspacePath, undefined, { parentSession: previousSessionFile });
     }
 
+    const submissionId = entry.message.role === 'user' ? entry.submission?.id : undefined;
+    if (submissionId && stagedChatPosts(fork.getBranch()).some((post) => post.submission.id === submissionId)) {
+      fork.appendCustomEntry(CHAT_POST_REWOUND, submissionId, { persist: true });
+    }
     const content = entry.message.role === 'user' ? entry.message.content : undefined;
     const selectedText = Array.isArray(content) ? content.map((part) => (part.type === 'text' ? part.text : '')).join('') : content;
     const sessionId = await this.openSessionRuntime(workspacePath, fork, { type: 'session_start', reason: 'fork', previousSessionFile });
@@ -1269,7 +1278,12 @@ export class PimoteSessionManager {
           surface.invalidateReplay();
           return;
         }
-        const shared: SessionResetShared = { snapshot: surface.refreshSnapshot() };
+        const shared: SessionResetShared = {};
+        if (observers.some((observer) => !observer.windowed)) {
+          shared.snapshot = surface.refreshSnapshot();
+        } else {
+          surface.invalidateReplay();
+        }
         for (const observer of observers) {
           void observer
             .onSessionReset?.(slot, { kind: 'compacted' }, undefined, shared)
@@ -1940,7 +1954,7 @@ export class PimoteSessionManager {
       // branch before the unchanged reset reaches observers.
       let snapshot: SessionSurfaceSnapshot | undefined;
       try {
-        if (observers.length > 0) {
+        if (observers.some((observer) => !observer.windowed)) {
           snapshot = slot.sessionSurface?.refreshSnapshot();
         } else if (slot.sessionSurface?.invalidateReplay) {
           slot.sessionSurface.invalidateReplay();

@@ -134,7 +134,7 @@ A connected client attached to a live session. Each observer receives the shared
 _Avoid_: session owner, session takeover
 
 **Replay cursor**:
-An observer's position in a live session's event buffer. A cursor belongs to one buffer: a cursor from an earlier buffer for the same session id (idle reap, server restart, voice reopen) forces a full resync.
+An observer's position in a live session's event buffer. A cursor belongs to one buffer: a cursor from an earlier buffer for the same session id (idle reap, server restart, voice reopen) requires a fresh synchronization of session state, not necessarily a history download.
 _Avoid_: epoch (reserved for the workspace listing's **wire epoch**)
 
 **User**:
@@ -168,6 +168,12 @@ _Avoid_: pending steer
 **Assistant message row**:
 One assistant message as rendered in Pimote's transcript, normally with one bot icon. Its text, thinking, and tool calls belong to one provider response; matching tool-result usage contributes to its cost breakdown, while a later assistant response has its own row.
 _Avoid_: assistant turn (ambiguous with a complete agent run)
+
+**Transcript entry**:
+One native entry on a path through the session tree, identified by its session and entry ID. The parent and persisted content stay fixed. Visibility and presentation can change. Compaction changes model context, not this history.
+
+**Transcript window**:
+A read of a path around a native entry or contribution. The count measures visible rows; intervening hidden entries and the separate results of tool calls preserve their native identities. A window has no identity of its own.
 
 **Conversation text**:
 User-authored or model-authored text in the active session branch. It excludes tool calls and results, thinking, system entries, and custom display messages.

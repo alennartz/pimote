@@ -8,6 +8,7 @@ import type { ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-a
 import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import { ConfigRuntime } from './config-runtime.js';
+import { CHAT_POST, stagedChatPosts } from './session-chat-posts.js';
 import { SESSION_IDLE_MARKER } from './session-resume.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import type { PushNotificationService } from './push-notification.js';
@@ -233,6 +234,29 @@ describe('managed task sessions with the real SDK', () => {
       await expect(slot.runtime.switchSession(slot.session.sessionFile!, { cwdOverride: task })).rejects.toThrow();
       expect(manager.getAllSessions().some((live) => live.workspacePath === task)).toBe(false);
       expect(access.openings).toBe(0);
+    } finally {
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not re-stage a delivered chat post when forking its user message back to the composer', async () => {
+    const { root, primary, createManager } = await setup();
+    const manager = await createManager();
+    try {
+      const slot = manager.getSlot(await manager.openSession(primary))!;
+      const source = slot.session.sessionManager;
+      const submission = { id: 'post', username: 'Alice' };
+      const post = source.appendCustomEntry(CHAT_POST, { submission, message: 'Try again', delivery: 'nextTurn', timestamp: 1 }, { persist: true });
+      const user = source.appendMessage({ role: 'user', content: 'Try again', timestamp: 2 }, submission);
+      const fork = await manager.forkSession(slot, user, primary);
+      if (fork.cancelled) {
+        throw new Error('Fork cancelled');
+      }
+      expect(fork.selectedText).toBe('Try again');
+      expect(stagedChatPosts(manager.getSlot(fork.sessionId)!.session.sessionManager.getBranch())).toEqual([]);
+      expect(slot.sessionSurface!.history.actionTarget(post)).toBe(user);
     } finally {
       await manager.dispose();
       vi.unstubAllEnvs();
