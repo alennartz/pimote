@@ -820,7 +820,8 @@
 
   .subagent-board-posts {
     max-height: min(55dvh, 32rem);
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     scrollbar-gutter: stable;
   }
 

@@ -271,7 +271,7 @@
         }}></textarea>
     </section>
   {:else if notes.length}
-    <div class="notes">
+    <div class="notes pan-x">
       {#each notes as note (note.number)}
         <button
           disabled={sending}
@@ -580,9 +580,6 @@
     border: 1px solid var(--border);
     resize: none;
     font-size: 14px;
-  }
-  .notes {
-    overflow: auto;
   }
   .notes button {
     max-width: min(250px, 75%);
