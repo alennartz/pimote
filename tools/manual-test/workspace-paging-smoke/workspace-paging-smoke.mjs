@@ -604,7 +604,9 @@ async function main() {
     await browser(['find', 'role', 'menuitem', 'click', '--name', 'Create workspace']);
     await browser(['click', '[role="dialog"] button[aria-label="New repository"]']);
     await browser(['fill', '[role="dialog"] input[placeholder="Workspace name"]', 'epsilon-refresh']);
-    assert(await clickDialogButton('Next'), 'repository wizard advances to confirmation');
+    await browser(['wait', '--fn', `Array.from(document.querySelectorAll('[role="dialog"] button:enabled')).some(b => b.textContent.trim() === 'Next')`]);
+    await browser(['find', 'role', 'button', 'click', '--name', 'Next', '--exact']);
+    await browser(['wait', '--fn', `Array.from(document.querySelectorAll('[role="dialog"] button:enabled')).some(b => b.textContent.trim() === 'Create')`]);
     assert(await clickDialogButton('Create'), 'repository wizard creates the workspace');
     await browser(['wait', '#session-composer:not(:disabled)']);
     const epsilonDir = join(rootA, 'epsilon-refresh');
