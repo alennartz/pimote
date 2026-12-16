@@ -130,16 +130,14 @@ private fun Queue(
             }
             else -> key(current.deferred) {
                 val primary = when {
-                    current.canReply -> PrimaryAction(if (current.options.isEmpty()) "Reply" else "Answer", voice = true) {
-                        reply(current.key, true)
-                    }
+                    current.canReply -> null
                     page.hasNext -> PrimaryAction("Next") { act(Action.Next) }
                     current.canPark -> PrimaryAction("Park", gesture = false) { act(Action.Park) }
                     else -> PrimaryAction("Retry", run = watch::retry)
                 }
                 WatchList(notice, primary) {
                     counts(page.summary, current.done)
-                    session(current, act)
+                    session(current, act) { reply(current.key, true) }
                     if (current.canPark && (current.canReply || page.hasNext)) command("Park") { act(Action.Park) }
                     if (current.canArchive) command("Archive session") { archiving = true }
                     item {
@@ -164,9 +162,12 @@ private fun Tool(icon: Int, label: String, run: () -> Unit) {
     }
 }
 
-private fun TransformingLazyColumnScope.session(item: Item, act: (Action) -> Unit) {
+private fun TransformingLazyColumnScope.session(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
     heading(item.title ?: item.key.sessionId.take(8), item.workspace)
     message(item.text)
+    if (item.canReply) item {
+        ActionButton(PrimaryAction(if (item.options.isEmpty()) "Reply" else "Answer", voice = true, run = dictate))
+    }
     if (item.deferred) command("Read more") { act(Action.Expand) }
     item.options.forEachIndexed { index, option ->
         val label = if (option.length > 140) {

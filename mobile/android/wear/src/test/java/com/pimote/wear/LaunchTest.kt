@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -25,7 +26,7 @@ import org.robolectric.annotation.Config
 class LaunchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    @Test fun voiceReplyScrollsIntoViewAtTheEndAndOpensSystemSpeechDirectly() {
+    @Test fun voiceReplyAppearsBeforeParkAndOpensSystemSpeechDirectly() {
         val item = Item(Decision("session", "v1"), "Pimote", "Question", false, "Long reply. ".repeat(200))
         val watch = object : Watch {
             override val state = MutableStateFlow(WatchState(Page.Queue(Summary(1, 0, "Pimote"), item)))
@@ -38,7 +39,9 @@ class LaunchTest {
         val reply = screen.onNodeWithText("Reply")
         reply.assertIsNotDisplayed()
         screen.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
-        reply.assertIsDisplayed().performClick()
+        val park = screen.onNodeWithText("Park").assertIsDisplayed()
+        assertTrue(reply.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top < park.fetchSemanticsNode().boundsInRoot.top)
+        reply.performClick()
         screen.runOnIdle {
             assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, shadowOf(screen.activity).nextStartedActivityForResult.intent.action)
         }

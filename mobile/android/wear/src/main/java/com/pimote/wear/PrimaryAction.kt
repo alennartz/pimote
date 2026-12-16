@@ -6,9 +6,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -30,7 +34,7 @@ internal class PrimaryAction(
 )
 
 @Composable
-internal fun ActionButton(action: PrimaryAction, scroll: TransformingLazyColumnState) {
+internal fun ActionButton(action: PrimaryAction, scroll: TransformingLazyColumnState? = null) {
     val enabled = action.enabled && !LocalBusy.current
     val scope = rememberCoroutineScope()
     val presses = remember { MutableInteractionSource() }
@@ -40,9 +44,13 @@ internal fun ActionButton(action: PrimaryAction, scroll: TransformingLazyColumnS
         gestureId = if (action.voice) "reply" else action.label,
         priority = OneHandedGesturePriority.Clickable,
     )
-    // A collapsed scaffold edge is still composed. Never bind a gesture to an invisible action.
-    val active = enabled && action.gesture && !scroll.canScrollForward
-    val button = Modifier.scrollable(scroll, Orientation.Vertical, reverseDirection = true)
+    // Inline replies move with the message. Scaffold actions only expand at the end of a list.
+    val visible = remember { mutableStateOf(false) }
+    val button = if (scroll == null) {
+        Modifier.requiredWidth(LocalConfiguration.current.screenWidthDp.dp)
+            .onVisibilityChanged(minFractionVisible = 0.75f) { visible.value = it }
+    } else Modifier.scrollable(scroll, Orientation.Vertical, reverseDirection = true)
+    val active = enabled && action.gesture && (if (scroll == null) visible.value else !scroll.canScrollForward)
     EdgeButton(
         onClick = action.run,
         enabled = enabled,
