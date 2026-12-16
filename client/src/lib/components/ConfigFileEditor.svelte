@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { tick } from 'svelte';
+  import { Tabs } from 'bits-ui';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -20,11 +21,10 @@
   let confirmDiscardOpen = $state(false);
 
   $effect(() => {
-    if (!fileEditorStore.loaded) {
-      tagInputVisible = false;
-      tagName = '';
-      confirmDiscardOpen = false;
-    }
+    fileEditorStore.path;
+    tagInputVisible = false;
+    tagName = '';
+    confirmDiscardOpen = false;
   });
 
   let canWrap = $derived(isValidTagName(tagName));
@@ -87,10 +87,11 @@
   bind:open={fileEditorStore.open}
   title={fileEditorStore.title}
   subtitle={fileEditorStore.resolvedPath ?? fileEditorStore.path}
-  hint={fileEditorStore.loaded && !fileEditorStore.exists ? 'New file — it will be created on save.' : null}
+  hint={fileEditorStore.loaded && !fileEditorStore.exists ? (fileEditorStore.tabbed ? 'New file — edit to create it on save.' : 'New file — it will be created on save.') : null}
   error={fileEditorStore.error}
   saving={fileEditorStore.saving}
-  saveDisabled={!fileEditorStore.loaded}
+  saveDisabled={!fileEditorStore.canSave}
+  saveLabel={fileEditorStore.tabbed ? 'Save all' : 'Save'}
   ready={fileEditorStore.loaded}
   {language}
   editorKey={fileEditorStore.path}
@@ -101,6 +102,31 @@
   onclose={requestClose}
   onsave={() => void fileEditorStore.save()}
 >
+  {#snippet tabs()}
+    {#if fileEditorStore.tabbed}
+      <Tabs.Root
+        class="min-w-0 shrink-0 border-b"
+        value={fileEditorStore.path ?? ''}
+        onValueChange={(path) => void fileEditorStore.select(path)}
+        activationMode="manual"
+        disabled={fileEditorStore.saving}
+      >
+        <Tabs.List aria-label="Workspace instructions" class="flex gap-1 overflow-x-auto px-3 py-1 sm:px-5">
+          {#each fileEditorStore.files as file (file.path)}
+            <Tabs.Trigger
+              type="button"
+              value={file.path}
+              title={file.path}
+              class="text-muted-foreground hover:bg-surface-hover hover:text-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground focus-visible:ring-ring inline-flex h-11 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium whitespace-nowrap focus-visible:ring-2 sm:h-9"
+            >
+              {file.name}
+              {#if file.dirty}<span class="bg-primary size-1.5 rounded-full" aria-label="Unsaved changes"></span>{/if}
+            </Tabs.Trigger>
+          {/each}
+        </Tabs.List>
+      </Tabs.Root>
+    {/if}
+  {/snippet}
   {#snippet toolbar()}
     <Button variant="outline" size="sm" type="button" aria-label="Wrap selection with a tag" aria-expanded={tagInputVisible} onclick={toggleTagInput}>
       <TagIcon class="size-4" />

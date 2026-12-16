@@ -125,6 +125,53 @@ afterEach(async () => {
 });
 
 describe('ConfigFileEditor', () => {
+  it('keeps workspace drafts across tabs, guards hidden edits, and saves only changes', async () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+    component = mount(ConfigFileEditor, { target });
+    const writes: Record<string, string> = {};
+    respond((command) => {
+      if (command.type === 'list_instruction_variants') {
+        return { id: '1', success: true, data: { names: ['AGENTS.local.md', 'AGENTS.team.md'] } };
+      }
+      if (command.type === 'file_get') {
+        const exists = command.path !== '/repo/AGENTS.md';
+        return { id: '2', success: true, data: { path: command.path, exists, content: exists ? 'original' : '' } };
+      }
+      if (command.type === 'file_put') {
+        writes[command.path] = command.content;
+      }
+      return { id: '3', success: true };
+    });
+    await fileEditorStore.openWorkspaceInstructions('/repo/');
+    await editor();
+    expect(button('AGENTS.md').getAttribute('aria-selected')).toBe('true');
+    expect(button('Save all').disabled).toBe(true);
+
+    button('AGENTS.local.md').click();
+    await tick();
+    const local = await editor();
+    local.dispatch({ changes: { from: 0, insert: 'local ' } });
+    await tick();
+    button('AGENTS.team.md').click();
+    await tick();
+    const team = await editor();
+    expect(team.state.doc.toString()).toBe('original');
+    button('Cancel').click();
+    await vi.waitFor(() => expect(confirmDialog()).not.toBeNull());
+    button('Keep editing').click();
+    await vi.waitFor(() => expect(confirmDialog()).toBeNull());
+    team.dispatch({ changes: { from: 0, insert: 'team ' } });
+    await tick();
+    button('AGENTS.local.md').click();
+    await tick();
+    expect((await editor()).state.doc.toString()).toBe('local original');
+
+    button('Save all').click();
+    await vi.waitFor(() => expect(fileEditorStore.open).toBe(false));
+    expect(writes).toEqual({ '/repo/AGENTS.local.md': 'local original', '/repo/AGENTS.team.md': 'team original' });
+  });
+
   it('opens a linked source file only on click and saves edits back to its decoded path', async () => {
     const target = document.createElement('div');
     document.body.append(target);

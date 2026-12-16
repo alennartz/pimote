@@ -90,7 +90,7 @@ import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
 import { archiveSessionRecord } from './session-archive.js';
 import { makeSessionMeta } from './session-usage.js';
-import { readEditableFile, writeEditableFile } from './file-edit.js';
+import { listInstructionVariants, readEditableFile, writeEditableFile } from './file-edit.js';
 import type { BindCallArgs, EndCallArgs, VoiceOrchestrator } from './voice-orchestrator.js';
 import { CallBindError } from './voice-orchestrator.js';
 import type { ConfigRuntime } from './config-runtime.js';
@@ -1658,6 +1658,12 @@ export class WsHandler {
           }
           break;
         }
+
+        case 'list_instruction_variants': {
+          this.sendResponse(id, true, await listInstructionVariants(command.workspacePath));
+          break;
+        }
+
         case 'file_get': {
           this.sendResponse(id, true, await readEditableFile(command.path));
           break;

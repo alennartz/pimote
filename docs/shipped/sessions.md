@@ -63,6 +63,12 @@ The WebSocket `open_session` command can also open a directory outside the listi
 
 Archiving a workspace from Home leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
 
+## Edit workspace instructions
+
+Choose **Edit AGENTS.md** in the session actions menu or the mobile Session pane. If the workspace root contains variants such as `AGENTS.local.md`, each opens in a separate tab. This includes files ignored by Git, but not files in subdirectories.
+
+Switching tabs keeps your edits. **Save all** writes only the changed files. If `AGENTS.md` is missing, editing a variant alone won't create it.
+
 ## Mobile Session pane
 
 Open the **Session** icon in the chat header to switch conversations, inspect subagents, or reach files and settings. Tap a subagent row to see its activity and controls without switching chats. Tap **Open** to open its chat.

@@ -1281,6 +1281,16 @@ export interface SetThemeCommand extends CommandBase {
   themeId: string | null;
 }
 
+export interface ListInstructionVariantsCommand extends CommandBase {
+  type: 'list_instruction_variants';
+  workspacePath: string;
+}
+
+export interface ListInstructionVariantsResponseData {
+  /** Sibling basenames only, excluding AGENTS.md itself. */
+  names: Array<string>;
+}
+
 export interface FileGetCommand extends CommandBase {
   type: 'file_get';
   /** Absolute path, a `~`-prefixed path (the server expands a leading `~`/`~/` to its home directory), or a relative path (resolved against the server's working directory). */
@@ -1756,6 +1766,7 @@ export type PimoteCommand =
   | UpdateAppCommand
   | RemoveAppCommand
   | ResyncAppsCommand
+  | ListInstructionVariantsCommand
   | FileGetCommand
   | FilePutCommand
   | RegisterPushCommand

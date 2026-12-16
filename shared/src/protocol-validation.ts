@@ -85,6 +85,7 @@ const commandTypeList = [
   'update_app',
   'remove_app',
   'resync_apps',
+  'list_instruction_variants',
   'file_get',
   'file_put',
   'register_push',
@@ -282,11 +283,16 @@ function isLauncherContext(value: unknown): boolean {
   );
 }
 
+export function isInstructionVariantName(name: unknown): name is string {
+  return typeof name === 'string' && /^AGENTS\.[^/\\\0]+\.md$/.test(name);
+}
+
 /** Validate the command discriminator and routing fields before dispatch. */
 export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand {
   return (
     isEnvelopeObject(value) &&
     isCommandType(value.type) &&
+    (value.type !== 'list_instruction_variants' || (typeof value.workspacePath === 'string' && value.workspacePath !== '')) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&

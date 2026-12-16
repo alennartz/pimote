@@ -99,6 +99,57 @@ describe('openFile', () => {
   });
 });
 
+describe('workspace instructions', () => {
+  it('keeps failed drafts open and retries only those files', async () => {
+    const writes: Array<string> = [];
+    const store = new FileEditorStore(async (command) => {
+      if (command.type === 'list_instruction_variants') {
+        return { id: '1', success: true, data: { names: ['AGENTS.local.md'] } };
+      }
+      if (command.type === 'file_put') {
+        const firstAttempt = !writes.includes(command.path);
+        writes.push(command.path);
+        if (command.path === '/repo/AGENTS.md' && firstAttempt) {
+          return { id: '2', success: false, error: 'Permission denied' };
+        }
+        return { id: '3', success: true };
+      }
+      return fileGetResponse('original');
+    });
+    await store.openWorkspaceInstructions('/repo');
+    store.content = 'base';
+    await store.select('/repo/AGENTS.local.md');
+    store.content = 'local';
+
+    expect(await store.save()).toBe(false);
+    expect(store.path).toBe('/repo/AGENTS.md');
+    expect(store.content).toBe('base');
+    expect(store.error).toBe('Permission denied');
+    expect(await store.save()).toBe(true);
+    expect(writes.sort()).toEqual(['/repo/AGENTS.local.md', '/repo/AGENTS.md', '/repo/AGENTS.md']);
+    expect(store.open).toBe(false);
+  });
+
+  it('can edit a variant even when the base file cannot be read', async () => {
+    const { send, calls } = fakeSend((command) => {
+      if (command.type === 'list_instruction_variants') {
+        return { id: '1', success: true, data: { names: ['AGENTS.local.md'] } };
+      }
+      if (command.type === 'file_get' && command.path === '/repo/AGENTS.md') {
+        return { id: '2', success: false, error: 'Invalid UTF-8' };
+      }
+      return fileGetResponse('local');
+    });
+    const store = new FileEditorStore(send);
+    await store.openWorkspaceInstructions('/repo');
+    expect(store.error).toBe('Invalid UTF-8');
+    await store.select('/repo/AGENTS.local.md');
+    store.content = 'edited';
+    expect(await store.save()).toBe(true);
+    expect(calls.filter((command) => command.type === 'file_put')).toEqual([{ type: 'file_put', path: '/repo/AGENTS.local.md', content: 'edited' }]);
+  });
+});
+
 describe('dirty tracking', () => {
   it('marks dirty on edit and clean again when content returns to baseline', async () => {
     const { send } = routingSend(fileGetResponse('base'));
@@ -255,11 +306,12 @@ describe('save', () => {
 
 describe('close', () => {
   it('resets the dialog state', async () => {
-    const { send } = routingSend(fileGetResponse('base'));
+    const { send } = fakeSend((command) => (command.type === 'file_get' ? fileGetResponse('base') : { id: '1', success: false, error: 'boom' }));
     const store = new FileEditorStore(send);
     await store.openFile('~/.pi/agent/AGENTS.md', 'Agent instructions');
     store.content = 'edited';
-    store.error = 'boom';
+    await store.save();
+    expect(store.error).toBe('boom');
 
     store.close();
     expect(store.open).toBe(false);

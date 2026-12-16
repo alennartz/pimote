@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm, readdir, readFile, symlink, lstat, stat, chmod } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
-import { resolveFilePath, readEditableFile, writeEditableFile } from './file-edit.js';
+import { listInstructionVariants, resolveFilePath, readEditableFile, writeEditableFile } from './file-edit.js';
 
 describe('resolveFilePath', () => {
   it('expands a bare ~ to homeDir', () => {
@@ -47,6 +47,22 @@ describe('readEditableFile', () => {
 
   afterEach(async () => {
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it('lists only workspace-root instruction variants, including ignored and symlinked files without a base file', async () => {
+    await writeFile(join(tempDir, '.gitignore'), 'AGENTS.local.md\n');
+    await writeFile(join(tempDir, 'AGENTS.local.md'), 'local');
+    await writeFile(join(tempDir, 'AGENTS.team.dev.md'), 'team');
+    await writeFile(join(tempDir, 'AGENTS.local.md.bak'), 'backup');
+    await mkdir(join(tempDir, 'AGENTS.dir.md'));
+    await writeFile(join(tempDir, 'AGENTS.dir.md', 'AGENTS.nested.md'), 'nested');
+    await symlink('AGENTS.dir.md', join(tempDir, 'AGENTS.link-dir.md'));
+    await symlink('AGENTS.local.md', join(tempDir, 'AGENTS.alias.md'));
+    await writeFile(join(tempDir, 'instructions'), 'personal');
+    await symlink('instructions', join(tempDir, 'AGENTS.personal.md'));
+    expect(await listInstructionVariants(tempDir)).toEqual({ names: ['AGENTS.local.md', 'AGENTS.personal.md', 'AGENTS.team.dev.md'] });
+    await symlink('AGENTS.local.md', join(tempDir, 'AGENTS.md'));
+    expect(await listInstructionVariants(tempDir)).toEqual({ names: ['AGENTS.personal.md', 'AGENTS.team.dev.md'] });
   });
 
   it('reads an existing file as UTF-8', async () => {
