@@ -2,190 +2,209 @@
 
 ## Overview
 
-Pimote is a Node.js server and SvelteKit PWA for remote pi sessions, with a Kotlin Android client for voice-first use. The server embeds pi `AgentSession`s, serves both clients over WebSocket, and records Git snapshots at root and managed-child turn boundaries. `shared/` defines the TypeScript wire protocol; `@pimote/sdk` lets extensions such as `my-pi` supply optional capabilities, while voice calls use an externally managed `speechmux` service.
+Pimote is a Node.js server, SvelteKit PWA and native Kotlin client for working with remote pi sessions. Each session runs on its origin server, where multiple observers can share one `AgentSession` with independent replay cursors. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
 
 ```mermaid
 graph LR
+  Tools[Development Tooling] --> Web[Web Client]
+  Tools --> Android[Android Client]
+  Tools --> Server
+  Web --> Server
+  Android --> Server
+  Web --> Protocol
+  Android -. mirrors .-> Protocol
+  Server --> Federation
+  Server --> Sessions
+  Server --> Workspaces
   Server --> Protocol
   Server --> SDK
-  Server --> Agent_Extensions[Agent Extensions]
-  Web_Client[Web Client] --> Server
-  Web_Client --> Protocol
-  Android_Client[Android Client] --> Server
-  Android_Client -.mirrors.-> Protocol
-  Agent_Extensions --> Server
-  Agent_Extensions --> Protocol
+  Federation --> Workspaces
+  Federation --> Sessions
+  Sessions --> Workspaces
+  Server --> Delivery[Voice and Delivery]
+  Sessions --> Delivery
+  Sessions --> Protocol
+  Sessions --> SDK
+  Delivery --> Protocol
+  Workspaces --> Protocol
+  Workspaces --> SDK
   Protocol --> SDK
-  Development_Tooling[Development Tooling] --> Server
-  Development_Tooling --> Web_Client
-  Development_Tooling --> Agent_Extensions
-  Development_Tooling --> SDK
-  Development_Tooling --> Android_Client
 ```
 
 ### Key Flows
 
+**Open a session and reconnect.** The user's open-session set persists across devices. The observer and its replay position belong to one connection.
+
 ```mermaid
 sequenceDiagram
-  participant C1 as Web Client 1
-  participant C2 as Web Client 2
+  participant C as Web Client
   participant S as Server
-  participant P as pi AgentSession
-
-  C1->>S: open_session
-  S-->>C1: replay and live events
-  C2->>S: open_session
-  S-->>C2: replay and live events
-  C1->>S: prompt or UI response
-  S->>P: command
-  P-->>S: streamed events and UI requests
-  S-->>C1: fan out events
-  S-->>C2: fan out events
+  participant W as Workspaces
+  participant R as Sessions
+  C->>S: list_workspaces
+  S->>W: Search or page a pinned order
+  W-->>S: Rows, order token and wire epoch
+  S-->>C: Listing window
+  C->>S: open_session with session ID
+  S->>R: Reuse live slot or reopen saved session
+  S->>R: Attach observer and synchronize
+  R-->>C: Snapshot, then live events
+  S-->>C: Open response and profile updates
+  C->>S: prompt
+  S->>R: Dispatch to the session surface
+  R-->>C: Stream events to each observer
+  C->>S: open_session with lastCursor and lastReplayId
+  S->>R: Check position against the live event buffer
+  R-->>C: Replay missing events or resynchronize
 ```
 
+**Record and review session changes.** A history records working trees, not who edited each file. Review compares recorded trees rather than the current checkout.
+
 ```mermaid
 sequenceDiagram
-  participant P as Root Pi session
-  participant M as my-pi child provider
+  participant R as Sessions
+  participant W as Workspaces
   participant S as Server
-  participant G as Git checkout
   participant C as Web Client
-
-  P->>S: first turn_start establishes root baseline
-  P->>S: turn_end captures root scope after effects
-  M->>S: awaited child boundary through SDK subscription
-  S->>G: capture root, member or outside-child trees
-  C->>S: open Git branch info
-  S-->>C: recorded file counts and review target
-  C->>S: open review with selected checkouts
-  S-->>C: timeline, transcript anchors and baseline-to-latest file list
-  C->>S: fetch selected patch or compare another range
-  C->>S: refresh from known revision
-  S-->>C: appended points, or full timeline if older points changed
+  R->>W: Resolve root checkout and direct Git members
+  W-->>R: Workspace or task checkout scope
+  R->>R: Establish baseline on first turn_start
+  R->>R: Capture on root turn_end and awaited child boundaries
+  R-->>S: History changed
+  S-->>C: change_history_changed
+  C->>S: get_change_history with selected checkouts
+  S->>R: Read timeline, anchors and initial comparison
+  R-->>S: Recorded points and changed files
+  S-->>C: Review data and revision
+  C->>S: get_change_patch for one file and range
+  S->>R: Compare recorded file versions
+  R-->>S: Patch
+  S-->>C: Selected diff
+  C->>S: get_change_history with known revision
+  S->>R: Verify the recorded timeline prefix
+  R-->>S: Appended points or replacement timeline
+  S-->>C: Refresh review
 ```
 
 ## Modules
 
-### Protocol
-
-Defines the TypeScript wire contract for the server and web client, including the PWA theme catalog and selection protocol, plus session change history.
-
-**Responsibilities:** commands, validation and typed responses, session and workspace contracts, codemode call summaries, Apps, private recaps, lifecycle and live events, replay and resync envelopes, chat delivery and presence, transcript, usage and image data, session-history listings, reads, comparisons, patches and transcript responses, history-change events, subagent cards and presentation patches, subagent views, topology, holds, team board directories, history pages and post events, extension UI, panels and downloads, voice, login, push, settings and update vocabulary, theme definitions, the design token fallback graph and resolved catalogs, catalog revision events and profile selection
-
-**Dependencies:** SDK for canonical subagent, panel, question and workspace types. Android mirrors its consumed wire subset by hand and skips unknown event types.
-
-**Files:**
-
-- `shared/**`
-
 ### Server
 
-Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, including theme catalog and preference services.
+Starts Pimote and routes client requests to local services or a federation gateway.
 
-**Responsibilities:** CLI and startup, validated runtime configuration, Pimote extension host and Settings catalog, HTTP/PWA and WebSocket APIs, pi session lifecycle and wire projection, observer delivery and replay/resync, shared chat kickoff, typing timeouts, manual holds and durable attribution, subagent card annotation through provider presenters, subagent topology hosting, child views and holds, root-scoped team board discovery, paged reads, guarded human posts and live replay, workspace discovery/indexing/listing/curation, tracked hub manifests, guarded task worktrees, archive and restore, manager tools, session records and metadata, root, hub-member and outside-checkout history capture, retention and per-root cleanup, trusted child-to-history routing, recorded-tree comparisons, read-only transcript anchors and history notifications, image/file delivery, provider login, web push and update checks, built-in/extension/user theme catalog validation and resolution, token graph resolution, theme source watching and revision notifications, theme normalization tooling, live default configuration and per-user theme persistence
+**Responsibilities:** `bin/pimote.js` → `server/src/cli.ts` → `index.ts` startup and service wiring, HTTP and WebSocket upgrades (`server.ts`), command dispatch (`ws-handler.ts`), session-scoped `agent-browser` shells and separate `/ws/browser` streams (`browser/`), images and file editing, live configuration and global settings, process-wide Pimote extension loading and reload (`pimote-extensions/`), theme resolution, watching and preferences (`theme-*.ts`), web push and updates
 
-`bin/pimote.js` delegates to `server/src/cli.ts`. `index.ts` wires services, `server.ts` handles HTTP and upgrades, `ws-handler.ts` dispatches commands, and `session-manager.ts` binds pi runtimes to session slots. `subagent-host.ts` discovers teams through the session's provider; board events do not require an open child view. `session-change-history/extension.ts` binds root hooks and awaited child boundaries to the recorder, which owns Git capture.
-
-`server/src/federation/` composes trusted servers behind the ordinary client protocol. `topology.ts` selects one route per origin. `config.ts` resolves per-upstream proxy headers and username mappings. `server.ts` accepts connections behind external authentication, `control.ts` carries topology, per-tab watches and reads, and `peer.ts` correlates requests per socket. `observer.ts` switches a watch from shared event delivery to a dedicated socket on the first direct command. `gateway.ts` composes the local and remote contributions to one client view. `catalog.ts` and `workspaces.ts` merge ranked windows from the native workspace listing; `profile.ts` combines membership and rotation. `frames.ts` projects session envelopes; `session-content.ts` projects transcript content before chunking. `surfaces.ts` tunnels observer and browser upgrades and streams images, reports and downloads. See [federation](docs/shipped/federation.md).
-
-`server/src/rotation-facts.ts` tracks durable work state and completion evidence; `rotation.ts` combines it with profile scheduling, dispatch receipts and shared archive countdowns. `rotation-cleanup.ts` revalidates archive scope and coordinates session retirement with task cleanup.
-
-`server/src/task-workspaces.ts` owns task records and lifecycle. `task-git.ts` verifies checkout identity and cleanup; `hub-manifest.ts` versions membership. `task-sessions.ts` controls session admission and instructions. `workspace-listing.ts` feeds cached session summaries to `task-index.ts` for paged cross-primary task history and `workspace-search.ts` ranks matches. `user-profiles.ts` supplies distinct open-session counts and holders per checkout.
-
-`server/src/workspace-model/` retains navigation folders and workspace occurrences. `server/src/workspace-sources/tree.ts` validates nested source entries. `RepoIndex.tree()` caches both hierarchies. `list_workspace_parents` and creation commands use only the navigation folders.
-
-`server/src/transcript-history.ts` selects native branch windows and resolves entry content and chat action targets. `transcript-light.ts` builds previews; `transcript-event.ts` adapts live and replayed events for windowed observers. `session-surface.ts` and `session-resync.ts` coordinate both attachment modes. See [windowed transcripts](docs/windowed-transcripts.md).
-
-`server/src/recap-transcript.ts` selects conversation entries for private recaps. `server/src/session-recap.ts` tracks participation anchors, resolves recap progress on the active branch and requests a tool-free completion. User profiles store progress, not recap text.
-
-`pimote-extensions/` loads process-global extensions separately from pi session extensions. The server owns the voice orchestrator and shared JSON store that connect session extensions to server lifecycle and persistence. Deployment supplies client access control.
-
-**Dependencies:** Protocol for wire types, SDK for workspace and extension contracts, Agent Extensions for per-session features
+**Dependencies:** Protocol for wire validation, SDK for global registrations, Workspaces and Sessions for local operations, Voice and Delivery for call control and HTTP routes, Federation for remote routing. Authentication belongs to the deployment.
 
 **Files:**
 
 - `bin/**`
-- `server/src/*.ts`
-- `server/scripts/*.ts`
+- `server/src/{browser,pimote-extensions}/**`
+- `server/src/{cli,config,index,paths,server,version,ws-}*.ts`
+- `server/src/{branding,builtin-themes,global-settings,theme-,update-check}*.ts`
+- `server/src/{concurrency,file-edit,image-,push-,svg-script-policy}*.ts`
 - `server/test-utils/**`
-- `server/src/federation/**`
-- `server/src/workspace-model/**`
-- `server/src/manager/**`
-- `server/src/workspace-sources/**`
-- `server/src/pimote-extensions/**`
-- `server/src/session-change-history/**`
 
-### Agent Extensions
+### Sessions
 
-Built-in pi session extensions for voice, publishing, one-shot downloads and documentation discovery.
+Manages persisted conversations, live pi runtimes and each user's session rotation.
 
-**Responsibilities:** voice state machine, utterance queue and speech bridge, opt-in car interpreter prompts, spoken hangup and guarded call release, static-host publishing, durable global Apps catalog and Caddy reconciliation, file-download offers, extension prompts including the shipped Pimote and SDK documentation index, panel and EventBus integration
+**Responsibilities:** runtime lifecycle and observers (`session-manager.ts`, `session-slot.ts`), root and child commands (`session-surface.ts`), replay, full resync and opt-in [transcript windows](docs/windowed-transcripts.md) (`session-resync.ts`, `transcript-*.ts`), shared chat kickoff and queue ownership, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent team board subscriptions (`subagent-host.ts`), presentation patches, session records and archive, Git capture and review (`session-change-history/`), shared work facts (`rotation-facts.ts`) and per-user scheduling (`rotation.ts`, `user-profiles.ts`)
 
-Voice requires both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl`. Web and Android clients negotiate WebRTC directly with speechmux via the signal endpoint; `server/src/voice/speechmux-client.ts` exchanges utterances and speech commands over the separate LLM WebSocket. The interpreter prompt directs coding work to `my-pi`'s `subagent` tool.
-
-**Dependencies:** Server for session lifecycle, EventBus and HTTP integration, Protocol for wire payloads, pi SDK extension APIs
+**Dependencies:** Protocol for commands and events, SDK for activity guards and subagent providers, Workspaces for task admission and checkout scope, Voice and Delivery for built-in tools, Server for configuration, image storage and push. `session-change-history/extension.ts` connects root and child turn hooks to `recorder.ts`; children outside the root scope get separate checkout histories.
 
 **Files:**
 
-- `server/src/voice/**`
-- `server/src/static-host/**`
-- `server/src/apps/**`
-- `server/src/pimote-docs/**`
-- `server/src/file-download/**`
+- `server/src/session-change-history/**`
+- `server/src/{session-,rotation,user-profiles,subagent-,transcript-}*.ts`
+- `server/src/{codemode-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
+- `server/src/{extension-ui-,file-references,login-,panel-,shared-,takeover}*.ts`
+- `server/src/{pi-,sdk-}*.test.ts`
+- `server/scripts/**`
+
+### Workspaces
+
+Discovers and curates primary workspaces, manages task checkouts and exposes them to Home and the Manager.
+
+**Responsibilities:** sparse tree of folders and occurrences (`workspace-model/`), contributed sources and open hooks (`workspace-sources/`), cached discovery (`repo-index.ts`), canonical entries and curation (`workspace-registry.ts`), pinned listing windows, search and task history (`workspace-listing.ts`, `workspace-search.ts`, `task-index.ts`), repository, persona, hub and team creation, member manifests, Git identity checks, task isolation, archive and restore (`task-workspaces.ts`), completion declarations (`task-runtime.ts`), Manager persona seeding and tools (`manager/`)
+
+**Dependencies:** SDK for workspace sources, Protocol for workspace and task contracts, Sessions for summaries, holders and lifecycle checks, Server for Manager service bindings. Manager sessions are ordinary persisted sessions at the manager root, excluded from discovery.
+
+**Files:**
+
+- `server/src/{manager,workspace-model,workspace-sources}/**`
+- `server/src/{git-,hub-,repo-index,task-,workspace-}*.ts`
+
+### Federation
+
+Combines trusted origin servers into one effective context without copying sessions.
+
+**Responsibilities:** one route per origin (`topology.ts`), proxy headers and projected users, shared control links and per-tab watches, dedicated sockets on direct interaction (`observer.ts`), local and remote command routing (`gateway.ts`), merged workspace windows and rotation, ID and transcript projection before chunking, browser and content forwarding (`surfaces.ts`)
+
+**Dependencies:** Server for native handlers and HTTP upgrades, Workspaces and Sessions for local contributions, Protocol for client envelopes. Apps, voice, global settings and provider login stay local. See [federation](docs/shipped/federation.md).
+
+**Files:**
+
+- `server/src/federation/**`
+
+### Voice and Delivery
+
+Adds voice, publishing and content delivery to pi sessions through built-in Pi extensions and their backing services.
+
+**Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), utterance queue, car interpreter and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, inline visual snapshots, tool schemas and results, shipped documentation index
+
+**Dependencies:** Sessions for lifecycle, EventBus and JSON storage, Server for HTTP routes and configuration, Protocol for payloads. Clients negotiate WebRTC directly with speechmux via `speechmuxSignalUrl`; `voice/speechmux-client.ts` uses the separate `speechmuxLlmWsUrl`.
+
+**Files:**
+
+- `server/src/{apps,file-download,pimote-docs,static-host,voice}/**`
+- `server/src/{inline-visual,tool-,voice-}*.ts`
 - `docs/shipped/**`
 
-### Web Client
+### Protocol
 
-Installable SvelteKit PWA for browsing, controlling and rendering remote pi sessions.
+Defines the TypeScript contract shared by the server and PWA, built separately from the published SDK.
 
-**Responsibilities:** WebSocket connection and session registry, transcript streaming and resync, root and child views, subagent cards and presentation patches, desktop side pane and mobile Session pane, subagent inspection and holds, team board selection, live posts, history, unread counts and mentions, mobile conversations, files and run settings, root, member and outside-checkout history review, repository filters, branch-info and saved/archived entry points, compact stats, timelines, patches and detached transcripts, composer delivery modes, typing presence and shared countdown, dashboard, Apps catalog, private recaps and manager workflows, workspace creation with scanned parent selection, global launcher and keyboard shortcuts, settings and file editors, conversation and tree navigation, cost and usage views, extension UI and panels, voice calls, downloads and push, provider login, PWA updates and offline behavior, paired UI/editor/terminal palettes, Appearance preview/save/cancel and user-scoped theme cache, early theme bootstrap and static-report bridge
+**Responsibilities:** command, response and event types (`protocol.ts`), envelope and task validation, replay and transcript formats, rotation and task data, assistant-row usage, codemode call summaries, inline visuals, paired web themes and design token fallback graph
 
-`client/src/routes/+layout.svelte` hosts the shared shell and dialogs. `client/src/lib/stores/connection.svelte.ts` manages the socket; `session-registry.svelte.ts` reconciles streamed state. `rotation.svelte.ts` drives personal navigation across the session routes and the caught-up view. `RotationRail` and `ActiveSessionBar` expose the queue on Home as well as session routes. Home is passive; Live overview shows working agents. `voice-call.svelte.ts` coordinates call state with browser media and signalling adapters in `voice-call-seams.ts`.
-
-`client/src/routes/sessions/[sessionId]/+page.svelte` centers the desktop draft composer and docks it below the conversation once work starts. `StatusBar.svelte` hosts session identity, rotation controls, cost and Git preview; `InputBar.svelte` owns message delivery and the desktop model, thinking and usage controls. `ComposerTools.svelte` opens attachment, file and command pickers. `RotationParking.svelte` selects session and task dependencies on both desktop and mobile.
-
-`Message.svelte` routes transcript blocks. `ToolCall.svelte` and `CodemodeCallList.svelte` share `ToolCallBody.svelte` for top-level and nested previews, with shared preview limits owned by `CollapsibleText.svelte`. `SubagentContent.svelte` presents delegation, usage and board activity. `InlineSelect.svelte` handles live questions and `QuestionResult.svelte` displays their outcomes.
-
-`client/src/lib/components/Dashboard.svelte` combines inline Home search, Manager submission, Apps and the virtualized primary directory. `client/src/lib/workspaces/` owns the task list, cleanup, creation and checkout pickers. `client/src/lib/launcher/` and `GlobalLauncher.svelte` own Mod+K search, selection and scoped actions. `client/src/lib/home/` shares the menu, activity summary and navigation targets.
-
-`client/src/lib/components/Panel.svelte` renders the desktop panels and mobile Session pane content. In the same directory, `MobileSessionPane.svelte` presents the mobile view, `SessionPaneSettings.svelte` renders its run settings and details, and `DesktopSidePane.svelte` provides the resizable desktop container. `client/src/lib/mobile-session-navigation.ts` owns the mobile pane's URL and history transitions. `mobile-session-router.ts` connects them to SvelteKit and the panel store.
-
-`client/src/lib/stores/team-boards.svelte.ts` reconciles each root's board directory, read positions and active history with live and replayed posts. `BoardPane.svelte` and `BoardThread.svelte` in `client/src/lib/components/` share the team picker, history and composer between desktop and mobile.
-
-`client/src/lib/smd-renderer.ts` streams Markdown into `TextBlock.svelte`. Assistant answers opt into `client/src/lib/rich/` for fenced visuals, diagrams and patch views. `shared/src/inline-visual.ts` validates charts and metric cards; `server/src/inline-visual*.ts` snapshots tool data for direct display or later chart references.
-
-`client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The desktop workspace shows the timeline with the full-session diff and wraps patch lines to fit each column. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` reconciles the selected file and patch across interactive comparisons and atomic refreshes. `patch.ts` parses and aligns unified patch hunks.
-
-`client/src/lib/components/ui/scroll-area/` owns visible horizontal scrollbars. Its Bits UI viewport keeps scrollbar visibility out of layout. Use `pan-x` for touch panning without a visible track.
-
-**Dependencies:** Protocol for wire types, Server's HTTP and WebSocket API
+**Dependencies:** SDK for canonical workspace, panel, question and subagent types.
 
 **Files:**
 
-- `client/src/**`
-- `client/static/**`
+- `shared/**`
+- `server/src/{design-tokens,protocol-validation}.test.ts`
 
 ### SDK
 
-Published `@pimote/sdk` package for session and process-global extensions.
+Publishes `@pimote/sdk` for process-wide Pimote extensions and session-scoped Pi extensions.
 
-**Responsibilities:** panel card types and handles, background-activity polling, subagent provider and presenter, topology, lease, hold, optional team board and awaited child-turn boundary contracts with runtime identity and persisted anchors, workspace-source types for repos, hubs and navigation folders, question selection and transcript types, process-global Pimote extension context for workspace sources, settings and theme-file registration, extra Pi extension path query for a working directory, archive and shutdown notifications
+**Responsibilities:** global workspace source, settings and theme registrations, additional Pi extension path queries, archive and shutdown notifications, panel handles, activity polling, question contracts, subagent discovery, presenters, topology, leases, holds, optional team boards and child turn boundaries
 
-**Dependencies:** pi coding-agent SDK types. The sibling `my-pi` provider implements the team board and child-turn contracts.
+**Dependencies:** pi coding-agent types only. The external `my-pi` provider implements the subagent contracts.
 
 **Files:**
 
 - `packages/sdk/**`
 
+### Web Client
+
+Provides the installable SvelteKit PWA for desktop and mobile.
+
+**Responsibilities:** shell and navigation (`routes/+layout.svelte`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), Home and search (`Dashboard.svelte`, `lib/home/`, `lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), extension editors and panels, team boards and mentions (`team-boards.svelte.ts`), timeline, patch and transcript review (`lib/change-history/`), shared browser input and feedback (`lib/browser/`), voice, Apps, downloads, settings, theme bootstrap and report bridge, service worker and push
+
+**Dependencies:** Protocol for shared types and guards, Server for WebSocket and HTTP APIs. `client/src/roundtrip/` exercises Sessions directly against the client stores with a scripted pi model.
+
+**Files:**
+
+- `client/**`
+
 ### Android Client
 
-Native Kotlin client for voice-first access and Android Auto.
+Provides native voice calls from the phone, Android Auto and Assistant App Actions.
 
-**Responsibilities:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, explicit phone Drive destination picker and optional launcher, Jetpack Telecom and WebRTC calls, Assistant App Actions, server and user settings, optional network credentials
+**Responsibilities:** directory and open-session sync, spoken search, rotation queue and redial (`car/`), Drive destination checks (`session/`), call admission and remote controls (`telephony/`), screen-independent media lifetime (`call/CallController.kt`), settings and network credentials, Dockerized Gradle builds and device tools
 
-Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `car/DriveSheet.kt` reviews a named session or workspace with identity checked by `session/DriveDestinations.kt`. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
-
-**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Jetpack Core-Telecom, Car App, App Actions and WebRTC APIs
+**Dependencies:** Server for WebSocket commands, hand-maintained Protocol subset in `protocol/Protocol.kt`, Jetpack Core-Telecom, Car App and speechmux WebRTC. See [Android Auto](mobile/android/README.md#android-auto).
 
 **Files:**
 
@@ -193,26 +212,23 @@ Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirect
 
 ### Development Tooling
 
-Builds, packages, tests, installs and manually exercises Pimote's npm and Android workspaces.
+Builds, packages, installs and exercises Pimote across workspaces.
 
-**Responsibilities:** npm build/package/release and dependency-patch workflows, install and service scripts, test configuration, manual browser/API smoke drivers including the client-themes Appearance and static-report bridge smoke and the cross-repository subagents smoke, persistent user journeys and feature map, Docker-based Android builds and device tools
+**Responsibilities:** npm builds and version synchronization, dependency patches, CI and releases, service installation, repository-local pi tools and prompts, manual smoke drivers and [journeys](tools/manual-test/PLAN.md), isolated [UX screenshot scenes](tools/manual-test/ux-shots/README.md), theme demos, audits and mockups
 
-The [UX screenshot runner](tools/manual-test/ux-shots/README.md) drives the real PWA with `agent-browser` against an isolated loopback server. Built-in and custom `.mjs` scenes pass my-pi directives to `mock/mock` through `turn(prompt, directives)`. Scenes can seed fixtures, drive browser interactions, and capture PNGs at named checkpoints. The permanent [manual-test plan](tools/manual-test/PLAN.md) and [feature map](tools/manual-test/featuremap.md) track Journey 16, **Review session changes**.
-
-**Dependencies:** Server, Web Client, Agent Extensions, SDK and Android Client
+**Dependencies:** SDK, Protocol, Server and Web Client for the app build, Android Client for native targets, Voice and Delivery for smoke tests. Server uses the packaged `tools/theme-demo/index.html` as the Manager's demo template.
 
 **Files:**
 
-- `docs/{audits,mocks}/**`
 - `scripts/**`
 - `tools/**`
+- `patches/**`
+- `docs/{audits,mocks}/**`
 - `.pi/**`
 - `.github/workflows/**`
 - `.husky/**`
-- `patches/**`
-- `client/*.config.ts`
+- `server/src/{packaging,test-ui-extension}.test.ts`
+- `server/{vitest.config,test-setup}.ts`
 - `*lint.config.*`
-- `Makefile`
+- `Makefile*`
 - `package.json`
-- `server/vitest.config.ts`
-- `server/test-setup.ts`
