@@ -362,14 +362,21 @@ function draftFromMessages(messages: ReadonlyArray<PimoteAgentMessage>, target: 
   return draft;
 }
 
-function copyNode(node: SubagentNodeSnapshot): SubagentNodeSnapshot {
-  return {
+export type TrackedSubagent = SubagentNodeSnapshot & { settledSequence?: number };
+
+function copyNode(node: SubagentNodeSnapshot, previous: TrackedSubagent | undefined, sequence: number): TrackedSubagent {
+  const copy: TrackedSubagent = {
     ...node,
     path: copyAgentPath(node.path),
     channels: [...(node.channels ?? [])],
     waitingFor: (node.waitingFor ?? []).map(copyAgentPath),
     held: node.held === true,
   };
+  if (node.state === 'idle' || node.state === 'errored') {
+    const unchanged = previous?.incarnation === node.incarnation && previous.state === node.state;
+    copy.settledSequence = unchanged ? previous.settledSequence : sequence;
+  }
+  return copy;
 }
 
 /** A local close keeps its own reason; the server never sends `released`. */
@@ -409,7 +416,7 @@ function makeSubagentSurfaceCommand(command: PimoteSessionSurfaceCommand, child:
 export interface SubagentRootState {
   readonly rootSessionId: string;
   rootCwd?: string;
-  nodes: Array<SubagentNodeSnapshot>;
+  nodes: Array<TrackedSubagent>;
   readonly boards: TeamBoards;
   /** Provider sequence of the last applied snapshot or event. Null before the first snapshot. */
   sequence: number | null;
@@ -1691,7 +1698,8 @@ export class SessionRegistry {
     root.sequence = event.sequence;
     root.ready = event.ready === true;
     root.rootCwd = event.rootCwd;
-    root.nodes = event.nodes.map(copyNode);
+    const previous = new Map(root.nodes.map((node) => [subagentPathKey(node.path), node]));
+    root.nodes = event.nodes.map((node) => copyNode(node, previous.get(subagentPathKey(node.path)), event.sequence));
     this.reconcileSubagentAttachments(root);
     if (becameReady) {
       this.resumeWaitingViewOpens(root.rootSessionId);
@@ -1758,8 +1766,8 @@ export class SessionRegistry {
     switch (event.kind) {
       case 'node_added':
       case 'node_updated': {
-        const copy = copyNode(event.node);
-        const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, copy.path));
+        const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, event.node.path));
+        const copy = copyNode(event.node, root.nodes[index], event.sequence);
         if (index >= 0) {
           root.nodes[index] = copy;
         } else {

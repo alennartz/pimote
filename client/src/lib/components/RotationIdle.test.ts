@@ -397,6 +397,57 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   expect(Array.from(chips(), (chip) => chip.style.gridColumn)).toEqual(['span 1', 'span 1', 'span 2']);
 });
 
+it('fills spare Live space with failures then recently idle agents without crowding active tiles', async () => {
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1068);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(720);
+  const tests = runningChild('tests');
+  const review = { ...runningChild('review'), state: 'waiting' as const };
+  const mobile = { ...runningChild('mobile'), state: 'errored' as const, lastError: 'Emulator disconnected' };
+  const trace = runningChild('trace');
+  const nodes: Array<SubagentNodeSnapshot> = [{ ...runningChild('old'), state: 'idle' }, tests, { ...runningChild('gone'), state: 'dead' }, mobile, review, trace];
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes });
+  sessionRegistry.handleEvent({ type: 'subagent_boards', sessionId: root, boards: [{ boardId: 'board', parentPath: [], members: ['parent', 'tests'], latest: 4 }] });
+  component = mount(RotationIdle, { target: document.body });
+  const visible = () => Array.from(document.querySelectorAll<HTMLElement>('[data-member]'), (tile) => tile.dataset.member);
+  async function settle(sequence: number, node: SubagentNodeSnapshot) {
+    sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, state: 'idle' } });
+    await tick();
+  }
+  await tick();
+  expect(visible()).toEqual(['tests', 'review', 'trace']);
+  await settle(2, trace);
+  expect(visible()).toEqual(['tests', 'review', 'mobile']);
+  expect(document.querySelector('[data-member="mobile"]')?.textContent).toMatch(/Errored.*Emulator disconnected/s);
+  expect(document.querySelector('header')?.textContent).toContain('2 active subagents');
+  expect(document.body.textContent).toMatch(/6\s+subagents/);
+  expect(document.body.textContent).not.toContain('unread');
+  await settle(3, mobile);
+  expect(visible()).toEqual(['tests', 'review', 'mobile']);
+  expect(document.querySelector('[data-member="mobile"]')?.textContent).toContain('Idle');
+  await settle(4, tests);
+  await settle(5, review);
+  expect(visible()).toEqual([]);
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };
+  await tick();
+  expect(document.querySelector('article')).toBeNull();
+});
+
+it('uses a tall side column for an idle teammate only while the active transcript still fits', async () => {
+  const nodes: Array<SubagentNodeSnapshot> = [runningChild('tests'), { ...runningChild('trace'), state: 'idle' }, { ...runningChild('gone'), state: 'dead' }];
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes });
+  async function resize(height: number) {
+    await unmount(component);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1440);
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
+    component = mount(RotationIdle, { target: document.body });
+    await tick();
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-member]'), (tile) => tile.dataset.member);
+  }
+  expect(await resize(900)).toEqual(['tests', 'trace']);
+  expect(await resize(640)).toEqual(['tests']);
+});
+
 it('monitors active descendants without opening them and keeps activity scoped to one incarnation', async () => {
   const node: SubagentNodeSnapshot = {
     path: ['tests'],

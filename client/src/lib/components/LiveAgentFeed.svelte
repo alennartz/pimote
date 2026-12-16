@@ -28,12 +28,12 @@
   const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
   const childId = $derived(node?.sessionId);
-  const waiting = $derived(node?.state === 'waiting' && node.waitingFor.length > 0);
+  const showSummary = $derived(node?.state === 'idle' || node?.state === 'errored' || (node?.state === 'waiting' && node.waitingFor.length > 0));
 
   // The tile is keyed by root, path and incarnation. A rebind changes only the runtime id.
   $effect(() => {
     observed = null;
-    if (!detailed || !childId || session || waiting || !connection.ready) return;
+    if (!detailed || !childId || session || showSummary || !connection.ready) return;
     const target = untrack(() => node);
     if (!target) return;
     const watchId = crypto.randomUUID();
@@ -48,11 +48,11 @@
     };
   });
 
-  const step = $derived(waiting ? undefined : session ? currentStep(session) : observed ? childStep(observed) : undefined);
+  const step = $derived(showSummary ? undefined : session ? currentStep(session) : observed ? childStep(observed) : undefined);
   const summary = $derived(describeStep(step, node));
   const executions = $derived(session?.toolExecutions ?? (step?.execution && step.block.toolCallId ? { [step.block.toolCallId]: step.execution } : {}));
   const rows = $derived.by((): FeedRow[] => {
-    if (!detailed || waiting) return [];
+    if (!detailed || showSummary) return [];
     const limit = Math.max(1, Math.ceil(tailHeight / 64));
     if (session && !session.isCompacting) return transcriptTail(session, limit);
     const preceding = limit > 1 ? (observed?.preceding?.slice(1 - limit) ?? []) : [];

@@ -6,7 +6,7 @@
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import { recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
-  import { agentGrid } from './agent-grid.js';
+  import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
   import { sessionPrice } from '#lib/session-price.js';
@@ -14,10 +14,10 @@
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
+  import { sessionRegistry, subagentPathKey, type TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
 
-  let { entry, node, nodes }: { entry: Entry; node?: SubagentNodeSnapshot; nodes: SubagentNodeSnapshot[] } = $props();
+  let { entry, node, nodes }: { entry: Entry; node?: SubagentNodeSnapshot; nodes: TrackedSubagent[] } = $props();
   const depth = $derived(node?.path.length ?? 0);
   const children = $derived(nodes.filter((child) => child.path.length === depth + 1));
   const branches = $derived(
@@ -35,16 +35,20 @@
   const grid = $derived.by(() => {
     const w = tileWidth * (side ? 0.3 : 1);
     const h = narrow ? Math.min(tileHeight - 144, tileHeight * 0.4) : tileHeight * (side ? 1 : 0.3);
-    return agentGrid(children.length, Math.max(0, w - 12), Math.max(0, h - 12), { minWidth: narrow ? 146 : 166, minHeight: 78, gap: 6, bounded: true });
+    const hasNestedWork = children.some((child) => isActiveSubagent(child) && branches.get(child.path[depth])?.some(isActiveSubagent));
+    return subagentGrid(children, Math.max(0, w - 12), Math.max(0, h - 12), narrow, hasNestedWork);
   });
-  const shown = $derived(children.slice(0, grid.spans.length));
+  const shown = $derived(grid.shown);
   const board = $derived.by(() => {
     if (!shown.length) return;
     const path = subagentPathKey(node?.path ?? []);
     return sessionRegistry.subagentRoots[entry.id]?.boards.teams.find((team) => subagentPathKey(team.parentPath) === path);
   });
   const traceLayout = $derived(JSON.stringify([board?.boardId, tileWidth, tileHeight, shown.map((child) => [child.path[depth], child.incarnation])]));
-  const descendants = $derived(nodes.length - shown.reduce((sum, child) => sum + 1 + (branches.get(child.path[depth])?.length ?? 0), 0));
+  const descendants = $derived.by(() => {
+    const visible = new Set(shown.map((child) => child.path[depth]));
+    return nodes.filter((child) => isActiveSubagent(child) && !visible.has(child.path[depth])).length;
+  });
   const id = $props.id();
   const session = $derived(entry.session);
   const conversation = $derived.by(() => {
@@ -59,6 +63,7 @@
   const label = $derived(node ? `${parent} / ${name}` : entry.name);
   const phase = $derived(node?.state ?? entry.row?.phase);
   const waiting = $derived(phase === 'waiting');
+  const settled = $derived(node?.state === 'idle' || node?.state === 'errored');
   let width = $state(0);
   let height = $state(0);
   const sidebar = $derived(width >= 720 && height >= 340);
@@ -83,7 +88,7 @@
 
 <div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
   <article class="agent" bind:this={article} bind:clientWidth={width} bind:clientHeight={height}>
-    <div class="panel" class:waiting class:roomy class:sidebar>
+    <div class="panel" class:waiting class:settled class:errored={phase === 'errored'} class:roomy class:sidebar>
       <div class="heading">
         <span class="signal"></span>
         <strong class="truncate">
@@ -94,7 +99,8 @@
           <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{descendants}</span>
         {/if}
         {#if node?.held}<span class="held">Held</span>{/if}
-        {#if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
+        {#if settled}<span class="state">{phase === 'errored' ? 'Errored' : 'Idle'}</span>
+        {:else if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
         {#if !node && entry.row?.phase === 'working'}
           <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
         {/if}
@@ -230,6 +236,16 @@
   .waiting {
     --live: var(--status-reconnecting);
   }
+  .settled {
+    --live: var(--muted-foreground);
+    color: var(--quiet);
+  }
+  .errored {
+    --live: var(--status-error);
+  }
+  .settled .state {
+    color: var(--live);
+  }
   .heading,
   .lineage,
   .stats,
@@ -254,7 +270,7 @@
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--live) 12%, transparent);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .signal {
+    .panel:not(.settled) .signal {
       animation: pulse 2.5s ease-in-out infinite;
     }
     @keyframes pulse {
@@ -376,7 +392,7 @@
     }
   }
   @container (width < 340px) {
-    .state,
+    .panel:not(.settled) .state,
     .elapsed {
       display: none;
     }
@@ -417,6 +433,7 @@
     }
   }
   @container (width < 230px) {
+    .settled .price,
     .heading:has(.descendants) .price,
     .held {
       display: none;

@@ -7,21 +7,21 @@
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import type { SubagentNodeSnapshot } from '@pimote/shared';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { sessionRegistry, type TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
   import { rotationView, type Entry } from './rotation-view.js';
-  import { agentGrid } from './agent-grid.js';
+  import { agentGrid, isActiveSubagent } from './agent-grid.js';
   import AgentTile from './AgentTile.svelte';
 
   const view = $derived(rotationView());
   const drafts = $derived(view.groups.draft.filter((entry) => entry.row));
   const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? drafts[0]);
   const agents = $derived.by(() => {
-    const active: { entry: Entry; nodes: SubagentNodeSnapshot[] }[] = [];
+    const active: { entry: Entry; nodes: TrackedSubagent[]; activeCount: number }[] = [];
     for (const entry of view.entries.values()) {
       if (entry.row?.park) continue;
-      const nodes = (sessionRegistry.subagentRoots[entry.id]?.nodes ?? []).filter((node) => node.state === 'running' || node.state === 'waiting');
-      if (entry.row?.phase === 'working' || nodes.length) active.push({ entry, nodes });
+      const nodes = sessionRegistry.subagentRoots[entry.id]?.nodes ?? [];
+      const activeCount = nodes.filter(isActiveSubagent).length;
+      if (entry.row?.phase === 'working' || activeCount) active.push({ entry, nodes, activeCount });
     }
     return active;
   });
@@ -31,7 +31,7 @@
   const mobile = $derived(isMobileViewport());
   const count = $derived(agents.length);
   const mobileQueue = $derived(mobile && count > 0);
-  const children = $derived(agents.reduce((sum, agent) => sum + agent.nodes.length, 0));
+  const children = $derived(agents.reduce((sum, agent) => sum + agent.activeCount, 0));
 
   const layout = $derived(
     agentGrid(count, width, height, {
@@ -79,7 +79,7 @@
         <p class="text-muted-foreground">
           {count}
           {count === 1 ? 'session' : 'sessions'}
-          {#if children}<span class="max-[960px]:hidden">· {children} {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
+          {#if children}<span class="max-[960px]:hidden">· {children} active {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
         </p>
       {/if}
     </div>

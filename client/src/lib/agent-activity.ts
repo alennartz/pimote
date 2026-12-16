@@ -195,6 +195,12 @@ function toolDetail(block: PimoteMessageContent): string {
 }
 
 export function describeStep(step?: AgentStep, node?: SubagentNodeSnapshot): string {
+  if (node?.state === 'errored') {
+    return node.lastError || 'Run failed';
+  }
+  if (node?.state === 'idle') {
+    return node.activity || 'Idle';
+  }
   if (node?.state === 'waiting' && node.waitingFor.length) {
     return `Waiting for ${node.waitingFor.map((path) => path.join('/') || 'Root session').join(', ')}`;
   }

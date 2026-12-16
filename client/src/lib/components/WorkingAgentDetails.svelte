@@ -70,8 +70,7 @@
     {#if !node && root?.nodes.length}
       <span class="fact">
         <Users />{root.nodes.length}
-        {root.nodes.length === 1 ? 'subagent' : 'subagents'}{#if root.boards.unread}
-          · {root.boards.unread} unread{/if}
+        {root.nodes.length === 1 ? 'subagent' : 'subagents'}
       </span>
     {/if}
     {#if branch || files}
