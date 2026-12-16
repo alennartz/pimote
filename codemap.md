@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pimote is a Node.js server and SvelteKit PWA for remote pi sessions, with Kotlin clients for phone calls, Android Auto and Wear OS. The server embeds pi `AgentSession`s, serves the clients over WebSocket, and records Git snapshots at root and managed-child turn boundaries. `shared/` defines the TypeScript wire protocol; `@pimote/sdk` lets extensions such as `my-pi` supply optional capabilities, while voice calls use an externally managed `speechmux` service.
+Pimote combines a Node.js server, a SvelteKit PWA and native Kotlin clients for working with remote pi sessions. Each session runs on its origin server, where multiple observers can share one `AgentSession` with independent replay cursors. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
 
 ```mermaid
 graph LR
@@ -200,15 +200,11 @@ Provides the installable SvelteKit PWA for desktop and mobile.
 
 ### Android Client
 
-Native Kotlin phone and Wear OS applications. `mobile/android/protocol/` holds shared Kotlin wire types and profile normalization. `client/` provides WebSocket transport, reconnect utilities and Keystore encryption.
+Supports voice calls from the phone, Android Auto and Assistant App Actions, plus session review and actions on Wear OS.
 
-**Phone:** WebSocket sync of the user's open-session set and workspace listing, Android Auto voice search and redial, explicit phone Drive destination picker and optional launcher, Jetpack Telecom and WebRTC calls, Assistant App Actions, server and user settings, optional network credentials
+**Responsibilities:** shared profiles and wire types (`protocol/`), WebSocket reconnect and Keystore encryption (`client/`), directory and open-session sync, spoken search, rotation queue and redial (`car/`), Drive destination checks (`session/`), call admission and remote controls (`telephony/`), screen-independent media lifetime (`call/CallController.kt`), settings and network credentials, watch sign-in, Tile and queue-count complication (`wear/`), foreground connection and Waiting/Done queue (`WatchModel.kt`, `Queue.kt`), windowed transcripts and session actions (`Sessions.kt`, `Wire.kt`), session details, Markdown, charts and image previews, Dockerized Gradle builds and device tools
 
-Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `car/DriveSheet.kt` reviews a named session or workspace with identity checked by `session/DriveDestinations.kt`. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
-
-**Watch:** `mobile/android/wear/` owns [Wear OS](mobile/android/README.md#wear-os) sign-in, the Tile and queue-count complication. `WatchModel.kt` scopes the connection to foreground use. `Queue.kt` advances through Waiting and Done. `PrimaryAction.kt` and `WatchList.kt` bind Wear OS gestures to the edge button and scrolling. `Sessions.kt` maps windowed attachments, session metadata, referenced charts and actions over the ordered WebSocket stream in `Wire.kt`. `SessionDetails.kt` shows workspace, Git, cost and context. `Markdown.kt` parses replies into reading blocks for `WatchMessage.kt`; `WatchVisuals.kt` draws native charts and cards, and `WatchImage.kt` loads bounded image previews from the signed-in server.
-
-**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Wear Compose, CommonMark, Tiles, RemoteAuthClient, Jetpack Core-Telecom, Car App, App Actions and WebRTC APIs
+**Dependencies:** Server for WebSocket commands and HTTP images, hand-maintained Protocol subset, Jetpack Core-Telecom, Car App and speechmux WebRTC for calls, Wear Compose, Tiles, RemoteAuthClient and CommonMark for the watch. See [Android Auto](mobile/android/README.md#android-auto) and [Wear OS](mobile/android/README.md#wear-os).
 
 **Files:**
 
