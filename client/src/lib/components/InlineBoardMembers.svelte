@@ -12,18 +12,6 @@
   } = $props();
 </script>
 
-{#each members as member (member)}
-  <span>{@render identity(board, member)}</span>
+{#each members as member, index (member)}
+  {index > 0 ? ' ' : ''}{@render identity(board, member)}
 {/each}
-
-<style>
-  span {
-    display: inline-flex;
-    vertical-align: middle;
-    max-width: 100%;
-  }
-
-  span + span {
-    margin-inline-start: 0.25rem;
-  }
-</style>

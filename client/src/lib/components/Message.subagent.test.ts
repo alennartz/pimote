@@ -368,6 +368,7 @@ describe('team board cards', () => {
     expect(posted.textContent).not.toContain('Mentioned');
     expect(posted.querySelector('.subagent-header')).toBeNull();
     expect(message.querySelector('[data-agent-path="lead/api"]')).not.toBeNull();
+    expect(message.textContent).toContain('@reviewer:lead @api Ready');
     message.querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
     expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(['lead']);
   });
@@ -394,7 +395,7 @@ describe('team board cards', () => {
     const posts = section(read, 'Board posts');
     expect(posts.textContent).toMatch(/#3.*Assigned to.*Test the build\..*#4.*User.*Try mobile\./s);
     expect(posts.querySelector('li:last-child [data-agent-path="team/worker"]')).not.toBeNull();
-    expect(posts.textContent).not.toContain('@worker');
+    expect(posts.textContent).toContain('@worker Try mobile.');
     await update(presentation({ operation: 'board_read', parameters: { board: 'downstream', before: 1 }, result: { latest: 4, posts: [] } }));
     expect(read.textContent).toContain('No earlier posts.');
   });

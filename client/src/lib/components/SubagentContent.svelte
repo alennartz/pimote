@@ -245,7 +245,13 @@
 {#snippet agentIdentity(chip: ComponentProps<typeof AgentChip>, navigable: boolean)}
   {#if navigable}
     {@const label = chip.path.length === 0 ? 'Open root session' : `Open ${chip.path.join('/')} view`}
-    <button type="button" class="subagent-identity-button" aria-label={label} title={label} onclick={() => void openAgentView(chip.path)}>
+    <button
+      type="button"
+      class={chip.appearance === 'mention' ? 'board-mention-button' : 'subagent-identity-button'}
+      aria-label={label}
+      title={label}
+      onclick={() => void openAgentView(chip.path)}
+    >
       <AgentChip {...chip} />
     </button>
   {:else}
@@ -260,16 +266,17 @@
   )}
 {/snippet}
 
-{#snippet boardMember(board: 'local' | 'downstream', member: string)}
+{#snippet boardMember(board: 'local' | 'downstream', member: string, appearance: 'chip' | 'mention' = 'chip')}
   {#if member === 'user'}
-    <AgentChip path={[]} leading="user" name="User" title="User" />
+    <AgentChip path={[]} leading="user" name="User" title="User" {appearance} />
   {:else}
-    {@render agentLink(boardMemberPath(presentation.path, board, member))}
+    {@const path = boardMemberPath(presentation.path, board, member)}
+    {@render agentIdentity({ path, rootSessionId, name: path.length === 0 ? 'Root' : undefined, leading: 'bot', appearance }, canOpenAgentView(path))}
   {/if}
 {/snippet}
 
 {#snippet mention(board: 'local' | 'downstream', member: string)}
-  <span class="board-mention">{@render boardMember(board, member)}</span>
+  <span class="board-mention">{@render boardMember(board, member, 'mention')}</span>
 {/snippet}
 
 {#snippet boardLabel(board: 'local' | 'downstream' | undefined, sequence?: number)}
@@ -328,7 +335,7 @@
   {:else if data.operation === 'board_mention'}
     <div class="board-notice">
       <div class="subagent-agent-row">
-        <span class="board-author">{@render boardMember(data.parameters.board, data.parameters.author)}</span>
+        <span class="board-author">{@render boardMember(data.parameters.board, data.parameters.author, 'mention')}</span>
         <span>mentioned you · {@render boardLabel(data.parameters.board, data.parameters.sequence)}</span>
       </div>
       <SubagentMarkdown label="Message" text={data.parameters.message} board={data.parameters.board} identity={mention} />
@@ -863,11 +870,9 @@
     padding: 8px 14px;
   }
 
-  .board-mention,
-  .board-author {
-    display: inline-flex;
-    max-width: 100%;
+  .board-mention {
     color: var(--primary);
+    font-weight: 500;
   }
 
   .board-author {
@@ -875,26 +880,18 @@
     font-weight: 600;
   }
 
-  .subagent-card :is(.board-mention, .board-author) :global(.agent-chip) {
-    background: none;
-    border: 0;
-    padding: 0;
-    font-size: inherit;
-    line-height: inherit;
+  .board-mention-button {
+    font: inherit;
     color: inherit;
-    gap: 0;
+    cursor: pointer;
   }
 
-  .subagent-card :is(.board-mention, .board-author) :global(.agent-chip-glyph) {
-    display: none;
-  }
-
-  .subagent-card :is(.board-mention, .board-author) :global(.agent-chip)::before {
-    content: '@';
-  }
-
-  :is(.board-mention, .board-author) .subagent-identity-button:hover {
+  .board-mention-button:hover {
     text-decoration: underline;
+  }
+
+  .board-mention-button:focus-visible {
+    outline: 2px solid var(--custom-accent);
   }
 
   .subagent-status.quiet {

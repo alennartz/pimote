@@ -26,8 +26,7 @@
     state?: SubagentAgentOutcome;
     /** Leading glyph: the live status dot, or a fixed bot or user icon. */
     leading?: 'status' | 'bot' | 'user';
-    /** Chip sits in a text line, or stands in for a round avatar. */
-    appearance?: 'chip' | 'avatar';
+    appearance?: 'chip' | 'avatar' | 'mention';
     /** Hover text. Defaults to the agent path and state. */
     title?: string;
   } = $props();
@@ -42,42 +41,46 @@
   let fullPath = $derived(path.length > 0 ? path.join('/') : 'root');
 </script>
 
-<span
-  {id}
-  class="agent-chip"
-  class:avatar={appearance === 'avatar'}
-  data-agent-chip
-  data-agent-state={displayState ?? (leading === 'status' ? 'unknown' : undefined)}
-  data-agent-path={fullPath}
-  data-agent-leading={leading}
-  aria-label={`${label}${displayState ? `, ${displayState}` : ''}`}
-  title={title ?? `${fullPath}${displayState ? `, ${displayState}` : ''}`}
->
-  {#if leading === 'bot' || leading === 'user'}
-    <span class="agent-chip-glyph" aria-hidden="true">
-      {#if leading === 'bot'}
-        <Bot class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
-      {:else}
-        <User class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
-      {/if}
-    </span>
-  {:else if displayPersona}
-    <span class="agent-chip-status agent-chip-persona" aria-hidden="true" data-persona-icon>
-      {#if displayPersonaIcon}
-        {displayPersonaIcon}
-      {:else}
-        <WorkspaceNatureIcon kind="persona" class="size-3" />
-      {/if}
-    </span>
-  {:else}
-    <span class="agent-chip-status" aria-hidden="true"></span>
-  {/if}
-  {#if displayPersona}
-    <span class="agent-chip-persona-name">{displayPersona}</span>
-    <span class="agent-chip-separator" aria-hidden="true">:</span>
-  {/if}
-  <span class="agent-chip-name">{displayName}</span>
-</span>
+{#if appearance === 'mention'}
+  <span data-agent-path={fullPath} title={title ?? fullPath}>@{label}</span>
+{:else}
+  <span
+    {id}
+    class="agent-chip"
+    class:avatar={appearance === 'avatar'}
+    data-agent-chip
+    data-agent-state={displayState ?? (leading === 'status' ? 'unknown' : undefined)}
+    data-agent-path={fullPath}
+    data-agent-leading={leading}
+    aria-label={`${label}${displayState ? `, ${displayState}` : ''}`}
+    title={title ?? `${fullPath}${displayState ? `, ${displayState}` : ''}`}
+  >
+    {#if leading === 'bot' || leading === 'user'}
+      <span class="agent-chip-glyph" aria-hidden="true">
+        {#if leading === 'bot'}
+          <Bot class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
+        {:else}
+          <User class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
+        {/if}
+      </span>
+    {:else if displayPersona}
+      <span class="agent-chip-status agent-chip-persona" aria-hidden="true" data-persona-icon>
+        {#if displayPersonaIcon}
+          {displayPersonaIcon}
+        {:else}
+          <WorkspaceNatureIcon kind="persona" class="size-3" />
+        {/if}
+      </span>
+    {:else}
+      <span class="agent-chip-status" aria-hidden="true"></span>
+    {/if}
+    {#if displayPersona}
+      <span class="agent-chip-persona-name">{displayPersona}</span>
+      <span class="agent-chip-separator" aria-hidden="true">:</span>
+    {/if}
+    <span class="agent-chip-name">{displayName}</span>
+  </span>
+{/if}
 
 <style>
   .agent-chip {
