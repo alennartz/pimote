@@ -496,26 +496,21 @@ describe('missing rows', () => {
   });
 });
 
-describe('chips and tags', () => {
-  it('hub rows render member chips, including missing members', async () => {
-    const missingMember: RepoInfo = { ...memberRepo, path: '/w/two', name: 'two', missing: true };
-    workspaceStore.workspaces = [makeWorkspace({ ...hub, repos: [memberRepo, missingMember] })];
+describe('workspace metadata', () => {
+  it('keeps Git details out of repository and hub rows even when expanded', async () => {
+    workspaceStore.workspaces = [
+      { ...alpha, repo: { ...memberRepo, path: alpha.path, name: alpha.name, branch: 'feature/search', dirty: true, ahead: 2, behind: 1 } },
+      { ...hub, repos: [memberRepo, { ...memberRepo, path: '/w/two', name: 'missing-member', missing: true }] },
+    ];
     destroy = render();
     await tick();
-
-    expect(shows('one')).toBe(true);
-    expect(shows('main')).toBe(true);
-    expect(shows('two')).toBe(true);
-    expect(shows('missing')).toBe(true);
-  });
-
-  it('repository rows render their git chip from the repo index', async () => {
-    workspaceStore.workspaces = [makeWorkspace({ ...alpha, repo: { path: alpha.path, name: 'alpha', branch: 'main', dirty: true, ahead: 2, behind: 1 } })];
-    destroy = render();
+    nameButton(alpha.path).click();
+    nameButton(hub.path).click();
     await tick();
-
-    expect(shows('main')).toBe(true);
-    expect(shows('↑2↓1')).toBe(true);
+    expect(shows('feature/search')).toBe(false);
+    expect(shows('main')).toBe(false);
+    expect(shows('missing-member')).toBe(false);
+    expect(shows('web')).toBe(true);
   });
 
   it('user tags are removable, source tags are not', async () => {

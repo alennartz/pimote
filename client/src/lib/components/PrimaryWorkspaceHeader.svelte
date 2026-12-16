@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import { openUsersLabel } from '#lib/home/open-users.js';
-  import type { RepoInfo, WorkspaceInfo } from '@pimote/shared';
+  import type { WorkspaceInfo } from '@pimote/shared';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import NewSessionButton from '#lib/home/NewSessionButton.svelte';
   import Star from '@lucide/svelte/icons/star';
@@ -38,28 +38,8 @@
   const name = $derived(workspace.persona?.name ?? workspace.name);
   const iconKind = $derived(workspaceIconKind(workspace));
   let rowActions: ActionMenu;
-  const hasChips = $derived(workspace.archived || workspace.missing || workspace.hub?.representation === 'worktree' || workspace.repos?.length || workspace.tags.length);
+  const hasChips = $derived(workspace.archived || workspace.missing || workspace.hub?.representation === 'worktree' || workspace.tags.length);
 </script>
-
-{#snippet branch(repo: RepoInfo)}
-  <span
-    class="branch bg-secondary text-muted-foreground inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-px text-[11px] {repo.missing
-      ? 'bg-warning/10 text-foreground'
-      : ''}"
-    title={repo.missing ? `${repo.name} is missing on disk` : repo.path}
-  >
-    {#if !repo.missing}
-      <span class="size-1.5 shrink-0 rounded-full {repo.dirty ? 'bg-warning' : 'bg-muted-foreground/40'}" title={repo.dirty ? 'Uncommitted changes' : 'Clean'}></span>
-    {/if}
-    {#if workspace.repos || !repo.branch}<span class="max-w-28 truncate">{repo.name}</span>{/if}
-    {#if repo.missing}
-      <span class="font-medium">missing</span>
-    {:else}
-      {#if repo.branch}<span class="max-w-36 truncate">{repo.branch}</span>{/if}
-      {#if repo.ahead || repo.behind}<span>↑{repo.ahead}↓{repo.behind}</span>{/if}
-    {/if}
-  </span>
-{/snippet}
 
 <div class="group flex items-center" {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}>
   <!-- The disclosure button is also the keyboard equivalent for the surrounding chips. -->
@@ -83,9 +63,6 @@
           <span class="font-semibold" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
           {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning ml-1 inline size-3 align-baseline" />{/if}
         </span>
-        {#if workspace.repo && !workspace.repos}<span class="min-w-0 truncate {!expanded && !workspace.repo.dirty ? 'max-md:hidden' : ''}">
-            {@render branch(workspace.repo)}
-          </span>{/if}
         <span class="flex-1"></span>
         {#if !expanded && count}
           <span class="bg-status-active/10 text-status-active shrink-0 rounded px-1.5 py-0.5 text-[11px]">{count} task{count === 1 ? '' : 's'}</span>
@@ -110,7 +87,6 @@
                 worktree {iconKind}
               </span>
             {/if}
-            {#each workspace.repos ?? [] as repo (repo.path)}{@render branch(repo)}{/each}
             {#each workspace.tags as tag (tag)}
               {@const removable = workspace.userTags?.includes(tag) === true}
               <span
@@ -150,14 +126,8 @@
       overflow: hidden;
       white-space: nowrap;
     }
-    .compact .tag,
-    .compact .branch + .branch {
+    .compact .tag {
       display: none;
-    }
-    .compact:has(.branch + .branch)::after {
-      content: '…';
-      font-size: 12px;
-      color: var(--muted-foreground);
     }
   }
 </style>

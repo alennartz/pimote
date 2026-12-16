@@ -445,7 +445,7 @@ async function main() {
     const west = list3.data.workspaces.find((f) => f.path === westDir);
     assert(west?.repos?.length === 2 && west.repos.every((r) => r.branch), 'hub row lists both members with branch info (registry membership)');
     assert(west?.nature === 'code' && west?.shortcutCount === 2, 'hub classifies as code with shortcutCount = member count');
-    assert(west.repos.find((r) => r.path === join(rootA, 'beta'))?.dirty === true, 'member repo chip data carries dirty=true for beta');
+    assert(west.repos.find((r) => r.path === join(rootA, 'beta'))?.dirty === true, 'member repo data carries dirty=true for beta');
 
     // The symlink hub stays; the browser phase observes it live via workspaces_changed
     // (two-client sync in the browser direction).
@@ -795,7 +795,7 @@ async function main() {
     // west was created by client B before this browser loaded, so it is
     // part of the connection's initial pinned order.
     const westText = await rowText(westDir);
-    assert(westText.includes('alpha') && westText.includes('beta'), 'hub member chips render on the west row');
+    assert(westText.includes('west') && !westText.includes('alpha') && !westText.includes('beta'), 'Home shows the hub without listing its members');
 
     // Live broadcast INTO the browser: client A (probe) favorites a workspace;
     // the dashboard re-renders without a reload.
@@ -1292,18 +1292,6 @@ async function main() {
     );
 
     // ============================================================
-    section('B — hub member chips carry nested repo state (dirty dot)');
-    // ============================================================
-    // Hub creation UI coverage lives in the wizard flows (kappa symlinks,
-    // onyx detached worktrees). Here: the member chip's repo facts.
-    await revealWorkspace(westDir);
-    const westDirty = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(westDir)} + '"]'); const row = s?.closest('.group'); const chip = Array.from(row?.querySelectorAll('span[title]') ?? []).find(x => (x.getAttribute('title') ?? '').includes('beta')); return chip?.querySelector('span[title="Uncommitted changes"]') ? 'dirty-dot' : 'no-dirty-dot'; })()`,
-    );
-    assert(westDirty === 'dirty-dot', 'beta chip in west shows the dirty dot');
-    await browser(['screenshot', join(shotsDir, '05-hub-chips.png')], { allowFailure: true });
-
-    // ============================================================
     section('B — source hooks: missing source repo provisions on open');
     // ============================================================
     assert((await rowText(sourceRepoDir)).includes('source-repo'), 'missing source repo renders as a workspace row');
@@ -1619,7 +1607,7 @@ async function main() {
     }
 
     // ============================================================
-    section('B — missing member chip after disk deletion + restart');
+    section('B — hub with a missing member after disk deletion + restart');
     // ============================================================
     await probeA.send({ type: 'create_hub', name: 'zulu', root: rootA, memberPaths: [join(rootA, 'beta')] });
     await rm(join(rootA, 'beta'), { recursive: true, force: true });
@@ -1639,12 +1627,7 @@ async function main() {
     );
     await browser(['reload']);
     await browser(['wait', 3500]);
-    await revealWorkspace(zuluDir);
-    const missingChip = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(zuluDir)} + '"]'); const row = s?.closest('.group'); if (!row) return 'no-row'; const chip = Array.from(row.querySelectorAll('span[title]')).find(x => (x.getAttribute('title') ?? '').includes('missing')); return chip ? chip.textContent?.trim() : 'no-chip'; })()`,
-    );
-    assert(String(missingChip).includes('missing'), `missing member renders the warning chip (got "${missingChip}")`);
-    await browser(['screenshot', join(shotsDir, '09-missing-chip.png')], { allowFailure: true });
+    assert((await rowText(zuluDir)).includes('zulu'), 'a hub remains visible after a member is deleted');
 
     probeA.close();
     probeB.close();
