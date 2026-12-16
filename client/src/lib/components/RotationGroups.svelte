@@ -35,6 +35,8 @@
 
   const rail = $derived(surface === 'bg-sidebar');
   const railRow = 'group-hover:bg-foreground/10 focus-visible:bg-foreground/10 aria-current:bg-sidebar-accent aria-current:inset-ring-foreground/10 aria-current:inset-ring-1';
+  const railAction =
+    'text-muted-foreground hover:text-foreground hover:bg-foreground/10 pointer-events-none absolute top-2 right-1.5 grid size-8 place-items-center rounded-md opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100';
   const headers = {
     waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
     done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
@@ -161,16 +163,22 @@
       {:else if rail}
         <div class="group relative">
           {@render face(entry, group)}
-          <button
-            type="button"
-            class="text-muted-foreground hover:text-foreground hover:bg-foreground/10 pointer-events-none absolute top-2 right-1.5 grid size-8 place-items-center rounded-md opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
-            aria-label={`Options for ${entry.name}`}
-            aria-haspopup="dialog"
-            title="Session options (Shift+F10)"
-            onclick={(event) => menu(entry, event.currentTarget)}
-          >
-            <Ellipsis class="size-4" />
-          </button>
+          {#if group === 'draft'}
+            <button type="button" class={railAction} aria-label={`Close session: ${entry.name}`} title="Close session" onclick={() => void close(entry.id)}>
+              <X class="size-4" />
+            </button>
+          {:else}
+            <button
+              type="button"
+              class={railAction}
+              aria-label={`Options for ${entry.name}`}
+              aria-haspopup="dialog"
+              title="Session options (Shift+F10)"
+              onclick={(event) => menu(entry, event.currentTarget)}
+            >
+              <Ellipsis class="size-4" />
+            </button>
+          {/if}
         </div>
       {:else}
         {@render face(entry, group)}

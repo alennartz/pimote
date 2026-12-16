@@ -568,6 +568,20 @@ describe('session rotation', () => {
     expect(button('Archive session')).toBeTruthy();
   });
 
+  it('closes a draft directly from the desktop rail without switching sessions', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'waiting', 1);
+    add('Idea', 'draft', 2);
+    sessionRegistry.switchTo('Current');
+    await render((await import('./RotationRail.svelte')).default);
+
+    expect(button('Options for Current')).toBeTruthy();
+    expect(document.querySelector('[aria-label="Options for Idea"]')).toBeNull();
+    await click('Close session: Idea');
+    expect(rotation.close).toHaveBeenCalledWith('Idea');
+    expect(rotation.select).not.toHaveBeenCalled();
+  });
+
   it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {
     mobile.mockReturnValue(false);
     add('Finished', 'done', 20);
