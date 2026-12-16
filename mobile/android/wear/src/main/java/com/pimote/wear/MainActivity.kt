@@ -7,6 +7,10 @@ import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.wear.tiles.TileService
 import com.pimote.android.net.OkHttpWsTransport
 import com.pimote.wear.auth.Credentials
@@ -19,10 +23,16 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private val watch by viewModels<WatchModel>()
+    private var displayOn by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { WatchScreen(watch) }
+        val app = application as WearApp
+        setContent {
+            CompositionLocalProvider(LocalWatchImages provides if (displayOn) app.images else null) {
+                WatchScreen(watch)
+            }
+        }
     }
 
     override fun onStart() {
@@ -33,7 +43,8 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
 
     // Wear can keep the activity started while the display dozes.
     private fun updateDisplay() {
-        if (displays.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON) watch.start() else watch.stop()
+        displayOn = displays.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON
+        if (displayOn) watch.start() else watch.stop()
     }
 
     override fun onDisplayChanged(displayId: Int) {
@@ -44,6 +55,7 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
 
     override fun onStop() {
         displays.unregisterDisplayListener(this)
+        displayOn = false
         watch.stop()
         super.onStop()
     }
@@ -54,14 +66,16 @@ class WearApp : Application() {
     private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
         .pingInterval(30, TimeUnit.SECONDS).build()
 
-    fun sessionsFor(scope: CoroutineScope, credentials: Credentials): QueueSource {
-        val authorized = client.newBuilder().addInterceptor { chain ->
-            val request = chain.request()
-            require(request.url.isHttps && request.url.host == credentials.host)
-            chain.proceed(request.newBuilder().header("Authorization", "Bearer ${credentials.token}").build())
-        }.build()
-        return sessions(scope, OkHttpWsTransport(authorized), "https://${credentials.host}", credentials.profile)
-    }
+    private fun authorized(credentials: Credentials) = client.newBuilder().addInterceptor { chain ->
+        val request = chain.request()
+        require(request.url.isHttps && request.url.host == credentials.host)
+        chain.proceed(request.newBuilder().header("Authorization", "Bearer ${credentials.token}").build())
+    }.build()
+
+    internal val images by lazy { WatchImages({ auth.credentials() }, ::authorized) }
+
+    fun sessionsFor(scope: CoroutineScope, credentials: Credentials): QueueSource =
+        sessions(scope, OkHttpWsTransport(authorized(credentials)), "https://${credentials.host}", credentials.profile)
 
     internal val complication by lazy { com.pimote.wear.tile.QueueComplication(this) }
 
