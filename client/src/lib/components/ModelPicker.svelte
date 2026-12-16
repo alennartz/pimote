@@ -13,7 +13,7 @@
   import Check from '@lucide/svelte/icons/check';
   import { SvelteMap } from 'svelte/reactivity';
   import Loader2 from '@lucide/svelte/icons/loader-2';
-  import { untrack } from 'svelte';
+  import { getAbortSignal, untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -48,12 +48,13 @@
     return map;
   });
 
-  // Fetch models when dropdown opens
   $effect(() => {
-    if (open) {
-      filterQuery = '';
-      untrack(() => fetchModels());
-    }
+    if (!open) return;
+    const sessionId = conversation?.sessionId;
+    if (!sessionId) return;
+    filterQuery = '';
+    const signal = getAbortSignal();
+    untrack(() => fetchModels(sessionId, signal));
   });
 
   function handleOpenAutoFocus(event: Event) {
@@ -74,24 +75,19 @@
     event.stopPropagation();
   }
 
-  async function fetchModels() {
-    if (loading) return;
+  async function fetchModels(sessionId: string, signal: AbortSignal) {
     loading = true;
     try {
-      const sessionId = conversation?.sessionId;
-      if (!sessionId) return;
-      const res = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_available_models' });
-      if (conversation?.sessionId !== sessionId) return;
-      if (res.success && res.data) {
-        const arr = (res.data as { models?: unknown }).models;
-        if (Array.isArray(arr)) {
-          models = arr as AvailableModel[];
-        }
+      for (const catalog of ['snapshot', 'refresh'] as const) {
+        const res = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_available_models', catalog });
+        if (signal.aborted) return;
+        const list = res.success && (res.data as { models?: unknown } | undefined)?.models;
+        if (Array.isArray(list)) models = list;
       }
     } catch {
-      // ignore — models stay empty
+      // Keep the last usable list if the refresh fails.
     } finally {
-      loading = false;
+      if (!signal.aborted) loading = false;
     }
   }
 

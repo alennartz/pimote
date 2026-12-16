@@ -1,4 +1,4 @@
-import type { AgentSession, PromptOptions } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, ModelRuntime, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type {
   AutocompleteResponseItem,
@@ -12,6 +12,7 @@ import type {
   SessionRecapResult,
   SessionRecapAnchor,
   BashResult,
+  GetAvailableModelsCommand,
   GetTreeResponseData,
   GitScope,
   SessionMeta,
@@ -87,7 +88,7 @@ export type SessionSurfaceCommand =
   | { type: 'abort_bash'; id?: string }
   | { type: 'set_model'; id?: string; provider: string; modelId: string }
   | { type: 'cycle_model'; id?: string }
-  | { type: 'get_available_models'; id?: string }
+  | Omit<GetAvailableModelsCommand, 'sessionId'>
   | { type: 'set_thinking_level'; id?: string; level: string }
   | { type: 'cycle_thinking_level'; id?: string }
   | { type: 'compact'; id?: string; customInstructions?: string }
@@ -342,6 +343,19 @@ function isThinkingLevel(value: string): value is ThinkingLevel {
 
 function isAgentMessage(value: unknown): value is AgentMessage {
   return !!value && typeof value === 'object' && typeof (value as { role?: unknown }).role === 'string';
+}
+
+// Sessions can share a runtime. Starting a second refresh would cancel the first provider requests.
+const catalogRefreshes = new WeakMap<ModelRuntime, ReturnType<ModelRuntime['refresh']>>();
+
+function refreshModelCatalogs(runtime: ModelRuntime) {
+  const active = catalogRefreshes.get(runtime);
+  if (active) {
+    return active;
+  }
+  const refresh = runtime.refresh({ signal: AbortSignal.timeout(15_000) }).finally(() => catalogRefreshes.delete(runtime));
+  catalogRefreshes.set(runtime, refresh);
+  return refresh;
 }
 
 function mapModel(model: unknown): SessionState['model'] {
@@ -1318,7 +1332,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         if (capabilities.getAvailableModels) {
           return { models: await capabilities.getAvailableModels() };
         }
-        const models = await (native.modelRuntime?.getAvailable?.() ?? []);
+        const runtime = native.modelRuntime;
+        if (command.catalog === 'refresh' && runtime?.refresh) {
+          await refreshModelCatalogs(runtime);
+        }
+        const models = command.catalog && runtime?.getAvailableSnapshot ? runtime.getAvailableSnapshot() : ((await runtime?.getAvailable?.()) ?? []);
         return { models: models.map(mapModel).filter((model): model is NonNullable<typeof model> => model !== null) };
       }
       case 'set_thinking_level': {

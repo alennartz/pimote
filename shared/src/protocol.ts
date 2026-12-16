@@ -541,6 +541,8 @@ export interface CycleModelCommand extends CommandBase {
 
 export interface GetAvailableModelsCommand extends CommandBase {
   type: 'get_available_models';
+  /** Omit to recheck availability without refreshing provider catalogs. */
+  catalog?: 'snapshot' | 'refresh';
 }
 
 export interface SetThinkingLevelCommand extends CommandBase {

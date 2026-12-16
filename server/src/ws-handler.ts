@@ -315,7 +315,6 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
     case 'abort':
     case 'abort_bash':
     case 'cycle_model':
-    case 'get_available_models':
     case 'cycle_thinking_level':
     case 'get_state':
     case 'get_messages':
@@ -324,6 +323,8 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
     case 'get_commands':
     case 'get_tree':
       return true;
+    case 'get_available_models':
+      return value.catalog === undefined || value.catalog === 'snapshot' || value.catalog === 'refresh';
     case 'dequeue_steering':
       return isOptionalString(value.message);
     case 'bash':

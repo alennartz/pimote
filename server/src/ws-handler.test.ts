@@ -104,7 +104,7 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type MockSessionFixture = Mutable<Omit<Partial<Pick<SessionContract, keyof SessionContract>>, 'model' | 'sessionManager' | 'modelRuntime' | 'resourceLoader' | 'state'>> & {
   model?: SessionContract['model'] | null;
   sessionManager?: Partial<SessionContract['sessionManager']>;
-  modelRuntime?: Pick<SessionContract['modelRuntime'], 'getAvailable'>;
+  modelRuntime?: Pick<SessionContract['modelRuntime'], 'getAvailable'> & Partial<Pick<SessionContract['modelRuntime'], 'getAvailableSnapshot' | 'refresh'>>;
   resourceLoader?: Pick<SessionContract['resourceLoader'], 'getSkills'>;
   state?: Partial<SessionContract['state']>;
 };
@@ -2391,6 +2391,32 @@ describe('WsHandler', () => {
         success: true,
         data: { models: [{ provider: 'anthropic', id: 'claude', name: 'Claude' }] },
       });
+    });
+
+    it('serves cached models during a shared picker refresh and returns the updated catalog to both callers', async () => {
+      const slot = createMockSlot();
+      const gate = Promise.withResolvers<void>();
+      const models = [{ provider: 'anthropic', id: 'old', name: 'Cached' }];
+      const refresh = vi.fn(async () => {
+        await gate.promise;
+        models.push({ provider: 'anthropic', id: 'new', name: 'New' });
+        return { aborted: false, errors: new Map<string, Error>() };
+      });
+      mockSessionFixture(slot).modelRuntime = { getAvailable: async () => [], getAvailableSnapshot: () => models, refresh };
+      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      const list = (id: string, catalog: string) => handler.handleMessage(JSON.stringify({ type: 'get_available_models', sessionId: slot.sessionState.id, id, catalog }));
+
+      const first = list('first', 'refresh');
+      const second = list('second', 'refresh');
+      await list('cached', 'snapshot');
+      expect(findResponse(sent, 'cached')).toMatchObject({ success: true, data: { models: [{ name: 'Cached' }] } });
+      expect(refresh).toHaveBeenCalledOnce();
+
+      gate.resolve();
+      await Promise.all([first, second]);
+      for (const id of ['first', 'second']) {
+        expect(findResponse(sent, id)).toMatchObject({ success: true, data: { models } });
+      }
     });
 
     it('selects a matching model from session.modelRuntime', async () => {

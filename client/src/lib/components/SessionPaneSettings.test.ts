@@ -43,6 +43,7 @@ afterEach(async () => {
   connection.ready = false;
   connection.status = 'disconnected';
   connection.phase = 'idle';
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -233,6 +234,35 @@ describe('Session pane details', () => {
 });
 
 describe('Session pane run settings', () => {
+  it('lets you filter cached models while the open picker refreshes in the background', async () => {
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+    openChildView();
+    const refresh = Promise.withResolvers<PimoteResponse>();
+    const cached = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
+    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type !== 'subagent_get_available_models') {
+        return { id: 'other', success: false };
+      }
+      if (command.catalog === 'refresh') {
+        return refresh.promise;
+      }
+      return { id: 'snapshot', success: true, data: { models: [cached] } };
+    });
+    const pane = await renderPane();
+    pane.querySelector<HTMLButtonElement>('button[title="No model selected"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Claude Opus'));
+
+    const filter = document.querySelector<HTMLInputElement>('input[aria-label="Filter models"]')!;
+    filter.value = 'Sonnet';
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(document.body.textContent).toContain('No matching models');
+
+    refresh.resolve({ id: 'refresh', success: true, data: { models: [cached, { provider: 'anthropic', id: 'sonnet', name: 'Claude Sonnet' }] } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Claude Sonnet'));
+    expect(document.body.textContent).not.toContain('Claude Opus');
+  });
+
   it('shows the viewed model, thinking level, and context usage in the compact settings', async () => {
     const session = sessionRegistry.viewed!;
     session.model = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
