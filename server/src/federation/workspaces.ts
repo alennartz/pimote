@@ -8,7 +8,7 @@ import type {
   SearchLauncherCommand,
   WorkspaceInfo,
 } from '../../../shared/dist/index.js';
-import { normalizeLauncherLimit, normalizeWindow } from '../workspace-search.js';
+import { launcherLimits, normalizeWindow } from '../workspace-search.js';
 import { launcherResponse } from '../workspace-launcher.js';
 import { aggregate, merge, mergeRanked } from './catalog.js';
 import type { ReadCatalog } from './catalog.js';
@@ -51,7 +51,9 @@ function taskHit<T extends { id: string; primary: string }>(origin: Origin, row:
 }
 
 function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLauncherCommand) {
-  const window = { offset: 0, limit: normalizeLauncherLimit(command.limit) };
+  const { limit, workspaceLimit } = launcherLimits(command);
+  const window = { offset: 0, limit };
+  const destinations = { offset: 0, limit: workspaceLimit };
   return aggregate(
     origins,
     (origin) => {
@@ -62,7 +64,7 @@ function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLaun
     },
     (parts) =>
       launcherResponse({
-        workspaces: mergeRanked(parts, (data) => data.workspaces, window, qualifyWorkspace),
+        workspaces: mergeRanked(parts, (data) => data.workspaces, destinations, qualifyWorkspace),
         sessions: mergeRanked(
           parts,
           (data) => data.sessions,
@@ -78,7 +80,7 @@ function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLaun
         tasks: mergeRanked(
           parts,
           (data) => data.tasks,
-          window,
+          destinations,
           (origin, row) => ({ ...taskHit(origin, row), path: qualifyPath(origin, row.path) }),
         ),
         archivedTasks: mergeRanked(parts, (data) => data.archivedTasks, window, taskHit),

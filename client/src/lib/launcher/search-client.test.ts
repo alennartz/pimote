@@ -67,7 +67,7 @@ describe('createLauncherSearch contract', () => {
 
     controller.open();
     expect(search).toHaveBeenCalledTimes(1);
-    expect(search).toHaveBeenLastCalledWith({ query: '', scope: 'all', limit: 10 });
+    expect(search).toHaveBeenLastCalledWith({ query: '', scope: 'all' });
     expect(controller.snapshot.commands.map((c) => c.id)).toEqual(['settings', 'home']);
 
     await vi.runAllTimersAsync();

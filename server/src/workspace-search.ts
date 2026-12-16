@@ -23,8 +23,10 @@ export function compareMatches(a: { key: OrderKey }, b: { key: OrderKey }): numb
   return compareOrder(a.key, b.key);
 }
 
-export function normalizeLauncherLimit(limit: number | undefined): number {
-  return typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit))) : 10;
+export function launcherLimits({ query, limit }: Pick<SearchLauncherCommand, 'query' | 'limit'>) {
+  const bounded = typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit))) : 10;
+  const browse = limit === undefined && typeof query === 'string' && !query.trim();
+  return { limit: bounded, workspaceLimit: browse ? Infinity : bounded };
 }
 
 export function normalizeWindow({ offset, limit }: { offset?: number; limit?: number }, maxSize = 200) {

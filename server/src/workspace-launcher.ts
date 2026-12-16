@@ -29,10 +29,11 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
     byPath.set(workspacePath, Math.max(byPath.get(workspacePath) ?? -Infinity, priority[phase]));
   }
 
+  const ageDays = (timestamp: number) => Math.max(0, now - timestamp) / 86_400_000;
+
   function workspace(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined): OrderKey {
     const task = 'primary' in row;
-    const activity = Math.max(metadata?.unarchivedActivity ?? 0, task ? row.createdAt : 0);
-    const ageDays = Math.max(0, now - activity) / 86_400_000;
+    const activity = Math.max(metadata?.lastActivity ?? 0, task ? row.createdAt : 0);
     const favorite = Number(!task && row.favorite);
     const key = { activity, favorite, name: row.name, id: row.path };
     if (row.path === current) {
@@ -42,9 +43,13 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
       return { ...key, rank: 150 };
     }
 
-    // A busy checkout is a useful signal, but years of history shouldn't drown out today's work.
-    const volume = Math.min(12, 4 * Math.log2(1 + (metadata?.unarchivedCount ?? 0)));
-    const recent = activity ? 18 / (1 + ageDays / 3) : 0;
+    // Each session's weight halves every two weeks, regardless of archive state.
+    let frequency = 0;
+    for (const { summary } of metadata?.sessions ?? []) {
+      frequency += 2 ** (-ageDays(summary.modified.getTime()) / 14);
+    }
+    const volume = (12 * frequency) / (2 + frequency);
+    const recent = activity ? 18 / (1 + ageDays(activity) / 3) : 0;
     const sibling = task && row.primary === (parent ?? current);
     const unavailable = !task && (row.archived || row.missing);
     const rank = (byPath.get(row.path) ?? 0) + volume + recent + favorite * 16 + Number(sibling) * 12 - Number(unavailable) * 150;

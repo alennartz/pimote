@@ -67,8 +67,7 @@ const phases = { current: 'Current', waiting: 'Waiting', done: 'Done', draft: 'D
 
 export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, apps: Array<AppInfo>): Array<LauncherHit> {
   const suggestions = mode === 'global' && !snapshot.query.raw.trim() && !snapshot.includeArchived;
-  const workspaces = workspaceRows(snapshot, mode);
-  const rows: Array<LauncherHit> = suggestions ? workspaces.slice(0, 4) : workspaces;
+  const rows: Array<LauncherHit> = workspaceRows(snapshot, mode);
   for (const session of suggestions ? snapshot.sessions.slice(0, 3) : snapshot.sessions) {
     rows.push({
       kind: 'session',

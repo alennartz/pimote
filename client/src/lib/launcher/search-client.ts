@@ -45,7 +45,6 @@ export function createWsLauncherTransport(): LauncherSearchTransport {
 
 export function createLauncherSearch(options: CreateLauncherSearchOptions): LauncherSearchController {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
-  const limit = options.limit ?? DEFAULT_LIMIT;
   let snapshot: LauncherSnapshot = emptySnapshot();
   let generation = 0;
   let mode: LauncherMode = 'global';
@@ -69,10 +68,12 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
   async function runRemote(parsed: ParsedLauncherQuery, gen: number): Promise<void> {
     const scope: LauncherSearchScope = parsed.category === 'workspaces' || parsed.category === 'sessions' ? parsed.category : 'all';
     try {
+      const browseWorkspaces = mode === 'global' && !parsed.term && scope !== 'sessions';
+      const limit = options.limit ?? (browseWorkspaces ? undefined : DEFAULT_LIMIT);
       const data = await options.transport.search({
         query: parsed.term,
         scope,
-        limit,
+        ...(limit !== undefined && { limit }),
         ...(!parsed.term && context && { context }),
         ...(mode === 'task' && { taskCapableOnly: true }),
         ...(includeArchived && { includeArchived: true }),

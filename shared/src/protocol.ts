@@ -927,7 +927,8 @@ export interface SearchLauncherCommand extends CommandBase {
   taskCapableOnly?: boolean;
   /** Narrow server search when a category prefix is active. Default 'all'. */
   scope?: LauncherSearchScope;
-  /** Max hits per category; server-clamped to [1, 25], default 10. */
+  /** Max hits per category, clamped to [1, 25]. Defaults to 10, except
+   *  an empty query returns all primary and task destinations by default. */
   limit?: number;
   /** Default false, matching list_workspaces. */
   includeArchived?: boolean;

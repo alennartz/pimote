@@ -28,7 +28,7 @@ import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js
 import { launcherRanking, launcherResponse, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
 import { rankTaskIndex } from './task-index.js';
-import { compareMatches, compareOrder, nameRank, normalizeLauncherLimit, normalizeWindow, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
+import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
 import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -185,7 +185,6 @@ interface SessionSearchEntry {
 
 export interface SessionMetadata {
   readonly lastActivity: number;
-  readonly unarchivedActivity: number;
   readonly unarchivedCount: number;
   readonly sessions: ReadonlyArray<SessionSearchEntry>;
 }
@@ -220,7 +219,6 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
   return new Map(
     Array.from(summaries, ([path, sessions]) => {
       let lastActivity = 0;
-      let unarchivedActivity = 0;
       let unarchivedCount = 0;
       const entries = sessions.map((summary) => {
         const nameLower = (summary.name ?? '').toLowerCase();
@@ -229,12 +227,11 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
         const modified = summary.modified.getTime();
         lastActivity = Math.max(lastActivity, modified);
         if (!archived) {
-          unarchivedActivity = Math.max(unarchivedActivity, modified);
           unarchivedCount++;
         }
         return { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
       });
-      return [path, { lastActivity, unarchivedActivity, unarchivedCount, sessions: entries }];
+      return [path, { lastActivity, unarchivedCount, sessions: entries }];
     }),
   );
 }
@@ -556,7 +553,7 @@ export class WorkspaceListing implements WorkspaceListingService {
 
   private async rankedLauncher(req: SearchLauncherRequest): Promise<RankedLauncher> {
     const scope: LauncherSearchScope = req.scope === 'workspaces' || req.scope === 'sessions' ? req.scope : 'all';
-    const limit = normalizeLauncherLimit(req.limit);
+    const { limit, workspaceLimit } = launcherLimits(req);
     const query = (req.query ?? '').trim().toLowerCase();
     const includeArchived = req.includeArchived === true;
 
@@ -598,7 +595,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         archivedTasks = rankLauncherMatches(retired, scoreTask, limit, order).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
       }
       const active = eligibleTasks.filter((task) => task.state !== 'archived');
-      tasks = rankLauncherMatches(active, scoreTask, limit, order).map(({ key, row: { id, name, path, primary, state } }) => ({
+      tasks = rankLauncherMatches(active, scoreTask, workspaceLimit, order).map(({ key, row: { id, name, path, primary, state } }) => ({
         key,
         row: {
           id,
@@ -609,7 +606,7 @@ export class WorkspaceListing implements WorkspaceListingService {
           ...(state === 'ready' && { ready: true }),
         },
       }));
-      workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), limit, order).map(({ row, key }) => {
+      workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), workspaceLimit, order).map(({ row, key }) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
         return { key, row: { ...copy, ...counts(row.path), ...(lastActivity && { lastActivity }) } };
@@ -617,12 +614,12 @@ export class WorkspaceListing implements WorkspaceListingService {
       if (workspaces.length > 0) {
         const hits = workspaces.map(({ row }) => row);
         this.enrichCounts(hits, live);
-        // Never block launcher keystrokes on uncached live git probes: serve
-        // cached status immediately and refresh stale checkouts asynchronously.
+        // Browsing the whole catalog must not trigger a Git probe for every checkout.
+        const refresh = hits.slice(0, limit);
         if (this.deps.requestStatusRefresh) {
-          void this.deps.requestStatusRefresh(hits).catch(() => {});
+          void this.deps.requestStatusRefresh(refresh).catch(() => {});
         } else {
-          void this.deps.enrichRows(structuredClone(hits)).catch(() => {});
+          void this.deps.enrichRows(structuredClone(refresh)).catch(() => {});
         }
       }
     }

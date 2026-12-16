@@ -25,7 +25,7 @@ export interface LauncherSearchTransport {
   search(params: {
     query: string;
     scope: LauncherSearchScope;
-    limit: number;
+    limit?: number;
     context?: Array<LauncherContextRow>;
     includeArchived?: boolean;
     taskCapableOnly?: boolean;

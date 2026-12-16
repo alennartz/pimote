@@ -153,17 +153,18 @@ describe('creating a session from the launcher', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path }));
   });
 
-  it('keeps sessions within a few arrows on opening and expands workspace suggestions with #', async () => {
+  it('lists every workspace before sessions on opening and jumps to sessions with @', async () => {
     const extra = Array.from({ length: 8 }, (_, i) => ({ ...primary, name: 'extra-' + i, path: '/extra/' + i }));
     await launch({ workspaces: [primary, ...extra] });
-    expect(option(extra.at(-1)!.path)).toBeUndefined();
-    for (let i = 0; i < 4; i++) {
-      await key('ArrowDown');
-    }
-    expect(selected()).toContain(session.name);
+    const options = [...document.querySelectorAll('[role="option"]')];
+    const destinations = [option(primary.path), ...extra.map((row) => option(row.path)), option(task.name)];
+    expect(options.slice(0, destinations.length + 1)).toEqual([...destinations, option(session.name)]);
+    expect(option(task.name)?.textContent).toContain('2 sessions');
+    button('@ sessions')!.click();
+    await vi.waitFor(() => expect(selected()).toContain(session.name));
+    expect(option(primary.path)).toBeUndefined();
     button('# workspaces')!.click();
     await vi.waitFor(() => expect(option(extra.at(-1)!.path)).toBeDefined());
-    expect(option(task.name)?.textContent).toContain('2 sessions');
     expect(option(session.name)).toBeUndefined();
   });
 
