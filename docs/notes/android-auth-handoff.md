@@ -1,0 +1,36 @@
+# Android sign-in and client independence
+
+## Where things stand
+
+The goal is one Pimote phone app for multiple self-hosted servers, with the existing web UI, native notifications, watch handoff, Telecom calls and Android Auto. **Authentication belongs to the deployment, not Pimote.** Operators should be free to put a proxy of their choice in front of a server or use a trusted network. The PWA is the reference experience: it knows nothing about the proxy and uses ordinary browser networking.
+
+The phone app and server should be independently upgradable. A shared protocol is expected; requiring a server deployment just to recognize an Android shell is not. The web client should not branch on Android to implement `fetch` or WebSockets. Device capabilities such as starting a native call are a separate concern from transport.
+
+- Branch `wear-os`, implementation `daedba35`, codemap `b6ef9afc`. Not merged into `main`. The [original plan](../plans/android-host.md) predates the sign-in failure and these constraints.
+- Both debug APKs were installed in place on a Pixel 8 and Pixel Watch 5. The phone upgraded Pimote Calls to Pimote (`com.pimote.android`); the watch remains `com.pimote.wear`. No server deployment or proxy change was made.
+- The phone loads the selected server’s Svelte bundle in Android System WebView. Each saved server/profile has separate web storage. The phone selection, driving default, active call and notification subscriptions are independent. The session’s call button invokes Telecom with the transcript still visible. The phone posts native alerts with an **Open on watch** action; the watch fetches and checks the live decision itself.
+- Both APKs and the production web client built. 280 Android tests and 2,426 web tests passed. A Chrome smoke test simulated the native bridge and server. It did **not** exercise real sign-in. Locked-phone push delivery, watch launch, calls and car audio have not been verified end to end on these devices.
+
+## What’s wrong
+
+**Two independent blockers:**
+
+1. **Sign-in runs inside the wrong browser.** On the Pixel, ADB confirmed Google sign-in inside the app’s isolated login WebView. The user reported broken passkey/password-manager behavior, trouble receiving a device prompt and a hang after entering a code. The precise cause of the hang is unconfirmed. [Google disallows embedded OAuth user agents](https://developers.google.com/identity/protocols/oauth2/policies). The user wants the system browser for interactive sign-in.
+2. **The APK rejects older web bundles.** `host/HostedNetwork.kt` requires a literal `pimote-host` meta tag from `client/src/app.html`. The local running `0.18.0-rc.8` installation lacks it. Even successful authentication against that build would hit the incompatibility screen. This is an HTML/bridge dependency, not a new backend protocol requirement. The shell also expects a `ready` handshake, so deleting the tag check alone is insufficient.
+
+There are three separate authentication paths. Phone paths below are relative to `mobile/android/app/src/main/kotlin/com/pimote/android/`:
+
+- `host/WebLogin.kt` copies only `CF_Authorization` into the client WebView profile on **Continue**. `HostedNetwork.kt` separately fetches documents and assets with OkHttp using that profile’s cookies. WebView handles its own sockets. This assumes a specific cookie, not an arbitrary proxy login.
+- `net/AccessAuthInterceptor.kt` attaches optional Cloudflare service credentials to native requests for calls, profile discovery and push registration. A successful web login does not authenticate those requests. A Pimote username selects server state; it is not a credential.
+- Wear’s `auth/WearAuth.kt` uses Cloudflare Managed OAuth with PKCE, phone-browser authorization, encrypted grants and refresh. It is a working precedent for browser-mediated login, not a provider-independent solution.
+
+The phone bridge (`host/HostBridge.kt`, `client/src/lib/host/`) is document-scoped. Agent-authored reports under `/s/` can share the server origin. Any replacement must keep those pages, external pages and login pages from invoking privileged native actions. Origin alone does not distinguish them.
+
+## Potential directions and known limits
+
+- **Let the system browser own the web session.** A [Trusted Web Activity](https://developer.chrome.com/docs/android/trusted-web-activity) renders the web app in the actual browser, with its normal cookies, passkeys and WebSockets. [Full-screen trust requires verification per origin](https://developer.chrome.com/docs/android/trusted-web-activity/multi-origin/), including a reachable `/.well-known/assetlinks.json`. That complicates arbitrary self-hosted servers. A regular Custom Tab retains browser UI. [Messaging](https://developer.chrome.com/docs/android/post-message-twa) differs from document-start injection. Neither gives native background clients the browser’s cookies.
+- **Keep WebView, hand off a session.** [Auth Tab](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab) returns a callback, not the system cookie jar. [Auth0 supports a one-time session transfer](https://auth0.com/docs/authenticate/single-sign-on/native-to-web/configure-implement-native-to-web); no universal equivalent was found. [Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) issues opaque tokens, not browser JWTs. [Cloudflared’s CLI](https://developers.cloudflare.com/cloudflare-one/tutorials/cli/) obtains an application token, but Android session transfer is unproven and [binding cookies](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/#binding-cookie) can prevent reuse. Both are provider-specific.
+- **Move authentication below the clients.** A trusted network, VPN or [device-authenticated proxy](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/client-sessions/) can admit web and native traffic without app-specific credentials. This fits some deployments, not every interactive proxy.
+- **Keep transport workarounds outside the PWA.** [WebView header interceptors exclude WebSockets](https://developer.android.com/reference/androidx/webkit/HeaderInterceptor). A [forward proxy tunnels TLS](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md); it cannot simply add headers. A local reverse proxy changes the origin and [exposes a listener to other apps](https://developer.android.com/training/articles/security-tips). An injected WebSocket replacement moves compatibility work into the APK. Neither solves arbitrary authentication by itself.
+
+The unresolved question is **what must connect when no browser is open**. Receiving an already-registered push does not require a live Pimote socket. Registering or renewing it does require authenticated access. A cold Android Auto launch needs the directory and call signaling; the watch currently connects independently. Any browser-owned design needs to account for those cases without assuming it can export a browser session. No replacement architecture has been selected.
