@@ -65,10 +65,10 @@ async function settle() {
   }
 }
 
-async function render() {
+async function render(props: { draft?: boolean } = {}) {
   const target = document.createElement('div');
   document.body.append(target);
-  mounted.push(mount(InputBar, { target }));
+  mounted.push(mount(InputBar, { target, props }));
   await settle();
   return target;
 }
@@ -226,6 +226,33 @@ describe('desktop composer controls', () => {
 });
 
 describe('composer autocomplete keyboard behavior', () => {
+  it('closes an empty draft on Escape but ignores composition and held keys', async () => {
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    const close = vi.spyOn(rotation, 'close').mockImplementation(() => {});
+    setupSession();
+    const textarea = composer(await render({ draft: true }));
+    textarea.focus();
+    keydown(textarea, 'Escape', { isComposing: true });
+    keydown(textarea, 'Escape', { repeat: true });
+    expect(close).not.toHaveBeenCalled();
+
+    keydown(textarea, 'Escape');
+    expect(close).toHaveBeenCalledWith('s1');
+  });
+
+  it('keeps drafts with text or attachments open on Escape', async () => {
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    const close = vi.spyOn(rotation, 'close').mockImplementation(() => {});
+    setupSession();
+    const target = await render({ draft: true });
+    keydown(await enter(target, 'Keep this'), 'Escape');
+    await enter(target, '');
+    pushSharedImages(['data:image/png;base64,AAA']);
+    await settle();
+    keydown(composer(target), 'Escape');
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it('dismisses autocomplete before Escape aborts a streaming session', async () => {
     setupSession();
     sessionRegistry.sessions.s1.isStreaming = true;

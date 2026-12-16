@@ -889,6 +889,13 @@
       return;
     }
 
+    if (e.key === 'Escape' && draft && rootSessionId && inputText === '' && !draftImages.length && !e.defaultPrevented && !e.isComposing && !e.repeat) {
+      e.preventDefault();
+      e.stopPropagation();
+      rotation.close(rootSessionId);
+      return;
+    }
+
     // History recall only in message mode. Up steps to older entries when the
     // caret sits on the first visual row (soft-wrapped rows count); Down steps
     // forward from the last visual row, so multiline caret movement stays untouched.
