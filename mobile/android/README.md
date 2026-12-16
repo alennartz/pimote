@@ -1,6 +1,6 @@
 # Pimote native Android clients
 
-The phone app handles calls and Android Auto. The standalone [Wear OS app](#wear-os) handles the session rotation.
+The phone app loads Pimote from your server, handles notifications and calls, and runs Android Auto. The standalone [Wear OS app](#wear-os) handles the session rotation.
 See the [codemap](../../codemap.md) for the module layout.
 
 ## Build toolchain
@@ -39,6 +39,18 @@ make android-gradle ARGS="<task>"     # arbitrary gradle task
 make android-clean                    # gradle clean
 ```
 
+## Use Pimote on the phone
+
+Install the phone APK with the same signing key as Pimote Calls to keep its saved server. Use a current Android System WebView with multiple-profile support and a Pimote server serving the matching web client. The APK does not include the web bundle. If the server or WebView is too old, use **Open in browser** or **Servers → Calls** until you update it.
+
+1. Add the HTTPS origin (no path) and your Pimote username. The first server becomes both the phone selection and the driving default. Each saved origin/profile pair has separate browser data. A username selects your Pimote profile; it does not authenticate you.
+2. On Home tap **Switch server**. Add another server, choose **Use on phone**, or set **Use for driving** independently. Back at the root of the web client also opens the picker. Removing a server clears that connection's local data, not sessions on the server. Finish active calls before removal.
+3. Turn on **Notifications** per server and grant Android notification access. This uses Google Play services and the server's existing Web Push keys. Check the status in the picker. Once you receive a test alert, disable the site's Chrome/PWA alerts on this phone to avoid duplicates. Keep watch mirroring enabled. Swiping an alert away is local; read and resolution changes reconcile on connection.
+4. Choose **Voice call** in a session, confirm the server and grant microphone and Nearby devices access when prompted. Keep reading or typing while talking. Use the call bar to mute, hang up or open the native controls. A call stays on its original server when you switch. Use the ongoing call notification to return from another app or server.
+5. Share up to eight JPEG, PNG, GIF or WebP images to Pimote (3 MB each, 6 MB total). Check the destination before adding them to the composer. For a download, choose a save location before the one-time transfer begins. Reports and external links open in a browser, outside the app's privileged web view.
+
+**Cloudflare Access:** Sign in on the phone when prompted, then choose **Continue** once Access has issued its application cookie. This login is separate from Chrome and from native connections. If the identity provider refuses embedded sign-in, use **Open in browser**. For native calls, profile discovery and notifications, use a network that admits the native client or enter service credentials under **Configure Cloudflare Access or voice**. If speechmux uses another origin, explicitly configure its trusted HTTPS origin there. It will receive those credentials too. Never approve an unfamiliar host.
+
 ## Wear OS
 
 The watch connects directly to a Pimote server with [windowed transcripts](../../docs/windowed-transcripts.md). Sign-in requires a paired Android phone and [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/). In the Access application’s Managed OAuth settings, allow the exact redirect URI `https://wear.googleapis.com/3p_auth/com.pimote.wear`.
@@ -53,7 +65,7 @@ adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-
 Open **Pimote** on the watch. Enter the server hostname without a scheme or path, choose the same profile as the PWA, then tap **Sign in on phone**. Return to the watch after authorizing. To prefill the hostname, add `-PwearHost=pimote.example.com` to the Gradle arguments. Sign out on the watch to clear the saved grant or change profiles.
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
-- Leave phone notification mirroring enabled. Alerts still open on the phone. Open Pimote separately on the watch to work through Waiting, then Done.
+- Leave phone notification mirroring enabled. With one watch connected, expand a native question or completion alert and choose **Open on watch**. Sign in to the same server and profile on both devices. If the item has changed or isn't eligible, check the phone. A normal notification tap opens on the phone. You can always open Pimote separately on the watch to work through Waiting, then Done.
 - Replies and **Your last message** support Markdown, including checklists and tables. Each table row becomes a card with its column labels. Tap a code or diff header to expand or collapse it. Choose **Read more** to load the full message when the watch has only a preview.
 - Tap a line chart to inspect a point, or tap a Pimote image to enlarge it. Maps show a list of places. Use the web client for diagrams, typeset equations, links and full-size images. The watch does not download images from external websites.
 - Tap the microphone directly below the message to dictate, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
@@ -132,11 +144,11 @@ without rewriting your configuration.
 
 ## Android Auto
 
-**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. In Pimote Calls, enter the server URL and the same profile name as on the web. Grant Microphone and Nearby devices access.
+**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. In Pimote, choose the driving default in **Servers**. Grant Microphone and Nearby devices access.
 
 ### Start on the phone
 
-Open **Drive**. Choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
+Open **Servers → Drive**. Choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
 
 The optional **Pimote Drive** launcher shortcut opens the same picker. Enable it under **Drive**. If your assistant supports launching phone apps, “Hey Google, open Pimote Drive” opens the picker without placing a call. Separate Assistant call App Actions are unchanged; Pimote doesn't sync or require access to system Contacts.
 
@@ -144,7 +156,7 @@ Expect a short spoken greeting naming the workspace. Try “Give me a quick reca
 
 ### Start by voice in the car
 
-**Pimote Calls** opens to your work queue in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
+**Pimote** opens to your work queue in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
 
 | Say in car search  | Result                                                                                         |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
@@ -174,4 +186,4 @@ adb forward tcp:5277 tcp:5277
 adb forward --remove tcp:5277
 ```
 
-Open Pimote Calls from a cold process. Check both “resume” and “new in …”, speak over a reply, mute and unmute, hang up by voice, and redial. Verify the phone mic indicator clears and a second call has two-way audio. Check Bluetooth handoff, steering-wheel controls and the return to other audio on a real vehicle while parked.
+Open Pimote from a cold process. Check both “resume” and “new in …”, speak over a reply, mute and unmute, hang up by voice, and redial. Verify the phone mic indicator clears and a second call has two-way audio. Check Bluetooth handoff, steering-wheel controls and the return to other audio on a real vehicle while parked.

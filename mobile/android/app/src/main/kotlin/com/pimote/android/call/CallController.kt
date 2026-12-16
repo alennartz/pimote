@@ -43,7 +43,7 @@ sealed interface CallState {
     data class Binding(val sessionId: String) : CallState
     data class Negotiating(val sessionId: String) : CallState
     data class Active(val sessionId: String) : CallState
-    data class Ended(val sessionId: String?, val reason: CallEndReason) : CallState
+    data class Ended(val sessionId: String?, val reason: CallEndReason, val serverId: String? = null) : CallState
 }
 
 enum class CallEndReason {
@@ -75,6 +75,20 @@ interface CallController {
     fun setSpeakerphone(enabled: Boolean)
 }
 
+/** Shared across admissions; only the current Telecom controller can publish changes. */
+class CallSignals {
+    internal val phase = MutableStateFlow<CallState>(CallState.Idle)
+    internal val muted = MutableStateFlow(false)
+    internal val held = MutableStateFlow(false)
+    internal val route = MutableStateFlow<AudioRouteSnapshot?>(null)
+    internal val speaker = MutableStateFlow(false)
+    val state = phase.asStateFlow()
+    val isMicMuted = muted.asStateFlow()
+    val isHeld = held.asStateFlow()
+    val audioRoute = route.asStateFlow()
+    val isSpeakerphoneOn = speaker.asStateFlow()
+}
+
 /** Owns the single voice call across screen, activity and projection lifetimes. */
 class CallControllerImpl(
     private val wsClient: WsClient,
@@ -82,17 +96,22 @@ class CallControllerImpl(
     private val scope: CoroutineScope,
     private val audioRouter: CallAudioRouter? = null,
     private val onSessionOpened: ((sessionId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
+    private val signals: CallSignals = CallSignals(),
+    private val serverId: String? = null,
+    private val allowTakeover: Boolean = false,
+    private val onSessionGone: (String) -> Unit = {},
+    private val onDriveActive: (String) -> Unit = {},
 ) : CallController {
-    private val _state = MutableStateFlow<CallState>(CallState.Idle)
-    override val state = _state.asStateFlow()
-    private val _isMicMuted = MutableStateFlow(false)
-    override val isMicMuted = _isMicMuted.asStateFlow()
-    private val _isHeld = MutableStateFlow(false)
-    override val isHeld = _isHeld.asStateFlow()
-    private val _audioRoute = MutableStateFlow<AudioRouteSnapshot?>(null)
-    override val audioRoute = _audioRoute.asStateFlow()
-    private val speaker = MutableStateFlow(false)
-    override val isSpeakerphoneOn = speaker.asStateFlow()
+    private val _state = signals.phase
+    override val state = signals.state
+    private val _isMicMuted = signals.muted
+    override val isMicMuted = signals.isMicMuted
+    private val _isHeld = signals.held
+    override val isHeld = signals.isHeld
+    private val _audioRoute = signals.route
+    override val audioRoute = signals.audioRoute
+    private val speaker = signals.speaker
+    override val isSpeakerphoneOn = signals.isSpeakerphoneOn
 
     // Identity, not session id, distinguishes two successive attempts on the same workspace.
     // All transitions synchronize on the controller. Network and ICE waits never hold it.
@@ -178,6 +197,7 @@ class CallControllerImpl(
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
             call.connection.reportActive()
+            if (call.car) onDriveActive(id)
             _state.value = CallState.Active(id)
         }
         when (peer.state.first { it is PeerState.Failed || it is PeerState.Closed }) {
@@ -189,7 +209,7 @@ class CallControllerImpl(
     private suspend fun bind(call: Call, id: String): CallBindResponseData? {
         // A handset call can explicitly transfer an existing binding. An in-car request
         // must never take the microphone away from another client.
-        val attempts = if (call.car) listOf(false) else listOf(false, true)
+        val attempts = if (call.car || !allowTakeover) listOf(false) else listOf(false, true)
         for (force in attempts) {
             if (synchronized(this) { current !== call }) return null
             val command = CallBindCommand(newId(), id, force, car = true.takeIf { call.car })
@@ -209,7 +229,7 @@ class CallControllerImpl(
                 return result.data
             }
             val reason = when (result.error) {
-                CallBindErrorCodes.OWNED -> if (call.car) CallEndReason.IN_USE else continue
+                CallBindErrorCodes.OWNED -> if (call.car || !allowTakeover) CallEndReason.IN_USE else continue
                 CallBindErrorCodes.SESSION_NOT_FOUND -> CallEndReason.SESSION_GONE
                 else -> CallEndReason.BIND_FAILED
             }
@@ -253,7 +273,8 @@ class CallControllerImpl(
                 else -> call.connection.disconnectWithError(reason.name.lowercase())
             }
         }.onFailure { L.w("Call", "Could not disconnect Telecom", it) }
-        _state.value = CallState.Ended(call.sessionId, reason)
+        if (reason == CallEndReason.SESSION_GONE) call.sessionId?.let(onSessionGone)
+        _state.value = CallState.Ended(call.sessionId, reason, serverId)
     }
 
     @Synchronized

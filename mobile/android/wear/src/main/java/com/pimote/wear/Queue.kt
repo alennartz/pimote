@@ -13,7 +13,7 @@ fun List<Row>.summary() = Summary(count { !it.done }, count { it.done }, firstOr
 interface QueueSource {
     val changes: Flow<*>
     suspend fun rotation(): List<Row>
-    suspend fun open(row: Row): Item
+    suspend fun open(row: Row, alert: SessionAlert? = null): Item
     suspend fun submit(item: Item, action: Action)
     suspend fun read(item: Item, previous: Boolean): String
     suspend fun release() {}
@@ -25,13 +25,18 @@ interface QueueController {
     fun act(key: Decision, action: Action)
 }
 
-fun startQueue(scope: CoroutineScope, source: QueueSource, selected: Decision? = null): QueueController =
-    Rotation(scope, source, selected)
+fun startQueue(
+    scope: CoroutineScope,
+    source: QueueSource,
+    selected: Decision? = null,
+    alert: SessionAlert? = null,
+): QueueController = Rotation(scope, source, selected, alert)
 
 private class Rotation(
     private val scope: CoroutineScope,
     private val source: QueueSource,
     private var selected: Decision?,
+    private var alert: SessionAlert?,
 ) : QueueController {
     override val state = MutableStateFlow(WatchState(Page.Loading("Checking queue")))
     private val lock = Mutex()
@@ -46,21 +51,32 @@ private class Rotation(
     }
 
     private suspend fun refresh(notice: String? = null, advance: Boolean = false) {
+        if (state.value.page is Page.Unavailable) return
         val rows = source.rotation()
         val failed = source.takeArchiveFailure()
         val index = rows.indexOfFirst { it.id == selected?.sessionId && it.revision == selected?.revision }
-        val next = rows.getOrNull(if (advance) index + 1 else index) ?: rows.firstOrNull()
+        val requested = alert
+        val next = if (requested != null) {
+            rows.singleOrNull { it.id == requested.sessionId } ?: return unavailable()
+        } else rows.getOrNull(if (advance) index + 1 else index) ?: rows.firstOrNull()
         val loaded = next?.let { row ->
             try {
-                source.open(row)
+                source.open(row, requested)
+            } catch (_: StaleDecision) {
+                return unavailable()
             } catch (_: CommandRejected) {
+                if (requested != null) return unavailable("Can’t open this session")
                 Item(Decision(row.id, row.revision), row.workspace, null, row.done,
                     "Couldn’t open this session. Check your phone.", canReply = false, canPark = false)
             }
         }
+        if (requested != null && loaded != null && !loaded.canReply && loaded.options.isEmpty()) {
+            return unavailable("Not supported on watch")
+        }
         if (next == null) source.release()
         val existing = item
-        val shown = if (loaded != null && existing != null && existing.key == loaded.key) {
+        val shown = if (loaded != null && existing != null && existing.key == loaded.key &&
+            (loaded.completionId == null || loaded.completionId == existing.completionId)) {
             loaded.copy(previous = existing.previous,
                 text = if (loaded.deferred && !existing.deferred) existing.text else loaded.text,
                 deferred = loaded.deferred && existing.deferred)
@@ -68,6 +84,10 @@ private class Rotation(
         selected = shown?.key
         state.value = WatchState(Page.Queue(rows.summary(), shown),
             notice = if (failed) "Archive failed. Check Pimote on your phone." else notice)
+    }
+
+    private fun unavailable(reason: String = "Alert no longer available") {
+        state.value = WatchState(Page.Unavailable(reason))
     }
 
     override fun act(key: Decision, action: Action) {
@@ -88,7 +108,8 @@ private class Rotation(
                         }
                         else -> {
                             if (action != Action.Next) source.submit(target, action)
-                            refresh(advance = true)
+                            alert = null
+                            refresh(advance = action !is Action.MarkRead)
                         }
                     }
                 } catch (_: StaleDecision) {
@@ -102,6 +123,7 @@ private class Rotation(
 }
 
 private fun Item.allows(action: Action) = when (action) {
+    is Action.MarkRead -> readableId == action.notificationId
     Action.Archive -> canArchive
     Action.Park -> canPark
     Action.Expand -> deferred

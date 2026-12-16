@@ -21,6 +21,7 @@ data class DesiredShortcut(
     val pimoteUri: String?,
     /** 0 = highest. Drives `ShortcutInfoCompat.setRank()`. */
     val rank: Int,
+    val serverId: String? = null,
 )
 
 object ShortcutsSync {
@@ -58,10 +59,13 @@ object ShortcutsSync {
     fun computeDesiredShortcuts(
         groups: List<SessionWorkspaceGroup>,
         maxShortcuts: Int,
+        serverId: String? = null,
     ): List<DesiredShortcut> {
+        fun scoped(id: String) = if (serverId == null) id else "$serverId:$id"
         val cap = maxShortcuts.coerceAtLeast(1)
         val fallback = DesiredShortcut(
-            shortcutId = FALLBACK_SHORTCUT_ID,
+            shortcutId = scoped(FALLBACK_SHORTCUT_ID),
+            serverId = serverId,
             shortLabel = "Pimote",
             longLabel = "Call Pimote",
             capabilityParameter = FALLBACK_PARAMETER,
@@ -75,7 +79,8 @@ object ShortcutsSync {
             val shortLabel = if (root != null) "$root ${g.workspace.workspaceName}" else g.workspace.workspaceName
             val handleId = PhoneAccountRules.workspaceHandleId(g.workspace.workspacePath)
             DesiredShortcut(
-                shortcutId = handleId,
+                shortcutId = scoped(handleId),
+                serverId = serverId,
                 shortLabel = shortLabel,
                 longLabel = "Call $shortLabel",
                 capabilityParameter = shortLabel,

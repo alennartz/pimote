@@ -4,6 +4,8 @@
 // All setters silently swallow errors (quota exceeded, private browsing, etc.).
 // Getters return null / empty values on missing or corrupted data.
 
+import { hostConfig, hostUser } from '../host/bootstrap.js';
+
 const KEY_CLIENT_ID = 'pimote:clientId';
 const KEY_SESSION_DRAFTS = 'pimote:sessionDrafts';
 const KEY_ACTIVE_SESSIONS = 'pimote:activeSessions';
@@ -48,9 +50,15 @@ function sessionDraftKey(sessionId: string): string {
   return `${user?.trim() || 'default'}\u0000${sessionId}`;
 }
 
+// Android replaces its single tab on server switches. Its localStorage is
+// private to the saved identity and survives WebView recreation.
+function draftStorage(): Storage {
+  return hostUser ? localStorage : sessionStorage;
+}
+
 function readSessionDrafts(): Record<string, SessionDraft> {
   try {
-    const raw = sessionStorage.getItem(KEY_SESSION_DRAFTS);
+    const raw = draftStorage().getItem(KEY_SESSION_DRAFTS);
     if (raw === null) {
       return emptyDraftMap();
     }
@@ -114,9 +122,9 @@ export function setSessionDraft(sessionId: string, draft: SessionDraft): void {
       drafts[key] = { text: draft.text };
     }
     if (Object.keys(drafts).length === 0) {
-      sessionStorage.removeItem(KEY_SESSION_DRAFTS);
+      draftStorage().removeItem(KEY_SESSION_DRAFTS);
     } else {
-      sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+      draftStorage().setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
     }
   } catch {
     // best-effort
@@ -157,6 +165,11 @@ export function setBoardReadPosition(sessionId: string, boardId: string, sequenc
 // ---------------------------------------------------------------------------
 
 export function getActiveSessions(): Array<PersistedSession> {
+  // Native profiles always start fresh from user_sessions_changed, never
+  // from a browser's legacy migration seed.
+  if (hostConfig) {
+    return [];
+  }
   try {
     const raw = localStorage.getItem(KEY_ACTIVE_SESSIONS);
     if (raw === null) {
@@ -202,6 +215,9 @@ export function clearActiveSessions(): void {
  *  parameter and the server falls back to its default profile. Stored under
  *  the `pimote:user` localStorage key. */
 export function getUser(): string | null {
+  if (hostConfig) {
+    return hostUser;
+  }
   try {
     return localStorage.getItem(KEY_USER);
   } catch {
@@ -212,6 +228,9 @@ export function getUser(): string | null {
 /** Store a user name. Mirrors the server's resolveUserName (trim, cap 64) so
  *  the stored name always equals the server-side profile key. */
 export function setUser(name: string): void {
+  if (hostConfig) {
+    return;
+  }
   try {
     localStorage.setItem(KEY_USER, name.trim().slice(0, 64));
   } catch {

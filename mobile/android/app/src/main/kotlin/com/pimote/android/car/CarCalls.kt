@@ -13,12 +13,12 @@ import com.pimote.android.protocol.GetRotationCommand
 import com.pimote.android.protocol.RotationChangedEvent
 import com.pimote.android.protocol.RotationSnapshot
 import com.pimote.android.session.CallDirectory
-import com.pimote.android.settings.Settings
+import com.pimote.android.session.NativeAccount
+import kotlinx.coroutines.flow.flatMapLatest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.stateIn
 
 internal data class CarStatus(
     val account: String? = null,
+    val callId: String? = null,
+    val otherServerBusy: Boolean = false,
     val loaded: Boolean = false,
     val connection: WsState = WsState.Disconnected,
     val directory: CallDirectory = CallDirectory(),
@@ -51,13 +53,11 @@ internal data class CarStatus(
 internal interface CarCalls {
     val status: StateFlow<CarStatus>
     fun missingPermission(): String?
-    suspend fun dial(uri: String): Boolean
+    suspend fun dial(account: String, target: CarTarget, confirmed: Boolean): Boolean
     fun retry()
-    fun mute(muted: Boolean)
-    fun end()
+    fun mute(status: CarStatus, muted: Boolean)
+    fun end(status: CarStatus)
 }
-
-internal val Settings.Config.driveKey get() = "$pimoteOrigin\n$user"
 
 internal class DriveHistory(context: Context) {
     private val history = context.getSharedPreferences("car_redial", Context.MODE_PRIVATE)
@@ -71,59 +71,83 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
     private val app = context.applicationContext
     private val container = app.pimoteContainer
     private val controller = container.callController
-    private val ws = container.wsClient
     private val settings = container.settings
-    private val directory = container.sessionRepository.directory
-    private data class Rotation(val account: String, val snapshot: RotationSnapshot?)
+    private val accounts = container.directory(settings.driving).stateIn(scope, SharingStarted.Eagerly, null)
+
+    private data class Rotation(val snapshot: RotationSnapshot?)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val rotation = combine(settings.current, ws.state) { config, socket ->
-        config?.driveKey?.takeIf { socket == WsState.Connected }
-    }.distinctUntilChanged().transformLatest { account ->
-        emit(null)
-        if (account == null) return@transformLatest
-        ws.events.filterIsInstance<RotationChangedEvent>().map { Unit }.onStart { emit(Unit) }
-            .conflate().collect {
-                val snapshot = try {
-                    ws.request(GetRotationCommand(UUID.randomUUID().toString()), RotationSnapshot.serializer()).data
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
+    private fun profile(account: NativeAccount): kotlinx.coroutines.flow.Flow<CarStatus> {
+        val ws = account.ws
+        val rotation = ws.state.transformLatest { socket ->
+            emit(null)
+            if (socket != WsState.Connected) return@transformLatest
+            ws.events.filterIsInstance<RotationChangedEvent>().map { Unit }.onStart { emit(Unit) }
+                .conflate().collect {
+                    val snapshot = try {
+                        ws.request(GetRotationCommand(UUID.randomUUID().toString()), RotationSnapshot.serializer()).data
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    emit(Rotation(snapshot))
                 }
-                emit(Rotation(account, snapshot))
-            }
+        }
+        return combine(ws.state, account.repository.directory, rotation) { socket, book, result ->
+            CarStatus(account = account.config.id, loaded = true, connection = socket, directory = book,
+                rotation = result?.snapshot, rotationFailed = result != null && result.snapshot == null)
+        }
     }
-    private val profile = combine(settings.loaded, settings.current, ws.state, directory, rotation) { loaded, config, socket, book, result ->
-        val current = result?.takeIf { it.account == config?.driveKey && socket == WsState.Connected }
-        CarStatus(config?.driveKey, loaded, socket, book,
-            rotation = current?.snapshot, rotationFailed = current != null && current.snapshot == null)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val profile = accounts.flatMapLatest { account ->
+        if (account == null) settings.loaded.map { CarStatus(loaded = it) }
+        else profile(account).onStart { emit(CarStatus(account = account.config.id)) }
     }
+
     override val status = combine(
         profile, controller.state, controller.isMicMuted, controller.isHeld, controller.audioRoute,
     ) { state, call, muted, held, route ->
+        val presentation = container.dialer.currentCall
+        val sameServer = presentation != null && presentation.serverId == state.account
         state.copy(
-            call = call, redial = state.account?.let(container.driveHistory::last),
+            call = if (sameServer || (call is CallState.Ended && call.serverId == state.account)) call else CallState.Idle,
+            callId = presentation?.id?.takeIf { sameServer },
+            otherServerBusy = !sameServer && call !is CallState.Ended && call !is CallState.Idle,
+            redial = state.account?.let(container.driveHistory::last),
             muted = muted, held = held, systemMuted = route?.isMuted == true,
         )
     }.stateIn(scope, SharingStarted.Eagerly, CarStatus())
 
     override fun missingPermission() = app.missingCallPermission()
 
-    override suspend fun dial(uri: String): Boolean {
-        if (ws.state.value != WsState.Connected || missingPermission() != null) return false
-        return container.dialer.placeCall(uri, fromCar = true)
+    override suspend fun dial(account: String, target: CarTarget, confirmed: Boolean): Boolean {
+        val source = accounts.value?.takeIf { it.config.id == account } ?: return false
+        return container.dialer.placeCall(source.calls, target.uri, fromCar = true) {
+            val latest = status.value
+            val current = if (target.queued) latest.queue.find { it.uri == target.uri }
+                else VoiceDirectory(source.repository.directory.value).find(target.uri)
+            settings.driving.value == source.config && source.ws.state.value == WsState.Connected &&
+                missingPermission() == null && latest.account == account && current != null &&
+                !current.loading && (!current.busy || confirmed)
+        }
     }
 
     override fun retry() {
-        val config = settings.current.value ?: return
-        if (status.value.inCall) return
-        ws.disconnect()
-        ws.connect(config.pimoteOrigin, config.user)
+        val account = accounts.value ?: return
+        if (container.callServerId == account.config.id || settings.driving.value != account.config) return
+        account.ws.disconnect()
+        account.ws.connect(account.config.pimoteOrigin, account.config.user)
     }
 
-    override fun mute(muted: Boolean) = controller.setMicMuted(muted)
-    override fun end() = controller.endCurrentCall()
+    override fun mute(status: CarStatus, muted: Boolean) {
+        container.muteCall(status.account ?: return, status.callId ?: return, muted)
+    }
+
+    override fun end(status: CarStatus) {
+        container.endCall(status.account ?: return, status.callId ?: return)
+    }
 }
 
 internal fun Context.missingCallPermission(): String? {

@@ -5,29 +5,25 @@ import android.os.Build
 import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.asFlow
 import com.pimote.android.call.CallAudioRouter
-import com.pimote.android.call.CallController
 import com.pimote.android.call.CallControllerImpl
-import com.pimote.android.call.CallEndReason
+import com.pimote.android.call.CallSignals
 import com.pimote.android.call.CallForegroundService
-import com.pimote.android.call.CallState
 import com.pimote.android.call.ProximityScreenLock
 import com.pimote.android.call.shouldHoldProximityLock
 import com.pimote.android.car.DriveHistory
-import com.pimote.android.car.driveKey
 import com.pimote.android.net.AccessAuthInterceptor
-import com.pimote.android.net.AndroidNetworkAvailabilityMonitor
-import com.pimote.android.net.OkHttpWsTransport
-import com.pimote.android.net.WsClient
-import com.pimote.android.net.WsClientImpl
-import com.pimote.android.session.SessionRepository
-import com.pimote.android.session.SessionRepositoryImpl
+import com.pimote.android.net.WsState
+import com.pimote.android.notifications.NotificationTray
+import com.pimote.android.notifications.push.NativePush
+import com.pimote.android.session.NativeAccount
 import com.pimote.android.settings.Settings
 import com.pimote.android.settings.SettingsImpl
 import com.pimote.android.shortcuts.AndroidShortcutManagerFacade
-import com.pimote.android.shortcuts.ShortcutManagerFacade
 import com.pimote.android.shortcuts.ShortcutsRunner
 import com.pimote.android.telephony.AndroidTelecomFacade
 import com.pimote.android.telephony.CallDialer
+import com.pimote.android.telephony.PhoneAccountRules
+import com.pimote.android.telephony.PinnedController
 import com.pimote.android.util.L
 import com.pimote.android.voice.SpeechmuxPeer
 import com.pimote.android.voice.SpeechmuxPeerImpl
@@ -35,11 +31,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.audio.JavaAudioDeviceModule
 
@@ -48,52 +48,87 @@ class AppContainer(private val appContext: Context) {
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val settings: Settings = SettingsImpl(appContext, applicationScope)
 
-    /**
-     * Process-wide OkHttp client. The [AccessAuthInterceptor] reads the
-     * current Cloudflare Access service-token credentials from [settings]
-     * on every request, so the same client is safe to reuse across the
-     * WebSocket transport, the speechmux signaling socket, and any future
-     * REST callers — credential changes take effect on the next request
-     * without reconstructing the client.
-     */
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(AccessAuthInterceptor(settings.current))
-        .build()
+    val tray = NotificationTray(appContext)
+    val nativePush = NativePush(appContext, settings, applicationScope, tray)
+    private val shortcuts = ShortcutsRunner(AndroidShortcutManagerFacade(appContext), settings)
 
-    val wsClient: WsClient = WsClientImpl(
-        transport = OkHttpWsTransport(httpClient),
-        networkMonitor = AndroidNetworkAvailabilityMonitor(appContext),
-        scope = applicationScope,
-    )
-
-    val sessionRepository: SessionRepository = SessionRepositoryImpl(wsClient, applicationScope)
-
-    private var connectionSettings: Settings.Config? = null
-
-    @Synchronized
-    fun applyConnectionSettings() {
-        val config = settings.current.value
-        if (config == connectionSettings) return
-        if (connectionSettings != null) {
-            wsClient.disconnect()
-            sessionRepository.stop()
-        }
-        connectionSettings = config
-        if (config != null) {
-            sessionRepository.start()
-            wsClient.connect(config.pimoteOrigin, config.user)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal fun directory(selection: StateFlow<Settings.Config?>): kotlinx.coroutines.flow.Flow<NativeAccount?> = selection.transformLatest { config ->
+        if (config == null) {
+            emit(null)
+        } else {
+            account(config).use {
+                emit(it)
+                awaitCancellation()
+            }
         }
     }
 
-    val shortcutManagerFacade: ShortcutManagerFacade =
-        AndroidShortcutManagerFacade(appContext)
-    val shortcutsRunner: ShortcutsRunner =
-        ShortcutsRunner(appContext, sessionRepository, shortcutManagerFacade, applicationScope)
+    internal fun account(config: Settings.Config, hosted: Boolean = false) =
+        NativeAccount(appContext, config, applicationScope, hosted, shortcuts, ::pin)
+
+    private fun pin(account: NativeAccount, allowTakeover: Boolean): PinnedController? {
+        val config = settings.pin(account.config.id) ?: return null
+        if (account.config != config || !account.retain()) {
+            settings.unpin(config.id)
+            return null
+        }
+        val job = SupervisorJob(applicationScope.coroutineContext[Job])
+        val callScope = CoroutineScope(applicationScope.coroutineContext + job)
+        val controller = CallControllerImpl(
+            wsClient = account.ws,
+            peerFactory = { newPeer(config) },
+            scope = callScope,
+            audioRouter = callAudioRouter,
+            signals = callController,
+            serverId = config.id,
+            allowTakeover = allowTakeover,
+            onSessionOpened = { id, path, workspace -> account.repository.recordLocalSessionOpened(id, workspace, path) },
+            onSessionGone = account.repository::removeSession,
+            onDriveActive = { driveHistory.remember(config.id, it) },
+        )
+        return PinnedController(controller) {
+            // A cancelled call_bind can still succeed. Drain it and its guarded
+            // call_end before closing the original socket or deleting credentials.
+            try {
+                while (job.children.any()) job.children.toList().joinAll()
+            } finally {
+                job.cancel()
+                account.close()
+                settings.unpin(config.id)
+            }
+        }
+    }
+
+    val callServerId: String? get() = dialer.serverId
+
+    fun endCall(serverId: String, callId: String): Boolean =
+        dialer.control(serverId, callId) { endCurrentCall() }
+
+    fun muteCall(serverId: String, callId: String, muted: Boolean): Boolean =
+        dialer.control(serverId, callId) { setMicMuted(muted) }
+
+    suspend fun placeHostedCall(config: Settings.Config, sessionId: String): Boolean {
+        if (callServerId != null || settings.current.value != config || sessionId.isBlank()) return false
+        val uri = "pimote:${PhoneAccountRules.sessionHandleId(sessionId)}"
+        if (PhoneAccountRules.parseDialUri(uri) != PhoneAccountRules.ParsedDial.Session(sessionId)) return false
+        return account(config, hosted = true).use { account ->
+            val book = account.repository.directory
+            val ready = withTimeoutOrNull(12_000) {
+                book.first { it.profileLoaded && it.voiceSupported != null }
+            } ?: return false
+            if (ready.voiceSupported != true || settings.current.value != config) return false
+            dialer.placeCall(account.calls, uri, hosted = true) {
+                account.ws.state.value == WsState.Connected &&
+                    book.value.openSessions.any { it.sessionId == sessionId }
+            }
+        }
+    }
 
     // PeerConnectionFactory.initialize is idempotent-by-design — it sets up
     // libwebrtc's static native state. We do it once on first access and
     // never again. The actual PeerConnectionFactory + ADM, however, are now
-    // built fresh per call (see [peerFactory] below) so we can release the
+    // built fresh per call (see [newPeer] below) so we can release the
     // ADM after each call. Without per-call ADM release, JavaAudioDeviceModule
     // keeps the underlying AudioRecord allocated even after AudioRecord.stop(),
     // and Pixel's privacy mic indicator stays lit until release() is called.
@@ -175,12 +210,12 @@ class AppContainer(private val appContext: Context) {
         return factory to adm
     }
 
-    val peerFactory: () -> SpeechmuxPeer = {
+    private fun newPeer(config: Settings.Config): SpeechmuxPeer {
         val (factory, adm) = newPeerConnectionFactoryAndAdm()
-        SpeechmuxPeerImpl(
+        return SpeechmuxPeerImpl(
             factory,
             adm,
-            httpClient = httpClient,
+            httpClient = AccessAuthInterceptor.client(config, signaling = true),
             preferredInputDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 callAudioRouter?.preferredInputDevice
             } else {
@@ -199,16 +234,7 @@ class AppContainer(private val appContext: Context) {
             null
         }
 
-    val callController: CallController =
-        CallControllerImpl(
-            wsClient = wsClient,
-            peerFactory = peerFactory,
-            scope = applicationScope,
-            audioRouter = callAudioRouter,
-            onSessionOpened = { sessionId, workspacePath, workspace ->
-                sessionRepository.recordLocalSessionOpened(sessionId, workspace, workspacePath)
-            },
-        )
+    val callController = CallSignals()
 
     internal val driveHistory = DriveHistory(appContext)
     internal val carConnection = CarConnection(appContext).type.asFlow()
@@ -216,8 +242,6 @@ class AppContainer(private val appContext: Context) {
 
     internal val dialer = CallDialer(
         scope = applicationScope,
-        controller = callController,
-        directory = sessionRepository.directory,
         telecom = AndroidTelecomFacade(appContext),
         projected = { carConnection.value == CarConnection.CONNECTION_TYPE_PROJECTION },
         startForeground = { CallForegroundService.start(appContext) },
@@ -231,26 +255,7 @@ class AppContainer(private val appContext: Context) {
     val proximityScreenLock: ProximityScreenLock = ProximityScreenLock(appContext)
 
     init {
-        // Auto can replace the app's entire session with its system call screen.
-        applicationScope.launch {
-            callController.state.filterIsInstance<CallState.Active>().collect { active ->
-                val key = settings.current.value?.driveKey
-                if (key != null && dialer.currentCall?.handsFree == true) {
-                    driveHistory.remember(key, active.sessionId)
-                }
-            }
-        }
-
-        // A definitive `call_bind_failed_session_not_found` ends the call as
-        // SESSION_GONE — drop the stale session so the dead session stops
-        // being callable from every surface fed by [SessionRepository].
-        applicationScope.launch {
-            callController.state
-                .filterIsInstance<CallState.Ended>()
-                .filter { it.reason == CallEndReason.SESSION_GONE && it.sessionId != null }
-                .collect { ended -> sessionRepository.removeSession(ended.sessionId!!) }
-        }
-
+        applicationScope.launch { shortcuts.pruneStale() }
         // Drive the proximity-to-ear screen lock off call state + audio route.
         applicationScope.launch {
             kotlinx.coroutines.flow.combine(

@@ -2,7 +2,9 @@ package com.pimote.android.ui.call
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
+import android.content.Intent
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,38 +60,38 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class CallViewModel(private val container: AppContainer) : ViewModel() {
+class CallViewModel internal constructor(private val container: AppContainer, private val call: com.pimote.android.telephony.CallPresentation) : ViewModel() {
     companion object {
-        fun factory(container: AppContainer): androidx.lifecycle.ViewModelProvider.Factory =
+        internal fun factory(container: AppContainer, call: com.pimote.android.telephony.CallPresentation): androidx.lifecycle.ViewModelProvider.Factory =
             object : androidx.lifecycle.ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = CallViewModel(container) as T
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = CallViewModel(container, call) as T
             }
     }
 
     val state: StateFlow<CallState> = container.callController.state
     val isMicMuted: StateFlow<Boolean> = container.callController.isMicMuted
     val isHeld: StateFlow<Boolean> = container.callController.isHeld
-    val handsFree: Boolean get() = container.dialer.currentCall?.handsFree == true
+    val handsFree: Boolean get() = call.handsFree
     val audioRoute: StateFlow<AudioRouteSnapshot?> = container.callController.audioRoute
     val isSpeakerphoneOn: StateFlow<Boolean> = container.callController.isSpeakerphoneOn
 
     val sessionDisplayName: StateFlow<String?> = combine(
         container.callController.state,
-        container.sessionRepository.directory,
+        call.directory,
         ::callDisplayName,
     ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun endCall() {
-        viewModelScope.launch { container.callController.endCurrentCall() }
+        container.endCall(call.serverId, call.id)
     }
 
     fun setMicMuted(muted: Boolean) {
-        container.callController.setMicMuted(muted)
+        container.muteCall(call.serverId, call.id, muted)
     }
 
     fun toggleSpeaker() {
-        container.callController.setSpeakerphone(!isSpeakerphoneOn.value)
+        container.dialer.control(call.serverId, call.id) { setSpeakerphone(!isSpeakerphoneOn.value) }
     }
 }
 
@@ -279,32 +281,44 @@ private fun ActiveCallDurationLabel() {
     )
 }
 
-/**
- * Thin Activity hosting the in-call Compose screen. Launched by
- * [com.pimote.android.app.AppContainer] on the Idle\u2192non-Idle edge of
- * `CallController.state`, so it covers the full lifecycle including the
- * pre-Active states and the terminal Ended state (where the user must
- * dismiss it manually so the failure reason is readable).
- */
 class InCallActivity : ComponentActivity() {
+    private var presentation by mutableStateOf<com.pimote.android.telephony.CallPresentation?>(null)
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        val vm: CallViewModel by viewModels { CallViewModel.factory(pimoteContainer) }
-        setContent { PimoteTheme { InCallScreen(vm, onClose = { finish() }) } }
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // Auto-finish only when the controller goes back to Idle. We
-        // deliberately do NOT finish on Ended \u2014 that state holds the
-        // failure reason for the user; they dismiss via the Close button.
-        // Clear FLAG_KEEP_SCREEN_ON when the call ends.
+        showCall(intent)
+        setContent {
+            presentation?.let { call ->
+                val vm = viewModel<CallViewModel>(key = call.id, factory = CallViewModel.factory(pimoteContainer, call))
+                PimoteTheme { InCallScreen(vm, onClose = { finish() }) }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                vm.state.collect { s ->
-                    if (s is CallState.Ended) {
+                pimoteContainer.callController.state.collect { state ->
+                    if (state is CallState.Ended) {
                         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else if (state is CallState.Idle || pimoteContainer.dialer.currentCall?.id != presentation?.id) {
+                        finish()
                     }
-                    if (s is CallState.Idle) finish()
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        showCall(intent)
+    }
+
+    private fun showCall(intent: Intent) {
+        val call = pimoteContainer.dialer.currentCall
+        if (call == null || intent.getStringExtra("callId") != call.id) {
+            if (presentation == null) finish()
+            return
+        }
+        setIntent(intent)
+        presentation = call
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 }

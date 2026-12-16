@@ -1,5 +1,6 @@
 package com.pimote.android.shortcuts
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -10,6 +11,7 @@ import com.pimote.android.car.CarTarget
 import com.pimote.android.car.VoiceDirectory
 import com.pimote.android.net.WsState
 import com.pimote.android.session.CallDirectory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -19,35 +21,70 @@ import kotlinx.coroutines.withTimeoutOrNull
 class CallByNameActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val shortcut = intent.action == Intent.ACTION_VIEW && intent.hasExtra("participantName")
-        if (savedInstanceState != null || !shortcut) {
+        val spoken = intent.hasExtra("spokenName")
+        val id = intent.getStringExtra("serverId")
+        val uri = intent.getStringExtra("pimoteUri")
+        val name = intent.getStringExtra(if (spoken) "spokenName" else "participantName")?.trim()
+        if (savedInstanceState != null || intent.action != Intent.ACTION_VIEW || name == null ||
+            (!spoken && id == null)
+        ) {
             finish()
             return
         }
-        val name = intent.getStringExtra("participantName")?.trim().orEmpty()
         lifecycleScope.launch {
             val container = pimoteContainer
-            val book = withTimeoutOrNull(12_000) {
-                combine(container.wsClient.state, container.sessionRepository.directory) { connection, directory ->
-                    directory.takeIf {
-                        connection == WsState.Connected && it.profileLoaded && it.voiceSupported != null &&
-                            (it.workspacesLoaded || it.workspaceLoadFailed) && it.openSessions.none { session -> session.loading }
+            val settings = container.settings
+            settings.loaded.first { it }
+            val config = settings.driving.value?.takeIf { spoken || it.id == id }
+            if (config == null) {
+                toast("Choose a driving server in Pimote")
+                finish()
+                return@launch
+            }
+            container.account(config).use { source ->
+                val book = withTimeoutOrNull(12_000) {
+                    combine(source.ws.state, source.repository.directory) { connection, directory ->
+                        directory.takeIf {
+                            connection == WsState.Connected && it.profileLoaded && it.voiceSupported != null &&
+                                (it.workspacesLoaded || it.workspaceLoadFailed) && it.openSessions.none { session -> session.loading }
+                        }
+                    }.first { it != null }
+                }
+                fun resolve(directory: CallDirectory) = if (spoken || uri == null) directory.assistantTarget(name)
+                    else VoiceDirectory(directory).find(uri)
+                val target = book?.let(::resolve)
+                when {
+                    book == null -> toast("Couldn’t connect to Pimote")
+                    book.voiceSupported != true -> toast("Voice mode is off")
+                    target == null || target.loading -> toast("Choose a session or workspace in Pimote")
+                    target.busy -> toast("This session is working. Open Pimote to interrupt it.")
+                    settings.driving.value != config -> toast("Driving server changed")
+                    confirm(config.label, target.title) -> {
+                        val placed = container.dialer.placeCall(source.calls, target.uri) {
+                            source.ws.state.value == WsState.Connected && settings.driving.value == config &&
+                                resolve(source.repository.directory.value)?.let { it.uri == target.uri && !it.busy && !it.loading } == true
+                        }
+                        if (!placed) toast("Couldn’t start the call")
                     }
-                }.first { it != null }
+                }
             }
-            val target = book?.takeIf { it.voiceSupported == true }?.assistantTarget(name)
-            val error = when {
-                book == null -> "Couldn’t connect to Pimote"
-                book.voiceSupported != true -> "Voice mode is off"
-                target == null -> "Choose a session or workspace in Pimote"
-                target.busy -> "This session is working. Open Pimote to interrupt it."
-                !container.dialer.placeCall(target.uri) -> "Couldn’t start the call"
-                else -> null
-            }
-            if (error != null) Toast.makeText(this@CallByNameActivity, error, Toast.LENGTH_SHORT).show()
             finish()
         }
     }
+
+    private suspend fun confirm(server: String, destination: String): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Call $destination?")
+            .setMessage(server)
+            .setPositiveButton("Call") { _, _ -> answer.complete(true) }
+            .setNegativeButton("Cancel") { _, _ -> answer.complete(false) }
+            .setOnCancelListener { answer.complete(false) }
+            .show()
+        return try { withTimeoutOrNull(60_000) { answer.await() } == true } finally { dialog.dismiss() }
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }
 
 internal fun CallDirectory.assistantTarget(name: String): CarTarget? {

@@ -1,40 +1,72 @@
 package com.pimote.android.settings
 
 import com.pimote.android.protocol.DEFAULT_USER
+import com.pimote.android.protocol.normalizeUserName
 import kotlinx.coroutines.flow.StateFlow
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Server address, profile name, and optional network credentials for this device. */
+/** A saved identity is immutable. Another origin or user always gets a new local ID. */
 interface Settings {
-    /**
-     * Persisted app config.
-     *
-     * [accessClientId] / [accessClientSecret] are an optional Cloudflare
-     * Access service-token pair. When both are non-null/non-blank, every
-     * outbound HTTP/WS request adds `CF-Access-Client-Id` and
-     * `CF-Access-Client-Secret` headers (see `AccessAuthInterceptor`),
-     * letting the app reach a Zero Trust–protected origin without WARP.
-     * Empty values preserve the legacy network-layer-auth posture.
-     *
-     * The secret is encrypted at rest via `SecretVault` (AndroidKeyStore-
-     * backed AES/GCM) before being written to DataStore. In-memory it is
-     * a plain [String] because OkHttp needs it that way at request time.
-     */
     data class Config(
         val pimoteOrigin: String,
         val accessClientId: String? = null,
         val accessClientSecret: String? = null,
         val user: String = DEFAULT_USER,
-    )
+        val id: String = "",
+        val label: String = "",
+        val notifications: Boolean = false,
+        val signalingOrigin: String? = null,
+    ) {
+        override fun toString() = "Config(id=$id)"
+    }
 
-    /** False while the initial read is in progress, even for a configured device. */
     val loaded: StateFlow<Boolean>
-
-    /** Current config; null until [set] has been called at least once. */
+    val loadFailed: StateFlow<Boolean>
+    val servers: StateFlow<List<Config>>
     val current: StateFlow<Config?>
+    val driving: StateFlow<Config?>
 
-    /** Persist a new config and update [current]. */
-    suspend fun set(config: Config)
+    /** An empty ID adds a connection with notifications off. Editing never changes its identity. */
+    suspend fun save(config: Config): Config
+    suspend fun setNotifications(id: String, enabled: Boolean)
+    suspend fun select(id: String): Boolean
+    suspend fun selectDriving(id: String)
+    suspend fun remove(id: String)
 
-    /** Erase persisted config and reset [current] to null. */
-    suspend fun clear()
+    /** Reserve an existing, unmodified account from call admission through final release. */
+    fun pin(id: String): Config?
+    fun unpin(id: String)
+}
+
+internal class SettingsError(message: String) : IllegalArgumentException(message)
+
+internal fun canonicalOrigin(input: String, allowHttp: Boolean = false): String {
+    val raw = input.trim().trimEnd('/')
+    val url = raw.toHttpUrlOrNull()
+    if (url == null || (!url.isHttps && !allowHttp) || !raw.startsWith("${url.scheme}://", ignoreCase = true) ||
+        raw.substringAfter("://").any { it <= ' ' || it in "@/\\?#" }
+    ) {
+        throw SettingsError("Enter an HTTPS origin without a path or credentials, e.g. https://pimote.example.com")
+    }
+    return url.toString().removeSuffix("/")
+}
+
+internal fun Settings.Config.normalized(): Settings.Config {
+    val origin = canonicalOrigin(pimoteOrigin)
+    val client = accessClientId?.trim()?.ifEmpty { null }
+    val secret = accessClientSecret?.trim()?.ifEmpty { null }
+    if ((client == null) != (secret == null)) {
+        throw SettingsError("Enter both Access credentials or leave both empty.")
+    }
+    if (listOfNotNull(client, secret).any { value -> value.any { it !in '!'..'~' } }) {
+        throw SettingsError("Access credentials can’t contain spaces or special control characters.")
+    }
+    return copy(
+        pimoteOrigin = origin,
+        user = normalizeUserName(user),
+        label = label.trim().ifEmpty { origin.substringAfter("://") },
+        accessClientId = client,
+        accessClientSecret = secret,
+        signalingOrigin = signalingOrigin?.takeIf { it.isNotBlank() }?.let { canonicalOrigin(it) }?.takeUnless { it == origin },
+    )
 }

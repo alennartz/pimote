@@ -9,11 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.wear.compose.material3.onehandedgesture.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,10 +60,21 @@ internal val LocalBusy = compositionLocalOf { false }
 internal fun WatchList(
     notice: String? = null,
     primary: PrimaryAction? = null,
+    onReadToEnd: (() -> Unit)? = null,
     content: TransformingLazyColumnScope.() -> Unit,
 ) = key(notice) {
     val screen = LocalConfiguration.current
     val scroll = rememberTransformingLazyColumnState()
+    if (onReadToEnd != null && !LocalBusy.current) {
+        LaunchedEffect(scroll, onReadToEnd) {
+            snapshotFlow { scroll.isScrollInProgress }.drop(1).dropWhile { !it }.collectLatest { moving ->
+                if (!moving && !scroll.canScrollForward) {
+                    delay(400)
+                    if (!scroll.canScrollForward) onReadToEnd()
+                }
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val hint = remember { OneHandedGestureScrollIndicatorState() }
     val gesture = rememberOneHandedGestureConfiguration(

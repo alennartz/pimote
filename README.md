@@ -70,7 +70,7 @@ The `shared/` directory holds TypeScript types for the WebSocket wire protocol s
 
 The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed sessions from your watch. It connects directly to Pimote, without the native phone app.
 
-The [native Android phone client](mobile/android/README.md) runs Pimote voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
+[Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
 
 ### Server
 
@@ -156,7 +156,7 @@ Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every ses
 
 Agents can [use Markdown in chat](docs/shipped/markdown.md) to show data, diagrams and patches or let readers explore scenarios and send structured replies.
 
-The static-host and file-download extensions let agents publish reports and offer files to the browser. See [Delivering output to the browser](docs/shipped/delivery.md). Offers are session-scoped and are not exposed to the Android client.
+The static-host and file-download extensions let agents publish reports and offer files to the browser. See [Delivering output to the browser](docs/shipped/delivery.md). Offers are session-scoped. On Android, choose a save location in the system file picker.
 
 ### Multi-Device and Conflict Handling
 

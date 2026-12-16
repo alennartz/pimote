@@ -1,0 +1,147 @@
+package com.pimote.android.notifications
+
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import com.pimote.android.app.MainActivity
+import com.pimote.android.settings.Settings
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+class NotificationTrayTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val manager get() = checkNotNull(app.getSystemService(NotificationManager::class.java))
+    private val shown get() = manager.activeNotifications.map { it.notification }
+    private val Notification.title get() = extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+    private val Notification.phone get() = shadowOf(contentIntent).savedIntent
+    private val Notification.watch get() = NotificationCompat.WearableExtender(this).actions.single().actionIntent!!
+    private val one = Settings.Config("https://one.example", id = "one", user = "alice", label = "Work", notifications = true)
+    private val two = one.copy(id = "two", pimoteOrigin = "https://two.example", label = "Home")
+    private lateinit var tray: NotificationTray
+
+    @Before fun start() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        tray = NotificationTray(app)
+    }
+
+    private fun push(id: Int, session: String, reason: String = "idle") = JSONObject()
+        .put("user", "alice").put("notificationId", id).put("reason", reason).put("sessionId", session)
+        .put("workspacePath", "/repo").put("workspaceName", "Project").put("sessionName", session)
+        .put("interaction", JSONObject().put("title", "Question $id"))
+        .put("download", JSONObject().put("filename", "report.pdf").put("sizeBytes", 15).put("downloadId", "f"))
+
+    private fun state(version: Int, vararg pending: JSONObject) = JSONObject()
+        .put("type", "notification_state").put("user", "alice").put("version", version)
+        .put("pending", JSONArray(pending.toList()))
+
+    @Test fun `a summary spans one server and workspace and opens only its newest completion after restart`() {
+        tray.receive(one, push(5, "A"))
+        tray.receive(one, push(2, "B"))
+        tray.receive(two, push(5, "A"))
+        tray.receive(one, push(4, "C"))
+        tray.receive(one, push(6, "D").put("workspacePath", "/other"))
+        assertEquals(3, shown.size)
+        val summary = shown.single { it.title.contains("3 sessions updated") }
+        assertTrue(summary.contentIntent.isImmutable)
+        assertEquals(MainActivity::class.java.name, summary.phone.component?.className)
+        tray = NotificationTray(app)
+        val route = requireNotNull(tray.consume(summary.phone))
+        assertEquals("one", route.getString("serverId"))
+        assertEquals("A", route.getString("sessionId"))
+        assertEquals(5, route.getInt("notificationId"))
+        assertNull(tray.consume(summary.phone))
+        assertEquals(listOf("A", "B", "C", "D"), shown.map { it.title }.sorted())
+        tray.clear(one.id)
+        assertEquals("two", tray.consume(shown.single().phone)?.getString("serverId"))
+    }
+
+    @Test fun `a snapshot can precede its replacement push but never clears a later push or recreates a swipe`() {
+        val pending = push(7, "A")
+        tray.receive(one, push(3, "A"))
+        val old = shown.single()
+        tray.reconcile(one, state(8, pending))
+        assertEquals(old.contentIntent, shown.single().contentIntent)
+        tray = NotificationTray(app)
+        tray.receive(one, pending)
+        tray.dismiss(shadowOf(old.deleteIntent).savedIntent)
+        assertNull(tray.consume(old.phone))
+        tray.receive(one, push(15, "B"))
+        tray.reconcile(one, state(10))
+        tray.reconcile(one, state(9, pending))
+        tray = NotificationTray(app)
+        tray.receive(one, pending)
+        val survivor = shown.single()
+        assertEquals("B", survivor.title)
+        tray.dismiss(shadowOf(survivor.deleteIntent).savedIntent)
+        tray = NotificationTray(app)
+        tray.reconcile(one, state(17, push(15, "B")))
+        tray.receive(one, push(15, "B"))
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test fun `questions have separate watch-only destinations and downloads only open the session inbox`() {
+        val question = push(2, "B+?&", "interaction")
+        tray.receive(one, push(1, "A", "interaction"))
+        tray.receive(one, question)
+        tray.receive(one, push(3, "File", "download"))
+        val second = shown.single { it.title == "B+?&" }
+        assertTrue(second.actions.isNullOrEmpty())
+        assertTrue(second.watch.isImmutable)
+        assertNotEquals(shown.single { it.title == "A" }.watch, second.watch)
+        val open = shadowOf(second.watch).savedIntent
+        assertEquals(OpenOnWatchActivity::class.java.name, open.component?.className)
+        assertNull(tray.watchTarget(open, listOf(two)))
+        val view = requireNotNull(tray.watchTarget(open, listOf(two, one)))
+        assertEquals(Intent.ACTION_VIEW, view.action)
+        assertTrue(view.hasCategory(Intent.CATEGORY_BROWSABLE))
+        val uri = requireNotNull(view.data)
+        assertEquals("pimote", uri.scheme)
+        assertEquals("session", uri.authority)
+        assertEquals(setOf("account", "kind", "sessionId", "notificationId"), uri.queryParameterNames)
+        assertEquals("e9a13aaaf59239775afaaac146b888493377ef14f01b65b29a3f67842e4794bb", uri.getQueryParameter("account"))
+        assertEquals("B+?&", uri.getQueryParameter("sessionId"))
+        assertEquals("interaction", uri.getQueryParameter("kind"))
+        assertEquals("2", uri.getQueryParameter("notificationId"))
+        val file = shown.single { it.title == "File" }
+        assertTrue(NotificationCompat.WearableExtender(file).actions.isEmpty())
+        val route = requireNotNull(tray.consume(file.phone))
+        assertTrue(route.getBoolean("openDownloads"))
+        assertEquals("File", route.getString("sessionId"))
+        tray.reconcile(one, state(4, question))
+        assertEquals(second.contentIntent, shown.single().contentIntent)
+        tray.reconcile(one, state(5))
+        assertNull(tray.watchTarget(open, listOf(one)))
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test fun `profile validation and delayed pushes precede foreground delivery and intents cannot inject a destination`() {
+        val handled = mutableListOf<Int>()
+        tray.foreground = { server, data ->
+            handled.add(data.getInt("notificationId"))
+            server == one.id && data.getInt("notificationId") == 3
+        }
+        tray.receive(one, push(1, "A").put("user", "other"))
+        tray.receive(one.copy(notifications = false), push(1, "A"))
+        tray.receive(one, push(2, "A"))
+        val phone = shown.single().phone
+        assertNull(tray.consume(Intent(phone).setData(Uri.parse("pimote-alert:forged")).putExtra("serverId", two.id)))
+        tray.receive(one, push(3, "A"))
+        tray.receive(one, push(2, "A"))
+        assertEquals(listOf(2, 3), handled)
+        assertTrue(shown.isEmpty())
+    }
+}

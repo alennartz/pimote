@@ -37,7 +37,8 @@ internal class CallPickerScreen(
     initialQuery: String = "",
 ) : Screen(carContext), SearchTemplate.SearchCallback {
     private var query = initialQuery
-    private var confirmation: CarTarget? = null
+    private data class Interrupt(val target: CarTarget, val account: String)
+    private var confirmation: Interrupt? = null
     private var pending: Job? = null
     private var admissionFailed = false
     private var stalled = false
@@ -50,6 +51,10 @@ internal class CallPickerScreen(
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     calls.status.collect { state ->
+                        if (previous.account != null && previous.account != state.account) {
+                            query = ""
+                            pending?.cancel()
+                        }
                         if (previous.account != state.account || state.inCall || !state.ready) confirmation = null
                         if (previous.inCall && !state.inCall) query = ""
                         previous = state
@@ -95,7 +100,7 @@ internal class CallPickerScreen(
         if (!state.ready || state.inCall || pending?.isActive == true) return
         val requested = confirmation
         if (requested != null && searchText.trim().equals("interrupt", ignoreCase = true)) {
-            dial(requested, state.account, confirmed = true)
+            dial(requested.target, requested.account, confirmed = true)
             return
         }
         confirmation = null
@@ -112,8 +117,9 @@ internal class CallPickerScreen(
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
         val state = calls.status.value
-        if (pending != null || state.inCall || (confirmed && request != confirmation)) return
-        if (!state.ready || state.account != account || calls.missingPermission() != null) {
+        if (pending != null || state.inCall || state.otherServerBusy ||
+            (confirmed && (request != confirmation?.target || account != confirmation?.account))) return
+        if (!state.ready || account == null || state.account != account || calls.missingPermission() != null) {
             invalidate()
             return
         }
@@ -127,7 +133,7 @@ internal class CallPickerScreen(
             return
         }
         if (target.busy && !confirmed) {
-            confirmation = target
+            confirmation = Interrupt(target, account)
             query = ""
             invalidate()
             return
@@ -137,7 +143,7 @@ internal class CallPickerScreen(
         admissionFailed = false
         val dispatch = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             try {
-                admissionFailed = !calls.dial(target.uri)
+                admissionFailed = !calls.dial(account, target, confirmed)
                 if (admissionFailed) toast("Couldn’t start the call")
                 else if (workspaces) finish()
             } finally {
@@ -154,7 +160,16 @@ internal class CallPickerScreen(
         val state = calls.status.value
         val book = state.directory
         val permission = calls.missingPermission()
-        val template = SearchTemplate.Builder(this)
+        // The host may submit speech after a different driving profile has loaded.
+        val template = SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
+            override fun onSearchTextChanged(searchText: String) {
+                if (state.account == calls.status.value.account) this@CallPickerScreen.onSearchTextChanged(searchText)
+            }
+
+            override fun onSearchSubmitted(searchText: String) {
+                if (state.account == calls.status.value.account) this@CallPickerScreen.onSearchSubmitted(searchText)
+            }
+        })
             .setHeaderAction(if (workspaces) Action.BACK else Action.APP_ICON)
             .setShowKeyboardByDefault(false)
             .setInitialSearchText(query)
@@ -166,12 +181,13 @@ internal class CallPickerScreen(
             ).build())
         }
         fun notice(title: String, detail: String, retry: Boolean = false) {
-            hint("Pimote Calls")
+            hint("Pimote")
             items.addItem(row(title, detail, R.drawable.ic_error_outline, CarColor.YELLOW).build())
             if (retry) action("Retry") { calls.retry() }
         }
-        val busy = confirmation
+        val busy = confirmation?.takeIf { it.account == state.account }?.target
         when {
+            state.otherServerBusy -> notice("Already on a call", "Use the phone to manage it.")
             state.inCall -> {
                 hint("Pimote voice")
                 val active = state.call is CallState.Active
@@ -192,9 +208,9 @@ internal class CallPickerScreen(
                 if (active && !state.systemMuted && !state.held && limit > 1) {
                     val mic = if (state.muted) R.drawable.ic_mic_outlined else R.drawable.ic_mic_off
                     items.addItem(row(if (state.muted) "Unmute" else "Mute", "Microphone", mic)
-                        .setOnClickListener { calls.mute(!state.muted) }.build())
+                        .setOnClickListener { calls.mute(state, !state.muted) }.build())
                 }
-                action(if (active) "End call" else "Cancel") { calls.end() }
+                action(if (active) "End call" else "Cancel") { calls.end(state) }
             }
             pending?.isActive == true -> {
                 hint("Starting voice call…")

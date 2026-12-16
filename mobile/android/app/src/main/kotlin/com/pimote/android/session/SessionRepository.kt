@@ -103,6 +103,7 @@ class SessionRepositoryImpl(
     private val wsClient: WsClient,
     private val scope: CoroutineScope,
     private val nowProvider: () -> String = { Instant.now().toString() },
+    private val loadDirectory: Boolean = true,
 ) : SessionRepository {
     private class SyncRun(val scope: CoroutineScope) {
         val workspaceRefresh = Mutex()
@@ -158,6 +159,7 @@ class SessionRepositoryImpl(
                     }
                     return@collectLatest
                 }
+                if (!loadDirectory) return@collectLatest
                 coroutineScope {
                     launch { refreshWorkspacesInBackground(run) }
                     directory.map { snapshot ->

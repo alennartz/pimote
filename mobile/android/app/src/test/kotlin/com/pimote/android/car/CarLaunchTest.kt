@@ -53,10 +53,10 @@ class CarLaunchTest {
         val placed = mutableListOf<String>()
         var retried = false
         override fun missingPermission() = permission
-        override suspend fun dial(uri: String): Boolean = placed.add(uri)
+        override suspend fun dial(account: String, target: CarTarget, confirmed: Boolean): Boolean = placed.add(target.uri)
         override fun retry() { retried = true }
-        override fun mute(muted: Boolean) { status.value = status.value.copy(muted = muted) }
-        override fun end() { status.value = ready }
+        override fun mute(status: CarStatus, muted: Boolean) { this.status.value = status.copy(muted = muted) }
+        override fun end(status: CarStatus) { this.status.value = ready }
     }
     private val callback = object : OnDoneCallback {
         override fun onSuccess(response: Bundleable?) = Unit
@@ -164,6 +164,20 @@ class CarLaunchTest {
         assertTrue(calls.status.value.muted)
         voice.actionStrip!!.actions.single().onClickDelegate!!.sendClick(callback)
         assertFalse(calls.status.value.inCall)
+    }
+
+    @Test
+    fun `host callbacks from an earlier driving server cannot dial identical names or IDs`() {
+        calls.status.value = ready
+        val screen = launch()
+        val old = screen.onGetTemplate()
+        val oldRow = old.itemList!!.items.single() as Row
+        calls.status.value = ready.copy(account = "second")
+        old.searchCallbackDelegate.sendSearchSubmitted("resume", callback)
+        oldRow.onClickDelegate!!.sendClick(callback)
+        assertTrue(calls.placed.isEmpty())
+        screen.onGetTemplate().searchCallbackDelegate.sendSearchSubmitted("resume", callback)
+        assertEquals(listOf("pimote:session:id"), calls.placed)
     }
 
     @Test

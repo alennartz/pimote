@@ -40,6 +40,16 @@ fun WatchScreen(watch: Watch) {
                         }
                         Login(page, state.notice, watch::signIn)
                     }
+                    page is Page.Unavailable -> {
+                        LaunchedEffect(Unit) {
+                            destination = null
+                            signingOut = false
+                        }
+                        WatchList(primary = PrimaryAction("Watch queue", run = watch::retry)) {
+                            heading(page.reason, "Pimote")
+                            item { Text("Check Pimote on your phone.") }
+                        }
+                    }
                     signingOut -> Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
                         destination = null
                         signingOut = false
@@ -49,7 +59,10 @@ fun WatchScreen(watch: Watch) {
                         val item = (page as? Page.Queue)?.item
                         val message = item?.let { rememberMessage(it.text, it.visuals) }
                         WatchList(state.notice, PrimaryAction("Retry", run = watch::retry)) {
-                            if (item == null) heading("Can’t connect", "Pimote") else {
+                            if (item == null) {
+                                heading("Can’t connect", "Pimote")
+                                item { Text("Check Pimote on your phone.") }
+                            } else {
                                 heading(item.title ?: item.workspace)
                                 message?.invoke(this)
                             }
@@ -146,10 +159,12 @@ private fun Queue(
                     current.canPark -> PrimaryAction("Park", gesture = false) { act(Action.Park) }
                     else -> PrimaryAction("Retry", run = watch::retry)
                 }
-                WatchList(notice, primary) {
+                val markRead = current.readableId?.let { id -> { act(Action.MarkRead(id)) } }
+                WatchList(notice, primary, onReadToEnd = markRead) {
                     counts(page.summary, current.done)
                     heading(current.title ?: current.key.sessionId.take(8), current.workspace)
                     message()
+                    if (markRead != null) command("Mark read", Tone.Quiet, run = markRead)
                     sessionActions(current, act) { reply(current.key, true) }
                     when {
                         inlineArchive && current.canPark -> item {

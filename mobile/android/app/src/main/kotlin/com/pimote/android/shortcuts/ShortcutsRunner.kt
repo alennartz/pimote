@@ -1,78 +1,51 @@
 package com.pimote.android.shortcuts
 
-import android.content.Context
-import com.pimote.android.session.WorkspaceMeta
-import com.pimote.android.session.SessionMeta
+import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.SessionRepository
 import com.pimote.android.session.buildSessionWorkspaceGroups
+import com.pimote.android.settings.Settings
 import com.pimote.android.util.L
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import kotlin.math.max
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
-/**
- * Observes [SessionRepository] and reconciles the desired dynamic-shortcut
- * set with [ShortcutManagerFacade], debounced.
- *
- * Reconcile loop:
- *   1. groups = buildSessionWorkspaceGroups(workspaces, sessions)
- *   2. cap = max(shortcutManager.getMaxShortcutCountPerActivity(), 2)
- *   3. desired = ShortcutsSync.computeDesiredShortcuts(groups, cap)
- *   4. existing = shortcutManager.getDynamicShortcuts()
- *   5. if desired != existing: shortcutManager.setDynamicShortcuts(desired)
- */
-class ShortcutsRunner(
-    private val context: Context,
-    private val repository: SessionRepository,
-    private val shortcutManager: ShortcutManagerFacade,
-    private val scope: CoroutineScope,
-    private val debounceMs: Long = 2_000L,
+/** Publish only from an in-use directory for the selected driving account. */
+internal class ShortcutsRunner(
+    private val manager: ShortcutManagerFacade,
+    private val settings: Settings,
 ) {
-    // Held in a StateFlow rather than a raw mutable `Job?` field so the
-    // run/stop transitions go through an explicit, atomic value write.
-    private val runner = MutableStateFlow<CoroutineScope?>(null)
-
-    @FlowPreview
-    @ExperimentalCoroutinesApi
-    fun start() {
-        if (runner.value != null) return
-        val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
-        runner.value = child
-        child.launch {
-            repository.directory
-                .filter { it.workspacesLoaded }
-                .map { it.workspaces to it.openSessions }
-                .distinctUntilChanged()
-                .debounce(debounceMs)
-                .collect { (workspaces, sessions) ->
-                    runCatching { reconcile(workspaces, sessions) }
-                        .onFailure { L.w("Shortcuts", "reconcile failed: ${it.message}", it) }
-                }
+    suspend fun pruneStale() {
+        settings.loaded.first { it }
+        if (settings.loadFailed.value) return
+        settings.driving.map { it?.id }.distinctUntilChanged().collect { id ->
+            synchronized(this) {
+                runCatching {
+                    if (manager.getDynamicShortcuts().any { id == null || it.serverId != id }) {
+                        manager.setDynamicShortcuts(emptyList())
+                    }
+                }.onFailure { L.w("Shortcuts", "Could not clear obsolete shortcuts", it) }
+            }
         }
     }
 
-    fun stop() {
-        runner.value?.cancel()
-        runner.value = null
+    @OptIn(FlowPreview::class)
+    suspend fun follow(serverId: String, repository: SessionRepository) {
+        combine(settings.driving, repository.directory) { config, book ->
+            book.takeIf { config?.id == serverId && it.workspacesLoaded && it.profileLoaded }
+        }.debounce(500).collect { book ->
+            if (book != null) runCatching { publish(serverId, book) }
+                .onFailure { L.w("Shortcuts", "Could not refresh shortcuts", it) }
+        }
     }
 
-    private fun reconcile(workspaces: List<WorkspaceMeta>, sessions: List<SessionMeta>) {
-        val groups = buildSessionWorkspaceGroups(workspaces, sessions)
-        val cap = max(shortcutManager.getMaxShortcutCountPerActivity(), 2)
-        val desired = ShortcutsSync.computeDesiredShortcuts(groups, cap)
-        val existing = shortcutManager.getDynamicShortcuts()
-        if (desired != existing) {
-            shortcutManager.setDynamicShortcuts(desired)
-        }
+    @Synchronized
+    private fun publish(serverId: String, book: CallDirectory) {
+        if (settings.driving.value?.id != serverId) return
+        val groups = buildSessionWorkspaceGroups(book.workspaces, book.openSessions)
+        val desired = ShortcutsSync.computeDesiredShortcuts(groups, manager.getMaxShortcutCountPerActivity(), serverId)
+        if (desired != manager.getDynamicShortcuts()) manager.setDynamicShortcuts(desired)
     }
 }

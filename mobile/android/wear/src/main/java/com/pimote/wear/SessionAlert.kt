@@ -1,0 +1,56 @@
+package com.pimote.wear
+
+import android.net.Uri
+import com.pimote.android.protocol.normalizeUserName
+import com.pimote.wear.auth.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okio.ByteString.Companion.encodeUtf8
+import org.json.JSONObject
+
+data class SessionAlert(val account: String, val sessionId: String, val kind: String, val notificationId: Long) {
+    fun matches(credentials: Credentials): Boolean {
+        val origin = "https://${credentials.host}".toHttpUrl().toString().trimEnd('/')
+        return account == "$origin\n${normalizeUserName(credentials.profile)}".encodeUtf8().sha256().hex()
+    }
+
+    companion object {
+        fun parse(uri: Uri): SessionAlert? {
+            if (uri.scheme != "pimote" || uri.encodedAuthority != "session" || !uri.encodedPath.isNullOrEmpty() ||
+                uri.fragment != null || uri.encodedQuery?.count { it == '&' } != 3) return null
+            val account = uri.getQueryParameter("account")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return null
+            val session = uri.getQueryParameter("sessionId")?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: return null
+            val kind = uri.getQueryParameter("kind")?.takeIf { it == "idle" || it == "interaction" } ?: return null
+            val id = uri.getQueryParameter("notificationId")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+            return SessionAlert(account, session, kind, id)
+        }
+    }
+}
+
+/** Only the authenticated observer supplies the live request ID. */
+internal class SessionNotifications(private val profile: String) {
+    private data class Pending(val sessionId: String, val kind: String, val id: Long, val requestId: String?)
+    private var pending = emptyList<Pending>()
+    private var version = -1L
+
+    fun replace(frame: JSONObject): Boolean {
+        val next = frame.optLong("version", -1)
+        if (frame.string("user") != profile || next <= version) return false
+        val entries = frame.optJSONArray("pending") ?: return false
+        val updated = entries.objects().map {
+            Pending(it.getString("sessionId"), it.getString("reason"), it.getLong("notificationId"), it.string("itemId"))
+        }
+        version = next
+        if (updated == pending) return false
+        pending = updated
+        return true
+    }
+
+    fun completion(session: String) = pending.singleOrNull { it.sessionId == session && it.kind == "idle" }?.id
+
+    fun requestId(alert: SessionAlert): String? {
+        val entry = pending.singleOrNull {
+            it.id == alert.notificationId && it.sessionId == alert.sessionId && it.kind == alert.kind
+        } ?: throw StaleDecision()
+        return if (entry.kind == "interaction") entry.requestId ?: throw StaleDecision() else null
+    }
+}

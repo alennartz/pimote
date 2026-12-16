@@ -10,6 +10,7 @@
   import MobileRuntimeStatus from '#lib/components/MobileRuntimeStatus.svelte';
   import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
   import CallingMode from '#lib/components/CallingMode.svelte';
+  import NativeCallBar from '#lib/components/NativeCallBar.svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
@@ -112,9 +113,8 @@
     }
   });
 
-  const mobileCallActive = $derived(
-    isMobileViewport() && !sessionRegistry.viewedSubagentAttachment && voiceCallStore.state.phase !== 'idle' && voiceCallStore.state.sessionId === sessionRegistry.viewedSessionId,
-  );
+  const { browser, native } = voiceCallStore;
+  const inCall = $derived(!!browser && !sessionRegistry.viewedSubagentAttachment && browser.state.phase !== 'idle' && browser.state.sessionId === sessionRegistry.viewedSessionId);
 
   const editorHost = getExtensionEditorHost();
   let editorWorkspaces = $state<readonly EditorWorkspaceRecord[]>([...editorHost.workspaces]);
@@ -252,9 +252,9 @@
   }
 </script>
 
-<CatchMeUp hidden={mobileCallActive || mobileEditorActive} />
-{#if mobileCallActive}
-  <CallingMode />
+<CatchMeUp hidden={inCall || mobileEditorActive} />
+{#if inCall && browser}
+  <CallingMode voiceCallStore={browser} />
 {:else}
   <!-- Active session view -->
   <!-- While a mobile extension editor is active, this column becomes the
@@ -274,6 +274,9 @@
     {/if}
     <div class={mobileEditorActive ? 'hidden' : 'contents'}>
       <MobileRuntimeStatus />
+      {#if native}
+        <NativeCallBar calls={native} sessionId={sessionRegistry.viewedSubagentAttachment ? null : (sessionRegistry.viewed?.sessionId ?? null)} />
+      {/if}
     </div>
     {#if sessionRegistry.viewed?.conflictingProcesses?.length && !mobileEditorActive}
       <div class="bg-destructive/10 border-destructive/30 text-destructive flex items-center gap-2 border-b px-4 py-2 text-sm">

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack, tick, type Snippet } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
+  import { guardHostDraft } from '#lib/host/drafts.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
@@ -69,6 +70,7 @@
   const missingComment = $derived(chips.some((chip) => chip.diff && !chip.body.trim()));
   const quoteBlocked = $derived(submittingQuotes === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'fresh'));
   const hasContent = $derived(draftMessage.trim().length > 0 || draftImages.length > 0);
+  guardHostDraft(() => hasContent);
   // A leading bang switches the composer into shell-command mode. Keep this
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.

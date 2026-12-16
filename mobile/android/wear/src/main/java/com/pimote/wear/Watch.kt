@@ -30,7 +30,12 @@ data class Item(
     val previous: String? = null,
     val details: SessionDetails = SessionDetails(),
     val visuals: Map<String, String> = emptyMap(),
-)
+    val alert: SessionAlert? = null,
+    val completionId: Long? = null,
+    val latestReply: Boolean = false,
+) {
+    val readableId get() = completionId?.takeIf { latestReply && !deferred && text.isNotBlank() }
+}
 
 sealed interface Page {
     data class Login(val host: String, val profile: String) : Page
@@ -38,6 +43,7 @@ sealed interface Page {
     data class Queue(val summary: Summary, val item: Item?) : Page {
         val hasNext get() = summary.waiting + summary.done > 1
     }
+    data class Unavailable(val reason: String) : Page
     data object Offline : Page
 }
 
@@ -50,6 +56,7 @@ data class WatchState(
 )
 
 sealed interface Action {
+    data class MarkRead(val notificationId: Long) : Action
     data class Choose(val index: Int) : Action
     data class Reply(val text: String) : Action
     data object Archive : Action

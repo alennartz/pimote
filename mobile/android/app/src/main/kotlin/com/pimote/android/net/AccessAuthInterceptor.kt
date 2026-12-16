@@ -1,38 +1,43 @@
 package com.pimote.android.net
 
 import com.pimote.android.settings.Settings
-import kotlinx.coroutines.flow.StateFlow
+import java.io.IOException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okhttp3.Response
 
-/**
- * Adds Cloudflare Access service-token headers to every outbound request
- * when the user has configured them in settings.
- *
- * Reads from [Settings.current] synchronously via the cached [StateFlow]
- * value — no suspending, no `runBlocking`. The bootstrap order in
- * [com.pimote.android.app.PimoteApp] guarantees that by the time any
- * HTTP/WS request fires, [SettingsImpl] has finished its initial DataStore
- * read and `current.value` is non-null.
- *
- * If credentials aren't set, the interceptor is a no-op — preserving the
- * legacy "auth at the network layer" posture (DR-017) for users on a VPN
- * or LAN-only setup.
- */
-class AccessAuthInterceptor(
-    private val settings: StateFlow<Settings.Config?>,
+/** One immutable identity. OkHttp normalizes WSS to HTTPS before interception. */
+class AccessAuthInterceptor private constructor(
+    private val config: Settings.Config,
+    signaling: Boolean,
 ) : Interceptor {
+    private val origins = listOfNotNull(config.pimoteOrigin, config.signalingOrigin?.takeIf { signaling })
+        .mapNotNull { it.toHttpUrlOrNull() }
+        .filter { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+
     override fun intercept(chain: Interceptor.Chain): Response {
-        val cfg = settings.value
-        val id = cfg?.accessClientId
-        val secret = cfg?.accessClientSecret
-        if (id.isNullOrBlank() || secret.isNullOrBlank()) {
-            return chain.proceed(chain.request())
-        }
-        val authed = chain.request().newBuilder()
+        val request = chain.request()
+        val url = request.url
+        if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            origins.none { it.host == url.host && it.port == url.port }
+        ) throw IOException("Unapproved Pimote destination")
+
+        val id = config.accessClientId
+        val secret = config.accessClientSecret
+        if (id.isNullOrBlank() || secret.isNullOrBlank()) return chain.proceed(request)
+        return chain.proceed(request.newBuilder()
             .header("CF-Access-Client-Id", id)
             .header("CF-Access-Client-Secret", secret)
-            .build()
-        return chain.proceed(authed)
+            .build())
+    }
+
+    companion object {
+        fun client(config: Settings.Config, signaling: Boolean = false): OkHttpClient =
+            OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor(AccessAuthInterceptor(config, signaling))
+                .build()
     }
 }

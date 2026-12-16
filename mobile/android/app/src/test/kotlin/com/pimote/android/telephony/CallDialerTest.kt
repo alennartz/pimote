@@ -13,6 +13,8 @@ import com.pimote.android.call.FakeWsClient
 import com.pimote.android.net.TypedResponse
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindResponseData
+import com.pimote.android.protocol.CallBindErrorCodes
+import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
@@ -85,7 +87,8 @@ class CallDialerTest {
         var reject = false
         lateinit var controls: Controls
         lateinit var connection: PimoteConnection
-        val dialer = CallDialer(scope, controller, directory, this, { projected }) {}
+        val account = CallAccount("one", directory) { PinnedController(controller) {} }
+        val dialer = CallDialer(scope, this, { projected }) {}
 
         override suspend fun addCall(dialUri: String, displayName: String, connection: PimoteConnection) {
             names += displayName
@@ -108,24 +111,78 @@ class CallDialerTest {
     @Test
     fun `waiting for Telecom is cancellable and repeated taps cannot start a second call`() = runTest {
         val calls = Calls(backgroundScope)
-        val request = async { calls.dialer.placeCall("pimote:session:s1", fromCar = true) }
+        val request = async { calls.dialer.placeCall(calls.account, "pimote:session:s1", fromCar = true) }
         runCurrent()
-        assertFalse(calls.dialer.placeCall("pimote:session:s2"))
+        assertFalse(calls.dialer.placeCall(calls.account, "pimote:session:s2"))
         request.cancelAndJoin()
         calls.ready.complete(Unit)
         runCurrent()
         assertEquals(listOf("Fix login"), calls.names)
         assertTrue(calls.ws.sent.isEmpty())
         assertEquals(1, calls.controls.disconnects)
-        assertTrue(calls.dialer.placeCall("pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
         calls.controller.endCurrentCall()
+    }
+
+    @Test
+    fun `switching accounts during admission and negotiation pins media and hangup to the original server`() = runTest {
+        val first = Calls(backgroundScope)
+        val other = Calls(backgroundScope)
+        val dialer = first.dialer
+        val second = CallAccount("two", other.directory) { PinnedController(other.controller) {} }
+        val uri = "pimote:session:s1"
+        val request = async { dialer.placeCall(first.account, uri, hosted = true) }
+        runCurrent()
+        assertEquals("one", dialer.serverId)
+        assertFalse(dialer.placeCall(second, uri))
+        first.ready.complete(Unit)
+        assertTrue(request.await())
+        val firstId = dialer.currentCall!!.id
+        val gate = CompletableDeferred<Unit>()
+        first.peer.connectionGate = gate
+        runCurrent()
+        first.bind()
+        runCurrent()
+        assertTrue(first.controller.state.value is CallState.Negotiating)
+        assertFalse(dialer.control("two", firstId) { endCurrentCall() })
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CallState.Active("s1"), first.controller.state.value)
+        assertFalse(dialer.placeCall(second, uri))
+        assertTrue(dialer.control("one", firstId) { endCurrentCall() })
+        runCurrent()
+        assertTrue(first.peer.disconnected)
+        assertEquals("s1", first.ws.sent.filterIsInstance<CallEndCommand>().single().sessionId)
+        assertTrue(other.ws.sent.isEmpty())
+        assertTrue(dialer.placeCall(second, uri))
+        runCurrent()
+        other.bind()
+        runCurrent()
+        assertFalse(dialer.control("two", firstId) { endCurrentCall() })
+        assertEquals(CallState.Active("s1"), other.controller.state.value)
+        other.controller.endCurrentCall()
+    }
+
+    @Test
+    fun `a hosted request does not transfer another client or switch to Drive on projection`() = runTest {
+        val calls = Calls(backgroundScope)
+        calls.projected = true
+        calls.ready.complete(Unit)
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1", hosted = true))
+        runCurrent()
+        assertFalse(calls.dialer.currentCall!!.handsFree)
+        val bind = calls.ws.sent.single() as CallBindCommand
+        calls.ws.respondNext(TypedResponse<CallBindResponseData>(bind.id, false, null, CallBindErrorCodes.OWNED))
+        runCurrent()
+        assertEquals(1, calls.ws.sent.size)
+        assertTrue(calls.controller.state.value is CallState.Ended)
     }
 
     @Test
     fun `the car call stays dialing until the peer connects and follows real endpoint and mute changes`() = runTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall("pimote:session%3As1", fromCar = true))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session%3As1", fromCar = true))
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.fromCar)
         assertEquals(0, calls.controls.activations)
@@ -158,7 +215,7 @@ class CallDialerTest {
     fun `remote hangup stops media without echoing disconnect or affecting the next call`() = runTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall("pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
         runCurrent()
         calls.bind()
         runCurrent()
@@ -169,7 +226,7 @@ class CallDialerTest {
         assertTrue(calls.peer.disconnected)
         assertEquals(0, calls.controls.disconnects)
         calls.projected = true
-        assertTrue(calls.dialer.placeCall("pimote:${PhoneAccountRules.workspaceHandleId("/work/persona")}"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:${PhoneAccountRules.workspaceHandleId("/work/persona")}"))
         calls.controls.currentCallEndpoint.value = calls.controls.speaker
         runCurrent()
         assertEquals("Coach", calls.names.last())
@@ -187,7 +244,7 @@ class CallDialerTest {
     fun `a removed session is never bound or redirected even if Telecom was already admitting it`() = runTest {
         val calls = Calls(backgroundScope)
         val reviewed = calls.directory.value.driveSessions().single().destination
-        val request = async { calls.dialer.placeDriveCall(reviewed) { true } }
+        val request = async { calls.dialer.placeDriveCall(calls.account, reviewed) { true } }
         runCurrent()
         assertEquals(listOf("Fix login"), calls.names)
 
@@ -198,7 +255,7 @@ class CallDialerTest {
         runCurrent()
         assertTrue(calls.ws.sent.isEmpty())
         assertEquals(1, calls.controls.disconnects)
-        assertFalse(calls.dialer.placeDriveCall(reviewed) { true })
+        assertFalse(calls.dialer.placeDriveCall(calls.account, reviewed) { true })
         assertEquals(listOf("Fix login"), calls.names)
     }
 
@@ -208,7 +265,7 @@ class CallDialerTest {
         val reviewed = calls.directory.value.driveWorkspaces().single().destination
         calls.directory.value = calls.directory.value.copy(selectedSessionId = "s1", managerRoot = "/manager")
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeDriveCall(reviewed) { true })
+        assertTrue(calls.dialer.placeDriveCall(calls.account, reviewed) { true })
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.fromCar)
@@ -222,11 +279,11 @@ class CallDialerTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
         calls.reject = true
-        assertFalse(calls.dialer.placeCall("not-a-dial-uri"))
-        assertFalse(calls.dialer.placeCall("pimote:session:s1"))
+        assertFalse(calls.dialer.placeCall(calls.account, "not-a-dial-uri"))
+        assertFalse(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
         assertTrue(calls.ws.sent.isEmpty())
         calls.reject = false
-        assertTrue(calls.dialer.placeCall("pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
         calls.controls.activationResult = CallControlResult.Error(androidx.core.telecom.CallException.ERROR_UNKNOWN)
         runCurrent()
         calls.bind()

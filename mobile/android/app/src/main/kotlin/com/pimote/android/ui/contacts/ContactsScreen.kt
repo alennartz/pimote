@@ -25,11 +25,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.flowWithLifecycle
 import com.pimote.android.app.AppContainer
-import com.pimote.android.car.DriveSelection
-import com.pimote.android.car.driveKey
+import com.pimote.android.call.CallEndReason
+import com.pimote.android.call.CallState
+import com.pimote.android.session.NativeAccount
+import com.pimote.android.settings.Settings
+import kotlinx.coroutines.flow.StateFlow
 import com.pimote.android.net.WsState
 import com.pimote.android.session.newCallRows
 import com.pimote.android.session.openSessionRows
@@ -43,35 +47,28 @@ import com.pimote.android.ui.theme.PimoteTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-class ContactsViewModel(private val container: AppContainer) : ViewModel() {
-    companion object {
-        fun factory(container: AppContainer): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ContactsViewModel(container) as T
-        }
+@Composable
+internal fun rememberDirectory(container: AppContainer, selection: StateFlow<Settings.Config?>): NativeAccount? {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val directory = remember(container, selection, lifecycle) {
+        container.directory(selection).flowWithLifecycle(lifecycle)
     }
+    val account by directory.collectAsState(initial = null)
+    return account
+}
 
-    val directory = container.sessionRepository.directory
-    internal val carConnection = container.carConnection
-    internal val call = container.callController.state
-    internal val profile = container.settings.current
-    internal val settingsLoaded = container.settings.loaded
-    val wsState = container.wsClient.state
-
-    internal suspend fun startDriveCall(selection: DriveSelection, hasPermission: () -> Boolean) =
-        container.dialer.placeDriveCall(selection.destination) {
-            profile.value?.driveKey == selection.account && wsState.value == WsState.Connected && hasPermission()
-        }
-
-    suspend fun refresh() = container.sessionRepository.refresh()
-    suspend fun placeCall(uri: String) = container.dialer.placeCall(uri)
+@Composable
+fun ContactsScreen(container: AppContainer, onOpenDrive: () -> Unit, onEditSettings: () -> Unit) {
+    val account = rememberDirectory(container, container.settings.current) ?: return
+    key(account) { Contacts(container, account, onOpenDrive, onEditSettings) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContactsScreen(viewModel: ContactsViewModel, onOpenDrive: () -> Unit, onEditSettings: () -> Unit) {
-    val directory by viewModel.directory.collectAsState()
-    val wsState by viewModel.wsState.collectAsState()
+private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDrive: () -> Unit, onEditSettings: () -> Unit) {
+    val directory by account.repository.directory.collectAsState()
+    val wsState by account.ws.state.collectAsState()
+    val callState by container.callController.state.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
@@ -93,18 +90,22 @@ fun ContactsScreen(viewModel: ContactsViewModel, onOpenDrive: () -> Unit, onEdit
     val workspaces = remember(directory.workspaces) {
         directory.newCallRows(System.currentTimeMillis())
     }
-    val placeCall: (String) -> Unit = remember(viewModel, scope, snackbar) {
-        { uri ->
-            scope.launch {
-                if (!viewModel.placeCall(uri)) snackbar.showSnackbar("Couldn't place call")
-            }
+    fun dial(uri: String, takeover: Boolean) {
+        scope.launch {
+            val placed = container.settings.current.value == account.config &&
+                container.dialer.placeCall(account.calls, uri, allowTakeover = takeover) {
+                    account.ws.state.value == WsState.Connected && directory.voiceSupported == true &&
+                        (sessions.any { it.dialUri == uri } || workspaces.any { it.dialUri == uri })
+                }
+            if (!placed) snackbar.showSnackbar("Couldn’t place call")
         }
     }
+    val placeCall: (String) -> Unit = { uri -> dial(uri, false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Pimote") },
+                title = { Text(account.config.label) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PimoteTheme.colors.surfacePlus),
                 actions = {
                     TextButton(onClick = onOpenDrive) { Text("Drive", color = PimoteTheme.colors.indigo) }
@@ -114,7 +115,7 @@ fun ContactsScreen(viewModel: ContactsViewModel, onOpenDrive: () -> Unit, onEdit
                             scope.launch {
                                 refreshing = true
                                 try {
-                                    viewModel.refresh()
+                                    account.repository.refresh()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -146,6 +147,15 @@ fun ContactsScreen(viewModel: ContactsViewModel, onOpenDrive: () -> Unit, onEdit
                 },
                 modifier = Modifier.padding(horizontal = PimoteTheme.spacing.ml, vertical = PimoteTheme.spacing.s),
             )
+            val occupied = (callState as? CallState.Ended)?.takeIf {
+                it.serverId == account.config.id && it.reason == CallEndReason.IN_USE
+            }
+            val retry = occupied?.sessionId?.let { id -> sessions.singleOrNull { it.dialUri == "pimote:session:$id" } }
+            if (connected && retry != null) {
+                TextButton(onClick = { dial(retry.dialUri, true) }) {
+                    Text("Transfer ${retry.title} from the other device")
+                }
+            }
             when {
                 !connected -> Unit
                 directory.voiceSupported == false -> ListLabel("Voice calls are not enabled on this server")

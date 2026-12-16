@@ -13,8 +13,8 @@ android {
         applicationId = "com.pimote.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Diagnostic outbound-audio telemetry over the speechmux-control
         // channel. Off by default; debug builds turn it on (see below).
@@ -80,6 +80,15 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-livedata:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
+
+    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
+
+    // Native Web Push and Wear notification actions
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
+    implementation("androidx.wear:wear-remote-interactions:1.2.0")
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
 
     // Compose BOM
     implementation(platform("androidx.compose:compose-bom:2026.04.01"))

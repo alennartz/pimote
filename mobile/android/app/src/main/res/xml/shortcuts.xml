@@ -7,7 +7,7 @@
             android:targetClass="com.pimote.android.shortcuts.CallByNameActivity">
             <parameter
                 android:name="call.participant.name"
-                android:key="participantName"/>
+                android:key="spokenName"/>
         </intent>
     </capability>
 </shortcuts>

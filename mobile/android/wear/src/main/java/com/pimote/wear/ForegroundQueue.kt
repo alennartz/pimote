@@ -42,7 +42,10 @@ internal class ForegroundQueue {
     fun act(key: Decision, action: Action) {
         val controller = live
         if (controller == null) {
-            if (action is Action.Reply && !state.value.offline) approved = key to action
+            val visible = (state.value.page as? Page.Queue)?.item
+            if (action is Action.Reply && !state.value.offline && visible?.key == key && visible.canReply) {
+                approved = key to action
+            }
             return
         }
         val item = (controller.state.value.page as? Page.Queue)?.item

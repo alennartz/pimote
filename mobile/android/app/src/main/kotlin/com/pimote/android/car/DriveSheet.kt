@@ -56,7 +56,8 @@ import com.pimote.android.session.DriveDestination
 import com.pimote.android.session.driveBlocker
 import com.pimote.android.session.driveWorkspaces
 import com.pimote.android.session.driveSessions
-import com.pimote.android.ui.contacts.ContactsViewModel
+import com.pimote.android.app.AppContainer
+import com.pimote.android.ui.contacts.rememberDirectory
 import com.pimote.android.ui.theme.PimoteTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -67,14 +68,14 @@ internal fun Context.driveLauncher() = ComponentName(this, "$packageName.car.Dri
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DriveSheet(viewModel: ContactsViewModel, onClose: () -> Unit) {
+internal fun DriveSheet(container: AppContainer, onClose: () -> Unit) {
     val context = LocalContext.current
-    val book by viewModel.directory.collectAsState()
-    val connection by viewModel.carConnection.collectAsState()
-    val ws by viewModel.wsState.collectAsState()
-    val call by viewModel.call.collectAsState()
-    val profile by viewModel.profile.collectAsState()
-    val settingsLoaded by viewModel.settingsLoaded.collectAsState()
+    val account = rememberDirectory(container, container.settings.driving)
+    val book = key(account) { account?.repository?.directory?.collectAsState()?.value ?: CallDirectory() }
+    val connection by container.carConnection.collectAsState()
+    val ws = key(account) { account?.ws?.state?.collectAsState()?.value ?: WsState.Disconnected }
+    val call by container.callController.state.collectAsState()
+    val settingsLoaded by container.settings.loaded.collectAsState()
     var shortcut by remember(context) {
         mutableStateOf(context.packageManager.getComponentEnabledSetting(context.driveLauncher()) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
     }
@@ -100,7 +101,8 @@ internal fun DriveSheet(viewModel: ContactsViewModel, onClose: () -> Unit) {
         contentColor = PimoteTheme.colors.ink,
     ) {
         DrivePicker(
-            status = DriveStatus(profile?.driveKey, settingsLoaded, ws, book, connection, call, permission),
+            status = DriveStatus(account?.config?.id, settingsLoaded, ws, book, connection, call, permission,
+                label = account?.config?.label),
             shortcut = shortcut,
             changeShortcut = { enabled ->
                 val setting = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
@@ -111,8 +113,14 @@ internal fun DriveSheet(viewModel: ContactsViewModel, onClose: () -> Unit) {
                 dismiss()
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
             },
-            refresh = viewModel::refresh,
-            placeCall = { selection -> viewModel.startDriveCall(selection) { permission == null } },
+            refresh = { account?.repository?.refresh() },
+            placeCall = { selection ->
+                account != null && account.config.id == selection.account &&
+                    container.dialer.placeDriveCall(account.calls, selection.destination) {
+                        container.settings.driving.value == account.config &&
+                            account.ws.state.value == WsState.Connected && context.missingCallPermission() == null
+                    }
+            },
             trackCall = { pendingCall = it },
             close = dismiss,
         )
@@ -129,6 +137,7 @@ internal data class DriveStatus(
     val projection: Int?,
     val call: CallState = CallState.Idle,
     val permission: String? = null,
+    val label: String? = null,
 ) {
     val directoryBlocker get() = when {
         !settingsLoaded -> "Loading Pimote…"
@@ -208,7 +217,7 @@ internal fun DrivePicker(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.sm)) {
                     Icon(painterResource(R.drawable.ic_car_voice), null, Modifier.size(40.dp), tint = colors.active)
                     Column {
-                        Text("Drive", style = fonts.titleLarge)
+                        Text(status.label?.let { "Drive · $it" } ?: "Drive", style = fonts.titleLarge)
                         Text(projection, style = fonts.bodyMedium, color = colors.inkSecondary)
                     }
                 }

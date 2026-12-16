@@ -1,6 +1,7 @@
 package com.pimote.wear
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import android.hardware.display.DisplayManager
 import android.view.Display
@@ -27,12 +28,22 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) route(intent)
         val app = application as WearApp
         setContent {
             CompositionLocalProvider(LocalWatchImages provides if (displayOn) app.images else null) {
                 WatchScreen(watch)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        route(intent)
+    }
+
+    private fun route(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) watch.openAlert(intent.data)
     }
 
     override fun onStart() {

@@ -45,8 +45,11 @@ class AndroidShortcutManagerFacade(
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 component = componentName
                 putExtra("participantName", s.capabilityParameter)
+                putExtra("serverId", s.serverId)
+                putExtra(EXTRA_PIMOTE_URI, s.pimoteUri)
             }
             val extras = PersistableBundle().apply {
+                putString("serverId", s.serverId)
                 putString(EXTRA_CAPABILITY_PARAMETER, s.capabilityParameter)
                 putStringArray(EXTRA_SYNONYMS, s.synonyms.toTypedArray())
                 if (s.pimoteUri != null) putString(EXTRA_PIMOTE_URI, s.pimoteUri)
@@ -106,6 +109,7 @@ class AndroidShortcutManagerFacade(
                 synonyms = synonyms,
                 pimoteUri = pimoteUri,
                 rank = info.rank,
+                serverId = extras?.getString("serverId"),
             )
         }
     }

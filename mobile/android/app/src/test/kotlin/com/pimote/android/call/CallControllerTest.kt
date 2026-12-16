@@ -44,6 +44,7 @@ class CallControllerTest {
         wsClient = ws,
         peerFactory = { peer },
         scope = scope,
+        allowTakeover = true,
     )
 
     // -------------------------------------------------------------- happy paths

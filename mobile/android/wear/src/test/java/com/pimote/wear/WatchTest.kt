@@ -83,7 +83,7 @@ class WatchTest {
         override val changes = items
         val sent = mutableListOf<Pair<Decision, Action>>()
         override suspend fun rotation() = items.value.map { Row(it.key.sessionId, it.key.revision, it.workspace, it.done) }
-        override suspend fun open(row: Row): Item {
+        override suspend fun open(row: Row, alert: SessionAlert?): Item {
             if (row.id == inaccessible) throw CommandRejected()
             return items.value.first { it.key.sessionId == row.id }
         }

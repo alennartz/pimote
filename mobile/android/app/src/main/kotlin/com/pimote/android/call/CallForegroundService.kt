@@ -39,13 +39,13 @@ class CallForegroundService : Service() {
         when {
             call == null -> stopForegroundAndSelf()
             intent?.action == ACTION_HANGUP -> {
-                if (intent.getStringExtra(EXTRA_CALL_ID) == call.id) container.callController.endCurrentCall()
+                if (intent.getStringExtra(EXTRA_CALL_ID) == call.id) container.endCall(call.serverId, call.id)
             }
             else -> try {
                 startOngoingCall(call)
             } catch (e: RuntimeException) {
                 L.w("Call", "Could not show ongoing call notification", e)
-                container.callController.endCurrentCall()
+                container.endCall(call.serverId, call.id)
                 stopForegroundAndSelf()
             }
         }
@@ -63,14 +63,14 @@ class CallForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        if (!call.fromCar) {
-            runCatching { startActivity(inCallIntent()) }
+        if (!call.fromCar && !call.hosted) {
+            runCatching { startActivity(inCallIntent(call)) }
                 .onFailure { L.w("Call", "Could not open call screen", it) }
         }
 
         updates?.cancel()
         updates = scope.launch {
-            combine(controller.state, controller.isHeld, container.sessionRepository.directory) { state, held, directory ->
+            combine(controller.state, controller.isHeld, call.directory) { state, held, directory ->
                 if (state is CallState.Idle || state is CallState.Ended || container.dialer.currentCall != call) {
                     return@combine null
                 }
@@ -85,12 +85,13 @@ class CallForegroundService : Service() {
         }
     }
 
-    private fun inCallIntent() = Intent(this, InCallActivity::class.java)
+    private fun inCallIntent(call: CallPresentation) = Intent(this, InCallActivity::class.java)
+        .putExtra(EXTRA_CALL_ID, call.id)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     private fun buildNotification(call: CallPresentation, statusText: String, displayName: String): Notification {
         val caller = Person.Builder().setName(displayName).setImportant(true).build()
-        val contentIntent = PendingIntent.getActivity(this, 0, inCallIntent(), PendingIntent.FLAG_IMMUTABLE)
+        val contentIntent = PendingIntent.getActivity(this, call.id.hashCode(), inCallIntent(call), PendingIntent.FLAG_IMMUTABLE)
         val hangUpIntent = PendingIntent.getService(
             this,
             call.id.hashCode(),
@@ -102,7 +103,7 @@ class CallForegroundService : Service() {
             .setContentTitle(displayName)
             .setContentText(statusText)
             .setContentIntent(contentIntent)
-            .apply { if (!call.fromCar) setFullScreenIntent(contentIntent, true) }
+            .apply { if (!call.fromCar && !call.hosted) setFullScreenIntent(contentIntent, true) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -123,12 +124,6 @@ class CallForegroundService : Service() {
             setSound(null, null)
         }
         notifications.createNotificationChannel(channel)
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        pimoteContainer.callController.onAppShutdown()
-        stopForegroundAndSelf()
-        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

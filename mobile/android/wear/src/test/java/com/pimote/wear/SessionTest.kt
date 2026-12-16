@@ -178,7 +178,107 @@ class SessionTest {
         assertEquals(1, server.connections)
     }
 
+    private fun snapshot(vararg pending: String, version: Long = 100) =
+        """{"type":"notification_state","user":"alex","version":$version,"pending":[${pending.joinToString()}]}"""
+
+    private val question = """{"sessionId":"s","notificationId":1,"reason":"interaction","itemId":"ask"}"""
+    private val second = """{"sessionId":"finished","notificationId":2,"reason":"interaction","itemId":"other"}"""
+    private val completion = """{"sessionId":"finished","notificationId":3,"reason":"idle"}"""
+
+    @Test fun `a watch handoff opens and answers the second question instead of the resumed row`() = runTest {
+        val server = Server().apply {
+            secondQuestion = true
+            notifications = snapshot(question, second, completion)
+        }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val alert = SessionAlert("account", "finished", "interaction", 2)
+        val queue = startQueue(backgroundScope, remote, Decision("s", "a", "ask"), alert)
+        val page = queue.state.first { it.page is Page.Queue }.page as Page.Queue
+        val item = requireNotNull(page.item)
+        assertEquals(Decision("finished", "b", "other"), item.key)
+        assertNull(item.readableId)
+        assertTrue(server.writes.isEmpty())
+        queue.act(item.key, Action.Choose(1))
+        queue.state.first { (it.page as? Page.Queue)?.item?.key?.sessionId == "s" }
+        val (answer, ack) = server.writes
+        assertEquals("extension_ui_response", answer.getString("type"))
+        assertEquals("finished", answer.getString("sessionId"))
+        assertEquals("other", answer.getString("requestId"))
+        assertEquals("acknowledge_notification", ack.getString("type"))
+        assertEquals(3L, ack.getLong("notificationId"))
+    }
+
+    @Test fun `resolved, unsupported and ineligible alerts never open the first row or offer a prompt`() = runTest {
+        for (alert in listOf(
+            SessionAlert("account", "finished", "interaction", 2),
+            SessionAlert("account", "s", "interaction", 1),
+            SessionAlert("account", "skip", "idle", 3),
+            SessionAlert("account", "finished", "idle", 4),
+        )) {
+            val server = Server().apply {
+                notifications = snapshot(question, second, completion)
+                method = "editor"
+            }
+            val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+            val queue = startQueue(backgroundScope, remote, alert = alert)
+            val page = queue.state.first { it.page !is Page.Loading }.page
+            assertTrue(page is Page.Unavailable)
+            assertTrue(server.writes.isEmpty())
+        }
+    }
+
+    @Test fun `resolution while viewing an alert stops the watch instead of rotating to another decision`() = runTest {
+        val server = Server().apply { notifications = snapshot(question) }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val queue = startQueue(backgroundScope, remote, alert = SessionAlert("account", "s", "interaction", 1))
+        val page = queue.state.first { it.page is Page.Queue }.page as Page.Queue
+        server.push(snapshot(version = 101))
+        server.push(snapshot(question, version = 99))
+        queue.state.first { it.page is Page.Unavailable }
+        queue.act(requireNotNull(page.item).key, Action.Choose(0))
+        assertTrue(server.writes.isEmpty())
+    }
+
+    @Test fun `only a deliberate read of the full reply acknowledges its exact completion`() = runTest {
+        val server = Server().apply { notifications = snapshot(completion) }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val queue = startQueue(backgroundScope, remote, alert = SessionAlert("account", "finished", "idle", 3))
+        val preview = queue.state.first { it.page is Page.Queue }.page as Page.Queue
+        val item = requireNotNull(preview.item)
+        assertNull(item.readableId)
+        queue.act(item.key, Action.Expand)
+        queue.state.first { (it.page as? Page.Queue)?.item?.readableId == 3L }
+        queue.act(item.key, Action.MarkRead(4))
+        assertTrue(server.writes.isEmpty())
+        queue.act(item.key, Action.MarkRead(3))
+        queue.state.first { (it.page as? Page.Queue)?.item?.alert == null }
+        val ack = server.writes.single()
+        assertEquals("acknowledge_notification", ack.getString("type"))
+        assertEquals("finished", ack.getString("sessionId"))
+        assertEquals(3L, ack.getLong("notificationId"))
+    }
+
+    @Test fun `successful response only clears the completion shown before sending and rejection clears nothing`() = runTest {
+        for (accepted in listOf(true, false)) {
+            val server = Server().apply {
+                notifications = snapshot(completion)
+                afterPrompt = snapshot(completion.replace(":3", ":4"), version = 101)
+                acceptPrompt = accepted
+            }
+            val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+            val item = remote.open(remote.rotation().last())
+            val outcome = runCatching { remote.submit(item, Action.Reply("Keep going")) }
+            assertEquals(accepted, outcome.isSuccess)
+            assertEquals(if (accepted) 2 else 1, server.writes.size)
+            if (accepted) assertEquals(3L, server.writes.last().getLong("notificationId"))
+        }
+    }
+
     private class Server : WsTransport {
+        var notifications: String? = null
+        var secondQuestion = false
+        var afterPrompt: String? = null
+        var acceptPrompt = true
         var assistantText = "Implemented"
         var imageUrl: String? = null
         var newer = false
@@ -191,7 +291,7 @@ class SessionTest {
         var phase = "done"
         override fun open(url: String): WsTransport.Connection = object : WsTransport.Connection {
             val frames = Channel<Event>(Channel.UNLIMITED).apply { trySend(Event.Open) }
-            init { connections++; push = ::emit }
+            init { connections++; push = ::emit; notifications?.let(::emit) }
             override val events = frames.receiveAsFlow()
             override fun close(code: Int, reason: String?) { frames.close() }
             private fun emit(frame: String) { frames.trySend(Event.TextMessage(frame)) }
@@ -219,6 +319,9 @@ class SessionTest {
                             {"id":"tail","message":{"role":"toolResult","content":[{"type":"text","text":"tool"}]}}
                         ]}}""")
                         if (session == "s") emit("""{"type":"event_batch","events":[{"type":"extension_ui_request","sessionId":"s","requestId":"ask","method":"$method","question":{"voteCount":0},"title":"Where?","options":["North","South"],"allowCustomAnswer":true}]}""")
+                        if (session == "finished" && secondQuestion) {
+                            emit("""{"type":"extension_ui_request","sessionId":"finished","requestId":"other","method":"select","title":"When?","options":["Now","Later"]}""")
+                        }
                         JSONObject().put("sessionId", session).put("meta", JSONObject("""{
                             "gitBranch":"wear-os","lifetimeCostUsd":2.34,"contextUsage":{"percent":42.5,"contextWindow":200000}
                         }"""))
@@ -233,7 +336,9 @@ class SessionTest {
                     "get_entry_content" -> JSONObject("""{"entries":[{"id":"msg","message":{"role":"assistant","content":[{"type":"text","text":"Implemented the feature"}]}}]}""")
                     else -> { writes.add(command); null }
                 }
-                emit(JSONObject().put("id", command.getString("id")).put("success", true).put("data", data).toString())
+                val prompt = command.getString("type") == "prompt"
+                if (prompt) afterPrompt?.let(::emit)
+                emit(JSONObject().put("id", command.getString("id")).put("success", !prompt || acceptPrompt).put("data", data).toString())
                 return true
             }
         }

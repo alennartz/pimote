@@ -1,6 +1,7 @@
 package com.pimote.wear
 
 import com.pimote.android.net.WsTransport
+import com.pimote.android.protocol.normalizeUserName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -13,7 +14,7 @@ class StaleDecision : Exception()
 class CommandRejected : Exception()
 
 fun sessions(scope: CoroutineScope, transport: WsTransport, origin: String, profile: String): QueueSource =
-    Sessions { events -> Wire(scope, transport, origin, profile, events) }
+    Sessions(SessionNotifications(normalizeUserName(profile))) { events -> Wire(scope, transport, origin, profile, events) }
 
 private fun previousQuery(role: String) = JSONObject()
     .put("anchor", JSONObject().put("kind", "previous").put("role", role))
@@ -42,7 +43,10 @@ private fun JSONObject.details(): SessionDetails {
     )
 }
 
-private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : QueueSource {
+private class Sessions(
+    private val notifications: SessionNotifications,
+    private val connect: ((JSONObject) -> Unit) -> Wire,
+) : QueueSource {
     private val invalidations = Channel<Unit>(Channel.CONFLATED)
     override val changes = invalidations.receiveAsFlow()
     private var wire = connect(::event)
@@ -61,6 +65,14 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
 
     private fun event(frame: JSONObject) {
         when (frame.string("type")) {
+            "notification_state" -> {
+                val session = attached?.id
+                val before = session?.let(notifications::completion)
+                if (!notifications.replace(frame) || session == null || opening) return
+                val after = notifications.completion(session)
+                if (after != null && after != before) invalid = true
+                invalidations.trySend(Unit)
+            }
             "rotation_changed", "rotation_archives", "user_sessions_changed" -> invalidations.trySend(Unit)
             "session_replaced" -> if (frame.string("oldSessionId") == attached?.id) {
                 invalid = true
@@ -135,7 +147,11 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
         invalidations.trySend(Unit)
     }
 
-    override suspend fun open(row: Row): Item {
+    override suspend fun open(row: Row, alert: SessionAlert?): Item {
+        if (alert != null) {
+            if (row.id != alert.sessionId) throw StaleDecision()
+            notifications.requestId(alert)
+        }
         if (!matches(row)) {
             release()
             attached = row
@@ -169,7 +185,11 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             }
         }
         if (baseline == null) throw CommandRejected()
-        return current(row).copy(details = meta.copy(primary = primaries[row.path], costBands = costBands), visuals = visuals)
+        val item = current(row, alert)
+        return item.copy(
+            details = meta.copy(primary = primaries[row.path], costBands = costBands), visuals = visuals,
+            alert = alert, completionId = notifications.completion(row.id),
+        )
     }
 
     // Embedded charts reference a prior tool result, outside the one-reply watch window.
@@ -205,11 +225,18 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             put("query", query)
         }.string("anchorId")
 
-    private fun current(row: Row): Item {
+    private fun current(row: Row, alert: SessionAlert?): Item {
         val sync = checkNotNull(baseline)
         val state = sync.getJSONObject("state")
         val title = state.string("sessionName")
-        val dialog = dialogs.values.firstOrNull()
+        val dialog = if (alert == null) dialogs.values.firstOrNull() else {
+            val requestId = notifications.requestId(alert)
+            when {
+                requestId != null -> dialogs[requestId] ?: throw StaleDecision()
+                dialogs.isNotEmpty() -> throw StaleDecision()
+                else -> null
+            }
+        }
         val key = Decision(row.id, row.revision, dialog?.getString("requestId"))
         if (dialog != null) {
             val options = dialog.optJSONArray("options")
@@ -228,9 +255,10 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
         val window = sync.getJSONObject("window")
         val assistant = window.message(window.string("anchorId"))
         val text = assistant?.text().orEmpty()
+        val deferred = assistant?.optBoolean("deferred") == true
         return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the session on your phone." },
             canReply = !state.optBoolean("isStreaming"), canArchive = idle,
-            deferred = assistant?.optBoolean("deferred") == true)
+            deferred = deferred, latestReply = idle && (deferred || text.isNotBlank()))
     }
 
     override suspend fun read(item: Item, previous: Boolean): String {
@@ -252,9 +280,14 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
     override suspend fun submit(item: Item, action: Action) {
         val id = item.key.sessionId
         val row = rotation().firstOrNull { it.id == id } ?: throw StaleDecision()
-        if (!matches(row) || baseline == null || current(row).key != item.key) throw StaleDecision()
-        val dialog = dialogs.values.firstOrNull()
+        if (!matches(row) || baseline == null || current(row, item.alert).key != item.key) throw StaleDecision()
+        val dialog = dialogs[item.key.requestId]
+        val completion = item.completionId?.takeIf { notifications.completion(id) == it }
         when {
+            action is Action.MarkRead -> {
+                if (completion != action.notificationId || item.readableId != completion) throw StaleDecision()
+                acknowledge(id, action.notificationId)
+            }
             action == Action.Park && item.canPark -> wire.request("rotation_action") {
                 put("action", JSONObject().put("op", "park").put("sessionId", id)
                     .put("park", JSONObject().put("kind", "manual")))
@@ -288,5 +321,16 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             }
             else -> throw StaleDecision()
         }
+        if (completion != null && (action is Action.Reply || action is Action.Choose)) {
+            try {
+                acknowledge(id, completion)
+            } catch (_: CommandRejected) {
+                // The response itself was accepted; never offer to send it again.
+            }
+        }
+    }
+
+    private suspend fun acknowledge(sessionId: String, completion: Long) {
+        wire.request("acknowledge_notification", sessionId) { put("notificationId", completion) }
     }
 }

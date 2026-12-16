@@ -73,6 +73,7 @@ import type { DownloadNotificationIntent } from '../download-notification-intent
 import { clearSessionDraft, getActiveSessions, getSessionDraft, setSessionDraft } from './persistence.js';
 import { joinDrafts } from '../rich/interactive/replies.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
+import { androidHost } from '../host/index.js';
 import { isStaticReportUrl } from '../static-report-navigation.js';
 import { localActivity } from '../local-activity.svelte.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';
@@ -2591,7 +2592,9 @@ export class SessionRegistry {
         if (report && !localActivity.isActive()) {
           break;
         }
-        if (report && isMobileViewport()) {
+        if (androidHost) {
+          androidHost.openExternal(url);
+        } else if (report && isMobileViewport()) {
           window.location.assign(url);
         } else {
           window.open(url, '_blank', 'noopener,noreferrer');
