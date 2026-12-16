@@ -10,6 +10,7 @@
 // tests independent of Pi storage while ensuring its interaction types remain
 // derived from the SDK rather than mirrored locally.
 
+import { SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { LoginProviderInfo, LoginStep } from '../../shared/dist/index.js';
 
@@ -126,7 +127,9 @@ export class LoginOrchestrator {
     const providerName = this.modelRuntime.getProviders().find((provider) => provider.id === providerId)?.name ?? providerId;
 
     try {
-      await this.modelRuntime.login(providerId, 'oauth', this.createInteraction(transport));
+      await this.modelRuntime.login(providerId, 'oauth', this.createInteraction(transport), {
+        getDeviceId: () => SettingsManager.create(process.cwd(), undefined, { projectTrusted: false }).getOrCreateDeviceId(),
+      });
       await this.modelRuntime.refresh();
       transport.emit({ kind: 'done', success: true, providerName });
     } catch (error) {
