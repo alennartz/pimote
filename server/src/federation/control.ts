@@ -1,11 +1,12 @@
-import type { IncomingMessage } from 'node:http';
 import { Value } from 'typebox/value';
 import { WebSocket } from 'ws';
 import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
 import { startWebSocketHeartbeat } from '../ws-heartbeat.js';
 import { isCatalogRead } from './catalog.js';
+import { projectUser } from './config.js';
 import type { Peer } from './config.js';
-import { authorize, offline, Requests } from './peer.js';
+import { resolveUserName } from '../user-profiles.js';
+import { offline, Requests } from './peer.js';
 import { validTree } from './topology.js';
 import type { Topology } from './topology.js';
 import { watchSchema } from './wire.js';
@@ -55,7 +56,7 @@ export class Control {
   private connect(peer: Peer) {
     const url = new URL(controlPath, peer.url);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(url, { headers: { authorization: `Bearer ${peer.token}` }, handshakeTimeout: 5000, perMessageDeflate: false });
+    const socket = new WebSocket(url, { headers: peer.headers, handshakeTimeout: 5000, perMessageDeflate: false });
     const requests = new Requests(socket, 15_000);
     const watches = new Map<string, Notify>();
     this.connections.set(peer, { requests, watches });
@@ -103,12 +104,13 @@ export class Control {
     const { origin, watch } = spec;
     const next = this.topology.next(origin);
     const link = next && this.connections.get(next);
-    if (!link || link.requests.socket.readyState !== WebSocket.OPEN || link.watches.has(watch)) {
+    if (!next || !link || link.requests.socket.readyState !== WebSocket.OPEN || link.watches.has(watch)) {
       return;
     }
     const { requests, watches } = link;
     watches.set(watch, notify);
-    requests.socket.send(JSON.stringify({ ...spec, via: [...spec.via, this.topology.id] }));
+    const user = projectUser(next, this.topology.id, spec.user);
+    requests.socket.send(JSON.stringify({ ...spec, user, via: [...spec.via, this.topology.id] }));
     return {
       read: (read) => requests.send({ watch, read }),
       close: () => {
@@ -119,7 +121,7 @@ export class Control {
     };
   }
 
-  accept(socket: WebSocket, req: IncomingMessage) {
+  accept(socket: WebSocket) {
     const watches = new Map<string, Subscription>();
     const send = (message: unknown) => {
       if (socket.readyState === WebSocket.OPEN) {
@@ -163,8 +165,7 @@ export class Control {
           socket.close(1008);
           return;
         }
-        const user = authorize(this.topology, req, message.user);
-        if (!user || message.via.includes(this.topology.id)) {
+        if (message.via.includes(this.topology.id)) {
           send({ watch, status: 'closed' });
           return;
         }
@@ -174,7 +175,7 @@ export class Control {
           }
           send({ ...notice, watch });
         };
-        const spec = { ...message, user };
+        const spec = { ...message, user: resolveUserName(message.user) };
         const subscription = spec.origin === this.topology.id ? this.local(spec, notify) : this.watch(spec, notify);
         if (subscription) {
           watches.set(watch, subscription);

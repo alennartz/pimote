@@ -13,6 +13,7 @@ export const PIMOTE_CONFIG_DIR = join(getXdgConfigHome(), 'pimote');
 export const PIMOTE_STATE_DIR = join(getXdgStateHome(), 'pimote');
 
 export const PIMOTE_CONFIG_PATH = join(PIMOTE_CONFIG_DIR, 'config.json');
+export const PIMOTE_FEDERATION_PATH = join(PIMOTE_CONFIG_DIR, 'federation.json');
 /** User-authored versioned theme catalog. */
 export const PIMOTE_THEMES_PATH = join(PIMOTE_CONFIG_DIR, 'themes.json');
 export const PIMOTE_PUSH_SUBSCRIPTIONS_PATH = join(PIMOTE_STATE_DIR, 'push-subscriptions.json');

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { PIMOTE_STATE_DIR } from '../paths.js';
+import { PIMOTE_FEDERATION_PATH, PIMOTE_STATE_DIR } from '../paths.js';
 import { parseFederation, readFederation, serverId, serverIdPattern } from './config.js';
 import type { FederationConfig, Peer } from './config.js';
 
@@ -106,14 +106,13 @@ function reserve(self: string, links: Array<Link>, previous: Map<string, Reserva
   return chosen;
 }
 
-export function loadFederation(): Topology | undefined {
-  const file = process.env.PIMOTE_FEDERATION;
-  return file ? new Topology(readFederation(file)) : undefined;
+export function loadFederation(path = PIMOTE_FEDERATION_PATH, stateDir = PIMOTE_STATE_DIR): Topology | undefined {
+  const config = readFederation(path);
+  return config && new Topology(config, stateDir);
 }
 
 export class Topology {
   readonly id: string;
-  readonly accept: (token: string, user: string) => string | undefined;
   private readonly links: Array<Link>;
   readonly retryMs: number;
   readonly peers: ReadonlyArray<Peer>;
@@ -124,9 +123,8 @@ export class Topology {
     config: FederationConfig,
     readonly stateDir = PIMOTE_STATE_DIR,
   ) {
-    const { accept, peers, retryMs } = parseFederation(config);
+    const { peers, retryMs } = parseFederation(config);
     this.id = serverId(stateDir);
-    this.accept = accept;
     this.links = peers.map((peer) => ({ peer }));
     this.retryMs = retryMs;
     this.peers = peers;

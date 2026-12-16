@@ -15,6 +15,7 @@ import { handleImageHttpRoute } from '../image-http.js';
 import { persistImageRef, registerImage } from '../image-registry.js';
 import { InMemoryStaticHostRegistry } from '../static-host/registry.js';
 import { serveStaticHostRoute } from '../static-host/http-handler.js';
+import type { Peer } from './config.js';
 import { qualifyId } from './identity.js';
 import { connectPeer } from './peer.js';
 import { Surfaces, surfaceUrl } from './surfaces.js';
@@ -40,21 +41,25 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
     sessions.close();
   });
 
-  async function node(id: string, next?: { url: string; token: string }) {
-    const token = randomUUID();
+  async function node(id: string, next?: Peer) {
     const routes = new Map([[owner, next]]);
     const listeners = new Set<() => void>();
     const topology = {
       id,
       next: (target: string) => routes.get(target),
-      accept: (secret: string, user: string) => (secret === token ? `mapped:${user}` : undefined),
       onChange(fn: () => void) {
         listeners.add(fn);
         return () => listeners.delete(fn);
       },
     };
     const surfaces = new Surfaces(topology);
+    const headers: Record<string, string> = id === owner ? { authorization: 'Bearer final-hop' } : { 'cf-access-client-secret': 'first-hop' };
+    const admitted = (req: http.IncomingMessage) => id === gateway || Object.entries(headers).every(([name, value]) => req.headers[name] === value);
     const server = http.createServer((req, res) => {
+      if (!admitted(req)) {
+        res.writeHead(403).end();
+        return;
+      }
       if (!surfaces.http(req, res)) {
         if (handler && id === owner) {
           handler(req, res);
@@ -64,6 +69,10 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
       }
     });
     server.on('upgrade', (req, socket, head) => {
+      if (!admitted(req)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        return;
+      }
       const url = new URL(req.url!, 'http://localhost');
       if (!surfaces.upgrade(req, socket, head, url)) {
         if (id === owner && url.pathname === '/_federation/ws') {
@@ -72,7 +81,7 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
             return;
           }
           sessions.handleUpgrade(req, socket, head, (ws) => {
-            ws.send(new URL(req.url!, 'http://localhost').searchParams.get('user')!);
+            ws.send('connected');
             ws.on('message', (data, binary) => ws.send(data, { binary }));
           });
         } else if (id === owner) {
@@ -95,7 +104,7 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
         fn();
       }
     }
-    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, surfaces, topology, token, disconnect };
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, surfaces, topology, headers, users: new Map<string, string>(), disconnect };
   }
   const leaf = await node(owner);
   const middle = await node(randomUUID(), leaf);
@@ -134,7 +143,7 @@ it('streams a one-shot download before completion, without forwarding credential
   const done = Promise.withResolvers<void>();
   const seen = vi.fn();
   const { url, owner, leaf } = await chain(async (req, res) => {
-    seen(req.url, req.headers.cookie, req.headers.authorization);
+    seen(req.url, req.headers.cookie, req.headers.authorization, req.headers['cf-access-client-secret']);
     res.writeHead(200, { 'Content-Disposition': 'attachment; filename="sample"', 'Set-Cookie': 'secret=value' });
     res.write('first');
     await done.promise;
@@ -148,9 +157,8 @@ it('streams a one-shot download before completion, without forwarding credential
   done.resolve();
   expect(new TextDecoder().decode((await reader.read()).value)).toBe('last');
   const peer = `${leaf.url}/_federation/assets/${owner}`;
-  expect((await fetch(`${peer}/d/once`)).status).toBe(403);
-  expect((await fetch(`${peer}/app-icons/no`, { headers: { authorization: `Bearer ${leaf.token}` } })).status).toBe(404);
-  expect(seen).toHaveBeenCalledExactlyOnceWith('/d/once', undefined, `Bearer ${leaf.token}`);
+  expect((await fetch(`${peer}/app-icons/no`, { headers: leaf.headers })).status).toBe(404);
+  expect(seen).toHaveBeenCalledExactlyOnceWith('/d/once', undefined, 'Bearer final-hop', undefined);
 });
 
 it('stops reading at the owner when the viewer abandons a download', async () => {
@@ -220,9 +228,9 @@ it('keeps browser traffic on a second socket and authorizes the original client,
 
 it('tunnels the owner handshake, initial session frames and binary traffic, and closes on route loss', async () => {
   const { topology, owner, middle } = await chain();
-  const socket = connectPeer(topology, owner, new URLSearchParams({ user: 'alice' }));
+  const socket = connectPeer(topology, owner, new URLSearchParams());
   const [greeting] = await once(socket, 'message');
-  expect(String(greeting)).toBe('mapped:mapped:alice');
+  expect(String(greeting)).toBe('connected');
   const bytes = Buffer.from([0, 128, 255]);
   socket.send(bytes);
   expect(await once(socket, 'message')).toEqual([bytes, true]);
@@ -244,11 +252,11 @@ it('cancels an abandoned upgrade while the owner is still deciding whether to ac
   await once(upstream, 'end');
 });
 
-it('rejects unauthorized session sockets and forwarding loops before acknowledging the upgrade', async () => {
+it('rejects unaddressed session sockets and forwarding loops before acknowledging the upgrade', async () => {
   const { owner, middle } = await chain();
   const target = `${middle.url}/_federation/ws`;
-  const headers = { 'x-pimote-origin': owner };
-  await expect(once(new WebSocket(target, { headers }), 'open')).rejects.toThrow('403');
-  const loop = new WebSocket(target, { headers: { ...headers, authorization: `Bearer ${middle.token}`, 'x-pimote-via': owner } });
+  const headers = { ...middle.headers, 'x-pimote-origin': owner };
+  await expect(once(new WebSocket(target, { headers: middle.headers }), 'open')).rejects.toThrow('403');
+  const loop = new WebSocket(target, { headers: { ...headers, 'x-pimote-via': owner } });
   await expect(once(loop, 'open')).rejects.toThrow('508');
 });

@@ -44,7 +44,7 @@ export class OriginObserver implements Subscription, EventSocket {
   }
 
   canAttach(query: URLSearchParams) {
-    return !this.socket && this.spec.clientId === query.get('clientId') && this.spec.user === query.get('user');
+    return !this.socket && this.spec.clientId === query.get('clientId');
   }
 
   attach(socket: WebSocket) {
@@ -146,8 +146,8 @@ export class Observer {
     if (!(await this.ready.promise) || this.closed) {
       return;
     }
-    const { origin, user, clientId } = this.address;
-    const socket = connectPeer(this.topology, origin, new URLSearchParams({ user, clientId, watch: this.watch }));
+    const { origin, clientId } = this.address;
+    const socket = connectPeer(this.topology, origin, new URLSearchParams({ clientId, watch: this.watch }));
     this.requests = new Requests(socket, 120_000);
     const opened = new Signal();
     socket.once('open', () => {

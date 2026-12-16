@@ -1,18 +1,23 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { join } from 'node:path';
 import { Type as T } from 'typebox';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { resolveUserName } from '../user-profiles.js';
 
-const token = T.String({ pattern: '^[!-~]+$' });
-const upstream = T.Object({ url: T.String(), token }, { additionalProperties: false });
-const incoming = T.Object({ token, users: T.Optional(T.Record(T.String(), T.String())) }, { additionalProperties: false });
+const upstream = T.Object(
+  {
+    url: T.String(),
+    users: T.Optional(T.Record(T.String(), T.String())),
+    headers: T.Optional(T.Record(T.String(), T.String())),
+  },
+  { additionalProperties: false },
+);
 const configSchema = T.Object(
   {
     upstreams: T.Optional(T.Array(upstream)),
-    incoming: T.Optional(T.Array(incoming)),
     retryMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
     pollMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
   },
@@ -20,10 +25,18 @@ const configSchema = T.Object(
 );
 
 export type FederationConfig = Static<typeof configSchema>;
-export type Peer = Static<typeof upstream>;
+export type Peer = { url: string; headers: Readonly<Record<string, string>>; users: ReadonlyMap<string, string> };
 
-export function readFederation(path: string): FederationConfig {
-  const raw = readFileSync(path, 'utf8');
+export function readFederation(path: string): FederationConfig | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
   let config: unknown;
   try {
     config = JSON.parse(raw);
@@ -35,46 +48,80 @@ export function readFederation(path: string): FederationConfig {
 
 function checkConfig(config: unknown): FederationConfig {
   if (!Value.Check(configSchema, config)) {
-    throw new Error('Invalid federation config: expected upstreams [{url, token}], incoming [{token, users?}], and optional pollMs');
+    throw new Error('Invalid federation config: expected upstreams [{url, users?, headers?}] and optional retryMs');
   }
   return config;
 }
 
+function resolveValue(value: string): string {
+  if (!value.startsWith('$')) {
+    return value;
+  }
+  const name = value.slice(1);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error('Invalid federation environment reference: expected $NAME');
+  }
+  const resolved = process.env[name];
+  if (!resolved) {
+    throw new Error(`Missing or empty federation environment variable: ${name}`);
+  }
+  return resolved;
+}
+
+const reserved = new Set([
+  'host',
+  'origin',
+  'connection',
+  'upgrade',
+  'content-length',
+  'content-type',
+  'transfer-encoding',
+  'accept-encoding',
+  'if-none-match',
+  'expect',
+  'keep-alive',
+  'te',
+  'trailer',
+  'proxy-connection',
+  '__proto__',
+]);
+
+function peerHeaders(extra: Record<string, string> = {}) {
+  const headers = new Map<string, string>();
+  for (const [key, value] of Object.entries(extra)) {
+    const name = key.toLowerCase();
+    validateHeaderName(key);
+    if (reserved.has(name) || name.startsWith('sec-websocket-') || name.startsWith('x-pimote-') || headers.has(name)) {
+      throw new Error(`Reserved or duplicate federation header: ${key}`);
+    }
+    const resolved = resolveValue(value);
+    validateHeaderValue(key, resolved);
+    headers.set(name, resolved);
+  }
+  return Object.fromEntries(headers);
+}
+
 export function parseFederation(raw: FederationConfig) {
   const config = checkConfig(raw);
-  const peers = (config.upstreams ?? []).map(({ url, token }) => {
+  const peers = (config.upstreams ?? []).map(({ url, users, headers }) => {
     const origin = URL.parse(url);
     if (!origin || !['http:', 'https:'].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
       throw new Error('Federation upstream url must be an HTTP(S) origin');
     }
-    return { url: origin.origin, token };
-  });
-  const links = config.incoming ?? [];
-  if (new Set(links.map(({ token }) => token)).size !== links.length) {
-    throw new Error('Duplicate incoming federation token');
-  }
-  const incoming = links.map(({ token, users }) => {
     const mappings = new Map(Object.entries(users ?? {}));
     for (const [from, to] of mappings) {
       if (resolveUserName(from) !== from || resolveUserName(to) !== to) {
         throw new Error('Federated user mappings must use canonical Pimote user names');
       }
     }
-    return { secret: Buffer.from(token), mappings };
+    return { url: origin.origin, headers: peerHeaders(headers), users: mappings };
   });
-  return {
-    peers,
-    retryMs: config.retryMs ?? config.pollMs ?? 2000,
-    accept(this: void, token: string, user: string): string | undefined {
-      const presented = Buffer.from(token);
-      const link = incoming.find(({ secret }) => secret.length === presented.length && timingSafeEqual(secret, presented));
-      if (!link) {
-        return undefined;
-      }
-      const name = resolveUserName(user);
-      return link.mappings.get(name) ?? `remote:${createHmac('sha256', link.secret).update(name).digest('base64url')}`;
-    },
-  };
+  return { peers, retryMs: config.retryMs ?? config.pollMs ?? 2000 };
+}
+
+/** Unmapped users get a separate, stable name per sending server. */
+export function projectUser(peer: Peer, sender: string, user: string): string {
+  return peer.users.get(user) ?? `remote:${createHash('sha256').update(sender).update(':').update(user).digest('base64url')}`;
 }
 
 export const serverIdPattern = '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$';

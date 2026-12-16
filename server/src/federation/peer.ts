@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
 import { WebSocket } from 'ws';
 import type { Topology } from './topology.js';
 import type { Reply, Query } from './wire.js';
@@ -56,11 +55,6 @@ export class Requests {
   }
 }
 
-export function authorize(topology: Pick<Topology, 'accept'>, req: IncomingMessage, user = ''): string | undefined {
-  const auth = req.headers.authorization;
-  return auth?.startsWith('Bearer ') ? topology.accept(auth.slice(7), user) : undefined;
-}
-
 export function connectPeer(topology: Pick<Topology, 'next' | 'id'>, origin: string, query: URLSearchParams): WebSocket {
   const peer = topology.next(origin);
   if (!peer) {
@@ -69,7 +63,7 @@ export function connectPeer(topology: Pick<Topology, 'next' | 'id'>, origin: str
   const url = new URL('/_federation/ws', peer.url);
   url.search = query.toString();
   return new WebSocket(url, {
-    headers: { authorization: `Bearer ${peer.token}`, 'x-pimote-origin': origin, 'x-pimote-via': topology.id },
+    headers: { ...peer.headers, 'x-pimote-origin': origin, 'x-pimote-via': topology.id },
     handshakeTimeout: 5000,
     perMessageDeflate: false,
   });

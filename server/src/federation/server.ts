@@ -9,7 +9,6 @@ import type { ClientRegistry, WsHandler } from '../ws-handler.js';
 import type { WebSocketHeartbeat } from '../ws-heartbeat.js';
 import { Control, controlPath } from './control.js';
 import { Gateway } from './gateway.js';
-import { authorize } from './peer.js';
 import { ProfileStore } from './profile.js';
 import { Surfaces } from './surfaces.js';
 import type { Topology } from './topology.js';
@@ -53,8 +52,8 @@ export class Federation {
     if (req.url !== '/_federation/tree') {
       return this.surfaces.http(req, res);
     }
-    if (req.method !== 'GET' || authorize(this.topology, req) === undefined) {
-      res.writeHead(403).end();
+    if (req.method !== 'GET') {
+      res.writeHead(405, { Allow: 'GET' }).end();
     } else {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(this.topology.advertise()));
     }
@@ -63,13 +62,9 @@ export class Federation {
 
   upgrade(wss: WebSocketServer, heartbeat: WebSocketHeartbeat, req: IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
     if (url.pathname === controlPath) {
-      if (authorize(this.topology, req) === undefined) {
-        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-        return true;
-      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         heartbeat.track(ws);
-        this.control.accept(ws, req);
+        this.control.accept(ws);
       });
       return true;
     }

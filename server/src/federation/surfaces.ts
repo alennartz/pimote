@@ -7,7 +7,6 @@ import { sameOrigin } from '../browser/sockets.js';
 import { getRegisteredImage } from '../image-registry.js';
 import { originOf, unqualify } from './identity.js';
 import type { Peer } from './config.js';
-import { authorize } from './peer.js';
 import type { Topology } from './topology.js';
 
 const PEER_ASSETS = '/_federation/assets/';
@@ -126,13 +125,13 @@ function sendUpgrade(socket: Duplex, head: Buffer, response: http.IncomingMessag
 export class Surfaces {
   private readonly lifetime = new AbortController();
 
-  constructor(private readonly topology: Pick<Topology, 'next' | 'id' | 'accept' | 'onChange'>) {}
+  constructor(private readonly topology: Pick<Topology, 'next' | 'id' | 'onChange'>) {}
 
   private request(next: Peer, path: string, trail: string, headers: http.OutgoingHttpHeaders, method = 'GET') {
     const transport = next.url.startsWith('https:') ? https : http;
     return transport.request(next.url + path, {
       method,
-      headers: { ...headers, authorization: `Bearer ${next.token}`, 'x-pimote-via': trail },
+      headers: { ...headers, ...next.headers, 'x-pimote-via': trail },
       signal: this.lifetime.signal,
     });
   }
@@ -142,10 +141,6 @@ export class Surfaces {
     const peer = raw.startsWith(PEER_ASSETS);
     if (!peer && !/^\/[sdi]\/~/.test(raw)) {
       return false;
-    }
-    if (peer && authorize(this.topology, req) === undefined) {
-      reject(res, 403);
-      return true;
     }
     const trail = via(req, this.topology.id);
     if (!trail) {
@@ -223,7 +218,7 @@ export class Surfaces {
         const response = await fetch(`${next.url}${PEER_ASSETS}${origin}/api/images`, {
           method: 'POST',
           redirect: 'error',
-          headers: { authorization: `Bearer ${next.token}`, 'content-type': image.mimeType, 'x-pimote-via': this.topology.id },
+          headers: { ...next.headers, 'content-type': image.mimeType, 'x-pimote-via': this.topology.id },
           body: new Uint8Array(image.buffer),
           signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30_000)]),
         });
@@ -238,8 +233,7 @@ export class Surfaces {
     command.images = refs;
   }
 
-  /** Only the owner accepts a session or browser socket. Intermediates map the
-   * user and tunnel the handshake and frames without becoming WS endpoints. */
+  /** Only the owner accepts a session or browser socket. Intermediates tunnel the handshake and frames without becoming WS endpoints. */
   upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
     const browser = url.pathname === '/ws/browser';
     if (!browser && url.pathname !== '/_federation/ws') {
@@ -258,16 +252,7 @@ export class Surfaces {
     if (typeof origin !== 'string' || !origin || (browser && !sameOrigin(req))) {
       return deny(socket, 403);
     }
-    if (target) {
-      const user = authorize(this.topology, req, query.get('user') ?? 'default');
-      if (user === undefined) {
-        return deny(socket, 403);
-      }
-      if (!browser) {
-        query.set('user', user);
-        req.url = url.pathname + url.search;
-      }
-    } else {
+    if (!target) {
       query.set('sessionId', unqualify(origin, session));
       query.set('clientId', `${this.topology.id}:${query.get('clientId') ?? ''}`);
     }
