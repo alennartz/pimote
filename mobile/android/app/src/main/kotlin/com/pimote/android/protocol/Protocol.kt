@@ -84,6 +84,23 @@ data class ListWorkspacesCommand(
 ) : PimoteCommand
 
 @Serializable
+data class GetRotationCommand(
+    override val id: String,
+    override val type: String = "get_rotation",
+) : PimoteCommand
+
+@Serializable
+data class RotationSnapshot(val rows: List<RotationRow>)
+
+@Serializable
+data class RotationRow(
+    val sessionId: String,
+    val workspacePath: String,
+    val phase: String,
+    val park: JsonObject? = null,
+)
+
+@Serializable
 @SerialName("list_users")
 data class ListUsersCommand(
     override val id: String,
@@ -186,6 +203,9 @@ object CallBindErrorCodes {
 sealed interface PimoteEvent {
     val type: String
 }
+
+@Serializable
+data class RotationChangedEvent(override val type: String = "rotation_changed") : PimoteEvent
 
 @Serializable
 @SerialName("session_opened")
@@ -359,6 +379,7 @@ object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(Pim
             "session_deleted" -> SessionDeletedEvent.serializer()
             "session_replaced" -> SessionReplacedEvent.serializer()
             "session_state_changed" -> SessionStateChangedEvent.serializer()
+            "rotation_changed" -> RotationChangedEvent.serializer()
             "user_sessions_changed" -> UserSessionsChangedEvent.serializer()
             "server_capabilities" -> ServerCapabilitiesEvent.serializer()
             "workspaces_changed" -> WorkspacesChangedEvent.serializer()

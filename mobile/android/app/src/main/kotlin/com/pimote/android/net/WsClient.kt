@@ -3,6 +3,7 @@ package com.pimote.android.net
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.ListWorkspacesCommand
+import com.pimote.android.protocol.GetRotationCommand
 import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListUsersCommand
 import com.pimote.android.protocol.OpenSessionCommand
@@ -440,6 +441,7 @@ class WsClientImpl(
         is OpenSessionCommand -> json.encodeToString(OpenSessionCommand.serializer(), command)
         is ListWorkspacesCommand -> json.encodeToString(ListWorkspacesCommand.serializer(), command)
         is ListUsersCommand -> json.encodeToString(ListUsersCommand.serializer(), command)
+        is GetRotationCommand -> json.encodeToString(GetRotationCommand.serializer(), command)
         is ListSessionsCommand -> json.encodeToString(ListSessionsCommand.serializer(), command)
     }
 

@@ -20,7 +20,10 @@ import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
+import com.pimote.android.protocol.RotationRow
+import com.pimote.android.protocol.RotationSnapshot
 import com.pimote.android.session.SessionMeta
+import kotlinx.serialization.json.JsonObject
 import com.pimote.android.telephony.PhoneAccountRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
@@ -37,6 +40,7 @@ class CarLaunchTest {
     private val context by lazy { TestCarContext.createCarContext(app) }
     private val ready = CarStatus(
         account = "driver", loaded = true, connection = WsState.Connected,
+        rotation = RotationSnapshot(listOf(RotationRow("id", "/repos/mobile", "waiting"))),
         directory = CallDirectory(
             workspaces = listOf(WorkspaceMeta("/repos/mobile", "mobile")),
             openSessions = listOf(SessionMeta("id", "/repos/mobile", "mobile", "Wake word", false)),
@@ -113,6 +117,35 @@ class CarLaunchTest {
         assertEquals(1, calls.placed.size)
         screen.onGetTemplate().actionStrip!!.actions.single().onClickDelegate!!.sendClick(callback)
         assertTrue(calls.retried)
+    }
+
+    @Test
+    fun `home follows rotation and a stale tap cannot call a session that left the queue`() {
+        val path = "/repos/mobile"
+        val session = ready.directory.openSessions.single()
+        calls.status.value = ready.copy(
+            directory = ready.directory.copy(openSessions = listOf(session,
+                session.copy(sessionId = "next", name = "Audio route"),
+                session.copy(sessionId = "later", name = "Later"),
+                session.copy(sessionId = "busy", name = "Busy"))),
+            rotation = RotationSnapshot(listOf(
+                RotationRow("busy", path, "working"),
+                RotationRow("later", path, "waiting", JsonObject(emptyMap())),
+                RotationRow("next", path, "waiting"),
+                RotationRow("id", path, "done"),
+            )),
+        )
+        val screen = launch()
+        val rows = screen.onGetTemplate().itemList!!.items.map { it as Row }
+        assertEquals(listOf("Audio route", "Wake word"), rows.map { it.title.toString() })
+        calls.status.value = calls.status.value.copy(rotation = RotationSnapshot(emptyList()))
+        assertTrue(screen.onGetTemplate().itemList!!.items.isEmpty())
+        rows.first().onClickDelegate!!.sendClick(callback)
+        assertTrue(calls.placed.isEmpty())
+        calls.status.value = ready
+        val next = screen.onGetTemplate().itemList!!.items.single() as Row
+        next.onClickDelegate!!.sendClick(callback)
+        assertEquals(listOf("pimote:session:id"), calls.placed)
     }
 
     @Test

@@ -106,7 +106,9 @@ internal class CallPickerScreen(
         }
     }
 
-    private fun CarStatus.choices() = contacts.choices(query, workspaces, limit)
+    private fun CarStatus.choices() = if (!workspaces && query.isBlank()) {
+        CarChoices(queue.take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
+    } else contacts.choices(query, workspaces, limit)
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
         val state = calls.status.value
@@ -116,7 +118,8 @@ internal class CallPickerScreen(
             return
         }
         // Host callbacks can outlive the list they came from. Never redirect a stale tap.
-        val target = state.contacts.find(request.uri)
+        val target = if (request.queued) state.queue.find { it.uri == request.uri }
+            else state.contacts.find(request.uri)
         if (target == null || target.loading) {
             confirmation = null
             toast(if (target == null) "No longer available" else "Still checking this session")
@@ -203,10 +206,13 @@ internal class CallPickerScreen(
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")
             workspaces && book.workspaceLoadFailed -> notice("Workspaces unavailable", "Check the server connection and try again.", retry = true)
-            !state.ready || (workspaces && !book.workspacesLoaded) -> {
+            state.ready && !workspaces && query.isBlank() && busy == null && state.rotationFailed ->
+                notice("Work queue unavailable", "Try again or search by name.", retry = true)
+            !state.ready || (workspaces && !book.workspacesLoaded) ||
+                (!workspaces && query.isBlank() && busy == null && state.rotation == null) -> {
                 if (stalled) notice("Still connecting", "Check your connection or try again.", retry = true)
                 else {
-                    hint(if (state.connection == WsState.Connected) "Finding your sessions…" else "Connecting to Pimote…")
+                    hint(if (state.connection == WsState.Connected) "Loading destinations…" else "Connecting to Pimote…")
                     return template.setLoading(true).build()
                 }
             }
@@ -219,7 +225,7 @@ internal class CallPickerScreen(
             else -> {
                 val result = state.choices()
                 val failure = if (admissionFailed) "Call failed · Try again" else (state.call as? CallState.Ended)?.reason?.message()
-                hint(failure ?: if (workspaces) "Say “new in” and a workspace" else "Say “resume” or “new in…”")
+                hint(failure ?: if (workspaces) "Say “new in” and a workspace" else "Work queue · Search by name")
                 if (!workspaces) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {

@@ -1,5 +1,6 @@
 package com.pimote.android.car
 
+import com.pimote.android.protocol.RotationRow
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.SessionMeta
 import com.pimote.android.session.formatRelativeTime
@@ -17,6 +18,7 @@ internal data class CarTarget(
     val destination: Destination,
     val busy: Boolean = false,
     val loading: Boolean = false,
+    val queued: Boolean = false,
 )
 
 internal data class CarChoices(val rows: List<CarTarget>, val direct: CarTarget?, val empty: String)
@@ -47,9 +49,27 @@ internal class VoiceDirectory(
         ), "manager")
     }
     private val workspaceChoices by lazy { workspaceEntries() }
-    private val home by lazy {
+    private val searchEntries by lazy {
         val quick = listOfNotNull(current, last, manager)
         if (sessions.isEmpty()) quick + workspaceChoices else (quick + byId.values).distinct()
+    }
+
+    fun queue(rows: List<RotationRow>): List<CarTarget> {
+        val open = sessions.associateBy { it.sessionId }
+        return rows.mapNotNull { row ->
+            if (row.park != null) return@mapNotNull null
+            val phase = when (row.phase) {
+                "waiting" -> "Waiting"
+                "done" -> "Done"
+                "draft" -> "Draft"
+                else -> return@mapNotNull null
+            }
+            val session = open[row.sessionId] ?: return@mapNotNull null
+            if (session.workspacePath != row.workspacePath || session.archived) return@mapNotNull null
+            val target = byId.getValue(row.sessionId).target
+            if (target.busy) return@mapNotNull null
+            target.copy(detail = "$phase · ${target.detail}", queued = true)
+        }
     }
 
     fun find(uri: String): CarTarget? = when {
@@ -77,7 +97,7 @@ internal class VoiceDirectory(
             "redial" -> return show(listOfNotNull(last), last)
             "resume", "continue", "resume current" -> return if (current != null) show(listOf(current), current) else show(byId.values)
             "call manager" -> return show(listOfNotNull(manager), manager)
-            "" -> return show(if (workspaces) workspaceChoices else home)
+            "" -> return show(if (workspaces) workspaceChoices else searchEntries)
         }
         val create = start.find(query)
         val join = resume.find(query)
@@ -87,8 +107,8 @@ internal class VoiceDirectory(
             create != null -> workspaceChoices
             join != null -> byId.values
             workspaces -> workspaceChoices
-            sessions.isEmpty() -> home
-            else -> home + workspaceChoices
+            sessions.isEmpty() -> searchEntries
+            else -> searchEntries + workspaceChoices
         }
         if (needle.isBlank()) return show(candidates)
         val exact = candidates.filter { needle in it.aliases }
