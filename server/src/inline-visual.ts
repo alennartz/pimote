@@ -41,6 +41,7 @@ export const inlineVisualExtension: ExtensionFactory = (pi) => {
     exposure: 'model-only',
     promptSnippet: 'Show a native chart or metric cards directly in chat.',
     promptGuidelines: [
+      'For equations, write LaTeX directly in Markdown instead of using pimote_render or code fences: use $...$ for inline math and $$ on separate lines around display equations.',
       'For numerical data, weave fenced Markdown blocks directly into your answer and explain the takeaway: chart for comparisons or trends, metrics for individual values. Use pimote_render items JSON (type, title, optional unit, items); type defaults to metrics in a metrics fence.',
       'For existing or generated data, call pimote_render with source and embed:true, then paste the returned JSON unchanged in a chart fence rather than transcribing rows.',
       'Use standard Markdown tables for side-by-side comparisons. For timelines or locations, use named Markdown fences containing JSON: timeline {"events":[{"date":"May","title":"Launch","description":"Optional"}]}, map {"markers":[{"label":"London","lat":51.5,"lon":-0.1}]}. Each accepts a title.',

@@ -66,6 +66,18 @@ Paste the returned JSON (for example, `{"ref":"abcdef123456"}`) unchanged inside
 
 For metrics, `source.delta` can name a change column. Pimote snapshots just the mapped values in file order. Editing or deleting the source does not change the chart. The same item limits apply; filter or aggregate larger datasets before rendering.
 
+## Write equations in chat
+
+Pimote renders LaTeX math with KaTeX. For inline math, write `$f(x) = x^2$` or `\(f(x) = x^2\)`. For a display equation, put `$$` on its own line before and after the expression, or use `\[` and `\]`:
+
+```markdown
+$$
+f(x) = \frac{1}{1 + e^{-x}}
+$$
+```
+
+Write the equation directly in Markdown. Use a code fence only to show the source.
+
 ## Other assistant Markdown blocks
 
 Use a named fence with the following body. Timeline and map accept an optional `title` and up to 100 entries. Keep each block under 128 Ki characters. Invalid data stays readable as source.
