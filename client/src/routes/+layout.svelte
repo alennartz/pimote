@@ -52,6 +52,7 @@
   import { updateStore } from '#lib/stores/update.svelte.js';
   import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
   import { resolveAppViewportHeight } from '#lib/app-viewport.js';
+  import { localActivity } from '#lib/local-activity.svelte.js';
   import { onMount } from 'svelte';
   import { createSessionHistory } from '#lib/session-navigation-history.js';
   import { afterNavigate } from '$app/navigation';
@@ -138,6 +139,7 @@
   });
 
   onMount(() => {
+    const stopActivity = localActivity.start();
     const stopPushSubscription = pushSubscription.start();
     const stopFeedback = rotation.listenForFeedback();
     const draftCheck = setInterval(() => rotation.checkUnusedDrafts(), 60_000);
@@ -280,6 +282,7 @@
     }
 
     return () => {
+      stopActivity();
       stopFeedback?.();
       clearInterval(draftCheck);
       stopPushSubscription();

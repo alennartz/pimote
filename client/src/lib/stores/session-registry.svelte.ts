@@ -72,7 +72,8 @@ import { handleDownloadNotificationIntent } from '../download-notification-inten
 import type { DownloadNotificationIntent } from '../download-notification-intent.js';
 import { clearSessionDraft, getActiveSessions, getSessionDraft, setSessionDraft } from './persistence.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
-import { shouldNavigateStaticReportInCurrentTab } from '../static-report-navigation.js';
+import { isStaticReportUrl } from '../static-report-navigation.js';
+import { localActivity } from '../local-activity.svelte.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';
 import type { PendingTranscriptJump } from '../transcript-navigation.js';
 
@@ -2604,17 +2605,18 @@ export class SessionRegistry {
       }
 
       case 'pimote_navigate': {
-        // Only honor navigation for the currently viewed session — don't
-        // yank the user away if a background session emits this.
-        if (sessionId === this.viewedSessionId) {
-          const url = event.url;
-          if (typeof url === 'string' && url.length > 0) {
-            if (shouldNavigateStaticReportInCurrentTab(url, isMobileViewport(), window.location.origin)) {
-              window.location.assign(url);
-            } else {
-              window.open(url, '_blank', 'noopener,noreferrer');
-            }
-          }
+        const { url } = event;
+        if (sessionId !== this.viewedSessionId || typeof url !== 'string' || !url) {
+          break;
+        }
+        const report = isStaticReportUrl(url, window.location.origin);
+        if (report && !localActivity.isActive()) {
+          break;
+        }
+        if (report && isMobileViewport()) {
+          window.location.assign(url);
+        } else {
+          window.open(url, '_blank', 'noopener,noreferrer');
         }
         break;
       }
