@@ -15,14 +15,14 @@ const openNewInput = { viewed: undefined, viewedIsManager: false, managerRoot: '
 const continueInput = { ...openNewInput, viewed: { sessionId: 'manager-1' }, viewedIsManager: true };
 
 describe('submitManagerMessage — open-new', () => {
-  it('opens a new Manager session, sends the trimmed text, and selects the session', async () => {
+  it('opens a new Manager session and sends the trimmed text without overriding navigation', async () => {
     const ports = makePorts();
 
     await expect(submitManagerMessage(openNewInput, ports)).resolves.toBe(true);
 
     expect(ports.openManagerSession).toHaveBeenCalledWith('/srv/manager');
     expect(ports.sendMessage).toHaveBeenCalledWith('manager-new', 'hello');
-    expect(ports.switchToSession).toHaveBeenCalledWith('manager-new');
+    expect(ports.switchToSession).not.toHaveBeenCalled();
   });
 
   it('selects the opened session and reports the rejection when the send is refused', async () => {
@@ -93,7 +93,6 @@ describe('submitManagerMessage — re-entry guard', () => {
     finishSend(true);
     await expect(first).resolves.toBe(true);
     expect(ports.sendMessage).toHaveBeenCalledTimes(1);
-    expect(ports.switchToSession).toHaveBeenCalledTimes(1);
   });
 
   it('accepts a new submit after the in-flight one settles', async () => {

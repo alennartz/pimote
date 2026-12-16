@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PimoteEvent, PimoteResponse, RotationRow, RotationSnapshot } from '@pimote/shared';
+import { submitManagerMessage } from '../manager-composer.js';
 import { connection } from './connection.svelte.js';
-import { sessionRegistry } from './session-registry.svelte.js';
+import { sessionRegistry, switchToSession } from './session-registry.svelte.js';
 import { rotation } from './rotation.svelte.js';
 import '../nav.js';
 
@@ -305,6 +306,36 @@ describe('personal session rotation', () => {
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'view_session' }));
     connection.onUserSessionFacts?.({ ...facts, selectedSessionId: 'c' });
     expect(sessionRegistry.viewedSessionId).toBe('c');
+  });
+
+  it.each([
+    { destination: 'the next waiting session', next: 'b' },
+    { destination: 'Live', next: null },
+  ])('advances from a Home Manager send to $destination', async ({ next }) => {
+    sessionRegistry.goHome();
+    if (next) {
+      snapshot.rows.unshift(row(next, 'waiting'));
+    }
+
+    await submitManagerMessage(
+      { viewed: undefined, viewedIsManager: false, managerRoot: '/work/a', text: 'Check release notes' },
+      {
+        openManagerSession: async () => {
+          switchToSession('a');
+          return { success: true, sessionId: 'a' };
+        },
+        sendMessage: async () => {
+          submitHere();
+          return true;
+        },
+        switchToSession,
+      },
+    );
+    emit(dispatch);
+    await settle();
+
+    expect(sessionRegistry.viewedSessionId).toBe(next);
+    expect(rotation.idle).toBe(next === null);
   });
 
   it('advances the matching conversation tab on feedback dispatch, not a different session', async () => {

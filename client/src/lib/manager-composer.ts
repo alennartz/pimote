@@ -68,7 +68,10 @@ export async function submitManagerMessage(
       return false;
     }
     const sent = await ports.sendMessage(opened.sessionId, message);
-    ports.switchToSession(opened.sessionId);
+    // Opening already selected this visit. Reselecting it would invalidate auto-advance.
+    if (!sent) {
+      ports.switchToSession(opened.sessionId);
+    }
     return sent;
   } finally {
     submitInFlight = false;
