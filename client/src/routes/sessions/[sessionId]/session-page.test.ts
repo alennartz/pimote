@@ -5,6 +5,7 @@ import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { EditorView } from '@codemirror/view';
 import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
 import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
+import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
 import SessionPage from './+page.svelte';
 
 Element.prototype.scrollTo ??= () => {};
@@ -61,6 +62,58 @@ it.each(['desktop', 'mobile'])('minimizes the %s editor to read the conversation
     sessionRegistry.viewedSessionId = null;
     viewport.mobile = false;
     sendResponse.mockClear();
+  }
+});
+
+it('shows a read-only browser preview only while the desktop gutter and visibility allow it', async () => {
+  const sockets: Array<Socket> = [];
+  class Socket {
+    close = vi.fn();
+    constructor(readonly url: string) {
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  let width = 1180;
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('session-column') ? width : 852;
+  });
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  sessionRegistry.addSession('root', '/work/app', 'app');
+  sessionRegistry.switchTo('root');
+  sessionBrowsers.current = { sessionId: 'root', key: 'session-key', names: ['work'] };
+  const page = mount(SessionPage, { target: document.body });
+  const link = () => document.querySelector<HTMLAnchorElement>('a[aria-label="Open live browser in a new tab"]');
+  try {
+    await tick();
+    expect(link()?.querySelector('canvas')).toBeTruthy();
+    expect(link()?.target).toBe('_blank');
+    expect(new URL(sockets[0].url).searchParams.get('mode')).toBe('preview');
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await tick();
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await tick();
+    expect(sockets).toHaveLength(2);
+
+    width = 960;
+    window.dispatchEvent(new Event('resize'));
+    await tick();
+    expect(sockets[1].close).toHaveBeenCalledOnce();
+    expect(link()?.closest('[data-session-navigation]')).toBeTruthy();
+    expect(link()?.querySelector('canvas')).toBeNull();
+    sessionBrowsers.current = undefined;
+    await tick();
+    expect(link()).toBeNull();
+  } finally {
+    await unmount(page);
+    sessionBrowsers.current = undefined;
+    sessionRegistry.sessions = {};
+    sessionRegistry.viewedSessionId = null;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   }
 });
 

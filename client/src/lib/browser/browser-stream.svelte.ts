@@ -90,7 +90,7 @@ export class BrowserStream {
     }
   }
 
-  open(canvas: HTMLCanvasElement, name: string, connect: (name: string) => WebSocket, inspect: (result: InspectionReply) => void) {
+  open(canvas: HTMLCanvasElement, name: string, connect: (name: string) => WebSocket, inspect?: (result: InspectionReply) => void) {
     this.error = '';
     this.status = name ? 'Connecting…' : 'Waiting for a browser…';
     if (!name) {
@@ -145,13 +145,13 @@ export class BrowserStream {
             this.url = message.url;
             break;
           case 'inspection':
-            inspect(message);
+            inspect?.(message);
             break;
           case 'error':
             if (message.id === undefined) {
               this.error = message.message;
             } else {
-              inspect({ ...message, id: message.id });
+              inspect?.({ ...message, id: message.id });
             }
             break;
         }

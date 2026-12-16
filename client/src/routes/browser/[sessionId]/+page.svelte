@@ -5,15 +5,13 @@
   import { uploadImages } from '#lib/image-upload.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
+  import { openBrowserSocket, sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
 
   const sessionId = $derived(page.params.sessionId ?? '');
   const directory = $derived(sessionBrowsers.current?.sessionId === sessionId ? sessionBrowsers.current : undefined);
 
   function connect(name: string) {
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const query = new URLSearchParams({ clientId: connection.clientId, sessionId, name });
-    return new WebSocket(`${protocol}//${location.host}/ws/browser?${query}`, directory!.key);
+    return openBrowserSocket(directory!, name, 'viewer');
   }
 
   async function deliver(text: string, images: string[]) {

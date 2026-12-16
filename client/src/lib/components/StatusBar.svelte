@@ -21,6 +21,7 @@
   import DownloadInbox from './DownloadInbox.svelte';
   import BrowserLink from './BrowserLink.svelte';
 
+  let { browserPreview = false }: { browserPreview?: boolean } = $props();
   const rootId = $derived(sessionRegistry.viewedSessionId);
   const conversation = $derived(sessionRegistry.viewedConversation);
   const activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
@@ -156,6 +157,7 @@
         <GitBranchInfo desktop sessionId={rootId} childSessionId={activeChild?.sessionId} label={branchLabel} workspace={directoryName ?? undefined} />
       </div>
     {/if}
+    {#if !activeChild && !browserPreview}<BrowserLink />{/if}
     <Popover.Root bind:open={actionsOpen}>
       <Popover.Trigger class={icon} title="Session actions" aria-label="Session actions">
         <Ellipsis class="size-[17px]" />
@@ -179,7 +181,6 @@
           <FilePen class="size-4" /> Edit AGENTS.md
         </button>
         {#if downloads}<DownloadInbox />{/if}
-        {#if !activeChild}<BrowserLink />{/if}
         {#if update}
           <div class="px-2 py-1 text-xs" title={`${getAppName()} update: running ${update.currentVersion}, available ${update.latestVersion}`}>
             Running {update.currentVersion} → {update.latestVersion}

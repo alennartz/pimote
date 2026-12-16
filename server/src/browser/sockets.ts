@@ -39,7 +39,7 @@ export function browserSockets(clients: ClientRegistry) {
         };
         const timer = setInterval(check, 2000);
         ws.once('close', () => clearInterval(timer));
-        attachBrowser(ws, browserNamespace(sessionId), name);
+        attachBrowser(ws, browserNamespace(sessionId), name, query.get('mode') === 'preview');
       });
     },
     close() {

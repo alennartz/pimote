@@ -4,12 +4,12 @@ import type { Static } from 'typebox';
 import { WebSocket } from 'ws';
 import { inspect, pageEndpoint } from './inspection.js';
 import { browserEnv, listBrowsers } from './runtime.js';
-import { CliResponse, decode, StreamMessage, ViewerMessage } from './wire.js';
+import { CliResponse, decode, PreviewMessage, StreamMessage, ViewerMessage } from './wire.js';
 
 const run = promisify(execFile);
 type PickRequest = Extract<Static<typeof ViewerMessage>, { type: 'inspect' }>;
 
-export function attachBrowser(ws: WebSocket, namespace: string, name: string): void {
+export function attachBrowser(ws: WebSocket, namespace: string, name: string, preview = false): void {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   ws.once('error', () => ws.terminate());
@@ -40,7 +40,7 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string): v
     if (signal.aborted) {
       return;
     }
-    const stream = new WebSocket(`ws://127.0.0.1:${port}/?pacing=ack`, { handshakeTimeout: 3000 });
+    const stream = new WebSocket(`ws://127.0.0.1:${port}/?pacing=ack${preview ? '&maxFps=2' : ''}`, { handshakeTimeout: 3000 });
     signal.addEventListener('abort', () => stream.terminate(), { once: true });
     stream.once('error', () => ws.close(1011));
     stream.once('close', () => ws.close());
@@ -133,7 +133,7 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string): v
         return;
       }
       try {
-        const request = decode(ViewerMessage, data.toString());
+        const request = decode(preview ? PreviewMessage : ViewerMessage, data.toString());
         if (request) {
           switch (request.type) {
             case 'inspect':
@@ -157,6 +157,7 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string): v
                 }
               }
               break;
+            case 'config':
             case 'ack':
             case 'input_mouse':
             case 'input_keyboard':

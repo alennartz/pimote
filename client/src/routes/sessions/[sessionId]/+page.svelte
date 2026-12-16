@@ -5,6 +5,7 @@
   import InlineSelect from '#lib/components/InlineSelect.svelte';
   import PendingSteeringMessages from '#lib/components/PendingSteeringMessages.svelte';
   import InputBar from '#lib/components/InputBar.svelte';
+  import BrowserLink from '#lib/components/BrowserLink.svelte';
   import StatusBar from '#lib/components/StatusBar.svelte';
   import MobileRuntimeStatus from '#lib/components/MobileRuntimeStatus.svelte';
   import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
@@ -158,6 +159,7 @@
   });
 
   let statusBarWrapEl = $state<HTMLElement | null>(null);
+  let browserPreview = $state(false);
   let sessionFooterEl = $state<HTMLElement | null>(null);
 
   // Keep the desktop editor between the status bar and the shared footer.
@@ -169,6 +171,8 @@
     if (!column || !status || !footer) return;
     const root = document.documentElement;
     const update = () => {
+      const gutter = (column.clientWidth - footer.clientWidth) / 2;
+      browserPreview = gutter >= 126 + 2 * 10;
       const top = Math.ceil(status.getBoundingClientRect().bottom);
       const bottom = Math.max(Math.ceil(window.innerHeight - footer.getBoundingClientRect().top), 0);
       root.style.setProperty('--pimote-session-surface-top', `${top}px`);
@@ -221,7 +225,7 @@
   <div bind:this={sessionColumnEl} class="session-column relative flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
     {#if !isMobileViewport()}
       <div class="min-w-0 shrink-0" bind:this={statusBarWrapEl}>
-        <StatusBar />
+        <StatusBar {browserPreview} />
       </div>
     {/if}
     <div class={mobileEditorActive ? 'hidden' : 'contents'}>
@@ -272,6 +276,9 @@
           <InlineSelect />
         {/snippet}
       </InputBar>
+      {#if browserPreview && !isMobileViewport() && !sessionRegistry.viewedSubagentAttachment}
+        <div class="relative"><BrowserLink preview /></div>
+      {/if}
     </div>
     {#if draft}<div class="draft-space" aria-hidden="true"></div>{/if}
   </div>

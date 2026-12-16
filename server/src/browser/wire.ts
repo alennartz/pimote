@@ -46,8 +46,12 @@ export const StreamMessage = T.Union([
   T.Object({ type: T.Literal('tabs'), tabs: T.Array(T.Object({ tabId: text, targetId: optText, active: T.Boolean(), title: text, url: text })) }),
 ]);
 
+const ack = T.Object({ type: T.Literal('ack'), seq: T.Integer() });
+
+export const PreviewMessage = T.Union([ack, T.Object({ type: T.Literal('config'), maxFps: T.Union([T.Literal(2), T.Literal(5)]) })]);
+
 export const ViewerMessage = T.Union([
-  T.Object({ type: T.Literal('ack'), seq: T.Integer() }),
+  ack,
   T.Object({
     type: T.Literal('input_mouse'),
     ...point,
