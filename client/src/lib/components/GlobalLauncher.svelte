@@ -15,6 +15,9 @@
   import TaskSetupDialog from '#lib/workspaces/TaskSetupDialog.svelte';
   import TaskCleanup from '#lib/workspaces/TaskCleanup.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import type { LauncherContextRow } from '@pimote/shared';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { showHome } from '#lib/home/navigation.svelte.js';
   import { matchingApps } from './AppTiles.svelte';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
@@ -32,6 +35,7 @@
   const id = $props.id();
   const defaultTransport = createWsLauncherTransport();
   const controller = createLauncherSearch({
+    getContext: launcherContext,
     transport: { search: (params) => (transport ?? defaultTransport).search(params) },
     getCommands: () => getCommands?.() ?? getDefaultLauncherCommands(actions),
     debounceMs: untrack(() => debounceMs),
@@ -72,6 +76,19 @@
     { ignoreInputs: false },
   );
 
+  function launcherContext(): Array<LauncherContextRow> {
+    const current = sessionRegistry.viewed;
+    const { rows, archives } = rotation.snapshot;
+    const retiring = new Set(archives.flatMap((archive) => archive.sessionIds));
+    const context: Array<LauncherContextRow> = [];
+    if (current) context.push({ workspacePath: current.workspacePath, sessionId: current.sessionId, phase: 'current', since: 0 });
+    for (const { sessionId, workspacePath, phase, park, since } of rows) {
+      if (sessionId === current?.sessionId || !sessionRegistry.isActiveSession(sessionId)) continue;
+      context.push({ sessionId, workspacePath, phase: park || retiring.has(sessionId) ? 'parked' : phase, since });
+    }
+    return context;
+  }
+
   function launch(target: RotationLaunch) {
     operation = undefined;
     error = '';
@@ -84,7 +101,7 @@
     open = true;
     query = '';
     archived = false;
-    selected = -1;
+    selected = 0;
     workspace = undefined;
     controller.open(query, mode);
     if (global && serverCapabilities.apps) void appsStore.ensureLoaded();
@@ -124,15 +141,20 @@
 
   function search(value: string) {
     query = value;
-    selected = -1;
+    selected = value.trim() ? -1 : 0;
     error = '';
     if (list) list.scrollTop = 0;
     controller.setQuery(query);
   }
 
+  function narrow(prefix: string) {
+    search(prefix + snapshot.query.term);
+    input?.focus();
+  }
+
   function toggleArchive() {
     archived = !archived;
-    selected = -1;
+    selected = query.trim() ? -1 : 0;
     error = '';
     controller.open(query, mode, archived);
     void focusSearch();
@@ -330,7 +352,10 @@
               {:else if hit.kind === 'app'}<Grid />
               {:else}<Terminal />{/if}
               <span class="min-w-0 flex-1">
-                <span class="block truncate">{hit.title}</span>
+                <span class="flex items-baseline gap-2">
+                  <span class="truncate">{hit.title}</span>
+                  {#if hit.hint}<span class="text-muted-foreground ml-auto shrink-0 text-xs">{hit.hint}</span>{/if}
+                </span>
                 {#if hit.detail}<span class="text-muted-foreground block truncate text-xs" title={hit.kind === 'task' ? hit.task.primary : hit.detail}>{hit.detail}</span>{/if}
               </span>
               {#if hit.kind === 'command' && hit.command.shortcut}<span class="text-muted-foreground text-xs">
@@ -353,7 +378,11 @@
       {#if global}
         <footer class="text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t px-3 py-1.5 text-xs">
           <span class="max-md:hidden"><kbd>↑ ↓</kbd> select <kbd>↵</kbd> open <kbd>→</kbd> actions</span>
-          <span># workspaces · @ sessions · &gt; commands</span>
+          <span class="flex gap-2">
+            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('#')}># workspaces</button>
+            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('@')}>@ sessions</button>
+            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('>')}>&gt; commands</button>
+          </span>
           <button type="button" class="text-foreground ml-auto min-h-7 hover:underline max-md:min-h-10" aria-pressed={archived} disabled={busy} onclick={toggleArchive}>
             {archived ? 'Hide archived' : 'Include archived'}
           </button>

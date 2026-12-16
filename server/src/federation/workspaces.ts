@@ -6,11 +6,11 @@ import type {
   PimoteCommand,
   PimoteEvent,
   SearchLauncherCommand,
-  SearchLauncherResponseData,
   WorkspaceInfo,
 } from '../../../shared/dist/index.js';
 import { normalizeLauncherLimit, normalizeWindow } from '../workspace-search.js';
-import { aggregate, merge } from './catalog.js';
+import { launcherResponse } from '../workspace-launcher.js';
+import { aggregate, merge, mergeRanked } from './catalog.js';
 import type { ReadCatalog } from './catalog.js';
 import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
 import type { Origin, Reply, Request, Send } from './wire.js';
@@ -54,11 +54,16 @@ function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLaun
   const window = { offset: 0, limit: normalizeLauncherLimit(command.limit) };
   return aggregate(
     origins,
-    (origin) => read(origin, { ...command, query: searchOn(origin, command.query) }),
+    (origin) => {
+      const context = command.context
+        ?.filter((row) => originOf(row.workspacePath) === origin && originOf(row.sessionId) === origin)
+        .map(({ sessionId, workspacePath, phase, since }) => ({ sessionId: unqualify(origin, sessionId), workspacePath: unqualify(origin, workspacePath), phase, since }));
+      return read(origin, { ...command, query: searchOn(origin, command.query), context });
+    },
     (parts) =>
-      ({
-        workspaces: merge(parts, (data) => data.workspaces, window, qualifyWorkspace),
-        sessions: merge(
+      launcherResponse({
+        workspaces: mergeRanked(parts, (data) => data.workspaces, window, qualifyWorkspace),
+        sessions: mergeRanked(
           parts,
           (data) => data.sessions,
           window,
@@ -70,14 +75,14 @@ function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLaun
             ...(row.primary && { primary: qualifyPath(origin, row.primary) }),
           }),
         ),
-        tasks: merge(
+        tasks: mergeRanked(
           parts,
           (data) => data.tasks,
           window,
           (origin, row) => ({ ...taskHit(origin, row), path: qualifyPath(origin, row.path) }),
         ),
-        archivedTasks: merge(parts, (data) => data.archivedTasks, window, taskHit),
-      }) satisfies SearchLauncherResponseData,
+        archivedTasks: mergeRanked(parts, (data) => data.archivedTasks, window, taskHit),
+      }),
   );
 }
 

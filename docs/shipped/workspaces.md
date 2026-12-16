@@ -10,7 +10,9 @@ If you're not sure where to start, try asking Manager “How do I get my project
 
 **Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. The expanded session count includes closed, non-archived conversations too. Primary counts exclude task checkouts. The queue shows only your open sessions.
 
-**Mod+K** opens a separate launcher. Use **#** for workspaces, **@** for sessions, or **>** for commands. Selecting a session resumes it. Selecting a workspace starts a new session there. Use **Actions** or **→** to [start a task](tasks.md#start-a-task) instead.
+**Mod+K** opens the launcher with the first suggestion selected. From a session, your current workspace comes first, followed by its primary if you’re in a task. Primaries and tasks share one list, ranked by your rotation, recent activity, favorites and the number of non-archived sessions. Below it, sessions waiting for you come before recent history.
+
+Press **Enter** to start a new session in the selected workspace or resume a selected session. Use **Actions** or **→** on a workspace to [start a task](tasks.md#start-a-task) instead. Type **#** for more workspaces, **@** for more sessions, or **>** for commands. Typing a name prioritizes matches over suggestions.
 
 ## Discovery
 

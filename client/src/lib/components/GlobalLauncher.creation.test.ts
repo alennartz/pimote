@@ -33,7 +33,7 @@ vi.mock('#lib/stores/rotation.svelte.js', () => ({
   rotation: {
     readyRows: [],
     get snapshot() {
-      return { rows: [{ sessionId: session.sessionId, workspacePath: task.path, task }], tasks: [task] };
+      return { rows: [{ sessionId: session.sessionId, workspacePath: task.path, task, phase: 'waiting', since: 1 }], tasks: [task], archives: [] };
     },
   },
 }));
@@ -53,13 +53,24 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-async function launch(options: { workspaces?: Array<WorkspaceInfo>; error?: string; ready?: boolean; archived?: boolean; opening?: Promise<PimoteResponse> } = {}) {
+async function launch(
+  options: { workspaces?: Array<WorkspaceInfo>; workspaceOrder?: Array<string>; error?: string; ready?: boolean; archived?: boolean; opening?: Promise<PimoteResponse> } = {},
+) {
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     const ack = { id: 'ack', success: true };
     if (command.type === 'search_launcher') {
       const sessions = options.archived && !command.includeArchived ? [] : [{ ...session, archived: !!options.archived }];
       const archivedTasks = command.includeArchived ? [{ id: 'retired', name: 'Cache cleanup', primary: primary.path }] : [];
-      return { ...ack, data: { workspaces: options.workspaces ?? [primary], tasks: [{ ...task, ready: options.ready }], sessions, archivedTasks } };
+      return {
+        ...ack,
+        data: {
+          workspaceOrder: options.workspaceOrder,
+          workspaces: options.workspaces ?? [primary],
+          tasks: [{ ...task, ready: options.ready, unarchivedSessionCount: 2 }],
+          sessions,
+          archivedTasks,
+        },
+      };
     }
     if (command.type === 'open_session') {
       if (options.opening) {
@@ -122,6 +133,40 @@ function selected() {
 }
 
 describe('creating a session from the launcher', () => {
+  it('preselects the suggested task, steps into its primary and resumes the same order after clearing a search', async () => {
+    sessionRegistry.addSession(session.sessionId, task.path, task.name);
+    sessionRegistry.switchTo(session.sessionId);
+    const send = await launch({ workspaceOrder: [task.path, primary.path] });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', context: [expect.objectContaining({ workspacePath: task.path, phase: 'current' })] }));
+    expect(selected()).toContain(task.name);
+    expect(selected()).toContain('Current');
+    await key('ArrowDown');
+    expect(selected()).toContain(primary.path);
+    await key('ArrowRight');
+    expect(document.activeElement?.textContent).toContain('New task…');
+    await key('ArrowLeft');
+    expect(selected()).toContain(primary.path);
+    await query('pimote');
+    await query('');
+    expect(selected()).toContain(task.name);
+    await key('Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path }));
+  });
+
+  it('keeps sessions within a few arrows on opening and expands workspace suggestions with #', async () => {
+    const extra = Array.from({ length: 8 }, (_, i) => ({ ...primary, name: 'extra-' + i, path: '/extra/' + i }));
+    await launch({ workspaces: [primary, ...extra] });
+    expect(option(extra.at(-1)!.path)).toBeUndefined();
+    for (let i = 0; i < 4; i++) {
+      await key('ArrowDown');
+    }
+    expect(selected()).toContain(session.name);
+    button('# workspaces')!.click();
+    await vi.waitFor(() => expect(option(extra.at(-1)!.path)).toBeDefined());
+    expect(option(task.name)?.textContent).toContain('2 sessions');
+    expect(option(session.name)).toBeUndefined();
+  });
+
   it('starts directly in the primary, even when it supports isolated tasks', async () => {
     const send = await launch();
     await query('pimote');
@@ -134,7 +179,7 @@ describe('creating a session from the launcher', () => {
 
   it('keeps an incidental parent directory match after the named primary and its task', async () => {
     const api = { ...primary, name: 'API', path: '/tmp/pimote-demo/Api' };
-    await launch({ workspaces: [primary, api] });
+    await launch({ workspaces: [primary, api], workspaceOrder: [primary.path, task.path, api.path] });
     await query('PiMoTe');
     await key('ArrowDown');
     expect(selected()).toContain(primary.path);

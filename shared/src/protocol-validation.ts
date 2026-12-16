@@ -236,6 +236,9 @@ type _UnlistedEventType = AssertNever<Exclude<PimoteEvent['type'], (typeof event
 interface PimoteEnvelopeFields {
   action?: unknown;
   taskCapableOnly?: unknown;
+  context?: unknown;
+  phase?: unknown;
+  since?: unknown;
   id?: unknown;
   success?: unknown;
   error?: unknown;
@@ -264,13 +267,29 @@ function isEventType(value: unknown): value is PimoteEvent['type'] {
   return typeof value === 'string' && eventTypes.has(value);
 }
 
+function isLauncherContext(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (row: unknown) =>
+        isEnvelopeObject(row) &&
+        typeof row.workspacePath === 'string' &&
+        typeof row.sessionId === 'string' &&
+        typeof row.phase === 'string' &&
+        ['current', 'waiting', 'done', 'draft', 'working', 'parked'].includes(row.phase) &&
+        Number.isFinite(row.since),
+    )
+  );
+}
+
 /** Validate the command discriminator and routing fields before dispatch. */
 export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand {
   return (
     isEnvelopeObject(value) &&
     isCommandType(value.type) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
-    (value.type !== 'search_launcher' || value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') &&
+    (value.type !== 'search_launcher' ||
+      ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.sessionId === undefined || typeof value.sessionId === 'string')

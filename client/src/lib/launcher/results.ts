@@ -7,6 +7,7 @@ interface Row {
   heading: string;
   title: string;
   detail?: string;
+  hint?: string;
 }
 
 export type WorkspaceHit = Row & ({ kind: 'primary'; workspace: WorkspaceInfo } | { kind: 'task'; task: LauncherSnapshot['tasks'][number] });
@@ -20,39 +21,61 @@ export type LauncherHit =
         | { kind: 'archived'; task: LauncherSnapshot['archivedTasks'][number] }
       ));
 
-export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, apps: Array<AppInfo>): Array<LauncherHit> {
-  const rows: Array<LauncherHit> = [];
-  const paths: Array<WorkspaceHit> = [];
-  const term = snapshot.query.term.toLowerCase();
+function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<WorkspaceHit> {
+  const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New session' : 'Workspaces · New session';
+  const destinations = new Map<string, WorkspaceHit>();
+  function label(path: string, count?: number) {
+    if (path === snapshot.currentPath) {
+      return 'Current';
+    }
+    return count ? `${count} ${count === 1 ? 'session' : 'sessions'}` : undefined;
+  }
   for (const workspace of snapshot.workspaces) {
-    const pathOnly = snapshot.tasks.length > 0 && ![workspace.name, workspace.persona?.name, ...workspace.tags].some((value) => value?.toLowerCase().includes(term));
-    const group = pathOnly ? paths : rows;
-    group.push({
+    destinations.set(workspace.path, {
       kind: 'primary',
       workspace,
       key: `primary:${workspace.path}`,
-      heading: pathOnly ? 'Matching paths · New session' : mode === 'task' ? 'Primary workspaces · Isolated checkout' : 'Primary workspaces · New session',
+      heading,
+      hint: label(workspace.path, workspace.unarchivedSessionCount),
       title: workspace.persona?.name ?? workspace.name,
       detail: [workspace.path, workspace.archived && 'Archived'].filter(Boolean).join(' · '),
     });
   }
   for (const task of snapshot.tasks) {
-    rows.push({
+    destinations.set(task.path, {
       kind: 'task',
       task,
       key: `task:${task.id}`,
-      heading: 'Task workspaces · New session',
+      heading,
+      hint: label(task.path, task.unarchivedSessionCount),
       title: task.name,
       detail: `${task.primary.split('/').at(-1)} · ${task.ready ? 'Ready' : 'Task'}`,
     });
   }
-  rows.push(...paths);
-  for (const session of snapshot.sessions) {
+  const order = snapshot.workspaceOrder ?? destinations.keys();
+  const rows: Array<WorkspaceHit> = [];
+  for (const path of order) {
+    const hit = destinations.get(path);
+    if (hit) {
+      rows.push(hit);
+    }
+  }
+  return rows;
+}
+
+const phases = { current: 'Current', waiting: 'Waiting', done: 'Done', draft: 'Draft', working: 'Working', parked: 'Parked' };
+
+export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, apps: Array<AppInfo>): Array<LauncherHit> {
+  const suggestions = mode === 'global' && !snapshot.query.raw.trim() && !snapshot.includeArchived;
+  const workspaces = workspaceRows(snapshot, mode);
+  const rows: Array<LauncherHit> = suggestions ? workspaces.slice(0, 4) : workspaces;
+  for (const session of suggestions ? snapshot.sessions.slice(0, 3) : snapshot.sessions) {
     rows.push({
       kind: 'session',
       session,
       key: `session:${session.sessionId}`,
-      heading: 'Sessions',
+      heading: snapshot.includeArchived ? 'Sessions' : 'Sessions · Resume',
+      hint: session.phase && phases[session.phase],
       title: session.name?.trim() || session.firstMessage.trim() || session.sessionId,
       detail: session.taskArchived
         ? `${session.workspaceName} · Archived task · Show on Home`

@@ -850,6 +850,7 @@ export class WsHandler {
             query: typeof command.query === 'string' ? command.query : '',
             scope: command.scope,
             taskCapableOnly: command.taskCapableOnly,
+            context: command.context,
             limit: command.limit,
             includeArchived: command.includeArchived,
           });

@@ -19,11 +19,14 @@ import type {
   WorkspaceInfo,
   WorkspacesChangedEvent,
   LauncherSearchScope,
+  SearchLauncherCommand,
   LauncherSessionHit,
   SearchLauncherResponseData,
 } from '../../shared/dist/index.js';
 import { randomUUID } from 'node:crypto';
 import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
+import { launcherRanking, launcherResponse, launcherTaskRank } from './workspace-launcher.js';
+import type { RankedLauncher } from './workspace-launcher.js';
 import { rankTaskIndex } from './task-index.js';
 import { compareMatches, compareOrder, nameRank, normalizeLauncherLimit, normalizeWindow, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
 import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
@@ -101,21 +104,11 @@ export interface WorkspaceQueryResult {
   epoch: number;
 }
 
-export interface SearchLauncherRequest {
-  query: string;
-  taskCapableOnly?: boolean;
-  scope?: LauncherSearchScope;
-  limit?: number;
-  includeArchived?: boolean;
-}
+export type SearchLauncherRequest = Omit<SearchLauncherCommand, 'type' | 'id' | 'sessionId'>;
 
 export type SearchLauncherResult = SearchLauncherResponseData;
 
 export type { LauncherSessionHit };
-
-type RankedLauncher = {
-  [K in keyof SearchLauncherResult]: Array<Ranked<NonNullable<SearchLauncherResult[K]>[number]>>;
-};
 
 export type CatalogPage =
   | ({ type: 'list_workspaces' } & Omit<WorkspaceQueryResult, 'rows'> & { rows: Array<Ranked<WorkspaceInfo>> })
@@ -192,6 +185,8 @@ interface SessionSearchEntry {
 
 export interface SessionMetadata {
   readonly lastActivity: number;
+  readonly unarchivedActivity: number;
+  readonly unarchivedCount: number;
   readonly sessions: ReadonlyArray<SessionSearchEntry>;
 }
 
@@ -223,23 +218,24 @@ const ORPHAN_PIN_TTL_MS = 30 * 60_000;
 
 function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, archivedLookup: (path: string) => boolean): ReadonlyMap<string, SessionMetadata> {
   return new Map(
-    Array.from(summaries, ([path, sessions]) => [
-      path,
-      {
-        lastActivity: Math.max(0, ...sessions.map((session) => session.modified.getTime())),
-        sessions: sessions.map((session) => {
-          const nameLower = (session.name ?? '').toLowerCase();
-          const firstMessageLower = session.firstMessage.toLowerCase();
-          return {
-            summary: session,
-            nameLower,
-            firstMessageLower,
-            text: `${nameLower}\n${firstMessageLower}`,
-            archived: archivedLookup(session.path),
-          };
-        }),
-      },
-    ]),
+    Array.from(summaries, ([path, sessions]) => {
+      let lastActivity = 0;
+      let unarchivedActivity = 0;
+      let unarchivedCount = 0;
+      const entries = sessions.map((summary) => {
+        const nameLower = (summary.name ?? '').toLowerCase();
+        const firstMessageLower = summary.firstMessage.toLowerCase();
+        const archived = archivedLookup(summary.path);
+        const modified = summary.modified.getTime();
+        lastActivity = Math.max(lastActivity, modified);
+        if (!archived) {
+          unarchivedActivity = Math.max(unarchivedActivity, modified);
+          unarchivedCount++;
+        }
+        return { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
+      });
+      return [path, { lastActivity, unarchivedActivity, unarchivedCount, sessions: entries }];
+    }),
   );
 }
 
@@ -287,12 +283,12 @@ function workspaceDisplayName(row: WorkspaceInfo | LauncherTaskHit): string {
   return 'primary' in row ? row.name : (row.persona?.name ?? row.name);
 }
 
-function rankLauncherMatches<T extends WorkspaceInfo | LauncherTaskHit>(rows: Array<T>, score: (row: T) => number, limit: number, activity: (path: string) => number) {
+function rankLauncherMatches<T extends WorkspaceInfo | TaskWorkspace>(rows: Array<T>, score: (row: T) => number, limit: number, order: (row: T, rank: number) => OrderKey) {
   const matched = [];
   for (const row of rows) {
     const rank = score(row);
     if (rank) {
-      matched.push({ row, key: workspaceKey(row, rank, activity(row.path)) });
+      matched.push({ row, key: order(row, rank) });
     }
   }
   return matched.sort(compareMatches).slice(0, limit);
@@ -555,13 +551,7 @@ export class WorkspaceListing implements WorkspaceListingService {
   }
 
   async searchLauncher(req: SearchLauncherRequest): Promise<SearchLauncherResult> {
-    const { workspaces, sessions, tasks, archivedTasks } = await this.rankedLauncher(req);
-    return {
-      workspaces: workspaces.map(({ row }) => row),
-      sessions: sessions.map(({ row }) => row),
-      tasks: tasks?.map(({ row }) => row),
-      ...(archivedTasks && { archivedTasks: archivedTasks.map(({ row }) => row) }),
-    };
+    return launcherResponse(await this.rankedLauncher(req));
   }
 
   private async rankedLauncher(req: SearchLauncherRequest): Promise<RankedLauncher> {
@@ -572,7 +562,7 @@ export class WorkspaceListing implements WorkspaceListingService {
 
     const currentRows = await this.deps.listRows();
     this.scheduleRefresh(currentRows);
-    if (this.metadata.size === 0 && scope !== 'workspaces' && !req.taskCapableOnly) {
+    if (this.metadata.size === 0 && (!query || (scope !== 'workspaces' && !req.taskCapableOnly))) {
       await this.refreshPending;
     }
     const metadata = this.metadata;
@@ -582,9 +572,11 @@ export class WorkspaceListing implements WorkspaceListingService {
       rowsByPath.set(row.path, row);
     }
     const eligibleRows = [...rowsByPath.values()].filter((row) => (req.taskCapableOnly ? !row.archived && isTaskPrimary(row) : includeArchived || !row.archived));
+    const allTasks = this.deps.listTasks?.() ?? [];
+    const ranking = launcherRanking(req.context ?? [], allTasks, Date.now());
     const eligibleTasks = req.taskCapableOnly
       ? []
-      : (this.deps.listTasks?.() ?? []).filter((task) => {
+      : allTasks.filter((task) => {
           const primary = rowsByPath.get(task.primary);
           return primary && isTaskPrimary(primary) && (includeArchived || (!primary.archived && task.state !== 'archived'));
         });
@@ -594,25 +586,33 @@ export class WorkspaceListing implements WorkspaceListingService {
     let archivedTasks: RankedLauncher['archivedTasks'];
     if (scope !== 'sessions') {
       const activity = activityLookup(metadata, live);
+      const order = (row: WorkspaceInfo | TaskWorkspace, rank: number) => {
+        if (!query) {
+          return ranking.workspace(row, metadata.get(row.path));
+        }
+        return workspaceKey(row, 'primary' in row ? launcherTaskRank(row, query, rank) : rank, activity(row.path));
+      };
+      const counts = (path: string) => (query ? {} : { unarchivedSessionCount: metadata.get(path)?.unarchivedCount ?? 0 });
       if (scope === 'all' && includeArchived && !req.taskCapableOnly) {
         const retired = eligibleTasks.filter((task) => task.state === 'archived');
-        archivedTasks = rankLauncherMatches(retired, scoreTask, limit, activity).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
+        archivedTasks = rankLauncherMatches(retired, scoreTask, limit, order).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
       }
       const active = eligibleTasks.filter((task) => task.state !== 'archived');
-      tasks = rankLauncherMatches(active, scoreTask, limit, activity).map(({ key, row: { id, name, path, primary, state } }) => ({
+      tasks = rankLauncherMatches(active, scoreTask, limit, order).map(({ key, row: { id, name, path, primary, state } }) => ({
         key,
         row: {
           id,
           name,
           path,
           primary,
+          ...counts(path),
           ...(state === 'ready' && { ready: true }),
         },
       }));
-      workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), limit, activity).map(({ row, key }) => {
+      workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), limit, order).map(({ row, key }) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
-        return { key, row: lastActivity ? { ...copy, lastActivity } : copy };
+        return { key, row: { ...copy, ...counts(row.path), ...(lastActivity && { lastActivity }) } };
       });
       if (workspaces.length > 0) {
         const hits = workspaces.map(({ row }) => row);
@@ -656,7 +656,14 @@ export class WorkspaceListing implements WorkspaceListingService {
             archived: session.archived,
             ...(name !== undefined && { name }),
           };
-          candidates.push({ key: { rank, favorite: 0, activity: hit.modified, name: '', id }, row: hit });
+          if (query) {
+            candidates.push({ key: { rank, favorite: 0, activity: hit.modified, name: '', id }, row: hit });
+          } else {
+            const candidate = ranking.session(hit);
+            if (candidate.row.phase !== 'current' || scope === 'sessions') {
+              candidates.push(candidate);
+            }
+          }
         }
       }
       sessions = candidates.sort(compareMatches).slice(0, limit);

@@ -1,5 +1,5 @@
 import type { LauncherMode } from './rotation-launcher.js';
-import type { WorkspaceInfo, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
+import type { LauncherContextRow, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
 
 export type LauncherCategory = 'all' | 'workspaces' | 'sessions' | 'commands';
 export type LauncherPrefix = '>' | '@' | '#';
@@ -22,14 +22,24 @@ export interface LauncherCommand {
 }
 
 export interface LauncherSearchTransport {
-  search(params: { query: string; scope: LauncherSearchScope; limit: number; includeArchived?: boolean; taskCapableOnly?: boolean }): Promise<SearchLauncherResponseData>;
+  search(params: {
+    query: string;
+    scope: LauncherSearchScope;
+    limit: number;
+    context?: Array<LauncherContextRow>;
+    includeArchived?: boolean;
+    taskCapableOnly?: boolean;
+  }): Promise<SearchLauncherResponseData>;
 }
 
 export interface LauncherSnapshot {
   readonly query: ParsedLauncherQuery;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly workspaces: ReadonlyArray<WorkspaceInfo>;
+  readonly currentPath?: string;
+  readonly includeArchived?: boolean;
+  readonly workspaceOrder?: ReadonlyArray<string>;
+  readonly workspaces: SearchLauncherResponseData['workspaces'];
   readonly tasks: NonNullable<SearchLauncherResponseData['tasks']>;
   readonly archivedTasks: NonNullable<SearchLauncherResponseData['archivedTasks']>;
   readonly sessions: ReadonlyArray<LauncherSessionHit>;
@@ -38,6 +48,7 @@ export interface LauncherSnapshot {
 
 export interface CreateLauncherSearchOptions {
   readonly transport: LauncherSearchTransport;
+  readonly getContext?: () => Array<LauncherContextRow>;
   readonly getCommands: () => ReadonlyArray<LauncherCommand>;
   readonly debounceMs?: number;
   readonly limit?: number;

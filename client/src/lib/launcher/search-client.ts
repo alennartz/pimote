@@ -33,6 +33,7 @@ export function createWsLauncherTransport(): LauncherSearchTransport {
         throw new Error('Malformed search response');
       }
       return {
+        workspaceOrder: Array.isArray(data.workspaceOrder) ? data.workspaceOrder : undefined,
         workspaces: data.workspaces,
         sessions: data.sessions,
         tasks: Array.isArray(data.tasks) ? data.tasks : [],
@@ -49,6 +50,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
   let generation = 0;
   let mode: LauncherMode = 'global';
   let includeArchived = false;
+  let context: SearchLauncherCommand['context'];
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
@@ -71,6 +73,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         query: parsed.term,
         scope,
         limit,
+        ...(!parsed.term && context && { context }),
         ...(mode === 'task' && { taskCapableOnly: true }),
         ...(includeArchived && { includeArchived: true }),
       });
@@ -81,6 +84,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         ...snapshot,
         loading: false,
         error: null,
+        currentPath: context?.find((row) => row.phase === 'current')?.workspacePath,
+        includeArchived,
+        workspaceOrder: data.workspaceOrder,
         workspaces: scope === 'sessions' ? [] : mode === 'task' ? data.workspaces.filter((w) => !w.archived && w.taskCount !== undefined) : data.workspaces,
         tasks: scope === 'sessions' || mode === 'task' || mode === 'primary' ? [] : (data.tasks ?? []),
         archivedTasks: includeArchived && scope === 'all' ? (data.archivedTasks ?? []) : [],
@@ -129,6 +135,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
       return snapshot;
     },
     open(initialQuery = '', nextMode = 'global', archived = false) {
+      context = options.getContext?.();
       mode = nextMode;
       includeArchived = archived;
       updateQuery(initialQuery, true);

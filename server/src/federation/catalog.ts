@@ -77,9 +77,18 @@ export function merge<T, R>(
   { offset, limit }: { offset: number; limit: number },
   project: (origin: Origin, row: R) => R,
 ) {
+  return mergeRanked(parts, select, { offset, limit }, project).map(({ row }) => row);
+}
+
+export function mergeRanked<T, R>(
+  parts: Array<Part<T>>,
+  select: (data: T) => Array<Ranked<R>> | undefined,
+  { offset, limit }: { offset: number; limit: number },
+  project: (origin: Origin, row: R) => R,
+) {
   return parts
     .flatMap(({ origin, data }) => (select(data) ?? []).map(({ key, row }) => ({ origin, key, row })))
     .sort(compareMatches)
     .slice(offset, offset + limit)
-    .map(({ origin, row }) => project(origin, row));
+    .map(({ origin, row, key }) => ({ key, row: project(origin, row) }));
 }

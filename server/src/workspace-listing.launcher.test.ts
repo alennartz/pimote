@@ -131,6 +131,66 @@ describe('WorkspaceListing.taskIndex', () => {
 });
 
 describe('WorkspaceListing.searchLauncher contract', () => {
+  it('brings the current task and its primary into the window ahead of favorites and other queued work', async () => {
+    const primary = '/w/zeta';
+    const task: TaskWorkspace = { id: 'current', primary, path: '/tasks/z', name: 'Late', createdAt: 1, state: 'active', checkouts: [] };
+    const service = new WorkspaceListing({
+      ...fakeDeps({ rows: [row('/w/favorite', { favorite: true }), row('/w/waiting'), row(primary)] }),
+      listTasks: () => [task, { ...task, id: 'other', path: '/tasks/a', name: 'Early' }],
+    });
+    const context = [
+      { workspacePath: task.path, sessionId: 's', phase: 'current', since: 0 },
+      { workspacePath: '/w/waiting', sessionId: 'w', phase: 'waiting', since: 1 },
+    ] as const;
+    const result = await service.searchLauncher({ query: '', context: [...context], limit: 1 });
+    expect(result.workspaceOrder).toEqual([task.path, primary]);
+    expect((await service.searchLauncher({ query: '', context: [...context], taskCapableOnly: true, limit: 1 })).workspaceOrder).toEqual([primary]);
+    expect((await service.searchLauncher({ query: '', context: [...context], scope: 'workspaces' })).workspaceOrder?.slice(0, 3)).toEqual([task.path, primary, '/w/waiting']);
+  });
+
+  it('weighs non-archived history for both kinds of workspace without letting archived activity or a large backlog take over', async () => {
+    const task: TaskWorkspace = { id: 't', primary: '/w/app', path: '/tasks/t', name: 'Fix', createdAt: 1, state: 'active', checkouts: [] };
+    const recent = new Date().toISOString();
+    const service = new WorkspaceListing({
+      ...fakeDeps({
+        rows: [row('/w/app'), row('/w/old'), row('/w/retired'), row('/w/busy')],
+        summaries: {
+          '/w/app': [summary('a', recent)],
+          '/w/retired': [summary('archived', recent)],
+          '/w/old': Array.from({ length: 100 }, (_, i) => summary('old-' + i, '2020-01-01')),
+          '/w/busy': [summary('x', recent), summary('y', recent), summary('z', recent)],
+          [task.path]: [summary('one', recent), summary('two', recent), summary('hidden', recent)],
+        },
+        archived: ['/sessions/hidden.jsonl', '/sessions/archived.jsonl'],
+      }),
+      listTasks: () => [task],
+    });
+    const hits = await service.searchLauncher({ query: '', scope: 'workspaces' });
+    expect(hits.workspaceOrder).toEqual(['/w/busy', task.path, '/w/app', '/w/old', '/w/retired']);
+    expect(hits.tasks).toMatchObject([{ unarchivedSessionCount: 2 }]);
+    expect(hits.workspaces.at(-1)?.unarchivedSessionCount).toBe(0);
+  });
+
+  it('offers the next sessions in rotation order before recent history, skipping the current session and deferring parked work', async () => {
+    const rows = (['current', 'parked', 'draft', 'done', 'waiting', 'waiting'] as const).map((phase, i) => ({
+      phase,
+      workspacePath: '/w/' + i,
+      sessionId: 's' + i,
+      since: 10 - i,
+    }));
+    const service = new WorkspaceListing(
+      fakeDeps({
+        rows: rows.map(({ workspacePath }) => row(workspacePath)),
+        summaries: Object.fromEntries(rows.map(({ workspacePath, sessionId }, i) => [workspacePath, [summary(sessionId, '2026-01-0' + (7 - i))]])),
+      }),
+    );
+    const hits = await service.searchLauncher({ query: '', context: rows });
+    expect(hits.sessions.map((hit) => hit.sessionId)).toEqual(['s5', 's4', 's3', 's2', 's1']);
+    expect(hits.sessions[0].phase).toBe('waiting');
+    expect(hits.workspaceOrder?.[0]).toBe('/w/0');
+    expect(hits.workspaceOrder?.at(-1)).toBe('/w/1');
+  });
+
   it('ranks primary names above incidental root matches before paging and only fans out task matches from named owners or deliberate paths', async () => {
     const root = '/tmp/pimote-preview';
     const api = row(root + '/api', { favorite: true });
@@ -148,6 +208,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     });
     const hits = await service.searchLauncher({ query: 'Pimote', limit: 1 });
     expect(hits).toMatchObject({ workspaces: [{ path: app.path }], tasks: [{ id: 'b' }], sessions: [{ sessionId: 'web' }] });
+    expect((await service.searchLauncher({ query: 'Pimote' })).workspaceOrder?.slice(0, 3)).toEqual([app.path, root + '/tasks/b', root + '/pimote-next']);
     expect((await service.searchLauncher({ query: 'pimote-preview/api' })).tasks).toMatchObject([{ id: 'a' }]);
     const page = await service.query({ query: 'Pimote', limit: 5 });
     expect(page.rows.map((row) => row.name)).toEqual(['pimote', 'pimote-next', 'my-pimote', 'tools', 'web']);
@@ -352,7 +413,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(byFirstMessage.sessions[0].firstMessage).toBe('Investigate flaky CI timeout');
   });
 
-  it('ranks empty queries by recency/favorites and non-empty queries by prefix/name priority', async () => {
+  it('balances favorites and history on opening but gives explicit name matches priority when typing', async () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [row('/w/my-pimote-tools', { name: 'my-pimote-tools', favorite: true }), row('/w/pimote', { name: 'pimote' }), row('/w/zeta', { name: 'zeta' })],
@@ -367,9 +428,8 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     );
     await warm(service);
 
-    // Empty query: favorite workspace first, then most recent activity; sessions newest first.
     const empty = await service.searchLauncher({ query: '' });
-    expect(empty.workspaces.map((f) => f.path)).toEqual(['/w/my-pimote-tools', '/w/zeta', '/w/pimote']);
+    expect(empty.workspaces.map((f) => f.path)).toEqual(['/w/my-pimote-tools', '/w/pimote', '/w/zeta']);
     expect(empty.sessions.map((s) => s.sessionId)).toEqual(['s-latest', 's-msg-newer', 's-name-older']);
 
     // Non-empty workspace query: display-name prefix match ('pimote') beats substring match ('my-pimote-tools').

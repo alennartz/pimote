@@ -131,6 +131,20 @@ it('ranks by native primary name and session metadata, projects hub checkouts an
   expect(await service.command({ type: 'list_workspaces', query: path(remote.path) })).toMatchObject({ data: { workspaces: [{ path: path(remote.path) }] } });
 });
 
+it('keeps launch context on the originating server and combines task and primary paths after qualification', async () => {
+  const primary = row('app');
+  const checkout = task(primary.path);
+  const listingWithTask = () => listing([primary], { tasks: [checkout] });
+  const { service } = browser(listingWithTask(), listingWithTask());
+  const result = await service.command({
+    type: 'search_launcher',
+    query: '',
+    context: [{ workspacePath: path(checkout.path), sessionId: id('s'), phase: 'current', since: 0 }],
+    limit: 1,
+  });
+  expect(result).toMatchObject({ data: { workspaceOrder: [path(checkout.path), path(primary.path)] } });
+});
+
 it('orders deltas on one clock, retires lost origins and announces workspaces on reconnect', async () => {
   const { service, events, origins } = browser(listing([row('a')]), listing([row('a')]));
   const pending = service.command({ type: 'list_workspaces' });

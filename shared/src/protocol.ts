@@ -1,4 +1,4 @@
-import type { RotationAction, RotationEvent } from './rotation.js';
+import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
   AgentPath,
   SubagentBoard,
@@ -907,6 +907,13 @@ export interface RemoveHubMemberCommand extends CommandBase {
   memberPath: string;
 }
 
+export interface LauncherContextRow {
+  workspacePath: string;
+  sessionId: string;
+  phase: RotationPhase | 'current' | 'parked';
+  since: number;
+}
+
 export type LauncherSearchScope = 'all' | 'workspaces' | 'sessions';
 
 /** Search cached workspaces and session summaries for the global launcher without
@@ -914,6 +921,8 @@ export type LauncherSearchScope = 'all' | 'workspaces' | 'sessions';
 export interface SearchLauncherCommand extends CommandBase {
   type: 'search_launcher';
   query: string;
+  /** Snapshot at launch, only for empty searches. */
+  context?: Array<LauncherContextRow>;
   /** Only primary destinations for task creation, filtered before limiting. */
   taskCapableOnly?: boolean;
   /** Narrow server search when a category prefix is active. Default 'all'. */
@@ -934,16 +943,19 @@ export interface LauncherSessionHit {
   workspaceName: string;
   name?: string;
   firstMessage: string;
+  phase?: LauncherContextRow['phase'];
   /** Epoch ms from session summary modification time. */
   modified: number;
   archived: boolean;
 }
 
 export interface SearchLauncherResponseData {
+  /** Primary and task paths in combined relevance order. */
+  workspaceOrder?: Array<string>;
   /** Read-only results for Home; never offered as new-session destinations. */
   archivedTasks?: Array<{ id: string; name: string; primary: string }>;
-  tasks?: Array<{ id: string; name: string; path: string; primary: string; ready?: boolean }>;
-  workspaces: Array<WorkspaceInfo>;
+  tasks?: Array<{ id: string; name: string; path: string; primary: string; ready?: boolean; unarchivedSessionCount?: number }>;
+  workspaces: Array<WorkspaceInfo & { unarchivedSessionCount?: number }>;
   sessions: Array<LauncherSessionHit>;
 }
 
