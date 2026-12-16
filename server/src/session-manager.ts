@@ -57,6 +57,7 @@ import { getGitBranch } from './git-branch.js';
 import { makeSessionMeta } from './session-usage.js';
 import { LoginOrchestrator } from './login-orchestrator.js';
 import { createVoiceExtension } from './voice/index.js';
+import { createSessionMessageExtension } from './session-message.js';
 import { createSessionResumeExtension } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { createManagerDiscoveryExtension, loadManagerExtension } from './manager/attachment.js';
@@ -1565,6 +1566,10 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
+          createSessionMessageExtension(sessionManager, (id) => {
+            const slot = this.sessions.get(id);
+            return slot && !lifecycleStateFor(slot).active ? slot.sessionSurface : undefined;
+          }),
           ...managerTools,
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's

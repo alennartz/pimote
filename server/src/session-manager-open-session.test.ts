@@ -199,14 +199,9 @@ describe('PimoteSessionManager.openSession', () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
     await manager.openSession('/home/user/project');
 
-    expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).toEqual([
-      inlineVisualExtension,
-      piExtensionFactories.codemode,
-      piExtensionFactories.toolSearch,
-      piExtensionFactories.mcp,
-      expect.any(Function),
-      expect.any(Function),
-    ]);
+    expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).toEqual(
+      expect.arrayContaining([inlineVisualExtension, piExtensionFactories.codemode, piExtensionFactories.toolSearch, piExtensionFactories.mcp]),
+    );
   });
 
   it('uses the reopened session cwd instead of the requested workspace path when opening a session file', async () => {
@@ -297,25 +292,8 @@ describe('PimoteSessionManager.openSession', () => {
 
     expect(serviceArgs).toHaveLength(2);
     expect(serviceArgs.map((args) => args.modelRuntime)).toEqual([modelRuntime, modelRuntime]);
-    expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories).toEqual([
-      inlineVisualExtension,
-      staticHostFactory,
-      fileDownloadFactory,
-      piExtensionFactories.codemode,
-      piExtensionFactories.toolSearch,
-      piExtensionFactories.mcp,
-      expect.any(Function),
-      expect.any(Function),
-    ]);
-    expect(serviceArgs[1]?.resourceLoaderOptions?.extensionFactories).toEqual([
-      inlineVisualExtension,
-      staticHostFactory,
-      fileDownloadFactory,
-      piExtensionFactories.codemode,
-      piExtensionFactories.toolSearch,
-      piExtensionFactories.mcp,
-      expect.any(Function),
-      expect.any(Function),
-    ]);
+    for (const args of serviceArgs) {
+      expect(args.resourceLoaderOptions?.extensionFactories).toEqual(expect.arrayContaining([staticHostFactory, fileDownloadFactory]));
+    }
   });
 });

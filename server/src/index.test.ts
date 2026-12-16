@@ -896,9 +896,10 @@ describe('main — manager toolset port wiring', () => {
     await expect(ask.execute('blank', { message: '  ' })).rejects.toThrow(/blank/);
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
 
-    const result = await ask.execute('send', { message: '  Find my last release session.  ' });
+    const sessionManager = { getSessionId: () => 'origin-1', getSessionName: () => 'Release planning' };
+    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, { sessionManager });
     expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
-    expect(prompt).toHaveBeenCalledExactlyOnceWith('Find my last release session.');
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
     expect(result.structuredContent).toEqual({ sessionId: 'manager-1', url: '/sessions/manager-1' });
     expect(result.details).toEqual({ sessionId: 'manager-1' });
   });

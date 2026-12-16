@@ -166,9 +166,15 @@ The transcript shows the script as Pi writes it. When the script runs, each tool
 
 After a session reopens from its file, the call summaries remain. The individual calls no longer expand.
 
+## Message another session
+
+Give your agent the ID of another open session on the same server. Any root session, including the Manager, can use `pimote_send_message { sessionId, message }`. Only the Manager can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
+
+The message shows the sending session’s name (if set) and ID in the recipient’s transcript. It starts a turn when idle or queues a follow-up during a run. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to a closed session fails.
+
 ## Ask the Manager
 
-Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The original agent does not wait for or receive a reply. The Manager session follows the usual rotation and archive rules.
+Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` while that session is open. Replies are not automatic. The Manager session follows the usual rotation and archive rules.
 
 ## Start, resume, archive
 

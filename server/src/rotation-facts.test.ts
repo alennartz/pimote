@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage } from '@earendil-works/pi-ai';
+import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { parseConfig } from './config.js';
@@ -51,6 +51,45 @@ async function openRoot(sessionDoneCriteria?: string) {
   await slot.session.setModel(faux.getModel());
   return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store };
 }
+
+it('starts a Done root, queues a second session message, and never reopens a closed recipient', async () => {
+  const { cwd, facts, manager, slot, faux, id } = await openRoot();
+  const senderId = await manager.openSession(cwd);
+  const sender = manager.getSlot(senderId)!.session;
+  sender.setSessionName('Review');
+  const send = (sessionId: string, message: string) => sender.state.tools.find((tool) => tool.name === 'pimote_send_message')!.execute('send', { sessionId, message });
+  faux.setResponses([declareDone(), fauxAssistantMessage('Finished.')]);
+  await slot.session.prompt('Finish.');
+  await slot.session.waitForIdle();
+  expect(facts.get(id)?.phase).toBe('done');
+
+  const release = Promise.withResolvers<void>();
+  faux.setResponses([
+    async () => {
+      await release.promise;
+      return fauxAssistantMessage('Checking.');
+    },
+    fauxAssistantMessage('Checked both.'),
+  ]);
+  try {
+    await expect(send(id, 'Check the build.')).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
+    expect(facts.get(id)?.phase).toBe('working');
+    await expect(send(id, 'And the tests.')).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'queued' } });
+  } finally {
+    release.resolve();
+    await slot.session.waitForIdle();
+  }
+  const messages = (await slot.sessionSurface!.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content));
+  expect(messages.slice(1)).toEqual([expect.stringContaining('Check the build.'), expect.stringContaining('And the tests.')]);
+  for (const message of messages.slice(1)) {
+    expect(message).toContain(senderId);
+    expect(message).toContain('Review');
+  }
+  await expect(send(senderId, 'Loop')).rejects.toThrow(/own session/);
+  await manager.closeSession(id);
+  await expect(send(id, 'One more thing.')).rejects.toThrow(/not open/);
+  expect(manager.getSlot(id)).toBeNull();
+});
 
 it('archives only the requested follow-up on a clean idle, even without another Done declaration', async () => {
   const { facts, manager, slot, faux, id } = await openRoot();
