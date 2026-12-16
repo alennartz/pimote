@@ -134,13 +134,17 @@ describe('WorkspaceListing.searchLauncher contract', () => {
   it('brings the current task and its primary into the window ahead of favorites and other queued work', async () => {
     const primary = '/w/zeta';
     const task: TaskWorkspace = { id: 'current', primary, path: '/tasks/z', name: 'Late', createdAt: 1, state: 'active', checkouts: [] };
+    const recent = new Date().toISOString();
     const service = new WorkspaceListing({
-      ...fakeDeps({ rows: [row('/w/favorite', { favorite: true }), row('/w/waiting'), row(primary)] }),
+      ...fakeDeps({
+        rows: [row('/w/favorite', { favorite: true }), row('/w/waiting'), row(primary)],
+        summaries: { '/w/waiting': Array.from({ length: 12 }, (_, i) => summary('w' + i, recent)) },
+      }),
       listTasks: () => [task, { ...task, id: 'other', path: '/tasks/a', name: 'Early' }],
     });
     const context = [
       { workspacePath: task.path, sessionId: 's', phase: 'current', since: 0 },
-      { workspacePath: '/w/waiting', sessionId: 'w', phase: 'waiting', since: 1 },
+      { workspacePath: '/w/waiting', sessionId: 'w0', phase: 'waiting', since: 1 },
     ] as const;
     const result = await service.searchLauncher({ query: '', context: [...context], limit: 1 });
     expect(result.workspaceOrder).toEqual([task.path, primary]);
@@ -173,8 +177,33 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(hits.sessions.some((hit) => hit.archived)).toBe(false);
   });
 
-  it('offers the next sessions in rotation order before recent history, skipping the current session and deferring parked work', async () => {
-    const rows = (['current', 'parked', 'draft', 'done', 'waiting', 'waiting'] as const).map((phase, i) => ({
+  it('puts frequent use today above stale done work, but a busy week ago below one session today', async () => {
+    const today = new Date().toISOString();
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const service = new WorkspaceListing(
+      fakeDeps({
+        rows: ['waiting', 'busy', 'done', 'once', 'past'].map((name) => row('/w/' + name)),
+        summaries: {
+          '/w/waiting': [summary('waiting', '2020-01-01')],
+          '/w/done': [summary('done', '2020-01-01')],
+          '/w/busy': Array.from({ length: 40 }, (_, i) => summary('new-' + i, today)),
+          '/w/once': [summary('once', today)],
+          '/w/past': Array.from({ length: 40 }, (_, i) => summary('past-' + i, lastWeek)),
+        },
+      }),
+    );
+    const hits = await service.searchLauncher({
+      query: '',
+      context: [
+        { workspacePath: '/w/waiting', sessionId: 'waiting', phase: 'waiting', since: 1 },
+        { workspacePath: '/w/done', sessionId: 'done', phase: 'done', since: 1 },
+      ],
+    });
+    expect(hits.workspaceOrder).toEqual(['/w/waiting', '/w/busy', '/w/done', '/w/once', '/w/past']);
+  });
+
+  it('ranks parked work below working but above ordinary history for both workspaces and sessions', async () => {
+    const rows = (['current', 'parked', 'draft', 'done', 'waiting', 'waiting', 'working'] as const).map((phase, i) => ({
       phase,
       workspacePath: '/w/' + i,
       sessionId: 's' + i,
@@ -182,15 +211,18 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     }));
     const service = new WorkspaceListing(
       fakeDeps({
-        rows: rows.map(({ workspacePath }) => row(workspacePath)),
-        summaries: Object.fromEntries(rows.map(({ workspacePath, sessionId }, i) => [workspacePath, [summary(sessionId, '2026-01-0' + (7 - i))]])),
+        rows: [...rows.map(({ workspacePath }) => row(workspacePath)), row('/w/history')],
+        summaries: {
+          ...Object.fromEntries(rows.map(({ workspacePath, sessionId }) => [workspacePath, [summary(sessionId, '2026-01-01')]])),
+          '/w/history': [summary('history', '2026-01-02')],
+        },
       }),
     );
     const hits = await service.searchLauncher({ query: '', context: rows });
-    expect(hits.sessions.map((hit) => hit.sessionId)).toEqual(['s5', 's4', 's3', 's2', 's1']);
+    expect(hits.sessions.map((hit) => hit.sessionId)).toEqual(['s5', 's4', 's3', 's2', 's6', 's1', 'history']);
     expect(hits.sessions[0].phase).toBe('waiting');
     expect(hits.workspaceOrder?.[0]).toBe('/w/0');
-    expect(hits.workspaceOrder?.at(-1)).toBe('/w/1');
+    expect(hits.workspaceOrder?.slice(-3)).toEqual(['/w/6', '/w/1', '/w/history']);
   });
 
   it('ranks primary names above incidental root matches before paging and only fans out task matches from named owners or deliberate paths', async () => {

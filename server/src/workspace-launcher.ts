@@ -18,7 +18,8 @@ export function launcherResponse({ workspaces, tasks, sessions, archivedTasks }:
   };
 }
 
-const priority = { current: 200, waiting: 90, done: 60, draft: 36, working: 24, parked: -40 };
+// A waiting favorite with maximum activity can reach 181.
+const priority = { current: 200, parent: 190, waiting: 90, done: 60, draft: 36, working: 24, parked: 10 };
 
 export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, tasks: ReadonlyArray<TaskWorkspace>, now: number) {
   const current = context.find((row) => row.phase === 'current')?.workspacePath;
@@ -31,6 +32,17 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
 
   const ageDays = (timestamp: number) => Math.max(0, now - timestamp) / 86_400_000;
 
+  function activityScore(activity: number, metadata: SessionMetadata | undefined): number {
+    // Each session's weight halves every two weeks, regardless of archive state.
+    let weightedCount = 0;
+    for (const { summary } of metadata?.sessions ?? []) {
+      weightedCount += 2 ** (-ageDays(summary.modified.getTime()) / 14);
+    }
+    const frequency = weightedCount / (2 + weightedCount);
+    const recency = activity ? 1 / (1 + ageDays(activity) / 3) : 0;
+    return 18 * recency + 12 * frequency + 45 * recency * frequency;
+  }
+
   function workspace(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined): OrderKey {
     const task = 'primary' in row;
     const activity = Math.max(metadata?.lastActivity ?? 0, task ? row.createdAt : 0);
@@ -40,19 +52,12 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
       return { ...key, rank: priority.current };
     }
     if (row.path === parent) {
-      return { ...key, rank: 150 };
+      return { ...key, rank: priority.parent };
     }
 
-    // Each session's weight halves every two weeks, regardless of archive state.
-    let frequency = 0;
-    for (const { summary } of metadata?.sessions ?? []) {
-      frequency += 2 ** (-ageDays(summary.modified.getTime()) / 14);
-    }
-    const volume = (12 * frequency) / (2 + frequency);
-    const recent = activity ? 18 / (1 + ageDays(activity) / 3) : 0;
     const sibling = task && row.primary === (parent ?? current);
     const unavailable = !task && (row.archived || row.missing);
-    const rank = (byPath.get(row.path) ?? 0) + volume + recent + favorite * 16 + Number(sibling) * 12 - Number(unavailable) * 150;
+    const rank = (byPath.get(row.path) ?? 0) + activityScore(activity, metadata) + favorite * 16 + Number(sibling) * 12 - Number(unavailable) * 150;
     return { ...key, rank };
   }
 
@@ -67,7 +72,8 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
     if (entry && (phase === 'waiting' || phase === 'done' || phase === 'draft')) {
       return { row, key: { ...key, rank: priority[phase], activity: -entry.since } };
     }
-    return { row, key: { ...key, rank: phase === 'parked' ? -1 : Number(hit.workspacePath === current) } };
+    const rank = phase === 'working' || phase === 'parked' ? priority[phase] : Number(hit.workspacePath === current);
+    return { row, key: { ...key, rank } };
   }
 
   return { workspace, session };
