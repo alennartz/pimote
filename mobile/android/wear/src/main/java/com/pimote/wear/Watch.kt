@@ -29,6 +29,7 @@ data class Item(
     val deferred: Boolean = false,
     val previous: String? = null,
     val details: SessionDetails = SessionDetails(),
+    val visuals: Map<String, String> = emptyMap(),
 )
 
 sealed interface Page {

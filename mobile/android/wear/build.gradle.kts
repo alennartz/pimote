@@ -30,6 +30,11 @@ android {
 dependencies {
     implementation("androidx.wear:wear-phone-interactions:1.1.1")
     implementation(project(":client"))
+    val commonmark = "0.33.0"
+    implementation("org.commonmark:commonmark:$commonmark")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:$commonmark")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:$commonmark")
+    implementation("org.commonmark:commonmark-ext-task-list-items:$commonmark")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation(platform("androidx.compose:compose-bom:2026.04.01"))
     implementation("androidx.activity:activity-compose:1.13.0")

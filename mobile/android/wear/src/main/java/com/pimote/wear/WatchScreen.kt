@@ -45,13 +45,16 @@ fun WatchScreen(watch: Watch) {
                         signingOut = false
                         watch.signOut()
                     }
-                    state.offline || page is Page.Offline -> WatchList(state.notice, PrimaryAction("Retry", run = watch::retry)) {
+                    state.offline || page is Page.Offline -> {
                         val item = (page as? Page.Queue)?.item
-                        if (item == null) heading("Can’t connect", "Pimote") else {
-                            heading(item.title ?: item.workspace)
-                            message(item.text)
+                        val message = item?.let { rememberMessage(it.text, it.visuals) }
+                        WatchList(state.notice, PrimaryAction("Retry", run = watch::retry)) {
+                            if (item == null) heading("Can’t connect", "Pimote") else {
+                                heading(item.title ?: item.workspace)
+                                message?.invoke(this)
+                            }
+                            command("Sign out", Tone.Quiet) { signingOut = true }
                         }
-                        command("Sign out", Tone.Quiet) { signingOut = true }
                     }
                     page is Page.Queue -> Queue(
                         watch, page, state.notice,
@@ -112,10 +115,11 @@ private fun Queue(
                 act(Action.Archive)
             }
             reading && current.previous != null -> {
+                val previous = rememberMessage(current.previous.ifBlank { "No previous message." })
                 BackHandler { reading = false }
                 WatchList(primary = PrimaryAction("Back") { reading = false }) {
                     heading("Your last message", current.workspace)
-                    message(current.previous.ifBlank { "No previous message." })
+                    previous()
                 }
             }
             details -> SessionDetailsScreen(current) { details = false }
@@ -133,6 +137,7 @@ private fun Queue(
                 }
             }
             else -> key(current.deferred) {
+                val message = rememberMessage(current.text, current.visuals)
                 val inlineArchive = current.done && current.canArchive
                 val primary = when {
                     current.canReply -> null
@@ -143,7 +148,9 @@ private fun Queue(
                 }
                 WatchList(notice, primary) {
                     counts(page.summary, current.done)
-                    session(current, act) { reply(current.key, true) }
+                    heading(current.title ?: current.key.sessionId.take(8), current.workspace)
+                    message()
+                    sessionActions(current, act) { reply(current.key, true) }
                     when {
                         inlineArchive && current.canPark -> item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -176,16 +183,16 @@ private fun Tool(icon: Int, label: String, run: () -> Unit) {
     }
 }
 
-private fun TransformingLazyColumnScope.session(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
-    heading(item.title ?: item.key.sessionId.take(8), item.workspace)
-    message(item.text)
+private fun TransformingLazyColumnScope.sessionActions(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
     if (item.canReply) item {
         ActionButton(PrimaryAction(if (item.options.isEmpty()) "Reply" else "Answer", voice = true, run = dictate))
     }
     if (item.deferred) command("Read more") { act(Action.Expand) }
     item.options.forEachIndexed { index, option ->
         val label = if (option.length > 140) {
-            message("${index + 1}. $option")
+            val text = "${index + 1}. $option"
+            val ranges = readingRanges(text)
+            items(ranges.size) { Text(text.substring(ranges[it]), style = MaterialTheme.typography.bodyLarge) }
             "Choose ${index + 1}"
         } else option
         command(label, Tone.Choice) { act(Action.Choose(index)) }

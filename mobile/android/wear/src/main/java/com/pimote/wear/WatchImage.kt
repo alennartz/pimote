@@ -75,7 +75,7 @@ internal fun WatchImage(source: String, alt: String) = key(source) {
     }
 }
 
-private val imageRef = Regex("/i/[0-9a-f]{64}")
+internal val imageRef = Regex("/i/[0-9a-f]{64}")
 private const val MAX_BYTES = 3L * 1024 * 1024
 private const val MAX_EDGE = 512
 

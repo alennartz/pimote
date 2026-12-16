@@ -22,9 +22,13 @@ private fun previousQuery(role: String) = JSONObject()
 private fun JSONObject.message(id: String?) = getJSONArray("entries").objects()
     .firstOrNull { it.string("id") == id }?.optJSONObject("message")
 
-private fun JSONObject.text() = getJSONArray("content").objects()
-    .filter { it.string("type") == "text" }
-    .mapNotNull { it.string("text") }.joinToString("\n").trim()
+private fun JSONObject.text() = getJSONArray("content").objects().mapNotNull { part ->
+    when (part.string("type")) {
+        "text" -> part.string("text")
+        "image" -> part.optJSONObject("image")?.string("url")?.takeIf(imageRef::matches)?.let { "\n![]($it)\n" }
+        else -> null
+    }
+}.joinToString("\n").trim('\r', '\n')
     .ifEmpty { string("errorMessage").orEmpty() }
 
 private fun JSONObject.details(): SessionDetails {
@@ -45,6 +49,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
     private var attached: Row? = null
     private var baseline: JSONObject? = null
     private var meta = SessionDetails()
+    private var visuals = emptyMap<String, String>()
     private var costBands = meta.costBands
     private var primaries = emptyMap<String, String>()
     private val dialogs = linkedMapOf<String, JSONObject>()
@@ -124,6 +129,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
         attached = null
         baseline = null
         meta = SessionDetails()
+        visuals = emptyMap()
         dialogs.clear()
         wire = connect(::event)
         invalidations.trySend(Unit)
@@ -149,6 +155,12 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
                     val leaf = sync.string("leafId")
                     unanswered = previousUser(row.id, leaf, null) != previousUser(row.id, leaf, anchor)
                 }
+                if (!unanswered && dialogs.isEmpty() && anchor != null && window.optBoolean("hasOlder")) {
+                    val text = window.message(anchor)?.text().orEmpty()
+                    if (chartReference.containsMatchIn(text)) {
+                        visuals = recentVisuals(row.id, sync.string("leafId"), anchor)
+                    }
+                }
             } catch (e: CommandRejected) {
                 baseline = null
                 throw e
@@ -157,7 +169,30 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             }
         }
         if (baseline == null) throw CommandRejected()
-        return current(row).copy(details = meta.copy(primary = primaries[row.path], costBands = costBands))
+        return current(row).copy(details = meta.copy(primary = primaries[row.path], costBands = costBands), visuals = visuals)
+    }
+
+    // Embedded charts reference a prior tool result, outside the one-reply watch window.
+    private suspend fun recentVisuals(session: String, leaf: String?, anchor: String): Map<String, String> {
+        val window = try {
+            wire.request("get_transcript_window", session) {
+                put("query", JSONObject().put("leafId", leaf).put("count", 8).put("maxBytes", 64 * 1024)
+                    .put("anchor", JSONObject().put("kind", "before").put("entryId", anchor)))
+            }
+        } catch (_: CommandRejected) {
+            return emptyMap()
+        }
+        return buildMap {
+            for (entry in window.getJSONArray("entries").objects()) {
+                val content = entry.optJSONObject("message")?.optJSONArray("content") ?: continue
+                for (part in content.objects()) {
+                    if (part.string("type") != "tool_result" || part.string("toolName") != "pimote_render" || part.optBoolean("isError")) continue
+                    val data = part.optJSONObject("data") ?: continue
+                    val ref = data.string("ref") ?: continue
+                    data.optJSONObject("visual")?.let { put(ref, it.toString()) }
+                }
+            }
+        }
     }
 
     private fun matches(row: Row) = !invalid && attached?.copy(taskToken = row.taskToken) == row

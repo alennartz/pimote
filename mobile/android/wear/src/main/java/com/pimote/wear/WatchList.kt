@@ -27,7 +27,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -125,34 +124,6 @@ internal fun TransformingLazyColumnScope.heading(title: String, eyebrow: String?
         Text(
             title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
             maxLines = 3, overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-private fun readingBlocks(text: String) = buildList {
-    for (paragraph in text.splitToSequence("\n\n")) {
-        if (paragraph.isBlank()) continue
-        var start = 0
-        while (paragraph.length - start > 512) {
-            val limit = start + 512
-            val end = (limit downTo limit - 128).firstOrNull { paragraph[it - 1].isWhitespace() }
-                ?: if (paragraph[limit].isLowSurrogate()) limit - 1 else limit
-            add(paragraph.substring(start, end))
-            start = end
-        }
-        add(paragraph.substring(start))
-    }
-}
-
-internal fun TransformingLazyColumnScope.message(text: String) {
-    val paragraphs = readingBlocks(text)
-    items(paragraphs.size) { index ->
-        Text(
-            paragraphs[index],
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            lineHeight = 20.sp,
-            textAlign = if (text.length < 60) TextAlign.Center else TextAlign.Start,
         )
     }
 }

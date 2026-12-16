@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -90,6 +91,20 @@ class SessionTest {
         assertEquals(1, server.connections)
     }
 
+    @Test fun `referenced chart and attached image follow the reply, not the next session`() = runTest {
+        val server = Server().apply {
+            assistantText = "```chart\n{\"ref\":\"123456abcdef\"}\n```"
+            imageUrl = "/i/" + "a".repeat(64)
+        }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val rows = remote.rotation()
+        val item = remote.open(rows.last())
+        assertEquals("Builds", JSONObject(item.visuals.getValue("123456abcdef")).getString("title"))
+        val image = parseMessage(item.text).filterIsInstance<ReadingBlock.Picture>().single()
+        assertEquals("/i/" + "a".repeat(64), image.source)
+        assertTrue(remote.open(rows.first()).visuals.isEmpty())
+    }
+
     @Test fun `a rotation change while dictating prevents the reply from becoming a steer`() = runTest {
         val server = Server()
         val remote = sessions(backgroundScope, server, "https://example.org", "alex")
@@ -165,6 +180,7 @@ class SessionTest {
 
     private class Server : WsTransport {
         var assistantText = "Implemented"
+        var imageUrl: String? = null
         var newer = false
         var connections = 0
         lateinit var push: (String) -> Unit
@@ -194,8 +210,12 @@ class SessionTest {
                         val window = command.getJSONObject("transcript").getJSONObject("initial")
                         assertEquals(1, window.getInt("count"))
                         assertEquals("assistant", window.getJSONObject("anchor").getString("role"))
-                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","hasNewer":$newer,"entries":[
-                            {"id":"msg","message":{"role":"assistant","deferred":true,"content":[{"type":"text","text":"$assistantText"}]}},
+                        val content = JSONArray().put(JSONObject().put("type", "text").put("text", assistantText))
+                        imageUrl?.let {
+                            content.put(JSONObject().put("type", "image").put("image", JSONObject().put("url", it)))
+                        }
+                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","hasOlder":true,"hasNewer":$newer,"entries":[
+                            {"id":"msg","message":{"role":"assistant","deferred":true,"content":$content}},
                             {"id":"tail","message":{"role":"toolResult","content":[{"type":"text","text":"tool"}]}}
                         ]}}""")
                         if (session == "s") emit("""{"type":"event_batch","events":[{"type":"extension_ui_request","sessionId":"s","requestId":"ask","method":"$method","question":{"voteCount":0},"title":"Where?","options":["North","South"],"allowCustomAnswer":true}]}""")
@@ -204,8 +224,11 @@ class SessionTest {
                         }"""))
                     }
                     "get_transcript_window" -> {
-                        val before = command.getJSONObject("query").getJSONObject("anchor").has("entryId")
-                        JSONObject().put("anchorId", if (before) "old-user" else "new-user")
+                        val anchor = command.getJSONObject("query").getJSONObject("anchor")
+                        if (anchor.getString("kind") == "before") {
+                            JSONObject("""{"entries":[{"message":{"content":[{"type":"tool_result","toolName":"pimote_render",
+                                "data":{"ref":"123456abcdef","visual":{"title":"Builds","type":"metrics","items":[{"label":"OK","value":5}]}}}]}}]}""")
+                        } else JSONObject().put("anchorId", if (anchor.has("entryId")) "old-user" else "new-user")
                     }
                     "get_entry_content" -> JSONObject("""{"entries":[{"id":"msg","message":{"role":"assistant","content":[{"type":"text","text":"Implemented the feature"}]}}]}""")
                     else -> { writes.add(command); null }
