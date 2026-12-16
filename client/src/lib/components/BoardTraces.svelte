@@ -59,13 +59,28 @@
 {#each traces as trace (trace)}
   <div class="trace" aria-hidden="true" style:--travel="{trace.duration}ms">
     {#if trace.source}{@render glow(trace.source)}{/if}
-    <svg width="100%" height="100%" fill="none" stroke="currentColor" stroke-linecap="round">
-      <g>
-        {#each [1, 0.85, 0.7, 0.56, 0.43, 0.31, 0.2, 0.1] as size (size)}
-          <path d={trace.d} pathLength="1000" style:--dash={size * trace.tail * 1000} stroke-width={2.6 - size} opacity={0.35 - size * 0.28} />
-        {/each}
-        <path d={trace.d} pathLength="1000" style:--dash={0.1} stroke-width="6" />
-        <path d={trace.d} pathLength="1000" style:--dash={0.1} stroke-width="3.5" stroke="var(--card-foreground)" />
+    <svg
+      style:left="{trace.x}px"
+      style:top="{trace.y}px"
+      width={trace.width}
+      height={trace.height}
+      viewBox="{trace.x} {trace.y} {trace.width} {trace.height}"
+      fill="none"
+      stroke="currentColor"
+      stroke-linecap="round"
+    >
+      <g stroke="var(--halo)">
+        <path d={trace.d} pathLength="1000" stroke-dasharray="{trace.tail * 800} 2000" stroke-width="18" opacity="0.08" />
+        <path d={trace.d} pathLength="1000" stroke-dasharray="{trace.tail * 550} 2000" stroke-width="13" opacity="0.15" />
+        <path d={trace.d} pathLength="1000" stroke-dasharray="{trace.tail * 320} 2000" stroke-width="9" opacity="0.28" />
+      </g>
+      {#each [1, 0.8, 0.6, 0.4, 0.2] as size (size)}
+        <path d={trace.d} pathLength="1000" stroke-dasharray="{size * trace.tail * 1000} 2000" stroke-width={4.5 - size * 3} opacity={0.62 - size * 0.48} />
+      {/each}
+      <g stroke-dasharray="0.1 2000">
+        <path d={trace.d} pathLength="1000" stroke-width="24" stroke="var(--halo)" opacity="0.18" />
+        <path d={trace.d} pathLength="1000" stroke-width="12" opacity="0.5" />
+        <path d={trace.d} pathLength="1000" stroke-width="7" stroke="var(--card-foreground)" />
       </g>
     </svg>
     {@render glow(trace.target, trace)}
@@ -76,39 +91,38 @@
   .trace {
     position: absolute;
     inset: 0;
+    overflow: clip;
     pointer-events: none;
-    color: color-mix(in oklab, var(--status-active) 65%, var(--card-foreground));
-    --halo: color-mix(in oklab, var(--status-active) 85%, var(--muted-foreground));
+    color: color-mix(in oklab, var(--status-active) 55%, var(--card-foreground));
+    --halo: var(--status-active);
   }
-  g {
-    filter: drop-shadow(0 0 3px var(--halo)) drop-shadow(0 0 7px var(--halo));
-    animation: dissolve 220ms var(--travel) forwards;
-  }
-  path {
-    stroke-dasharray: var(--dash) 2000;
-    animation: travel var(--travel) linear both;
+  svg {
+    position: absolute;
+    animation:
+      travel var(--travel) linear both,
+      dissolve 260ms var(--travel) forwards;
   }
   .glow {
     position: absolute;
     border-radius: calc(var(--radius) + 3px);
     box-shadow:
-      inset 0 0 0 1.5px currentColor,
-      inset 0 0 24px color-mix(in oklab, var(--halo) 23%, transparent),
-      0 0 10px color-mix(in oklab, var(--halo) 45%, transparent);
+      inset 0 0 0 2px currentColor,
+      inset 0 0 28px color-mix(in oklab, var(--halo) 38%, transparent),
+      0 0 14px color-mix(in oklab, var(--halo) 65%, transparent);
     animation: flash 880ms ease-out var(--travel) both;
-    --peak: 0.75;
+    --peak: 1;
   }
   .send {
     animation-duration: 520ms;
     animation-delay: 0ms;
-    --peak: 0.35;
+    --peak: 0.5;
   }
   @keyframes travel {
     from {
-      stroke-dashoffset: calc(var(--dash) * 1px);
+      stroke-dashoffset: -1000px;
     }
     to {
-      stroke-dashoffset: calc(var(--dash) * 1px - 1000px);
+      stroke-dashoffset: 0;
     }
   }
   @keyframes flash {

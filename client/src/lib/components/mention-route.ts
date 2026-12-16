@@ -91,7 +91,15 @@ function toward([x, y]: Point, [endX, endY]: Point): Point {
 }
 
 export function mentionRoute(source: Tile, target: Tile, group: Tile, gap: number) {
-  const points = target.x < group.x || target.y < group.y ? waypoints(target, source, group, gap).reverse() : waypoints(source, target, group, gap);
+  // Draw back toward the sender so dashes of different lengths share one animated leading edge.
+  const points = target.x < group.x || target.y < group.y ? waypoints(target, source, group, gap) : waypoints(source, target, group, gap).reverse();
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const padding = 16;
+  const x = Math.min(...xs) - padding;
+  const y = Math.min(...ys) - padding;
+  const width = Math.max(...xs) + padding - x;
+  const height = Math.max(...ys) + padding - y;
   let d = `M${points[0]}`;
   let length = 0;
   for (let i = 1; i < points.length; i++) {
@@ -116,5 +124,5 @@ export function mentionRoute(source: Tile, target: Tile, group: Tile, gap: numbe
       d += ` L${endX},${endY}`;
     }
   }
-  return { d, duration: Math.min(1750, 420 + length * 1.45) / 1.5, tail: Math.min(0.58, 140 / length) };
+  return { d, x, y, width, height, duration: Math.min(1750, 420 + length * 1.45) / 1.2, tail: Math.min(0.75, 220 / length) };
 }

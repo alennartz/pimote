@@ -266,16 +266,25 @@
     height: 7px;
     margin-left: 3px;
     border-radius: 50%;
+    position: relative;
     background: var(--live);
-    box-shadow: 0 0 0 4px color-mix(in oklab, var(--live) 12%, transparent);
+  }
+  .signal::before {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: inherit;
+    background: inherit;
+    opacity: 0.12;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .panel:not(.settled) .signal {
+    .panel:not(.settled) .signal::before {
       animation: pulse 2.5s ease-in-out infinite;
     }
     @keyframes pulse {
       50% {
-        box-shadow: 0 0 0 2px color-mix(in oklab, var(--live) 24%, transparent);
+        transform: scale(0.73);
+        opacity: 0.24;
       }
     }
   }
