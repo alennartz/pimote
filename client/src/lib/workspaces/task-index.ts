@@ -1,16 +1,11 @@
 import type { TaskIndex, TaskIndexRequest } from '@pimote/shared';
 import { taskWorkspace } from '#lib/task-workspaces.js';
 
-export const previewLength = 6;
-
-export async function readTaskIndex(request: TaskIndexRequest, all: boolean, signal: AbortSignal): Promise<TaskIndex> {
-  const limit = all ? 200 : 30;
+export async function readTaskIndex(request: TaskIndexRequest, signal: AbortSignal): Promise<TaskIndex> {
+  const limit = 200;
   const { index } = await taskWorkspace({ ...request, limit });
   if (!index) {
     throw new Error('Task index unavailable.');
-  }
-  if (!all) {
-    return index;
   }
 
   const rows = new Map(index.rows.map((row) => [row.id, row]));

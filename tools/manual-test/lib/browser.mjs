@@ -133,7 +133,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       await browser(['focus', row]);
       await browser(['press', 'Shift+F10']);
     }
-    await browser(['click', '[data-rotation-menu] button:text-is("Close session")']);
+    await browser(['find', 'role', 'button', 'click', '--name', 'Close session', '--exact']);
   }
 
   // ------------------------------------------------------ workspace-list helpers
@@ -240,7 +240,14 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return String(
       await evalBrowser(`(() => {
         const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
-        return s?.closest('.group')?.parentElement?.textContent ?? '';
+        const row = s?.closest('[data-index]');
+        if (!row) return '';
+        const level = Number(row.querySelector('[role=treeitem]').getAttribute('aria-level'));
+        let text = row.textContent;
+        for (let next = row.nextElementSibling; next && Number(next.querySelector('[role=treeitem]')?.getAttribute('aria-level')) > level; next = next.nextElementSibling) {
+          text += next.textContent;
+        }
+        return text;
       })()`),
     );
   }
@@ -250,7 +257,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return (
       (await evalBrowser(`(() => {
       const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
-      return Boolean(s?.closest('.group')?.querySelector('button[title="Unfavorite"]'));
+      return Boolean(s?.closest('.group')?.querySelector('[aria-label="Favorite"]'));
     })()`)) === true
     );
   }

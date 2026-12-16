@@ -26,7 +26,7 @@ import {
 } from './hub-manifest.js';
 import { gitInitDir } from './workspace-sources/git-init.js';
 import type { HubSourceEntry } from './workspace-sources/index.js';
-import type { PersonaSourceEntry, RepoIndex } from './repo-index.js';
+import type { PersonaSourceEntry, RepoIndex, WorkspaceFolderPaths } from './repo-index.js';
 
 export type { WorkspaceUpdatePatch } from './manager/types.js';
 
@@ -722,6 +722,7 @@ function updateChangeTargets(patch: WorkspaceUpdatePatch, hubs: Map<string, HubM
 interface WorkspaceViewInputs {
   doc: RegistryDocument;
   tree: SparseTree;
+  folderPaths: WorkspaceFolderPaths;
   repos: Array<RepoInfo>;
   sourceHubs: Array<HubSourceEntry>;
   /** Source-listed persona homes (excluded from the repo view, surfaced here). */
@@ -832,6 +833,7 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
     const ownRepo: RepoInfo | undefined = nature === 'code' && !isHub && repo ? { ...repo, tags: repoTags(path) } : undefined;
     const workspace: WorkspaceInfo = {
       path,
+      folderPath: [...(input.folderPaths.get(path) ?? [])],
       name: scan?.entry.name ?? hub?.name ?? repo?.name ?? basename(path),
       nature,
       shortcutCount: 0,
@@ -999,8 +1001,9 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       },
     };
     try {
-      const [tree, repos, doc, sourceHubs, personas] = await Promise.all([
+      const [tree, folderPaths, repos, doc, sourceHubs, personas] = await Promise.all([
         this.tree.tree(),
+        this.repos.listFolderPaths(),
         this.repos.listLazy(),
         this.document(),
         this.repos.listSourceHubs(),
@@ -1023,7 +1026,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         repos,
         [...targetPaths].filter((path) => sourceHubPaths.has(path)),
       );
-      const rows = mergedWorkspaces({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
+      const rows = mergedWorkspaces({ doc, tree, folderPaths, repos, sourceHubs, personas, absent, hubShapes });
       for (const path of targetPaths) {
         if ((hubShapes.get(path)?.members.length ?? 0) > 0 && !rows.some((row) => row.path === path)) {
           return { kind: 'unavailable' };
@@ -1133,9 +1136,14 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
 
   /** The merged view over one workspace tree; pure construction, cached edge probes first. */
   private async viewOver(tree: SparseTree, repos: Array<RepoInfo>): Promise<Array<WorkspaceInfo>> {
-    const [doc, sourceHubs, personas] = await Promise.all([this.document(), this.repos.listSourceHubs(), this.repos.listSourcePersonas()]);
+    const [doc, folderPaths, sourceHubs, personas] = await Promise.all([
+      this.document(),
+      this.repos.listFolderPaths(),
+      this.repos.listSourceHubs(),
+      this.repos.listSourcePersonas(),
+    ]);
     const { absent, hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, personas);
-    return mergedWorkspaces({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
+    return mergedWorkspaces({ doc, tree, folderPaths, repos, sourceHubs, personas, absent, hubShapes });
   }
 
   /** Apply a curation patch. Unknown workspace paths reject. */

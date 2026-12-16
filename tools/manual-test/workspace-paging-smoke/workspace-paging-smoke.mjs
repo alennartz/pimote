@@ -416,6 +416,8 @@ async function main() {
     assert(subText.includes('submarine repair log'), 'session-tier match renders its matched session');
     assert(!subText.includes('gardening tips'), 'session-tier match narrows the preview to matchedSessionIds');
     await browser(['click', `[data-workspace-path="${midAnchor}"]`]);
+    assert(!(await rowBlockText(midAnchor)).includes('submarine repair log'), 'matching sessions can be collapsed');
+    await browser(['click', `[data-workspace-path="${midAnchor}"]`]);
     const expanded = await rowBlockText(midAnchor);
     assert(expanded.includes('submarine repair log') && !expanded.includes('gardening tips'), 'expanding a session-tier match keeps only matched sessions');
     await browser(['fill', SEARCH_INPUT, 'alpha-anch']);
@@ -598,10 +600,11 @@ async function main() {
     section('B — workspace creation followed by explicit refresh (repin)');
     // ============================================================
     await markSent();
-    await browser(['find', 'role', 'button', 'click', '--name', 'Create workspace']);
+    await browser(['click', 'button[aria-label="New"]']);
+    await browser(['find', 'role', 'menuitem', 'click', '--name', 'Create workspace']);
     await browser(['click', '[role="dialog"] button[aria-label="New repository"]']);
     await browser(['fill', '[role="dialog"] input[placeholder="Workspace name"]', 'epsilon-refresh']);
-    await browser(['click', '[role="dialog"] button:text-is("Next"):not(:disabled)']);
+    assert(await clickDialogButton('Next'), 'repository wizard advances to confirmation');
     assert(await clickDialogButton('Create'), 'repository wizard creates the workspace');
     await browser(['wait', '#session-composer:not(:disabled)']);
     const epsilonDir = join(rootA, 'epsilon-refresh');

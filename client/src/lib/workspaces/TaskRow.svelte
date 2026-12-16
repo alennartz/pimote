@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { SessionInfo, TaskIndexRow, TaskSession } from '@pimote/shared';
+  import type { HTMLButtonAttributes } from 'svelte/elements';
+  import type { TaskIndexRow } from '@pimote/shared';
   import Archive from '@lucide/svelte/icons/archive';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -8,12 +9,11 @@
   import GitFork from '@lucide/svelte/icons/git-fork';
   import Layers from '@lucide/svelte/icons/layers';
   import NewSessionButton from '#lib/home/NewSessionButton.svelte';
-  import HomeSessions from '#lib/home/HomeSessions.svelte';
+  import { openUsersLabel } from '#lib/home/open-users.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
-  import SessionItem from '#lib/components/SessionItem.svelte';
   import { rotationGesture } from '#lib/components/rotation-gesture.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
@@ -23,10 +23,11 @@
 
   let {
     task,
-    owner,
     expanded,
     cleanup,
-    sessions,
+    control,
+    disabled,
+    loading,
     detailError,
     toggle,
     onCleanup,
@@ -35,16 +36,17 @@
     onOpen,
   }: {
     task: TaskIndexRow;
-    owner: string;
     expanded: boolean;
     cleanup: boolean;
-    sessions?: TaskSession[];
-    detailError: string;
+    control: HTMLButtonAttributes;
+    disabled: boolean;
+    loading: boolean;
+    detailError?: string;
     toggle: () => void;
     onCleanup: () => void;
     onCheckout: (member?: string) => void;
     onReady: () => void;
-    onOpen: (session?: TaskSession) => void;
+    onOpen: () => void;
   } = $props();
 
   let rowActions = $state<ActionMenu>();
@@ -52,7 +54,7 @@
   const archived = $derived(task.state === 'archived');
   const ready = $derived(task.state === 'ready');
   const shared = $derived(task.checkouts.filter((row) => row.mode === 'shared'));
-  const subtitle = $derived(archived ? ' · Archived' : task.basedOn ? ' · Stacked' : shared.length ? ' · Shared member' : '');
+  const openUsers = $derived(openUsersLabel(task.openUsers));
   const Chevron = $derived(expanded ? ChevronDown : ChevronRight);
   const SymbolIcon = $derived(archived ? Archive : task.basedOn ? GitFork : Layers);
   const details = { label: 'Checkout details…', icon: GitBranch, run: () => (checkoutDetails = true) };
@@ -67,38 +69,36 @@
           ...(ready && !cleanup ? [{ label: 'Cleanup…', icon: Trash2, run: onCleanup }] : []),
         ],
   );
-  const history = $derived((expanded ? sessions : task.matchedSessions) ?? []);
   const openMenu = rotationGesture('row', (anchor) => rowActions?.open(anchor));
-
-  function sessionInfo(session: TaskSession): SessionInfo {
-    const modified = new Date(session.updatedAt).toISOString();
-    return { ...session, created: modified, modified, messageCount: session.messageCount ?? 0 };
-  }
 </script>
 
-<div class="border-b {expanded ? 'bg-home-expanded rounded-lg' : ''}">
-  <div class="flex items-center">
-    <button
-      class="hover:bg-foreground/5 flex min-h-[60px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-0.5 py-3 text-left text-[15px] select-none md:gap-2.5 md:px-2 md:py-2.5 md:text-sm"
-      aria-expanded={expanded}
-      data-task-id={task.id}
-      data-home-result
-      onclick={toggle}
-      {@attach openMenu}
-    >
-      <Chevron class="text-muted-foreground size-4 shrink-0" />
-      <SymbolIcon class="text-muted-foreground size-4 shrink-0 max-md:hidden" />
-      <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <span class="block leading-5 font-medium md:truncate" title={task.name}>{task.name}</span>
-        <span class="text-muted-foreground mt-0.5 block text-xs md:truncate" title={task.primary}>
-          {owner}{subtitle}{#if ready}
-            · <span class="text-status-connected font-medium">Ready</span>{/if}
-        </span>
+<div class="group hover:bg-accent flex min-w-0 items-center rounded-lg py-px">
+  <button
+    {...control}
+    class="flex min-h-[46px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-0.5 text-left text-sm font-medium select-none md:min-h-[41px] md:gap-2.5 md:px-2"
+    aria-expanded={expanded}
+    data-task-id={task.id}
+    data-home-result
+    onclick={toggle}
+    {@attach openMenu}
+  >
+    <Chevron class="text-muted-foreground size-3.5 shrink-0" />
+    <SymbolIcon class="size-4 shrink-0 text-(--link)" />
+    <span class="min-w-0 wrap-anywhere md:truncate" title={task.name}>{task.name}</span>
+    {#if ready || archived}
+      <span class="bg-muted text-muted-foreground shrink-0 rounded-[5px] px-1 py-0.5 text-[10px] font-normal md:px-1.5 md:text-[11px]">{ready ? 'Ready' : 'Archived'}</span>
+    {/if}
+    {#if task.openSessionCount}
+      <span class="text-muted-foreground ml-auto flex shrink-0 items-center gap-2.5 text-[11px] font-normal md:text-xs">
+        <span class="max-w-32 truncate max-md:hidden" title={openUsers}>{openUsers}</span>
+        <span>{task.openSessionCount} open</span>
       </span>
-    </button>
+    {/if}
+  </button>
+  <fieldset {disabled} class="contents">
     {#if archived}
       <button
-        class="text-primary hover:bg-accent flex h-11 cursor-pointer items-center justify-center gap-1 rounded-md text-[13px] max-md:w-[10%] max-md:max-w-11 md:px-2"
+        class="text-primary hover:bg-accent flex h-11 cursor-pointer items-center justify-center gap-1 rounded-md text-[13px] max-md:w-[34px] md:h-8 md:px-2"
         title="Restore {task.name}"
         aria-label="Restore {task.name}"
         onclick={() => onCheckout()}
@@ -106,31 +106,20 @@
         <RotateCcw class="size-4" /><span class="max-md:sr-only">Restore</span>
       </button>
     {:else if cleanup}
-      <Button
-        variant="ghost"
-        class="text-muted-foreground gap-1 px-1.5 text-[13px] max-md:h-11 max-md:w-[10%] max-md:max-w-11 max-md:px-0"
-        aria-label="Cleanup · {task.name}"
-        onclick={onCleanup}
-      >
+      <Button variant="ghost" class="text-muted-foreground gap-1 px-1.5 text-[13px] max-md:h-11 max-md:w-[34px] max-md:px-0" aria-label="Cleanup · {task.name}" onclick={onCleanup}>
         <Trash2 class="size-3.5" /><span class="max-md:hidden">Cleanup</span>
       </Button>
     {:else}
-      <NewSessionButton name={task.name} onclick={() => onOpen()} />
+      <NewSessionButton name={task.name} onclick={onOpen} />
     {/if}
-    <ActionMenu class="max-md:w-[10%] max-md:max-w-11" bind:this={rowActions} label="Task actions for {task.name}" {items} />
-  </div>
-  {#if expanded && detailError}
-    <p class="text-destructive py-2" role="alert">{detailError}</p>
-  {:else if expanded && !sessions}
-    <p class="text-muted-foreground py-2" role="status">Loading sessions…</p>
-  {:else if expanded || history.length}
-    <HomeSessions sessions={history} includeArchived={archived}>
-      {#snippet children(session)}
-        <SessionItem session={sessionInfo(session)} workspacePath={task.path} onOpen={() => onOpen(session)} readOnly={archived} hideDelete compact />
-      {/snippet}
-    </HomeSessions>
-  {/if}
+    <ActionMenu class="size-8 max-md:h-11 max-md:w-[34px]" bind:this={rowActions} label="Task actions for {task.name}" {items} />
+  </fieldset>
 </div>
+{#if expanded && detailError}
+  <p class="text-destructive px-2 py-2 text-[13px]" role="alert">{detailError}</p>
+{:else if expanded && loading}
+  <p class="text-muted-foreground px-2 py-2 text-[13px]" role="status">Loading sessions…</p>
+{/if}
 
 {#if checkoutDetails}
   <Dialog.Root bind:open={checkoutDetails}>

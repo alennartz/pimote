@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { HTMLButtonAttributes } from 'svelte/elements';
   import { getAbortSignal } from 'svelte';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import { openUsersLabel } from '#lib/home/open-users.js';
@@ -38,9 +39,10 @@
     readOnly?: boolean;
     hideDelete?: boolean;
     compact?: boolean;
+    control?: HTMLButtonAttributes;
   }
 
-  let { session, workspacePath, onSessionSelect, onOpen, readOnly = false, hideDelete = false, compact = false }: Props = $props();
+  let { session, workspacePath, control, onSessionSelect, onOpen, readOnly = false, hideDelete = false, compact = false }: Props = $props();
 
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
   const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.sessionId === session.id) : undefined);
@@ -229,16 +231,19 @@
         onAction: swipeArchive,
       }}
     >
-      <div class="flex w-full items-center gap-0.5 {compact ? 'bg-home-expanded' : 'bg-background'}">
+      <div class="bg-background flex w-full items-center gap-0.5">
         <button
-          class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm select-none"
+          {...control}
+          class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm select-none {compact
+            ? 'pl-[22px] text-[13px] max-md:gap-1.5 md:min-h-9 md:pl-[34px]'
+            : ''}"
           data-home-result
           onclick={openSession}
           {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
         >
           <MessageSquare class="size-4 shrink-0 {compact && phase && !session.archived ? groupColor[phase] : 'text-muted-foreground'}" />
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span class="block font-medium md:truncate" class:opacity-60={session.archived}>{displayName()}</span>
+            <span class="block md:truncate" class:font-medium={!compact} class:opacity-60={session.archived}>{displayName()}</span>
             {#if !compact}
               {#if cwdLabel}
                 <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
@@ -253,6 +258,7 @@
           {:else if compact && openUsers}
             <span class="text-muted-foreground max-w-[45%] text-right text-xs wrap-anywhere">{openUsers}</span>
           {/if}
+          {#if compact}<time class="text-muted-foreground shrink-0 text-xs tabular-nums" datetime={session.modified}>{formatRelativeTime(session.modified)}</time>{/if}
         </button>
         <ActionMenu bind:this={rowActions} bind:visible={menuVisible} label="Options for {displayName()}" items={sessionActions(openRenameDialog)} />
       </div>

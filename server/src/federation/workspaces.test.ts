@@ -92,6 +92,21 @@ it('merges pinned windows over identical paths, honors fresh facts without movin
   expect(await service.command({ type: 'list_workspaces', repin: true, limit: 1 })).toMatchObject({ data: { workspaces: [{ path: '/work/a' }] } });
 });
 
+it('qualifies only the remote navigation root on listing windows and deltas', async () => {
+  const app = row('a', { folderPath: ['/work', 'team'] });
+  const { service, events } = browser(listing([app]), listing([app]));
+  expect(await service.command({ type: 'list_workspaces' })).toMatchObject({
+    data: {
+      workspaces: expect.arrayContaining([
+        expect.objectContaining({ path: app.path, folderPath: ['/work', 'team'] }),
+        expect.objectContaining({ path: path(app.path), folderPath: [path('/work'), 'team'] }),
+      ]),
+    },
+  });
+  service.event(peer, { type: 'workspaces_changed', epoch: 1, changed: [app, row('b', { folderPath: [] })], removedPaths: [] });
+  expect(events[0].changed).toMatchObject([{ folderPath: [path('/work'), 'team'] }, { folderPath: [] }]);
+});
+
 it('uses the original pin for previously unseen rows and keeps additions at the tail across origins', async () => {
   const remote = [row('a'), row('z')];
   const peerListing = listing(remote);

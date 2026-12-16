@@ -2,14 +2,19 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { createVirtualizer, type SvelteVirtualizer } from '@tanstack/svelte-virtual';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { SvelteSet, SvelteMap } from 'svelte/reactivity';
   import type { WorkspaceInfo, SessionInfo } from '@pimote/shared';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
-  import HomeSessions from '#lib/home/HomeSessions.svelte';
+  import { normalizeProps, useMachine } from '@zag-js/svelte';
+  import * as tree from '@zag-js/tree-view';
+  import type { HTMLButtonAttributes } from 'svelte/elements';
+  import type { HomeTaskState } from '#lib/workspaces/HomeTasks.svelte';
+  import { workspaceTree, foldersOf, type HomeNode } from '#lib/home/workspace-tree.js';
+  import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
   import Star from '@lucide/svelte/icons/star';
   import { showHome, type HomeTarget } from '#lib/home/navigation.svelte.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
@@ -19,7 +24,8 @@
   import { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Folder from '@lucide/svelte/icons/folder';
-  import List from '@lucide/svelte/icons/list';
+  import Layers from '@lucide/svelte/icons/layers';
+  import MessageSquare from '@lucide/svelte/icons/message-square';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Archive from '@lucide/svelte/icons/archive';
   import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
@@ -36,6 +42,8 @@
 
   interface Props {
     search?: string;
+    tasks?: HomeTaskState;
+    expandedIds?: string[];
     scrollElement?: HTMLDivElement | null;
     onSessionSelect?: () => void;
     target?: HomeTarget;
@@ -43,54 +51,68 @@
     onSearchState?: (state: { loading: boolean; count: number }) => void;
   }
 
-  let { search = '', scrollElement = null, onSessionSelect, target, onHandled, onSearchState }: Props = $props();
+  let { search = '', tasks, expandedIds = $bindable([]), scrollElement = null, onSessionSelect, target, onHandled, onSearchState }: Props = $props();
 
   const link =
     'text-primary hover:bg-accent inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50 max-md:min-h-11';
   const query = $derived(search.trim());
   const searching = $derived(query.length > 0);
   const displayWorkspaces = $derived(workspaceStore.visibleWorkspaces);
-  const expanded = new SvelteSet<string>();
-  const searchExpanded = new SvelteSet<string>();
-  const expandedPaths = $derived(searching ? searchExpanded : expanded);
-  const closedFolders = new SvelteSet<string>();
-  let grouped = $state(false);
+  const tab = $derived(tasks?.tab ?? 'all');
+  function expansion(): { choices: SvelteMap<string, boolean>; all?: boolean } {
+    return { choices: new SvelteMap<string, boolean>() };
+  }
+  const browse = $state(expansion());
+  const filtered = $state(expansion());
+  const view = $derived(searching || tab !== 'all' ? filtered : browse);
+  const model = $derived(workspaceTree(displayWorkspaces, tasks, searching, view.choices, view.all));
+  const treeId = $props.id();
+  const service = useMachine(tree.machine as tree.Machine<HomeNode>, () => ({
+    id: treeId,
+    ids: { node: (value) => treeId + '-' + encodeURIComponent(value) },
+    ...model,
+    onExpandedChange: ({ expandedValue }) => {
+      const next = new Set(expandedValue);
+      const before = new Set(model.expandedValue);
+      for (const value of before) if (!next.has(value)) view.choices.set(value, false);
+      for (const value of next) if (!before.has(value)) view.choices.set(value, true);
+    },
+    scrollToIndexFn: ({ index, getElement }) => {
+      if (!getElement()) $virtualizer.scrollToIndex(index, { align: 'auto' });
+    },
+  }));
+  const api = $derived(tree.connect(service, normalizeProps));
+  const rows = $derived(api.getVisibleNodes());
+  const treeProps = $derived(api.getTreeProps());
+  const tabs = $derived([
+    { key: 'all', label: 'All' },
+    { key: 'active', label: 'Tasks', count: tasks?.counts.active },
+    { key: 'ready', label: 'Cleanup', count: tasks?.counts.ready },
+    ...(tab === 'archived' ? [{ key: 'archived' as const, label: 'Archived', count: tasks?.counts.archived }] : []),
+  ] as const);
   let rowMenuPath = $state<string | null>(null);
   let openError = $state('');
   let directory = $state<HTMLElement>();
   let rowsEl = $state<HTMLDivElement>();
   let searchPending = $state(false);
 
-  function toggle(set: Set<string>, key: string) {
-    if (set.has(key)) set.delete(key);
-    else set.add(key);
-  }
-
-  function displayName(workspace: WorkspaceInfo): string {
+  function displayName(workspace: WorkspaceInfo) {
     return workspace.persona?.name ?? workspace.name;
   }
 
-  function folderOf(path: string) {
-    return path.slice(0, path.lastIndexOf('/')) || '/';
+  function toggle(value: string) {
+    if (api.expandedValue.includes(value)) api.collapse([value]);
+    else api.expand([value]);
   }
-
-  type DirectoryRow = { key: string; workspace: WorkspaceInfo } | { key: string; folder: string; count: number };
-  const rows = $derived.by((): DirectoryRow[] => {
-    const entries = displayWorkspaces.map((workspace) => ({ key: workspace.path, workspace }));
-    if (!grouped || searching) return entries;
-    const folders = Map.groupBy(entries, ({ key }) => folderOf(key));
-    const result: DirectoryRow[] = [];
-    for (const folder of [...folders.keys()].sort((a, b) => a.localeCompare(b))) {
-      const items = folders.get(folder)!;
-      result.push({ key: 'folder:' + folder, folder, count: items.length });
-      if (!closedFolders.has(folder)) result.push(...items);
-    }
-    return result;
+  $effect(() => {
+    void tab;
+    void query;
+    filtered.choices.clear();
+    filtered.all = undefined;
   });
 
   $effect(() => {
     const term = query;
-    searchExpanded.clear();
     if (term === untrack(() => workspaceStore.query)) return;
     const signal = getAbortSignal();
     searchPending = true;
@@ -104,7 +126,7 @@
 
   $effect(() => {
     const loading = searchPending || workspaceStore.loading;
-    const count = displayWorkspaces.length;
+    const count = tab === 'all' ? displayWorkspaces.length : 0;
     untrack(() => onSearchState?.({ loading, count }));
   });
 
@@ -112,9 +134,9 @@
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: 0,
     getScrollElement: () => null,
-    estimateSize: () => 62,
+    estimateSize: () => 44,
     // Padding must replace the exact height of rows leaving document flow.
-    measureElement: (node, entry) => entry?.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height,
+    measureElement: (node, entry) => (entry?.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height) || 44,
     overscan: 5,
   });
   const virtualItems = $derived(
@@ -123,6 +145,23 @@
       return row ? [{ ...item, row }] : [];
     }),
   );
+
+  // Filtering, collapsing or scrolling can unmount the focused item. Keep a tab stop in the rendered window.
+  const tabStop = $derived(virtualItems.find(({ row }) => api.getNodeState(row).focused)?.row ?? virtualItems[0]?.row);
+
+  function controlFor(item: tree.VisibleNode<HomeNode>): HTMLButtonAttributes {
+    const branch = api.collection.isBranchNode(item.node);
+    const props = branch ? api.getBranchControlProps(item) : api.getItemProps(item);
+    return {
+      ...props,
+      onclick: undefined,
+      tabindex: item === tabStop ? 0 : -1,
+      role: 'treeitem',
+      'aria-level': item.indexPath.length,
+      'aria-posinset': item.indexPath.at(-1)! + 1,
+      'aria-setsize': api.collection.at(item.indexPath.slice(0, -1))?.children.length,
+    };
+  }
 
   const paddingTop = $derived(Math.max(0, (virtualItems[0]?.start ?? scrollMargin) - scrollMargin));
   const paddingBottom = $derived(Math.max(0, $virtualizer.getTotalSize() - ((virtualItems.at(-1)?.end ?? scrollMargin) - scrollMargin)));
@@ -135,7 +174,7 @@
       $virtualizer.setOptions({
         count: entries.length,
         getScrollElement: () => element,
-        getItemKey: (index) => entries[index].key,
+        getItemKey: (index) => entries[index].node.value,
         scrollMargin: margin,
       });
     });
@@ -167,19 +206,41 @@
 
   $effect(() => {
     const lastItem = virtualItems.at(-1);
-    if (connection.status !== 'connected' || !lastItem) return;
-    // Grouping reorders the pinned prefix and inserts headers, so only the
-    // grouped tail (including collapsed folders) denotes the next window.
-    const needsWindow = grouped && !searching ? workspaceStore.more && lastItem.index >= rows.length - 10 : workspaceStore.shouldFetchNextWindow(lastItem.index);
-    if (needsWindow) untrack(() => void workspaceStore.fetchNextWindow());
+    if (connection.status !== 'connected' || !workspaceStore.more) return;
+    // Folder and conversation rows don't advance the server's window of primaries.
+    const tail = lastItem?.index ?? -1;
+    const primaries = rows.slice(0, tail + 1).filter(({ node }) => node.kind === 'primary' && !node.contextOnly).length;
+    if (tail >= rows.length - 10 || workspaceStore.shouldFetchNextWindow(primaries - 1)) {
+      untrack(() => void workspaceStore.fetchNextWindow());
+    }
   });
 
   $effect(() => {
-    if (rowMenuPath && !virtualItems.some(({ row }) => row.key === rowMenuPath)) rowMenuPath = null;
+    if (rowMenuPath && !virtualItems.some(({ row }) => row.node.value === rowMenuPath)) rowMenuPath = null;
   });
 
   const requestedSessionLists = new SvelteSet<string>();
-  const renderedPaths = $derived(virtualItems.flatMap(({ row }) => ('workspace' in row && !row.workspace.missing ? [row.workspace.path] : [])));
+  const renderedPaths = $derived(virtualItems.flatMap(({ row: { node } }) => (node.kind === 'primary' && !node.contextOnly && !node.workspace.missing ? [node.value] : [])));
+
+  $effect(() => {
+    const ids = rows.flatMap(({ node }) => (node.kind === 'task' && model.expandedValue.includes(node.value) ? [node.task.id] : []));
+    const old = untrack(() => expandedIds);
+    if (old.length !== ids.length || old.some((id, i) => id !== ids[i])) expandedIds = ids;
+  });
+
+  const resolvingOwners = new SvelteSet<string>();
+  $effect(() => {
+    if (!searching || !tasks?.rows.length || connection.status !== 'connected') return;
+    const listed = new Set(workspaceStore.workspaces.map((w) => w.path));
+    const missing = new Set(tasks.rows.map((t) => t.primary).filter((path) => !listed.has(path)));
+    untrack(() => {
+      for (const path of missing) {
+        if (resolvingOwners.has(path)) continue;
+        resolvingOwners.add(path);
+        void workspaceStore.ensureListed(path).finally(() => resolvingOwners.delete(path));
+      }
+    });
+  });
 
   $effect(() => {
     if (connection.status !== 'connected') {
@@ -213,9 +274,11 @@
     await Promise.all(renderedPaths.map((path) => workspaceStore.refreshSessions(path)));
   }
 
-  let pendingReveal = $state<Extract<HomeTarget, { kind: 'primary' }>>();
-  async function reveal(destination: Extract<HomeTarget, { kind: 'primary' }>, signal: AbortSignal) {
-    const { path } = destination;
+  let pendingReveal = $state<{ value: string; action?: 'manage' }>();
+  async function reveal(destination: Extract<HomeTarget, { kind: 'primary' | 'task' }>, signal: AbortSignal) {
+    const path = destination.kind === 'task' ? destination.primary : destination.path;
+    const value = destination.kind === 'task' ? 'task:' + destination.id : path;
+    if (destination.kind === 'primary' && tab !== 'all') tasks?.selectTab('all');
     const row = await workspaceStore.ensureListed(path);
     if (signal.aborted) return;
     if (!row) {
@@ -225,13 +288,14 @@
       return;
     }
     if (row.archived && !workspaceStore.showArchived) workspaceStore.setShowArchived(true);
-    closedFolders.delete(folderOf(path));
-    if (!row.missing) expanded.add(path);
+    for (const { key } of foldersOf(row)) view.choices.set(key, true);
+    if (!row.missing) view.choices.set(path, true);
+    if (destination.kind === 'task') view.choices.set(value, true);
     await tick();
     if (signal.aborted) return;
-    const index = rows.findIndex((item) => item.key === path);
+    const index = rows.findIndex((item) => item.node.value === value);
     if (index !== -1) {
-      pendingReveal = destination;
+      pendingReveal = { value, action: destination.kind === 'primary' ? destination.action : undefined };
       $virtualizer.scrollToIndex(index, { align: 'start' });
     } else {
       onHandled?.();
@@ -240,13 +304,13 @@
 
   $effect(() => {
     if (!pendingReveal || !rowsEl) return;
-    const { path, action } = pendingReveal;
-    const item = virtualItems.find(({ row }) => row.key === path);
+    const { value, action } = pendingReveal;
+    const item = virtualItems.find(({ row }) => row.node.value === value);
     if (!item) return;
-    const button = rowsEl.querySelector<HTMLButtonElement>('[data-index="' + item.index + '"] [data-home-result]');
+    const button = rowsEl.querySelector<HTMLButtonElement>('[data-index="' + item.index + '"] [role=treeitem]');
     if (!button) return;
     pendingReveal = undefined;
-    if (action === 'manage') rowMenuPath = path;
+    if (action === 'manage') rowMenuPath = value;
     else button.focus({ preventScroll: true });
     onHandled?.();
   });
@@ -263,7 +327,7 @@
         section.scrollIntoView({ block: 'start' });
         onHandled?.();
       });
-    } else if (destination?.kind === 'primary' && connection.status === 'connected') {
+    } else if ((destination?.kind === 'primary' || (destination?.kind === 'task' && tasks?.revealId === destination.id)) && connection.status === 'connected') {
       const signal = getAbortSignal();
       untrack(() => void reveal(destination, signal));
     }
@@ -348,6 +412,8 @@
         run: () => void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace)),
       },
     ];
+    if (workspace.taskCount !== undefined && !workspace.archived)
+      items.unshift({ label: 'New task…', icon: Layers, run: () => launchWorkspace({ view: 'create', primary: workspace.path }) });
     if (workspace.hub || workspace.members || workspace.shortcutCount > 0) {
       items.push({ label: 'Manage members…', icon: Network, run: () => (membersHubPath = workspace.path) });
     }
@@ -414,136 +480,177 @@
   }
 </script>
 
-{#snippet primary(workspace: WorkspaceInfo)}
-  {@const path = workspace.path}
-  {@const details = !workspace.missing && expandedPaths.has(path)}
-  {@const sessions = details ? workspaceStore.visibleSessions(path) : searching ? workspaceStore.matchingSessions(path) : []}
-  <div class="border-border/70 border-b {details ? 'bg-home-expanded rounded-[10px]' : ''}">
-    <PrimaryWorkspaceHeader
-      {workspace}
-      expanded={details}
-      {searching}
-      toggle={() => (workspace.missing ? void startSession(workspace) : toggle(expandedPaths, path))}
-      startSession={() => void startSession(workspace)}
-      removeTag={(tag) => void updateWorkspace(workspace, { removeTags: [tag] })}
-      items={manage(workspace)}
-      bind:menuVisible={
-        () => rowMenuPath === path,
-        (visible) => {
-          if (visible) rowMenuPath = path;
-          else if (rowMenuPath === path) rowMenuPath = null;
-        }
-      }
+<section bind:this={directory} class="min-w-0">
+  <div class="mb-2 flex items-center gap-2">
+    <h1 {...api.getLabelProps()} class="flex-1 text-xl font-semibold tracking-tight">Workspaces</h1>
+    <ActionMenu
+      label="New"
+      class="bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground h-9 px-3 text-[13px] font-medium max-md:h-11"
+      items={[
+        { icon: MessageSquare, label: 'New session…', run: () => launchWorkspace({ view: 'pick' }) },
+        { icon: Layers, label: 'New task…', run: () => launchWorkspace({ view: 'task' }) },
+        { icon: Plus, label: 'Create workspace', run: () => showHome({ kind: 'workspace' }) },
+      ]}
+    >
+      {#snippet trigger()}<Plus class="size-4" />New{/snippet}
+    </ActionMenu>
+    <ActionMenu
+      label="More workspace actions"
+      vertical
+      bind:visible={actionsMenuOpen}
+      items={[
+        { icon: Archive, label: 'Archived tasks', run: () => tasks?.selectTab('archived') },
+        {
+          icon: workspaceStore.showArchived ? Undo2 : ArchiveRestore,
+          label: workspaceStore.showArchived ? 'Hide archived' : 'Show archived',
+          run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
+        },
+        {
+          icon: RefreshCw,
+          label: 'Refresh workspaces',
+          disabled: connection.status !== 'connected' || workspaceStore.loading,
+          run: () => void refreshDirectory(),
+        },
+        {
+          icon: Archive,
+          label: 'Archive all inactive…',
+          disabled: connection.status !== 'connected' || archivableCount === 0,
+          run: () => (showArchiveAllDialog = true),
+        },
+      ]}
     />
-    {#if details || sessions.length}
-      <HomeSessions {sessions} {searching}>
-        {#snippet children(session)}
-          <SessionItem {session} workspacePath={path} {onSessionSelect} compact />
-        {/snippet}
-      </HomeSessions>
+  </div>
+  <div class="mb-1 flex items-center gap-1 border-b pb-2 max-md:flex-wrap">
+    {#each tabs as option (option.key)}
+      <button
+        class="hover:bg-accent text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium max-md:min-h-11 max-md:px-1.5 max-md:text-xs"
+        aria-pressed={tab === option.key}
+        onclick={() => tasks?.selectTab(option.key)}
+      >
+        {option.label}
+        {#if 'count' in option && option.count != null}<span class="text-xs font-normal tabular-nums">{option.count}</span>{/if}
+      </button>
+    {/each}
+    {#if rows.length}
+      <button
+        class="{link} text-muted-foreground ml-auto max-md:text-xs"
+        onclick={() => {
+          const expand = !model.expandedValue.length;
+          view.choices.clear();
+          view.all = expand;
+        }}
+      >
+        {model.expandedValue.length ? 'Collapse all' : 'Expand all'}
+      </button>
     {/if}
   </div>
-{/snippet}
-
-{#if !searching || displayWorkspaces.length > 0}
-  <section bind:this={directory}>
-    <div class="mb-1.5 flex items-center max-md:mb-0.5">
-      <h2 class="text-lg font-semibold tracking-tight max-md:text-[19px]">Primary workspaces</h2>
-      {#if workspaceStore.total > 0}
-        <span class="text-muted-foreground ml-2 text-xs">{workspaceStore.total}</span>
-      {/if}
-      {#if !searching}
-        <button
-          class="{link} ml-auto max-md:w-11 max-md:justify-center md:mr-2"
-          aria-label="Create workspace"
-          disabled={connection.status !== 'connected'}
-          onclick={() => showHome({ kind: 'workspace' })}
-        >
-          <Plus class="size-4" /> <span class="max-md:hidden">Create workspace</span>
-        </button>
-        <button
-          class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-9 shrink-0 cursor-pointer place-items-center rounded-md max-md:size-11"
-          title={grouped ? 'Recent first' : 'Group by folder'}
-          aria-label={grouped ? 'Recent first' : 'Group by folder'}
-          aria-pressed={grouped}
-          onclick={() => (grouped = !grouped)}
-        >
-          {#if grouped}<List class="size-4" />{:else}<Folder class="size-4" />{/if}
-        </button>
-        <ActionMenu
-          label="More workspace actions"
-          vertical
-          bind:visible={actionsMenuOpen}
-          items={[
-            {
-              icon: workspaceStore.showArchived ? Undo2 : ArchiveRestore,
-              label: workspaceStore.showArchived ? 'Hide archived' : 'Show archived',
-              run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
-            },
-            {
-              icon: RefreshCw,
-              label: 'Refresh workspaces',
-              disabled: connection.status !== 'connected' || workspaceStore.loading,
-              run: () => void refreshDirectory(),
-            },
-            {
-              icon: Archive,
-              label: 'Archive all inactive…',
-              disabled: connection.status !== 'connected' || archivableCount === 0,
-              run: () => (showArchiveAllDialog = true),
-            },
-          ]}
-        />
+  {#if openError}
+    <p class="text-destructive px-1 py-2 text-sm" role="alert">{openError}</p>
+  {/if}
+  {#if workspaceStore.loading}
+    <div class="text-muted-foreground flex items-center justify-center py-8">
+      <Loader2 class="size-5 animate-spin" />
+      <span class="ml-2 text-sm">Loading workspaces…</span>
+    </div>
+  {:else if !searching && !rows.length && tab !== 'all'}
+    <p class="text-muted-foreground py-5 text-sm">
+      {tasks?.loading || workspaceStore.more ? 'Loading tasks…' : tab === 'ready' ? 'No tasks ready for cleanup.' : tab === 'archived' ? 'No archived tasks.' : 'No active tasks.'}
+    </p>
+  {:else if !searching && !rows.length}
+    <div class="text-muted-foreground border-t px-3 py-8 text-center text-sm">
+      {#if connection.status !== 'connected'}
+        Connecting to server…
+      {:else if workspaceStore.workspaces.length && !workspaceStore.showArchived}
+        No workspaces yet. Archived workspaces are hidden.
+      {:else}
+        No workspaces configured
       {/if}
     </div>
-    {#if openError}
-      <p class="text-destructive px-1 py-2 text-sm" role="alert">{openError}</p>
-    {/if}
-    {#if workspaceStore.loading}
-      <div class="text-muted-foreground flex items-center justify-center py-8">
-        <Loader2 class="size-5 animate-spin" />
-        <span class="ml-2 text-sm">Loading workspaces…</span>
-      </div>
-    {:else if displayWorkspaces.length === 0}
-      <div class="text-muted-foreground border-t px-3 py-8 text-center text-sm">
-        {#if connection.status !== 'connected'}
-          Connecting to server…
-        {:else if workspaceStore.workspaces.length && !workspaceStore.showArchived}
-          No workspaces yet. Archived workspaces are hidden.
-        {:else}
-          No workspaces configured
-        {/if}
-      </div>
-    {:else}
-      <div class="border-t">
-        <div class="w-full" style:padding-top={`${paddingTop}px`} style:padding-bottom={`${paddingBottom}px`} bind:this={rowsEl}>
-          {#each virtualItems as { row, index } (row.key)}
-            <div data-index={index} use:measureRow={$virtualizer}>
-              {#if 'folder' in row}
-                {@const closed = closedFolders.has(row.folder)}
-                <button
-                  class="hover:bg-accent text-muted-foreground flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] max-md:min-h-11"
-                  aria-expanded={!closed}
-                  title={row.folder}
-                  onclick={() => toggle(closedFolders, row.folder)}
-                >
-                  <ChevronRight class="size-4 shrink-0 {closed ? '' : 'rotate-90'}" />
-                  <span class="min-w-0 truncate font-medium">{row.folder}</span>
-                  <span class="text-xs">{row.count}</span>
-                </button>
-              {:else}
-                {@render primary(row.workspace)}
-              {/if}
-            </div>
-          {/each}
+  {:else if rows.length}
+    <div
+      {...treeProps}
+      onkeydown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') treeProps.onkeydown?.(event);
+      }}
+      class="w-full"
+      style:padding-top={`${paddingTop}px`}
+      style:padding-bottom={`${paddingBottom}px`}
+      bind:this={rowsEl}
+    >
+      {#each virtualItems as { row, index } (row.node.value)}
+        {@const node = row.node}
+        {@const expanded = api.expandedValue.includes(node.value)}
+        {@const control = controlFor(row)}
+        {@const depth = row.indexPath.length - 1}
+        <div data-index={index} use:measureRow={$virtualizer} class="tree-row" style:--depth={depth}>
+          {#if node.kind === 'folder'}
+            <button
+              {...control}
+              class="hover:bg-accent flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] max-md:min-h-11 max-md:gap-1.5 max-md:px-0.5"
+              aria-expanded={expanded}
+              title={node.label}
+              onclick={() => toggle(node.value)}
+            >
+              <ChevronRight class="text-muted-foreground size-4 shrink-0 {expanded ? 'rotate-90' : ''}" />
+              <Folder class="text-muted-foreground size-4 shrink-0" />
+              <span class="min-w-0 flex-1 truncate font-medium">{node.label}</span>
+              {#if !expanded && node.count}<span class="bg-status-active/10 text-status-active shrink-0 rounded px-1.5 py-0.5 text-[11px]">
+                  {node.count} task{node.count === 1 ? '' : 's'}
+                </span>{/if}
+            </button>
+          {:else if node.kind === 'primary'}
+            {@const workspace = node.workspace}
+            {@const path = workspace.path}
+            <PrimaryWorkspaceHeader
+              {workspace}
+              {expanded}
+              {searching}
+              {control}
+              contextOnly={node.contextOnly}
+              count={node.tasks.length}
+              toggle={() => (workspace.missing ? void startSession(workspace) : toggle(path))}
+              startSession={() => void startSession(workspace)}
+              removeTag={(tag) => void updateWorkspace(workspace, { removeTags: [tag] })}
+              items={manage(workspace)}
+              bind:menuVisible={
+                () => rowMenuPath === path,
+                (visible) => {
+                  if (visible) rowMenuPath = path;
+                  else if (rowMenuPath === path) rowMenuPath = null;
+                }
+              }
+            />
+            {#if tab === 'ready' && node.tasks.length > 1}
+              <button
+                class="{link} ml-6"
+                aria-label="Clean up all ready tasks in {node.label}"
+                onclick={() =>
+                  tasks?.cleanupTasks(
+                    path,
+                    node.tasks.map((t) => t.id),
+                  )}
+              >
+                <Trash2 class="size-4" />Clean up all ({node.tasks.length})
+              </button>
+            {/if}
+          {:else if node.kind === 'task' && tasks}
+            {@render tasks.taskRow(node.task, expanded, () => toggle(node.value), control)}
+          {:else if node.kind === 'task-session' && tasks}
+            {@render tasks.taskSession(node.task, node.session, control)}
+          {:else if node.kind === 'session'}
+            <SessionItem session={node.session} workspacePath={node.path} {onSessionSelect} compact {control} />
+          {/if}
+          {#if expanded && !node.children.length && ((node.kind === 'primary' && !node.contextOnly && !tasks?.loading) || (node.kind === 'task' && node.loaded))}
+            <p class="text-muted-foreground pb-2 pl-12 text-[13px]">{searching ? 'No matching sessions' : 'No sessions yet'}</p>
+          {/if}
         </div>
-      </div>
-    {/if}
-    {#if !searching && grouped && workspaceStore.more}
-      <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
-    {/if}
-  </section>
-{/if}
+      {/each}
+    </div>
+  {/if}
+  {#if workspaceStore.more}
+    <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
+  {/if}
+</section>
 
 <Dialog.Root
   open={tagTarget !== null}
@@ -630,3 +737,25 @@
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<style>
+  .tree-row {
+    --step: min(28px, 30% / max(1, var(--depth)));
+    padding-inline-start: calc(var(--depth) * var(--step));
+    position: relative;
+  }
+  .tree-row::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: calc(var(--depth) * var(--step));
+    background: linear-gradient(to right, transparent calc(50% - 0.5px), var(--border) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)) left top /
+      calc(100% / max(1, var(--depth))) 100%;
+    pointer-events: none;
+  }
+  @media (max-width: 767px) {
+    .tree-row {
+      --step: min(16px, 24% / max(1, var(--depth)));
+    }
+  }
+</style>

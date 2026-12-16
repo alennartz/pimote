@@ -25,6 +25,7 @@
   let managerBusy = $state(false);
   let managerError = $state('');
   let managerLoading = $state(false);
+  let expandedIds = $state.raw<string[]>([]);
   let taskState = $state({ loading: false, count: 0 });
   let directoryState = $state({ loading: false, count: 0 });
   const managerRoot = $derived(connection.managerRoot);
@@ -155,8 +156,11 @@
           <span>Apps are disabled, but existing routes can still be reachable. Cleanup will retry.</span>
         </div>
       {/if}
-      <HomeTasks {search} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)} />
-      <WorkspaceList {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
+      <HomeTasks {search} {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
+        {#snippet children(tasks)}
+          <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
+        {/snippet}
+      </HomeTasks>
       {#if managerRoot && managerSessions.length}
         <section aria-label="Manager sessions">
           <h2 class="mb-2 text-lg font-semibold tracking-tight">Manager <span class="text-muted-foreground text-xs font-normal">{managerSessions.length}</span></h2>

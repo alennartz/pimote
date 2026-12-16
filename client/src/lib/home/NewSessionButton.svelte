@@ -7,11 +7,11 @@
 
 <button
   type="button"
-  class="text-primary hover:bg-accent md:bg-primary/5 inline-flex h-11 w-[10%] max-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-[13px] font-medium disabled:opacity-50 md:mx-2 md:h-7 md:w-auto md:max-w-none md:gap-1 md:px-2 md:text-xs"
+  class="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-11 w-[10%] max-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md disabled:opacity-50 md:size-9 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 md:focus-visible:opacity-100"
   title="New session in {name}"
   aria-label="New session in {name}"
   disabled={connection.status !== 'connected'}
   {onclick}
 >
-  <Plus class="size-4 md:size-3.5" /><span class="max-md:sr-only">New session</span>
+  <Plus class="size-4" />
 </button>

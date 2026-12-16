@@ -1,11 +1,12 @@
 import { stat } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
 import { runWorkspaceGit } from './git-process.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
-import type { HubSourceEntry, WorkspaceSource } from './workspace-sources/index.js';
+import type { HubSourceEntry, SourceEntry, WorkspaceSource } from './workspace-sources/index.js';
 import { sourceWorkspaces, sourceTree } from './workspace-sources/tree.js';
 import type { SourceTree } from './workspace-sources/tree.js';
 import { classifyWorkspace, includedWorkspaces, nodeWorkspaceFs, scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
-import type { WorkspaceEntry, WorkspaceNature, PersonaInfo, SparseTree } from './workspace-model/index.js';
+import type { ScanNode, WorkspaceEntry, WorkspaceNature, PersonaInfo, SparseTree } from './workspace-model/index.js';
 import { creationParents, isCurrentParent } from './workspace-model/parents.js';
 import { materializeHubWorkspace } from './workspace-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
@@ -55,11 +56,38 @@ export interface DiscoveryTree extends SparseTree {
   sources: Array<SourceTree>;
 }
 
+export type WorkspaceFolderPaths = ReadonlyMap<string, ReadonlyArray<string>>;
+
+/** Only folders carry navigation through to their children. A shortcut
+ *  reached through a workspace has no placement of its own: a direct scan
+ *  or source occurrence wins, otherwise the workspace stays top-level. */
+function workspaceFolderPaths(tree: DiscoveryTree): WorkspaceFolderPaths {
+  const paths = new Map<string, ReadonlyArray<string>>();
+  function visit(nodes: ReadonlyArray<ScanNode | SourceEntry>, folders: ReadonlyArray<string>) {
+    for (const node of nodes) {
+      if (node.kind === 'folder') {
+        visit(node.children, [...folders, folders.length ? basename(node.path) : resolve(node.path)]);
+        continue;
+      }
+      const path = node.kind === 'workspace' ? node.entry.path : node.path;
+      if (!paths.has(path)) {
+        paths.set(path, folders);
+      }
+    }
+  }
+  visit(tree.roots, []);
+  for (const source of tree.sources) {
+    visit(source.roots, []);
+  }
+  return paths;
+}
+
 /** One completed walk's stamp; kept as the cached listing until invalidated. */
 interface ListingStamp {
   entries: Array<RepoInfo>;
   /** The discovery walk this listing was derived from; tree readers reuse it. */
   tree: DiscoveryTree;
+  folderPaths: WorkspaceFolderPaths;
   at: number;
 }
 
@@ -150,6 +178,7 @@ function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
  */
 function factFingerprints(input: {
   tree: SparseTree | null;
+  folderPaths: WorkspaceFolderPaths | undefined;
   entries: ReadonlyArray<RepoInfo>;
   sourceHubs: ReadonlyArray<HubSourceEntry>;
   personas: ReadonlyArray<PersonaSourceEntry>;
@@ -206,7 +235,7 @@ function factFingerprints(input: {
   for (const persona of input.personas) {
     parts(persona.path).personaSource = { persona: persona.persona, tags: persona.tags ?? null };
   }
-  return new Map([...facts].map(([path, fact]) => [path, JSON.stringify(fact)]));
+  return new Map([...facts].map(([path, fact]) => [path, JSON.stringify([fact, input.folderPaths?.get(path) ?? []])]));
 }
 
 /** Changed and removed paths between two fact snapshots. */
@@ -477,6 +506,10 @@ export class RepoIndex {
     return (await this.currentStamp(false, signal)).tree;
   }
 
+  async listFolderPaths(): Promise<WorkspaceFolderPaths> {
+    return (await this.currentStamp(false)).folderPaths;
+  }
+
   async listWorkspaceParents(): Promise<Array<string>> {
     return [...creationParents(await this.tree()).keys()];
   }
@@ -696,6 +729,7 @@ export class RepoIndex {
   private currentFacts(statuses: ReadonlyMap<string, RepoStatus> = this.statusCache): Map<string, string> {
     return factFingerprints({
       tree: this.listing?.tree ?? null,
+      folderPaths: this.listing?.folderPaths,
       entries: this.listing?.entries ?? [],
       sourceHubs: this.sourceHubs?.entries ?? [],
       personas: this.personaSources,
@@ -935,7 +969,7 @@ export class RepoIndex {
     // Freshly scanned entries were just observed on disk; only source-contributed
     // entries need existence checks, bounded in parallel.
     const entries = await mapWithConcurrency([...byPath.values()], 16, (repo) => (scannedPaths.has(repo.path) ? Promise.resolve(repo) : this.markMissing(repo)));
-    const stamp: ListingStamp = { entries, tree, at: this.now() };
+    const stamp: ListingStamp = { entries, tree, folderPaths: workspaceFolderPaths(tree), at: this.now() };
     if (generation === this.walkGeneration) {
       this.sourceHubs = { entries: sourceHubs, at: this.now() };
       this.personaSources = personaSources;

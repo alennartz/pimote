@@ -197,7 +197,8 @@ async function waitForSessionSurface(timeoutMs = 15_000) {
 }
 
 async function openCreationWizard() {
-  await browser(['find', 'role', 'button', 'click', '--name', 'Create workspace']);
+  await browser(['click', 'button[aria-label="New"]']);
+  await browser(['find', 'role', 'menuitem', 'click', '--name', 'Create workspace']);
   return waitUntil(() => evalBrowser(`Boolean(document.querySelector('[role="dialog"] button[aria-label="New repository"]'))`));
 }
 
@@ -759,15 +760,17 @@ async function main() {
     await browser(['open', `http://127.0.0.1:${port}/`]);
     await browser(['wait', 3000]);
     const snap = (await browser(['snapshot', '-i'])).stdout;
-    assert(snap.includes('New…') && snap.includes('Create workspace'), 'Home separates the session picker from workspace creation');
-    const headings = await evalBrowser(`Array.from(document.querySelectorAll('h1, h2')).map(h => h.innerText.trim())`);
-    assert(headings.includes('Tasks') && headings.indexOf('Tasks') < headings.indexOf('Primary workspaces'), 'Home shows Tasks before Primary workspaces');
-    const pageText = String(await evalBrowser('document.body.innerText'));
+    assert(snap.includes('New…') && snap.includes('button "New"'), 'Home separates the session picker from workspace creation');
+    assert(
+      await evalBrowser(`document.querySelectorAll('[role=tree]').length===1 && !!document.querySelector('[role=treeitem][aria-level="2"]')`),
+      'Home shows one nested workspace tree',
+    );
     for (const workspace of legacyList.data.workspaces) {
       const name = workspace.persona?.name ?? workspace.name;
       assert((await rowText(workspace.path)).includes(name), `dashboard lists workspace ${name} after virtualized scrolling`);
     }
-    assert(!pageText.includes('gamma'), 'skipped wrapper gamma absent from the dashboard');
+    await revealWorkspace(join(rootA, 'gamma', 'lib'));
+    assert(await evalBrowser(`!!document.querySelector('[role=treeitem][title="gamma"]')`), 'the navigation folder gamma is visible above its workspace');
     // Four workspace kinds by nature and hub membership.
     assert((await rowIcon(join(rootA, 'beta'))) === 'repository', 'beta renders the repository icon');
     assert((await rowIcon(westDir)) === 'hub', 'west renders the hub icon');
@@ -864,25 +867,18 @@ async function main() {
     section('B — favorite + reload persistence (reconnect refetch)');
     // ============================================================
     await revealWorkspace(join(rootA, 'alpha'));
-    const favBefore = await evalBrowser(`Boolean(document.querySelector('button[aria-label="Favorite alpha"]'))`);
-    const favClick = await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Favorite alpha"]'); if (!b) return false; b.click(); return true; })()`);
-    assert(favClick === true, 'alpha star button clickable');
-    await browser(['wait', 800]);
-    await revealWorkspace(join(rootA, 'alpha'));
-    const favAfter = await evalBrowser(`Boolean(document.querySelector('button[aria-label="Unfavorite alpha"]'))`);
-    assert(favBefore === true && favAfter === true, 'alpha star toggled to favorite without relying on virtualized DOM counts');
+    assert(await openRowMenu(join(rootA, 'alpha')), 'alpha management menu opens');
+    assert(await clickMenuItem('Favorite'), 'alpha offers Favorite');
+    assert(await waitUntil(() => starOnRow(join(rootA, 'alpha'))), 'alpha star toggled to favorite');
     await browser(['reload']);
     await browser(['wait', 2500]);
     assert(await starOnRow(join(rootA, 'alpha')), 'favorite survives reload');
-    // Favorites-first ordering (manual ordering is retired).
     const favoriteOrder = await evalBrowser(`(() => {
-      const rows = Array.from(document.querySelectorAll('[data-workspace-path]'));
-      const flags = rows.map((s) => Boolean(s.closest('.group')?.querySelector('button[title="Unfavorite"]')));
-      const lastFav = flags.lastIndexOf(true);
-      const firstPlain = flags.indexOf(false);
-      return firstPlain === -1 || lastFav < firstPlain;
+      const siblings = Array.from(document.querySelectorAll('[role=treeitem][aria-level="2"] [data-workspace-path]'));
+      const alpha = siblings.findIndex(row => row.getAttribute('data-workspace-path') === ${JSON.stringify(join(rootA, 'alpha'))});
+      return alpha >= 0 && siblings.slice(0,alpha).every(row=>row.closest('.group')?.querySelector('[aria-label="Favorite"]'));
     })()`);
-    assert(favoriteOrder === true, 'favorite rows sort above non-favorite rows');
+    assert(favoriteOrder === true, 'favorite sorts before non-favorites in its folder');
 
     // ============================================================
     section('B — tags (add, search, persist, remove)');

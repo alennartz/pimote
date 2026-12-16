@@ -1,14 +1,18 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On Home, expand a row under **Primary workspaces** to see its sessions. Choose **Group by folder** to browse by location in the same list. Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
+Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On Home, expand folders in the **Workspaces** tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
+
+Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
 
 ## Find work on Home
+
+With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **New → Create workspace** to add a workspace.
 
 Press **/** or focus **Search or ask Manager**. Typing filters tasks, workspaces, sessions and apps in place. **↑** and **↓** select a result; **Enter** opens the selection. With text but no selection, **Enter** sends your question to Manager, even when there are matches. Use **Shift+Enter** for a newline. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
 
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 
-**Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. The expanded session count includes closed, non-archived conversations too. Primary counts exclude task checkouts. The queue shows only your open sessions.
+**Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Primary counts exclude task checkouts. The queue shows only your open sessions.
 
 **Mod+K** opens the launcher with the first suggestion selected. From a session, your current workspace comes first, followed by its primary if you’re in a task. With the search empty, all available primary and task workspaces appear before sessions. Favorites and your rotation affect the order. Frequent use gives a workspace a bigger boost when you’ve also used it recently. Parked work gets a smaller boost than work in progress. Archived sessions count toward ranking, but the session count beside a workspace excludes them. In the sessions list, sessions waiting for you come before recent history.
 
@@ -69,7 +73,7 @@ Sources supply their own `path`. Use canonical paths: a source that lists a syml
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 
-- Favorites sort first. Archived rows are hidden unless you include archived workspaces.
+- Favorites sort first among workspaces in the same folder. Archived rows are hidden unless you include archived workspaces.
 - Archiving a primary only hides its row. It does not move files, retire task checkouts, or archive sessions. To show it again, pass `workspacePath` and `archived: false` to `pimote_update_workspace`.
 - `tags` combines source, inherited member, and user tags. `userTags` contains only tags set on this path. `removeTags` cannot remove inherited tags.
 

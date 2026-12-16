@@ -182,21 +182,24 @@ describe('workspace row icons', () => {
 });
 
 describe('workspace row identity', () => {
-  it('groups primaries by folder in place and preserves expansion when switching back to recent order', async () => {
-    workspaceStore.workspaces = [alpha, team];
+  it('collapses a nested folder independently and preserves the expansion of its descendants', async () => {
+    workspaceStore.workspaces = [
+      { ...alpha, folderPath: ['/w', 'tools'] },
+      { ...team, folderPath: ['/w', 'personas'] },
+    ];
     destroy = render();
     await tick();
     nameButton(alpha.path).click();
     await tick();
-    target.querySelector<HTMLButtonElement>('button[title="Group by folder"]')!.click();
-    await tick();
-    expect(document.querySelector('[role=dialog]')).toBeNull();
+    const tools = target.querySelector<HTMLButtonElement>('button[title="tools"]')!;
+    expect(tools.getAttribute('aria-level')).toBe('2');
+    expect(nameButton(alpha.path).getAttribute('aria-level')).toBe('3');
     expect(shows('Idle session')).toBe(true);
-    target.querySelector<HTMLButtonElement>('button[title="/w"]')!.click();
+    tools.click();
     await tick();
     expect(shows('alpha')).toBe(false);
     expect(shows('Team personas')).toBe(true);
-    target.querySelector<HTMLButtonElement>('button[title="Recent first"]')!.click();
+    tools.click();
     await tick();
     expect(shows('Idle session')).toBe(true);
   });
@@ -324,6 +327,9 @@ describe('workspace search', () => {
     expect(target.querySelectorAll('button[data-home-result]')).toHaveLength(2);
     nameButton(alpha.path).click();
     await tick();
+    expect(shows('Idle session')).toBe(false);
+    nameButton(alpha.path).click();
+    await tick();
     expect(shows('Idle session')).toBe(true);
     expect(shows('Active session')).toBe(false);
   });
@@ -357,11 +363,10 @@ describe('workspace rows', () => {
     expect(rows()).toHaveLength(0);
   });
 
-  it('starts a session from the collapsed header without advertising tasks', async () => {
+  it('starts a session from the collapsed header without expanding it', async () => {
     workspaceStore.workspaces = [{ ...alpha, taskCount: 2, archivedTaskCount: 3 }];
     destroy = render();
     await tick();
-    expect(shows('2 tasks')).toBe(false);
     target.querySelector<HTMLButtonElement>('button[aria-label="New session in alpha"]')!.click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
     expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');

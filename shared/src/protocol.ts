@@ -101,6 +101,9 @@ export interface WorkspaceMemberInfo {
 export interface WorkspaceInfo {
   /** Canonical path — curation key. */
   path: string;
+  /** Navigation folders, not inferred from the canonical path: absolute scan
+   *  or source root followed by folder basenames. Empty for a top-level row. */
+  folderPath?: Array<string>;
   /** Basename. */
   name: string;
   nature: 'code' | 'persona';

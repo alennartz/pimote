@@ -50,7 +50,7 @@
     const signal = getAbortSignal();
     void retry;
     error = '';
-    void readTaskIndex({ op: 'index', primary, tab: 'active' }, true, signal)
+    void readTaskIndex({ op: 'index', primary, tab: 'active' }, signal)
       .then(({ rows }) => {
         if (signal.aborted) return;
         listed = rows;

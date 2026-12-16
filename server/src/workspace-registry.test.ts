@@ -3,11 +3,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, mkdir, rm, readdir, lstat, readlink, readFile, symlink, writeFile, chmod } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { WorkspaceInfo, RepoInfo } from '../../shared/dist/index.js';
 import { WorkspaceRegistry, enrichActiveSessionCounts } from './workspace-registry.js';
 import { RepoIndex } from './repo-index.js';
+import { WorkspaceListing } from './workspace-listing.js';
 import { scanWorkspaceModel } from './workspace-model/index.js';
 import type { WorkspaceModelPort } from './manager/types.js';
 
@@ -94,6 +95,7 @@ describe('WorkspaceRegistry.list() — scan rows', () => {
 
     expect(workspace).toEqual({
       path: repoA,
+      folderPath: [rootDir],
       name: 'repo-a',
       nature: 'code',
       shortcutCount: 0,
@@ -132,6 +134,60 @@ describe('WorkspaceRegistry.list() — scan rows', () => {
     const rows = await makeRegistry().listLazy();
     expect(rows.map((row) => row.path).sort()).toEqual([repoA, join(nested, 'app'), join(nested, 'api')].sort());
     expect(rows.find((row) => row.path === repoA)?.shortcutCount).toBe(0);
+    expect(rows.filter((row) => row.path !== repoA).map((row) => row.folderPath)).toEqual([[], []]);
+  });
+
+  it('places one canonical row at its direct scan reach even when a shortcut was encountered first', async () => {
+    const outside = join(tempDir, 'outside');
+    const direct = join(tempDir, 'alias');
+    const app = join(outside, 'team', 'tools', 'app');
+    await initRepo(app);
+    await symlink(app, join(repoA, 'shortcut'));
+    await symlink(outside, direct);
+    const index = new RepoIndex([repoA, relative(process.cwd(), direct)]);
+    const registry = new WorkspaceRegistry(index, storeDir, index);
+
+    expect(await registry.listLazy()).toMatchObject([
+      { path: app, folderPath: [direct, 'team', 'tools'] },
+      { path: repoA, folderPath: [] },
+    ]);
+  });
+
+  it('serves promised source folders and emits folder-only moves under the same pinned order', async () => {
+    const team = join(tempDir, 'team');
+    const work = join(team, 'work');
+    const repo = { kind: 'repo' as const, path: join(work, 'api'), name: 'api', branch: null, dirty: false, ahead: 0, behind: 0 };
+    const hub = { kind: 'hub' as const, path: join(work, 'hub'), name: 'hub', memberPaths: [repo.path] };
+    const index = new RepoIndex([]);
+    await index.replaceUserSources([
+      {
+        id: 'team',
+        list: async () => [{ kind: 'folder', path: team, children: [{ kind: 'folder', path: work, children: [repo, hub] }] }],
+      },
+    ]);
+    const registry = new WorkspaceRegistry(index, storeDir, index);
+    const listing = new WorkspaceListing({
+      listRows: () => registry.listLazy(),
+      enrichRows: (rows) => registry.enrichRows(rows),
+      sessionSummaries: { listMany: async () => new Map() },
+      archivedLookup: () => new Map(),
+      listLiveSessions: () => [],
+    });
+    const first = await listing.query({});
+    expect(first.rows).toMatchObject([
+      { path: repo.path, folderPath: [team, 'work'], missing: true },
+      { path: hub.path, folderPath: [team, 'work'], missing: true },
+    ]);
+
+    const deltas: Array<ReturnType<WorkspaceListing['buildDelta']>> = [];
+    index.setOnRefreshed(({ changedPaths, removedPaths }) => deltas.push(listing.buildDelta(changedPaths, removedPaths)));
+    await index.replaceUserSources([{ id: 'team', list: async () => [repo, hub] }]);
+    const moved = [
+      { path: repo.path, folderPath: [] },
+      { path: hub.path, folderPath: [] },
+    ];
+    expect(await Promise.all(deltas)).toMatchObject([{ changed: moved, removedPaths: [] }]);
+    expect((await listing.query({ token: first.orderToken })).rows).toMatchObject(moved);
   });
 
   it('sets shortcutCount from first-discovery immediate shortcut children', async () => {

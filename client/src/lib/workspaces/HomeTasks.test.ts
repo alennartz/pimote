@@ -26,8 +26,9 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
+const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 const { connection } = await import('#lib/stores/connection.svelte.js');
-const { default: HomeTasks } = await import('./HomeTasks.svelte');
+const { default: HomeTasks } = await import('./HomeTasks.test.svelte');
 
 type Task = NonNullable<TaskResult['tasks']>[number];
 const primary = '/w/stack';
@@ -59,19 +60,20 @@ const archived: Task = {
 let tasks: Array<Task>;
 
 function index(request: TaskIndexRequest): TaskResult {
-  const owned = tasks.filter((row) => !request.primary || row.primary === request.primary);
+  const term = request.query?.toLowerCase() ?? '';
+  const owned = tasks.filter((row) => row.name.toLowerCase().includes(term) || row.sessions.some((session) => session.name.toLowerCase().includes(term)));
   const active = owned.filter((row) => row.state !== 'archived');
   const cleanup = active.filter((row) => row.state === 'ready');
   const old = owned.filter((row) => row.state === 'archived');
-  const matches = request.tab === 'all' ? [task] : { active, ready: cleanup, archived: old }[request.tab];
+  const matches = { all: request.includeArchived ? owned : active, active, ready: cleanup, archived: old }[request.tab];
   return {
     index: {
       rows: matches.slice(request.offset ?? 0, (request.offset ?? 0) + Math.min(8, request.limit ?? 8)).map(({ sessions, ...workspace }) => ({
         ...workspace,
         lastActivity: 1,
-        openUsers: [],
-        openSessionCount: 0,
-        matchedSessions: request.query ? sessions : undefined,
+        openUsers: [...new Set(sessions.flatMap((session) => session.openUsers ?? []))],
+        openSessionCount: sessions.filter((session) => session.openUsers?.length).length,
+        matchedSessions: request.query ? sessions.filter((session) => session.name.toLowerCase().includes(term)) : undefined,
       })),
       counts: { active: active.length, ready: cleanup.length, archived: old.length },
       total: matches.length,
@@ -113,7 +115,8 @@ let cleanup: () => Promise<void>;
 function render(props: Parameters<typeof HomeTasks>[1] = {}) {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(HomeTasks, { target, props });
+  Object.defineProperties(target, { offsetHeight: { value: 900 }, offsetWidth: { value: 640 }, clientHeight: { value: 900 }, clientWidth: { value: 640 } });
+  const component = mount(HomeTasks, { target, props: { ...props, scrollElement: target } });
   const stop = onRotationLauncherRequest(launch);
   cleanup = async () => {
     stop();
@@ -142,6 +145,20 @@ async function press(name: RegExp) {
 }
 
 beforeEach(() => {
+  workspaceStore.workspaces = [primary, other.primary].map((path) => ({
+    path,
+    name: path.split('/').at(-1)!,
+    folderPath: ['/w', 'tools'],
+    nature: 'code',
+    shortcutCount: 0,
+    tags: [],
+    archived: false,
+    missing: false,
+    favorite: false,
+    activeSessionCount: 0,
+    externalProcessCount: 0,
+  }));
+  workspaceStore.sessions.set(primary, [{ id: 'direct', name: 'Plan the release', created: '2026-01-02', modified: '2026-01-02', messageCount: 1 }]);
   tasks = [task, ready, other, archived];
   requested.mockClear();
   launch.mockClear();
@@ -165,10 +182,12 @@ afterEach(async () => {
 describe('Home tasks', () => {
   it('shows ready tasks across primaries and only loads sessions for the inline expansion', async () => {
     render();
+    await press(/^stack/);
+    await press(/^beta/);
+    await vi.waitFor(() => expect(control(/^Search filters/).getAttribute('aria-level')).toBe(control(/^Plan the release/).getAttribute('aria-level')));
     await vi.waitFor(() => expect(document.body.textContent).toContain(other.name));
     expect(document.body.textContent).toContain(ready.name);
     expect(document.body.textContent).not.toContain(archived.name);
-    expect(document.body.textContent).not.toContain('Archived');
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'list' }));
     await press(/^Search filters/);
     await press(/^Rank results/);
@@ -178,15 +197,43 @@ describe('Home tasks', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('starts sessions in the existing task and sends new and stacked work to the correct primary', async () => {
+  it('keeps independently expanded tasks open and loads sessions only for newly expanded tasks', async () => {
+    tasks[1] = { ...ready, sessions: [{ ...task.sessions[0], id: 'reconnect', name: 'Try again' }] };
     render();
-    await press(/^New task$/);
-    expect(launch).toHaveBeenCalledWith({ view: 'task' });
-    await press(/^Filter by workspace$/);
     await press(/^stack/);
-    await vi.waitFor(() => expect(document.body.textContent).not.toContain(other.name));
-    await press(/^New task$/);
-    expect(launch).toHaveBeenCalledWith({ view: 'create', primary });
+    await press(/^Search filters/);
+    await vi.waitFor(() => control(/^Rank results/));
+    await press(/^Voice reconnect/);
+    await vi.waitFor(() => control(/^Try again/));
+    expect(control(/^Rank results/)).toBeTruthy();
+    expect(requested.mock.calls.filter(([request]) => request.op === 'list')).toHaveLength(2);
+    await press(/^Search filters/);
+    expect(document.body.textContent).not.toContain('Rank results');
+    expect(control(/^Try again/)).toBeTruthy();
+  });
+
+  it('collapses to the root and expands the tree with both kinds of session', async () => {
+    render();
+    await press(/^stack/);
+    await vi.waitFor(() => control(/^Search filters/));
+    control(/^Search filters/).focus();
+    await press(/^Collapse all$/);
+    expect(document.querySelectorAll('[role=treeitem]')).toHaveLength(1);
+    expect(control(/^\/w/).tabIndex).toBe(0);
+    await press(/^Expand all$/);
+    await vi.waitFor(() => control(/^Rank results/));
+    expect(control(/^Plan the release/)).toBeTruthy();
+    await press(/^Tasks\s*3$/);
+    await vi.waitFor(() => control(/^Search filters/));
+    expect(document.body.textContent).not.toContain('Plan the release');
+    await press(/^All$/);
+    await vi.waitFor(() => control(/^Rank results/));
+    expect(control(/^Plan the release/)).toBeTruthy();
+  });
+
+  it('starts sessions in the existing task and stacks work under its primary', async () => {
+    render();
+    await press(/^stack/);
     await press(/^Task actions for Search filters/);
     await press(/^Stack task/);
     expect(launch).toHaveBeenCalledWith({ view: 'create', primary, stack: task.id });
@@ -195,28 +242,47 @@ describe('Home tasks', () => {
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path });
   });
 
-  it('previews six tasks, fetches the rest on demand and keeps an expanded task in place across live updates', async () => {
+  it('loads every page and keeps an expanded task in place across live updates', async () => {
     tasks = Array.from({ length: 12 }, (_, i) => ({ ...task, id: String(i), name: `Task number ${i}`, path: `/tasks/${i}` }));
     render();
+    await press(/^stack/);
     await press(/^Task number 0/);
-    expect(document.body.textContent).not.toContain('Task number 6');
-    await press(/^Show all 12 tasks$/);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Task number 11'));
     expect(requested).toHaveBeenCalledWith(expect.objectContaining({ op: 'index', offset: 8 }));
     const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
     tasks = [...tasks.slice(1), { ...tasks[0], name: 'Newest title' }];
     listener?.({ type: 'workspaces_changed', epoch: 2, changed: [{ path: primary } as WorkspaceInfo], removedPaths: [] });
-    await vi.waitFor(() => expect(document.querySelector('[data-home-result]')?.textContent).toContain('Newest title'));
+    await vi.waitFor(() => expect(document.querySelector('[data-task-id]')?.textContent).toContain('Newest title'));
     expect(control(/^Newest title/).getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('shows matching conversations in place without expansion', async () => {
+  it('returns matching conversations without loading the entire history', async () => {
     const onSearchState = vi.fn();
     render({ search: 'rank', onSearchState });
     await vi.waitFor(() => expect(control(/^Rank results/).hasAttribute('data-home-result')).toBe(true));
     expect(onSearchState).toHaveBeenCalledWith({ loading: false, count: 1 });
     expect(requested).toHaveBeenCalledWith(expect.objectContaining({ op: 'index', tab: 'all', query: 'rank' }));
-    expect(control(/^Search filters/).getAttribute('aria-expanded')).toBe('false');
+    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'list' }));
+  });
+
+  it('keeps search within the selected task scope', async () => {
+    const onSearchState = vi.fn();
+    render({ search: 'switch', onSearchState });
+    await vi.waitFor(() => expect(onSearchState).toHaveBeenLastCalledWith({ loading: false, count: 0 }));
+    await press(/^More workspace actions$/);
+    await press(/^Archived tasks$/);
+    await vi.waitFor(() => control(/^Switch commands/));
+    await press(/^Tasks\s*0$/);
+    await vi.waitFor(() => expect(onSearchState).toHaveBeenLastCalledWith({ loading: false, count: 0 }));
+    expect(document.body.textContent).not.toContain(archived.name);
+    expect(requested).toHaveBeenCalledWith(expect.objectContaining({ op: 'index', tab: 'active', query: 'switch' }));
+  });
+
+  it('reports an unavailable navigation target instead of attempting to reveal it', async () => {
+    const onHandled = vi.fn();
+    render({ target: { kind: 'task', primary, id: 'removed' }, onHandled });
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('no longer available'));
+    expect(onHandled).toHaveBeenCalledOnce();
   });
 
   it('reveals an archived task on request and keeps history read only', async () => {
@@ -224,14 +290,14 @@ describe('Home tasks', () => {
     render({ target: { kind: 'task', primary, id: archived.id }, onHandled });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Switch commands'));
     expect(control(/^Quick switcher/).getAttribute('aria-expanded')).toBe('true');
-    expect(onHandled).toHaveBeenCalledTimes(1);
+    expect(onHandled).toHaveBeenCalledOnce();
     await press(/^Options for Switch commands$/);
     await press(/^Unarchive session$/);
     expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
   });
 
-  it('keeps checkout information in the task menu and orders sessions by who has them open', async () => {
+  it('keeps checkout information in the task menu and shows who has each session open', async () => {
     tasks[0] = {
       ...task,
       sessions: [
@@ -241,12 +307,14 @@ describe('Home tasks', () => {
       ],
     };
     render();
+    await press(/^stack/);
+    await vi.waitFor(() => expect(control(/^Search filters/).textContent).toContain('2 open'));
+    expect(control(/^Search filters/).textContent).not.toContain('stack');
     await press(/^Search filters/);
     await vi.waitFor(() => control(/^Rank results/));
     const text = document.body.textContent;
     expect(text).toContain('You, Lee');
-    expect(text.indexOf('Design')).toBeLessThan(text.indexOf('Feedback'));
-    expect(text.indexOf('Feedback')).toBeLessThan(text.indexOf('Rank results'));
+    expect(text).toContain('Sam');
     expect(text).not.toContain('Worktree');
     await press(/^Task actions for Search filters/);
     await press(/^Checkout details/);
@@ -255,6 +323,7 @@ describe('Home tasks', () => {
 
   it('creates a worktree for just the chosen shared member', async () => {
     render();
+    await press(/^stack/);
     await press(/^Task actions for Search filters/);
     await press(/^Isolate one/);
     await press(/^Starting branch:/);
@@ -280,15 +349,15 @@ describe('Home tasks', () => {
     expect(document.body.textContent).toContain('Indexed files: Close active sessions and observers first');
   });
 
-  it('returns to Active and hides Cleanup when the last ready mark is removed', async () => {
+  it('returns to All when the last ready mark is removed', async () => {
     tasks = [task, ready];
     render();
     await press(/^Cleanup\s*1$/);
     await press(/^Task actions for Voice reconnect/);
     tasks = [task, { ...ready, state: 'active' }];
     await press(/^Undo ready$/);
-    await vi.waitFor(() => expect(control(/^Active\s*2$/).getAttribute('aria-pressed')).toBe('true'));
-    expect(document.body.textContent).not.toContain('Cleanup');
+    await vi.waitFor(() => expect(control(/^All$/).getAttribute('aria-pressed')).toBe('true'));
+    await vi.waitFor(() => control(/^Tasks\s*2$/));
     expect(document.body.textContent).toContain('Ready mark removed.');
   });
 
@@ -327,6 +396,7 @@ describe('Home tasks', () => {
 
   it('shows a new conversation started in the same task from a second connection', async () => {
     render();
+    await press(/^stack/);
     await press(/^Search filters/);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Rank results'));
     const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
@@ -338,8 +408,7 @@ describe('Home tasks', () => {
 
   it('resumes without changing the session flag after another client restores the task and conversation', async () => {
     render();
-    await vi.waitFor(() => control(/^Active\s*3$/));
-    await press(/^Filter by workspace$/);
+    await press(/^More workspace actions$/);
     await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);
@@ -354,8 +423,7 @@ describe('Home tasks', () => {
 
   it('reads archived conversations without opening or restoring, then explicitly chooses a landed commit', async () => {
     render();
-    await vi.waitFor(() => control(/^Active\s*3$/));
-    await press(/^Filter by workspace$/);
+    await press(/^More workspace actions$/);
     await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);

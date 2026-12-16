@@ -35,6 +35,7 @@ export function qualifyWorkspace(origin: Origin, row: WorkspaceInfo): WorkspaceI
   return {
     ...row,
     path: qualifyPath(origin, row.path),
+    folderPath: row.folderPath?.map((label, i) => (i === 0 ? qualifyPath(origin, label) : label)),
     repo: row.repo && member(origin, row.repo),
     repos: row.repos?.map((repo) => member(origin, repo)),
     members: row.members?.map((item) => member(origin, item)),
