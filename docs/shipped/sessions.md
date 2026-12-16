@@ -145,6 +145,8 @@ Pimote sends session notifications to devices with notifications enabled for eac
 
 Reading the latest reply or sending a reply clears that completion alert on your other connected devices under the same username. A device that's asleep or offline catches up when Pimote reconnects. Swiping away an alert only dismisses it on that device. Following the session selection from another device or automatically advancing to a session doesn't count as reading it.
 
+Each session keeps only its latest completion alert. When three or more sessions in the same workspace have alerts on a device, Pimote combines them into a summary. Tap it to open the most recently updated session. Replacements and summary updates are silent.
+
 Questions and download offers stay separate. Their alerts clear when the question is resolved or the offer is no longer available. Reading a notification doesn't change a session's Waiting or Done status.
 
 After an upgrade from a version that sent pushes to all devices, open Pimote once on each device. This links its existing subscription to your Pimote username without another permission prompt.

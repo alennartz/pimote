@@ -1,13 +1,5 @@
 /// <reference lib="webworker" />
 
-// `renotify` is part of the Notification spec but missing from TypeScript's DOM lib.
-// Augment NotificationOptions so showNotification() accepts it without error.
-declare global {
-  interface NotificationOptions {
-    renotify?: boolean;
-  }
-}
-
 import { clientsClaim } from 'workbox-core';
 import { isNotificationState, NotificationTray } from './lib/notification-tray.js';
 import { planDownloadPushDelivery } from './lib/download-push.js';
@@ -358,7 +350,7 @@ interface NotificationClickMessage {
 }
 
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
+  event.waitUntil(tray.removeClicked(event.notification));
   const notificationData: unknown = event.notification.data;
   const data: PushPayloadCandidate = isPushPayloadCandidate(notificationData) ? notificationData : {};
   const sessionId = stringField(data, 'sessionId');

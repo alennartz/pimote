@@ -113,6 +113,99 @@ it('never repopulates the tray from pending state after a local dismissal', asyn
   expect(app.displayed()).toEqual([]);
 });
 
+it('keeps questions and files independently actionable alongside the latest completion', async () => {
+  const app = browser();
+  await import('./sw.js');
+  const question = { ...idle('s', 2), reason: 'interaction' as const, interaction: { method: 'input', title: 'Which file?' } };
+  const file = { ...idle('s', 3), reason: 'download' as const, download: { downloadId: 'id', filename: 'notes.md', sizeBytes: 12 } };
+  const latest = idle('s', 4);
+  await app.push(idle('s', 1));
+  await app.push(question);
+  await app.push(file);
+  await app.push(latest);
+  await app.push(idle('s', 1));
+  expect(app.displayed()).toHaveLength(3);
+  expect(app.displayed()).toContainEqual(expect.objectContaining({ body: 'Which file?' }));
+  await app.message(state(5, [file, latest]));
+  expect(app.displayed()).toMatchObject([{ silent: true, data: { notificationId: 4 } }, { data: { openDownloads: true } }]);
+  await app.message(state(6, [latest]));
+  expect(app.displayed()).toMatchObject([{ data: { notificationId: 4 } }]);
+});
+
+it('leaves the card in place while a replacement push is in flight, and removes it for foreground delivery', async () => {
+  const app = browser();
+  await import('./sw.js');
+  await app.push(idle('s', 1));
+  const original = app.displayed()[0];
+  await app.message(state(3, [idle('s', 2)]));
+  expect(app.displayed()[0]).toBe(original);
+  await app.push(idle('s', 2));
+  expect(app.displayed()).toMatchObject([{ silent: true, data: { notificationId: 2 } }]);
+  await app.message(state(5, [idle('s', 4)]));
+  app.client.focused = true;
+  await app.push(idle('s', 4));
+  expect(app.displayed()).toEqual([]);
+});
+
+it('groups three distinct sessions only in the same workspace and user, and opens the latest remaining session', async () => {
+  const app = browser();
+  await import('./sw.js');
+  const otherWorkspace = { ...idle('other', 1), workspacePath: '/other/app' };
+  await app.push(otherWorkspace);
+  await app.push({ ...idle('someone', 2), user: 'bob' });
+  const a = idle('a', 3);
+  const b = idle('b', 4);
+  const c = idle('c', 5);
+  await app.push(a);
+  await app.push(b);
+  expect(app.displayed()).toHaveLength(4);
+  await app.push(c);
+  expect(app.displayed()).toHaveLength(3);
+  await app.push(idle('d', 7));
+  await app.push(idle('a', 6));
+  expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'App — 4 sessions updated', body: 'Work d\nWork a\nWork c\nand 1 more' }));
+  await app.message(state(8, [otherWorkspace, idle('a', 6), b, c]));
+  const summary = app.displayed().find((entry) => entry.title === 'App — 3 sessions updated');
+  expect(summary).toMatchObject({ silent: true, body: 'Work a\nWork c\nWork b' });
+  await app.click(summary!);
+  expect(app.client.postMessage).toHaveBeenCalledWith({ type: 'notification_click', sessionId: 'a', workspacePath: '/app' });
+  expect(app.displayed()).toHaveLength(4);
+  expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'Work b', silent: true }));
+  expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'Work c', silent: true }));
+});
+
+it('does not resurrect cleared sessions or replace newer pushes when a click on an old summary arrives late', async () => {
+  const app = browser();
+  await import('./sw.js');
+  const entries = ['a', 'b', 'c', 'd'].map((id, index) => idle(id, index + 1));
+  for (const entry of entries) {
+    await app.push(entry);
+  }
+  const old = app.displayed()[0];
+  await Promise.all([app.message(state(5, entries.slice(1))), app.push(idle('e', 6)), app.click(old)]);
+  expect(app.displayed()).toMatchObject([{ body: 'Work e\nWork c\nWork b', silent: true }]);
+});
+
+it('silently dissolves a summary on acknowledgement and never groups locally dismissed sessions again', async () => {
+  const app = browser();
+  await import('./sw.js');
+  const entries = ['a', 'b', 'c'].map((id, index) => idle(id, index + 1));
+  for (const entry of entries) {
+    await app.push(entry);
+  }
+  await app.message(state(4, entries.slice(0, 2)));
+  expect(app.displayed()).toMatchObject([
+    { title: 'Work b', silent: true },
+    { title: 'Work a', silent: true },
+  ]);
+  await app.push(idle('d', 5));
+  expect(app.displayed()).toHaveLength(1);
+  app.displayed()[0].close();
+  await app.message(state(6, [...entries.slice(0, 2), idle('d', 5)]));
+  await app.push(idle('e', 7));
+  expect(app.displayed()).toMatchObject([{ title: 'Work e' }]);
+});
+
 it('keeps foreground delivery and shows downloads only if the focused socket cannot deliver the offer', async () => {
   const app = browser();
   await import('./sw.js');

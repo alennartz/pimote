@@ -502,7 +502,7 @@ export class UserProfiles {
 
   recordNotification({ sessionId, reason, itemId }: Omit<PendingNotification, 'notificationId'>): number {
     const notificationId = this.nextNotificationId();
-    const notification = { sessionId, notificationId, reason, itemId };
+    const notification = { sessionId, notificationId, reason, ...(itemId !== undefined && { itemId }) };
     for (const [user, profile] of Object.entries(this.document.users)) {
       if (!this.hasOpenSession(user, sessionId)) {
         continue;
