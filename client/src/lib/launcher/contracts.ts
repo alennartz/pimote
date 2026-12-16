@@ -36,7 +36,6 @@ export interface LauncherSnapshot {
   readonly query: ParsedLauncherQuery;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly currentPath?: string;
   readonly includeArchived?: boolean;
   readonly workspaceOrder?: ReadonlyArray<string>;
   readonly workspaces: SearchLauncherResponseData['workspaces'];

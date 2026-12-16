@@ -85,7 +85,6 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         ...snapshot,
         loading: false,
         error: null,
-        currentPath: context?.find((row) => row.phase === 'current')?.workspacePath,
         includeArchived,
         workspaceOrder: data.workspaceOrder,
         workspaces: scope === 'sessions' ? [] : mode === 'task' ? data.workspaces.filter((w) => !w.archived && w.taskCount !== undefined) : data.workspaces,

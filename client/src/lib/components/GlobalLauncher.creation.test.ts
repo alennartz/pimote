@@ -139,7 +139,7 @@ describe('creating a session from the launcher', () => {
     const send = await launch({ workspaceOrder: [task.path, primary.path] });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', context: [expect.objectContaining({ workspacePath: task.path, phase: 'current' })] }));
     expect(selected()).toContain(task.name);
-    expect(selected()).toContain('Current');
+    expect(selected()).not.toContain('Current');
     await key('ArrowDown');
     expect(selected()).toContain(primary.path);
     await key('ArrowRight');
@@ -159,7 +159,7 @@ describe('creating a session from the launcher', () => {
     const options = [...document.querySelectorAll('[role="option"]')];
     const destinations = [option(primary.path), ...extra.map((row) => option(row.path)), option(task.name)];
     expect(options.slice(0, destinations.length + 1)).toEqual([...destinations, option(session.name)]);
-    expect(option(task.name)?.textContent).toContain('2 sessions');
+    expect(option(task.name)?.textContent).not.toContain('2 sessions');
     button('@ sessions')!.click();
     await vi.waitFor(() => expect(selected()).toContain(session.name));
     expect(option(primary.path)).toBeUndefined();

@@ -24,19 +24,12 @@ export type LauncherHit =
 function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<WorkspaceHit> {
   const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New session' : 'Workspaces · New session';
   const destinations = new Map<string, WorkspaceHit>();
-  function label(path: string, count?: number) {
-    if (path === snapshot.currentPath) {
-      return 'Current';
-    }
-    return count ? `${count} ${count === 1 ? 'session' : 'sessions'}` : undefined;
-  }
   for (const workspace of snapshot.workspaces) {
     destinations.set(workspace.path, {
       kind: 'primary',
       workspace,
       key: `primary:${workspace.path}`,
       heading,
-      hint: label(workspace.path, workspace.unarchivedSessionCount),
       title: workspace.persona?.name ?? workspace.name,
       detail: [workspace.path, workspace.archived && 'Archived'].filter(Boolean).join(' · '),
     });
@@ -47,7 +40,6 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
       task,
       key: `task:${task.id}`,
       heading,
-      hint: label(task.path, task.unarchivedSessionCount),
       title: task.name,
       detail: `${task.primary.split('/').at(-1)} · ${task.ready ? 'Ready' : 'Task'}`,
     });
