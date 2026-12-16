@@ -50,6 +50,33 @@ describe('Mermaid fences', () => {
     dispose?.();
   });
 
+  it('opens the rendered diagram for zooming and returns to the inline diagram on Escape', () => {
+    const { host, dispose } = display('flowchart LR\n  A --> B');
+    document.body.append(host);
+    try {
+      const image = host.querySelector('img')!;
+      image.dispatchEvent(new Event('load'));
+      flushSync();
+      image.click();
+      flushSync();
+
+      const viewer = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Mermaid diagram"]')!;
+      expect(viewer.querySelector('img')?.src).toBe(image.src);
+      viewer.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
+      flushSync();
+      expect(Number.parseInt(viewer.querySelector('[aria-live]')!.textContent)).toBeGreaterThan(100);
+
+      viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      flushSync();
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(image.closest('button'));
+      expect(host.querySelector('details')?.open).toBe(false);
+    } finally {
+      dispose?.();
+      host.remove();
+    }
+  });
+
   it('recolors the displayed diagram on a theme change without reopening the source', () => {
     const previous = themeRuntime.activeTheme;
     const { host, dispose } = display('flowchart LR\n  A --> B');

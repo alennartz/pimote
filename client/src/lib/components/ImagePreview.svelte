@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { PimoteImageContent } from '@pimote/shared';
+  import type { Snippet } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { imageToDataUrl } from '#lib/image-content.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -21,15 +22,27 @@
         startMidpointY: number;
       };
 
-  const MAX_ZOOM = 8;
   const ZOOM_STEP = 1.25;
 
-  let { image, alt = 'Image' }: { image: PimoteImageContent | string; alt?: string } = $props();
+  let {
+    image,
+    alt = 'Image',
+    preview,
+    scalable = false,
+  }: {
+    image: PimoteImageContent | string;
+    alt?: string;
+    preview?: Snippet<[(event: MouseEvent) => void]>;
+    scalable?: boolean;
+  } = $props();
+  const maxZoom = $derived(scalable ? 32 : 8);
+  let naturalWidth = $state(0);
+  let naturalHeight = $state(0);
+  const fitWidth = $derived(scalable && naturalHeight ? `min(100%, ${(100 * naturalWidth) / naturalHeight}cqh)` : undefined);
   let viewerOpen = $state(false);
   let viewerScale = $state(1);
   let offsetX = $state(0);
   let offsetY = $state(0);
-  let previewButtonEl: HTMLButtonElement | undefined = $state();
   let dialogEl: HTMLDivElement | undefined = $state();
   let canvasEl: HTMLDivElement | undefined = $state();
   let viewerImageEl: HTMLImageElement | undefined = $state();
@@ -47,7 +60,7 @@
     queueMicrotask(() => dialogEl?.focus());
     return () => {
       document.body.style.overflow = previousOverflow;
-      previousFocus?.focus();
+      previousFocus?.focus({ preventScroll: true });
       previousFocus = null;
     };
   });
@@ -60,9 +73,8 @@
     gesture = undefined;
   }
 
-  function openViewer(): void {
-    const activeElement = document.activeElement;
-    previousFocus = activeElement instanceof HTMLElement && activeElement !== document.body ? activeElement : (previewButtonEl ?? null);
+  function openViewer(event: MouseEvent): void {
+    previousFocus = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     resetView();
     viewerOpen = true;
   }
@@ -70,7 +82,6 @@
   function closeViewer(): void {
     viewerOpen = false;
     resetView();
-    queueMicrotask(() => previewButtonEl?.focus());
   }
 
   function handleViewerKeydown(event: KeyboardEvent): void {
@@ -119,7 +130,7 @@
   }
 
   function clampScale(scale: number): number {
-    return Math.min(MAX_ZOOM, Math.max(1, scale));
+    return Math.min(maxZoom, Math.max(1, scale));
   }
 
   function constrainOffset(x: number, y: number, scale: number): PointerPoint {
@@ -218,9 +229,13 @@
 </script>
 
 <div class="image-preview-wrapper">
-  <button bind:this={previewButtonEl} type="button" class="image-preview" aria-label="Open image full screen" aria-haspopup="dialog" onclick={openViewer}>
-    <img {src} {alt} loading="lazy" decoding="async" />
-  </button>
+  {#if preview}
+    {@render preview(openViewer)}
+  {:else}
+    <button type="button" class="image-preview" aria-label="Open image full screen" aria-haspopup="dialog" onclick={openViewer}>
+      <img {src} {alt} loading="lazy" decoding="async" />
+    </button>
+  {/if}
   {#if viewerOpen}
     <div
       bind:this={dialogEl}
@@ -242,7 +257,7 @@
           <button type="button" class="image-viewer-action" aria-label="Reset zoom" title="Reset zoom" onclick={resetView}>
             <RotateCcw size={19} />
           </button>
-          <button type="button" class="image-viewer-action" aria-label="Zoom in" title="Zoom in" disabled={viewerScale >= MAX_ZOOM} onclick={zoomIn}>
+          <button type="button" class="image-viewer-action" aria-label="Zoom in" title="Zoom in" disabled={viewerScale >= maxZoom} onclick={zoomIn}>
             <ZoomIn size={20} />
           </button>
           <button type="button" class="image-viewer-action image-viewer-close" aria-label="Close image viewer" title="Close image viewer" onclick={closeViewer}>
@@ -259,7 +274,17 @@
           onpointerup={handlePointerEnd}
           onpointercancel={handlePointerEnd}
         >
-          <img bind:this={viewerImageEl} class="image-viewer-image" style:transform={imageTransform} {src} {alt} draggable="false" />
+          <img
+            bind:this={viewerImageEl}
+            bind:naturalWidth
+            bind:naturalHeight
+            class="image-viewer-image"
+            style:width={fitWidth}
+            style:transform={imageTransform}
+            {src}
+            {alt}
+            draggable="false"
+          />
         </div>
       </div>
     </div>
@@ -309,7 +334,8 @@
   }
 
   .image-viewer {
-    position: relative;
+    display: flex;
+    flex-direction: column;
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -317,11 +343,6 @@
   }
 
   .image-viewer-toolbar {
-    position: absolute;
-    z-index: 1;
-    top: 0;
-    right: 0;
-    left: 0;
     display: flex;
     min-height: 56px;
     align-items: center;
@@ -364,13 +385,14 @@
   }
 
   .image-viewer-canvas {
-    position: absolute;
-    inset: 0;
+    container-type: size;
+    flex: 1;
+    min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    padding: max(16px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    margin: 8px max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     cursor: grab;
     touch-action: none;
     user-select: none;

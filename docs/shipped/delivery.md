@@ -85,7 +85,9 @@ flowchart LR
   Draft --> Review --> Publish
 ```
 
-Mermaid diagrams render locally as static images. Omit front matter, configuration directives, external images and links. Keep diagrams under 16,000 characters and 250 edges. Unsupported diagrams remain source text.
+Mermaid diagrams render locally as static images. Click or tap a diagram to open it full screen. Pinch or use the zoom controls, then drag to pan.
+
+Omit front matter, configuration directives, external images and links. Keep diagrams under 16,000 characters and 250 edges. Unsupported diagrams remain source text.
 
 ```diff
 --- a/config

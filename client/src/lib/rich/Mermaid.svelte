@@ -3,7 +3,9 @@
   import { onMount } from 'svelte';
   import { themeRuntime } from '../theme-runtime.svelte.js';
   import { diagramImage } from './mermaid-theme.js';
+  import Expand from '@lucide/svelte/icons/expand';
   import CopyButton from '../components/CopyButton.svelte';
+  import ImagePreview from '../components/ImagePreview.svelte';
 
   let { source }: { source: string } = $props();
   let figure: HTMLElement;
@@ -57,9 +59,25 @@
 
 <figure bind:this={figure} class="border-border my-3 overflow-hidden rounded-xl border">
   {#if image}
-    <ScrollArea hidden={!loaded} orientation="both" class="bg-[var(--surface-sunken)]" viewportProps={{ class: 'max-h-[70vh] min-h-24 p-2', 'aria-label': 'Mermaid diagram' }}>
-      <img class="mx-auto block max-w-none" src={image} alt="Mermaid diagram" onload={() => (loaded = true)} />
-    </ScrollArea>
+    <ImagePreview {image} alt="Mermaid diagram" scalable>
+      {#snippet preview(openViewer)}
+        <ScrollArea hidden={!loaded} orientation="both" class="bg-[var(--surface-sunken)]" viewportProps={{ class: 'max-h-[70vh] min-h-24 p-2', 'aria-label': 'Mermaid diagram' }}>
+          <button
+            type="button"
+            class="group focus-visible:outline-ring relative block min-h-20 w-full cursor-zoom-in rounded-md pr-8 focus-visible:outline-2"
+            aria-label="Open Mermaid diagram full screen"
+            aria-haspopup="dialog"
+            title="Open Mermaid diagram full screen"
+            onclick={openViewer}
+          >
+            <img class="mx-auto block max-w-none" src={image} alt="Mermaid diagram" onload={() => (loaded = true)} />
+            <span class="bg-secondary text-muted-foreground group-hover:text-foreground absolute top-0 right-0 grid size-7 place-items-center rounded-full">
+              <Expand size={14} aria-hidden="true" />
+            </span>
+          </button>
+        </ScrollArea>
+      {/snippet}
+    </ImagePreview>
   {/if}
   <div class="relative">
     <details open={!loaded}>
