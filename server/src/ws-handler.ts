@@ -2429,6 +2429,17 @@ export class WsHandler {
     }
   }
 
+  static listUsers(profiles: UserProfiles, registry: ClientRegistry) {
+    const connected = new Set<string>();
+    for (const handler of registry.values()) {
+      if (handler.isCurrentConnection()) {
+        connected.add(handler.user);
+      }
+    }
+    const names = new Set([...profiles.summaries().map(({ name }) => name), ...connected]);
+    return [...names].sort().map((username) => ({ username, connected: connected.has(username) }));
+  }
+
   static rotationParticipants(registry: ClientRegistry, ids: ReadonlyArray<string>): Array<string> {
     const names = new Set<string>();
     for (const handler of registry.values()) {
@@ -2828,29 +2839,41 @@ export class WsHandler {
    *  `exceptClientId` omits a connection that applied the change locally
    *  (no echo); the forwarded-/new guard passes none, so its actor is told. */
   private async detachSessionForUser(sessionId: string, { exceptClientId, expireDraft }: { exceptClientId?: string; expireDraft?: boolean } = {}): Promise<void> {
-    await this.sessionManager.withSessionOperation(sessionId, async () => {
-      const detachSlot = this.sessionManager.getSession(sessionId);
-      if (expireDraft) {
-        this.assertCurrentConnection();
+    await WsHandler.closeForUser(this.sessionManager, this.clientRegistry, this.userProfiles, this.user, sessionId, exceptClientId, expireDraft ? this : undefined);
+  }
+
+  static async closeForUser(
+    manager: WsSessionManager,
+    registry: ClientRegistry,
+    profiles: UserProfiles | undefined,
+    user: string,
+    sessionId: string,
+    exceptClientId?: string,
+    expiringTab?: WsHandler,
+  ): Promise<boolean> {
+    return manager.withSessionOperation(sessionId, async () => {
+      const detachSlot = manager.getSession(sessionId);
+      if (expiringTab) {
+        expiringTab.assertCurrentConnection();
         // Other observers may have private composer text. A lazy session path
         // alone proves neither persistence nor idleness (notably during !!).
         if (
           !detachSlot ||
           detachSlot.observers.size !== 1 ||
-          !detachSlot.observers.has(this.clientId) ||
-          !this.globalSettings?.rotation?.canExpireDraft?.(this.user, sessionId) ||
+          !detachSlot.observers.has(expiringTab.clientId) ||
+          !expiringTab.globalSettings?.rotation?.canExpireDraft?.(user, sessionId) ||
           (detachSlot.session.sessionFile && statSync(detachSlot.session.sessionFile, { throwIfNoEntry: false })) ||
-          !this.sessionManager.canArchive?.(detachSlot)
+          !manager.canArchive?.(detachSlot)
         ) {
-          return;
+          return false;
         }
       }
-      for (const handler of this.clientRegistry.values()) {
-        if (handler.user !== this.user) {
+      for (const handler of registry.values()) {
+        if (handler.user !== user) {
           continue;
         }
         if (detachSlot?.observers.has(handler.clientId)) {
-          this.sessionManager.detachObserver(sessionId, handler.clientId, handler.ws);
+          manager.detachObserver(sessionId, handler.clientId, handler.ws);
         }
         if (detachSlot) {
           await handler.detachViewObserver(detachSlot);
@@ -2860,11 +2883,11 @@ export class WsHandler {
           handler.viewedSessionId = null;
         }
       }
-      if (this.userProfiles) {
-        if (await this.userProfiles.unlink(this.user, sessionId)) {
-          WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, exceptClientId);
-        }
+      if (!profiles || !(await profiles.unlink(user, sessionId))) {
+        return false;
       }
+      WsHandler.broadcastUserSessionsChanged(profiles, registry, user, exceptClientId);
+      return true;
     });
   }
 

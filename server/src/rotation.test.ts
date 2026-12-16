@@ -36,7 +36,10 @@ async function fixture(peerUsers: Array<string> = []) {
   const connected = new Set(['Alice', 'Bob']);
   const rotation = new Rotation({
     profiles,
-    scheduleFollowUp: (user, source, workspacePath, message) => profiles.linkFollowUp(user, { sessionId: 'next', workspacePath }, source, message),
+    async scheduleFollowUp(user, source, workspacePath, message) {
+      await profiles.linkFollowUp(user, { sessionId: 'next', workspacePath }, source, message);
+      return 'next';
+    },
     facts: rows,
     tasks: () => activeTasks,
     cleanup: { summary: async () => undefined, affected: async (_path, action) => (action.scope === 'task' ? ['a', 'b'] : [action.sessionId]), commit },

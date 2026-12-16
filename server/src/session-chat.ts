@@ -49,6 +49,7 @@ interface ChatOptions {
 
 interface RunningSubmission {
   pending: ChatPendingMessage;
+  shared?: boolean;
   clientId?: string;
   clientMessageId?: string;
   bytes: number;
@@ -124,6 +125,7 @@ export class SessionChat {
       delivery: command.delivery,
       timestamp: Date.now(),
       images: await resolveImageInputs(command.images, MAX_CHAT_CONTENT_BYTES - Buffer.byteLength(command.message)),
+      shared: this.snapshot().participants.length > 1,
     };
     if (this.closed) {
       throw new Error('session surface is closed');
@@ -148,7 +150,7 @@ export class SessionChat {
     const archiveAfterReply = !!command.archiveAfterReplyRevision && command.archiveAfterReplyRevision === this.options.doneRevision?.();
     const entryId = this.post(post, delivery === 'nextTurn' && !this.kickoff, clientMessageId);
     const now = Date.now();
-    const shared = this.snapshot().participants.length > 1;
+    const shared = post.shared;
     const kickoff = this.kickoff;
     const replaceRestored = kickoff?.kind === 'restored' && !kickoff.frozenBatch && !shared;
     if (delivery !== 'nextTurn' && (!kickoff || replaceRestored)) {
@@ -171,6 +173,10 @@ export class SessionChat {
     this.publishSnapshot();
     this.schedule();
     return entryId;
+  }
+
+  sharedAtSubmission(submissionId: string): boolean | undefined {
+    return this.postedInRun.get(submissionId)?.shared ?? this.running.get(submissionId)?.shared;
   }
 
   queuedDraft(submissionId: string): OwnedEntry | undefined {
@@ -368,7 +374,7 @@ export class SessionChat {
     if (this.pending.length >= MAX_QUEUED_POSTS || queuedBytes > MAX_QUEUED_BYTES || wireBytes > MAX_PENDING_BYTES) {
       throw new Error('Chat queue is full');
     }
-    this.running.set(id, { pending, clientId, clientMessageId, bytes, queued: false });
+    this.running.set(id, { pending, shared: post.shared, clientId, clientMessageId, bytes, queued: false });
     let outcome: RunningOutcome | undefined;
     try {
       outcome = await this.options.queue(post, delivery);

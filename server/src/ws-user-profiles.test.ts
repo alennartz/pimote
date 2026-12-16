@@ -564,6 +564,38 @@ describe('user profile wire flows', () => {
     expect(userSessionsEvents(aliceB.sent)).toHaveLength(aliceBEventsBefore);
   });
 
+  it('lists connected and offline users once and closes for a named user across tabs or offline', async () => {
+    const store = new UserProfiles(storePath());
+    await store.load();
+    const slot = createMockSlot(S1.sessionId);
+    const sessionManager = createMockSessionManager(new Map([[S1.sessionId, slot]]));
+    const clientRegistry: ClientRegistry = new Map();
+    const connect = (id: string, user: string) => createTestHandler(id, { user, sessionManager, clientRegistry, userProfiles: store });
+    const first = connect('a', 'alice');
+    const second = connect('b', 'alice');
+    const bob = connect('c', 'bob');
+    connect('new', 'newcomer');
+    await open(first, S1.sessionId, 'first');
+    await open(second, S1.sessionId, 'second');
+    await open(bob, S1.sessionId, 'other');
+    await store.link('offline', S1);
+    expect(WsHandler.listUsers(store, clientRegistry)).toEqual([
+      { username: 'alice', connected: true },
+      { username: 'bob', connected: true },
+      { username: 'newcomer', connected: true },
+      { username: 'offline', connected: false },
+    ]);
+    for (const user of ['alice', 'offline']) {
+      expect(await WsHandler.closeForUser(sessionManager, clientRegistry, store, user, S1.sessionId)).toBe(true);
+      expect(store.get(user)).toEqual([]);
+    }
+    for (const tab of [first, second]) {
+      expect(userSessionsEvents(tab.sent).at(-1)?.sessions).toEqual([]);
+    }
+    expect([...slot.observers.keys()]).toEqual(['c']);
+    expect(store.get('bob')).toEqual([S1]);
+  });
+
   it('unlinks the requesting user everywhere on detach_session while other users keep their link', async () => {
     const store = new UserProfiles(storePath());
     await store.load();

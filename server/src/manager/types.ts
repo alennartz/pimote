@@ -1,4 +1,5 @@
 import type { WorkspaceInfo, HubMemberRepresentation, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
+import type { Rotation } from '../rotation.js';
 import type { CompletionPort } from './completion-tools.js';
 import type { WorkspaceListingService } from '../workspace-listing.js';
 import type { PimoteConfig } from '../config.js';
@@ -7,6 +8,7 @@ import type { TaskWorkspaces } from '../task-workspaces.js';
 /** Live snapshot of one open session, as the manager tools see it. */
 export interface ManagedSessionSummary {
   sessionId: string;
+  name?: string;
   workspacePath: string;
   status: 'working' | 'idle';
   needsAttention: boolean;
@@ -205,6 +207,11 @@ export interface ManagerThemePort {
 export interface ManagerToolContext {
   sessions: SessionManagerPort;
   completion?: CompletionPort;
+  queue?: {
+    listUsers(): Array<{ username: string; connected: boolean }>;
+    close(username: string, sessionId: string): Promise<boolean>;
+    rotation: Pick<Rotation, 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;
+  };
   taskIndex?: WorkspaceListingService['taskIndex'];
   taskWorkspaces?: Pick<TaskWorkspaces, 'paths' | 'primaryFor' | 'request' | 'decorate'>;
   workspaces: WorkspaceRegistryPort;

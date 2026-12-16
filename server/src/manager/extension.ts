@@ -16,6 +16,7 @@ import { registerManagerThemeTools } from './theme-tools.js';
 import { registerManagerTaskTools } from './task-tools.js';
 import { registerTaskLifecycle } from './task-lifecycle.js';
 import { registerCompletionTools } from './completion-tools.js';
+import { queueBatch, registerRotationTools } from './rotation-tools.js';
 
 /** Excerpt length for firstMessage in list rows. */
 const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
@@ -167,7 +168,8 @@ const SpillInfoSchema = obj({
 
 const SessionArchiveOutcomeSchema = obj({
   sessionId: str(),
-  outcome: oneOf(['archived', 'open_slot_evicted', 'not_found', 'error']),
+  outcome: oneOf(['archived', 'pending', 'open_slot_evicted', 'not_found', 'error']),
+  archiveId: opt(str()),
   error: opt(str()),
 });
 
@@ -309,7 +311,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       name: 'pimote_find_sessions',
       label: 'Find sessions',
       exposure: 'direct',
-      promptSnippet: 'Locate saved conversations or inspect currently open session activity.',
+      promptSnippet: 'Search saved conversations and check their runtime activity.',
       promptGuidelines: ['For first messages or session activity, use pimote_find_sessions instead of pimote_find_workspaces.'],
       description:
         'Returns sessions from known workspaces, combining saved history and live state, sorted newest first. ' +
@@ -459,9 +461,10 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       annotations: { destructiveHint: false },
       promptSnippet: 'Hide unwanted conversations without deleting their saved history.',
       description:
-        'Archives saved conversations and closes idle runtimes without retiring task checkouts. Busy sessions and sessions open by connected users are blocked. ' +
-        'Returns results with sessionId and outcome (archived, open_slot_evicted, not_found, or error with a reason for batch failures).',
+        'Archives idle sessions for everyone without retiring task checkouts. With username, only sessions in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. ' +
+        'Returns results with sessionId and outcome (archived, pending with archiveId, open_slot_evicted, not_found, or error with a reason).',
       parameters: toolObject({
+        username: opt(str({ minLength: 1, description: 'Username initiating a queue archive; omit for saved records outside a user queue.' })),
         sessionIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more session identifiers to archive.' }),
       }),
       outputSchema: obj({
@@ -471,6 +474,17 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         signal?.throwIfAborted();
         if (params.sessionIds.length === 0) {
           return errorToolResult('sessionIds is required — pass one or more session identifiers to archive');
+        }
+        if (params.username !== undefined) {
+          const { username } = params;
+          const { queue } = context;
+          if (!queue) {
+            return errorToolResult('Session rotation is unavailable.');
+          }
+          return queueBatch('pimote_archive_sessions', queue, username, params.sessionIds, signal, async (id) => {
+            const archiveId = await queue.rotation.archiveOpenSession(username, id);
+            return archiveId ? { outcome: 'pending', archiveId } : { outcome: 'archived' };
+          });
         }
         const results = await context.sessions.archiveSessions(params.sessionIds);
         const response = await rowResult('pimote_archive_sessions', 'results', results);
@@ -740,6 +754,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex);
       registerTaskLifecycle(pi, context.taskWorkspaces);
     }
+    registerRotationTools(pi, context);
     registerCompletionTools(pi, context);
     registerManagerThemeTools(pi, context);
   };

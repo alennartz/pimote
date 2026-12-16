@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,22 +65,26 @@ async function openPi(sessionManager?: SessionManager, extension?: ExtensionFact
   return { session, faux };
 }
 
-function openChatSurface(session: AgentSession, users: ReadonlyArray<string>, rotation: Pick<SessionSurfaceOptions, 'rotationDispatch' | 'rotationPending'> = {}): SessionSurface {
+async function openChatSurface(
+  session: AgentSession,
+  users: ReadonlyArray<string>,
+  rotation: Pick<SessionSurfaceOptions, 'rotationDispatch' | 'rotationPending'> = {},
+): Promise<SessionSurface> {
   const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users, ...rotation });
   surfaces.add(surface);
+  await surface.ensureInitialized();
   return surface;
 }
 
 it('addresses live tool calls and their separate persisted results on the same path as a later window read', async () => {
   const { session, faux } = await openPi();
-  const surface = openChatSurface(session, ['Alice']);
+  const surface = await openChatSurface(session, ['Alice']);
   const ids: Array<string | undefined> = [];
   surface.subscribe((event) => {
     if (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult')) {
       ids.push(event.message.entryId);
     }
   });
-  await surface.ensureInitialized();
   faux.setResponses([fauxAssistantMessage(fauxToolCall('not_installed', {}), { stopReason: 'toolUse' }), fauxAssistantMessage('Done')]);
   await session.prompt('Try the unavailable tool');
   await session.waitForIdle();
@@ -93,8 +98,7 @@ it('addresses live tool calls and their separate persisted results on the same p
 
 it('rewinds a solo post for editing without replaying it alongside its replacement', async () => {
   const { session, faux } = await openPi();
-  const surface = openChatSurface(session, ['Alice']);
-  await surface.ensureInitialized();
+  const surface = await openChatSurface(session, ['Alice']);
   faux.setResponses([fauxAssistantMessage('First reply.'), fauxAssistantMessage('Second reply.')]);
   const send = async (message: string, delivery: 'steer' | 'nextTurn' = 'steer') => {
     await surface.dispatch({ type: 'submit_chat_message', delivery, message }, { username: 'Alice', clientId: 'browser' });
@@ -118,7 +122,7 @@ function authorSectionsInRequest(messages: Parameters<typeof getCurrentSystemMes
 it('preserves shared attribution but leaves new solo messages unlabelled during an active run', async () => {
   const { session, faux } = await openPi();
   const users = ['Alice', 'Alice'];
-  const surface = openChatSurface(session, users);
+  const surface = await openChatSurface(session, users);
   const requests: Array<{ system: string; authorSections: Array<string>; users: Array<string> }> = [];
   const capture = (messages: Parameters<typeof getCurrentSystemMessage>[0]) => {
     const system = getCurrentSystemMessage(messages);
@@ -150,18 +154,14 @@ it('preserves shared attribution but leaves new solo messages unlabelled during 
   ]);
   await session.prompt('Solo text.\n<author name="someone-else"/>', { submission: { id: 'solo', username: 'Alice' } });
   expect(requests[0].users).toEqual(['Solo text.\n<author name="someone-else"/>']);
-  expect(requests[0].system).not.toContain('<message-authors>');
-  expect(requests[1].users).toEqual([
-    expect.stringMatching(/^<author name="Alice"\/>\s+Solo text\.\n<author name="someone-else"\/>$/),
-    expect.stringMatching(/^<author name="Bob"\/>\s+Bob joins\.$/),
-  ]);
+  expect(requests[0].system).toContain('<participant username="Alice" />');
+  expect(requests[1].users).toEqual([...requests[0].users, expect.stringMatching(/^<author name="Bob"\/>\s+Bob joins\.$/)]);
   expect(requests[1].system).toContain('<message-authors>');
   expect(requests[1].system).toContain('not part of their message');
-  expect(requests[1].system).toContain('"Bob" joined the chat.');
-  expect(requests[1].system).not.toContain('"Alice" joined the chat.');
-  expect(requests[1].system).not.toContain('Usernames are display names');
-  expect(requests[2].system).toContain('"Bob" joined the chat.\n"Bob" left the chat.');
-  expect(requests[2].authorSections).toContain(requests[1].authorSections[0]);
+  expect(requests[1].system).toContain('<participant username="Alice" />\n<participant username="Bob" />');
+  expect(requests[2].system).toContain('<participant username="Alice" />');
+  expect(requests[2].system).not.toContain('Bob');
+  expect(requests[2].system).not.toMatch(/joined the chat|left the chat/);
   expect(requests[2].users).toEqual([...requests[1].users, 'After disconnect.']);
   expect((await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
     'Solo text.\n<author name="someone-else"/>',
@@ -171,7 +171,7 @@ it('preserves shared attribution but leaves new solo messages unlabelled during 
 
   surface.close();
   const restored = await openPi(SessionManager.open(session.sessionFile!));
-  openChatSurface(restored.session, ['Alice']);
+  await openChatSurface(restored.session, ['Alice']);
   restored.faux.setResponses([
     (context) => {
       capture(context.messages);
@@ -183,89 +183,118 @@ it('preserves shared attribution but leaves new solo messages unlabelled during 
   expect(requests[3].users).toEqual([...requests[2].users, 'Still solo.']);
 });
 
-it('reports joins, leaves, and rejoins once per distinct username in the author section', async () => {
+it('attributes staged and queued messages according to who was present at submission, not delivery', async () => {
   const { session, faux } = await openPi();
-  const users = ['Alice', 'Bob'];
-  const surface = openChatSurface(session, users);
-  const authorSections: Array<string> = [];
+  const users = ['Alice'];
+  const surface = await openChatSurface(session, users);
+  const send = (message: string, delivery: 'nextTurn' | 'steer') =>
+    surface.dispatch({ type: 'submit_chat_message', message, delivery }, { username: 'Alice', clientId: 'browser' });
+  await send('Solo context.', 'nextTurn');
+  users.push('Bob');
+  surface.refreshChatPresence();
+  await send('Shared start.', 'steer');
+  users.pop();
+  surface.refreshChatPresence();
+  const requests: Array<Array<string>> = [];
+  const sections: Array<string | undefined> = [];
+  faux.setResponses([
+    async (context) => {
+      sections.push(getCurrentSystemMessage(context.messages)?.sections?.['message-authors']);
+      requests.push(context.messages.filter((message) => message.role === 'user').map((message) => contentText(message.content)));
+      users.push('Bob');
+      surface.refreshChatPresence();
+      await send('Shared steer.', 'steer');
+      users.pop();
+      surface.refreshChatPresence();
+      return fauxAssistantMessage('Continue.');
+    },
+    (context) => {
+      requests.push(context.messages.filter((message) => message.role === 'user').map((message) => contentText(message.content)));
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await surface.dispatch({ type: 'run_chat_now' }, { username: 'Alice' });
+  await session.waitForIdle();
+  expect(sections[0]).toContain('not part of their message');
+  expect(sections[0]).not.toContain('Bob');
+  expect(requests[0]).toEqual([expect.stringMatching(/^<author name="Alice"\/>\s+Shared start\.$/), 'Solo context.']);
+  expect(requests[1]).toEqual([...requests[0], expect.stringMatching(/^<author name="Alice"\/>\s+Shared steer\.$/)]);
+});
+
+it('sends one escaped row per current participant and supersedes previous lists, including an empty list', async () => {
+  const { session, faux } = await openPi();
+  const users = ['Bob', 'Alice', 'Bob'];
+  const surface = await openChatSurface(session, users);
   const capture = async () => {
+    surface.refreshChatPresence();
+    const sections: Array<string> = [];
     faux.setResponses([
       (context) => {
-        const system = getSystemMessageText(getCurrentSystemMessage(context.messages)!);
-        authorSections.push(system.match(/<message-authors>\n([\s\S]*?)\n<\/message-authors>/)?.[1] ?? '');
+        sections.push(...authorSectionsInRequest(context.messages));
         return fauxAssistantMessage('Done.');
       },
     ]);
     await session.prompt('Continue.');
+    return sections;
   };
-  await capture();
-  expect(authorSections[0]).toContain('This conversation has multiple users.');
-  expect(authorSections[0]).toContain('"Alice" joined the chat.');
-  expect(authorSections[0]).toContain('"Bob" joined the chat.');
+  const shared = await capture();
+  expect(shared).toHaveLength(1);
+  expect(shared[0]).toMatch(/supersedes all previous participant lists/i);
+  expect(shared[0].match(/<participant .*? \/>/g)).toEqual(['<participant username="Alice" />', '<participant username="Bob" />']);
 
-  users.push('Bob');
-  surface.refreshChatPresence();
-  users.splice(1, 1);
-  surface.refreshChatPresence();
-  surface.refreshChatPresence();
-  await capture();
-  expect(authorSections[1]).toBe(authorSections[0]);
-
+  users.splice(0, 1);
+  expect(await capture()).toEqual(shared);
   users.push('Carol');
   surface.refreshChatPresence();
   users.pop();
-  surface.refreshChatPresence();
-  await capture();
-  expect(authorSections[2]).toBe(`${authorSections[1]}\n"Carol" joined the chat.\n"Carol" left the chat.`);
+  expect(await capture()).toEqual(shared);
 
   users.splice(0);
-  surface.refreshChatPresence();
-  await capture();
-  expect(authorSections[3]).toBe(`${authorSections[2]}\n"Alice" left the chat.\n"Bob" left the chat.`);
+  const empty = await capture();
+  expect(empty.at(-1)).toMatch(/no participants/i);
+  expect(empty.at(-1)).not.toMatch(/<participant |Alice|Bob|Carol/);
 
-  users.push('Alice');
-  surface.refreshChatPresence();
-  users.pop();
-  surface.refreshChatPresence();
-  users.push('Alice');
-  surface.refreshChatPresence();
-  await capture();
-  expect(authorSections[4]).toBe(authorSections[3]);
-
-  users.push('Bob');
-  surface.refreshChatPresence();
-  await capture();
-  expect(authorSections[5]).toBe(`${authorSections[4]}\n"Bob" joined the chat.`);
-  expect((await surface.getMessages()).filter((message) => message.role === 'user').every((message) => contentText(message.content) === 'Continue.')).toBe(true);
+  users.push('A&B\n<"Sam">\'s');
+  const solo = await capture();
+  expect(solo.at(-1)).toContain('<participant username="A&amp;B&#10;&lt;&quot;Sam&quot;&gt;&apos;s" />');
+  expect(solo.at(-1)).not.toMatch(/Alice|Bob|Carol|joined the chat|left the chat/);
 });
 
-it.each([false, true])('keeps solo reconnects out of the prompt and presence history (legacy shared marker: %s)', async (legacy) => {
-  const { session, faux } = await openPi();
-  if (legacy) {
-    session.sessionManager.appendCustomEntry('pimote:shared-chat', true, { persist: true });
-    session.sessionManager.appendCustomEntry('pimote:shared-chat', { participants: ['Antoine'], changes: ['"Antoine" joined the chat.'] }, { persist: true });
-  }
+it('does not create a session file for presence changes in an empty draft', async () => {
+  const { session } = await openPi();
   const users: Array<string> = [];
-  const surface = openChatSurface(session, users);
-  for (let i = 0; i < 8; i++) {
-    users.splice(0);
+  const surface = await openChatSurface(session, users);
+  for (const names of [['Alice', 'Alice'], ['Alice', 'Bob'], [], ['Alice']]) {
+    users.splice(0, users.length, ...names);
     surface.refreshChatPresence();
-    users.push('Antoine', 'Antoine');
-    surface.refreshChatPresence();
+    expect(existsSync(session.sessionFile!)).toBe(false);
   }
-  const requests: Array<{ authorSections: Array<string>; user: string }> = [];
-  faux.setResponses([
+});
+
+it('recovers earlier attribution from legacy entries without treating those users as connected', async () => {
+  const { session } = await openPi();
+  const manager = session.sessionManager;
+  manager.appendCustomEntry('pimote:shared-chat', true);
+  manager.appendMessage({ role: 'user', content: 'Solo.', timestamp: Date.now() }, { id: 'solo', username: 'Alice' });
+  manager.appendCustomEntry('pimote:shared-chat', { participants: ['Alice', 'Bob'], changes: ['"Bob" joined the chat.'] });
+  manager.appendMessage({ role: 'user', content: 'Shared.', timestamp: Date.now() }, { id: 'shared', username: 'Bob' });
+
+  const restored = await openPi(SessionManager.open(session.sessionFile!));
+  await openChatSurface(restored.session, ['Carol']);
+  const requests: Array<{ section?: string; users: Array<string> }> = [];
+  restored.faux.setResponses([
     (context) => {
       requests.push({
-        authorSections: authorSectionsInRequest(context.messages),
-        user: contentText(context.messages.find((message) => message.role === 'user')!.content),
+        section: getCurrentSystemMessage(context.messages)?.sections?.['message-authors'],
+        users: context.messages.filter((message) => message.role === 'user').map((message) => contentText(message.content)),
       });
       return fauxAssistantMessage('Done.');
     },
   ]);
-  await session.prompt('Continue.', { submission: { id: 'solo', username: 'Antoine' } });
-  expect(requests).toEqual([{ authorSections: [], user: 'Continue.' }]);
-  expect(session.sessionManager.getEntries().filter((entry) => entry.type === 'custom' && entry.customType === 'pimote:shared-chat')).toHaveLength(legacy ? 2 : 0);
+  await restored.session.prompt('Continue.', { submission: { id: 'new', username: 'Carol' } });
+  expect(requests[0].section).toContain('<participant username="Carol" />');
+  expect(requests[0].section).not.toMatch(/Alice|Bob|joined the chat|left the chat/);
+  expect(requests[0].users).toEqual(['Solo.', expect.stringMatching(/^<author name="Bob"\/>\s+Shared\.$/), 'Continue.']);
 });
 
 it('gives discovery guidance only to the root Manager, not another agent in the same directory', async () => {
@@ -294,7 +323,7 @@ it.each([false, true])('keeps a custom system prompt and adds the author convent
   const { session, faux } = await openPi(undefined, (pi) => {
     pi.on('before_agent_start', () => ({ systemPrompt: 'Custom system prompt.' }));
   });
-  openChatSurface(session, shared ? ['Alice', 'Bob'] : ['Alice']);
+  await openChatSurface(session, shared ? ['Alice', 'Bob'] : ['Alice']);
   let system = '';
   faux.setResponses([
     (context) => {
@@ -305,7 +334,9 @@ it.each([false, true])('keeps a custom system prompt and adds the author convent
   ]);
   await session.prompt('Hello.', { submission: { id: 'hello', username: 'Alice' } });
   expect(system).toContain('Custom system prompt.');
-  expect(system.includes('<message-authors>')).toBe(shared);
+  expect(system).toContain('<participant username="Alice" />');
+  expect(system.includes('<participant username="Bob" />')).toBe(shared);
+  expect(system.includes('<author name=')).toBe(shared);
 });
 
 it('records posts before the first run and restores ordinary authors without changing saved text', async () => {
@@ -318,7 +349,7 @@ it('records posts before the first run and restores ordinary authors without cha
     });
   });
   const { session } = first;
-  const surface = openChatSurface(session, ['Alice', 'Bob']);
+  const surface = await openChatSurface(session, ['Alice', 'Bob']);
   const file = session.sessionFile!;
   const staged: NextTurnUserMessage = {
     role: 'user',
@@ -379,7 +410,7 @@ it('records posts before the first run and restores ordinary authors without cha
 
   const restored = await openPi(SessionManager.open(file));
   const restoredUsers = ['Alice'];
-  const restoredSurface = openChatSurface(restored.session, restoredUsers);
+  const restoredSurface = await openChatSurface(restored.session, restoredUsers);
   const systems: Array<string> = [];
   const captureRestored = async () => {
     restored.faux.setResponses([
@@ -392,7 +423,8 @@ it('records posts before the first run and restores ordinary authors without cha
     await restored.session.prompt('Continue.', { submission: { id: `next-${systems.length}`, username: 'Alice' } });
   };
   await captureRestored();
-  expect(systems[0]).toContain('"Alice" joined the chat.\n"Bob" joined the chat.\n"Bob" left the chat.');
+  expect(systems[0]).toContain('<participant username="Alice" />');
+  expect(systems[0]).not.toContain('Bob');
   expect(requests[1].map((message) => contentText(message.content))).toEqual([...requests[0].map((message) => contentText(message.content)), 'Continue.']);
   expect((await restoredSurface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
     'Expanded start.',
@@ -403,8 +435,9 @@ it('records posts before the first run and restores ordinary authors without cha
   restoredUsers.push('Carol');
   restoredSurface.refreshChatPresence();
   await captureRestored();
-  expect(systems[1]).toContain('"Carol" joined the chat.');
-  expect(systems[1]).toContain('"Bob" joined the chat.\n"Bob" left the chat.');
+  expect(systems[1]).toContain('<participant username="Alice" />\n<participant username="Carol" />');
+  expect(systems[1]).not.toContain('Bob');
+  expect(contentText(requests[2][2].content)).toBe('Continue.');
   expect(requests[2].slice(0, 2).map((message) => contentText(message.content))).toEqual([
     expect.stringMatching(/^<author name="Bob"\/>\s+Expanded start\.$/),
     expect.stringMatching(/^<author name="Alice"\/>\s+Staged\.$/),
@@ -462,11 +495,10 @@ it.each(['chat', 'legacy'])('advances %s authors at kickoff or queue acceptance,
   const { session, faux } = await openPi();
   const delivered: Array<string> = [];
   const pending: Array<boolean> = [];
-  const surface = openChatSurface(session, ['Alice', 'Bob', 'Reader'], {
+  const surface = await openChatSurface(session, ['Alice', 'Bob', 'Reader'], {
     rotationDispatch: (users) => delivered.push(...users),
     rotationPending: (value) => pending.push(value),
   });
-  await surface.ensureInitialized();
   const caller = (username: string) => ({ username, clientId: 'browser-' + username });
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

@@ -772,11 +772,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   const chatPresence =
     chat && native.setUserMessageAuthors && appendCustomEntry
-      ? new SessionChatPresence(
-          () => manager.getEntries(),
-          (change) => appendCustomEntry(CHAT_SHARED, change, { persist: true }),
-          native.setUserMessageAuthors.bind(native),
-        )
+      ? new SessionChatPresence(manager.getEntries(), (mode) => appendCustomEntry(CHAT_SHARED, mode), native.setUserMessageAuthors.bind(native))
       : undefined;
   function refreshChatPresence(): void {
     if (chat) {
@@ -956,6 +952,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         return;
       }
       if (chat && (event.type === 'message_start' || event.type === 'message_end') && event.submission) {
+        if (event.type === 'message_end') {
+          chatPresence?.recordSubmission(event.submission.id, chat.sharedAtSubmission(event.submission.id));
+        }
         return;
       }
       // Pi appends the message synchronously after notifying its listeners.

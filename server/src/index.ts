@@ -408,6 +408,7 @@ export async function main(options: StartOptions = {}) {
         throw error;
       }
       WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user);
+      return sessionId;
     },
     facts: rotationFacts,
     tasks: activeTasks,
@@ -462,6 +463,11 @@ export async function main(options: StartOptions = {}) {
   const managerContext: ManagerToolContext = {
     taskWorkspaces,
     taskIndex: (request) => workspaceListing.taskIndex(request),
+    queue: {
+      listUsers: () => WsHandler.listUsers(userProfiles, managerClientRegistryRef.current),
+      close: (user, id) => WsHandler.closeForUser(sessionManager, managerClientRegistryRef.current, userProfiles, user, id),
+      rotation,
+    },
     completion: {
       inspect: async (sessionId, signal) => rotation.inspectCompletion(await completionPath(sessionId, signal), sessionId),
       accept: async ({ sessionId, scope, reviewToken }, signal) => rotation.acceptCompletion(await completionPath(sessionId, signal), sessionId, scope, reviewToken, signal),
@@ -487,6 +493,7 @@ export async function main(options: StartOptions = {}) {
         sessionManager.getAllSessions().map((slot) => ({
           sessionId: slot.sessionState.id,
           workspacePath: slot.workspacePath,
+          name: slot.session?.sessionName,
           status: slot.sessionState.status,
           needsAttention: slot.sessionState.needsAttention,
         })),

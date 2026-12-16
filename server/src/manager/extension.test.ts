@@ -6,6 +6,8 @@ import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
 import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
 import { createManagerExtension } from './extension.js';
+import { Rotation } from '../rotation.js';
+import { UserProfiles } from '../user-profiles.js';
 import * as spillModule from './spill.js';
 import type { DiskSessionRecord, ManagerSessionSummary, ManagerToolContext, SessionResumeOutcome } from './types.js';
 
@@ -42,6 +44,13 @@ function makeFakePi() {
 
 const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_find_workspaces',
+  'pimote_list_users',
+  'pimote_get_rotation',
+  'pimote_close_sessions',
+  'pimote_park_sessions',
+  'pimote_unpark_sessions',
+  'pimote_set_session_lock',
+  'pimote_schedule_follow_up',
   'pimote_find_sessions',
   'pimote_start_session',
   'pimote_resume_session',
@@ -68,6 +77,11 @@ const MANAGER_TOOL_NAMES = [...MANAGER_DIRECT_TOOL_NAMES, 'pimote_set_theme', 'p
 
 function spyPorts() {
   return {
+    queue: {
+      listUsers: vi.fn(() => []),
+      close: vi.fn(),
+      rotation: { snapshot: vi.fn(), action: vi.fn(), scheduleFollowUp: vi.fn(), archiveOpenSession: vi.fn() },
+    },
     completion: { inspect: vi.fn(), accept: vi.fn(), unarchive: vi.fn() },
     taskIndex: vi.fn(),
     taskWorkspaces: {
@@ -655,6 +669,97 @@ describe('pimote_start_session', () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent.error).toContain('unknown workspace');
     expect(ports.sessions.openSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('Manager work queue', () => {
+  async function queueFixture() {
+    const profiles = new UserProfiles(join(await spillDirPromise, `profiles-${crypto.randomUUID()}.json`));
+    await profiles.load();
+    const workspacePath = '/repo';
+    for (const sessionId of ['saved', 'shared', 'draft']) {
+      await profiles.link('Alice', { sessionId, workspacePath });
+    }
+    await profiles.link('Bob', { sessionId: 'shared', workspacePath });
+    const rotation = new Rotation({
+      profiles,
+      facts: { get: (id) => (id === 'draft' ? undefined : { phase: id === 'saved' ? 'done' : 'waiting', revision: id, since: 1 }) },
+      tasks: () => [],
+      participants: (ids) => profiles.holders(new Set(ids)),
+      emit: () => {},
+      async scheduleFollowUp(user, source, path, message) {
+        await profiles.linkFollowUp(user, { sessionId: 'next', workspacePath: path }, source, message);
+        return 'next';
+      },
+      cleanup: {
+        summary: async () => undefined,
+        affected: async (_, action) => [action.sessionId],
+        commit: async (_, action, admit) => {
+          admit();
+          await profiles.unlinkAll(action.sessionId, 'archive');
+        },
+      },
+    });
+    const context = makeContext(spyPorts());
+    context.queue = {
+      listUsers: () => profiles.summaries().map(({ name }) => ({ username: name, connected: true })),
+      close: (user, id) => profiles.unlink(user, id),
+      rotation,
+    };
+    context.sessions.getAllSessions = () => [{ sessionId: 'shared', name: 'Live', workspacePath, status: 'idle', needsAttention: false }];
+    context.sessions.listDiskSessions = async () => [makeRecord({ id: 'saved', name: 'Saved' })];
+    const { api, toolDefs } = makeFakePi();
+    await createManagerExtension(context)(api);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const { result, isError } = await callThroughPi(toolNamed(toolDefs, `pimote_${name}`), args);
+      return { structuredContent: result.structuredContent, isError };
+    };
+    const rows = async (username: string) => (await call('get_rotation', { username })).structuredContent.rows;
+    return { call, rows, rotation };
+  }
+
+  it('manages one user’s queue including drafts, reaped records, and shared sessions', async () => {
+    const { call, rows, rotation } = await queueFixture();
+    const alice = { username: 'Alice' };
+    const shared = { ...alice, sessionIds: ['shared'] };
+    expect((await call('list_users', {})).structuredContent.users).toEqual([
+      { username: 'Alice', connected: true },
+      { username: 'Bob', connected: true },
+    ]);
+    expect((await call('get_rotation', { username: 'Nobody' })).isError).toBe(true);
+    expect(await rows('Alice')).toMatchObject([
+      { sessionId: 'shared', phase: 'waiting', name: 'Live' },
+      { sessionId: 'saved', phase: 'done', name: 'Saved' },
+      { sessionId: 'draft', phase: 'draft' },
+    ]);
+    await call('set_session_lock', { ...alice, sessionId: 'shared', locked: true });
+    await call('park_sessions', { ...shared, afterSessionIds: ['saved'] });
+    expect((await rows('Alice')).at(-1)).toMatchObject({ sessionId: 'shared', locked: true, park: { kind: 'sessions', sessionIds: ['saved'] } });
+    expect(await rows('Bob')).toMatchObject([{ sessionId: 'shared', locked: false }]);
+    expect((await rows('Bob'))[0].park).toBeUndefined();
+    const next = await call('schedule_follow_up', { ...alice, sessionId: 'saved', message: 'Run review' });
+    expect(await rows('Alice')).toContainEqual(expect.objectContaining({ sessionId: next.structuredContent.sessionId, followUp: 'Run review' }));
+    await call('unpark_sessions', { ...alice, sessionIds: [next.structuredContent.sessionId] });
+    expect((await rotation.snapshot('Alice')).rows.some((row) => !!row.followUp)).toBe(false);
+    await call('close_sessions', shared);
+    expect(await rows('Alice')).not.toContainEqual(expect.objectContaining({ sessionId: 'shared' }));
+    expect(await rows('Bob')).toMatchObject([{ sessionId: 'shared' }]);
+    rotation.dispose();
+  });
+
+  it('archives from a named queue only, reporting a shared countdown as pending until peers respond', async () => {
+    const { call, rows, rotation } = await queueFixture();
+    const result = await call('archive_sessions', { username: 'Alice', sessionIds: ['saved', 'shared', 'not-in-queue'] });
+    expect(result.structuredContent.results).toMatchObject([
+      { sessionId: 'saved', outcome: 'archived' },
+      { sessionId: 'shared', outcome: 'pending' },
+      { sessionId: 'not-in-queue', outcome: 'error' },
+    ]);
+    const id = result.structuredContent.results[1].archiveId;
+    expect(await rows('Bob')).toMatchObject([{ sessionId: 'shared', archive: { id, by: 'Alice' } }]);
+    await rotation.action('Bob', { op: 'control', action: 'cancel', id });
+    expect((await rows('Bob'))[0].archive).toBeUndefined();
+    rotation.dispose();
   });
 });
 

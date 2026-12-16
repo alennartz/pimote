@@ -95,7 +95,7 @@ Opening a session from a browser adds it only to that user's open sessions. To i
 
 The mobile Session pane shows who's connected with the chat open. The desktop header shows the list when two or more users have the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
-When a second distinct username connects, Pi sees model-only `<author name="alice"/>` headers and a system prompt section explaining them. The section names users as they join or leave. Open tabs with the same username count once. When the chat returns to solo, Pi keeps the earlier headers and join/leave history, but new solo messages have no headers. Disconnecting and reconnecting alone adds no events. Changes take effect on Pi's next prepared request, without starting a run or changing stored message text.
+Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
 
 - **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.
@@ -176,13 +176,26 @@ The message shows the sending session’s name (if set) and ID in the recipient�
 
 Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` while that session is open. Replies are not automatic. The Manager session follows the usual rotation and archive rules.
 
+### Manage a work queue
+
+Ask the Manager “What’s waiting for me?” or “Park my review until the migration is archived.” If the speaker is unclear, specify a username. `pimote_list_users` lists known usernames and whether each is connected, including users who are offline.
+
+`pimote_get_rotation { username }` shows that user’s open sessions in work queue order, including unsaved drafts, parking conditions, scheduled prompts, locks and pending archives. This differs from searching saved records with `pimote_find_sessions`.
+
+- `pimote_close_sessions { username, sessionIds }` removes the sessions from that user’s open list across all tabs. It does not stop work or archive anything.
+- `pimote_park_sessions { username, sessionIds }` parks until manually unparked. Specify `until` (Unix milliseconds) for a deadline, or `afterSessionIds` and/or `afterTaskIds` to wait for all selected items to be archived.
+- `pimote_schedule_follow_up { username, sessionId, message }` returns the new draft’s ID. Use `pimote_unpark_sessions { username, sessionIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
+- `pimote_set_session_lock { username, sessionId, locked }` keeps that user on the conversation or releases the lock.
+
 ## Start, resume, archive
 
 `pimote_start_session` opens a new session and dispatches an optional first message in the background. Pimote reports that the dispatch was requested, not that the turn completed.
 
 `pimote_resume_session` reopens the original record and clears its archive flag. It returns `resumed`, `already_open`, or `not_found`, and it never creates a replacement session.
 
-`pimote_archive_sessions` marks records archived without deleting them, then closes idle runtimes. Use the session queue for conversations open by connected users. Busy sessions cannot be archived this way. Outcomes are `archived`, `open_slot_evicted`, and `not_found`. A batch can also return `error` for individual sessions without undoing successful archives. This does not retire task checkouts.
+`pimote_archive_sessions { username, sessionIds }` archives idle sessions from that user’s queue **for everyone**. If another connected user has a session open, the usual shared countdown starts. A `pending` result means the archive is not final; the queue shows the countdown and offers controls to hold or cancel it.
+
+Omit `username` to archive saved records outside the queue. This mode blocks sessions open by connected users. Outcomes are `archived`, `open_slot_evicted`, and `not_found`. Neither mode retires task checkouts. A batch can return `error` for individual sessions without undoing successful archives.
 
 `pimote_unarchive_session { sessionId }` clears the archive flag without opening a runtime or adding the session to anyone’s rotation. Restore an archived task first.
 

@@ -10,7 +10,7 @@ type Advance = Extract<RotationEvent, { type: 'rotation_advance' }>;
 type Tasks = RotationSnapshot['tasks'];
 interface RotationPorts {
   profiles: UserProfiles;
-  scheduleFollowUp?(user: string, source: string, path: string, message: string): Promise<void>;
+  scheduleFollowUp?(user: string, source: string, path: string, message: string): Promise<string>;
   facts: { get(id: string): RotationFact | undefined };
   tasks(): Tasks;
   cleanup: {
@@ -249,23 +249,17 @@ export class Rotation {
       return this.control(user, action);
     }
     const { sessionId } = action;
-    const ref = this.users.get(user).find((r) => r.sessionId === sessionId);
-    if (!ref) {
-      if (action.op === 'lock' && action.leaving) {
-        return;
-      }
-      throw new Error('Open this session first');
-    }
     if (action.op === 'follow_up') {
-      if (!this.ports.scheduleFollowUp) {
-        throw new Error('Scheduling is unavailable');
-      }
-      await this.ports.scheduleFollowUp(user, sessionId, ref.workspacePath, action.message.trim());
-      this.invalidate(user);
+      await this.scheduleFollowUp(user, sessionId, action.message);
       return;
     }
+    if (action.op === 'lock' && action.leaving && !this.users.hasOpenSession(user, sessionId)) {
+      return;
+    }
+    const path = this.openPath(user, sessionId);
     if (action.op === 'archive') {
-      return this.archive(user, ref.workspacePath, action);
+      await this.archive(user, path, action);
+      return;
     }
     const pref = this.users.schedule(user).find((p) => p.sessionId === sessionId) ?? { sessionId };
     if (action.op === 'lock') {
@@ -287,7 +281,7 @@ export class Rotation {
       const choices = new Set(
         this.ports
           .tasks()
-          .filter((t) => t.path !== ref.workspacePath)
+          .filter((t) => t.path !== path)
           .map((t) => t.id),
       );
       if (!park.taskIds.every((id) => choices.has(id))) {
@@ -305,7 +299,31 @@ export class Rotation {
     }
   }
 
-  /** Older clients and manager tools cannot participate in a shared countdown. */
+  private openPath(user: string, sessionId: string) {
+    const ref = this.users.get(user).find((r) => r.sessionId === sessionId);
+    if (!ref) {
+      throw new Error('Open this session first');
+    }
+    return ref.workspacePath;
+  }
+
+  async scheduleFollowUp(user: string, sessionId: string, message: string) {
+    if (!this.ports.scheduleFollowUp) {
+      throw new Error('Scheduling is unavailable');
+    }
+    const id = await this.ports.scheduleFollowUp(user, sessionId, this.openPath(user, sessionId), message.trim());
+    this.invalidate(user);
+    return id;
+  }
+
+  async archiveOpenSession(user: string, sessionId: string) {
+    const path = this.openPath(user, sessionId);
+    const revision = this.ports.facts.get(sessionId)?.revision ?? '';
+    const task = await this.ports.cleanup.summary(path);
+    return this.archive(user, path, { op: 'archive', scope: 'session', sessionId, revision, token: task?.token });
+  }
+
+  /** Archives outside a user's rotation cannot participate in a shared countdown. */
   assertManualArchive(id: string, actor?: string) {
     const shared = this.ports.participants([id]);
     if ([...this.pending.values()].some((item) => item.state.sessionIds.includes(id)) || shared.some((user) => user !== actor)) {
@@ -405,9 +423,11 @@ export class Rotation {
     const item: Pending = { state, request, path, committing: false, admitted: false };
     this.pending.set(state.id, item);
     if (!this.ports.participants(sessionIds).some((user) => user !== by)) {
-      return this.commit(item, true);
+      await this.commit(item, true);
+      return undefined;
     }
     this.arm(item);
+    return state.id;
   }
   private arm(item: Pending) {
     item.timer = setTimeout(
