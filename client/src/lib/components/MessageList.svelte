@@ -54,7 +54,8 @@
       ? Object.values(source.toolExecutionsByMessageKey).flatMap((row) => Object.values(row).filter((call) => call.name === 'pimote_render'))
       : undefined,
   );
-  let historyBusy = $derived(Boolean(session?.isStreaming || session?.isCompacting || session?.isNavigatingTree));
+  let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
+  let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
   let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
 
   // ---- Transcript redo and draft flow ----
@@ -741,6 +742,7 @@
               {showUsernames}
               {readOnly}
               {historyBusy}
+              {forkBusy}
               {detachedVisuals}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
               store={branchTreeStore}
@@ -784,6 +786,7 @@
             sessionId={session.sessionId}
             abandonedBranchCount={alternateCount(stickyEntry)}
             {historyBusy}
+            {forkBusy}
             store={branchTreeStore}
             onRedo={handleRedo}
             onFork={forkAction}

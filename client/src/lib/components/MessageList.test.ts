@@ -67,6 +67,28 @@ function settle() {
 }
 
 describe('MessageList streaming menus', () => {
+  it('waits for tool results and stable history before allowing a fork', () => {
+    const session = sessionRegistry.viewed!;
+    session.isStreaming = true;
+    session.messages = [{ role: 'assistant', entryId: 'call', content: [{ type: 'tool_call', toolCallId: 't1', toolName: 'read', args: {} }] }];
+    session.messageKeys = ['m1'];
+    flushSync();
+    target.querySelector<HTMLButtonElement>('button.assistant-icon')!.click();
+    flushSync();
+    const fork = target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]')!;
+    expect(fork.disabled).toBe(true);
+    session.toolExecutions.t1 = { name: 'read', status: 'completed', args: {}, partialResult: '', result: 'Read.' };
+    flushSync();
+    expect(fork.disabled).toBe(false);
+    session.isCompacting = true;
+    flushSync();
+    expect(fork.disabled).toBe(true);
+    session.isCompacting = false;
+    session.isNavigatingTree = true;
+    flushSync();
+    expect(fork.disabled).toBe(true);
+  });
+
   it.each([true, false])('keeps finalized message menus open while streaming, pinned=%s', async (pinned) => {
     const session = sessionRegistry.viewed!;
     session.messages = [
@@ -89,7 +111,8 @@ describe('MessageList streaming menus', () => {
       icon.click();
       flushSync();
       expect(message.querySelector('[role="menu"]')).not.toBeNull();
-      for (const action of ['Redo from here', 'Rewind with compaction', 'Fork from this message']) {
+      expect(message.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]')?.disabled).toBe(false);
+      for (const action of ['Redo from here', 'Rewind with compaction']) {
         expect(message.querySelector<HTMLButtonElement>(`button[aria-label="${action}"]`)?.disabled).toBe(true);
       }
       for (let i = 0; i < 30; i++) {

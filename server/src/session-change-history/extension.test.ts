@@ -501,6 +501,60 @@ describe('session change history runtime bindings', () => {
     expect(history?.points.at(-1)?.source).toMatchObject({ sessionId: savedId, sessionFile: savedFile });
   }, 30_000);
 
+  it('forks a saved answer without interrupting a later tool call or copying a partial turn', async () => {
+    const root = await initRepo('root');
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { manager, faux } = await createHarness({
+      extension: (pi) => {
+        pi.on('tool_call', async () => {
+          entered.resolve();
+          await release.promise;
+        });
+      },
+    });
+    const slot = manager.getSlot(await manager.openSession(root))!;
+    await slot.session.setModel(faux.getModel());
+    faux.setResponses([
+      fauxAssistantMessage('First answer.'),
+      fauxAssistantMessage(fauxToolCall('read', { path: join(root, 'file.txt') }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Finished reading.'),
+    ]);
+    const source = slot.session.sessionManager;
+    const messages = (session: SessionManager) => session.getBranch().filter((entry) => entry.type === 'message');
+    await slot.session.prompt('First prompt.');
+    const first = messages(source);
+    const run = slot.session.prompt('Read the file.');
+    try {
+      await Promise.race([entered.promise, run]);
+      expect(slot.session.isStreaming).toBe(true);
+      const call = messages(source).at(-1)!;
+      await expect(manager.forkSession(slot, call.id, root)).rejects.toThrow(/tool results/);
+      const fork = await manager.forkSession(slot, first.at(-1)!.id, root);
+      if (fork.cancelled) {
+        throw new Error('Fork cancelled');
+      }
+      const copy = manager.getSlot(fork.sessionId)!.session;
+      expect(messages(copy.sessionManager)).toEqual(first);
+      expect(copy.isIdle).toBe(true);
+      expect(slot.session.isStreaming).toBe(true);
+    } finally {
+      release.resolve();
+      await run;
+    }
+
+    const finished = messages(source);
+    expect(finished.at(-1)?.message).toMatchObject({ role: 'assistant', content: [{ text: 'Finished reading.' }] });
+    const call = finished.find((entry) => entry.message.role === 'assistant' && entry.message.content.some((block) => block.type === 'toolCall'))!;
+    const toolFork = await manager.forkSession(slot, call.id, root);
+    if (toolFork.cancelled) {
+      throw new Error('Fork cancelled');
+    }
+    const copied = messages(manager.getSlot(toolFork.sessionId)!.session.sessionManager);
+    expect(copied.at(-1)?.message.role).toBe('toolResult');
+    expect(copied).toEqual(finished.slice(0, -1));
+  }, 30_000);
+
   it('keeps history through tree navigation and starts a separate fork history', async () => {
     const root = await initRepo('root');
     const harness = await createHarness();

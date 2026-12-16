@@ -18,6 +18,7 @@
     manager?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
+    forkBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
@@ -37,6 +38,7 @@
     manager = false,
     readOnly = false,
     historyBusy = false,
+    forkBusy = false,
     store,
     onRedo,
     onFork,
@@ -119,9 +121,9 @@
           type="button"
           role="menuitem"
           class="action-item"
-          title={`Fork from this message${busyHint}`}
+          title={forkBusy ? 'Fork from this message (wait for the operation to finish)' : 'Fork from this message'}
           aria-label="Fork from this message"
-          disabled={historyBusy}
+          disabled={forkBusy}
           onclick={forkFromHere}
         >
           <GitFork size={14} aria-hidden="true" />

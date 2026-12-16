@@ -641,6 +641,17 @@ describe('voice-owned utterance submission', () => {
     h.deactivate();
   });
 
+  it('keeps pending speech on the original session when a fork opens separately', async () => {
+    const h = harness();
+    await h.ready();
+    h.status.idle = false;
+    h.frame({ type: 'user', text: 'keep working' });
+    await h.emit('session_before_fork', { preserveSource: true });
+    await h.settle();
+    expect(h.calls.map((call) => call.text)).toEqual(['keep working']);
+    h.deactivate();
+  });
+
   it('cancels pending utterances and closes speechmux on session shutdown', async () => {
     const h = harness();
     await h.ready();

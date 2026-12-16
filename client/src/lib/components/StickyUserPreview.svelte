@@ -13,6 +13,7 @@
     manager?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
+    forkBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
@@ -27,6 +28,7 @@
     manager = false,
     readOnly = false,
     historyBusy = false,
+    forkBusy = false,
     store,
     onRedo,
     onFork,
@@ -82,6 +84,7 @@
           {manager}
           {readOnly}
           {historyBusy}
+          {forkBusy}
           {store}
           {onRedo}
           {onFork}

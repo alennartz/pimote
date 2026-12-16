@@ -483,7 +483,11 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     // Runtime replacement first aborts the outgoing session, then emits
     // shutdown. Cancel before that abort can release a pending utterance.
     pi.on('session_before_switch', () => utterances.cancelPending());
-    pi.on('session_before_fork', () => utterances.cancelPending());
+    pi.on('session_before_fork', (event) => {
+      if (!('preserveSource' in event && event.preserveSource)) {
+        utterances.cancelPending();
+      }
+    });
     pi.on('session_before_tree', () => utterances.cancelPending());
     pi.on('session_shutdown', async () => {
       setSpeakToolActive(false);

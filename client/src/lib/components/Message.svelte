@@ -61,6 +61,7 @@
     hideSpeaker = false,
     readOnly = false,
     historyBusy = false,
+    forkBusy = false,
     store,
     onRedo,
     onFork,
@@ -83,6 +84,7 @@
     hideSpeaker?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
+    forkBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
@@ -294,6 +296,7 @@
             {manager}
             {readOnly}
             {historyBusy}
+            {forkBusy}
             {store}
             {onRedo}
             {onFork}
@@ -386,6 +389,7 @@
               {manager}
               {readOnly}
               {historyBusy}
+              forkBusy={forkBusy || message.content.some((block) => block.type === 'tool_call' && toolExecution(block.toolCallId)?.status !== 'completed')}
               {store}
               {onRedo}
               {onFork}

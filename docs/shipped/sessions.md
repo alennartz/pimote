@@ -192,7 +192,9 @@ To accept Done work, call `pimote_inspect_completion { sessionId }`. Review the 
 
 Choose **Fork from this message** in the message menu. Keep the current working directory or enter a different absolute path, then choose **Fork session**.
 
-A fork from an assistant message keeps that message. A fork from a user message puts it in the new session's composer instead. The original session and its draft stay open. Only the requesting user gets the fork in their open sessions.
+You can fork from a saved message while the agent keeps working. If the selected message calls tools, wait for all its results. Forking is unavailable during compaction or tree navigation.
+
+A fork from an assistant message keeps that message and its tool results. A fork from a user message puts it in the new session's composer instead. The original session and its draft stay open. Only the requesting user gets the fork in their open sessions.
 
 ## Idle reaping
 

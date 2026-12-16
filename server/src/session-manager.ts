@@ -25,6 +25,7 @@ import type {
   CreateAgentSessionRuntimeFactory,
   ExtensionCommandContextActions,
   SessionStartEvent,
+  SessionMessageEntry,
 } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
@@ -956,6 +957,38 @@ export async function singleFlight<V>(map: Map<string, Promise<V>>, key: string,
   return p;
 }
 
+/** An assistant row includes its results, which Pi saves as separate entries. */
+function forkLeaf(manager: PiSessionManager, entry: SessionMessageEntry): string | null {
+  if (entry.message.role !== 'assistant') {
+    return entry.parentId;
+  }
+  const pending = new Set(entry.message.content.flatMap((block) => (block.type === 'toolCall' ? [block.id] : [])));
+  if (pending.size === 0) {
+    return entry.id;
+  }
+  const branch = manager.getBranch();
+  const start = branch.findIndex((item) => item.id === entry.id);
+  if (start < 0) {
+    throw new Error('Select a tool call on the current branch to fork.');
+  }
+  for (let i = start + 1; i < branch.length; i++) {
+    const next = branch[i];
+    if (next.type === 'compaction' || next.type === 'branch_summary') {
+      break;
+    }
+    if (next.type !== 'message') {
+      continue;
+    }
+    if (next.message.role !== 'toolResult' || !pending.delete(next.message.toolCallId)) {
+      break;
+    }
+    if (pending.size === 0) {
+      return next.id;
+    }
+  }
+  throw new Error('Select a message with all its tool results before forking.');
+}
+
 export class PimoteSessionManager {
   private readonly loginOrchestrator: LoginOrchestrator;
   private readonly sessions = new Map<string, ManagedSlot>();
@@ -1146,17 +1179,17 @@ export class PimoteSessionManager {
 
   /** Open a separate runtime at the selected message without replacing the source slot. */
   async forkSession(slot: ManagedSlot, entryId: string, workspacePath: string): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
-    return withWorkspaceOpen(this.taskWorkspaces, workspacePath, () => this.forkInto(slot.session, entryId, workspacePath));
+    return withWorkspaceOpen(this.taskWorkspaces, workspacePath, () => this.forkInto(slot, entryId, workspacePath));
   }
 
-  private async forkInto(
-    source: AgentSession,
-    entryId: string,
-    workspacePath: string,
-  ): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
-    if (!source.isIdle) {
-      throw new Error('Wait for the session to finish before forking.');
-    }
+  private async forkInto(slot: ManagedSlot, entryId: string, workspacePath: string): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
+    const source = slot.session;
+    const assertStableHistory = () => {
+      if (source.isCompacting || slot.sessionState.treeNavigationInProgress) {
+        throw new Error('Wait for compaction or tree navigation to finish before forking.');
+      }
+    };
+    assertStableHistory();
     const entry = source.sessionManager.getEntry(entryId);
     if (entry?.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
       throw new Error('Select a saved user or assistant message to fork.');
@@ -1165,17 +1198,16 @@ export class PimoteSessionManager {
       throw new Error('The working directory does not exist or is not a directory.');
     }
 
+    const leaf = forkLeaf(source.sessionManager, entry);
     const position = entry.message.role === 'assistant' ? 'at' : 'before';
-    const veto = await source.extensionRunner.emit({ type: 'session_before_fork', entryId, position });
+    const event = { type: 'session_before_fork', entryId, position, preserveSource: true } as const;
+    const veto = await source.extensionRunner.emit(event);
     if (veto?.cancel) {
       return { cancelled: true };
     }
-    if (!source.isIdle) {
-      throw new Error('Wait for the session to finish before forking.');
-    }
+    assertStableHistory();
 
     const previousSessionFile = source.sessionFile;
-    const leaf = position === 'at' ? entry.id : entry.parentId;
     let fork: PiSessionManager;
     if (leaf) {
       if (!previousSessionFile || !existsSync(previousSessionFile)) {
