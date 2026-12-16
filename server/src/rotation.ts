@@ -20,6 +20,7 @@ interface RotationPorts {
   };
   participants(ids: Array<string>): Array<string>;
   emit(user: string, event: RotationEvent): void;
+  hasPeer?(user: string): boolean;
 }
 interface Pending {
   request: Archive;
@@ -31,7 +32,7 @@ interface Pending {
 }
 const grace = 15_000;
 const priority = { waiting: 0, done: 1, working: 2, draft: 3 };
-function order(a: RotationRow, b: RotationRow) {
+export function compareRotationRows(a: RotationRow, b: RotationRow) {
   return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
 }
 function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {
@@ -64,8 +65,11 @@ export class Rotation {
   private invalidate(user: string) {
     this.ports.emit(user, { type: 'rotation_changed' });
   }
+  private needsAdvanceReceipt(user: string) {
+    return this.users.autoAdvance(user) || this.ports.hasPeer?.(user);
+  }
   private advance(user: string, sourceId: string, reason: Advance['reason']) {
-    if (this.users.autoAdvance(user)) {
+    if (this.needsAdvanceReceipt(user)) {
       this.ports.emit(user, { type: 'rotation_advance', sourceId, reason });
     }
   }
@@ -201,7 +205,7 @@ export class Rotation {
     });
     const archives = this.archivesFor(ids);
     return {
-      rows: rows.sort(order),
+      rows: rows.sort(compareRotationRows),
       archives,
       tasks,
       autoAdvance: this.users.autoAdvance(user),
@@ -217,12 +221,12 @@ export class Rotation {
   async dispatch(id: string, users: ReadonlyArray<string>) {
     await Promise.all(
       [...new Set(users)].map(async (user) => {
-        if (!this.users.hasOpenSession(user, id) || !this.users.autoAdvance(user)) {
+        if (!this.users.hasOpenSession(user, id)) {
           return;
         }
         const pref = this.users.schedule(user).find((p) => p.sessionId === id);
         if (pref?.locked) {
-          if (!pref.dispatched) {
+          if (!pref.dispatched && this.needsAdvanceReceipt(user)) {
             await this.users.scheduleSession(user, { ...pref, dispatched: true });
           }
           return;

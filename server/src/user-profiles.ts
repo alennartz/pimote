@@ -249,27 +249,14 @@ function parseDocument(raw: string): ProfileDocument {
   }
 }
 
-/** Keep `order` exactly the members of `sessions`: unknown and duplicate ids
- *  drop, and members the order omits append in set order. A reorder can never
- *  add or remove an open session, and a new session appends at the end. */
+/** A reorder never changes membership. Unknown and duplicate IDs drop;
+ * omitted members append in set order. */
+export function sessionOrder(members: ReadonlySet<string>, requested: ReadonlyArray<string> = []): Array<string> {
+  return [...new Set([...requested.filter((id) => members.has(id)), ...members])];
+}
+
 function normalizeOrder(sessions: ReadonlyArray<SessionRef>, order: ReadonlyArray<string> | undefined): Array<string> {
-  const members = new Set(sessions.map((session) => session.sessionId));
-  const kept: Array<string> = [];
-  const seen = new Set<string>();
-  for (const id of order ?? []) {
-    if (typeof id !== 'string' || !members.has(id) || seen.has(id)) {
-      continue;
-    }
-    seen.add(id);
-    kept.push(id);
-  }
-  for (const session of sessions) {
-    if (!seen.has(session.sessionId)) {
-      seen.add(session.sessionId);
-      kept.push(session.sessionId);
-    }
-  }
-  return kept;
+  return sessionOrder(new Set(sessions.map((session) => session.sessionId)), order);
 }
 
 /** Drop malformed view entries and duplicates of the same root-relative path. */

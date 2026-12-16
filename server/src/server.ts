@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { Federation } from './federation/server.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
-import type { PimoteSessionManager } from './session-manager.js';
+import type { EventSocket, PimoteSessionManager } from './session-manager.js';
 import type { SessionRecords } from './session-records.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
@@ -392,6 +393,8 @@ export async function createServer(
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>,
   appService?: AppService,
 ): Promise<PimoteServer> {
+  const topology = globalSettings?.topology;
+  const clientRegistry: ClientRegistry = new Map();
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
   const currentAppService = (): AppService | undefined => globalSettings?.getAppService?.() ?? effectiveAppService;
@@ -422,6 +425,9 @@ export async function createServer(
   }
   const httpServer = http.createServer((req, res) => {
     void (async () => {
+      if (federation?.http(req, res)) {
+        return;
+      }
       // Content-addressed image bodies stay off the WebSocket transcript path.
       if (await handleImageHttpRoute(req, res)) {
         return;
@@ -553,13 +559,48 @@ export async function createServer(
       serverNoContextTakeover: true,
     },
   });
-  const clientRegistry: ClientRegistry = new Map();
   const browsers = browserSockets(clientRegistry);
   const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
     const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
     WsHandler.broadcastEvent(clientRegistry, event);
   });
   const themePreferences = effectiveThemeCatalog && userProfiles ? new ThemePreferences({ catalog: effectiveThemeCatalog, profiles: userProfiles }) : undefined;
+  function registerClient(ws: EventSocket & { close(): void }, clientId: string, user: string, invites: boolean, role?: 'peer' | Federation) {
+    const handler = new WsHandler(
+      config.managerRoot,
+      sessionManager,
+      sessionRecords,
+      ws,
+      pushNotificationService,
+      sessionMetadataStore,
+      clientId,
+      clientRegistry,
+      voiceOrchestrator,
+      repoIndex,
+      workspaceRegistry,
+      workspaceListing,
+      globalSettings?.reloadPimoteExtensions,
+      globalSettings,
+      userProfiles,
+      user,
+      themePreferences,
+      effectiveAppService,
+      invites,
+      role,
+    );
+    takeOverClientSlot(clientRegistry, clientId, handler);
+    return handler;
+  }
+
+  const federation =
+    topology &&
+    new Federation(topology, clientRegistry, (socket, { clientId, user, invites }) => {
+      const handler = registerClient(socket, clientId, user, invites, 'peer');
+      if (userProfiles) {
+        handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
+      }
+      return handler;
+    });
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };
     WsHandler.broadcastEvent(clientRegistry, event);
@@ -581,6 +622,9 @@ export async function createServer(
       url = new URL(req.url ?? '/', 'http://localhost');
     } catch {
       socket.destroy();
+      return;
+    }
+    if (federation?.upgrade(wss, heartbeat, req, socket, head, url)) {
       return;
     }
     if (url.pathname === '/ws/browser') {
@@ -637,30 +681,7 @@ export async function createServer(
       return;
     }
 
-    // Same-id takeover semantics (register replacement first, then evict)
-    // live in takeOverClientSlot.
-    const handler = new WsHandler(
-      config.managerRoot,
-      sessionManager,
-      sessionRecords,
-      ws,
-      pushNotificationService,
-      sessionMetadataStore,
-      clientId,
-      clientRegistry,
-      voiceOrchestrator,
-      repoIndex,
-      workspaceRegistry,
-      workspaceListing,
-      globalSettings?.reloadPimoteExtensions,
-      globalSettings,
-      userProfiles,
-      user,
-      themePreferences,
-      effectiveAppService,
-      url.searchParams.get('sessionInvites') === '1',
-    );
-    takeOverClientSlot(clientRegistry, clientId, handler);
+    const handler = registerClient(ws, clientId, user, url.searchParams.get('sessionInvites') === '1', federation);
 
     // Advertise capabilities once per connection so clients can hide
     // affordances for disabled features. Voice is enabled iff an
@@ -733,6 +754,7 @@ export async function createServer(
             reject(new Error('Expected a TCP listener'));
             return;
           }
+          federation?.start();
           resolve(address.port);
         });
       });
@@ -742,6 +764,7 @@ export async function createServer(
         stopThemeCatalogSubscription?.();
         stopAppsSubscription?.();
         stopChangeHistorySubscription?.();
+        federation?.close();
         browsers.close();
         heartbeat.stop();
 

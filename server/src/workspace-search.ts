@@ -1,4 +1,38 @@
-import type { TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
+import type { ListWorkspacesCommand, SearchLauncherCommand, TaskIndexRequest, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
+
+export type CatalogRead = ListWorkspacesCommand | SearchLauncherCommand | { type: 'task_workspace'; request: TaskIndexRequest };
+
+export interface OrderKey {
+  rank: number;
+  favorite: number;
+  activity: number;
+  name: string;
+  id: string;
+}
+
+export interface Ranked<T> {
+  row: T;
+  key: OrderKey;
+}
+
+export function compareOrder(a: OrderKey, b: OrderKey): number {
+  return b.rank - a.rank || b.favorite - a.favorite || b.activity - a.activity || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+export function compareMatches(a: { key: OrderKey }, b: { key: OrderKey }): number {
+  return compareOrder(a.key, b.key);
+}
+
+export function normalizeLauncherLimit(limit: number | undefined): number {
+  return typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit))) : 10;
+}
+
+export function normalizeWindow({ offset, limit }: { offset?: number; limit?: number }, maxSize = 200) {
+  return {
+    offset: typeof offset === 'number' && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0,
+    limit: typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(maxSize, Math.trunc(limit))) : 100,
+  };
+}
 
 export const pathRank = 1;
 export const sessionRank = 2;

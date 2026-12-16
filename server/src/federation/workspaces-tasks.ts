@@ -1,0 +1,117 @@
+import { isTaskResult } from '../../../shared/dist/index.js';
+import type { TaskIndexRequest, TaskIndexRow, TaskResult, TaskSession, TaskWorkspace, TaskWorkspaceCommand } from '../../../shared/dist/index.js';
+import { normalizeWindow } from '../workspace-search.js';
+import { aggregate, merge } from './catalog.js';
+import type { ReadCatalog } from './catalog.js';
+import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
+import type { Origin, Reply, Request } from './wire.js';
+
+function taskRow<T extends TaskWorkspace>(origin: Origin, task: T): T {
+  return {
+    ...task,
+    id: qualifyId(origin, task.id),
+    primary: qualifyPath(origin, task.primary),
+    path: qualifyPath(origin, task.path),
+    ...(task.basedOn && { basedOn: qualifyId(origin, task.basedOn) }),
+    checkouts: task.checkouts.map((checkout) => ({ ...checkout, source: qualifyPath(origin, checkout.source) })),
+  };
+}
+
+function sessionRow(origin: Origin, row: TaskSession): TaskSession {
+  return { ...row, id: qualifyId(origin, row.id), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
+}
+
+function taskResult(origin: Origin, result: TaskResult): TaskResult {
+  if (result.task) {
+    return { task: taskRow(origin, result.task) };
+  }
+  if (result.tasks) {
+    return { tasks: result.tasks.map((task) => ({ ...taskRow(origin, task), sessions: task.sessions.map((row) => sessionRow(origin, row)) })) };
+  }
+  if (result.choices) {
+    return { choices: result.choices.map((choice) => ({ ...choice, source: qualifyPath(origin, choice.source) })) };
+  }
+  if (result.skipped) {
+    return { skipped: result.skipped.map((skip) => ({ ...skip, id: qualifyId(origin, skip.id) })) };
+  }
+  return result;
+}
+
+function indexRow(origin: Origin, row: TaskIndexRow): TaskIndexRow {
+  return {
+    ...taskRow(origin, row),
+    matchedSessionIds: row.matchedSessionIds?.map((id) => qualifyId(origin, id)),
+    matchedSessions: row.matchedSessions?.map((session) => sessionRow(origin, session)),
+  };
+}
+
+function index(read: ReadCatalog, origins: Array<Origin>, params: TaskIndexRequest) {
+  const window = normalizeWindow(params);
+  const selected = (origin: Origin) => !params.primary || origin === originOf(params.primary);
+  // Primaries populate a filter that stays global even when a primary is selected.
+  return aggregate(
+    origins,
+    (origin) => {
+      const primary = params.primary && selected(origin) ? unqualify(origin, params.primary) : undefined;
+      const query = params.query && unqualify(origin, params.query.trim());
+      const limit = selected(origin) ? window.offset + window.limit : 1;
+      return read(origin, { type: 'task_workspace', request: { ...params, primary, query, offset: 0, limit } });
+    },
+    (parts) => {
+      const primaries = parts.flatMap(({ origin, data }) => data.primaries.map((row) => ({ ...row, path: qualifyPath(origin, row.path) })));
+      primaries.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+      const counts = { active: 0, ready: 0, archived: 0 };
+      const included = parts.filter(({ origin }) => selected(origin));
+      for (const { data } of included) {
+        counts.active += data.counts.active;
+        counts.ready += data.counts.ready;
+        counts.archived += data.counts.archived;
+      }
+      const rows = merge(included, (data) => data.rows, window, indexRow);
+      const total = included.reduce((sum, { data }) => sum + data.total, 0);
+      return { index: { primaries, counts, rows, total } } satisfies TaskResult;
+    },
+  );
+}
+
+export function tasks(request: Request, origins: Array<Origin>, command: TaskWorkspaceCommand, read: ReadCatalog): Promise<Reply> | undefined {
+  const params = command.request;
+  if (params.op === 'index') {
+    return index(read, origins, params);
+  }
+  const origin = originOf('primary' in params ? params.primary : params.id);
+  const native = { ...params };
+  const refs = [
+    ...('id' in params && params.id ? [params.id] : []),
+    ...('basedOn' in params && params.basedOn ? [params.basedOn] : []),
+    ...(params.op === 'archive' ? params.ids : []),
+    ...(params.op === 'transcript' ? [params.sessionId] : []),
+  ];
+  if (refs.some((ref) => originOf(ref) !== origin)) {
+    return Promise.resolve({ success: false, error: 'Tasks and sessions must belong to the same server as their primary workspace.' });
+  }
+  if (!origin) {
+    return undefined;
+  }
+  if ('primary' in native) {
+    native.primary = unqualify(origin, native.primary);
+  }
+  if ('id' in native && native.id) {
+    native.id = unqualify(origin, native.id);
+  }
+  if ('basedOn' in native && native.basedOn) {
+    native.basedOn = unqualify(origin, native.basedOn);
+  }
+  if (native.op === 'transcript') {
+    native.sessionId = unqualify(origin, native.sessionId);
+  }
+  if (native.op === 'archive') {
+    native.ids = native.ids.map((id) => unqualify(origin, id));
+  }
+  return request(origin, { ...command, request: native }).then((reply) => {
+    if (!reply.success) {
+      return reply;
+    }
+    return isTaskResult(native.op, reply.data) ? { ...reply, data: taskResult(origin, reply.data) } : { success: false, error: 'Invalid task response' };
+  });
+}

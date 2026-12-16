@@ -501,6 +501,7 @@ function createMockWorkspaceListing(overrides: Partial<WorkspaceListingService>)
   };
   return {
     pin: unimplemented,
+    readCatalog: unimplemented,
     releaseConnection: () => {},
     query: unimplemented,
     searchLauncher: unimplemented,

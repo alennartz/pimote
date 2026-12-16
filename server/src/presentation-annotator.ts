@@ -166,7 +166,21 @@ function withPresentation(block: ToolCallBlock, presentation: SubagentPresentati
 export function diffPresentation(previous: SubagentPresentation, next: SubagentPresentation): Array<PresentationPatchOp> | undefined {
   const ops: Array<PresentationPatchOp> = [];
   diffInto(previous, next, [], ops);
-  return ops.some((op) => op.path.length === 0) ? undefined : ops;
+  // Observers can address the same child with different session IDs and paths.
+  // Send the typed card when an edit could introduce an address; a patch's
+  // untyped replacement value doesn't carry its operation discriminant.
+  const addresses = ['await', 'completion', 'delegation', 'resurrect', 'teardown'].includes(next.data.operation);
+  const replace = ops.some((op) => {
+    if (op.path.length === 0) {
+      return true;
+    }
+    if (!addresses || op.path[0] !== 'data') {
+      return false;
+    }
+    const key = op.path.at(-1);
+    return key === 'sessionId' || key === 'cwd' || (op.op === 'set' && typeof op.value === 'object');
+  });
+  return replace ? undefined : ops;
 }
 
 export function createPresentationAnnotator(options: PresentationAnnotatorOptions): PresentationAnnotator {

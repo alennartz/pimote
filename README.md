@@ -190,6 +190,10 @@ Example config:
 }
 ```
 
+### Server federation (experimental)
+
+[Connect trusted Pimote servers](docs/shipped/federation.md) to browse workspaces, open sessions and advance through one rotation from a single client. Sessions still execute on their original machines. Federation is disabled unless `federation.json` exists beside `config.json` at startup. Authentication is external.
+
 ### Native config reference
 
 See [Settings and configuration](docs/shipped/settings.md) for the native
