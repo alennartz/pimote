@@ -142,6 +142,25 @@ describe('GlobalLauncher contract', () => {
     expect(document.body.textContent).toContain('> commands');
   });
 
+  it('selects the first session on @ and moves directly to the second with Down, keeping focus in search', async () => {
+    const sessions = [makeSession('a', 'First review'), makeSession('b', 'Second review')];
+    const { actions } = renderLauncher({ transport: { search: async () => ({ workspaces: [], sessions }) } });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const input = findLauncherInput()!;
+    input.value = '@';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    const selected = () => document.querySelector('[role="option"][aria-selected="true"]');
+    expect(selected()?.textContent).toContain('First review');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await tick();
+    expect(selected()?.textContent).toContain('Second review');
+    expect(document.activeElement).toBe(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(actions.openSession).toHaveBeenCalledWith(sessions[1]);
+  });
+
   it('closes on Escape and marks the event defaultPrevented so underlying listeners do not fire', async () => {
     renderLauncher();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));

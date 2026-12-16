@@ -170,8 +170,7 @@ describe('creating a session from the launcher', () => {
   it('starts directly in the primary, even when it supports isolated tasks', async () => {
     const send = await launch();
     await query('pimote');
-    expect(selected()).toBeUndefined();
-    await key('ArrowDown');
+    expect(document.activeElement).toBe(document.querySelector('[role="combobox"]'));
     expect(selected()).toContain(primary.path);
     await key('Enter');
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: primary.path }));
@@ -181,7 +180,6 @@ describe('creating a session from the launcher', () => {
     const api = { ...primary, name: 'API', path: '/tmp/pimote-demo/Api' };
     await launch({ workspaces: [primary, api], workspaceOrder: [primary.path, task.path, api.path] });
     await query('PiMoTe');
-    await key('ArrowDown');
     expect(selected()).toContain(primary.path);
     await key('ArrowDown');
     expect(selected()).toContain(task.name);
@@ -194,7 +192,7 @@ describe('creating a session from the launcher', () => {
   it('steps through task actions and back to the exact workspace in the same search', async () => {
     const send = await launch({ ready: true });
     await query('# pimote');
-    await key('ArrowDown');
+    expect(selected()).toContain(primary.path);
     await key('ArrowDown');
     expect(selected()).toContain('Pimote · Ready');
     await key('ArrowRight');
@@ -217,7 +215,6 @@ describe('creating a session from the launcher', () => {
     const send = await launch();
     await query('pimote');
     await key('ArrowDown');
-    await key('ArrowDown');
     expect(selected()).toContain(task.name);
     await key('ArrowDown');
     expect(selected()).toContain(session.name);
@@ -228,7 +225,6 @@ describe('creating a session from the launcher', () => {
   it('opens task setup by keyboard and restores the action and query when backing out', async () => {
     await launch();
     await query('pimote');
-    await key('ArrowDown');
     await key('ArrowRight');
     expect(document.activeElement?.textContent).toContain('New task…');
     await key('Enter');
@@ -309,7 +305,6 @@ describe('creating a session from the launcher', () => {
         option(primary.path)!.click();
       } else {
         await query('pimote');
-        await key('ArrowDown');
         await key('ArrowRight');
         await key('Enter');
         await vi.waitFor(() => expect(document.activeElement).toMatchObject({ name: 'name' }));

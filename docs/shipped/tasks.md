@@ -8,7 +8,7 @@ Each task belongs to one primary, never to its members. Personas, teams, and leg
 
 ## Start a task
 
-From any view, press **Mod+K** and search by name. Press **↓** to select a primary or a task. **Enter** starts a session in that workspace. Choose **Actions** or press **→** for **New task** on a primary or **Stack task** on an existing task. Use **←** to return to the matches. The **New…** shortcut on the session rail or phone shows workspace results only, with the same **Actions** menu.
+From any view, press **Mod+K** and search by name. The first match is selected. Press **↓** for the next match. **Enter** starts a session in that workspace. Choose **Actions** or press **→** for **New task** on a primary or **Stack task** on an existing task. Use **←** to return to the matches. The **New…** shortcut on the session rail or phone shows workspace results only, with the same **Actions** menu.
 
 Name the task, choose **Start from**, then **Create & start session**. Pimote creates a detached Git worktree for the root, even if every hub member is shared. Task records and worktrees live under `tasks/` in the Pimote state directory, outside discovery.
 

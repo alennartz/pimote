@@ -48,7 +48,7 @@
   let open = $state(false);
   let query = $state('');
   let archived = $state(false);
-  let selected = $state(-1);
+  let cursor = $state(0);
   let previous = $state.raw<{ query: string; archived: boolean; selected: number }>();
   let workspace = $state.raw<WorkspaceHit>();
   let overlay = $state.raw<Extract<RotationLaunch, { view: 'create' }> | { view: 'cleanup'; primary: string; ids: string[] }>();
@@ -60,6 +60,8 @@
   let list: HTMLDivElement | undefined = $state();
   const apps = $derived(open && serverCapabilities.apps && snapshot.query.category === 'all' ? matchingApps(appsStore.apps, snapshot.query.term) : []);
   const hits = $derived(launcherResults(snapshot, mode, apps));
+  // Arrow presses during a search wrap against the incoming list, not the loading state.
+  const selected = $derived(hits.length ? ((cursor % hits.length) + hits.length) % hits.length : 0);
   const global = $derived(mode === 'global');
   const canChooseAction = $derived(global || mode === 'pick');
   const title = $derived(workspace?.title ?? titles[mode]);
@@ -101,7 +103,7 @@
     open = true;
     query = '';
     archived = false;
-    selected = 0;
+    cursor = 0;
     workspace = undefined;
     controller.open(query, mode);
     if (global && serverCapabilities.apps) void appsStore.ensureLoaded();
@@ -131,7 +133,7 @@
     error = '';
     if (workspace) workspace = undefined;
     else if (previous) {
-      ({ query, archived, selected } = previous);
+      ({ query, archived, selected: cursor } = previous);
       previous = undefined;
       mode = 'global';
       controller.open(query, mode, archived);
@@ -141,7 +143,7 @@
 
   function search(value: string) {
     query = value;
-    selected = value.trim() ? -1 : 0;
+    cursor = 0;
     error = '';
     if (list) list.scrollTop = 0;
     controller.setQuery(query);
@@ -154,7 +156,7 @@
 
   function toggleArchive() {
     archived = !archived;
-    selected = query.trim() ? -1 : 0;
+    cursor = 0;
     error = '';
     controller.open(query, mode, archived);
     void focusSearch();
@@ -185,7 +187,7 @@
 
   function activate(hit: LauncherHit, index: number) {
     if (busy) return;
-    selected = index;
+    cursor = index;
     switch (hit.kind) {
       case 'primary':
         if (mode === 'task') launch({ view: 'create', primary: hit.workspace.path });
@@ -214,7 +216,7 @@
   function showActions(hit: WorkspaceHit, index: number) {
     if (busy) return;
     error = '';
-    selected = index;
+    cursor = index;
     workspace = hit;
   }
 
@@ -224,16 +226,13 @@
 
   function navigate(event: KeyboardEvent) {
     if (busy || event.isComposing || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-    const index = Math.max(0, selected);
-    const hit = hits[index];
+    const hit = hits[selected];
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const down = event.key === 'ArrowDown';
-      if (snapshot.loading) selected = down ? selected + 1 : -1;
-      else if (hits.length) selected = selected < 0 ? (down ? 0 : hits.length - 1) : (selected + (down ? 1 : -1) + hits.length) % hits.length;
+      if (snapshot.loading || hits.length) cursor = (snapshot.loading ? cursor : selected) + (event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {
-      if (hit && !snapshot.loading && !event.repeat) activate(hit, index);
-    } else if (event.key === 'ArrowRight' && canChooseAction && (selected >= 0 || input?.selectionStart === query.length) && (hit?.kind === 'primary' || hit?.kind === 'task')) {
-      showActions(hit, index);
+      if (hit && !snapshot.loading && !event.repeat) activate(hit, selected);
+    } else if (event.key === 'ArrowRight' && canChooseAction && (selected > 0 || input?.selectionStart === query.length) && (hit?.kind === 'primary' || hit?.kind === 'task')) {
+      showActions(hit, selected);
     } else return;
     event.preventDefault();
     event.stopPropagation();
