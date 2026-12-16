@@ -102,6 +102,7 @@ private fun Queue(
         var archiving by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(false) }
         var more by remember { mutableStateOf(false) }
+        var details by remember { mutableStateOf(false) }
         val act: (Action) -> Unit = { watch.act(current.key, it) }
         when {
             archiving && current.canArchive -> Confirm(
@@ -117,29 +118,42 @@ private fun Queue(
                     message(current.previous.ifBlank { "No previous message." })
                 }
             }
+            details -> SessionDetailsScreen(current) { details = false }
             more -> {
                 BackHandler { more = false }
                 WatchList(notice, PrimaryAction("Back") { more = false }) {
                     heading(current.title ?: current.workspace)
+                    command("Session details") { details = true }
                     if (current.key.requestId == null && (current.canReply || current.canArchive)) command("Your last message") {
                         reading = true
                         if (current.previous == null) act(Action.Previous)
                     }
+                    if (!current.done && current.canArchive) command("Archive session") { archiving = true }
                     command("Sign out", Tone.Quiet, run = signOut)
                 }
             }
             else -> key(current.deferred) {
+                val inlineArchive = current.done && current.canArchive
                 val primary = when {
                     current.canReply -> null
                     page.hasNext -> PrimaryAction("Next") { act(Action.Next) }
+                    inlineArchive -> null
                     current.canPark -> PrimaryAction("Park", gesture = false) { act(Action.Park) }
                     else -> PrimaryAction("Retry", run = watch::retry)
                 }
                 WatchList(notice, primary) {
                     counts(page.summary, current.done)
                     session(current, act) { reply(current.key, true) }
-                    if (current.canPark && (current.canReply || page.hasNext)) command("Park") { act(Action.Park) }
-                    if (current.canArchive) command("Archive session") { archiving = true }
+                    when {
+                        inlineArchive && current.canPark -> item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CommandButton("Park", Modifier.weight(0.44f)) { act(Action.Park) }
+                                CommandButton("Archive", Modifier.weight(0.56f)) { archiving = true }
+                            }
+                        }
+                        inlineArchive -> command("Archive session") { archiving = true }
+                        current.canPark && (current.canReply || page.hasNext) -> command("Park") { act(Action.Park) }
+                    }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
                             if (current.canReply) {

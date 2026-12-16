@@ -27,12 +27,26 @@ private fun JSONObject.text() = getJSONArray("content").objects()
     .mapNotNull { it.string("text") }.joinToString("\n").trim()
     .ifEmpty { string("errorMessage").orEmpty() }
 
+private fun JSONObject.details(): SessionDetails {
+    val context = optJSONObject("contextUsage")
+    return SessionDetails(
+        gitBranch = string("gitBranch"),
+        gitScope = string("gitScope"),
+        costUsd = optDouble("lifetimeCostUsd").takeIf { it.isFinite() && it >= 0 },
+        contextPercent = context?.optDouble("percent")?.takeIf { it.isFinite() && it >= 0 },
+        contextWindow = context?.optInt("contextWindow")?.takeIf { it > 0 },
+    )
+}
+
 private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : QueueSource {
     private val invalidations = Channel<Unit>(Channel.CONFLATED)
     override val changes = invalidations.receiveAsFlow()
     private var wire = connect(::event)
     private var attached: Row? = null
     private var baseline: JSONObject? = null
+    private var meta = SessionDetails()
+    private var costBands = meta.costBands
+    private var primaries = emptyMap<String, String>()
     private val dialogs = linkedMapOf<String, JSONObject>()
     private var opening = false
     private var invalid = false
@@ -57,6 +71,15 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
                         baseline = frame
                         invalid = !opening || !frame.has("window")
                     }
+                    "session_meta_updated", "agent_settled", "turn_end", "auto_compaction_end" -> {
+                        meta = frame.optJSONObject("meta")?.details() ?: return
+                    }
+                    "session_state_changed" -> {
+                        if (!frame.has("gitBranch")) return
+                        val updated = meta.copy(gitBranch = frame.string("gitBranch"), gitScope = frame.string("gitScope"))
+                        if (updated == meta) return
+                        meta = updated
+                    }
                     "extension_ui_request" -> {
                         if (frame.string("method") !in listOf("select", "confirm", "input", "editor")) return
                         dialogs[frame.getString("requestId")] = frame
@@ -75,6 +98,11 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
 
     override suspend fun rotation(): List<Row> {
         val data = wire.request("get_rotation")
+        val bands = data.optJSONArray("costBands")
+        if (bands != null && bands.length() == 4) costBands = List(4) { bands.getDouble(it) }
+        primaries = data.optJSONArray("tasks")?.objects().orEmpty().associate {
+            it.getString("path") to it.getString("primary").substringAfterLast('/')
+        }
         val pending = data.getJSONArray("archives").objects().flatMap { archive ->
             val ids = archive.getJSONArray("sessionIds")
             (0 until ids.length()).map { ids.getString(it) }
@@ -95,6 +123,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
         wire.close()
         attached = null
         baseline = null
+        meta = SessionDetails()
         dialogs.clear()
         wire = connect(::event)
         invalidations.trySend(Unit)
@@ -108,10 +137,11 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             unanswered = false
             opening = true
             try {
-                wire.request("open_session", row.id) {
+                val opened = wire.request("open_session", row.id) {
                     put("workspacePath", row.path)
                     put("transcript", JSONObject().put("initial", previousQuery("assistant")))
                 }
+                meta = opened.optJSONObject("meta")?.details() ?: SessionDetails()
                 val sync = baseline ?: throw CommandRejected()
                 val window = sync.getJSONObject("window")
                 val anchor = window.string("anchorId")
@@ -127,7 +157,7 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             }
         }
         if (baseline == null) throw CommandRejected()
-        return current(row)
+        return current(row).copy(details = meta.copy(primary = primaries[row.path], costBands = costBands))
     }
 
     private fun matches(row: Row) = !invalid && attached?.copy(taskToken = row.taskToken) == row
@@ -154,16 +184,17 @@ private class Sessions(private val connect: ((JSONObject) -> Unit) -> Wire) : Qu
             return Item(key, row.workspace, title, row.done, dialog.getString("title"),
                 List(options.length()) { options.getString(it) }, canReply = dialog.optBoolean("allowCustomAnswer"))
         }
-        if (unanswered) return Item(key, row.workspace, title, row.done,
-            "No reply to the latest message. Check your phone.", canReply = false, canArchive = row.done)
         if ((sync.optJSONObject("chat")?.optJSONArray("pending")?.length() ?: 0) > 0) {
             return Item(key, row.workspace, title, row.done, "Messages are pending. Check the chat on your phone.", canReply = false)
         }
+        val idle = !state.optBoolean("isStreaming") && !state.optBoolean("isCompacting") && !state.optBoolean("isNavigatingTree")
+        if (unanswered) return Item(key, row.workspace, title, row.done,
+            "No reply to the latest message. Check your phone.", canReply = false, canArchive = idle)
         val window = sync.getJSONObject("window")
         val assistant = window.message(window.string("anchorId"))
         val text = assistant?.text().orEmpty()
         return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the session on your phone." },
-            canReply = !state.optBoolean("isStreaming"), canArchive = row.done,
+            canReply = !state.optBoolean("isStreaming"), canArchive = idle,
             deferred = assistant?.optBoolean("deferred") == true)
     }
 

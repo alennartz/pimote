@@ -6,6 +6,16 @@ data class Summary(val waiting: Int, val done: Int, val next: String?)
 
 data class Decision(val sessionId: String, val revision: String, val requestId: String? = null)
 
+data class SessionDetails(
+    val primary: String? = null,
+    val gitBranch: String? = null,
+    val gitScope: String? = null,
+    val costUsd: Double? = null,
+    val costBands: List<Double> = listOf(1.0, 3.0, 10.0, 30.0),
+    val contextPercent: Double? = null,
+    val contextWindow: Int? = null,
+)
+
 data class Item(
     val key: Decision,
     val workspace: String,
@@ -18,6 +28,7 @@ data class Item(
     val canPark: Boolean = true,
     val deferred: Boolean = false,
     val previous: String? = null,
+    val details: SessionDetails = SessionDetails(),
 )
 
 sealed interface Page {

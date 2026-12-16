@@ -54,6 +54,42 @@ class SessionTest {
         assertEquals("fresh", archive.getString("token"))
     }
 
+    @Test fun `an idle Waiting session can be archived from the queue without answering it`() = runTest {
+        val server = Server().apply { phase = "waiting" }
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val decision = Decision("finished", "b")
+        val queue = startQueue(backgroundScope, remote, decision)
+        val waiting = queue.state.first { it.page is Page.Queue }.page as Page.Queue
+        assertFalse(requireNotNull(waiting.item).done)
+        queue.act(decision, Action.Archive)
+        queue.state.first { (it.page as? Page.Queue)?.item?.key?.sessionId == "s" }
+        val archive = server.writes.single().getJSONObject("action")
+        assertEquals("archive", archive.getString("op"))
+        assertEquals("finished", archive.getString("sessionId"))
+        assertEquals("session", archive.getString("scope"))
+        assertEquals("b", archive.getString("revision"))
+    }
+
+    @Test fun `session details follow the attached workspace and live usage without reopening`() = runTest {
+        val server = Server()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex")
+        val row = remote.rotation().last()
+        val item = remote.open(row)
+        assertEquals("Pimote", item.details.primary)
+        assertEquals("wear-os", item.details.gitBranch)
+        assertEquals(2.34, item.details.costUsd)
+        assertEquals(42.5, item.details.contextPercent)
+        assertEquals(200000, item.details.contextWindow)
+        assertEquals(listOf(2.0, 5.0, 10.0, 15.0), item.details.costBands)
+        server.push("""{"type":"session_meta_updated","sessionId":"finished","meta":{"gitBranch":"main","lifetimeCostUsd":3.21,"contextUsage":null}}""")
+        withTimeout(1_000) { remote.changes.first() }
+        val updated = remote.open(row)
+        assertEquals("main", updated.details.gitBranch)
+        assertEquals(3.21, updated.details.costUsd)
+        assertNull(updated.details.contextPercent)
+        assertEquals(1, server.connections)
+    }
+
     @Test fun `a rotation change while dictating prevents the reply from becoming a steer`() = runTest {
         val server = Server()
         val remote = sessions(backgroundScope, server, "https://example.org", "alex")
@@ -136,6 +172,7 @@ class SessionTest {
         var pending = false
         val writes = mutableListOf<JSONObject>()
         var revision = "b"
+        var phase = "done"
         override fun open(url: String): WsTransport.Connection = object : WsTransport.Connection {
             val frames = Channel<Event>(Channel.UNLIMITED).apply { trySend(Event.Open) }
             init { connections++; push = ::emit }
@@ -150,8 +187,8 @@ class SessionTest {
                         {"sessionId":"busy","phase":"working"},{"sessionId":"new","phase":"draft"},
                         {"sessionId":"leaving","phase":"done"},
                         {"sessionId":"s","workspacePath":"/a/work","revision":"a","phase":"waiting"},
-                        {"sessionId":"finished","workspacePath":"/a/repo","revision":"$revision","phase":"done","task":{"token":"fresh"}}
-                    ],"archives":[{"sessionIds":["leaving"]}]}""")
+                        {"sessionId":"finished","workspacePath":"/a/repo","revision":"$revision","phase":"$phase","task":{"name":"Watch","token":"fresh"}}
+                    ],"tasks":[{"path":"/a/repo","primary":"/a/Pimote"}],"costBands":[2,5,10,15],"archives":[{"sessionIds":["leaving"]}]}""")
                     "open_session" -> {
                         val session = command.getString("sessionId")
                         val window = command.getJSONObject("transcript").getJSONObject("initial")
@@ -162,7 +199,9 @@ class SessionTest {
                             {"id":"tail","message":{"role":"toolResult","content":[{"type":"text","text":"tool"}]}}
                         ]}}""")
                         if (session == "s") emit("""{"type":"event_batch","events":[{"type":"extension_ui_request","sessionId":"s","requestId":"ask","method":"$method","question":{"voteCount":0},"title":"Where?","options":["North","South"],"allowCustomAnswer":true}]}""")
-                        JSONObject().put("sessionId", session)
+                        JSONObject().put("sessionId", session).put("meta", JSONObject("""{
+                            "gitBranch":"wear-os","lifetimeCostUsd":2.34,"contextUsage":{"percent":42.5,"contextWindow":200000}
+                        }"""))
                     }
                     "get_transcript_window" -> {
                         val before = command.getJSONObject("query").getJSONObject("anchor").has("entryId")

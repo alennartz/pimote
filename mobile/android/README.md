@@ -56,7 +56,8 @@ Open **Pimote** on the watch. Enter the server hostname without a scheme or path
 - Leave phone notification mirroring enabled. Alerts still open on the phone. Open Pimote separately on the watch to work through Waiting, then Done.
 - Tap the microphone directly below the message to dictate, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
 - With one-handed gestures enabled on Pixel Watch, double pinch opens dictation when the microphone is visible and scrolls through long messages to reach it. Wear OS controls when animated hints appear. Choose answers and confirm archives by touch.
-- Archive acts on one Done session, not its whole task. Use the PWA for unsupported dialogs or detailed review.
+- For a Done session, **Park** and **Archive** sit together below **Reply**. For an idle Waiting session, choose **More actions → Archive session**. Confirm by touch to archive just that session, not its task. Use the PWA for unsupported dialogs.
+- Choose **More actions → Session details** to see the workspace, Git branch, total cost and context usage. The colors follow Live overview.
 - **Next** cycles through Waiting and Done without changing the queue. **Park** removes the session from your rotation on all devices until you unpark it or send a message in the PWA. It does not answer a pending question.
 - If the connection drops while sending, check the session before resending. The watch does not retry writes.
 

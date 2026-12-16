@@ -102,7 +102,7 @@ private class Rotation(
 }
 
 private fun Item.allows(action: Action) = when (action) {
-    Action.Archive -> canArchive && done
+    Action.Archive -> canArchive
     Action.Park -> canPark
     Action.Expand -> deferred
     Action.Previous, Action.Next -> true

@@ -166,11 +166,25 @@ internal fun TransformingLazyColumnScope.command(
     enabled: Boolean = true,
     run: () -> Unit,
 ) = item {
+    CommandButton(label, Modifier.fillMaxWidth(), tone, detail, enabled, ButtonDefaults.ContentPadding, run)
+}
+
+@Composable
+internal fun CommandButton(
+    label: String,
+    modifier: Modifier,
+    tone: Tone = Tone.Secondary,
+    detail: String? = null,
+    enabled: Boolean = true,
+    padding: PaddingValues = PaddingValues(6.dp),
+    run: () -> Unit,
+) {
     Button(
         onClick = run,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         enabled = enabled && !LocalBusy.current,
         shape = RoundedCornerShape(16.dp),
+        contentPadding = padding,
         colors = when (tone) {
             Tone.Choice -> ButtonDefaults.buttonColors(
                 containerColor = WatchColors.primaryContainer,
