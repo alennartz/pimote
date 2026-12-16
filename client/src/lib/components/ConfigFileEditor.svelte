@@ -5,6 +5,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
+  import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import CodeEditorDialog from '#lib/components/CodeEditorDialog.svelte';
   import { inferLanguageFromPath } from '#lib/editor-language.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
@@ -111,19 +112,21 @@
         activationMode="manual"
         disabled={fileEditorStore.saving}
       >
-        <Tabs.List aria-label="Workspace instructions" class="flex gap-1 overflow-x-auto px-3 py-1 sm:px-5">
-          {#each fileEditorStore.files as file (file.path)}
-            <Tabs.Trigger
-              type="button"
-              value={file.path}
-              title={file.path}
-              class="text-muted-foreground hover:bg-surface-hover hover:text-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground focus-visible:ring-ring inline-flex h-11 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium whitespace-nowrap focus-visible:ring-2 sm:h-9"
-            >
-              {file.name}
-              {#if file.dirty}<span class="bg-primary size-1.5 rounded-full" aria-label="Unsaved changes"></span>{/if}
-            </Tabs.Trigger>
-          {/each}
-        </Tabs.List>
+        <ScrollArea orientation="horizontal" viewportProps={{ tabindex: -1 }}>
+          <Tabs.List aria-label="Workspace instructions" class="flex gap-1 px-3 py-1 sm:px-5">
+            {#each fileEditorStore.files as file (file.path)}
+              <Tabs.Trigger
+                type="button"
+                value={file.path}
+                title={file.path}
+                class="text-muted-foreground hover:bg-surface-hover hover:text-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground focus-visible:ring-ring inline-flex h-11 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium whitespace-nowrap focus-visible:ring-2 sm:h-9"
+              >
+                {file.name}
+                {#if file.dirty}<span class="bg-primary size-1.5 rounded-full" aria-label="Unsaved changes"></span>{/if}
+              </Tabs.Trigger>
+            {/each}
+          </Tabs.List>
+        </ScrollArea>
       </Tabs.Root>
     {/if}
   {/snippet}
