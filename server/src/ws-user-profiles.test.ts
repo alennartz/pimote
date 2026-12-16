@@ -274,7 +274,7 @@ function createTestHandler(
   const clientRegistry = opts.clientRegistry ?? new Map();
   const pushNotificationService =
     opts.pushNotificationService ??
-    new PushNotificationService({ sendNotification: async () => ({ statusCode: 201 }) }, { load: async () => [], save: async () => {} }, () => false);
+    new PushNotificationService({ sendNotification: async () => ({ statusCode: 201 }) }, { load: async () => [], save: async () => {} }, opts.userProfiles);
   const { ws, sent } = createMockWs();
   const handler = new WsHandler(
     '/srv/manager-home',
@@ -415,6 +415,56 @@ describe('private session recaps', () => {
 });
 
 describe('session push delivery', () => {
+  it('clears a phone read on the same user’s desktop without consuming another user’s alert', async () => {
+    const userProfiles = new UserProfiles(storePath());
+    await userProfiles.load();
+    const clientRegistry: ClientRegistry = new Map();
+    userProfiles.onNotificationChange = (state) => WsHandler.sendToUser(clientRegistry, state.user, state);
+    const connect = (user: string, id: string) => createTestHandler(id, { user, userProfiles, clientRegistry });
+    const desktop = connect('alice', 'desktop');
+    const phone = connect('alice', 'phone');
+    const bob = connect('bob', 'other');
+    await userProfiles.link('alice', S1);
+    await userProfiles.link('bob', S1);
+    const delivered: Array<string> = [];
+    const push = new PushNotificationService(
+      {
+        async sendNotification(_sub, data) {
+          delivered.push(data);
+          return { statusCode: 201 };
+        },
+      },
+      { load: async () => [], save: async () => {} },
+      userProfiles,
+    );
+    for (const user of ['alice', 'bob']) {
+      await push.addSubscription(user, { endpoint: user, keys: { p256dh: 'key', auth: 'auth' } });
+    }
+    const notify = () => push.notify({ ...S1, workspaceName: 'project', reason: 'idle' });
+    await notify();
+    const first = userProfiles.notificationState('alice').pending[0];
+    expect(delivered.map((data) => JSON.parse(data))).toEqual(['alice', 'bob'].map((user) => expect.objectContaining({ user, notificationId: first.notificationId })));
+    await notify();
+    const current = userProfiles.notificationState('alice').pending;
+    const read = async (notificationId: number) =>
+      phone.handler.handleMessage(
+        JSON.stringify({
+          type: 'acknowledge_notification',
+          id: 'read',
+          sessionId: S1.sessionId,
+          notificationId,
+          user: 'bob',
+        }),
+      );
+    await read(first.notificationId);
+    expect(userProfiles.notificationState('alice').pending).toEqual(current);
+    await read(current[0].notificationId);
+    expect(desktop.sent.at(-1)).toMatchObject({ type: 'notification_state', user: 'alice', pending: [] });
+    expect(bob.sent.at(-1)).toMatchObject({ type: 'notification_state', user: 'bob', pending: current });
+    await userProfiles.unlinkAll(S1.sessionId);
+    expect(bob.sent.at(-1)).toMatchObject({ type: 'notification_state', user: 'bob', pending: [] });
+  });
+
   it('delivers to devices of linked users after disconnect and stops when a user leaves', async () => {
     const userProfiles = new UserProfiles(storePath());
     await userProfiles.load();
@@ -431,7 +481,7 @@ describe('session push delivery', () => {
           },
         },
         pushStore,
-        (user, sessionId) => userProfiles.hasOpenSession(user, sessionId),
+        userProfiles,
       );
     const pushNotificationService = makePushService();
     await pushNotificationService.initialize();

@@ -395,6 +395,9 @@ export async function createServer(
 ): Promise<PimoteServer> {
   const topology = globalSettings?.topology;
   const clientRegistry: ClientRegistry = new Map();
+  if (userProfiles) {
+    userProfiles.onNotificationChange = (state) => WsHandler.sendToUser(clientRegistry, state.user, state);
+  }
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
   const currentAppService = (): AppService | undefined => globalSettings?.getAppService?.() ?? effectiveAppService;
@@ -705,6 +708,7 @@ export async function createServer(
     // client lands on `selectedSessionId` without replaying missed follows.
     if (userProfiles) {
       handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
+      handler.sendToClient(userProfiles.notificationState(user));
     }
 
     ws.on('message', (data) => {
@@ -761,6 +765,9 @@ export async function createServer(
     },
     close(): Promise<void> {
       return new Promise((resolve, reject) => {
+        if (userProfiles) {
+          userProfiles.onNotificationChange = undefined;
+        }
         stopThemeCatalogSubscription?.();
         stopAppsSubscription?.();
         stopChangeHistorySubscription?.();

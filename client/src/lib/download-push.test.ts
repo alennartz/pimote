@@ -27,7 +27,6 @@ describe('planDownloadPushDelivery', () => {
       kind: 'system',
       title: 'Report work',
       body: expect.stringMatching(/report\.pdf/i),
-      tag: 'pimote-session-1',
       data: { sessionId: 'session-1', workspacePath: '/workspace/project', openDownloads: true },
     });
     expect(JSON.stringify(delivery)).not.toContain('href');

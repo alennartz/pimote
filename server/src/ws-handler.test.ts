@@ -513,7 +513,11 @@ function createMockWorkspaceListing(overrides: Partial<WorkspaceListingService>)
 }
 
 function createMockPushService(): PushNotificationService {
-  return new PushNotificationService({ sendNotification: async () => ({ statusCode: 200 }) }, { load: async () => [], save: async () => {} }, () => false);
+  return new PushNotificationService(
+    { sendNotification: async () => ({ statusCode: 200 }) },
+    { load: async () => [], save: async () => {} },
+    { hasOpenSession: () => false, recordNotification: () => 1, retainDownloads() {}, resolveInteraction() {} },
+  );
 }
 
 function createMockSessionMetadataStore(initialArchived: Array<string> = []): WsSessionMetadataStore {

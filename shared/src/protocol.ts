@@ -1317,6 +1317,12 @@ export interface FilePutResponseData {
   path: string;
 }
 
+export interface AcknowledgeNotificationCommand extends CommandBase {
+  type: 'acknowledge_notification';
+  sessionId: string;
+  notificationId: number;
+}
+
 export interface RegisterPushCommand extends CommandBase {
   type: 'register_push';
   subscription: {
@@ -1769,6 +1775,7 @@ export type PimoteCommand =
   | ListInstructionVariantsCommand
   | FileGetCommand
   | FilePutCommand
+  | AcknowledgeNotificationCommand
   | RegisterPushCommand
   | UnregisterPushCommand
   | KillConflictingProcessesCommand
@@ -2236,6 +2243,22 @@ export interface ThemeCatalogChangedEvent {
   revision: number;
 }
 
+export interface PendingNotification {
+  sessionId: string;
+  notificationId: number;
+  reason: 'idle' | 'interaction' | 'download';
+  itemId?: string;
+}
+
+/** Complete for this user through version. Pushes with a higher id can arrive
+ *  ahead of their snapshot and must not be dismissed by this one. */
+export interface NotificationStateEvent {
+  type: 'notification_state';
+  user: string;
+  version: number;
+  pending: Array<PendingNotification>;
+}
+
 /** One child view a user holds open. `path` is root-relative. */
 export interface UserOpenViewRef {
   /** Child session id — the session the view renders. */
@@ -2682,6 +2705,7 @@ export type PimoteEvent =
   | ThemeCatalogChangedEvent
   | AppsChangedEvent
   | ChangeHistoryChangedEvent
+  | NotificationStateEvent
   | UserSessionsChangedEvent
   | SessionInvitationEvent
   | SessionRestoreEvent

@@ -143,6 +143,10 @@ The web transcript keeps the question and answer visible. Expand the option coun
 
 Pimote sends session notifications to devices with notifications enabled for each username that has the session in its saved list. Locking your phone, closing the browser, or switching chats leaves the session on your list. Removing the session from your list stops future pushes to your devices for that session.
 
+Reading the latest reply or sending a reply clears that completion alert on your other connected devices under the same username. A device that's asleep or offline catches up when Pimote reconnects. Swiping away an alert only dismisses it on that device. Following the session selection from another device or automatically advancing to a session doesn't count as reading it.
+
+Questions and download offers stay separate. Their alerts clear when the question is resolved or the offer is no longer available. Reading a notification doesn't change a session's Waiting or Done status.
+
 After an upgrade from a version that sent pushes to all devices, open Pimote once on each device. This links its existing subscription to your Pimote username without another permission prompt.
 
 ## Live state

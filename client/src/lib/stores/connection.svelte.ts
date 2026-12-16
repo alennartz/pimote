@@ -9,6 +9,7 @@ import type {
   PimoteServerMessage,
   RestoreMode,
   UserSessionsChangedEvent,
+  NotificationStateEvent,
   UserOpenViewRef,
   SubagentViewEvent,
   FullResyncEvent,
@@ -268,6 +269,7 @@ export class ConnectionStore {
   /** True only after WebSocket is open AND all session reconnects have completed. */
   ready: boolean = $state(false);
   freshProfile = $state(false);
+  notificationState = $state.raw<NotificationStateEvent | null>(null);
   /** Canonical manager persona path supplied by ordinary workspace responses. */
   managerRoot: string | null = $state(null);
   /** Detailed reconnection phase for status display. */
@@ -434,6 +436,7 @@ export class ConnectionStore {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const user = getUser();
     const userParam = user !== null ? `&user=${encodeURIComponent(user)}` : '';
+    this.notificationState = null;
     this.ws = new WebSocket(`${protocol}//${location.host}/ws?clientId=${clientId}&version=${encodeURIComponent(version)}&sessionInvites=1${userParam}`);
     // Identity of THIS socket. Handlers and the async restore continuation
     // capture it and no-op once `this.ws` points elsewhere (replaced) or is
@@ -559,6 +562,10 @@ export class ConnectionStore {
     }
     if (event.type === 'session_restore' && event.status === 'started' && event.mode !== 'incremental_replay') {
       this.invalidateRootReplay(event.sessionId);
+    }
+    if (event.type === 'notification_state') {
+      this.notificationState = event;
+      return;
     }
     if (event.type === 'user_sessions_changed') {
       this.handleUserSessionsChanged(event, ws);
@@ -1220,6 +1227,18 @@ export class ConnectionStore {
           (command.value !== undefined || command.confirmed !== undefined || command.vote !== undefined))) &&
       command.sessionId
     ) {
+      const pending = this.notificationState?.pending.find((item) => item.reason === 'idle' && item.sessionId === command.sessionId);
+      if (pending) {
+        const { sessionId, notificationId } = pending;
+        void outcome
+          .then((response) => {
+            if (response.success) {
+              return this.send({ type: 'acknowledge_notification', sessionId, notificationId });
+            }
+            return undefined;
+          })
+          .catch(() => {});
+      }
       this.onSubmission?.(command.sessionId, outcome);
     }
     return outcome;

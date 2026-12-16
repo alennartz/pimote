@@ -9,6 +9,7 @@ declare global {
 }
 
 import { clientsClaim } from 'workbox-core';
+import { isNotificationState, NotificationTray } from './lib/notification-tray.js';
 import { planDownloadPushDelivery } from './lib/download-push.js';
 import type { DownloadPushPayload } from './lib/download-push.js';
 
@@ -20,6 +21,7 @@ void self.skipWaiting().catch((error: unknown) => {
   console.error('[ServiceWorker] Failed to skip waiting:', error);
 });
 clientsClaim();
+const tray = new NotificationTray(self.registration);
 
 // --- Client focus tracking (Windows workaround) ---
 // On desktop Chrome (Windows), WindowClient.focused is unreliable in push
@@ -44,6 +46,10 @@ let lastFocusState: ClientFocusState | null = null;
 
 self.addEventListener('message', (event) => {
   const data: unknown = event.data;
+  if (isNotificationState(data)) {
+    event.waitUntil(tray.reconcile(data));
+    return;
+  }
   if (isFocusStateMessageCandidate(data) && 'type' in data && data.type === 'focus_state') {
     const state: ClientFocusState = {
       hasFocus: data.hasFocus === true,
@@ -70,6 +76,8 @@ self.addEventListener('message', (event) => {
 const SHARE_CACHE = 'pimote-share-target';
 
 interface PushPayloadCandidate {
+  user?: unknown;
+  notificationId?: unknown;
   workspaceName?: unknown;
   workspacePath?: unknown;
   sessionId?: unknown;
@@ -116,6 +124,8 @@ function isDownloadCandidate(value: unknown): value is DownloadCandidate {
 }
 
 interface PushNotificationData {
+  user?: string;
+  notificationId?: number;
   workspaceName?: string;
   workspacePath?: string;
   sessionId?: string;
@@ -127,7 +137,7 @@ interface PushNotificationData {
   download?: unknown;
 }
 
-type PushStringField = 'workspaceName' | 'workspacePath' | 'sessionId' | 'sessionName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
+type PushStringField = 'user' | 'workspaceName' | 'workspacePath' | 'sessionId' | 'sessionName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
 
 function stringField(record: PushPayloadCandidate, key: PushStringField): string | undefined {
   const value = record[key];
@@ -144,7 +154,10 @@ function parsePushNotificationData(value: unknown): PushNotificationData {
     return { workspaceName: 'Pimote', sessionId: '' };
   }
   const data: PushNotificationData = {};
-  for (const key of ['workspaceName', 'workspacePath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
+  if (typeof value.notificationId === 'number' && Number.isSafeInteger(value.notificationId)) {
+    data.notificationId = value.notificationId;
+  }
+  for (const key of ['user', 'workspaceName', 'workspacePath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
     const field = stringField(value, key);
     if (field !== undefined) {
       data[key] = field;
@@ -288,7 +301,8 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    tray.deliver(data, async () => {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       // On Windows, use the client-reported focus state (client.focused is
       // broken in push handlers on desktop Chrome). On other platforms,
       // use the native client.focused which works correctly.
@@ -312,18 +326,7 @@ self.addEventListener('push', (event) => {
           payload: data,
           appInFocus: focusedReadyForDownload,
         });
-        if (delivery.kind === 'none') {
-          return;
-        }
-
-        return self.registration.showNotification(delivery.title, {
-          body: delivery.body,
-          data: delivery.data,
-          icon: '/pwa/icon-192.png',
-          badge: '/pwa/badge-96.png',
-          tag: delivery.tag,
-          renotify: true,
-        });
+        return delivery.kind === 'system' ? delivery : undefined;
       }
 
       if (appInFocus && clients.length > 0) {
@@ -338,17 +341,9 @@ self.addEventListener('push', (event) => {
           reason: data.reason,
           interaction: data.interaction,
         });
-      } else {
-        // Out-of-app: show OS notification
-        return self.registration.showNotification(title, {
-          body,
-          data: { sessionId: data.sessionId, workspacePath: data.workspacePath },
-          icon: '/pwa/icon-192.png',
-          badge: '/pwa/badge-96.png',
-          tag: `pimote-${data.sessionId}`,
-          renotify: true,
-        });
+        return undefined;
       }
+      return { title, body, data: { sessionId: data.sessionId, workspacePath: data.workspacePath } };
     }),
   );
 });

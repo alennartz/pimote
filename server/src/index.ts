@@ -271,7 +271,7 @@ export async function main(options: StartOptions = {}) {
     await userProfiles.gc(validSessionIds);
   }
   await userProfiles.dropAllViews();
-  const pushNotificationService = new PushNotificationService(pushSender, pushStore, (user, sessionId) => userProfiles.hasOpenSession(user, sessionId));
+  const pushNotificationService = new PushNotificationService(pushSender, pushStore, userProfiles);
   await pushNotificationService.initialize();
   const managerThemePreferences = new ThemePreferences({ catalog: themeCatalog, profiles: userProfiles });
   const staticHostRegistry = new InMemoryStaticHostRegistry();

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { NotificationStateEvent, PendingNotification } from '../../shared/dist/index.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -48,6 +49,91 @@ describe('UserProfiles — boot', () => {
     expect(profiles.get('alice')).toEqual([]);
     expect(profiles.isFresh('alice')).toBe(true);
     expect(profiles.summaries()).toEqual([]);
+  });
+});
+
+describe('UserProfiles — notifications', () => {
+  function record(profiles: UserProfiles, sessionId: string, reason: PendingNotification['reason'], itemId?: string): PendingNotification {
+    return { sessionId, reason, itemId, notificationId: profiles.recordNotification({ sessionId, reason, itemId }) };
+  }
+
+  it('orders snapshots and pushes together and only acknowledges the latest idle for one holder', async ({ onTestFinished }) => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('bob', S1);
+    await profiles.link('carol', S2);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    onTestFinished(() => clock.mockRestore());
+    const changes: Array<NotificationStateEvent> = [];
+    profiles.onNotificationChange = (state) => changes.push(state);
+
+    const stale = profiles.notificationState('alice');
+    const first = record(profiles, 's1', 'idle');
+    expect(first.notificationId).toBeGreaterThan(stale.version);
+    expect(changes.map((state) => state.user).sort()).toEqual(['alice', 'bob']);
+    expect(changes[0].version).toBeGreaterThan(first.notificationId);
+    expect(changes[1].version).toBeGreaterThan(changes[0].version);
+    const latest = record(profiles, 's1', 'idle');
+    expect(latest.notificationId).toBeGreaterThan(changes[1].version);
+    expect(changes[0].pending).toEqual([first]);
+    changes.length = 0;
+
+    profiles.acknowledgeNotification('alice', 's1', first.notificationId);
+    profiles.acknowledgeNotification('alice', 's2', latest.notificationId);
+    expect(changes).toEqual([]);
+    profiles.acknowledgeNotification('alice', 's1', latest.notificationId);
+    expect(changes).toMatchObject([{ type: 'notification_state', user: 'alice', pending: [] }]);
+    expect(profiles.notificationState('bob').pending).toEqual([latest]);
+    await profiles.unlinkAll('s1');
+    expect(changes[1]).toMatchObject({ user: 'bob', pending: [] });
+  });
+
+  it('resolves live items by session, reason and item for all holders, not by idle acknowledgement', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('bob', S1);
+    await profiles.link('alice', S2);
+    const question = record(profiles, 's1', 'interaction', 'one');
+    record(profiles, 's1', 'download', 'one');
+    const download = record(profiles, 's1', 'download', 'one');
+    record(profiles, 's1', 'download', 'two');
+    const other = record(profiles, 's2', 'interaction', 'one');
+    const changed = vi.fn();
+    profiles.onNotificationChange = changed;
+    profiles.acknowledgeNotification('alice', 's1', question.notificationId);
+    expect(changed).not.toHaveBeenCalled();
+    profiles.retainDownloads('s1', new Set(['one']));
+    expect(profiles.notificationState('bob').pending).toEqual([question, download]);
+    profiles.resolveInteraction('s1', 'one');
+    expect(profiles.notificationState('bob').pending).toEqual([download]);
+    expect(profiles.notificationState('alice').pending).toEqual([download, other]);
+    expect(changed).toHaveBeenCalledTimes(4);
+    await profiles.unlink('alice', 's1');
+    expect(profiles.notificationState('alice').pending).toEqual([other]);
+    await profiles.gc(new Set(['s1']));
+    expect(profiles.notificationState('alice').pending).toEqual([]);
+    expect(profiles.notificationState('bob').pending).toEqual([download]);
+  });
+
+  it('persists only idle notifications and their acknowledgement across restarts', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    record(profiles, 's1', 'interaction', 'question-id');
+    record(profiles, 's1', 'download', 'download-id');
+    const idle = record(profiles, 's1', 'idle');
+    const reloaded = new UserProfiles(storePath());
+    await vi.waitFor(async () => {
+      await reloaded.load();
+      expect(reloaded.notificationState('alice').pending).toEqual([idle]);
+    });
+    expect(await readFile(storePath(), 'utf8')).not.toMatch(/question-id|download-id/);
+    reloaded.acknowledgeNotification('alice', 's1', idle.notificationId);
+    await vi.waitFor(async () => {
+      const restarted = new UserProfiles(storePath());
+      await restarted.load();
+      expect(restarted.get('alice')).toEqual([S1]);
+      expect(restarted.notificationState('alice').pending).toEqual([]);
+    });
   });
 });
 

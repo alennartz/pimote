@@ -968,6 +968,8 @@ export class SessionRegistry {
   viewVersion = 0;
   automaticVisit = $state<number>();
   automaticVisitAtMs = $state(0);
+  /** Only explicit local opens, including OS notification clicks, start a reading visit. */
+  localVisitAt = $state<number | null>(null);
 
   get viewedSessionId(): string | null {
     return this.viewedId;
@@ -980,6 +982,7 @@ export class SessionRegistry {
     const previous = this.viewedId;
     this.viewVersion++;
     this.automaticVisit = undefined;
+    this.localVisitAt = null;
     this.viewedId = id;
     if (previous && previous !== id) {
       this.onSessionLeave?.(previous);
@@ -2788,8 +2791,11 @@ export class SessionRegistry {
   }
 
   /** Switch viewed session, clears needsAttention for target */
-  switchTo(sessionId: string, opts?: { replace?: boolean; automatic?: boolean }): void {
+  switchTo(sessionId: string, opts?: { replace?: boolean; automatic?: boolean; local?: boolean }): void {
     this.viewedSessionId = sessionId;
+    if (opts?.local) {
+      this.localVisitAt = Date.now();
+    }
     if (opts?.automatic) {
       this.automaticVisitAtMs = Date.now();
       this.automaticVisit = this.viewVersion;
@@ -3611,7 +3617,7 @@ export async function openExistingSession(sessionId: string, workspacePath: stri
   }
   connection.addSubscribedSession(sessionId, workspacePath ?? '');
   if (shouldSwitch) {
-    sessionRegistry.switchTo(sessionId);
+    sessionRegistry.switchTo(sessionId, { local: true });
   }
 
   try {
@@ -4082,7 +4088,7 @@ for (const { sessionId, workspacePath } of persistedSessions) {
 
 // Helper that also makes the session the user's selection
 export function switchToSession(sessionId: string): void {
-  sessionRegistry.switchTo(sessionId);
+  sessionRegistry.switchTo(sessionId, { local: true });
   sessionRegistry.selectSession(sessionId);
 }
 

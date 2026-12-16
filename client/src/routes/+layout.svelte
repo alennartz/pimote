@@ -101,6 +101,13 @@
     if (shellWidth > 0) panelStore.setContainerWidth(shellWidth - (rotationRoute ? railWidth : 0));
   });
 
+  function syncNotifications() {
+    const state = connection.notificationState;
+    if (state) navigator.serviceWorker?.controller?.postMessage(state);
+  }
+
+  $effect(syncNotifications);
+
   // Report focus state to SW so it can suppress notifications when app is focused.
   // Workaround for desktop Chrome where WindowClient.focused is unreliable in push handlers.
   function sendFocusState() {
@@ -249,8 +256,13 @@
       window.addEventListener('focus', sendFocusState);
       window.addEventListener('blur', sendFocusState);
       document.addEventListener('visibilitychange', sendFocusState);
-      // Send initial state once SW is ready
-      navigator.serviceWorker.ready.then(() => sendFocusState());
+      navigator.serviceWorker.addEventListener('controllerchange', syncNotifications);
+      window.addEventListener('focus', syncNotifications);
+      document.addEventListener('visibilitychange', syncNotifications);
+      navigator.serviceWorker.ready.then(() => {
+        sendFocusState();
+        syncNotifications();
+      });
 
       // Handle messages from service worker
       navigator.serviceWorker.addEventListener('message', (event) => {
@@ -300,6 +312,9 @@
       observedMobileChrome = [];
       mobileLayoutMutationObserver?.disconnect();
       document.documentElement.style.removeProperty('--pimote-mobile-surface-top');
+      navigator.serviceWorker?.removeEventListener('controllerchange', syncNotifications);
+      window.removeEventListener('focus', syncNotifications);
+      document.removeEventListener('visibilitychange', syncNotifications);
       window.removeEventListener('focus', sendFocusState);
       window.removeEventListener('blur', sendFocusState);
       document.removeEventListener('visibilitychange', sendFocusState);

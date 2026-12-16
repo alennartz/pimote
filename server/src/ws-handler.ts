@@ -1695,6 +1695,17 @@ export class WsHandler {
           break;
         }
 
+        case 'acknowledge_notification': {
+          this.assertCurrentConnection();
+          if (!isNonemptyString(command.sessionId) || !Number.isSafeInteger(command.notificationId)) {
+            this.sendResponse(id, false, undefined, 'Invalid notification');
+            break;
+          }
+          this.userProfiles?.acknowledgeNotification(this.user, command.sessionId, command.notificationId);
+          this.sendResponse(id, true);
+          break;
+        }
+
         case 'register_push': {
           const sub = command.subscription;
           if (
@@ -2464,6 +2475,9 @@ export class WsHandler {
   static sendToUser(registry: ClientRegistry, user: string, event: PimoteEvent) {
     for (const handler of registry.values()) {
       if (handler.user === user && handler.userProfiles && handler.isCurrentConnection()) {
+        if (event.type === 'notification_state' && handler.federationRole === 'peer') {
+          continue;
+        }
         // Each peer applies its own view's preference to the dispatch receipt.
         if (event.type === 'rotation_advance' && handler.federationRole !== 'peer' && !handler.userProfiles.autoAdvance(user)) {
           continue;

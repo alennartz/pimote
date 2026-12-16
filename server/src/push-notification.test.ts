@@ -36,10 +36,19 @@ function createMockSender(
   return sender;
 }
 
+function profiles(hasOpenSession: (user: string, sessionId: string) => boolean) {
+  let id = 0;
+  return { hasOpenSession, recordNotification: () => ++id, retainDownloads() {}, resolveInteraction() {} };
+}
+
 function createService(opts: { initial?: Array<PushSubscriptionRecord>; senderHandler?: (sub: PushSubscription, payload: string) => { statusCode: number } } = {}) {
   const store = createMockStore(opts.initial ?? []);
   const sender = createMockSender(opts.senderHandler);
-  const service = new PushNotificationService(sender, store, (user) => user === 'alice');
+  const service = new PushNotificationService(
+    sender,
+    store,
+    profiles((user) => user === 'alice'),
+  );
   return { service, store, sender };
 }
 
@@ -139,7 +148,11 @@ describe('PushNotificationService', () => {
       const device = makeSubscription('https://push.example.com/device');
       const store = createMockStore();
       const sender = createMockSender();
-      const service = new PushNotificationService(sender, store, (user, sessionId) => user === sessionId);
+      const service = new PushNotificationService(
+        sender,
+        store,
+        profiles((user, sessionId) => user === sessionId),
+      );
       await service.initialize();
       await service.addSubscription('alice', device);
       await service.addSubscription('bob', device);

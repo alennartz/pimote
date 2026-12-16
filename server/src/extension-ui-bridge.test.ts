@@ -73,6 +73,7 @@ function createMockPushService(): PushNotificationService & { notified: Array<Pu
   const notified: Array<PushNotificationPayload> = [];
   return {
     notified,
+    resolveInteraction: vi.fn(),
     async notify(payload: PushNotificationPayload) {
       notified.push(payload);
     },
@@ -255,9 +256,11 @@ describe('createExtensionUIBridge', () => {
 
   describe('timeout handling', () => {
     it('should resolve to undefined when select times out', async () => {
-      const ui = createExtensionUIBridge(slot);
+      const pushService = createMockPushService();
+      const ui = createExtensionUIBridge(slot, pushService);
       const result = await ui.select('Pick one', ['a', 'b'], { timeout: 50 });
       expect(result).toBeUndefined();
+      expect(pushService.resolveInteraction).toHaveBeenCalledWith('test-session', pushService.notified[0].requestId);
     });
 
     it('should resolve to false when confirm times out', async () => {
@@ -494,10 +497,12 @@ describe('createExtensionUIBridge', () => {
       expect(pushService.notified[0].workspacePath).toBe('/test');
       expect(pushService.notified[0].workspaceName).toBe('test');
 
-      // Resolve to avoid dangling promise
       const event = sent[0] as ExtensionUiRequestEvent;
+      expect(pushService.notified[0].requestId).toBe(event.requestId);
+      expect(pushService.resolveInteraction).not.toHaveBeenCalled();
       resolveUi(slot, event.requestId, 'a');
       await promise;
+      expect(pushService.resolveInteraction).toHaveBeenCalledWith('test-session', event.requestId);
     });
 
     it('confirm() triggers push notification', async () => {

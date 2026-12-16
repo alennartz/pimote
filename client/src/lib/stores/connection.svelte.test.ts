@@ -498,6 +498,32 @@ describe('ConnectionStore — replay identities', () => {
     return { socket: next, command };
   }
 
+  it('acknowledges only the completion that preceded a successful reply', async () => {
+    const { store, socket } = setup();
+    const snapshot = (notificationId: number) =>
+      deliver(socket, {
+        type: 'notification_state',
+        user: 'alice',
+        version: notificationId,
+        pending: [{ sessionId: 's1', reason: 'idle', notificationId }],
+      });
+    const reply = { type: 'submit_chat_message', sessionId: 's1', delivery: 'steer', message: 'continue' } as const;
+    snapshot(11);
+    const failed = store.send({ ...reply, id: 'failed' });
+    deliver(socket, { id: 'failed', success: false });
+    await failed;
+    const accepted = store.send({ ...reply, id: 'accepted' });
+    snapshot(12);
+    deliver(socket, { id: 'accepted', success: true });
+    await accepted;
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toEqual([
+      { ...reply, id: 'failed' },
+      { ...reply, id: 'accepted' },
+      expect.objectContaining({ type: 'acknowledge_notification', sessionId: 's1', notificationId: 11 }),
+    ]);
+    store.disconnect();
+  });
+
   it('reports outgoing work and answers, never chat controls or question dismissal', () => {
     const { store } = setup();
     const submission = vi.fn();

@@ -138,7 +138,7 @@ A slug uses lowercase letters, digits, and single hyphens, with 1 to 64 characte
 A registration does three things:
 
 - It adds a card to the session panel, with the title, optional tag, optional color, and the report as its link.
-- It opens the report in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can stop it. The request reaches the browser only while that session is on screen. The card remains the permanent entry point.
+- A report opens automatically only if you're viewing that session in a visible, focused Pimote window and have interacted with it in the last five minutes. It opens in a new tab on desktop (unless blocked) and in the current tab on mobile. If you were away, it won't open when you return. Use the panel card to open it.
 - It persists the registration for the session.
 
 The card keeps the metadata from registration. A later title change reaches only the next registration.

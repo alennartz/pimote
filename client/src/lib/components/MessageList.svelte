@@ -461,6 +461,10 @@
     };
   });
 
+  export function showingLatest(): boolean {
+    return !!scrollContainer && !showJumpToLatest && scrollContainer.scrollTop >= -1 && scrollContainer.clientHeight > 0 && savedDisplayEntries.length > 0;
+  }
+
   function onScroll() {
     showJumpToLatest = (scrollContainer?.scrollTop ?? 0) < -1;
     updateStickyTargets();

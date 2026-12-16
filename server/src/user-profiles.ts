@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { archivePark, defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, isRotationPark } from '../../shared/dist/index.js';
-import type { CostBands, RotationPark } from '../../shared/dist/index.js';
+import type { CostBands, NotificationStateEvent, PendingNotification, RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
 /** One open session in a user's profile. */
@@ -84,6 +84,28 @@ function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<Sess
   });
 }
 
+function isNotificationTick(value: ProfileJsonValue | undefined): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function parseIdleNotifications(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<PendingNotification> {
+  if (!isProfileJsonArray(input)) {
+    return [];
+  }
+  const members = new Set(sessions.map((session) => session.sessionId));
+  const pending: Array<PendingNotification> = [];
+  for (const item of input) {
+    if (!isProfileJsonObject(item) || item.reason !== 'idle') {
+      continue;
+    }
+    const { sessionId, notificationId } = item;
+    if (typeof sessionId === 'string' && isNotificationTick(notificationId) && members.delete(sessionId)) {
+      pending.push({ sessionId, notificationId, reason: 'idle' });
+    }
+  }
+  return pending;
+}
+
 /** One user's persisted profile. `order` is always the same members as
  *  `sessions`; `selectedSessionId` is always one of them or null. */
 interface UserProfile {
@@ -100,6 +122,8 @@ interface UserProfile {
   costBands?: CostBands;
   schedule?: Array<SessionSchedule>;
   participation?: Record<string, string>;
+  /** Only idle notifications outlive the runtime. */
+  pending: Array<PendingNotification>;
   /** Epoch of `order`, bumped on every accepted whole-order write. */
   orderVersion: number;
 }
@@ -107,6 +131,7 @@ interface UserProfile {
 /** The user-profile JSON document at `PIMOTE_STATE_DIR/user-profiles.json`. */
 interface ProfileDocument {
   version: number;
+  notificationClock: number;
   users: { [name: string]: UserProfile };
 }
 
@@ -126,7 +151,7 @@ interface StoredSessionRef extends ProfileJsonObject {
 function emptyDocument(): ProfileDocument {
   // oxlint-disable-next-line typescript/no-unsafe-assignment -- Object.create(null) creates the required null-prototype dictionary.
   const users: ProfileDocument['users'] = Object.create(null);
-  return { version: DOCUMENT_VERSION, users };
+  return { version: DOCUMENT_VERSION, notificationClock: 0, users };
 }
 
 interface ObjectEntry {
@@ -214,8 +239,11 @@ function parseDocument(raw: string): ProfileDocument {
     if (!isProfileJsonObject(rawUsers)) {
       return emptyDocument();
     }
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- keep persisted user names off Object.prototype.
-    const users: ProfileDocument['users'] = Object.create(null);
+    const document = emptyDocument();
+    const clock = profileProperty(parsed, 'notificationClock');
+    if (isNotificationTick(clock)) {
+      document.notificationClock = clock;
+    }
     for (const { key: name, value: candidate } of profileEntries(rawUsers)) {
       if (!isProfileJsonObject(candidate)) {
         return emptyDocument();
@@ -229,8 +257,13 @@ function parseDocument(raw: string): ProfileDocument {
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
-      users[name] = {
+      const pending = parseIdleNotifications(profileProperty(candidate, 'pending'), rawSessions);
+      for (const item of pending) {
+        document.notificationClock = Math.max(document.notificationClock, item.notificationId);
+      }
+      document.users[name] = {
         sessions: rawSessions,
+        pending,
         delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
         costBands: parseCostBands(profileProperty(candidate, 'costBands')),
         autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
@@ -243,7 +276,7 @@ function parseDocument(raw: string): ProfileDocument {
         orderVersion: typeof orderVersion === 'number' && orderVersion >= 0 ? orderVersion : 0,
       };
     }
-    return { version: DOCUMENT_VERSION, users };
+    return document;
   } catch {
     return emptyDocument();
   }
@@ -295,20 +328,6 @@ function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, s
     return {};
   }
   return Object.fromEntries(Object.entries(raw).flatMap(([id, entry]) => (typeof entry === 'string' ? [[id, entry]] : [])));
-}
-
-function removeSession(profile: UserProfile, sessionId: string): boolean {
-  const sessions = profile.sessions.filter((session) => session.sessionId !== sessionId);
-  const views = profile.views.filter((view) => view.rootSessionId !== sessionId);
-  if (sessions.length === profile.sessions.length && views.length === profile.views.length) {
-    return false;
-  }
-  profile.sessions = sessions;
-  profile.schedule = profile.schedule?.filter((row) => row.sessionId !== sessionId);
-  profile.views = views;
-  profile.order = normalizeOrder(sessions, profile.order);
-  profile.selectedSessionId = normalizeSelection(sessions, profile.selectedSessionId);
-  return true;
 }
 
 /** Selection is either an open session or nothing — never a stale id. */
@@ -407,6 +426,7 @@ export class UserProfiles {
         selectedSessionId,
         schedule: profile.schedule?.filter((row) => validSessionIds.has(row.sessionId)),
       };
+      this.removeNotifications(name, (item) => !validSessionIds.has(item.sessionId));
       pruned = true;
     }
     if (pruned) {
@@ -465,6 +485,64 @@ export class UserProfiles {
 
   hasOpenSession(user: string, sessionId: string): boolean {
     return this.document.users[user]?.sessions.some((session) => session.sessionId === sessionId) ?? false;
+  }
+
+  onNotificationChange?: (state: NotificationStateEvent) => void;
+
+  /** A snapshot may supersede older pushes, never a push allocated after it. */
+  private nextNotificationId(): number {
+    this.document.notificationClock = Math.max(Date.now(), this.document.notificationClock + 1);
+    return this.document.notificationClock;
+  }
+
+  notificationState(user: string): NotificationStateEvent {
+    const pending = this.document.users[user]?.pending.map((item) => ({ ...item })) ?? [];
+    return { type: 'notification_state', user, version: this.nextNotificationId(), pending };
+  }
+
+  recordNotification({ sessionId, reason, itemId }: Omit<PendingNotification, 'notificationId'>): number {
+    const notificationId = this.nextNotificationId();
+    const notification = { sessionId, notificationId, reason, itemId };
+    for (const [user, profile] of Object.entries(this.document.users)) {
+      if (!this.hasOpenSession(user, sessionId)) {
+        continue;
+      }
+      profile.pending = profile.pending.filter((item) => item.sessionId !== sessionId || item.reason !== reason || item.itemId !== itemId);
+      profile.pending.push(notification);
+      this.onNotificationChange?.(this.notificationState(user));
+    }
+    if (reason === 'idle') {
+      void this.persistOrLog();
+    }
+    return notificationId;
+  }
+
+  acknowledgeNotification(user: string, sessionId: string, notificationId: number): void {
+    if (this.removeNotifications(user, (item) => item.reason === 'idle' && item.sessionId === sessionId && item.notificationId === notificationId)) {
+      void this.persistOrLog();
+    }
+  }
+
+  resolveInteraction(sessionId: string, requestId: string): void {
+    for (const user of Object.keys(this.document.users)) {
+      this.removeNotifications(user, (item) => item.reason === 'interaction' && item.sessionId === sessionId && item.itemId === requestId);
+    }
+  }
+
+  retainDownloads(sessionId: string, ids: ReadonlySet<string>): void {
+    for (const user of Object.keys(this.document.users)) {
+      this.removeNotifications(user, (item) => item.reason === 'download' && item.sessionId === sessionId && (item.itemId === undefined || !ids.has(item.itemId)));
+    }
+  }
+
+  private removeNotifications(user: string, remove: (item: PendingNotification) => boolean): boolean {
+    const profile = this.document.users[user];
+    if (!profile || !profile.pending.some(remove)) {
+      return false;
+    }
+    profile.pending = profile.pending.filter((item) => !remove(item));
+    this.onNotificationChange?.(this.notificationState(user));
+    return true;
   }
 
   autoAdvance(user: string): boolean {
@@ -599,7 +677,7 @@ export class UserProfiles {
     try {
       await this.scheduleSession(user, { sessionId: ref.sessionId, park: { kind: 'sessions', sessionIds: [source] }, followUp: message });
     } catch (error) {
-      removeSession(profile, ref.sessionId);
+      this.removeSession(user, profile, ref.sessionId);
       throw error;
     }
     this.openSetsChanged?.([ref.workspacePath]);
@@ -625,10 +703,25 @@ export class UserProfiles {
     return true;
   }
 
+  private removeSession(user: string, profile: UserProfile, sessionId: string): boolean {
+    const sessions = profile.sessions.filter((session) => session.sessionId !== sessionId);
+    const views = profile.views.filter((view) => view.rootSessionId !== sessionId);
+    if (sessions.length === profile.sessions.length && views.length === profile.views.length) {
+      return false;
+    }
+    profile.sessions = sessions;
+    profile.schedule = profile.schedule?.filter((row) => row.sessionId !== sessionId);
+    profile.views = views;
+    profile.order = normalizeOrder(sessions, profile.order);
+    profile.selectedSessionId = normalizeSelection(sessions, profile.selectedSessionId);
+    this.removeNotifications(user, (item) => item.sessionId === sessionId);
+    return true;
+  }
+
   async unlink(user: string, sessionId: string): Promise<boolean> {
     const profile = this.document.users[user];
     const session = profile?.sessions.find((s) => s.sessionId === sessionId);
-    if (!profile || !removeSession(profile, sessionId)) {
+    if (!profile || !this.removeSession(user, profile, sessionId)) {
       return false;
     }
     await this.persistOrLog();
@@ -666,7 +759,7 @@ export class UserProfiles {
         }
       }
       const released = reason !== 'close' && releaseDependencies(profile, (id) => id !== sessionId);
-      if (removeSession(profile, sessionId) || released) {
+      if (this.removeSession(name, profile, sessionId) || released) {
         affected.push(name);
       }
     }
@@ -791,7 +884,7 @@ export class UserProfiles {
   private ensureProfile(user: string): UserProfile {
     let profile = this.document.users[user];
     if (!profile) {
-      profile = { sessions: [], views: [], order: [], selectedSessionId: null, selectedThemeId: null, orderVersion: 0 };
+      profile = { sessions: [], views: [], pending: [], order: [], selectedSessionId: null, selectedThemeId: null, orderVersion: 0 };
       this.document.users[user] = profile;
     }
     return profile;
@@ -842,7 +935,10 @@ export class UserProfiles {
     await mkdir(dirname(this.storePath), { recursive: true });
     const temporaryPath = `${this.storePath}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporaryPath, `${JSON.stringify(this.document, null, 2)}\n`, 'utf8');
+      const users = Object.fromEntries(
+        Object.entries(this.document.users).map(([user, profile]) => [user, { ...profile, pending: profile.pending.filter((item) => item.reason === 'idle') }]),
+      );
+      await writeFile(temporaryPath, `${JSON.stringify({ ...this.document, users }, null, 2)}\n`, 'utf8');
       await rename(temporaryPath, this.storePath);
     } catch (error) {
       await rm(temporaryPath, { force: true }).catch(() => {});

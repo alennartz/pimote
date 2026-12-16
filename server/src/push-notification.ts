@@ -1,4 +1,7 @@
 import type { RegisterPushCommand } from '../../shared/dist/index.js';
+import type { UserProfiles } from './user-profiles.js';
+
+type NotificationProfiles = Pick<UserProfiles, 'hasOpenSession' | 'recordNotification' | 'resolveInteraction' | 'retainDownloads'>;
 
 export type PushSubscription = RegisterPushCommand['subscription'];
 export type PushSubscriptionRecord = PushSubscription & { user: string };
@@ -24,7 +27,7 @@ export interface PushNotificationPayload {
   // For idle:
   lastAgentMessage?: string;
   // For interaction:
-
+  requestId?: string;
   interaction?: {
     method: string; // 'select' | 'confirm' | 'input' | 'editor'
     title: string;
@@ -46,7 +49,7 @@ export class PushNotificationService {
   constructor(
     private readonly sender: PushSender,
     private readonly store: SubscriptionStore,
-    private readonly hasOpenSession: (user: string, sessionId: string) => boolean,
+    private readonly profiles: NotificationProfiles,
   ) {}
 
   /** Install a predicate that suppresses notifications for a given session.
@@ -82,14 +85,28 @@ export class PushNotificationService {
     return [...this.subscriptions.values()];
   }
 
+  resolveInteraction(sessionId: string, requestId: string): void {
+    this.profiles.resolveInteraction(sessionId, requestId);
+  }
+
+  retainDownloads(sessionId: string, ids: ReadonlySet<string>): void {
+    this.profiles.retainDownloads(sessionId, ids);
+  }
+
   async notify(payload: PushNotificationPayload): Promise<void> {
     if (this.suppressionPredicate?.(payload.sessionId)) {
       return;
     }
-    const payloadStr = JSON.stringify(payload);
-
-    const subs = this.getSubscriptions().filter((sub) => this.hasOpenSession(sub.user, payload.sessionId));
-    const results = await Promise.allSettled(subs.map(({ endpoint, keys }) => this.sender.sendNotification({ endpoint, keys }, payloadStr)));
+    const { requestId, ...presentation } = payload;
+    const { sessionId, reason } = presentation;
+    const subs = this.getSubscriptions().filter((sub) => this.profiles.hasOpenSession(sub.user, sessionId));
+    if (!subs.length) {
+      return;
+    }
+    const notificationId = this.profiles.recordNotification({ sessionId, reason, itemId: requestId ?? payload.download?.downloadId });
+    const results = await Promise.allSettled(
+      subs.map(({ endpoint, keys, user }) => this.sender.sendNotification({ endpoint, keys }, JSON.stringify({ ...presentation, notificationId, user }))),
+    );
 
     let pruned = false;
     results.forEach((result, i) => {

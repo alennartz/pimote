@@ -311,6 +311,39 @@ describe('manager-owned extension startup', () => {
     expect(harness.bindCalls.map((entry) => entry.session)).toEqual([firstSession, replacement]);
   });
 
+  it('retires pending questions and downloads for the original session on replacement and close', async () => {
+    harness.busFactory = inMemoryBus;
+    const notifications = { notify: vi.fn(async () => {}), resolveInteraction: vi.fn(), retainDownloads: vi.fn() };
+    const manager = await PimoteSessionManager.create(config, notifications as unknown as PushNotificationService);
+    const id = await manager.openSession('/project');
+    const slot = manager.getSlot(id)!;
+    const { uiContext, commandContextActions } = harness.bindCalls[0].bindings;
+    const answer = uiContext.editor('Edit');
+    const [requestId] = slot.sessionState.pendingUiResponses.keys();
+    expect(notifications.notify).toHaveBeenCalledWith(expect.objectContaining({ sessionId: id, requestId, reason: 'interaction' }));
+
+    const old = { id: 'old', filename: 'old.txt', sizeBytes: 1, href: '/d/old' };
+    const item = { id: 'new', filename: 'new.txt', sizeBytes: 2, href: '/d/new' };
+    const update = { type: 'download_update', sessionId: id, downloads: [old, item] };
+    slot.eventBusRef.current!.emit('pimote:downloads', { ...update, cause: 'offered', offeredDownloadId: item.id });
+    expect(notifications.retainDownloads).toHaveBeenLastCalledWith(id, new Set([old.id, item.id]));
+    slot.eventBusRef.current!.emit('pimote:downloads', { ...update, cause: 'consumed', downloads: [item] });
+    expect(notifications.retainDownloads).toHaveBeenLastCalledWith(id, new Set([item.id]));
+
+    harness.nextSessionId('replacement');
+    await commandContextActions.newSession();
+    await expect(answer).resolves.toBeUndefined();
+    expect(notifications.resolveInteraction).toHaveBeenCalledWith(id, requestId);
+    expect(notifications.retainDownloads).toHaveBeenLastCalledWith(id, new Set());
+
+    const replacement = { ...update, sessionId: 'replacement' };
+    slot.eventBusRef.current!.emit('pimote:downloads', { ...replacement, cause: 'restored' });
+    slot.eventBusRef.current!.emit('pimote:downloads', { ...replacement, cause: 'revoked', downloads: [old] });
+    expect(notifications.retainDownloads).toHaveBeenLastCalledWith('replacement', new Set([old.id]));
+    await manager.dispose();
+    expect(notifications.retainDownloads).toHaveBeenLastCalledWith('replacement', new Set());
+  });
+
   it('binds same-ID replacement by AgentSession identity', async () => {
     const manager = await PimoteSessionManager.create(config, push);
     const id = await manager.openSession('/project');

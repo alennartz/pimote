@@ -21,7 +21,6 @@ export type DownloadPushDelivery =
       kind: 'system';
       title: string;
       body: string;
-      tag: string;
       data: DownloadNotificationIntent;
     };
 
@@ -41,7 +40,6 @@ export function planDownloadPushDelivery(args: { payload: DownloadPushPayload; a
     kind: 'system',
     title,
     body: `File ready to download: ${payload.download.filename}`,
-    tag: `pimote-${payload.sessionId}`,
     data: {
       sessionId: payload.sessionId,
       workspacePath: payload.workspacePath,

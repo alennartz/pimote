@@ -562,6 +562,7 @@ export interface RouteSlotDownloadUpdateOptions {
   state: Pick<SessionState, 'downloads'>;
   send(event: DownloadUpdateEvent): void;
   notify(payload: PushNotificationPayload): Promise<void>;
+  retainDownloads?: PushNotificationService['retainDownloads'];
 }
 
 /** True when a value is a non-null, non-array object. */
@@ -624,12 +625,16 @@ function isDownloadUpdateEvent(value: unknown): value is DownloadUpdateEvent {
 
 /** Subscribe one session state to extension download updates. */
 export function setupSlotDownloadListener(eventBus: DownloadEventBus, options: RouteSlotDownloadUpdateOptions): () => void {
-  return eventBus.on('pimote:downloads', async (update) => {
+  const unsubscribe = eventBus.on('pimote:downloads', async (update) => {
     if (!isDownloadUpdateEvent(update) || update.sessionId !== options.sessionId) {
       return;
     }
     await routeSlotDownloadUpdate(update, options);
   });
+  return () => {
+    unsubscribe();
+    options.retainDownloads?.(options.sessionId, new Set());
+  };
 }
 
 /** Build the silent full snapshot used after reconnect, resync, and view changes. */
@@ -649,6 +654,7 @@ export async function routeSlotDownloadUpdate(update: DownloadUpdateEvent, optio
   }
 
   options.state.downloads = update.downloads;
+  options.retainDownloads?.(update.sessionId, new Set(update.downloads.map((download) => download.id)));
   options.send(update);
 
   if (update.cause !== 'offered') {
@@ -735,6 +741,7 @@ export function createSessionState(
     onSessionIdle?: (sessionId: string, slot: ManagedSlot) => void;
     sendEvent: (event: PimoteEvent) => void;
     notify: (payload: PushNotificationPayload) => Promise<void>;
+    retainDownloads?: PushNotificationService['retainDownloads'];
     getSessionMeta?: () => SessionMeta | undefined;
     rotationFacts?: RotationFacts;
     rotationDispatch?: SessionManagerOptions['rotationDispatch'];
@@ -852,6 +859,7 @@ export function createSessionState(
     state,
     send: callbacks.sendEvent,
     notify: callbacks.notify,
+    retainDownloads: callbacks.retainDownloads,
   });
 
   return state;
@@ -1717,6 +1725,7 @@ export class PimoteSessionManager {
               sendSlotEvent(currentSlot, e);
             },
             notify: (payload) => this.pushNotificationService.notify(payload),
+            retainDownloads: (id, ids) => this.pushNotificationService.retainDownloads?.(id, ids),
             getSessionMeta: () =>
               slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId), this.getLastKnownGitScope(sessionId)) : undefined,
           },
@@ -2122,6 +2131,7 @@ export class PimoteSessionManager {
         onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
         sendEvent: (e) => sendSlotEvent(slot, e),
         notify: (payload) => this.pushNotificationService.notify(payload),
+        retainDownloads: (id, ids) => this.pushNotificationService.retainDownloads?.(id, ids),
         getSessionMeta: () =>
           slot.observers.size
             ? makeSessionMeta(slot.runtime.session, this.getLastKnownGitBranch(slot.sessionState.id), this.getLastKnownGitScope(slot.sessionState.id))

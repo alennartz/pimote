@@ -20,7 +20,9 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
   import ExtensionEditorWorkspaces from '#lib/components/ExtensionEditorWorkspaces.svelte';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { isActiveSince, localActivity } from '#lib/local-activity.svelte.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import FilePenLine from '@lucide/svelte/icons/file-pen-line';
   import { workspaceKeyId, type EditorWorkspaceRecord } from '#lib/extension-editor-workspace.js';
@@ -132,6 +134,36 @@
   });
   const activeEditorKey = $derived(activeEditor ? workspaceKeyId(activeEditor.request.key) : null);
   const mobileEditorActive = $derived(isMobileViewport() && activeEditor !== null && !activeEditor.minimized);
+
+  let transcript = $state<MessageList>();
+  // A synced selection, automatic advance or restore must see a fresh local input.
+  const inputAtOpen = $derived.by(() => {
+    void routeSessionId;
+    return untrack(() => localActivity.lastInput);
+  });
+
+  onDestroy(() => {
+    sessionRegistry.localVisitAt = null;
+  });
+
+  $effect(() => {
+    const interacted = localActivity.lastInput > inputAtOpen;
+    const openedAt = sessionRegistry.localVisitAt;
+    const sessionId = routeSessionId;
+    if ((!interacted && openedAt === null) || !connection.ready || !sessionId || sessionId !== sessionRegistry.viewedSessionId) return;
+    const idle = connection.notificationState?.pending.find((item) => item.sessionId === sessionId && item.reason === 'idle');
+    if (!idle || sessionRegistry.viewedSubagentAttachment || (activeEditor && !activeEditor.minimized) || (panelStore.isDrawer && panelStore.open)) return;
+    const session = sessionRegistry.viewed;
+    if (!session || session.isRestoring || session.isStreaming || !transcript?.showingLatest()) return;
+
+    // Let a navigation or scroll gesture settle before treating the result as read.
+    const timer = setTimeout(() => {
+      if (!isActiveSince(openedAt) && !(interacted && localActivity.isActive())) return;
+      if (!transcript?.showingLatest() || document.querySelector('[aria-modal="true"]')) return;
+      void connection.send({ type: 'acknowledge_notification', sessionId, notificationId: idle.notificationId }).catch(() => {});
+    }, 400);
+    return () => clearTimeout(timer);
+  });
 
   const draft = $derived.by(() => {
     const session = sessionRegistry.viewed;
@@ -248,7 +280,7 @@
     <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
     <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
       {#if !draft}
-        <MessageList child={sessionRegistry.viewedSubagentAttachment} />
+        <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} />
       {/if}
       <RotationTransition />
     </div>
