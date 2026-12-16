@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SettingsManager } from '@earendil-works/pi-coding-agent';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LoginBusyError, LoginOrchestrator } from './login-orchestrator.js';
 import type { LoginInteraction, LoginModelRuntime, LoginTransport } from './login-orchestrator.js';
 import type { LoginStep } from '../../shared/dist/index.js';
@@ -8,7 +12,7 @@ import type { LoginStep } from '../../shared/dist/index.js';
 interface FakeRuntimeOptions {
   providers?: Array<{ id: string; name: string; oauth?: boolean }>;
   auth?: Record<string, 'api_key' | 'oauth' | undefined>;
-  login?: (providerId: string, authType: 'oauth', interaction: LoginInteraction) => Promise<void>;
+  login?: (providerId: string, authType: 'oauth', interaction: LoginInteraction, options?: Parameters<LoginModelRuntime['login']>[3]) => Promise<void>;
   logout?: (providerId: string) => Promise<void>;
   refresh?: () => Promise<void>;
 }
@@ -46,9 +50,9 @@ function fakeModelRuntime(options: FakeRuntimeOptions = {}): FakeModelRuntime {
       const type = auth[providerId];
       return type ? { type } : undefined;
     },
-    login: async (providerId: string, authType: 'oauth', interaction: LoginInteraction) => {
+    login: async (providerId: string, authType: 'oauth', interaction: LoginInteraction, loginOptions?: Parameters<LoginModelRuntime['login']>[3]) => {
       loginCalls.push({ providerId, authType, interaction });
-      await options.login?.(providerId, authType, interaction);
+      await options.login?.(providerId, authType, interaction, loginOptions);
       return {};
     },
     logout: async (providerId: string) => {
@@ -228,6 +232,27 @@ describe('LoginOrchestrator.runLogin success', () => {
 
     expect(runtime.loginCalls).toHaveLength(1);
     expect(runtime.loginCalls[0]).toMatchObject({ providerId: 'anthropic', authType: 'oauth' });
+  });
+
+  it('shares a fresh installation’s ChatGPT device ID with Pi across server restarts', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pimote-login-'));
+    vi.stubEnv('PI_CODING_AGENT_DIR', dir);
+    onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const ids: Array<string | undefined> = [];
+    const runtime = fakeModelRuntime({
+      login: async (_provider, _type, _interaction, options) => {
+        ids.push(options?.getDeviceId?.());
+      },
+    });
+    await new LoginOrchestrator(runtime).runLogin('openai', fakeTransport());
+    expect(ids[0]).toBeTruthy();
+    const pi = SettingsManager.create(dir, dir, { projectTrusted: false });
+    expect(pi.getOrCreateDeviceId()).toBe(ids[0]);
+    await new LoginOrchestrator(runtime).runLogin('openai', fakeTransport());
+    expect(ids).toEqual([ids[0], ids[0]]);
   });
 
   it('waits for refresh before reporting successful completion', async () => {
