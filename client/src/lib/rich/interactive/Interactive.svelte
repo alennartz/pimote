@@ -6,18 +6,21 @@
   import Controls from './Controls.svelte';
   import { evaluate, type Answers, type Interaction } from './recipe.js';
   import type { Statement } from './parser.js';
+  import type { ReplyChip } from './replies.js';
   import type { Answer } from './types.js';
 
   let {
     statements,
     initial,
     remember,
+    replySource,
     addToReply,
   }: {
     statements: Statement[];
     initial: Interaction;
     remember: (answers?: Answers) => void;
-    addToReply?: (text: string) => void;
+    replySource: string;
+    addToReply?: (chip: ReplyChip) => void;
   } = $props();
 
   let current = $state.raw(untrack(() => initial));
@@ -33,6 +36,11 @@
       error = reason instanceof Error ? reason.message : 'Invalid combination';
       resetKey++;
     }
+  }
+
+  function stageReply() {
+    remember(current.answers);
+    addToReply?.({ source: replySource, ref: current.replyId ?? replySource, title: current.replyTitle, body: current.reply });
   }
 
   function reset() {
@@ -53,7 +61,11 @@
   </span>
 {/snippet}
 
-<div class="interaction bg-card text-card-foreground my-3 grid min-w-0 gap-3 rounded-xl border p-3 text-sm leading-normal [overflow-wrap:anywhere] sm:p-4">
+<div
+  class="interaction bg-card text-card-foreground my-3 grid min-w-0 gap-3 rounded-xl border p-3 text-sm leading-normal [overflow-wrap:anywhere] sm:p-4"
+  data-reply-source={addToReply && current.reply ? replySource : undefined}
+  tabindex="-1"
+>
   {#key resetKey}
     {#each current.views as view, index (index)}
       {#if view.kind === 'control'}
@@ -117,7 +129,7 @@
           type="button"
           class="bg-primary text-primary-foreground flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50"
           disabled={!!current.constraint || !!error}
-          onclick={() => addToReply?.(current.reply)}
+          onclick={stageReply}
         >
           <CornerDownLeft size={15} aria-hidden="true" />Add to reply
         </button>

@@ -15,7 +15,7 @@ export type View =
   | { kind: 'list'; title: string; rows: Array<Row> }
   | { kind: 'table'; columns: Array<string>; cells: Array<Array<string>> }
   | { kind: 'compare'; expected: Array<string>; alternatives: Array<Alternative> };
-export type Interaction = { views: Array<View>; answers: Answers; reply: string; constraint?: string };
+export type Interaction = { views: Array<View>; answers: Answers; reply: string; replyTitle: string; replyId?: string; constraint?: string };
 
 function display(value: Value): string {
   if (value === null) {
@@ -44,14 +44,29 @@ function summary(value: Value, control?: Control): string {
   return display(value);
 }
 
+function questionId(id?: Expr) {
+  if (!id) {
+    return;
+  }
+  check(id.kind === 'literal' && typeof id.value === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,31}$/i.test(id.value), 'Expected a short reply ID');
+  return id.value;
+}
+
 function response(call: Call, read: Read, controls: Map<string, Control>) {
-  signature(call, 1, 2);
+  signature(call, 1, 2, ['id']);
   const [first, second] = call.args;
   const title = second ? label(read(first)) : first.kind === 'ref' ? first.name : 'Answer';
   // The composer interprets leading slash and bang as commands, not conversation.
   const prefix = /^[a-z0-9]/i.test(title) ? '' : 'Answer: ';
   const arg = second ?? first;
-  return `${prefix}${title}: ${summary(read(arg), arg.kind === 'ref' ? controls.get(arg.name) : undefined)}`;
+  const control = arg.kind === 'ref' ? controls.get(arg.name) : undefined;
+  const line = `${prefix}${title}: ${summary(read(arg), control)}`;
+  return { id: questionId(call.named.id), title: second ? title : control?.title || title, line };
+}
+
+function chipTitle(label: string) {
+  const chars = Array.from(label.replaceAll(/\s+/g, ' '));
+  return chars.length > 48 ? chars.slice(0, 47).join('') + '…' : chars.join('');
 }
 
 function presentation(call: Call, read: Read): View {
@@ -112,6 +127,8 @@ export function evaluate(statements: Array<Statement>, previous: Answers = {}): 
   Object.setPrototypeOf(answers, null);
   const views: Array<View> = [];
   const lines: Array<string> = [];
+  let replyTitle = '';
+  let replyId: string | undefined;
   const controls = new Map<string, Control>();
   let constraint: string | undefined;
   let rowCount = 0;
@@ -119,7 +136,11 @@ export function evaluate(statements: Array<Statement>, previous: Answers = {}): 
     if (!name) {
       check(expr.kind === 'call', 'Expected an output');
       if (expr.name === 'reply') {
-        lines.push(response(expr, read, controls));
+        const { id, title, line } = response(expr, read, controls);
+        check(!id || !replyId || replyId === id, 'Use one reply ID per block');
+        replyId ??= id;
+        replyTitle ||= chipTitle(title);
+        lines.push(line);
       } else {
         const view = presentation(expr, read);
         if (view.kind === 'table') {
@@ -159,7 +180,7 @@ export function evaluate(statements: Array<Statement>, previous: Answers = {}): 
   check(Object.keys(answers).length > 0, 'Expected at least one control');
   const reply = lines.join('\n');
   check(reply.length <= 8192, 'Reply too long');
-  return { views, answers, reply, constraint };
+  return { views, answers, reply, replyTitle, replyId, constraint };
 }
 
 export function runRecipe(source: string, previous?: Answers): Interaction {

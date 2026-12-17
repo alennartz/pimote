@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PimoteAgentMessage } from '@pimote/shared';
+import type { PimoteAgentMessage, PimoteResponse } from '@pimote/shared';
 import MessageList from '#lib/components/MessageList.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
@@ -10,7 +10,7 @@ import SessionPage from './+page.svelte';
 
 vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' } } }));
 
-const text = '```interactive\nchosen = pick(["Tea", "Coffee"], "Drinks")\nreply("Drinks", chosen)\n```';
+const text = '```interactive\nchosen = pick(["Tea", "Coffee"], "Drinks")\nreply("Drinks", chosen, id: "drinks")\n```';
 const question: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'text', text }] };
 let page: ReturnType<typeof mount>;
 
@@ -37,38 +37,92 @@ function composer() {
   return document.querySelector<HTMLTextAreaElement>('#session-composer')!;
 }
 
-function control(label: string) {
-  return [...document.querySelectorAll<HTMLElement>('button, label')].find((el) => el.textContent?.trim() === label);
+function control(label: string, index = 0) {
+  const controls = [...document.querySelectorAll<HTMLElement>('button, label')];
+  return controls.filter((el) => (el.getAttribute('aria-label') ?? el.textContent?.trim()) === label).at(index);
 }
 
-it('adds an editable reply to the current draft without steering a running agent or disturbing attachments', async () => {
+async function click(label: string, index = 0) {
+  control(label, index)!.click();
+  await tick();
+}
+
+async function typeDraft(text: string) {
+  const editor = composer();
+  editor.value = text;
+  editor.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+}
+
+function submittedMessage() {
+  const commands = vi.mocked(connection.send).mock.calls.map(([command]) => command);
+  return commands.find((command) => command.type === 'submit_chat_message')?.message;
+}
+
+it('stages and removes a titled answer without steering a running agent or disturbing the draft and attachments', async () => {
   const root = sessionRegistry.viewed!;
   root.isStreaming = true;
   page = mount(SessionPage, { target: document.body });
   await tick();
   const editor = composer();
-  editor.value = 'Please also bring milk.\n';
-  editor.dispatchEvent(new Event('input', { bubbles: true }));
-  editor.select();
+  await typeDraft('Please also bring milk.\n');
   pushSharedImages(['data:image/png;base64,AAAA']);
   await tick();
   vi.mocked(connection.send).mockClear();
-  control('Tea')!.click();
-  await tick();
+  await click('Tea');
+  expect(control('Remove Drinks')).toBeUndefined();
+  await click('Add to reply');
+  expect(control('Drinks')?.textContent?.trim()).toBe('Drinks');
   expect(editor.value).toBe('Please also bring milk.\n');
-  const add = control('Add to reply')!;
-  add.focus();
-  add.click();
-  await tick();
-  expect(editor.value).toBe('Please also bring milk.\n\nDrinks: Tea');
-  expect(root.draftText).toBe(editor.value);
-  expect(document.activeElement).toBe(editor);
-  expect(editor.selectionStart).toBe(editor.value.length);
+  await click('Remove Drinks');
+  expect(control('Drinks')).toBeUndefined();
+  expect(editor.value).toBe('Please also bring milk.\n');
   expect(document.querySelector('img[alt="Staged"]')?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
   expect(connection.send).not.toHaveBeenCalled();
 });
 
-it('keeps a selection when the final message revises prose around an unchanged streamed fence', async () => {
+it('sends the answer separately from commentary and restores both on rejection', async () => {
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await click('Tea');
+  await click('Add to reply');
+  await typeDraft('Please also bring milk.');
+
+  const pending = Promise.withResolvers<PimoteResponse>();
+  vi.mocked(connection.send).mockReturnValueOnce(pending.promise);
+  await click('Send');
+  expect(submittedMessage()).toMatch(/^<answer ref="drinks" source="[^"]+" title="Drinks">Drinks: Tea<\/answer>\n\nPlease also bring milk\.$/);
+  expect(control('Remove Drinks')).toBeUndefined();
+  expect(composer().value).toBe('');
+
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  pending.resolve({ id: 'test', success: false, error: 'Rejected' });
+  await vi.waitFor(() => expect(control('Remove Drinks')).toBeDefined());
+  expect(composer().value).toBe('Please also bring milk.');
+});
+
+it('sends chips alone, updating the first block in place without losing the second', async () => {
+  const snack = '```interactive\nchosen = pick(["Cake", "Toast"], "Snacks")\nreply("Snacks", chosen)\n```';
+  sessionRegistry.viewed!.messages = [{ role: 'assistant', content: [{ type: 'text', text: `${text}\n\n${snack}` }] }];
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await click('Tea');
+  await click('Add to reply');
+  await click('Cake');
+  await click('Add to reply', 1);
+  await click('Coffee');
+  await click('Add to reply');
+  await click('Send');
+
+  const reply = new DOMParser().parseFromString(`<reply>${submittedMessage()}</reply>`, 'application/xml');
+  const answers = [...reply.querySelectorAll('answer')];
+  expect(answers.map((answer) => answer.textContent)).toEqual(['Drinks: Tea, Coffee', 'Snacks: Cake']);
+  expect(answers[1].getAttribute('source')).not.toBe(answers[0].getAttribute('source'));
+  expect(control('Remove Drinks')).toBeUndefined();
+  expect(control('Remove Snacks')).toBeUndefined();
+});
+
+it('keeps the same answer when the final message revises prose around a streamed fence', async () => {
   const root = sessionRegistry.viewed!;
   root.messages = [];
   root.messageKeys = [];
@@ -84,17 +138,19 @@ it('keeps a selection when the final message revises prose around an unchanged s
   });
   page = mount(SessionPage, { target: document.body });
   await tick();
-  control('Tea')!.click();
-  await tick();
+  await click('Tea');
+  await click('Add to reply');
+  expect(control('Remove Drinks')).toBeDefined();
   sessionRegistry.handleEvent({ type: 'message_end', sessionId: 'root', cursor: 4, message: { ...question, entryId: 'saved-answer' } });
   await tick();
   // A transcript snapshot replaces local row keys, but not persisted entry identities.
   const rootSession = sessionRegistry.viewed!;
   rootSession.messageKeys = sessionRegistry.generateMessageKeys(rootSession.messages.length);
   await tick();
-  control('Add to reply')!.click();
-  await tick();
-  expect(composer().value).toBe('Drinks: Tea');
+  await click('Coffee');
+  await click('Add to reply');
+  await click('Send');
+  expect(submittedMessage()).toMatch(/^<answer [^>]+>Drinks: Tea, Coffee<\/answer>$/);
 });
 
 it('keeps answers and drafts with their original transcript across a subagent switch and remount', async () => {
@@ -120,37 +176,50 @@ it('keeps answers and drafts with their original transcript across a subagent sw
   });
   page = mount(SessionPage, { target: document.body });
   await tick();
-  control('Tea')!.click();
-  await tick();
+  await click('Tea');
   const rootButton = control('Add to reply')!;
   sessionRegistry.selectSubagentView('root', ['worker']);
   rootButton.click(); // The root DOM is still mounted until the next tick.
   await tick();
-  expect(composer().value).toBe('');
-  control('Coffee')!.click();
-  await tick();
-  control('Add to reply')!.click();
-  await tick();
-  expect(composer().value).toBe('Drinks: Coffee');
+  expect(control('Remove Drinks')).toBeUndefined();
+  await click('Coffee');
+  await click('Add to reply');
+  await typeDraft('For the worker');
   sessionRegistry.selectSubagentView('root', null);
   await tick();
+  expect(control('Remove Drinks')).toBeUndefined();
   expect(composer().value).toBe('');
-  control('Add to reply')!.click();
+  await click('Add to reply');
+  await click('Send');
+  expect(submittedMessage()).toContain('Drinks: Tea</answer>');
+  sessionRegistry.selectSubagentView('root', ['worker']);
   await tick();
-  expect(composer().value).toBe('Drinks: Tea');
-  expect(sessionRegistry.getSessionState('child')?.draftText).toBe('Drinks: Coffee');
+  expect(control('Remove Drinks')).toBeDefined();
+  expect(composer().value).toBe('For the worker');
 });
 
-it.each(['!echo hello', '/compact'])('does not append generated text to a command draft (%s)', async (command) => {
+it.each(['!echo hello', '/compact'])('does not stage a reply on a command draft (%s)', async (command) => {
   sessionRegistry.viewed!.draftText = command;
   page = mount(SessionPage, { target: document.body });
   await tick();
-  control('Tea')!.click();
-  await tick();
-  control('Add to reply')!.click();
-  await tick();
+  await click('Tea');
+  await click('Add to reply');
   expect(composer().value).toBe(command);
-  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/clear the command/i);
+  expect(control('Remove Drinks')).toBeUndefined();
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/command/i);
+});
+
+it.each(['!echo hello', '/compact'])('blocks a command entered after staging a reply (%s)', async (command) => {
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await click('Tea');
+  await click('Add to reply');
+  await typeDraft(command);
+  vi.mocked(connection.send).mockClear();
+  await click('Send');
+  expect(connection.send).not.toHaveBeenCalled();
+  expect(composer().value).toBe(command);
+  expect(control('Remove Drinks')).toBeDefined();
 });
 
 it.each(['read-only', 'detached', 'user-authored', 'without a composer'])('offers no draft action for transcript content that is %s', async (mode) => {

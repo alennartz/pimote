@@ -5,6 +5,7 @@
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
+  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
   import { richBlocks, type ResolveVisual } from '../rich/blocks.js';
   import '#lib/highlight-theme.css';
 
@@ -22,7 +23,7 @@
     cwd?: string | null;
     rich?: boolean;
     resolveVisual?: ResolveVisual;
-    addToReply?: (text: string) => void;
+    addToReply?: (chip: ReplyChip) => void;
     interactionKey?: string;
     savedInteractionKey?: string;
     text: string;

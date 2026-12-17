@@ -21,12 +21,18 @@
   import ComposerUsage from './ComposerUsage.svelte';
   import CallButton from './CallButton.svelte';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+  import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
+  import { decodeReply, encodeReply, replyPreview } from '#lib/rich/interactive/replies.js';
+  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
   let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
   let inputText = $state('');
+  let chips = $state.raw<ReplyChip[]>([]);
+  const draftMessage = $derived(encodeReply(chips, inputText));
+  const commandWithAnswers = $derived(chips.length > 0 && /^[!/]/.test(inputText.trimStart()));
   let messageTextareaEl: HTMLTextAreaElement | undefined = $state();
   let bashTextareaEl: HTMLTextAreaElement | undefined = $state();
   let autocompleteRef: CommandAutocomplete | undefined = $state();
@@ -51,11 +57,11 @@
   const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
-  const hasContent = $derived(inputText.trim().length > 0 || draftImages.length > 0);
+  const hasContent = $derived(draftMessage.trim().length > 0 || draftImages.length > 0);
   // A leading bang switches the composer into shell-command mode. Keep this
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
-  const isBangCommand = $derived(inputText.trimStart().startsWith('!'));
+  const isBangCommand = $derived(!chips.length && inputText.trimStart().startsWith('!'));
   let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
@@ -110,7 +116,7 @@
   // always shows in history mode: newer entries or the stashed draft sit below.
   const historyNavigation = $derived.by(() => {
     if (historyStash === null) return null;
-    return { older: historyEntries.lastIndexOf(inputText) !== 0 };
+    return { older: historyEntries.lastIndexOf(draftMessage) !== 0 };
   });
 
   function publishTyping(sessionId: string, typing: boolean): void {
@@ -125,8 +131,8 @@
   }
 
   function recordDraftEdit(): void {
-    if (!chatEnabled || !canSend || !conversation || inputText === getSurfaceDraft()) return;
-    if (!inputText.trim()) {
+    if (!chatEnabled || !canSend || !conversation || draftMessage === getSurfaceDraft()) return;
+    if (!draftMessage.trim()) {
       clearTyping();
       return;
     }
@@ -146,6 +152,12 @@
 
   function getSurfaceDraft(): string {
     return conversation?.draftText ?? '';
+  }
+
+  function loadDraft(message: string) {
+    const decoded = decodeReply(message);
+    inputText = decoded.text;
+    chips = decoded.chips;
   }
 
   function surfaceStreaming(): boolean {
@@ -176,7 +188,7 @@
     const previousSurfaceKey = lastViewedSurfaceKey;
     lastViewedSessionId = sessionId;
     lastViewedSurfaceKey = surfaceKey;
-    inputText = untrack(() => getSurfaceDraft());
+    loadDraft(untrack(() => getSurfaceDraft()));
     stagedImages = [];
     autocompleteVisible = false;
     selectedCommand = null;
@@ -220,7 +232,7 @@
       lastSeq = seq;
       if (sessionId === conversation?.sessionId) {
         if (!text.trim()) clearTyping(sessionId);
-        inputText = text;
+        loadDraft(text);
         tick().then(() => autoResize());
       }
     }
@@ -453,7 +465,7 @@
     }
 
     recordDraftEdit();
-    setSurfaceDraft(inputText);
+    setSurfaceDraft(draftMessage);
     updateAutocomplete();
     autoResize();
     restoreTextareaFocus(captureTextareaFocus());
@@ -468,7 +480,8 @@
 
   async function sendMessage(requestedDelivery: ChatDelivery = 'steer') {
     historyStash = null;
-    const text = inputText.trim();
+    if (commandWithAnswers) return;
+    const text = encodeReply(chips, inputText.trim());
     const origin = conversation;
     if (!canSend || !origin) return;
     const sessionId = origin.sessionId;
@@ -497,7 +510,7 @@
       if (state && !preserveImages) delete state.chatDraftImages;
       if (state && archiveAfterReplyRevision) delete state.archiveAfterReplyRevision;
       if (!isCurrent()) return;
-      inputText = '';
+      loadDraft('');
       autocompleteVisible = false;
       selectedCommand = null;
       fileRefPrefix = null;
@@ -513,12 +526,12 @@
       if (!session || session.draftText !== '') return;
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
-      if (isCurrent() && (inputText !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
+      if (isCurrent() && (draftMessage !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
       if (archiveAfterReplyRevision) session.archiveAfterReplyRevision = archiveAfterReplyRevision;
       if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
       if (!isCurrent()) return;
-      inputText = draft;
+      loadDraft(draft);
       if (!preserveImages) stagedImages = images.filter((image) => image.startsWith('data:'));
       tick().then(() => autoResize());
     }
@@ -572,7 +585,7 @@
       // Compaction can run for a long time; leave the composer immediately and
       // let the transcript's compacting indicator take over. A rejected or
       // failed dispatch restores the text (only while the composer is empty).
-      const submittedDraft = inputText;
+      const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
       const customInstructions = text.slice('/compact'.length).trim() || undefined;
       clearSubmittedComposer(true);
@@ -591,7 +604,7 @@
 
     if (chatEnabled && !isBangCommand) {
       if (!text && (origin.isStreaming || draftImages.length === 0)) return;
-      const submittedDraft = inputText;
+      const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
       const preserveImages = origin.isStreaming && /^\/tree(?:\s|$)/i.test(text);
       chatFailure = undefined;
@@ -610,7 +623,7 @@
 
     if (origin.isStreaming) {
       if (!text) return;
-      const submittedDraft = inputText;
+      const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
       const isSlashCommand = text.startsWith('/');
       const showPill = !isSlashCommand;
@@ -640,7 +653,7 @@
     }
 
     if (!hasContent) return;
-    const submittedDraft = inputText;
+    const submittedDraft = draftMessage;
     const submittedImages = [...draftImages];
     const clientMessageId = text.startsWith('/') ? undefined : crypto.randomUUID();
     if (clientMessageId) sessionRegistry.addOptimisticUserMessage(sessionId, text, clientMessageId, submittedImages);
@@ -732,7 +745,7 @@
       });
     }
     recordDraftEdit();
-    setSurfaceDraft(inputText);
+    setSurfaceDraft(draftMessage);
     autoResize();
   }
 
@@ -758,18 +771,29 @@
     });
   }
 
-  export function addToReply(sessionId: string, text: string): void {
-    if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey || !text.trim()) return;
-    const separator = !inputText || inputText.endsWith('\n\n') ? '' : inputText.endsWith('\n') ? '\n' : '\n\n';
-    const next = inputText + separator + text;
-    if (/^[!/]/.test(next.trimStart())) {
+  function updateChips(next: ReplyChip[]) {
+    historyStash = null;
+    chips = next;
+    setSurfaceDraft(draftMessage);
+  }
+
+  export function addToReply(sessionId: string, chip: ReplyChip): void {
+    if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey) return;
+    if (/^[!/]/.test(inputText.trimStart())) {
       blockedReply = { sessionId, command: inputText };
       return;
     }
-    historyStash = null;
     handleAutocompleteDismiss();
-    inputText = next;
-    setSurfaceDraft(inputText);
+    const index = chips.findIndex((answer) => answer.source === chip.source);
+    updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
+    if (!isMobileViewport()) focusTextarea();
+  }
+
+  function makePlainText(index: number) {
+    const chip = chips[index];
+    const body = /^[!/]/.test(chip.body.trimStart()) ? `Answer: ${chip.body}` : chip.body;
+    inputText = [inputText, body].filter(Boolean).join('\n\n');
+    updateChips(chips.filter((_, i) => i !== index));
     focusTextarea();
     settleComposerText(inputText);
   }
@@ -825,20 +849,20 @@
   }
 
   function applyHistoryEntry(text: string): void {
-    inputText = text;
+    loadDraft(text);
     setSurfaceDraft(text);
     // A pending steering message pulled into the composer leaves the queue so
     // the agent never receives it; the pill shrinks via queue_update.
     const queued = conversation?.pendingSteeringMessages;
     if (!chatEnabled && queued && queued.lastIndexOf(text) !== -1) void dequeueSteeringMessage(text);
-    settleComposerText(text);
+    settleComposerText(inputText);
   }
 
   function recallPrevious(): boolean {
     const entries = historyEntries;
     if (entries.length === 0) return false;
-    if (historyStash === null) historyStash = inputText;
-    const index = entries.lastIndexOf(inputText);
+    if (historyStash === null) historyStash = draftMessage;
+    const index = entries.lastIndexOf(draftMessage);
     const next = index === -1 ? entries.length - 1 : Math.max(0, index - 1);
     applyHistoryEntry(entries[next]);
     return true;
@@ -847,7 +871,7 @@
   function recallNext(): boolean {
     if (historyStash === null) return false;
     const entries = historyEntries;
-    const index = entries.lastIndexOf(inputText);
+    const index = entries.lastIndexOf(draftMessage);
     if (index !== -1 && index < entries.length - 1) {
       applyHistoryEntry(entries[index + 1]);
       return true;
@@ -861,8 +885,8 @@
   // draft itself was empty). Shared by Down past the newest entry and by End
   // at the end of the current entry.
   function restoreHistoryStash(): void {
-    inputText = historyStash ?? '';
-    setSurfaceDraft(inputText);
+    loadDraft(historyStash ?? '');
+    setSurfaceDraft(draftMessage);
     historyStash = null;
     settleComposerText(inputText);
   }
@@ -907,7 +931,7 @@
       return;
     }
 
-    if (e.key === 'Escape' && draft && rootSessionId && inputText === '' && !draftImages.length && !e.defaultPrevented && !e.isComposing && !e.repeat) {
+    if (e.key === 'Escape' && draft && rootSessionId && !hasContent && !e.defaultPrevented && !e.isComposing && !e.repeat) {
       e.preventDefault();
       e.stopPropagation();
       rotation.close(rootSessionId);
@@ -981,7 +1005,7 @@
   {@render beforeComposer?.()}
   <div class="composer-row relative flex items-end gap-2">
     <!-- Slash shortcut button (mobile only) -->
-    {#if !noSession && !inputText.startsWith('/')}
+    {#if !noSession && !chips.length && !inputText.startsWith('/')}
       <button
         class="text-muted-foreground bg-secondary border-border hover:bg-accent active:bg-accent/70 flex shrink-0 items-center justify-center rounded-lg border px-3 py-3 transition-colors md:hidden"
         onpointerdown={(e) => e.preventDefault()}
@@ -1029,7 +1053,14 @@
         ondismiss={handleAutocompleteDismiss}
       />
 
-      {#if blockedReply?.sessionId === activeSurfaceKey && blockedReply.command === inputText}
+      {#if chips.length}
+        {#key activeSurfaceKey}
+          <ReplyChips {chips} onchange={updateChips} onPlainText={makePlainText} />
+        {/key}
+      {/if}
+      {#if commandWithAnswers}
+        <p class="text-destructive mb-1 text-xs" role="alert">Remove attached answers before running a command.</p>
+      {:else if blockedReply?.sessionId === activeSurfaceKey && blockedReply.command === inputText}
         <p class="text-destructive mb-1 text-xs" role="alert">Clear the command before adding to your reply.</p>
       {:else if chatFailure && chatFailure.sessionId === activeSurfaceKey}
         <p class="text-destructive mb-1 text-xs" role="alert">{chatFailure.message}</p>
@@ -1118,10 +1149,10 @@
           {#key `${activeSurfaceKey}:${delivery ?? ''}:${isMobileViewport()}`}
             <ChatDeliveryButton
               alternate={delivery}
-              draft={inputText}
+              draft={chips.length ? replyPreview(draftMessage) : inputText}
               imageCount={draftImages.length}
               streaming={surfaceStreaming()}
-              disabled={!canSend || (surfaceStreaming() ? !inputText.trim() : !hasContent)}
+              disabled={!canSend || commandWithAnswers || (surfaceStreaming() ? !draftMessage.trim() : !hasContent)}
               onsubmit={(intent) => void sendMessage(intent)}
             />
           {/key}
