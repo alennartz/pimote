@@ -1,14 +1,19 @@
+// Push subscription lifecycle for this device.
+//
+// The browser owns the subscription. `pushManager.getSubscription()` answers
+// whether this device is subscribed, so no local dismissal or cache state is
+// kept. `refresh()` is idempotent and runs on app start, on connect, on tab
+// visibility, and on a timer.
+
 import { connection } from './connection.svelte.js';
 
 /** What the device needs before it can receive pushes. */
 export type PushStatus =
   /** No service worker or PushManager in this browser. */
   | 'unsupported'
-  /** This browser opted out and no longer has a subscription. */
-  | 'disabled'
   /** Permission is `denied`. Only the browser's site settings can change it. */
   | 'blocked'
-  /** Permission is `default`. A user gesture is required to prompt. */
+  /** Permission is `default`. A user gesture must call `enable()` to prompt. */
   | 'needs-permission'
   /** Permission is granted but no subscription exists and creation failed. */
   | 'needs-subscription'
@@ -16,12 +21,6 @@ export type PushStatus =
   | 'subscribed';
 
 const RECHECK_INTERVAL_MS = 60_000;
-// A PushManager subscription belongs to the origin, not the active Pimote profile.
-const OPT_OUT_KEY = 'pimote:pushDisabled';
-
-function readOptOut(): boolean {
-  return localStorage.getItem(OPT_OUT_KEY) === 'true';
-}
 
 function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null;
@@ -37,11 +36,9 @@ async function fetchVapidPublicKey(): Promise<string> {
   return isObject(body) && 'publicKey' in body && typeof body.publicKey === 'string' ? body.publicKey : '';
 }
 
-async function createSubscription(reg: ServiceWorkerRegistration): Promise<PushSubscription | null> {
+/** Create a subscription. Prompts only when permission is still `default`. */
+async function createSubscription(reg: ServiceWorkerRegistration): Promise<PushSubscription> {
   const publicKey = await fetchVapidPublicKey();
-  if (readOptOut()) {
-    return null;
-  }
   if (!publicKey) {
     throw new Error('Server returned no VAPID key. Push notifications are not configured.');
   }
@@ -68,27 +65,6 @@ async function registerWithServer(subscription: PushSubscription): Promise<void>
   }
 }
 
-async function unsubscribeBrowser(): Promise<void> {
-  const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) {
-    return;
-  }
-  const subscription = await reg.pushManager.getSubscription();
-  if (!subscription || !readOptOut()) {
-    return;
-  }
-
-  // Unsubscribing locally works even offline. The server also prunes expired endpoints on delivery.
-  if (connection.status === 'connected') {
-    void connection.send({ type: 'unregister_push', endpoint: subscription.endpoint }).catch((error: unknown) => {
-      console.warn('[pimote] unregister_push failed:', error);
-    });
-  }
-  if (!(await subscription.unsubscribe()) && (await reg.pushManager.getSubscription())) {
-    throw new Error('The browser still has an active subscription.');
-  }
-}
-
 function isPushSupported(): boolean {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
@@ -105,11 +81,10 @@ function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   return outputArray.buffer;
 }
 
-export class PushSubscriptionStore {
+class PushSubscriptionStore {
   status: PushStatus | null = $state(null);
   error = $state('');
-  optedOut = $state(false);
-  changing = $state(false);
+  enabling = $state(false);
 
   private inFlight: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -122,28 +97,23 @@ export class PushSubscriptionStore {
         tick();
       }
     };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === OPT_OUT_KEY || event.key === null) {
-        void this.syncPreference();
-      }
-    };
     tick();
     this.timer = setInterval(tick, RECHECK_INTERVAL_MS);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('storage', onStorage);
-    navigator.serviceWorker?.addEventListener('controllerchange', tick);
     return () => {
       if (this.timer) {
         clearInterval(this.timer);
       }
       this.timer = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('storage', onStorage);
-      navigator.serviceWorker?.removeEventListener('controllerchange', tick);
     };
   }
 
-  /** Reconcile the browser subscription with this origin's current preference. */
+  /**
+   * Bring the device to a subscribed state where possible.
+   * Permission granted and no subscription: create one without a prompt.
+   * Subscribed and connected: register the endpoint with the server.
+   */
   refresh(): Promise<void> {
     // Coalesce overlapping calls onto the run already in flight.
     this.inFlight ??= this.runRefresh().finally(() => {
@@ -158,14 +128,6 @@ export class PushSubscriptionStore {
         this.status = 'unsupported';
         return;
       }
-      const disabled = readOptOut();
-      this.optedOut = disabled;
-      if (disabled) {
-        await unsubscribeBrowser();
-        this.status = 'disabled';
-        this.error = '';
-        return;
-      }
       const permission = Notification.permission;
       if (permission === 'denied') {
         this.status = 'blocked';
@@ -176,68 +138,53 @@ export class PushSubscriptionStore {
         return;
       }
 
-      // A missing worker must not block a later opt-out on serviceWorker.ready.
-      // controllerchange refreshes once the worker claims this tab.
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (!reg?.active) {
-        this.status = 'needs-subscription';
-        return;
-      }
+      const reg = await navigator.serviceWorker.ready;
       let subscription = await reg.pushManager.getSubscription();
-      if (!subscription && !readOptOut()) {
-        subscription = await createSubscription(reg);
-      }
-      if (!subscription || readOptOut()) {
-        return;
+      if (!subscription) {
+        try {
+          subscription = await createSubscription(reg);
+        } catch (error) {
+          this.error = errorMessage(error);
+          this.status = 'needs-subscription';
+          console.error('[pimote] Auto-subscribe failed:', error);
+          return;
+        }
       }
 
       this.status = 'subscribed';
       this.error = '';
       if (connection.status === 'connected') {
-        void registerWithServer(subscription).catch((error: unknown) => {
+        try {
+          await registerWithServer(subscription);
+        } catch (error) {
           console.warn('[pimote] register_push failed, will retry on next refresh:', error);
-        });
+        }
       }
     } catch (error) {
-      if (this.optedOut) {
-        this.status = null;
-        this.error = `Notifications may still arrive. ${errorMessage(error)}`;
-      } else {
-        this.status = 'needs-subscription';
-        this.error = errorMessage(error);
-      }
+      this.error = errorMessage(error);
       console.error('[pimote] Push refresh failed:', error);
     }
   }
 
-  private async syncPreference(): Promise<void> {
-    // A pending subscribe() cannot be cancelled. Re-read PushManager after it
-    // settles, even if another tab already checked and found no subscription.
-    await this.inFlight;
-    await this.refresh();
-  }
-
-  async setEnabled(enabled: boolean): Promise<void> {
-    if (this.changing) {
-      return;
-    }
-    this.changing = true;
+  /** User gesture: prompt for permission (when `default`) and create the subscription. */
+  async enable(): Promise<void> {
     this.error = '';
+    this.enabling = true;
     try {
-      if (enabled) {
-        localStorage.removeItem(OPT_OUT_KEY);
-      } else {
-        localStorage.setItem(OPT_OUT_KEY, 'true');
-      }
-      this.optedOut = !enabled;
-      if (enabled && Notification.permission === 'default') {
-        await Notification.requestPermission();
-      }
-      await this.syncPreference();
+      // Let any refresh already running settle before the subscription changes.
+      await this.inFlight;
+      const reg = await navigator.serviceWorker.ready;
+      await createSubscription(reg);
     } catch (error) {
-      this.error = `Could not change browser notifications. ${errorMessage(error)}`;
+      const message = errorMessage(error);
+      this.error =
+        Notification.permission === 'denied'
+          ? 'Notification permission was denied. Allow notifications for this site in browser settings.'
+          : `Push subscription failed: ${message}`;
+      console.error('[pimote] enable() failed:', error);
     } finally {
-      this.changing = false;
+      this.enabling = false;
+      await this.refresh();
     }
   }
 }

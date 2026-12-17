@@ -6,8 +6,6 @@ import { defaultAdvanceDelay } from '@pimote/shared';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
 import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
-import NotificationBanner from './NotificationBanner.svelte';
-import { pushSubscription } from '../stores/push-subscription.svelte.js';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
@@ -305,39 +303,6 @@ describe('Settings dialog rendering', () => {
       connection.ready = false;
       connection.managerRoot = null;
       send.mockRestore();
-    }
-  });
-
-  it('turns browser notifications off and back on in User without saving the profile', async () => {
-    const store = await render('mobile');
-    await store.loadManifest();
-    await choosePane('User');
-    const target = document.createElement('div');
-    const banner = mount(NotificationBanner, { target });
-    const requestPermission = vi.fn(async () => 'default');
-    vi.stubGlobal('Notification', { permission: 'default', requestPermission });
-    vi.stubGlobal('PushManager', class {});
-    vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => undefined } });
-    try {
-      await pushSubscription.refresh();
-      expect(target.textContent).toContain('Enable notifications');
-      const toggle = button('Browser notifications');
-      toggle.click();
-      await vi.waitFor(() => {
-        expect(toggle.disabled).toBe(false);
-        expect(toggle.getAttribute('aria-checked')).toBe('false');
-        expect(target.textContent).toBe('');
-      });
-      expect(requestPermission).not.toHaveBeenCalled();
-      expect(button('Save').disabled).toBe(true);
-      toggle.click();
-      await vi.waitFor(() => expect(target.textContent).toContain('Enable notifications'));
-      expect(toggle.getAttribute('aria-checked')).toBe('true');
-      expect(requestPermission).toHaveBeenCalledOnce();
-    } finally {
-      vi.unstubAllGlobals();
-      await unmount(banner);
-      await pushSubscription.refresh();
     }
   });
 
