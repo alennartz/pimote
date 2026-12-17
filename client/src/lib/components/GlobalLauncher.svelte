@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { androidHost } from '#lib/host/index.js';
   import { createHotkey, formatForDisplay, type RegisterableHotkey } from '@tanstack/svelte-hotkeys';
   import Archive from '@lucide/svelte/icons/archive';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -214,8 +213,7 @@
         close();
         break;
       case 'app':
-        if (androidHost) androidHost.openExternal(hit.app.url);
-        else window.open(hit.app.url, '_blank', 'noopener,noreferrer');
+        window.open(hit.app.url, '_blank', 'noopener,noreferrer');
         close();
         break;
     }

@@ -102,10 +102,10 @@
       </h2>
       <CardList cards={panelStore.cards} />
       {#each downloads as item (item.id)}
-        <!-- eslint-disable svelte/no-navigation-without-resolve -->
         <a
           class="hover:bg-accent focus-visible:ring-ring flex min-h-11 items-center gap-2.5 rounded-md py-1.5 outline-none focus-visible:ring-2 md:min-h-9"
-          download
+          rel="external"
+          download={item.filename}
           href={item.href}
         >
           <File class="text-muted-foreground size-[17px] shrink-0" aria-hidden="true" />
@@ -113,7 +113,6 @@
           <span class="text-muted-foreground shrink-0">{formatDownloadSize(item.sizeBytes)}</span>
           <Download class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
         </a>
-        <!-- eslint-enable svelte/no-navigation-without-resolve -->
       {/each}
     </section>
   {/if}

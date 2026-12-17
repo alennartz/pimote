@@ -6,11 +6,9 @@
   import Mic from '@lucide/svelte/icons/mic';
   import MicOff from '@lucide/svelte/icons/mic-off';
   import { onDestroy } from 'svelte';
-  import type { VoiceCallStore } from '#lib/stores/voice-call.svelte.js';
+  import { voiceCallStore } from '#lib/stores/voice-call-store.js';
   import { createCallAudioCues, type CallAudioCues } from '#lib/call-audio-cues.js';
   import { recognizeCallGesture, type PointerSample } from './call-gesture.js';
-
-  let { voiceCallStore }: { voiceCallStore: VoiceCallStore } = $props();
 
   // Lazily instantiated on the first cue so we don't construct an
   // AudioContext before a user gesture has happened.

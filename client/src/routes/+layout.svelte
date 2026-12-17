@@ -54,9 +54,7 @@
   import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import { updateStore } from '#lib/stores/update.svelte.js';
-  import { pushSharedImages, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
-  import { androidHost } from '#lib/host/index.js';
-  import { hasHostDrafts } from '#lib/host/drafts.svelte.js';
+  import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
   import { resolveAppViewportHeight } from '#lib/app-viewport.js';
   import { localActivity } from '#lib/local-activity.svelte.js';
   import { onMount, untrack } from 'svelte';
@@ -120,33 +118,29 @@
 
   function syncNotifications() {
     const state = connection.notificationState;
-    if (!state) return;
-    if (androidHost) androidHost.reconcile(state);
-    else navigator.serviceWorker?.controller?.postMessage(state);
+    if (state) navigator.serviceWorker?.controller?.postMessage(state);
   }
 
   $effect(syncNotifications);
 
-  // Suppress a download alert only if the session can receive the live offer.
+  // Report focus state to SW so it can suppress notifications when app is focused.
+  // Workaround for desktop Chrome where WindowClient.focused is unreliable in push handlers.
   function sendFocusState() {
-    const focused = document.hasFocus() && document.visibilityState === 'visible';
-    const ready = connection.ready;
-    const sessionIds = [...connection.subscribedSessions.keys()];
-    if (androidHost) {
-      androidHost.focus({ focused, ready, sessionIds, dirty: hasHostDrafts() || sharedImagesRequest.images.length > 0 });
-    } else {
-      navigator.serviceWorker?.controller?.postMessage({ type: 'focus_state', hasFocus: focused, connectionReady: ready, subscribedSessionIds: sessionIds });
-    }
+    navigator.serviceWorker?.controller?.postMessage({
+      type: 'focus_state',
+      hasFocus: document.hasFocus() && document.visibilityState === 'visible',
+      // A focused window may still be reconnecting. The service worker uses
+      // these session-level facts before suppressing a download push.
+      connectionReady: connection.ready,
+      subscribedSessionIds: [...connection.subscribedSessions.keys()],
+    });
   }
 
-  function markAttention(sessionId: string) {
-    const session = sessionRegistry.sessions[sessionId];
-    if (session && Object.hasOwn(sessionRegistry.sessions, sessionId)) session.needsAttention = true;
-  }
-
-  // A focused tab can reconnect or restore sessions without a focus event.
+  // Keep the service worker's readiness/subscription view current while a
+  // focused tab reconnects or restores sessions, even without a focus event.
   $effect(() => {
-    if (androidHost && !androidHost.compatible) return;
+    connection.ready;
+    [...connection.subscribedSessions.keys()];
     syncThemeConnection();
     if (typeof navigator !== 'undefined') sendFocusState();
   });
@@ -163,25 +157,12 @@
   // Register this device's push subscription with the server on every connect.
   // Also creates the subscription when permission is granted but none exists.
   $effect(() => {
-    if (!androidHost && connection.status === 'connected') void pushSubscription.refresh();
+    if (connection.status === 'connected') void pushSubscription.refresh();
   });
 
   onMount(() => {
-    if (androidHost && !androidHost.compatible) return;
     const stopActivity = localActivity.start();
-    const stopNotifications = androidHost
-      ? androidHost.start({
-          notification(intent) {
-            if (connection.ready) void routeNotificationIntent(intent);
-            else {
-              connection.pendingAdopt = intent;
-              connection.connect();
-            }
-          },
-          push: markAttention,
-          share: pushSharedImages,
-        })
-      : pushSubscription.start();
+    const stopPushSubscription = pushSubscription.start();
     const stopFeedback = rotation.listenForFeedback();
     const draftCheck = setInterval(() => rotation.checkUnusedDrafts(), 60_000);
 
@@ -194,7 +175,7 @@
     const notificationSessionId = urlParams.get('sessionId');
     const notificationWorkspacePath = urlParams.get('workspacePath');
     const openDownloads = urlParams.get('openDownloads') === 'true';
-    if (!androidHost && notificationSessionId) {
+    if (notificationSessionId) {
       const workspacePath = notificationWorkspacePath ?? connection.subscribedSessions.get(notificationSessionId);
       if (workspacePath) {
         connection.pendingAdopt = {
@@ -266,7 +247,7 @@
     window.addEventListener('focusout', scheduleAppHeightUpdate);
 
     // Handle ?share=pending from Web Share Target (app was not open)
-    if (!androidHost && urlParams.get('share') === 'pending') {
+    if (urlParams.get('share') === 'pending') {
       window.history.replaceState({}, '', window.location.pathname);
       caches.open('pimote-share-target').then(async (cache) => {
         const response = await cache.match('/_share/pending');
@@ -280,24 +261,19 @@
       });
     }
 
-    if (androidHost || 'serviceWorker' in navigator) {
-      window.addEventListener('focus', sendFocusState);
-      window.addEventListener('blur', sendFocusState);
-      document.addEventListener('visibilitychange', sendFocusState);
-      window.addEventListener('focus', syncNotifications);
-      document.addEventListener('visibilitychange', syncNotifications);
-    }
-
-    if (androidHost) {
-      sendFocusState();
-      syncNotifications();
-    } else if ('serviceWorker' in navigator) {
+    // Register service worker for push notifications and PWA
+    if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js')
         .then((reg) => console.log('[pimote] Service worker registered:', reg))
         .catch((err) => console.warn('[pimote] Service worker registration failed:', err));
 
+      window.addEventListener('focus', sendFocusState);
+      window.addEventListener('blur', sendFocusState);
+      document.addEventListener('visibilitychange', sendFocusState);
       navigator.serviceWorker.addEventListener('controllerchange', syncNotifications);
+      window.addEventListener('focus', syncNotifications);
+      document.addEventListener('visibilitychange', syncNotifications);
       navigator.serviceWorker.ready.then(() => {
         sendFocusState();
         syncNotifications();
@@ -307,7 +283,10 @@
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'push_notification') {
           const sid = event.data.sessionId;
-          if (sid) markAttention(sid);
+          if (sid) {
+            const session = sessionRegistry.sessions[sid];
+            if (session && Object.hasOwn(sessionRegistry.sessions, sid)) session.needsAttention = true;
+          }
         } else if (event.data?.type === 'share_images') {
           const images: string[] = event.data.images;
           if (images?.length > 0) {
@@ -331,7 +310,7 @@
       stopActivity();
       stopFeedback?.();
       clearInterval(draftCheck);
-      stopNotifications();
+      stopPushSubscription();
       connection.disconnect();
       viewport?.removeEventListener('resize', scheduleAppHeightUpdate);
       viewport?.removeEventListener('scroll', scheduleAppHeightUpdate);
@@ -346,7 +325,7 @@
       observedMobileChrome = [];
       mobileLayoutMutationObserver?.disconnect();
       document.documentElement.style.removeProperty('--pimote-mobile-surface-top');
-      if (!androidHost) navigator.serviceWorker?.removeEventListener('controllerchange', syncNotifications);
+      navigator.serviceWorker?.removeEventListener('controllerchange', syncNotifications);
       window.removeEventListener('focus', syncNotifications);
       document.removeEventListener('visibilitychange', syncNotifications);
       window.removeEventListener('focus', sendFocusState);
@@ -407,18 +386,12 @@
     class="bg-background flex overflow-hidden"
     style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}
   >
-    {#if androidHost && !androidHost.compatible}
-      <main class="m-auto max-w-sm p-6 text-sm" role="alert">Update Pimote for Android or open this server in your browser.</main>
-    {:else if browserRoute}
+    {#if browserRoute}
       <main class="h-full w-full overflow-hidden">{@render children()}</main>
     {:else}
       <!-- Main content -->
       <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
-        {#if androidHost?.unavailable}
-          <div data-mobile-layout-banner role="status" class="bg-muted shrink-0 px-4 py-2 text-xs">Update Pimote for Android to use: {androidHost.unavailable}.</div>
-        {:else if !androidHost && !isHistoryReview}
-          <NotificationBanner />
-        {/if}
+        {#if !isHistoryReview}<NotificationBanner />{/if}
         {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
         <UpdateBanner />
 
@@ -526,7 +499,7 @@
       <LoginDialog />
 
       <!-- PWA install prompt (mobile only) -->
-      {#if !androidHost}<InstallBanner />{/if}
+      <InstallBanner />
     {/if}
   </div>
 </HotkeysProvider>

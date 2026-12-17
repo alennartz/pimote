@@ -1,7 +1,6 @@
 <script lang="ts">
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { tick } from 'svelte';
-  import { guardHostDraft } from '#lib/host/drafts.svelte.js';
   import { Tabs } from 'bits-ui';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -21,7 +20,6 @@
   let tagName = $state('');
   let tagInputEl = $state<HTMLInputElement | null>(null);
   let confirmDiscardOpen = $state(false);
-  guardHostDraft(() => fileEditorStore.dirty);
 
   $effect(() => {
     fileEditorStore.path;

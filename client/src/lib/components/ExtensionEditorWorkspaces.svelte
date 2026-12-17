@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { guardHostDraft } from '#lib/host/drafts.svelte.js';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -22,7 +21,6 @@
   let editorWorkspaces = $state<readonly EditorWorkspaceRecord[]>([...editorHost.workspaces]);
   const editorLanguages = new SvelteMap<string, ResolvedEditorLanguage | null>();
   const languageLoads = new SvelteSet<string>();
-  guardHostDraft(() => editorWorkspaces.some((workspace) => workspace.dirty));
 
   let confirmDiscardOpen = $state(false);
   let discardKey = $state<EditorWorkspaceKey | null>(null);
