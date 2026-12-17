@@ -26,6 +26,7 @@ object SecretVault {
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_BYTES = 12
 
+    @Synchronized
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
