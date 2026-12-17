@@ -235,7 +235,7 @@
         <button
           {...control}
           class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm select-none {compact
-            ? 'pl-[22px] text-[13px] max-md:gap-1.5 md:min-h-9 md:pl-[34px]'
+            ? 'text-[13px] max-md:gap-1.5 max-md:pl-0.5 md:min-h-9'
             : ''}"
           data-home-result
           onclick={openSession}
