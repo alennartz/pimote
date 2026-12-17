@@ -125,18 +125,8 @@
         onpointercancel={finish}
         onlostpointercapture={finish}
       >
-        <GripVertical size={18} aria-hidden="true" />{#if !mobile?.current || rows.length > 20}{rank}{/if}
+        <GripVertical size={18} aria-hidden="true" />{#if !mobile?.current}{rank}{/if}
       </span>
-      {#if mobile?.current && rows.length <= 20}
-        <select
-          class="text-muted-foreground me-2 h-11 w-10 text-base tabular-nums"
-          aria-label="Position of {row.label}"
-          value={rank}
-          onchange={(event) => move(i, Number(event.currentTarget.value) - 1, event.currentTarget)}
-        >
-          {#each rows as _, position (position)}<option value={position + 1}>{position + 1}</option>{/each}
-        </select>
-      {/if}
       {@render children(row)}
       {#if !mobile?.current}
         <button type="button" aria-label="Move {row.label} up" disabled={i === 0} onclick={(event) => move(i, i - 1, event.currentTarget)}><ChevronUp size={18} /></button>

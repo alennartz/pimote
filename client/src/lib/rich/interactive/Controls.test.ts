@@ -104,7 +104,7 @@ it('supports moving an addition with the keyboard, tapping to move it back and o
   expect(answer()).toMatchObject([{ label: 'A' }, { label: 'C' }]);
 });
 
-it('previews touch reordering, respects cancellation and offers a tap fallback', async () => {
+it('reorders by touch without a position dropdown and respects cancellation', async () => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
   const answer = render('order(["A","B","C"])');
   const grip = document.querySelector<HTMLElement>('[aria-label="Reorder A"]')!;
@@ -124,11 +124,8 @@ it('previews touch reordering, respects cancellation and offers a tap fallback',
   await pointer('pointerdown', 25);
   await pointer('pointerup', 115);
   expect(answer()).toMatchObject([{ label: 'B' }, { label: 'C' }, { label: 'A' }]);
-  const rank = document.querySelector<HTMLSelectElement>('[aria-label="Position of A"]')!;
-  rank.value = '2';
-  rank.dispatchEvent(new Event('change', { bubbles: true }));
-  await tick();
-  expect(answer()).toMatchObject([{ label: 'B' }, { label: 'A' }, { label: 'C' }]);
+  expect(document.querySelector('select')).toBeNull();
+  expect(grip.getAttribute('aria-valuenow')).toBe('3');
 });
 
 it('inserts one event at a time and can revert to the original trace', async () => {
