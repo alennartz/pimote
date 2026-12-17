@@ -124,7 +124,7 @@ Manages persisted conversations, live pi runtimes and each user's session rotati
 
 ### Workspaces
 
-Discovers and curates primary workspaces, manages task checkouts and exposes them to Home and the Manager.
+Discovers and curates primary workspaces, manages task checkouts and exposes them to the workspace tree and the Manager.
 
 **Responsibilities:** sparse tree of folders and occurrences (`workspace-model/`), contributed sources and open hooks (`workspace-sources/`), cached discovery (`repo-index.ts`), canonical entries and curation (`workspace-registry.ts`), pinned listing windows, search and task history (`workspace-listing.ts`, `workspace-search.ts`, `task-index.ts`), repository, persona, hub and team creation, member manifests, Git identity checks, task isolation, archive and restore (`task-workspaces.ts`), completion declarations (`task-runtime.ts`), Manager persona seeding and tools (`manager/`)
 
@@ -190,7 +190,7 @@ Publishes `@pimote/sdk` for process-wide Pimote extensions and session-scoped Pi
 
 Provides the installable SvelteKit PWA for desktop and mobile.
 
-**Responsibilities:** shell and navigation (`routes/+layout.svelte`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), Home and search (`Dashboard.svelte`, `lib/home/`, `lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), interactive recipes and local answer state (`lib/rich/interactive/`), extension editors and panels, team boards and mentions (`team-boards.svelte.ts`), timeline, patch and transcript review (`lib/change-history/`), shared browser input and feedback (`lib/browser/`), voice, Apps, downloads, settings, theme bootstrap and report bridge, service worker and push
+**Responsibilities:** shell and navigation (`routes/+layout.svelte`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), resizable navigation and panels (`desktop-panes.svelte.ts`, `DesktopSidePane.svelte`), queue and workspace tree (`RotationRail.svelte`, `WorkspacePane.svelte`), client-only Manager draft (`ManagerDraft.svelte`, `lib/home/`), launcher (`lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), interactive recipes and local answer state (`lib/rich/interactive/`), extension editors and panels, team boards and mentions (`team-boards.svelte.ts`), timeline, patch and transcript review (`lib/change-history/`), shared browser input and feedback (`lib/browser/`), voice, Apps, downloads, settings, theme bootstrap and report bridge, service worker and push
 
 **Dependencies:** Protocol for shared types and guards, Server for WebSocket and HTTP APIs. `client/src/roundtrip/` exercises Sessions directly against the client stores with a scripted pi model.
 
