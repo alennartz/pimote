@@ -409,5 +409,4 @@ checkout, index, or active conversation branch.
 
 **Driver:** manual-browser with `tools/manual-test/ux-shots/` and
 `tools/manual-test/subagents/` fixtures. Use disposable Git repositories,
-configuration, and sessions. The [session-recorder run](../../docs/manual-tests/archive/session-recorder.md)
-records the tested flows and harness limits.
+configuration, and sessions.
