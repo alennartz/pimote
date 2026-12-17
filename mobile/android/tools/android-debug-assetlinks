@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
+source "$ANDROID_DIR/versions.env"
+
+[[ -f "$ANDROID_APK_PATH" ]] || android_error 'Run make android-build first.'
+fingerprint=$("$SCRIPT_DIR/run-container" --no-cache-prep -- \
+    "/opt/android-sdk/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" verify --print-certs \
+    "${ANDROID_APK_PATH#"$ANDROID_DIR/"}" | awk '/^Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}')
+[[ "$fingerprint" =~ ^[0-9A-F]{64}$ ]] || android_error 'Could not read the APK signing certificate.'
+
+output="$ANDROID_DIR/app/build/debug-site/.well-known/assetlinks.json"
+mkdir -p "$(dirname "$output")"
+cat > "$output" <<JSON
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.pimote.android",
+    "sha256_cert_fingerprints": ["$(fold -w2 <<< "$fingerprint" | paste -sd:)"]
+  }
+}]
+JSON
+printf 'Debug sites only: %s\n' "$output"

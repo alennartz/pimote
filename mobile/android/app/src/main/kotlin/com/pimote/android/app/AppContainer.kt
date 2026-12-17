@@ -12,7 +12,6 @@ import com.pimote.android.call.ProximityScreenLock
 import com.pimote.android.call.shouldHoldProximityLock
 import com.pimote.android.car.DriveHistory
 import com.pimote.android.net.AccessAuthInterceptor
-import com.pimote.android.net.WsState
 import com.pimote.android.notifications.NotificationTray
 import com.pimote.android.notifications.push.NativePush
 import com.pimote.android.session.NativeAccount
@@ -22,7 +21,6 @@ import com.pimote.android.shortcuts.AndroidShortcutManagerFacade
 import com.pimote.android.shortcuts.ShortcutsRunner
 import com.pimote.android.telephony.AndroidTelecomFacade
 import com.pimote.android.telephony.CallDialer
-import com.pimote.android.telephony.PhoneAccountRules
 import com.pimote.android.telephony.PinnedController
 import com.pimote.android.util.L
 import com.pimote.android.voice.SpeechmuxPeer
@@ -34,10 +32,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.webrtc.PeerConnectionFactory
@@ -64,8 +60,8 @@ class AppContainer(private val appContext: Context) {
         }
     }
 
-    internal fun account(config: Settings.Config, hosted: Boolean = false) =
-        NativeAccount(appContext, config, applicationScope, hosted, shortcuts, ::pin)
+    internal fun account(config: Settings.Config) =
+        NativeAccount(appContext, config, applicationScope, shortcuts, ::pin)
 
     private fun pin(account: NativeAccount, allowTakeover: Boolean): PinnedController? {
         val config = settings.pin(account.config.id) ?: return null
@@ -107,23 +103,6 @@ class AppContainer(private val appContext: Context) {
 
     fun muteCall(serverId: String, callId: String, muted: Boolean): Boolean =
         dialer.control(serverId, callId) { setMicMuted(muted) }
-
-    suspend fun placeHostedCall(config: Settings.Config, sessionId: String): Boolean {
-        if (callServerId != null || settings.current.value != config || sessionId.isBlank()) return false
-        val uri = "pimote:${PhoneAccountRules.sessionHandleId(sessionId)}"
-        if (PhoneAccountRules.parseDialUri(uri) != PhoneAccountRules.ParsedDial.Session(sessionId)) return false
-        return account(config, hosted = true).use { account ->
-            val book = account.repository.directory
-            val ready = withTimeoutOrNull(12_000) {
-                book.first { it.profileLoaded && it.voiceSupported != null }
-            } ?: return false
-            if (ready.voiceSupported != true || settings.current.value != config) return false
-            dialer.placeCall(account.calls, uri, hosted = true) {
-                account.ws.state.value == WsState.Connected &&
-                    book.value.openSessions.any { it.sessionId == sessionId }
-            }
-        }
-    }
 
     // PeerConnectionFactory.initialize is idempotent-by-design — it sets up
     // libwebrtc's static native state. We do it once on first access and

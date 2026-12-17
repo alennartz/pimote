@@ -131,7 +131,7 @@ class CallDialerTest {
         val dialer = first.dialer
         val second = CallAccount("two", other.directory) { PinnedController(other.controller) {} }
         val uri = "pimote:session:s1"
-        val request = async { dialer.placeCall(first.account, uri, hosted = true) }
+        val request = async { dialer.placeCall(first.account, uri) }
         runCurrent()
         assertEquals("one", dialer.serverId)
         assertFalse(dialer.placeCall(second, uri))
@@ -164,13 +164,13 @@ class CallDialerTest {
     }
 
     @Test
-    fun `a hosted request does not transfer another client or switch to Drive on projection`() = runTest {
+    fun `a projected phone call goes hands-free without taking over another client`() = runTest {
         val calls = Calls(backgroundScope)
         calls.projected = true
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1", hosted = true))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
         runCurrent()
-        assertFalse(calls.dialer.currentCall!!.handsFree)
+        assertTrue(calls.dialer.currentCall!!.handsFree)
         val bind = calls.ws.sent.single() as CallBindCommand
         calls.ws.respondNext(TypedResponse<CallBindResponseData>(bind.id, false, null, CallBindErrorCodes.OWNED))
         runCurrent()

@@ -81,7 +81,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
 
-    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     // Native Web Push and Wear notification actions

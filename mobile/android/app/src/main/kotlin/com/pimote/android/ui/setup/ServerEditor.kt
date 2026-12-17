@@ -68,7 +68,7 @@ internal fun ServerEditor(
     }
 
     if (saved == null) {
-        Hint("Use the same profile as on the web. A profile selects sessions, not a sign-in method. You can save while offline.")
+        Hint("Use the same profile as in your browser. This profile controls native calls and alerts, not browser sign-in.")
         PimoteOutlinedTextField(
             value = draft.pimoteOrigin,
             onValueChange = { changeCredentials(draft.copy(pimoteOrigin = it, accessClientId = null, accessClientSecret = null)) },
@@ -145,7 +145,7 @@ internal fun ServerEditor(
         if (removing) AlertDialog(
             onDismissRequest = { removing = false },
             title = { Text("Remove ${saved.label}?") },
-            text = { Text("Remove ${saved.user} at ${saved.pimoteOrigin} from this phone? This clears its alerts, credentials, and local web data, including drafts. Sessions on the server are not deleted.") },
+            text = { Text("Remove ${saved.user} at ${saved.pimoteOrigin} from this phone? This clears native alerts and saved credentials. Browser data and server sessions are unchanged.") },
             confirmButton = {
                 TextButton(onClick = { removing = false; onRemove(saved.id) }, enabled = !busy && !blocked) {
                     Text("Remove", color = PimoteTheme.colors.danger)

@@ -30,7 +30,6 @@ internal data class CallPresentation(
     val displayName: String,
     val fromCar: Boolean,
     val handsFree: Boolean,
-    val hosted: Boolean,
     val id: String = UUID.randomUUID().toString(),
 )
 
@@ -56,7 +55,6 @@ internal class CallDialer(
         account: CallAccount,
         dialUri: String,
         fromCar: Boolean = false,
-        hosted: Boolean = false,
         allowTakeover: Boolean = false,
         isReady: () -> Boolean = { true },
     ): Boolean {
@@ -68,7 +66,7 @@ internal class CallDialer(
         val snapshot = account.directory.value
         if (snapshot.voiceSupported != true) return false
         return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false,
-            hosted = hosted, allowTakeover = allowTakeover && !hosted && !fromCar, canStart = isReady)
+            allowTakeover = allowTakeover && !fromCar, canStart = isReady)
     }
 
     suspend fun placeDriveCall(account: CallAccount, destination: DriveDestination, isReady: () -> Boolean): Boolean {
@@ -94,7 +92,6 @@ internal class CallDialer(
         name: String,
         fromCar: Boolean,
         handsFree: Boolean,
-        hosted: Boolean = false,
         allowTakeover: Boolean = false,
         canStart: () -> Boolean,
     ): Boolean {
@@ -125,8 +122,8 @@ internal class CallDialer(
 
         return connection.dispatch(target, startForeground) {
             if (!canStart()) return@dispatch null
-            val inCar = fromCar || (!hosted && projected())
-            CallPresentation(account.serverId, account.directory, name, inCar, inCar || handsFree, hosted)
+            val inCar = fromCar || projected()
+            CallPresentation(account.serverId, account.directory, name, inCar, inCar || handsFree)
         }
     }
 }

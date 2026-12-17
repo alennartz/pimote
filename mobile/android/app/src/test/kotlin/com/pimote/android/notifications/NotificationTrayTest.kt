@@ -31,6 +31,7 @@ class NotificationTrayTest {
     private val Notification.watch get() = NotificationCompat.WearableExtender(this).actions.single().actionIntent!!
     private val one = Settings.Config("https://one.example", id = "one", user = "alice", label = "Work", notifications = true)
     private val two = one.copy(id = "two", pimoteOrigin = "https://two.example", label = "Home")
+    private val servers = listOf(one, two)
     private lateinit var tray: NotificationTray
 
     @Before fun start() {
@@ -59,14 +60,16 @@ class NotificationTrayTest {
         assertTrue(summary.contentIntent.isImmutable)
         assertEquals(MainActivity::class.java.name, summary.phone.component?.className)
         tray = NotificationTray(app)
-        val route = requireNotNull(tray.consume(summary.phone))
-        assertEquals("one", route.getString("serverId"))
-        assertEquals("A", route.getString("sessionId"))
-        assertEquals(5, route.getInt("notificationId"))
-        assertNull(tray.consume(summary.phone))
+        assertNull(tray.consume(summary.phone, listOf(two)))
+        val route = requireNotNull(tray.consume(summary.phone, servers))
+        assertEquals("one", route.serverId)
+        assertEquals("one.example", route.url.host)
+        assertEquals("A", route.url.getQueryParameter("sessionId"))
+        assertEquals("/repo", route.url.getQueryParameter("workspacePath"))
+        assertNull(tray.consume(summary.phone, servers))
         assertEquals(listOf("A", "B", "C", "D"), shown.map { it.title }.sorted())
         tray.clear(one.id)
-        assertEquals("two", tray.consume(shown.single().phone)?.getString("serverId"))
+        assertEquals("two", tray.consume(shown.single().phone, servers)?.serverId)
     }
 
     @Test fun `a snapshot can precede its replacement push but never clears a later push or recreates a swipe`() {
@@ -78,7 +81,7 @@ class NotificationTrayTest {
         tray = NotificationTray(app)
         tray.receive(one, pending)
         tray.dismiss(shadowOf(old.deleteIntent).savedIntent)
-        assertNull(tray.consume(old.phone))
+        assertNull(tray.consume(old.phone, servers))
         tray.receive(one, push(15, "B"))
         tray.reconcile(one, state(10))
         tray.reconcile(one, state(9, pending))
@@ -118,9 +121,9 @@ class NotificationTrayTest {
         assertEquals("2", uri.getQueryParameter("notificationId"))
         val file = shown.single { it.title == "File" }
         assertTrue(NotificationCompat.WearableExtender(file).actions.isEmpty())
-        val route = requireNotNull(tray.consume(file.phone))
-        assertTrue(route.getBoolean("openDownloads"))
-        assertEquals("File", route.getString("sessionId"))
+        val route = requireNotNull(tray.consume(file.phone, servers))
+        assertEquals("true", route.url.getQueryParameter("openDownloads"))
+        assertEquals("File", route.url.getQueryParameter("sessionId"))
         tray.reconcile(one, state(4, question))
         assertEquals(second.contentIntent, shown.single().contentIntent)
         tray.reconcile(one, state(5))
@@ -128,20 +131,22 @@ class NotificationTrayTest {
         assertTrue(shown.isEmpty())
     }
 
-    @Test fun `profile validation and delayed pushes precede foreground delivery and intents cannot inject a destination`() {
-        val handled = mutableListOf<Int>()
-        tray.foreground = { server, data ->
-            handled.add(data.getInt("notificationId"))
-            server == one.id && data.getInt("notificationId") == 3
-        }
+    @Test fun `only current alerts can open their saved origin and encoded destination`() {
         tray.receive(one, push(1, "A").put("user", "other"))
         tray.receive(one.copy(notifications = false), push(1, "A"))
-        tray.receive(one, push(2, "A"))
-        val phone = shown.single().phone
-        assertNull(tray.consume(Intent(phone).setData(Uri.parse("pimote-alert:forged")).putExtra("serverId", two.id)))
-        tray.receive(one, push(3, "A"))
-        tray.receive(one, push(2, "A"))
-        assertEquals(listOf(2, 3), handled)
         assertTrue(shown.isEmpty())
+        val session = "B+?&openDownloads=true"
+        tray.receive(one, push(2, session))
+        val phone = shown.single().phone
+        assertNull(tray.consume(Intent(phone).setData(Uri.parse("pimote-alert:forged")), servers))
+        tray.receive(one, push(3, session).put("workspacePath", "/new & updated"))
+        tray.receive(one, push(2, session))
+        assertNull(tray.consume(phone, servers))
+        val forged = Intent(shown.single().phone).putExtra("serverId", two.id)
+        val url = requireNotNull(tray.consume(forged, servers)).url
+        assertEquals("one.example", url.host)
+        assertEquals(session, url.getQueryParameter("sessionId"))
+        assertEquals("/new & updated", url.getQueryParameter("workspacePath"))
+        assertNull(url.getQueryParameter("openDownloads"))
     }
 }

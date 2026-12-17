@@ -16,6 +16,7 @@ import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
 import com.pimote.android.R
 import com.pimote.android.app.MainActivity
+import com.pimote.android.app.PhoneTarget
 import com.pimote.android.app.pimoteContainer
 import com.pimote.android.settings.Settings
 import okio.ByteString.Companion.encodeUtf8
@@ -36,7 +37,6 @@ class NotificationTray(context: Context) {
     private val app = context.applicationContext
     private val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
     private val history = app.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
-    var foreground: ((String, JSONObject) -> Boolean)? = null
 
     // Bootstrap from Android, not from pending IDs: dismissed notifications must stay dismissed.
     private val displayed by lazy {
@@ -67,11 +67,9 @@ class NotificationTray(context: Context) {
         val remaining = visible.filterNot {
             incoming.key.idle && it.key.idle && it.key.session == incoming.key.session
         }
-        val handled = foreground?.invoke(server, payload) == true
-        val next = if (handled) remaining else remaining + incoming
         history.edit().putString(server, previous.record(incoming.key).encode()).apply()
         val alert = incoming.token.takeIf { remaining.size == visible.size }
-        render(server, config.label, next, alert)
+        render(server, config.label, remaining + incoming, alert)
     }
 
     fun reconcile(config: Settings.Config, state: JSONObject) {
@@ -89,11 +87,16 @@ class NotificationTray(context: Context) {
 
     // MainActivity is exported. Treat its intent as an opaque, single-use reference to a
     // displayed item, never as a source of server, session or download destinations.
-    fun consume(intent: Intent): JSONObject? {
+    internal fun consume(intent: Intent, servers: List<Settings.Config>): PhoneTarget? {
         if (intent.action != OPEN) return null
         val (card, selected) = lookup(intent) ?: return null
+        val server = servers.singleOrNull { it.id == card.serverId && it.notifications } ?: return null
+        val url = Uri.parse(server.pimoteOrigin).buildUpon().path("/")
+            .appendQueryParameter("sessionId", selected.key.session)
+            .appendQueryParameter("workspacePath", selected.path)
+        if (selected.key.reason == "download") url.appendQueryParameter("openDownloads", "true")
         remove(card, setOf(selected.token))
-        return selected.route(card.serverId)
+        return PhoneTarget(card.serverId, url.build())
     }
 
     internal fun watchTarget(intent: Intent, servers: List<Settings.Config>): Intent? {

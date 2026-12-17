@@ -88,10 +88,6 @@ internal data class SessionAlert(
     val body: String,
     val token: String = UUID.randomUUID().toString(),
 ) {
-    fun route(serverId: String): JSONObject = JSONObject().put("serverId", serverId)
-        .put("sessionId", key.session).put("notificationId", key.id)
-        .put("workspacePath", path).put("openDownloads", key.reason == "download")
-
     fun json(): JSONObject = key.json().put("path", path).put("workspace", workspace)
         .put("title", title).put("body", body).put("token", token)
 

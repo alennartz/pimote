@@ -38,7 +38,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.app.NotificationManagerCompat
-import com.pimote.android.host.deleteWebProfile
 import com.pimote.android.settings.Settings
 import com.pimote.android.settings.SettingsError
 import com.pimote.android.ui.components.PimoteButton
@@ -57,9 +56,8 @@ fun ServerPicker(
     settings: Settings,
     onOpen: (Settings.Config) -> Unit,
     onDrive: () -> Unit,
-    onCalls: () -> Unit,
+    onCalls: (Settings.Config) -> Unit,
     onBrowser: (Settings.Config) -> Unit,
-    onClose: (() -> Unit)?,
     notificationStatus: (Settings.Config) -> String,
     onRequestNotifications: () -> Unit,
     blockedId: String? = null,
@@ -94,7 +92,7 @@ fun ServerPicker(
         }
     }
 
-    val close: (() -> Unit)? = if (showEditor && servers.isNotEmpty()) ({ editor = null }) else onClose
+    val close: (() -> Unit)? = if (showEditor && servers.isNotEmpty()) ({ editor = null }) else null
     BackHandler(enabled = close != null || busy) { if (!busy) close?.invoke() }
     Scaffold(
         topBar = {
@@ -102,7 +100,7 @@ fun ServerPicker(
                 title = { Text(if (!showEditor) "Servers" else if (adding) "Add server" else "Edit server") },
                 actions = {
                     if (close != null) TextButton(onClick = close, enabled = !busy) {
-                        Text(if (showEditor) "Cancel" else "Done")
+                        Text("Cancel")
                     }
                 },
             )
@@ -132,7 +130,6 @@ fun ServerPicker(
                             change {
                                 withContext(NonCancellable) {
                                     settings.remove(id)
-                                    deleteWebProfile(id)
                                 }
                                 editor = null
                             }
@@ -141,10 +138,9 @@ fun ServerPicker(
                     else -> {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
                             PimoteButton("Add server", onClick = { editor = "" }, enabled = !busy)
-                            TextButton(onClick = onCalls, enabled = !busy && current != null) { Text("Calls") }
                             TextButton(onClick = onDrive, enabled = !busy && driving != null) { Text("Drive") }
                         }
-                        Hint("Calls uses the phone selection. Drive and Android Auto use the driving default.")
+                        Hint("Choose Open to browse or Calls to start a phone call. Drive and Android Auto use the driving default.")
                         for (server in servers) {
                             ServerCard(
                                 server = server,
@@ -153,6 +149,7 @@ fun ServerPicker(
                                 busy = busy,
                                 status = if (server.notifications) notificationStatus(server) else "",
                                 open = { onOpen(server) },
+                                calls = { onCalls(server) },
                                 browser = { onBrowser(server) },
                                 edit = { editor = server.id },
                                 setDriving = { change { settings.selectDriving(server.id) } },
@@ -182,6 +179,7 @@ private fun ServerCard(
     busy: Boolean,
     status: String,
     open: () -> Unit,
+    calls: () -> Unit,
     browser: () -> Unit,
     edit: () -> Unit,
     setDriving: () -> Unit,
@@ -201,9 +199,8 @@ private fun ServerCard(
                 Hint("Access secret unavailable. Edit this server to re-enter it.")
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
-                FilterChip(selected, onClick = open, enabled = !busy && secure, label = {
-                    Text(if (selected) "Open on phone" else "Use on phone")
-                })
+                FilterChip(selected, onClick = open, enabled = !busy && secure, label = { Text("Open") })
+                TextButton(onClick = calls, enabled = !busy && secure) { Text("Calls") }
                 FilterChip(driving, onClick = setDriving, enabled = !busy && secure && !driving, label = {
                     Text(if (driving) "Driving default" else "Use for driving")
                 })

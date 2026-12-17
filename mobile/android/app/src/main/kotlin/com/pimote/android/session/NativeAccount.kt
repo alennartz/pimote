@@ -21,7 +21,6 @@ internal class NativeAccount(
     context: Context,
     val config: Settings.Config,
     parent: CoroutineScope,
-    hosted: Boolean,
     shortcuts: ShortcutsRunner,
     pin: (NativeAccount, Boolean) -> PinnedController?,
 ) : Closeable {
@@ -31,14 +30,14 @@ internal class NativeAccount(
         networkMonitor = AndroidNetworkAvailabilityMonitor(context),
         scope = scope,
     )
-    val repository = SessionRepositoryImpl(ws, scope, loadDirectory = !hosted)
+    val repository = SessionRepositoryImpl(ws, scope)
     val calls = CallAccount(config.id, repository.directory) { takeover -> pin(this, takeover) }
     private var references = 1
 
     init {
         repository.start()
         ws.connect(config.pimoteOrigin, config.user)
-        if (!hosted) scope.launch { shortcuts.follow(config.id, repository) }
+        scope.launch { shortcuts.follow(config.id, repository) }
     }
 
     @Synchronized

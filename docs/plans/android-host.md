@@ -1,5 +1,7 @@
 # Pimote for Android — implementation plan
 
+> Historical plan. The [Android sign-in handoff](../notes/android-auth-handoff.md) supersedes the WebView, bridge and in-page Telecom sections.
+
 **First milestone:** With the phone locked and Pimote not running, receive a real agent question, choose **Open on watch**, and answer that exact question in the existing Wear OS app. The response appears on the desktop. No WebView, new watch installation identity or always-on socket should be necessary for this proof.
 
 **Release goal:** Upgrade Pimote Calls in place to **Pimote**. One phone installation replaces the per-server PWAs. It opens the last server, receives alerts from all enabled servers, and uses the same native calling stack as Drive and Android Auto. Browsing another server must not move a call, redirect a shortcut or silently change the car's destination.
