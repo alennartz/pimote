@@ -20,7 +20,7 @@
     title={label}
     aria-label={label}
   >
-    <span class="meter size-4 rounded-full" style:--fill={fill}></span>
+    <span class="meter size-5 rounded-full" style:--fill={fill}></span>
   </Popover.Trigger>
   <Popover.Content side="top" align="end" class="w-80 space-y-3 text-xs tabular-nums" aria-label="Context and token usage">
     <div>
@@ -49,6 +49,6 @@
 <style>
   .meter {
     background: conic-gradient(currentColor var(--fill), color-mix(in srgb, var(--muted-foreground) 45%, transparent) 0);
-    mask: radial-gradient(transparent 47%, black 51%);
+    mask: radial-gradient(circle closest-side, transparent 62%, black 68%);
   }
 </style>
