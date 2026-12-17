@@ -13,8 +13,16 @@ class SignInRequired : Exception()
 class StaleDecision : Exception()
 class CommandRejected : Exception()
 
-fun sessions(scope: CoroutineScope, transport: WsTransport, origin: String, profile: String, connectionId: String? = null): QueueSource =
-    Sessions(SessionNotifications(normalizeUserName(profile)), connectionId) { events -> Wire(scope, transport, origin, profile, events) }
+fun sessions(
+    scope: CoroutineScope,
+    transport: WsTransport,
+    origin: String,
+    profile: String,
+    connectionId: String? = null,
+    onNotifications: (Long, Set<Long>) -> Unit = { _, _ -> },
+): QueueSource = Sessions(SessionNotifications(normalizeUserName(profile), onNotifications), connectionId) { events ->
+    Wire(scope, transport, origin, profile, events)
+}
 
 private fun previousQuery(role: String) = JSONObject()
     .put("anchor", JSONObject().put("kind", "previous").put("role", role))

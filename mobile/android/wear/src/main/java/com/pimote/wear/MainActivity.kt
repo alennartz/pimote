@@ -1,6 +1,13 @@
 package com.pimote.wear
 
+import android.Manifest
 import android.app.Application
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.combine
 import android.content.Intent
 import android.os.Bundle
 import android.hardware.display.DisplayManager
@@ -30,11 +37,29 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private val watch by viewModels<WatchModel>()
     private var displayOn by mutableStateOf(false)
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val app = application as WearApp
+        val selection = app.selection.connection.value?.selection
+        if (selection != null && watch.state.value.page is Page.Queue) app.phone.report(selection, "ready")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) route(intent)
         val app = application as WearApp
+        if (Build.VERSION.SDK_INT >= 33) lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                combine(app.phone.notifications, watch.state) { enabled, state ->
+                    enabled && state.page is Page.Queue
+                }.collect { active ->
+                    val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+                    if (active && !app.alerts.allowed() && !prefs.getBoolean("asked", false)) {
+                        prefs.edit().putBoolean("asked", true).apply()
+                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
+        }
         setContent {
             val state by watch.state.collectAsStateWithLifecycle()
             val account = (state.page as? Page.Queue)?.item?.key?.connectionId
@@ -85,10 +110,12 @@ class WearApp : Application() {
     private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
         .pingInterval(30, TimeUnit.SECONDS).build()
 
+    internal val alerts by lazy { WatchAlerts(this) }
     internal val phone by lazy { PhoneLink(this) }
     internal val selection by lazy {
         SelectionSync(phone.cached(), phone::read, phone::save, { WearAuth.retain(this, it) }, { previous ->
             if (previous?.oauth == true) auth(previous).cancelLogin()
+            alerts.sync(PhoneState())
             complication.clear()
         }, ::refreshTile)
     }
@@ -118,7 +145,9 @@ class WearApp : Application() {
                 }
             }
         }
-        return sessions(scope, pinned, "https://${credentials.host}", credentials.profile, account.id)
+        return sessions(scope, pinned, "https://${credentials.host}", credentials.profile, account.id) { version, pending ->
+            if (selection.connection.value === account) alerts.reconcile(credentials, version, pending)
+        }
     }
 
     internal val complication by lazy { com.pimote.wear.tile.QueueComplication(this) }

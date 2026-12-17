@@ -22,7 +22,12 @@ internal data class PhoneSelection(val id: String, val origin: String, val profi
     }
 }
 
-internal data class PhoneState(val selection: PhoneSelection? = null, val allowed: Set<String> = emptySet()) {
+internal data class PhoneState(
+    val selection: PhoneSelection? = null,
+    val allowed: Set<String> = emptySet(),
+    val notifications: Boolean = false,
+    val previews: String = "[]",
+) {
     companion object {
         fun parse(id: String?, origin: String?, profile: String?, access: String?, allowed: Set<String>): PhoneState {
             val url = origin?.toHttpUrlOrNull()
@@ -44,7 +49,7 @@ internal class WatchConnection(val selection: PhoneSelection?) {
 internal class SelectionSync(
     cached: PhoneState,
     private val readPhone: suspend (PhoneState) -> PhoneState,
-    private val save: (PhoneState) -> Unit,
+    private val save: suspend (PhoneState) -> Unit,
     private val retain: suspend (Set<String>) -> Unit,
     private val disconnect: (PhoneSelection?) -> Unit,
     private val refreshTile: () -> Unit,

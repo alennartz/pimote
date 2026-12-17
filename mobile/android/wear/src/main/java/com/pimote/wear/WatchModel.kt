@@ -159,9 +159,13 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
                                 this@launch.cancel()
                             }
                             if (it.page is Page.Queue) {
-                                if (!ready) app.phone.report(selection, "ready")
-                                ready = true
-                                if (it.page.item?.alert == null) saved.remove<String>("alert")
+                                val opened = it.page.item?.alert
+                                if (!ready) {
+                                    app.phone.report(selection, "ready")
+                                    if (opened != null && opened == alert) app.alerts.opened(opened)
+                                    ready = true
+                                }
+                                if (opened == null) saved.remove<String>("alert")
                                 app.complication.publish(it.page.summary) { app.selection.connection.value === current }
                                 attempt = 0
                                 refresh = false

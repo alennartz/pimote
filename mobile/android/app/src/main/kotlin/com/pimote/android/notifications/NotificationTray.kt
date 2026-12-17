@@ -19,6 +19,8 @@ import com.pimote.android.app.MainActivity
 import com.pimote.android.app.PhoneTarget
 import com.pimote.android.app.pimoteContainer
 import com.pimote.android.settings.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,6 +57,34 @@ class NotificationTray(context: Context) {
         current
     }
 
+    private var watchServer: String? = null
+    private val cards = MutableStateFlow<List<AlertCard>>(emptyList())
+    internal val watchCards = cards.asStateFlow()
+
+    internal fun routeToWatch(server: String?) {
+        val previous = watchServer
+        watchServer = server
+        if (previous != server && manager.areNotificationsEnabled()) {
+            for ((tag, card) in displayed) {
+                if ((card.serverId == previous || card.serverId == server) && card.latest.key.reason != "download") {
+                    manager.notify(tag, CARD_ID, notification(card, silent = true))
+                }
+            }
+        }
+        publishCards()
+    }
+
+    private fun publishCards() {
+        cards.value = displayed.values.filter { it.serverId == watchServer && it.latest.key.reason != "download" }
+    }
+
+    internal fun openedOnWatch(token: String) {
+        val card = displayed.values.firstOrNull { card ->
+            card.members.any { it.token == token && it.key.reason != "download" }
+        } ?: return
+        remove(card, setOf(token))
+    }
+
     private fun readHistory(id: String) = NotificationHistory.decode(history.getString(id, null))
 
     fun receive(config: Settings.Config, payload: JSONObject) {
@@ -88,8 +118,18 @@ class NotificationTray(context: Context) {
     // MainActivity is exported. Treat its intent as an opaque, single-use reference to a
     // displayed item, never as a source of server, session or download destinations.
     internal fun consume(intent: Intent, servers: List<Settings.Config>): PhoneTarget? {
-        if (intent.action != OPEN) return null
-        val (card, selected) = lookup(intent) ?: return null
+        val (card, selected) = when (intent.action) {
+            OPEN -> lookup(intent)
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return null
+                if (uri.scheme != "pimote-android" || uri.encodedAuthority != "phone" ||
+                    uri.query != null || uri.fragment != null) return null
+                val token = uri.pathSegments.singleOrNull() ?: return null
+                lookup(Intent().setData(Uri.fromParts("pimote-alert", token, null)))
+                    ?.takeUnless { it.second.key.reason == "download" }
+            }
+            else -> null
+        } ?: return null
         val server = servers.singleOrNull { it.id == card.serverId && it.notifications } ?: return null
         val url = Uri.parse(server.pimoteOrigin).buildUpon().path("/")
             .appendQueryParameter("sessionId", selected.key.session)
@@ -136,7 +176,10 @@ class NotificationTray(context: Context) {
             displayed.remove(tag)
         }
         val changed = next.filter { (tag, card) -> displayed[tag] != card }
-        if (changed.isEmpty() || !manager.areNotificationsEnabled()) return
+        if (changed.isEmpty() || !manager.areNotificationsEnabled()) {
+            if (removed.isNotEmpty()) publishCards()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -149,6 +192,7 @@ class NotificationTray(context: Context) {
             manager.notify(tag, CARD_ID, notification(card, silent))
             displayed[tag] = card
         }
+        publishCards()
     }
 
     private fun notification(card: AlertCard, silent: Boolean): Notification {
@@ -172,12 +216,12 @@ class NotificationTray(context: Context) {
                 putString(SERVER, card.serverId)
                 putString(MEMBERS, JSONArray(card.members.map { it.json() }).toString())
             })
-        if (card.latest.key.reason != "download") {
+        if (card.serverId == watchServer && card.latest.key.reason != "download") {
             val watch = Intent(app, OpenOnWatchActivity::class.java).setAction(WATCH).setData(target)
             val action = NotificationCompat.Action.Builder(
                 R.drawable.ic_chat_bubble_outlined, "Open on watch", PendingIntent.getActivity(app, 0, watch, FLAGS),
             ).build()
-            builder.extend(NotificationCompat.WearableExtender().addAction(action))
+            builder.setLocalOnly(true).addAction(action)
         }
         return builder.build()
     }

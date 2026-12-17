@@ -187,7 +187,7 @@ internal fun ServerPicker(
                             )
                         }
                         if (servers.any { it.notifications }) {
-                            Hint("After a test alert, turn off notifications for this site in Chrome on this phone to avoid duplicates. Keep other devices enabled.")
+                            Hint("Allow notifications in Pimote on your watch. After a test alert, turn off Browser notifications in Settings → User on this phone to avoid duplicates.")
                         }
                     }
                 }

@@ -12,6 +12,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -24,11 +25,13 @@ private fun DataItem.phoneState(): PhoneState = runCatching {
     PhoneState.parse(
         map.getString("id"), map.getString("origin"), map.getString("profile"), map.getString("access"),
         map.getStringArrayList("allowed").orEmpty().toSet(),
-    )
+    ).copy(notifications = map.getBoolean("notifications"), previews = map.getString("previews") ?: "[]")
 }.getOrDefault(PhoneState())
 
-internal class PhoneLink(private val context: Context) {
+internal class PhoneLink(private val context: WearApp) {
     private val prefs = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
+
+    val notifications = MutableStateFlow(prefs.getBoolean("notifications", false))
 
     private fun available() = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
 
@@ -37,11 +40,15 @@ internal class PhoneLink(private val context: Context) {
         prefs.getString("access", null), prefs.getStringSet("allowed", emptySet()).orEmpty(),
     )
 
-    fun save(state: PhoneState) {
+    suspend fun save(state: PhoneState) {
         val selection = state.selection
+        val enabled = state.notifications && selection != null && selection.access != "pending"
+        notifications.value = enabled
+        val signedIn = enabled && (selection?.oauth != true || context.auth(selection).isSignedIn())
+        context.alerts.sync(if (signedIn) state else PhoneState())
         prefs.edit().putString("id", selection?.id).putString("origin", selection?.origin)
             .putString("profile", selection?.profile).putString("access", selection?.access)
-            .putStringSet("allowed", state.allowed).apply()
+            .putStringSet("allowed", state.allowed).putBoolean("notifications", enabled).apply()
     }
 
     // The Data Layer keeps the last item locally, even with the phone out of range.
@@ -72,6 +79,7 @@ internal class PhoneLink(private val context: Context) {
 
     fun report(selection: PhoneSelection, status: String) {
         val payload = JSONObject().put("origin", selection.origin).put("profile", selection.profile).put("status", status)
+        if (status == "ready") payload.put("alerts", context.alerts.allowed())
         send("/pimote/selection-status", payload.toString().toByteArray())
     }
 

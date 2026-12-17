@@ -25,6 +25,8 @@ class WearAuth(context: Context, id: String) {
 
     fun cancelLogin() = grant.cancelLogin()
 
+    suspend fun isSignedIn() = grant.isSignedIn()
+
     suspend fun signOut() = grant.signOut()
 
     suspend fun credentials(refreshDeadline: Long? = null): Credentials? =

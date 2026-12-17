@@ -10,7 +10,11 @@ import org.json.JSONObject
 data class SessionAlert(val account: String, val sessionId: String, val kind: String, val notificationId: Long) {
     fun matches(credentials: Credentials): Boolean {
         val origin = "https://${credentials.host}".toHttpUrl().toString().trimEnd('/')
-        return account == "$origin\n${normalizeUserName(credentials.profile)}".encodeUtf8().sha256().hex()
+        return matches(origin, credentials.profile)
+    }
+
+    fun matches(origin: String, profile: String): Boolean {
+        return account == "$origin\n${normalizeUserName(profile)}".encodeUtf8().sha256().hex()
     }
 
     companion object {
@@ -27,7 +31,10 @@ data class SessionAlert(val account: String, val sessionId: String, val kind: St
 }
 
 /** Only the authenticated observer supplies the live request ID. */
-internal class SessionNotifications(private val profile: String) {
+internal class SessionNotifications(
+    private val profile: String,
+    private val onSnapshot: (Long, Set<Long>) -> Unit = { _, _ -> },
+) {
     private data class Pending(val sessionId: String, val kind: String, val id: Long, val requestId: String?)
     private var pending = emptyList<Pending>()
     private var version = -1L
@@ -40,6 +47,7 @@ internal class SessionNotifications(private val profile: String) {
             Pending(it.getString("sessionId"), it.getString("reason"), it.getLong("notificationId"), it.string("itemId"))
         }
         version = next
+        onSnapshot(next, updated.mapTo(mutableSetOf()) { it.id })
         if (updated == pending) return false
         pending = updated
         return true

@@ -33,7 +33,6 @@ internal fun watchIntent(config: Settings.Config, key: AlertKey): Intent {
     return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
 }
 
-/** Wear forwards the bridged action to this phone activity, not to the watch app. */
 class OpenOnWatchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

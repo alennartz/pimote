@@ -6,7 +6,6 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
-import androidx.core.app.NotificationCompat
 import com.pimote.android.app.MainActivity
 import com.pimote.android.settings.Settings
 import org.json.JSONArray
@@ -28,7 +27,7 @@ class NotificationTrayTest {
     private val shown get() = manager.activeNotifications.map { it.notification }
     private val Notification.title get() = extras.getCharSequence(Notification.EXTRA_TITLE).toString()
     private val Notification.phone get() = shadowOf(contentIntent).savedIntent
-    private val Notification.watch get() = NotificationCompat.WearableExtender(this).actions.single().actionIntent!!
+    private val Notification.watch get() = actions.single().actionIntent!!
     private val one = Settings.Config("https://one.example", id = "one", user = "alice", label = "Work", notifications = true)
     private val two = one.copy(id = "two", pimoteOrigin = "https://two.example", label = "Home")
     private val servers = listOf(one, two)
@@ -96,13 +95,14 @@ class NotificationTrayTest {
         assertTrue(shown.isEmpty())
     }
 
-    @Test fun `questions have separate watch-only destinations and downloads only open the session inbox`() {
+    @Test fun `questions have separate watch destinations and downloads only open the session inbox`() {
+        tray.routeToWatch(one.id)
         val question = push(2, "B+?&", "interaction")
         tray.receive(one, push(1, "A", "interaction"))
         tray.receive(one, question)
         tray.receive(one, push(3, "File", "download"))
         val second = shown.single { it.title == "B+?&" }
-        assertTrue(second.actions.isNullOrEmpty())
+        assertTrue(second.flags and Notification.FLAG_LOCAL_ONLY != 0)
         assertTrue(second.watch.isImmutable)
         assertNotEquals(shown.single { it.title == "A" }.watch, second.watch)
         val open = shadowOf(second.watch).savedIntent
@@ -120,7 +120,7 @@ class NotificationTrayTest {
         assertEquals("interaction", uri.getQueryParameter("kind"))
         assertEquals("2", uri.getQueryParameter("notificationId"))
         val file = shown.single { it.title == "File" }
-        assertTrue(NotificationCompat.WearableExtender(file).actions.isEmpty())
+        assertTrue(file.actions.isNullOrEmpty())
         val route = requireNotNull(tray.consume(file.phone, servers))
         assertEquals("true", route.url.getQueryParameter("openDownloads"))
         assertEquals("File", route.url.getQueryParameter("sessionId"))
@@ -129,6 +129,29 @@ class NotificationTrayTest {
         tray.reconcile(one, state(5))
         assertNull(tray.watchTarget(open, listOf(one)))
         assertTrue(shown.isEmpty())
+    }
+
+    @Test fun `watch readiness reroutes only the selected profile and receipts cannot dismiss replacements`() {
+        tray.receive(one, push(1, "First"))
+        tray.receive(two, push(2, "Second"))
+        assertTrue(shown.all { it.actions.isNullOrEmpty() })
+        tray.routeToWatch(one.id)
+        val original = tray.watchCards.value.single().latest.token
+        assertTrue(shown.single { it.title == "Second" }.actions.isNullOrEmpty())
+        tray.receive(one, push(3, "First"))
+        tray.openedOnWatch(original)
+        val replacement = tray.watchCards.value.single().latest.token
+        assertNotEquals(original, replacement)
+        tray = NotificationTray(app)
+        tray.openedOnWatch(replacement)
+        assertEquals("Second", shown.single().title)
+        tray.routeToWatch(two.id)
+        val token = tray.watchCards.value.single().latest.token
+        val transfer = Intent(Intent.ACTION_VIEW, Uri.parse("pimote-android://phone/$token"))
+        assertNull(tray.consume(Intent(transfer).setData(Uri.parse("pimote-android://phone/$token?session=bad")), servers))
+        assertEquals("Second", tray.consume(transfer, servers)?.url?.getQueryParameter("sessionId"))
+        assertNull(tray.consume(transfer, servers))
+        assertTrue(tray.watchCards.value.isEmpty())
     }
 
     @Test fun `only current alerts can open their saved origin and encoded destination`() {
