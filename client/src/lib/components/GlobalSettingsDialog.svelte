@@ -327,7 +327,7 @@
         />
         seconds
       </label>
-      <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. This also applies when a session becomes ready in Live overview. Set 0 to switch immediately.</p>
+      <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. Set 0 to switch immediately after sending or answering. Live overview always switches immediately.</p>
     </div>
     <div class="border-t pt-4">
       <label class="flex flex-wrap items-center gap-3 text-sm font-semibold">

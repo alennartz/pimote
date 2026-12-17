@@ -6,14 +6,12 @@ import { closeSession, sessionRegistry, switchToSession } from './session-regist
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
 
-type Advance =
-  | { sourceId: null; reason: 'overview'; visit: number; parkedDraft?: never }
-  | {
-      sourceId: string;
-      reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
-      visit: number;
-      parkedDraft?: string;
-    };
+type Advance = {
+  sourceId: string;
+  reason: Extract<RotationEvent, { type: 'rotation_advance' }>['reason'] | 'removed';
+  visit: number;
+  parkedDraft?: string;
+};
 
 function isSnapshot(data: unknown): data is RotationSnapshot {
   return (
@@ -40,7 +38,6 @@ class RotationStore {
   readonly feedbackTab = crypto.randomUUID();
   private wakeObserver?: MutationObserver;
   private manualOverview?: { visit: number; ignored: Map<string, number> };
-  private lockedOverviewVisit?: number;
   private parking?: { visit: number; draft: string };
   private reading?: Promise<void>;
   private dirty = false;
@@ -241,7 +238,6 @@ class RotationStore {
     if (!delay) {
       return;
     }
-    this.advance = advance;
     this.deadline = Date.now() + delay * 1000;
     this.timer = setTimeout(() => {
       this.deadline = undefined;
@@ -255,12 +251,7 @@ class RotationStore {
     if (!this.countingDown || !this.advance) {
       return;
     }
-    if (this.advance.reason === 'overview') {
-      this.lockedOverviewVisit = this.advance.visit;
-      this.cancelAdvance();
-    } else {
-      void this.act({ op: 'lock', sessionId: this.advance.sourceId, locked: true });
-    }
+    void this.act({ op: 'lock', sessionId: this.advance.sourceId, locked: true });
   }
 
   private cancelAdvance(): void {
@@ -389,15 +380,10 @@ class RotationStore {
           this.cancelAdvance();
         }
       }
-      if (this.advance?.reason === 'overview' && (!this.snapshot.autoAdvance || !this.idle || !this.nextReady)) {
-        this.cancelAdvance();
-      }
       // Give an invalidated queue head one retry, not an indefinite veto.
       if (!this.deadline && visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
         this.navigate(this.advance);
-        if (!this.deadline) {
-          this.cancelAdvance();
-        }
+        this.cancelAdvance();
       }
     } catch (error) {
       if (generation === this.generation && advance === this.advance) {
@@ -447,9 +433,6 @@ class RotationStore {
     if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
       return;
     }
-    if (this.lockedOverviewVisit === sessionRegistry.viewVersion) {
-      return;
-    }
     const next = this.nextReady;
     if (advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
@@ -458,12 +441,6 @@ class RotationStore {
       return;
     }
     if (next) {
-      if (!advance) {
-        this.startCountdown({ sourceId: null, reason: 'overview', visit: sessionRegistry.viewVersion });
-        if (this.deadline) {
-          return;
-        }
-      }
       sessionRegistry.selectSubagentView(next.sessionId, null);
       sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
       sessionRegistry.selectSession(next.sessionId, { automatic: true });
