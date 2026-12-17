@@ -657,8 +657,6 @@ describe('session rotation', () => {
     add('Other', 'working', 2);
     sessionRegistry.switchTo('Review');
     await render(RotationRail);
-    await click('New…');
-    expect(launcher).toHaveBeenCalledOnce();
     expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
 
     rotation.snapshot.parkMinutes = 90;
@@ -729,7 +727,7 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
-  it('keeps the desktop queue, Live and New… available after returning Home via the wordmark', async () => {
+  it('offers all three creation actions above the desktop queue after returning to Manager', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
@@ -737,7 +735,10 @@ describe('session rotation', () => {
     await click('Ask Manager');
     expect(sessionRegistry.viewedSessionId).toBeNull();
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
-    await click('New…');
+    await click('New');
+    await vi.waitFor(() => expect(button('Create workspace')).toBeDefined());
+    expect(button('New task…')).toBeDefined();
+    await click('New session…');
     expect(launcher).toHaveBeenCalledOnce();
     await click('Live overview');
     expect(rotation.openOverview).toHaveBeenCalledOnce();

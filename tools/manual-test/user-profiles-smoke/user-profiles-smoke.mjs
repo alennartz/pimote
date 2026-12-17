@@ -455,7 +455,8 @@ async function main() {
     assert(await inRotation(browserN, T_SHARED), 'nia opens the shared session from Home');
 
     const beforeControl = Date.now();
-    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="New…"]']);
+    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="New"]']);
+    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'New session…', '--exact']);
     await browserN.browser(['click', `[role="dialog"] [role="option"]:has-text("${WORKSPACE_NAME}")`]);
     let freshPath = null;
     const freshLanded = await waitFor(

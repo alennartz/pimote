@@ -16,7 +16,7 @@
   import { workspaceTree, foldersOf, type HomeNode } from '#lib/home/workspace-tree.js';
   import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
   import Star from '@lucide/svelte/icons/star';
-  import { showWorkspaces, type HomeTarget } from '#lib/home/navigation.svelte.js';
+  import type { HomeTarget } from '#lib/home/navigation.svelte.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import SessionItem from './SessionItem.svelte';
   import HubMembersDialog from './HubMembersDialog.svelte';
@@ -25,14 +25,14 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Folder from '@lucide/svelte/icons/folder';
   import Layers from '@lucide/svelte/icons/layers';
-  import MessageSquare from '@lucide/svelte/icons/message-square';
+  import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up';
+  import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Archive from '@lucide/svelte/icons/archive';
   import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
   import FilePen from '@lucide/svelte/icons/file-pen';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import Network from '@lucide/svelte/icons/network';
-  import Plus from '@lucide/svelte/icons/plus';
   import Tag from '@lucide/svelte/icons/tag';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -482,58 +482,7 @@
 
 <section bind:this={directory} class="min-w-0">
   <span {...api.getLabelProps()} class="sr-only">Workspaces</span>
-  <div class="mb-1 flex items-center gap-1">
-    <ActionMenu
-      label="New"
-      class="bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground mr-auto h-8 px-2.5 text-[13px] font-medium max-md:h-11"
-      items={[
-        { icon: MessageSquare, label: 'New session…', run: () => launchWorkspace({ view: 'pick' }) },
-        { icon: Layers, label: 'New task…', run: () => launchWorkspace({ view: 'task' }) },
-        { icon: Plus, label: 'Create workspace', run: () => showWorkspaces({ kind: 'workspace' }) },
-      ]}
-    >
-      {#snippet trigger()}<Plus class="size-4" />New{/snippet}
-    </ActionMenu>
-    {#if rows.length}
-      <button
-        class="{link} text-muted-foreground max-md:text-xs"
-        onclick={() => {
-          const expand = !model.expandedValue.length;
-          view.choices.clear();
-          view.all = expand;
-        }}
-      >
-        {model.expandedValue.length ? 'Collapse all' : 'Expand all'}
-      </button>
-    {/if}
-    <ActionMenu
-      label="More workspace actions"
-      class="size-8 max-md:size-11"
-      vertical
-      bind:visible={actionsMenuOpen}
-      items={[
-        { icon: Archive, label: 'Archived tasks', run: () => tasks?.selectTab('archived') },
-        {
-          icon: workspaceStore.showArchived ? Undo2 : ArchiveRestore,
-          label: workspaceStore.showArchived ? 'Hide archived' : 'Show archived',
-          run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
-        },
-        {
-          icon: RefreshCw,
-          label: 'Refresh workspaces',
-          disabled: connection.status !== 'connected' || workspaceStore.loading,
-          run: () => void refreshDirectory(),
-        },
-        {
-          icon: Archive,
-          label: 'Archive all inactive…',
-          disabled: connection.status !== 'connected' || archivableCount === 0,
-          run: () => (showArchiveAllDialog = true),
-        },
-      ]}
-    />
-  </div>
-  <div class="mb-1 flex flex-wrap items-center gap-1 border-b pb-1">
+  <div class="@container mb-1 flex flex-wrap items-center gap-1 border-b pb-1">
     {#each tabs as option (option.key)}
       <button
         class="hover:bg-accent text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium max-md:min-h-11"
@@ -544,6 +493,50 @@
         {#if 'count' in option && option.count != null}<span class="text-xs font-normal tabular-nums">{option.count}</span>{/if}
       </button>
     {/each}
+    <div class="ml-auto flex items-center gap-1">
+      {#if rows.length}
+        {@const label = model.expandedValue.length ? 'Collapse all' : 'Expand all'}
+        <button
+          class="{link} text-muted-foreground justify-center max-md:min-w-9 @max-[340px]:w-8"
+          aria-label={label}
+          title={label}
+          onclick={() => {
+            const expand = !model.expandedValue.length;
+            view.choices.clear();
+            view.all = expand;
+          }}
+        >
+          <span class="@max-[340px]:hidden">{label}</span>
+          {#if model.expandedValue.length}<ChevronsDownUp class="size-4 @min-[340px]:hidden" />{:else}<ChevronsUpDown class="size-4 @min-[340px]:hidden" />{/if}
+        </button>
+      {/if}
+      <ActionMenu
+        label="More workspace actions"
+        class="size-8 max-md:size-11"
+        vertical
+        bind:visible={actionsMenuOpen}
+        items={[
+          { icon: Archive, label: 'Archived tasks', run: () => tasks?.selectTab('archived') },
+          {
+            icon: workspaceStore.showArchived ? Undo2 : ArchiveRestore,
+            label: workspaceStore.showArchived ? 'Hide archived' : 'Show archived',
+            run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
+          },
+          {
+            icon: RefreshCw,
+            label: 'Refresh workspaces',
+            disabled: connection.status !== 'connected' || workspaceStore.loading,
+            run: () => void refreshDirectory(),
+          },
+          {
+            icon: Archive,
+            label: 'Archive all inactive…',
+            disabled: connection.status !== 'connected' || archivableCount === 0,
+            run: () => (showArchiveAllDialog = true),
+          },
+        ]}
+      />
+    </div>
   </div>
   {#if openError}
     <p class="text-destructive px-1 py-2 text-sm wrap-anywhere" role="alert">{openError}</p>

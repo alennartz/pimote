@@ -4,14 +4,15 @@
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { getAppName } from '#lib/branding.js';
   import { homeNavigation, showWorkspaces, showManager } from '#lib/home/navigation.svelte.js';
-  import { ListTodo, FolderTree } from '@lucide/svelte';
+  import ActionMenu from '#lib/home/ActionMenu.svelte';
+  import { ListTodo, FolderTree, Layers, MessageSquare } from '@lucide/svelte';
   import PaneToggle from './PaneToggle.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import Plus from '@lucide/svelte/icons/plus';
   import { Button } from '#lib/components/ui/button/index.js';
-  import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
+  import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotationView, type Panel } from './rotation-view.js';
   import RotationGroups from './RotationGroups.svelte';
@@ -100,7 +101,17 @@
         <LayoutGrid />
       </Button>
     {/if}
-    <Button variant="ghost" size="icon" class={icon} aria-label="New…" title="New…" onclick={openRotationLauncher}><Plus /></Button>
+    <ActionMenu
+      label="New"
+      class={icon}
+      items={[
+        { icon: MessageSquare, label: 'New session…', run: openRotationLauncher },
+        { icon: Layers, label: 'New task…', run: () => launchWorkspace({ view: 'task' }) },
+        { icon: Plus, label: 'Create workspace', run: () => showWorkspaces({ kind: 'workspace' }) },
+      ]}
+    >
+      {#snippet trigger()}<Plus class="size-4" />{/snippet}
+    </ActionMenu>
   </div>
   <div role="group" aria-label="Navigation view" class="bg-muted mx-2 my-2 flex shrink-0 rounded-lg p-0.5">
     <button type="button" class={tab} aria-pressed={!tree} onclick={() => (homeNavigation.view = 'queue')}><ListTodo class="size-4" />Work queue</button>

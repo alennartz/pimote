@@ -6,7 +6,7 @@ Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Pers
 
 ## Find work in the left pane
 
-With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **New → Create workspace** to add a workspace.
+With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **+ → Create workspace** at the top of the left pane to add a workspace.
 
 Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing in a composer. Search filters tasks, workspaces, sessions and apps without leaving the conversation. **↑** and **↓** select a result; **Enter** opens the selection. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
 

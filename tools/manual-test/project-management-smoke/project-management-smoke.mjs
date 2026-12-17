@@ -761,7 +761,7 @@ async function main() {
     await browser(['open', `http://127.0.0.1:${port}/`]);
     await browser(['wait', 3000]);
     const snap = (await browser(['snapshot', '-i'])).stdout;
-    assert(snap.includes('New…') && snap.includes('button "New"'), 'Home separates the session picker from workspace creation');
+    assert(snap.includes('button "New"'), 'the navigation header offers the creation menu');
     assert(
       await evalBrowser(`document.querySelectorAll('[role=tree]').length===1 && !!document.querySelector('[role=treeitem][aria-level="2"]')`),
       'Home shows one nested workspace tree',
@@ -809,7 +809,8 @@ async function main() {
     // ============================================================
     section('B — new-session dialog search (workspaces + persona display names)');
     // ============================================================
-    await browser(['click', '[data-rotation-rail] button[aria-label="New…"]']);
+    await browser(['click', '[data-rotation-rail] button[aria-label="New"]']);
+    await browser(['find', 'role', 'menuitem', 'click', '--name', 'New session…', '--exact']);
     const picker = '[role="dialog"] input[role="combobox"][aria-label="Search workspaces"]';
     const options = '[role="dialog"] [role="listbox"][aria-busy="false"] [role="option"]';
     await browser(['fill', picker, 'alp']);
