@@ -1,6 +1,6 @@
 # Pimote native Android clients
 
-The phone app loads Pimote from your server, handles notifications and calls, and runs Android Auto. The standalone [Wear OS app](#wear-os) handles the session rotation.
+The phone app opens Pimote in your browser, handles notifications and calls, and selects one server and profile for Drive, Android Auto and the [Wear OS companion](#wear-os).
 See the [codemap](../../codemap.md) for the module layout.
 
 ## Build toolchain
@@ -43,20 +43,35 @@ make android-clean                    # gradle clean
 
 Install the phone APK with the same signing key as Pimote Calls to keep its saved server. **Servers** is the native screen. The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies, storage, sign-in and downloads.
 
-1. Add the HTTPS origin (no path) and your Pimote profile for calls and alerts. The first server becomes both the phone selection and the driving default. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
+1. Add the HTTPS origin (no path) and your Pimote profile for calls and alerts. Your first server is automatically selected. **Select** changes the active server for all three devices without opening the browser. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Tap **Open** to browse. A cold launch opens the selected server. Use Android Back through the page history to return to **Servers**. If verification fails, stay on the native screen or explicitly choose **Open in browser**. Removing a server does not sign you out of the browser or delete drafts there.
-3. Tap **Calls** on a server to choose a session or workspace for a native Telecom call. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. The call button inside a web session uses browser voice instead. **Open** and **Calls** select the phone server; **Use for driving** independently sets the destination for Drive and Android Auto.
-4. Enable **Notifications** per server, grant Android notification access and check the status. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server with the session and workspace in the URL. Disable duplicate Chrome/PWA subscriptions on this phone after a test alert; leave watch mirroring enabled. The app cannot see which page you are reading. Swipes are local, and clearing resolved alerts can lag until the next native notification sync.
+3. Tap **Calls** on a server to choose a session or workspace for a native Telecom call. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. The call button inside a web session uses browser voice instead. **Open** and **Calls** select that server for all devices. An active call stays on the original server until it ends. If you remove the selected server, explicitly select another before using the car or watch.
+4. Enable **Notifications** per server, grant Android notification access and check the status. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server and session without changing the selection for the car or watch. Disable duplicate Chrome/PWA subscriptions on this phone after a test alert; leave watch mirroring enabled. The app cannot see which page you are reading. Swipes are local, and clearing resolved alerts can lag until the next native notification sync.
 
 **Browser verification:** The browser must support Trusted Web Activities. Each site must serve `https://<host>/.well-known/assetlinks.json` as JSON over HTTPS without login or redirects. Allow that exact path through the proxy. Only the APK's matching signing certificate and package are trusted. An external sign-in page may show a toolbar; returning to the verified origin hides it.
 
 For local testing only, run `mobile/android/tools/android-debug-assetlinks` after building the debug APK. It writes `mobile/android/app/build/debug-site/.well-known/assetlinks.json`. Use it only on a disposable test site. The release association is not yet bundled; never publish a debug signing identity with the web client.
 
-**Cloudflare Access:** Sign in normally in the browser. For native phone calls, profile discovery and notifications, use a network that admits the native client or enter service credentials under **Configure Cloudflare Access or voice**. If speechmux uses another origin, explicitly configure its trusted HTTPS origin there. It will receive those credentials too. Never approve an unfamiliar host.
+### Sign in for calls, alerts and Wear OS
+
+- **Network**: if the network admits the clients already, no additional login is required. The watch needs network access too.
+- **Browser sign-in**: choose this when adding a server, or tap **Sign in** on a saved server. Authorize Pimote in the system browser. An existing service token is replaced when sign-in from the server card succeeds. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
+- **Voice and service credentials**: if signaling uses another hostname, enter its trusted HTTPS origin here. Only approve a destination in the same authentication application: it receives your credentials. Service tokens are an alternative for phone and car only, never copied to the watch.
+
+For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted Access application. Allow both exact callback URLs in addition to any existing clients:
+
+```text
+com.pimote.android:/oauth/callback
+https://wear.googleapis.com/3p_auth/com.pimote.android
+```
+
+The proxy must accept the grant for Pimote HTTP requests, WebSocket upgrades and the trusted signaling origin. The phone and watch each authorize through the phone browser. Neither shares its tokens or uses the browser’s cookies. A cookie-only proxy can still serve the web UI without admitting native clients.
+
+To verify the site independently of OAuth, check `/.well-known/assetlinks.json` without cookies. If using Cloudflare Access public path overrides and Cloudflare Tunnel JWT validation, allow the exact public file at **both** layers. Keep authentication on everything else, including `/ws` and the API. A tunnel route for this file must precede the general authenticated route.
 
 ## Wear OS
 
-The watch connects directly to a Pimote server with [windowed transcripts](../../docs/windowed-transcripts.md). Sign-in requires a paired Android phone and [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/). In the Access application’s Managed OAuth settings, allow the exact redirect URI `https://wear.googleapis.com/3p_auth/com.pimote.wear`.
+The paired app receives the phone selection over the Wear Data Layer, then connects directly to Pimote using [windowed transcripts](../../docs/windowed-transcripts.md). Phone and watch must be signed with the same key and share application ID `com.pimote.android`. This is a new install on watches that previously ran `com.pimote.wear`. The previous app, Tile and complication are independent; add the new Tile and complication before removing the older app.
 
 Build and install from the repository root with the **watch** connected to ADB:
 
@@ -65,10 +80,10 @@ make android-gradle ARGS=":wear:assembleDebug"
 adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
 ```
 
-Open **Pimote** on the watch. Enter the server hostname without a scheme or path, choose the same profile as the PWA, then tap **Sign in on phone**. Return to the watch after authorizing. To prefill the hostname, add `-PwearHost=pimote.example.com` to the Gradle arguments. Sign out on the watch to clear the saved grant or change profiles.
+Open **Pimote** on the watch. The phone supplies the server and profile. If needed, tap **Sync watch** on the selected server on the phone. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
-- Leave phone notification mirroring enabled. With one watch connected, expand a native question or completion alert and choose **Open on watch**. Sign in to the same server and profile on both devices. If the item has changed or isn't eligible, check the phone. A normal notification tap opens on the phone. You can always open Pimote separately on the watch to work through Waiting, then Done.
+- Leave phone notification mirroring enabled. With one watch connected, expand a native question or completion alert and choose **Open on watch**. Only the server and profile selected on the phone can open on the watch; other alerts still open on the phone. If the item has changed or isn't eligible, check the phone. A normal notification tap opens on the phone. You can always open Pimote separately on the watch to work through Waiting, then Done.
 - Replies and **Your last message** support Markdown, including checklists and tables. Each table row becomes a card with its column labels. Tap a code or diff header to expand or collapse it. Choose **Read more** to load the full message when the watch has only a preview.
 - Tap a line chart to inspect a point, or tap a Pimote image to enlarge it. Maps show a list of places. Use the web client for diagrams, typeset equations, links and full-size images. The watch does not download images from external websites.
 - Tap the microphone directly below the message to dictate, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
@@ -147,7 +162,7 @@ without rewriting your configuration.
 
 ## Android Auto
 
-**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. In Pimote, choose the driving default in **Servers**. Grant Microphone and Nearby devices access.
+**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, select the server in **Servers**. Grant Microphone and Nearby devices access.
 
 ### Start on the phone
 

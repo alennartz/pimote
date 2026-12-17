@@ -1,6 +1,6 @@
 package com.pimote.android.notifications.push
 
-import com.pimote.android.net.AccessAuthInterceptor
+import okhttp3.OkHttpClient
 import com.pimote.android.net.OkHttpWsTransport
 import com.pimote.android.net.WsTransport
 import com.pimote.android.settings.Settings
@@ -17,13 +17,14 @@ internal class PushFailure(val description: String) : Exception()
 /** Registration gets its own short-lived connection, never a session directory or call socket. */
 internal class PimotePushServer(
     config: Settings.Config,
+    http: OkHttpClient,
     private val reconcile: suspend (JSONObject) -> Unit,
 ) : PushServer {
     private val origin = config.pimoteOrigin.toHttpUrl().also {
         if (!it.isHttps) throw PushFailure("Alerts require HTTPS")
     }
     private val user = config.user
-    private val client = AccessAuthInterceptor.client(config).newBuilder()
+    private val client = http.newBuilder()
         .callTimeout(15, TimeUnit.SECONDS).build()
 
     override suspend fun vapidKey(): String {

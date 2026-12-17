@@ -101,6 +101,9 @@ class ManagedOAuth internal constructor(
         }
     }
 
+    class CallbackNotAllowed internal constructor(redirect: String) :
+        IllegalStateException("The proxy must allow the OAuth callback $redirect")
+
     private fun register(registration: HttpUrl, server: HttpUrl, clientName: String, redirect: String): String {
         val body = JSONObject()
             .put("client_name", clientName)
@@ -109,8 +112,8 @@ class ManagedOAuth internal constructor(
             .put("response_types", JSONArray().put("code"))
             .put("resource", server.toString())
             .put("token_endpoint_auth_method", "none")
-        return json(registration, body.toString().toRequestBody("application/json".toMediaType()))
-            .required("client_id")
+        val reply = json(registration, body.toString().toRequestBody("application/json".toMediaType()), redirect = redirect)
+        return reply.required("client_id")
     }
 
     private class Proof(val verifier: String, val challenge: String)
@@ -251,7 +254,7 @@ class ManagedOAuth internal constructor(
 
     private class RejectedGrant : Exception()
 
-    private fun json(url: HttpUrl, body: RequestBody? = null, deadline: Long? = null): JSONObject {
+    private fun json(url: HttpUrl, body: RequestBody? = null, deadline: Long? = null, redirect: String? = null): JSONObject {
         val request = Request.Builder().url(url).apply { if (body != null) post(body) }.build()
         val call = http.newCall(request)
         if (deadline != null) call.timeout().deadlineNanoTime(deadline)
@@ -260,6 +263,9 @@ class ManagedOAuth internal constructor(
             check(response.isSuccessful || response.code == 400)
             check(!response.body.source().request(64 * 1024L + 1))
             val data = JSONObject(response.body.string())
+            if (response.code == 400 && redirect != null && data.optString("error") == "invalid_redirect_uri") {
+                throw CallbackNotAllowed(redirect)
+            }
             if (response.code == 400 && data.optString("error") in setOf("invalid_grant", "invalid_client", "access_denied")) {
                 throw RejectedGrant()
             }
@@ -272,7 +278,8 @@ class ManagedOAuth internal constructor(
         withContext(Dispatchers.IO) { block() }
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        if (failure is CallbackNotAllowed) throw failure
         // Parser, HTTP and platform exceptions may contain authorization parameters or tokens.
         throw IllegalStateException(message)
     }

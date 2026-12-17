@@ -17,7 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import com.pimote.android.net.AccessAuthInterceptor
+import com.pimote.android.app.pimoteContainer
 import com.pimote.android.net.AndroidNetworkAvailabilityMonitor
 import com.pimote.android.net.OkHttpWsTransport
 import com.pimote.android.net.WsClientImpl
@@ -96,11 +96,20 @@ internal fun ServerEditor(
         placeholder = "Work",
         enabled = enabled,
     )
+    Text("Calls and alerts", style = PimoteTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
+        FilterChip(selected = draft.direct, enabled = enabled, label = { Text("Network") },
+            onClick = { changeCredentials(draft.copy(oauth = false, accessClientId = null, accessClientSecret = null)) })
+        FilterChip(selected = draft.oauth, enabled = enabled, label = { Text("Browser sign-in") },
+            onClick = { changeCredentials(draft.copy(oauth = true, accessClientId = null, accessClientSecret = null)) })
+    }
+    Hint(if (draft.oauth) "Sign in through your browser with a proxy that supports OAuth."
+        else "Use Network for a VPN or trusted network. Other servers may require sign-in.")
     TextButton(onClick = { advanced = !advanced }) {
-        Text(if (advanced) "Hide Access and voice settings" else "Configure Cloudflare Access or voice")
+        Text(if (advanced) "Hide advanced settings" else "Voice and service credentials")
     }
     if (advanced) NativeAccess(draft, enabled, ::changeCredentials)
-    if (saved == null) {
+    if (saved == null && !draft.oauth) {
         TextButton(
             enabled = enabled && draft.pimoteOrigin.isNotBlank(),
             onClick = {
@@ -135,7 +144,7 @@ internal fun ServerEditor(
         }
     }
     PimoteButton(
-        label = "Save server",
+        label = if (draft.oauth && saved?.oauth != true) "Save and sign in" else "Save server",
         onClick = { onSave(draft) },
         enabled = enabled && draft.pimoteOrigin.isNotBlank(),
         isLoading = busy,
@@ -158,17 +167,17 @@ internal fun ServerEditor(
 
 @Composable
 private fun NativeAccess(draft: Settings.Config, enabled: Boolean, update: (Settings.Config) -> Unit) {
-    Hint("For Cloudflare Access, enter a service token for calls and notifications. The web client signs in separately.")
+    Hint("Only enter a Cloudflare service token instead of browser sign-in. Service secrets stay on this phone.")
     PimoteOutlinedTextField(
         value = draft.accessClientId.orEmpty(),
-        onValueChange = { update(draft.copy(accessClientId = it, accessClientSecret = null)) },
+        onValueChange = { update(draft.copy(oauth = false, accessClientId = it, accessClientSecret = null)) },
         label = "Access Client ID (optional)",
         placeholder = "….access",
         enabled = enabled,
     )
     PimoteOutlinedTextField(
         value = draft.accessClientSecret.orEmpty(),
-        onValueChange = { update(draft.copy(accessClientSecret = it)) },
+        onValueChange = { update(draft.copy(oauth = false, accessClientSecret = it)) },
         label = "Access Client Secret (optional)",
         placeholder = "Cloudflare service token secret",
         enabled = enabled,
@@ -183,13 +192,13 @@ private fun NativeAccess(draft: Settings.Config, enabled: Boolean, update: (Sett
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         enabled = enabled,
     )
-    Hint("Only set this if calls use a separate server. It will also receive your Access credentials.")
+    Hint("This origin receives your credentials. Only trust a voice server in the same Access application.")
 }
 
 private suspend fun listProfiles(context: Context, config: Settings.Config): List<UserSummary> = withContext(Dispatchers.IO) {
     withTimeoutOrNull(10_000) {
         val socket = WsClientImpl(
-            transport = OkHttpWsTransport(AccessAuthInterceptor.client(config)),
+            transport = OkHttpWsTransport(context.pimoteContainer.access.client(config)),
             networkMonitor = AndroidNetworkAvailabilityMonitor(context),
             scope = this,
         )

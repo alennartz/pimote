@@ -181,7 +181,7 @@ Each session keeps only its latest completion alert. When three or more sessions
 
 Questions and download offers stay separate. Their alerts clear when the question is resolved or the offer is no longer available. Reading a notification doesn't change a session's Waiting or Done status.
 
-In the Android phone app, use Back to return to **Servers** and turn on **Notifications** for each server you want to hear from. A tap opens the originating server in the browser. Choose the same profile there as in the app. Native alerts can appear while you’re reading and may clear later than browser alerts. On a paired watch, **Open on watch** requires the watch app to be signed in to that server and profile. Download offers open on the phone. After you receive a native test alert, disable that site's browser notifications on this phone to avoid duplicates.
+In the Android phone app, use Back to return to **Servers** and turn on **Notifications** for each server you want to hear from. A tap opens the originating server in the browser without changing the server selected for Android Auto and Wear OS. Choose the same profile there as in the app. Native alerts can appear while you’re reading and may clear later than browser alerts. The watch inherits the selection from the phone. **Open on watch** works for alerts on that selection when the watch has access. Download offers open on the phone. After you receive a native test alert, disable that site's browser notifications on this phone to avoid duplicates.
 
 After an upgrade from a version that sent pushes to all devices, open Pimote once on each device. This links its existing subscription to your Pimote username without another permission prompt.
 

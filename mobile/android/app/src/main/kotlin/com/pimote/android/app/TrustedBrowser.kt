@@ -18,14 +18,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class PhoneTarget(val serverId: String, val url: Uri)
 
+internal fun ComponentActivity.trustedBrowser(): String? {
+    val service = Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION)
+        .addCategory(CustomTabsService.TRUSTED_WEB_ACTIVITY_CATEGORY)
+    return listOfNotNull(CustomTabsClient.getPackageName(this, null), "com.android.chrome")
+        .firstOrNull { packageManager.resolveService(service.setPackage(it), 0) != null }
+}
+
 /** Check the origin on the same browser session that will open the page. */
 internal suspend fun ComponentActivity.openVerified(url: Uri): Boolean {
     if (url.scheme != "https" || url.host.isNullOrEmpty() || url.userInfo != null) return false
     val origin = url.buildUpon().path(null).clearQuery().fragment(null).build()
-    val service = Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION)
-        .addCategory(CustomTabsService.TRUSTED_WEB_ACTIVITY_CATEGORY)
-    val provider = listOfNotNull(CustomTabsClient.getPackageName(this, null), "com.android.chrome")
-        .firstOrNull { packageManager.resolveService(service.setPackage(it), 0) != null } ?: return false
+    val provider = trustedBrowser() ?: return false
     val connection = Verification(origin)
     try {
         if (!CustomTabsClient.bindCustomTabsService(this, provider, connection)) return false

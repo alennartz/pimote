@@ -112,7 +112,7 @@ class NotificationTrayTest {
         assertEquals(Intent.ACTION_VIEW, view.action)
         assertTrue(view.hasCategory(Intent.CATEGORY_BROWSABLE))
         val uri = requireNotNull(view.data)
-        assertEquals("pimote", uri.scheme)
+        assertEquals("pimote-android", uri.scheme)
         assertEquals("session", uri.authority)
         assertEquals(setOf("account", "kind", "sessionId", "notificationId"), uri.queryParameterNames)
         assertEquals("e9a13aaaf59239775afaaac146b888493377ef14f01b65b29a3f67842e4794bb", uri.getQueryParameter("account"))

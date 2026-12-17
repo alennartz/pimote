@@ -1,7 +1,7 @@
 package com.pimote.android.session
 
 import android.content.Context
-import com.pimote.android.net.AccessAuthInterceptor
+import okhttp3.OkHttpClient
 import com.pimote.android.net.AndroidNetworkAvailabilityMonitor
 import com.pimote.android.net.OkHttpWsTransport
 import com.pimote.android.net.WsClientImpl
@@ -20,13 +20,14 @@ import kotlinx.coroutines.launch
 internal class NativeAccount(
     context: Context,
     val config: Settings.Config,
+    client: OkHttpClient,
     parent: CoroutineScope,
     shortcuts: ShortcutsRunner,
     pin: (NativeAccount, Boolean) -> PinnedController?,
 ) : Closeable {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     val ws = WsClientImpl(
-        transport = OkHttpWsTransport(AccessAuthInterceptor.client(config)),
+        transport = OkHttpWsTransport(client),
         networkMonitor = AndroidNetworkAvailabilityMonitor(context),
         scope = scope,
     )
@@ -37,7 +38,7 @@ internal class NativeAccount(
     init {
         repository.start()
         ws.connect(config.pimoteOrigin, config.user)
-        scope.launch { shortcuts.follow(config.id, repository) }
+        scope.launch { shortcuts.follow(config, repository) }
     }
 
     @Synchronized

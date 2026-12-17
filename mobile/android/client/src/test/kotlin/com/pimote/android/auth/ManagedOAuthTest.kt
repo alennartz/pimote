@@ -38,6 +38,7 @@ class ManagedOAuthTest {
     private val requests = mutableListOf<Request>()
     private val handoffs = mutableListOf<HttpUrl>()
     private var tokenResponse = { 200 to """{"access_token":"oauth:initial","refresh_token":"r1","expires_in":900}""" }
+    private var registration = 201 to """{"client_id":"app-id"}"""
     private var now = 1_000_000L
 
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -45,7 +46,7 @@ class ManagedOAuthTest {
         requests.add(request)
         val (status, body) = when (request.url.toString()) {
             "${server}.well-known/oauth-authorization-server" -> 200 to metadata.toString()
-            "$issuer/register" -> 201 to """{"client_id":"app-id"}"""
+            "$issuer/register" -> registration
             "$issuer/token" -> tokenResponse()
             else -> fail("Unexpected request")
         }
@@ -68,6 +69,15 @@ class ManagedOAuthTest {
 
     private suspend fun rejected(block: suspend () -> Unit): IllegalStateException =
         assertInstanceOf(IllegalStateException::class.java, runCatching { block() }.exceptionOrNull())
+
+    @Test fun `registration rejection identifies the callback without echoing provider details`() = runBlocking {
+        registration = 400 to """{"error":"invalid_redirect_uri","error_description":"private provider details"}"""
+        val error = rejected { login() }
+        assertTrue(error.message.orEmpty().contains(redirect))
+        assertFalse(error.message.orEmpty().contains("private provider details"))
+        assertTrue(handoffs.isEmpty())
+        assertFalse(oauth().isSignedIn())
+    }
 
     @Test fun `browser login binds the registered callback resource and S256 verifier, persists and signs out`() = runBlocking {
         assertFalse(oauth().isSignedIn())

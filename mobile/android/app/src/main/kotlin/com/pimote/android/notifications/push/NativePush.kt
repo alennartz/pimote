@@ -138,7 +138,7 @@ class NativePush(
             }
             // Credentials must not outlive removal just to retry a remote cleanup.
             if (original == null || endpoints.isEmpty()) return@launch
-            val server = PimotePushServer(original) {}
+            val server = PimotePushServer(original, context.pimoteContainer.access.client(original)) {}
             for (endpoint in endpoints) {
                 try {
                     server.unregister(endpoint)
@@ -158,7 +158,7 @@ class NativePush(
             val config = account(id) ?: return@withLock true
             val enabled = config.notifications && permitted()
             try {
-                val server = PimotePushServer(config) { state ->
+                val server = PimotePushServer(config, context.pimoteContainer.access.client(config)) { state ->
                     withContext(Dispatchers.Main) {
                         if (enabled && account(id) == config && permitted()) tray.reconcile(config, state)
                     }

@@ -11,7 +11,7 @@ import com.pimote.android.call.CallForegroundService
 import com.pimote.android.call.ProximityScreenLock
 import com.pimote.android.call.shouldHoldProximityLock
 import com.pimote.android.car.DriveHistory
-import com.pimote.android.net.AccessAuthInterceptor
+import com.pimote.android.net.PhoneAccess
 import com.pimote.android.notifications.NotificationTray
 import com.pimote.android.notifications.push.NativePush
 import com.pimote.android.session.NativeAccount
@@ -33,6 +33,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -44,28 +46,33 @@ class AppContainer(private val appContext: Context) {
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val settings: Settings = SettingsImpl(appContext, applicationScope)
 
+    internal val access = PhoneAccess(appContext, settings, applicationScope)
+    internal val watchSync = WatchSync(appContext, settings, access, applicationScope)
     val tray = NotificationTray(appContext)
     val nativePush = NativePush(appContext, settings, applicationScope, tray)
-    private val shortcuts = ShortcutsRunner(AndroidShortcutManagerFacade(appContext), settings)
+    private val shortcuts = ShortcutsRunner(AndroidShortcutManagerFacade(appContext), settings, access.signedIn)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    internal fun directory(selection: StateFlow<Settings.Config?>): kotlinx.coroutines.flow.Flow<NativeAccount?> = selection.transformLatest { config ->
-        if (config == null) {
-            emit(null)
-        } else {
-            account(config).use {
-                emit(it)
-                awaitCancellation()
+    internal fun directory(selection: StateFlow<Settings.Config?>): kotlinx.coroutines.flow.Flow<NativeAccount?> =
+        combine(selection, access.signedIn) { config, signedIn ->
+            config?.takeIf { it.hasRequiredGrant(signedIn) }
+        }.distinctUntilChanged().transformLatest { config ->
+            if (config == null) {
+                emit(null)
+            } else {
+                account(config).use {
+                    emit(it)
+                    awaitCancellation()
+                }
             }
         }
-    }
 
     internal fun account(config: Settings.Config) =
-        NativeAccount(appContext, config, applicationScope, shortcuts, ::pin)
+        NativeAccount(appContext, config, access.client(config), applicationScope, shortcuts, ::pin)
 
     private fun pin(account: NativeAccount, allowTakeover: Boolean): PinnedController? {
         val config = settings.pin(account.config.id) ?: return null
-        if (account.config != config || !account.retain()) {
+        if (account.config != config || !config.hasRequiredGrant(access.signedIn.value) || !account.retain()) {
             settings.unpin(config.id)
             return null
         }
@@ -194,7 +201,7 @@ class AppContainer(private val appContext: Context) {
         return SpeechmuxPeerImpl(
             factory,
             adm,
-            httpClient = AccessAuthInterceptor.client(config, signaling = true),
+            httpClient = access.client(config, signaling = true),
             preferredInputDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 callAudioRouter?.preferredInputDevice
             } else {

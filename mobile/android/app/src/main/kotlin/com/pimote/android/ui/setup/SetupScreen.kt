@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.app.NotificationManagerCompat
 import com.pimote.android.settings.Settings
+import com.pimote.android.net.PhoneAccess
 import com.pimote.android.settings.SettingsError
 import com.pimote.android.ui.components.PimoteButton
 import com.pimote.android.ui.components.PimoteButtonVariant
@@ -52,8 +53,14 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServerPicker(
+internal fun ServerPicker(
     settings: Settings,
+    access: PhoneAccess,
+    grants: Map<String, Boolean>,
+    signingIn: String?,
+    signIn: (Settings.Config) -> Unit,
+    watchStatus: String?,
+    syncWatch: () -> Unit,
     onOpen: (Settings.Config) -> Unit,
     onDrive: () -> Unit,
     onCalls: (Settings.Config) -> Unit,
@@ -66,34 +73,34 @@ fun ServerPicker(
     val failed by settings.loadFailed.collectAsState()
     val servers by settings.servers.collectAsState()
     val current by settings.current.collectAsState()
-    val driving by settings.driving.collectAsState()
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     val editing = servers.firstOrNull { it.id == editor }
     val adding = servers.isEmpty() || editor == ""
     val showEditor = !failed && loaded && (adding || editing != null)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val busy = saving || signingIn != null
 
     fun change(action: suspend () -> Unit) {
         if (busy) return
-        busy = true
+        saving = true
         scope.launch {
             try {
                 action()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val message = (e as? SettingsError)?.message ?: "Couldn’t save settings. Try again."
+                val message = (e as? SettingsError)?.message ?: "Couldn’t update this server. Try again."
                 scope.launch { snackbar.showSnackbar(message) }
             } finally {
-                busy = false
+                saving = false
             }
         }
     }
 
     val close: (() -> Unit)? = if (showEditor && servers.isNotEmpty()) ({ editor = null }) else null
-    BackHandler(enabled = close != null || busy) { if (!busy) close?.invoke() }
+    BackHandler(enabled = close != null || saving) { if (!busy) close?.invoke() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -122,37 +129,55 @@ fun ServerPicker(
                         blocked = editing != null && editing.id == blockedId,
                         onSave = { draft ->
                             change {
-                                settings.save(draft)
+                                val saved = settings.save(draft)
+                                if (editing?.oauth == true && !saved.oauth) access.clear(saved.id)
                                 editor = null
+                                if (saved.oauth && !saved.hasRequiredGrant(grants)) signIn(saved)
                             }
                         },
                         onRemove = { id ->
                             change {
                                 withContext(NonCancellable) {
                                     settings.remove(id)
+                                    access.clear(id)
                                 }
                                 editor = null
                             }
                         },
                     )
                     else -> {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             PimoteButton("Add server", onClick = { editor = "" }, enabled = !busy)
-                            TextButton(onClick = onDrive, enabled = !busy && driving != null) { Text("Drive") }
+                            TextButton(onClick = onDrive, enabled = !busy && current?.hasRequiredGrant(grants) == true) {
+                                Text("Drive")
+                            }
                         }
-                        Hint("Choose Open to browse or Calls to start a phone call. Drive and Android Auto use the driving default.")
-                        for (server in servers) {
+                        Hint("The server you choose here also applies to Android Auto and your watch.")
+                        for (server in servers.sortedByDescending { it.id == current?.id }) {
+                            val selected = current?.id == server.id
+                            val signedIn = grants[server.id] == true
                             ServerCard(
                                 server = server,
-                                selected = current?.id == server.id,
-                                driving = driving?.id == server.id,
+                                selected = selected,
                                 busy = busy,
                                 status = if (server.notifications) notificationStatus(server) else "",
                                 open = { onOpen(server) },
                                 calls = { onCalls(server) },
                                 browser = { onBrowser(server) },
                                 edit = { editor = server.id },
-                                setDriving = { change { settings.selectDriving(server.id) } },
+                                select = { change { settings.select(server.id) } },
+                                signedIn = signedIn,
+                                signingIn = signingIn == server.id,
+                                canChangeAccess = server.id != blockedId,
+                                signIn = { signIn(server) },
+                                signOut = {
+                                    change {
+                                        if (server.notifications) settings.setNotifications(server.id, false)
+                                        access.clear(server.id)
+                                    }
+                                },
+                                watchStatus = watchStatus,
+                                syncWatch = syncWatch,
                                 setAlerts = { enabled ->
                                     change {
                                         settings.setNotifications(server.id, enabled)
@@ -175,14 +200,20 @@ fun ServerPicker(
 private fun ServerCard(
     server: Settings.Config,
     selected: Boolean,
-    driving: Boolean,
     busy: Boolean,
     status: String,
     open: () -> Unit,
     calls: () -> Unit,
     browser: () -> Unit,
     edit: () -> Unit,
-    setDriving: () -> Unit,
+    select: () -> Unit,
+    signedIn: Boolean,
+    signingIn: Boolean,
+    canChangeAccess: Boolean,
+    signIn: () -> Unit,
+    signOut: () -> Unit,
+    watchStatus: String?,
+    syncWatch: () -> Unit,
     setAlerts: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -198,13 +229,37 @@ private fun ServerCard(
             if (server.accessClientId != null && server.accessClientSecret == null) {
                 Hint("Access secret unavailable. Edit this server to re-enter it.")
             }
+            val nativeReady = !server.oauth || signedIn
             FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
-                FilterChip(selected, onClick = open, enabled = !busy && secure, label = { Text("Open") })
-                TextButton(onClick = calls, enabled = !busy && secure) { Text("Calls") }
-                FilterChip(driving, onClick = setDriving, enabled = !busy && secure && !driving, label = {
-                    Text(if (driving) "Driving default" else "Use for driving")
-                })
+                FilterChip(selected, onClick = select, enabled = !busy && secure,
+                    label = { Text(if (selected) "Selected" else "Select") })
+                TextButton(onClick = open, enabled = !busy && secure) { Text("Open") }
+                TextButton(onClick = calls, enabled = !busy && secure && nativeReady) { Text("Calls") }
                 TextButton(onClick = browser, enabled = !busy) { Text("Open in browser") }
+            }
+            if (secure) {
+                val account = when {
+                    signingIn -> "Signing in…"
+                    server.oauth && signedIn -> "Signed in for calls and alerts"
+                    server.oauth -> "Sign in for calls, alerts and watch access"
+                    server.direct -> "Network access"
+                    else -> "Service token · Sign in to use this server on your watch"
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(account, Modifier.weight(1f), style = PimoteTheme.typography.bodyMedium)
+                    if (server.oauth && signedIn) {
+                        TextButton(onClick = signOut, enabled = !busy && canChangeAccess) { Text("Sign out") }
+                    } else {
+                        TextButton(onClick = signIn, enabled = !busy && canChangeAccess) { Text("Sign in") }
+                    }
+                }
+                if (selected && nativeReady && (server.oauth || server.direct)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(watchStatus ?: "Open Pimote on your watch to connect", Modifier.weight(1f),
+                            style = PimoteTheme.typography.bodyMedium)
+                        TextButton(onClick = syncWatch, enabled = !busy) { Text("Sync watch") }
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -214,7 +269,7 @@ private fun ServerCard(
                 Switch(
                     checked = server.notifications,
                     onCheckedChange = setAlerts,
-                    enabled = !busy && secure,
+                    enabled = !busy && secure && (nativeReady || server.notifications),
                     modifier = Modifier.semantics { contentDescription = "Notifications for ${server.label}, ${server.user}" },
                 )
             }

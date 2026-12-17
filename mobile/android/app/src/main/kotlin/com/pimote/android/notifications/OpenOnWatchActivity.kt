@@ -24,7 +24,7 @@ import okio.ByteString.Companion.encodeUtf8
 internal fun watchIntent(config: Settings.Config, key: AlertKey): Intent {
     val origin = config.pimoteOrigin.toHttpUrl().toString().trimEnd('/')
     val account = "$origin\n${config.user}".encodeUtf8().sha256().hex()
-    val uri = Uri.Builder().scheme("pimote").authority("session")
+    val uri = Uri.Builder().scheme("pimote-android").authority("session")
         .appendQueryParameter("account", account)
         .appendQueryParameter("sessionId", key.session)
         .appendQueryParameter("kind", key.reason)
@@ -58,7 +58,7 @@ class OpenOnWatchActivity : ComponentActivity() {
         // Omitting the node ID would broadcast to every connected watch.
         val nodes = Wearable.getNodeClient(applicationContext).connectedNodes
         val node = runInterruptible(Dispatchers.IO) { Tasks.await(nodes) }.singleOrNull() ?: return false
-        val target = pimoteContainer.tray.watchTarget(intent, settings.servers.value) ?: return false
+        val target = pimoteContainer.tray.watchTarget(intent, listOfNotNull(settings.current.value)) ?: return false
         val helper = RemoteActivityHelper(applicationContext, ContextCompat.getMainExecutor(this))
         val result = helper.startRemoteActivity(target, node.id)
         runInterruptible(Dispatchers.IO) { result.get() }
