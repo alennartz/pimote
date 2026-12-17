@@ -1,29 +1,26 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { BuiltInSettingsTab, GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
+  import { isConfigurationFile, type GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import UserSettings from '#lib/settings/UserSettings.svelte';
   import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
   import { appsStore } from '../stores/apps-store.svelte.js';
   import { AlertDialog } from 'bits-ui';
   import { Button } from '#lib/components/ui/button/index.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
-  import Bot from '@lucide/svelte/icons/bot';
   import BookText from '@lucide/svelte/icons/book-text';
-  import Braces from '@lucide/svelte/icons/braces';
   import Check from '@lucide/svelte/icons/check';
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import FileText from '@lucide/svelte/icons/file-text';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
-  import ListFilter from '@lucide/svelte/icons/list-filter';
   import Palette from '@lucide/svelte/icons/palette';
   import Plug from '@lucide/svelte/icons/plug';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
-  import Server from '@lucide/svelte/icons/server';
+  import Settings2 from '@lucide/svelte/icons/settings-2';
   import UserRound from '@lucide/svelte/icons/user-round';
-  import Users from '@lucide/svelte/icons/users';
   import SettingsNavigation, { type Pane, type PaneGroup } from '#lib/settings/SettingsNavigation.svelte';
   import SettingsForm from '#lib/settings/SettingsForm.svelte';
   import SettingsSource from '#lib/settings/SettingsSource.svelte';
-  import { readSettings, setSetting, type SettingValue } from '#lib/settings/document.js';
+  import { configurationDocuments, matchesConfiguration } from '#lib/settings/document.js';
   import AppearanceSettings from './AppearanceSettings.svelte';
   import AppsSection from './AppsSection.svelte';
   import IntegrationsSettings from './IntegrationsSettings.svelte';
@@ -39,146 +36,146 @@
     themeStore?: ThemeStore | null;
   } = $props();
 
-  let active = $derived(store.files.find((file) => file.path === store.activePath));
-  let userTabActive = $derived(store.activeBuiltInTab === 'user');
-  let appearanceTabActive = $derived(store.activeBuiltInTab === 'appearance' && themeStore !== null);
-  let appsTabActive = $derived(store.activeBuiltInTab === 'apps' && viewport === 'mobile' && serverCapabilities.apps);
-  const integrationsTabActive = $derived(store.activeBuiltInTab === 'integrations');
-  const readOnlyPane = $derived(appsTabActive || integrationsTabActive);
+  const mobile = $derived(viewport === 'mobile');
+  let detail = $state(false);
+  const index = $derived(mobile && !detail);
+  let query = $state('');
   let preferences = $state<ReturnType<typeof UserSettings>>();
   const userStatus = $derived(preferences?.status());
   const userDirty = $derived(userStatus?.dirty ?? false);
   let themeSaveError = $state<string | null>(null);
   let savingTheme = $state(false);
-  const mobile = $derived(viewport === 'mobile');
+  let saved = $state(false);
+
   const groups = $derived.by((): PaneGroup[] => {
-    const config: Pane[] = [];
-    const profile: Pane[] = [{ key: 'user', label: 'User', subtitle: 'Profile and session preferences', icon: UserRound, dirty: userDirty, select: () => selectTab('user') }];
-    const extra: Pane[] = [];
-    for (const file of store.files) {
-      const pane = {
-        key: file.path,
-        subtitle: file.path,
-        dirty: file.dirty,
-        select: () => {
-          cancelThemePreview();
-          void store.select(file.path);
-        },
-      };
-      if (file.kind === 'pimote') config.unshift({ ...pane, label: 'Pimote', icon: Server });
-      else if (file.kind === 'pi') config.unshift({ ...pane, label: 'Pi', icon: Bot });
-      else if (file.kind === 'instructions') config.push({ ...pane, label: 'Instructions', icon: BookText });
-      else extra.push({ ...pane, label: file.label, icon: FileText });
-    }
-    config.push({ key: 'integrations', label: 'Integrations', subtitle: 'Optional tools on this server', icon: Plug, select: () => selectTab('integrations') });
-    if (mobile && serverCapabilities.apps) config.push({ key: 'apps', label: 'Apps', subtitle: 'Web apps on this server', icon: LayoutGrid, select: () => selectTab('apps') });
+    const personal: Pane[] = [];
     if (themeStore)
-      profile.push({
-        key: 'appearance',
-        label: 'Appearance',
-        subtitle: 'Interface and code palette',
-        icon: Palette,
-        dirty: themeStore.isPreviewing,
-        select: () => selectTab('appearance'),
+      personal.push({ key: 'appearance', label: 'Appearance', subtitle: 'Color theme and editor', icon: Palette, theme: themeStore.activeTheme, dirty: themeStore.isPreviewing });
+    personal.push({
+      key: 'user',
+      label: 'User',
+      subtitle: 'Profile, session queue and live overview',
+      keywords: 'auto-advance delay park duration cost',
+      icon: UserRound,
+      dirty: userDirty,
+    });
+    const server: Pane[] = [];
+    const extra: Pane[] = [];
+    if (store.configurationFiles.length)
+      server.push({
+        key: 'configuration',
+        label: 'Configuration',
+        subtitle: 'Models, workspaces and server defaults',
+        keywords: 'Pimote Pi JSON',
+        icon: Settings2,
+        dirty: store.configurationFiles.some((file) => file.dirty),
       });
+    for (const file of store.files) {
+      if (isConfigurationFile(file)) continue;
+      const instructions = file.kind === 'instructions';
+      const entries = instructions ? server : extra;
+      entries.push({
+        key: file.path,
+        label: instructions ? 'Instructions' : file.label,
+        subtitle: instructions ? 'Global AGENTS.md' : file.path,
+        icon: instructions ? BookText : FileText,
+        dirty: file.dirty,
+      });
+    }
+    server.push({ key: 'integrations', label: 'Integrations', subtitle: 'Connected tools', icon: Plug });
+    if (mobile && serverCapabilities.apps) server.push({ key: 'apps', label: 'Apps', subtitle: 'Web apps on this server', icon: LayoutGrid });
     return [
-      { label: 'Configuration', panes: config },
-      { label: 'Personal', panes: profile },
-      { label: 'Other files', panes: extra, secondary: true },
+      { label: 'Personal', panes: personal },
+      { label: 'Server', panes: server },
+      { label: 'Other files', panes: extra },
     ];
   });
-  const activePane = $derived(groups.flatMap((group) => group.panes).find((pane) => pane.key === (store.activePath ?? store.activeBuiltInTab)));
-  const settings = $derived(
-    active?.loaded && (active.kind === 'pi' || active.kind === 'pimote') ? readSettings(active.kind, !active.exists && !active.dirty ? '{}' : active.draft) : null,
-  );
-  const formOpen = $derived(settings && !settings.error && !active?.showJson);
-  const validation = $derived(settings?.error ?? (formOpen ? settings?.validation : undefined));
-  const error = $derived(appearanceTabActive ? themeSaveError : (active?.error ?? validation ?? store.error));
-  const saving = $derived(userTabActive ? userStatus?.saving : appearanceTabActive ? savingTheme : active?.saving);
-  const saveDisabled = $derived(
-    saving || (appearanceTabActive ? themeStore?.saveDisabled : userTabActive ? !userStatus?.canSave : !active?.loaded || !active.dirty || !!validation),
-  );
-  let savedPath = $state<string | null>(null);
 
-  function selectTab(tab: BuiltInSettingsTab) {
-    if (tab !== 'appearance') cancelThemePreview();
-    store.selectBuiltInTab(tab);
+  const active = $derived(store.files.find((file) => file.path === store.activePath));
+  const key = $derived(index ? null : active && isConfigurationFile(active) ? 'configuration' : (store.activePath ?? store.activeBuiltInTab));
+  const current = $derived(groups.flatMap((group) => group.panes).find((pane) => pane.key === key));
+  const files = $derived(key === 'configuration' ? store.configurationFiles : !index && active ? [active] : []);
+  const documents = $derived(key === 'configuration' ? configurationDocuments(store.configurationFiles) : []);
+  const invalid = $derived(documents.find((doc) => doc.file.dirty && (doc.error || doc.validation)));
+  const failed = $derived(files.find((file) => file.error));
+  const fileError = $derived(failed ? `${failed.label}: ${failed.error}` : invalid ? `${invalid.file.label}: ${invalid.error ?? invalid.validation}` : null);
+  const error = $derived(key === 'appearance' ? themeSaveError : (fileError ?? store.error));
+  const saving = $derived(savingTheme || !!userStatus?.saving || store.files.some((file) => file.saving));
+  const dirty = $derived(files.filter((file) => file.dirty));
+  const saveDisabled = $derived(
+    saving || (key === 'appearance' ? themeStore?.saveDisabled : key === 'user' ? !userStatus?.canSave : !dirty.length || !!invalid || files.some((file) => !file.loaded)),
+  );
+
+  function cancelPreview() {
+    themeStore?.cancel();
+    themeSaveError = null;
+  }
+
+  function select(pane: Pane) {
+    if (key === 'appearance' && pane.key !== 'appearance') cancelPreview();
+    if (pane.key !== 'configuration' || !matchesConfiguration(query)) query = '';
+    detail = true;
+    saved = false;
+    const next = pane.key;
+    if (next === 'configuration') void store.select(store.configurationFiles[0].path);
+    else if (next === 'user' || next === 'appearance' || next === 'integrations' || next === 'apps') store.selectBuiltInTab(next);
+    else void store.select(next);
+  }
+
+  function back() {
+    if (key === 'appearance') cancelPreview();
+    query = '';
+    detail = false;
+    saved = false;
   }
 
   function requestClose() {
     if (!saving) store.close(userDirty);
   }
 
-  function changeView(json: boolean) {
-    if (active) active.showJson = json;
-  }
-
-  function editSetting(key: string, value: SettingValue, provider?: string) {
-    if (!active || !formOpen) return;
-    const next = setSetting(active.draft, key, value);
-    store.edit(active.path, provider ? setSetting(next, 'defaultProvider', provider) : next);
-  }
-
   async function save() {
     if (saveDisabled || store.discardConfirmation) return;
-    if (userTabActive) return preferences?.save();
-    if (appearanceTabActive) return saveTheme();
-    const file = active;
-    if (file && (await store.save(file.path))) savedPath = file.path;
+    if (key === 'user') return preferences?.save();
+    if (key === 'appearance' && themeStore) {
+      themeSaveError = null;
+      savingTheme = true;
+      try {
+        await themeStore.save();
+      } catch (error) {
+        themeSaveError = error instanceof Error ? error.message : String(error);
+        return;
+      } finally {
+        savingTheme = false;
+      }
+    } else {
+      const results = await Promise.all(dirty.map((file) => store.save(file.path)));
+      if (!results.every(Boolean) || dirty.length) return;
+      saved = true;
+    }
+    if (mobile) back();
   }
 
   $effect(() => {
-    if (!store.open || active?.dirty || active?.path !== savedPath) savedPath = null;
-  });
-
-  $effect(() => {
-    if (!store.open) cancelThemePreview();
-  });
-
-  $effect(() => {
-    if ((store.activeBuiltInTab === 'appearance' && !appearanceTabActive) || (store.activeBuiltInTab === 'apps' && !appsTabActive)) {
-      void untrack(() => store.select(null));
+    if (!store.open) {
+      detail = false;
+      query = '';
+      saved = false;
+      untrack(cancelPreview);
     }
   });
-
   $effect(() => {
-    if (appsTabActive) void untrack(() => appsStore.ensureLoaded());
-  });
-
-  function cancelThemePreview(): void {
-    themeStore?.cancel();
-    themeSaveError = null;
-  }
-
-  async function saveTheme(): Promise<void> {
-    if (!themeStore) return;
-    themeSaveError = null;
-    savingTheme = true;
-    try {
-      await themeStore.save();
-    } catch (error) {
-      themeSaveError = error instanceof Error ? error.message : String(error);
-    } finally {
-      savingTheme = false;
+    if (key === 'apps' && current) void untrack(() => appsStore.ensureLoaded());
+    if ((key === 'appearance' || key === 'apps') && !current) {
+      if (mobile) detail = false;
+      else void untrack(() => store.select(null));
     }
-  }
+  });
 </script>
 
-{#snippet modePicker()}
-  <div role="group" aria-label="Edit mode" class="mode-picker">
-    <button type="button" aria-pressed={!!formOpen} disabled={!!settings?.error} onclick={() => changeView(false)}>
-      <ListFilter class="size-3.5" />Form
-    </button>
-    <button type="button" aria-pressed={!formOpen} onclick={() => changeView(true)}>
-      <Braces class="size-3.5" />JSON
-    </button>
-  </div>
-{/snippet}
-
 {#snippet saveButton()}
-  {#if !readOnlyPane}
+  {#if key !== 'integrations' && key !== 'apps'}
     <Button class="min-w-[4.5rem] max-md:min-h-11 md:h-9" disabled={saveDisabled} onclick={save}>
-      {saving ? 'Saving…' : appearanceTabActive ? 'Save theme' : 'Save'}
+      {saving ? 'Saving…' : key === 'appearance' && !mobile ? 'Save theme' : 'Save'}
     </Button>
   {/if}
 {/snippet}
@@ -186,20 +183,25 @@
 {#snippet status()}
   {#if error}
     <p role="alert" class="text-destructive min-w-0 text-xs break-words">{error}</p>
-  {:else if active?.loaded && !active.exists}
-    <p role="status" class="text-muted-foreground text-xs">New file. It will be created on save.</p>
-  {:else if activePane?.dirty}
-    <span class="text-muted-foreground flex min-w-0 items-center gap-2 text-xs" role="status">
-      <span class="bg-status-reconnecting size-1.5 shrink-0 rounded-full"></span>Unsaved changes
-    </span>
-  {:else if active && savedPath === active.path}
+  {:else if saved && !dirty.length}
     <span role="status" class="text-status-connected flex items-center gap-1.5 text-xs"><Check class="size-4" />Saved</span>
-  {:else if active?.loaded}
-    <span class="text-muted-foreground flex items-center gap-2 text-xs"><Users class="size-4" />Shared across profiles</span>
+  {:else if current?.dirty}
+    <span role="status" class="text-muted-foreground text-xs">Unsaved changes</span>
+  {:else if files.some((file) => file.loaded && !file.exists)}
+    <span role="status" class="text-muted-foreground text-xs">New files are created when you save edits.</span>
   {/if}
-  {#if active?.dirty}
-    <Button size="sm" variant="ghost" disabled={active.saving} class="text-muted-foreground ml-auto max-md:min-h-11 md:ml-1" onclick={() => active && store.revert(active.path)}>
-      <RotateCcw /> Revert
+  {#if dirty.length}
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={saving}
+      class="text-muted-foreground max-md:ml-auto max-md:min-h-11"
+      onclick={() => {
+        for (const file of dirty) store.revert(file.path);
+        saved = false;
+      }}
+    >
+      <RotateCcw />Revert
     </Button>
   {/if}
 {/snippet}
@@ -215,7 +217,9 @@
     class="flex h-dvh max-h-dvh w-screen max-w-none gap-0 overflow-hidden rounded-none p-0 shadow-2xl sm:max-w-none md:h-[min(88dvh,860px)] md:w-[min(94vw,1080px)] md:rounded-2xl"
     onEscapeKeydown={(event) => {
       event.preventDefault();
-      requestClose();
+      if (saving) return;
+      if (mobile && !index) back();
+      else requestClose();
     }}
     onInteractOutside={(event) => {
       event.preventDefault();
@@ -229,90 +233,72 @@
     }}
   >
     <Dialog.Title class="sr-only">Settings</Dialog.Title>
-    <Dialog.Description class="sr-only">Save changes to each settings file separately.</Dialog.Description>
+    <Dialog.Description class="sr-only">Manage your profile and server settings.</Dialog.Description>
     <div class="settings">
       {#if !mobile}
-        <SettingsNavigation {groups} current={activePane} {mobile} />
+        <SettingsNavigation {groups} {current} {mobile} bind:query {select} disabled={saving} />
       {/if}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {#if mobile}
-          <header class="mobile-header" class:border-b={!formOpen}>
-            <div class="flex min-h-11 items-center justify-between gap-1 px-2">
-              <Button variant="ghost" class="min-h-11 px-2" disabled={saving} onclick={requestClose}>Close</Button>
-              <SettingsNavigation {groups} current={activePane} {mobile} />
-              {@render saveButton()}
-            </div>
-            {#if active}
-              <div class="flex min-h-11 items-center justify-between gap-2 px-(--settings-pad)">
-                {#if active.dirty}
-                  <Button variant="ghost" disabled={active.saving} class="text-muted-foreground -ml-2 min-h-11" onclick={() => active && store.revert(active.path)}>
-                    <RotateCcw /> Revert
-                  </Button>
-                {:else if savedPath === active.path}
-                  <span role="status" class="text-status-connected flex items-center gap-1.5 text-xs"><Check class="size-4" />Saved</span>
-                {:else}
-                  <span class="path" title={active.path}><bdi dir="ltr">{settings ? active.label : active.path}</bdi></span>
-                {/if}
-                {#if settings}{@render modePicker()}{/if}
+          <header class="mobile-header border-b">
+            <div class="grid min-h-11 grid-cols-[1fr_auto_1fr] items-center gap-1 px-2">
+              {#if index}<span></span>{:else}<Button variant="ghost" class="min-h-11 gap-0 justify-self-start px-1" disabled={saving} onclick={back}>
+                  <ChevronLeft />Settings
+                </Button>{/if}
+              <h2 class="max-w-[43vw] truncate font-semibold">{current?.label ?? 'Settings'}</h2>
+              <div class="justify-self-end">
+                {#if index}<Button variant="ghost" class="min-h-11 px-2" disabled={saving} onclick={requestClose}>Done</Button>{:else}{@render saveButton()}{/if}
               </div>
-            {/if}
-            {#if error}
-              <p role="alert" class="text-destructive px-(--settings-pad) py-1 text-xs break-words">{error}</p>
-            {:else if active?.loaded && !active.exists}
-              <p role="status" class="text-muted-foreground px-(--settings-pad) py-1 text-xs">New file. It will be created on save.</p>
-            {/if}
+            </div>
+            {#if error || dirty.length}<div class="flex items-center gap-2 px-(--settings-pad) py-1">{@render status()}</div>{/if}
           </header>
         {:else}
-          <header class="page-header" class:border-b={!formOpen}>
+          <header class="page-header border-b">
             <div class="min-w-0 flex-1">
-              <h2 class="truncate text-xl font-semibold tracking-tight">{activePane?.label ?? 'Settings'}</h2>
-              {#if activePane}<div class="text-muted-foreground mt-0.5 truncate text-[0.8rem]" class:path={!!active} title={activePane.subtitle}>
-                  <bdi dir="ltr">{activePane.subtitle}</bdi>
+              <h2 class="truncate text-xl font-semibold tracking-tight">{current?.label ?? 'Settings'}</h2>
+              {#if current}<div class="text-muted-foreground mt-0.5 truncate text-[0.8rem]" title={active && key !== 'configuration' ? active.path : current.subtitle}>
+                  {active && key !== 'configuration' ? active.path : current.subtitle}
                 </div>{/if}
             </div>
-            {#if settings}{@render modePicker()}{/if}
           </header>
         {/if}
-
         <UserSettings
           bind:this={preferences}
-          active={userTabActive}
+          active={key === 'user'}
           oncomplete={() => {
-            if (!store.hasDirtyDrafts()) store.close();
+            if (mobile) back();
+            else if (!store.hasDirtyDrafts()) store.close();
           }}
         />
-        {#if appearanceTabActive && themeStore}
+        {#if index}
+          <SettingsNavigation {groups} {mobile} bind:query {select} disabled={saving} />
+        {:else if key === 'appearance' && themeStore}
           <AppearanceSettings store={themeStore} {viewport} embedded />
-        {:else if integrationsTabActive}
+        {:else if key === 'integrations'}
           <IntegrationsSettings dirty={store.hasDirtyDrafts() || userDirty} onopen={() => store.close()} />
-        {:else if appsTabActive}
+        {:else if key === 'apps'}
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6"><AppsSection /></div>
-        {:else if active?.loaded}
-          {#key active.path}
-            {#if settings && formOpen}
-              <SettingsForm sections={settings.sections} label={activePane?.label ?? ''} {themeStore} models={store.models} edit={editSetting} showJson={() => changeView(true)} />
-            {:else}
-              <SettingsSource file={active} {store} {mobile} />
-            {/if}
-          {/key}
-        {:else if !userTabActive}
+        {:else if files.length && files.every((file) => file.loaded)}
+          {#if key === 'configuration'}
+            <SettingsForm {documents} {store} {themeStore} {mobile} bind:query />
+          {:else if active}
+            {#key active.path}<SettingsSource file={active} {store} {mobile} />{/key}
+          {/if}
+        {:else if key !== 'user'}
           <div class="text-muted-foreground m-auto flex flex-col items-center gap-3">
-            {#if active?.error || store.error}
+            {#if failed || store.error}
               Couldn't load settings.
-              {#if active}<Button variant="outline" onclick={() => active && store.select(active.path)}>Try again</Button>{/if}
-            {:else if store.loading || active?.loading}
-              Loading settings…
-            {:else}
-              No settings files available.
-            {/if}
+              {#if failed}<Button variant="outline" onclick={() => store.select(failed.path)}>Try again</Button>{/if}
+            {:else if store.loading || files.some((file) => file.loading)}Loading settings…{:else}No settings files available.{/if}
           </div>
         {/if}
-
         {#if !mobile}
           <footer>
             {@render status()}
             <div class="ml-auto flex items-center gap-2">
-              <Button type="button" variant="outline" class="h-9 px-4" disabled={saving} onclick={requestClose}>{readOnlyPane ? 'Close' : 'Cancel'}</Button>
+              <Button type="button" variant="outline" class="h-9 px-4" disabled={saving} onclick={requestClose}>
+                {key === 'apps' || key === 'integrations' ? 'Close' : 'Cancel'}
+              </Button>
               {@render saveButton()}
             </div>
           </footer>
@@ -375,53 +361,6 @@
     flex: none;
     padding: max(env(safe-area-inset-top), 6px) 0 10px;
   }
-  .path {
-    min-width: 0;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    direction: rtl;
-    text-align: left;
-  }
-  .mode-picker {
-    display: flex;
-    flex: none;
-    gap: 2px;
-    padding: 3px;
-    background: var(--settings-well);
-    border: 1px solid var(--border);
-    border-radius: 11px;
-  }
-  .mode-picker button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 29px;
-    padding-inline: 11px;
-    cursor: pointer;
-    border-radius: 7px;
-    color: var(--settings-quiet);
-    font-size: 0.8rem;
-    font-weight: 510;
-  }
-  .mode-picker button:hover {
-    color: var(--foreground);
-  }
-  .mode-picker button:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-  .mode-picker button[aria-pressed='true'] {
-    background: var(--card);
-    color: var(--card-foreground);
-    box-shadow:
-      0 1px 3px color-mix(in oklab, var(--foreground) 10%, transparent),
-      0 0 0 1px var(--border);
-  }
   footer {
     border-top: 1px solid var(--border);
     padding-block: 13px;
@@ -429,10 +368,6 @@
   @media (width < 768px) {
     .settings {
       --settings-pad: 14px;
-    }
-    .mode-picker button {
-      min-height: 36px;
-      padding-inline: 8px;
     }
   }
 </style>

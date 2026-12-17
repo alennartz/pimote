@@ -20,7 +20,6 @@ export type Scalar = string | number | boolean;
 export interface Option {
   value: Scalar;
   label: string;
-  swatch?: string;
 }
 
 interface BaseField {
@@ -80,7 +79,7 @@ const pimote: Array<Section> = [
     title: 'Workspaces',
     icon: FolderOpen,
     fields: [
-      list('roots', 'Scan roots', 'Directories Pimote searches for workspaces.', 'root', '/srv/repos'),
+      list('roots', 'Scan roots', 'Directories Pimote searches for workspaces.', 'scan root', '/srv/repos'),
       { ...text('managerRoot', 'Manager root', 'Dedicated working directory for Manager.', 'State directory / manager'), restart: true },
     ],
   },

@@ -11,9 +11,12 @@ export interface GlobalSettingsDraft extends GlobalSettingsFile {
   loaded: boolean;
   loading: boolean;
   saving: boolean;
-  showJson: boolean;
   dirty: boolean;
   error: string | null;
+}
+
+export function isConfigurationFile(file: GlobalSettingsDraft): file is GlobalSettingsDraft & { kind: 'pi' | 'pimote' } {
+  return file.kind === 'pi' || file.kind === 'pimote';
 }
 
 export type SettingsModel = NonNullable<GetGlobalSettingsResponseData['models']>[number];
@@ -30,7 +33,6 @@ function createDraft(file: GlobalSettingsFile): GlobalSettingsDraft {
     loaded: false,
     loading: false,
     saving: false,
-    showJson: false,
     dirty: false,
     error: null,
   };
@@ -143,7 +145,11 @@ export class GlobalSettingsStore {
     }
   }
 
-  /** Select a settings file and load it on first selection. Prefer Pimote on first open. */
+  get configurationFiles() {
+    return this.files.filter(isConfigurationFile);
+  }
+
+  /** Configuration shares one page, but each file retains its own draft and baseline. */
   async select(requestedPath: string | null): Promise<void> {
     if (!this.open) {
       return;
@@ -156,8 +162,13 @@ export class GlobalSettingsStore {
       return;
     }
 
+    this.#tab = { path: entry.path };
+    const files = isConfigurationFile(entry) ? this.configurationFiles : [entry];
+    await Promise.all(files.map((file) => this.ensureLoaded(file)));
+  }
+
+  private async ensureLoaded(entry: GlobalSettingsDraft): Promise<void> {
     const { path } = entry;
-    this.#tab = { path };
     if (entry.loaded) {
       return;
     }

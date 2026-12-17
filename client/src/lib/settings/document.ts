@@ -2,6 +2,7 @@ import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree } from 
 import type { Node, ParseError } from 'jsonc-parser';
 import { isObject } from '#lib/wire-guards.js';
 import { settingsSections } from './fields.js';
+import type { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
 import type { Field, Scalar } from './fields.js';
 
 export type SettingValue = Scalar | Array<string> | undefined;
@@ -101,6 +102,32 @@ export function readSettings(kind: keyof typeof settingsSections, source: string
   const sections = root ? settingsSections[kind].map(({ title, icon, fields }) => ({ title, icon, settings: fields.map((field) => readSetting(root, field)) })) : [];
   const invalid = sections.flatMap((section) => section.settings).find((setting) => setting.error);
   return { sections, error, validation: invalid ? `${invalid.field.label}: ${invalid.error}` : undefined };
+}
+
+export function configurationDocuments(files: GlobalSettingsStore['configurationFiles']) {
+  return files
+    .filter((file) => file.loaded)
+    .map((file) => ({
+      file,
+      ...readSettings(file.kind, !file.exists && !file.dirty ? '{}' : file.draft),
+    }));
+}
+
+export function matchesSearch(query: string, text: string) {
+  const haystack = text.toLowerCase();
+  return query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => haystack.includes(word));
+}
+
+export function matchesField(query: string, title: string, field: Field) {
+  return matchesSearch(query, `${title} ${field.key} ${field.label} ${field.hint}`);
+}
+
+export function matchesConfiguration(query: string) {
+  return Object.values(settingsSections).some((sections) => sections.some(({ title, fields }) => fields.some((field) => matchesField(query, title, field))));
 }
 
 /** Patch just the edited path. Unrelated values (including numbers beyond JS precision) stay in the source. */

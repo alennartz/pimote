@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type Settings from '@lucide/svelte/icons/settings';
+  import type { ResolvedTheme } from '@pimote/shared';
 
   export interface Pane {
     key: string;
@@ -7,168 +8,149 @@
     subtitle: string;
     icon: typeof Settings;
     dirty?: boolean;
-    select: () => void;
+    theme?: ResolvedTheme | null;
+    keywords?: string;
   }
   export interface PaneGroup {
     label: string;
     panes: Pane[];
-    secondary?: boolean;
   }
 </script>
 
 <script lang="ts">
-  import { Tabs } from 'bits-ui';
-  import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
-  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import Search from '@lucide/svelte/icons/search';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import Check from '@lucide/svelte/icons/check';
-  import * as Menu from '#lib/components/ui/dropdown-menu/index.js';
+  import ThemePreview from './ThemePreview.svelte';
+  import { matchesConfiguration, matchesSearch } from './document.js';
 
-  let { mobile, groups, current }: { mobile: boolean; groups: PaneGroup[]; current?: Pane } = $props();
-  let expanded = $state(false);
-  const extraActive = $derived(groups.some((group) => group.secondary && group.panes.some((pane) => pane.key === current?.key)));
-  $effect(() => {
-    if (extraActive) expanded = true;
-  });
+  let {
+    mobile,
+    groups,
+    current,
+    query = $bindable(),
+    select,
+    disabled,
+  }: {
+    mobile: boolean;
+    groups: PaneGroup[];
+    current?: Pane;
+    query: string;
+    select: (pane: Pane) => void;
+    disabled: boolean;
+  } = $props();
+
+  const visible = $derived(
+    groups
+      .map((group) => ({
+        ...group,
+        panes: group.panes.filter(
+          (pane) => matchesSearch(query, `${group.label} ${pane.label} ${pane.subtitle} ${pane.keywords ?? ''}`) || (pane.key === 'configuration' && matchesConfiguration(query)),
+        ),
+      }))
+      .filter((group) => group.panes.length),
+  );
 </script>
 
-{#snippet marker()}
-  <span class="bg-status-reconnecting size-1.5 shrink-0 rounded-full"><span class="sr-only">Unsaved changes</span></span>
-{/snippet}
-
-{#snippet entry(pane: Pane)}
-  <pane.icon class="size-4 shrink-0" />
-  <span class="min-w-0 truncate">{pane.label}</span>
-  {#if pane.dirty}{@render marker()}{/if}
-{/snippet}
-
-{#if mobile}
-  <Menu.Root>
-    <Menu.Trigger
-      type="button"
-      class="hover:bg-surface-hover flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-lg px-2 text-base font-semibold"
-      aria-label={`Settings pane: ${current?.label ?? 'Settings'}${current?.dirty ? ', unsaved changes' : ''}`}
-    >
-      {#if current}{@render entry(current)}{:else}Settings{/if}
-      <ChevronDown class="text-muted-foreground size-4 shrink-0" />
-    </Menu.Trigger>
-    <Menu.Content align="center" class="max-h-[min(74dvh,var(--bits-dropdown-menu-content-available-height))] w-[min(20rem,92vw)] overscroll-contain">
-      {#each groups as group (group.label)}
-        {#if group.panes.length}
-          <Menu.Label>{group.label}</Menu.Label>
-          {#each group.panes as pane (pane.key)}
-            <Menu.Item onclick={pane.select} aria-current={current?.key === pane.key ? 'page' : undefined} class="gap-3">
-              {@render entry(pane)}
-              {#if current?.key === pane.key}<Check class="text-primary ml-auto size-4" />{/if}
-            </Menu.Item>
-          {/each}
-        {/if}
+<nav class:mobile aria-label="Settings pages">
+  {#if !mobile}<h2>Settings</h2>{/if}
+  <label class="search">
+    <Search class="size-4 shrink-0" />
+    <input class="text-foreground min-w-0 flex-1 outline-none" type="search" aria-label="Search settings" placeholder="Search settings" autocomplete="off" bind:value={query} />
+  </label>
+  {#each visible as group (group.label)}
+    <h3>{group.label}</h3>
+    <div class="group-list">
+      {#each group.panes as pane (pane.key)}
+        <button type="button" aria-label={pane.label} aria-current={!mobile && current?.key === pane.key ? 'page' : undefined} {disabled} onclick={() => select(pane)}>
+          <pane.icon class="text-status-active size-[1.125rem] shrink-0" />
+          <span class="min-w-0 flex-1">
+            <span class="flex items-center gap-2 font-medium">
+              <span class="truncate">{pane.label}</span>
+              {#if pane.dirty}<span class="bg-status-reconnecting size-1.5 shrink-0 rounded-full"><span class="sr-only">Unsaved changes</span></span>{/if}
+            </span>
+            <span class="text-muted-foreground mt-0.5 block text-xs break-words">{pane.theme?.name ?? pane.subtitle}</span>
+          </span>
+          {#if pane.theme}<span class="w-20 shrink-0"><ThemePreview theme={pane.theme} /></span>{/if}
+          {#if mobile}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}
+        </button>
       {/each}
-    </Menu.Content>
-  </Menu.Root>
-{:else}
-  <aside>
-    <div class="heading"><SlidersHorizontal class="size-[1.125rem]" />Settings</div>
-    <Tabs.Root
-      orientation="vertical"
-      activationMode="manual"
-      value={current?.key ?? ''}
-      onValueChange={(value) =>
-        groups
-          .flatMap((group) => group.panes)
-          .find((pane) => pane.key === value)
-          ?.select()}
-    >
-      <Tabs.List class="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1" aria-label="Settings files">
-        {#each groups as group (group.label)}
-          {#if group.panes.length}
-            {#if group.secondary}
-              <button type="button" class="group-title hover:text-foreground" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-                {group.label} <span class="text-xs font-normal tabular-nums">{group.panes.length}</span>
-                {#if group.panes.some((pane) => pane.dirty) && !expanded}{@render marker()}{/if}
-                <ChevronRight class="ml-auto size-3.5 {expanded ? 'rotate-90' : ''}" />
-              </button>
-            {:else}
-              <span class="group-title">{group.label}</span>
-            {/if}
-            {#if !group.secondary || expanded}
-              {#each group.panes as pane (pane.key)}
-                <Tabs.Trigger type="button" value={pane.key} title={pane.subtitle} class="pane" data-extra={group.secondary || undefined}>
-                  {@render entry(pane)}
-                </Tabs.Trigger>
-              {/each}
-            {/if}
-          {/if}
-        {/each}
-      </Tabs.List>
-    </Tabs.Root>
-  </aside>
-{/if}
+    </div>
+  {:else}
+    <p class="text-muted-foreground py-6 text-center text-sm">No matching settings</p>
+  {/each}
+</nav>
 
 <style>
-  aside {
+  nav {
     flex: none;
-    width: clamp(12rem, 21vw, 14rem);
-    padding: 0 14px 24px;
+    min-height: 0;
+    width: clamp(15rem, 28vw, 18rem);
+    padding: 18px 14px 24px;
     border-right: 1px solid var(--border);
     background: var(--settings-well);
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
+    font-size: 0.875rem;
   }
-  .heading {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 24px 11px 12px;
-    font-weight: 630;
-    font-size: 1.125rem;
-    letter-spacing: -0.03em;
+  .mobile {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    padding-top: 14px;
+    font-size: 0.9375rem;
   }
-  .group-title {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    margin-top: 14px;
-    padding: 6px 11px;
-    color: var(--muted-foreground);
-    font-size: 0.675rem;
-    line-height: 1rem;
+  h2 {
+    font-size: 1.2rem;
     font-weight: 620;
-    letter-spacing: 0.065em;
-    text-transform: uppercase;
+    margin: 0 4px 14px;
   }
-  button.group-title {
-    cursor: pointer;
-  }
-  aside :global(.pane) {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 9px;
-    color: color-mix(in oklab, var(--foreground) 82%, var(--background));
-    font-weight: 480;
-    text-align: left;
-    cursor: pointer;
-    transition: background 130ms;
-  }
-  aside :global(.pane[data-extra]) {
-    font-size: 0.8125rem;
-  }
-  aside :global(.pane svg) {
+  h3 {
+    margin: 20px 4px 7px;
+    font-size: 0.8rem;
+    font-weight: 550;
     color: var(--settings-quiet);
   }
-  aside :global(.pane:hover) {
+  .search,
+  button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 12px;
+  }
+  .search {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding-block: 8px;
+    color: var(--settings-quiet);
+  }
+  .mobile .search {
+    font-size: 1rem;
+    min-height: 44px;
+  }
+  .search:focus-within {
+    outline: 2px solid var(--ring);
+  }
+  .group-list {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  button {
+    text-align: left;
+    cursor: pointer;
+    outline-offset: -3px;
+  }
+  button + button {
+    border-top: 1px solid var(--border);
+  }
+  button:hover {
     background: var(--surface-hover);
   }
-  aside :global(.pane[data-state='active']) {
-    color: var(--foreground);
-    font-weight: 600;
-    background: color-mix(in oklab, var(--primary) 10%, var(--card));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 16%, transparent);
-  }
-  aside :global(.pane[data-state='active'] svg) {
-    color: var(--primary);
+  button[aria-current] {
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
   }
 </style>

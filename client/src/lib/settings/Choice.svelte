@@ -25,10 +25,6 @@
   }
 </script>
 
-{#snippet swatch(color: string)}
-  <span class="border-foreground/20 size-3.5 shrink-0 rounded-full border" style:background={color}></span>
-{/snippet}
-
 <Select.Root type="single" value={String(value)} {items} allowDeselect={false} onValueChange={select}>
   <Select.Trigger
     type="button"
@@ -36,7 +32,6 @@
     title={String(value)}
     class="bg-background border-input hover:border-muted-foreground/55 focus-visible:ring-ring data-[state=open]:border-ring flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-3 text-left text-[0.84rem] transition-colors outline-none focus-visible:ring-2 max-md:min-h-11"
   >
-    {#if selected?.swatch}{@render swatch(selected.swatch)}{/if}
     <span class="min-w-0 flex-1 truncate">{selected?.label ?? value}</span>
     <ChevronDown class="text-muted-foreground size-4 shrink-0" />
   </Select.Trigger>
@@ -53,7 +48,6 @@
             label={option.label}
             class="data-highlighted:bg-surface-hover flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-sm outline-none select-none max-md:min-h-11"
           >
-            {#if option.swatch}{@render swatch(option.swatch)}{/if}
             <span class="flex-1">{option.label}</span>
             {#if option.value === value}<Check class="text-primary size-4" />{/if}
           </Select.Item>

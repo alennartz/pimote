@@ -1,17 +1,16 @@
 # Settings and configuration
 
-Open **Settings** and choose a pane in the sidebar. On a phone, tap the pane name at the top.
+Open **Settings** and choose a page. On a phone, tap **‹ Settings** to return to the list and **Done** to close it. On desktop, use the sidebar.
 
-- **Pimote** edits the server’s native `config.json`, including scan roots, session defaults, voice and Apps.
-- **Pi** edits the agent directory’s `settings.json`, including the default provider, model, thinking level, tools and context limits.
-- **Instructions** edits the global `AGENTS.md`. **Other files** contains files added by configuration or extensions.
-- **User** and **Appearance** change your profile preferences. To override the server theme just for your profile, use [Appearance](themes.md).
+- **Appearance** previews [themes](themes.md) for your profile. **User** changes your profile and session preferences.
+- **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
+- **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.
 
-In **Pimote** or **Pi**, search by label or JSON key, or choose a section. Pick from the available models or type an ID if it isn’t listed. The reset arrow removes an explicit value so the default applies again. Switch between **Form** and **JSON** without losing edits. Use JSON for advanced values such as per-model overrides or packages with resource filters. If a file isn’t a valid JSON object, correct it in JSON before switching to the form.
+Choose a model or type an ID if it isn’t listed. The reset arrow removes an explicit value so the default applies again. **Edit advanced settings in JSON** opens the original files for values such as per-model overrides or packages with resource filters. The form and JSON editors share the same drafts.
 
-**Save** writes only the current file. Changes to other files stay in the dialog, marked with a dot. **Revert** restores the last saved version of the current file.
+**Save** writes the edited files on the current page. If one write fails, correct the error and save again. Files already saved aren’t rewritten. **Revert** restores the last saved versions on that page. Other pages keep their drafts, marked with a dot.
 
-To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, edit **Settings → Pimote → Sessions → Completion criteria** (`sessionDoneCriteria`). For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
+To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, edit **Settings → Configuration → Sessions → Completion criteria** (`sessionDoneCriteria`). For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
 
 Set **Settings → User → Default park duration** to change how long the clock parks a session for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change sessions you've already parked.
 

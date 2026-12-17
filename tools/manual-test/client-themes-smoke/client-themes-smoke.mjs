@@ -90,22 +90,7 @@ async function openAppearance(browser) {
   if (!dialogReady) {
     throw new Error('Settings dialog did not open');
   }
-  if (await browser.evalBrowser(`Boolean(document.querySelector('button[aria-label^="Settings pane:"]'))`)) {
-    await browser.browser(['click', 'button[aria-label^="Settings pane:"]']);
-  }
-  const tabReady = await waitFor(
-    () =>
-      browser.evalBrowser(`(() => {
-        const tab = Array.from(document.querySelectorAll('[role="tab"],[role="menuitem"]')).find((entry) => (entry.textContent ?? '').trim() === 'Appearance');
-        if (!tab) return false;
-        tab.click();
-        return true;
-      })()`),
-    5000,
-  );
-  if (!tabReady) {
-    throw new Error('Appearance tab did not render');
-  }
+  await browser.browser(['click', 'button[aria-label="Appearance"]']);
   const themesReady = await waitFor(() => browser.evalBrowser(`document.querySelectorAll('[role="option"]').length >= 9`), 12_000);
   if (!themesReady) {
     throw new Error('Theme catalog did not render');
@@ -142,7 +127,7 @@ async function appearanceState(browser) {
   return browser.evalBrowser(`(() => {
     const selected = Array.from(document.querySelectorAll('[role="option"][aria-selected="true"]')).map((entry) => entry.getAttribute('aria-label'));
     const status = document.querySelector('[role="status"]')?.textContent?.trim() ?? '';
-    const save = Array.from(document.querySelectorAll('button')).find((button) => (button.textContent ?? '').trim() === 'Save theme');
+    const save = Array.from(document.querySelectorAll('button')).find((button) => ['Save theme','Save'].includes((button.textContent ?? '').trim()));
     const selectedCard = document.querySelector('[role="option"][aria-selected="true"] .theme-preview');
     return {
       selected,
@@ -307,7 +292,7 @@ async function main() {
     assert(state.bg.toLowerCase() === lightTheme.ui.background.toLowerCase(), 'desktop Save keeps the previewed palette active');
     await browserA.browser(['screenshot', join(shotsDir, 'desktop-saved.png')]);
 
-    section('C — same-user propagation and mobile Close/Save');
+    section('C — same-user propagation and mobile Back/Save');
     await setViewport(browserB, 390, 840);
     await prepareBrowser(browserB, baseUrl);
     await browserB.installSocketProbe();
@@ -323,11 +308,12 @@ async function main() {
     assert(state.selected.includes('Pimote Dark'), 'mobile selection marks the chosen card');
     assert(state.status.includes('Previewing Pimote Dark'), 'mobile selection reports an unsaved preview');
     assert(state.bg.toLowerCase() === darkTheme.ui.background.toLowerCase(), 'mobile local preview applies a dark UI palette');
-    await clickButtonByText(browserB, 'Close');
+    await clickButtonByText(browserB, 'Settings');
+    await clickButtonByText(browserB, 'Done');
     const closed = await browserB.evalBrowser(`!document.querySelector('[role="dialog"]')`);
-    assert(closed === true, 'mobile Close closes the settings dialog');
+    assert(closed === true, 'mobile Done closes the settings dialog');
     const afterClose = await rootState(browserB);
-    assert(afterClose.bg.toLowerCase() === lightTheme.ui.background.toLowerCase(), 'mobile Close cancels the unsaved dark preview');
+    assert(afterClose.bg.toLowerCase() === lightTheme.ui.background.toLowerCase(), 'mobile Back cancels the unsaved dark preview');
 
     await openAppearance(browserB);
     state = await appearanceState(browserB);
@@ -338,7 +324,8 @@ async function main() {
     assert(state.bg.toLowerCase() === defaultTheme.ui.background.toLowerCase(), 'Follow server default resolves the configured Dracula palette');
     await browserB.resetSent();
     await browserB.markSent();
-    await clickButtonByText(browserB, 'Save theme');
+    await clickButtonByText(browserB, 'Save');
+    await browserB.browser(['click', 'button[aria-label="Appearance"]']);
     state = await appearanceState(browserB);
     const defaultSaveMessages = await browserB.sentSince(`m.type === 'set_theme'`);
     assert(

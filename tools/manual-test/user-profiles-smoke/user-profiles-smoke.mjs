@@ -115,12 +115,7 @@ async function openSettings(browser) {
     await browser.evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Open Settings"]'); b?.click(); return Boolean(b); })()`);
   }
   await browser.browser(['wait', '[role="dialog"]']);
-  if (await browser.evalBrowser(`Boolean(document.querySelector('button[aria-label^="Settings pane:"]'))`)) {
-    await browser.browser(['click', 'button[aria-label^="Settings pane:"]']);
-    await browser.browser(['click', '[role="menuitem"]:has-text("User")']);
-  } else {
-    await browser.browser(['click', '[role="tab"]:has-text("User")']);
-  }
+  await browser.browser(['click', 'button[aria-label="User"]']);
   await browser.browser(['wait', 'input[aria-label="User name"]']);
 }
 
@@ -356,9 +351,7 @@ async function main() {
     // ============================================================
     section('S — rename to a brand-new user starts empty');
     // ============================================================
-    await browserA.evalBrowser(
-      `(() => { const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => (t.textContent ?? '').trim().startsWith('User')); tab?.click(); return true; })()`,
-    );
+    await browserA.browser(['click', 'button[aria-label="User"]']);
     await browserA.wait(400);
     const filled = await browserA.fillSelector('input[aria-label="User name"]', 'carol');
     assert(filled === true, 'the name field accepts a brand-new user name');

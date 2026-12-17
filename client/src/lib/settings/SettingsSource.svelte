@@ -55,17 +55,7 @@
 {#await import('#lib/components/ExtensionCodeEditor.svelte')}
   <p class="text-muted-foreground m-auto">Loading editor…</p>
 {:then editor}
-  <editor.default
-    {language}
-    bind:value={
-      () => file.draft,
-      (value) => {
-        file.showJson = true;
-        store.edit(file.path, value);
-      }
-    }
-    bind:editorView
-  />
+  <editor.default {language} autofocus={file.kind !== 'pi' && file.kind !== 'pimote'} bind:value={() => file.draft, (value) => store.edit(file.path, value)} bind:editorView />
 {:catch}
   <p role="alert" class="text-destructive m-auto">The editor failed to load. Reopen Settings to retry.</p>
 {/await}
