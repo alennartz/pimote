@@ -35,9 +35,21 @@ class CallByNameActivity : ComponentActivity() {
             val container = pimoteContainer
             val settings = container.settings
             settings.loaded.first { it }
-            val config = settings.driving.value?.takeIf { spoken || it.id == id }
-            if (config == null) {
-                toast("Choose a driving server in Pimote")
+            val config = settings.current.value
+            if (config == null || (id != null && config.id != id)) {
+                toast(if (config == null) "Choose a server in Pimote" else "This shortcut is for another Pimote profile")
+                finish()
+                return@launch
+            }
+            val signedIn = container.access.signedIn
+            if (config.oauth) withTimeoutOrNull(12_000) { signedIn.first { config.id in it } }
+            fun blocker() = when {
+                settings.current.value != config -> "Pimote profile changed"
+                !config.hasRequiredGrant(signedIn.value) -> "Sign in to Pimote on your phone"
+                else -> null
+            }
+            blocker()?.let {
+                toast(it)
                 finish()
                 return@launch
             }
@@ -48,23 +60,24 @@ class CallByNameActivity : ComponentActivity() {
                             connection == WsState.Connected && it.profileLoaded && it.voiceSupported != null &&
                                 (it.workspacesLoaded || it.workspaceLoadFailed) && it.openSessions.none { session -> session.loading }
                         }
-                    }.first { it != null }
+                    }.first { it != null || blocker() != null }
                 }
                 fun resolve(directory: CallDirectory) = if (spoken || uri == null) directory.assistantTarget(name)
                     else VoiceDirectory(directory).find(uri)
                 val target = book?.let(::resolve)
+                val blocked = blocker()
                 when {
+                    blocked != null -> toast(blocked)
                     book == null -> toast("Couldn’t connect to Pimote")
                     book.voiceSupported != true -> toast("Voice mode is off")
                     target == null || target.loading -> toast("Choose a session or workspace in Pimote")
                     target.busy -> toast("This session is working. Open Pimote to interrupt it.")
-                    settings.driving.value != config -> toast("Driving server changed")
                     confirm(config.label, target.title) -> {
                         val placed = container.dialer.placeCall(source.calls, target.uri) {
-                            source.ws.state.value == WsState.Connected && settings.driving.value == config &&
+                            source.ws.state.value == WsState.Connected && blocker() == null &&
                                 resolve(source.repository.directory.value)?.let { it.uri == target.uri && !it.busy && !it.loading } == true
                         }
-                        if (!placed) toast("Couldn’t start the call")
+                        if (!placed) toast(blocker() ?: "Couldn’t start the call")
                     }
                 }
             }

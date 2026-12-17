@@ -29,7 +29,6 @@ import kotlinx.coroutines.withContext
 private val Context.settingsDataStore by preferencesDataStore(name = "pimote_settings")
 private val serverIds = stringSetPreferencesKey("server_ids")
 private val phoneId = stringPreferencesKey("phone_server")
-private val drivingId = stringPreferencesKey("driving_server")
 private val oldOrigin = stringPreferencesKey("pimote_origin")
 private val oldUser = stringPreferencesKey("pimote_user")
 private val oldClient = stringPreferencesKey("access_client_id")
@@ -39,6 +38,7 @@ private class Keys(id: String) {
     val origin = stringPreferencesKey("$id.origin")
     val user = stringPreferencesKey("$id.user")
     val label = stringPreferencesKey("$id.label")
+    val oauth = booleanPreferencesKey("$id.oauth")
     val client = stringPreferencesKey("$id.client")
     val secret = stringPreferencesKey("$id.secret")
     val signaling = stringPreferencesKey("$id.signaling")
@@ -48,6 +48,7 @@ private class Keys(id: String) {
         prefs.remove(origin)
         prefs.remove(user)
         prefs.remove(label)
+        prefs.remove(oauth)
         prefs.remove(client)
         prefs.remove(secret)
         prefs.remove(signaling)
@@ -64,6 +65,7 @@ private fun clearLegacy(prefs: MutablePreferences) {
 
 /** Move the original Calls account, including its sealed bytes, in one DataStore transaction. */
 private fun migrate(prefs: MutablePreferences) {
+    prefs.remove(stringPreferencesKey("driving_server"))
     if (serverIds in prefs) return
     val raw = prefs[oldOrigin] ?: return
     val origin = try {
@@ -82,7 +84,6 @@ private fun migrate(prefs: MutablePreferences) {
     clearLegacy(prefs)
     prefs[serverIds] = setOf(id)
     prefs[phoneId] = id
-    prefs[drivingId] = id
 }
 
 class SettingsImpl internal constructor(
@@ -97,12 +98,10 @@ class SettingsImpl internal constructor(
     private val _loadFailed = MutableStateFlow(false)
     private val _servers = MutableStateFlow<List<Settings.Config>>(emptyList())
     private val _current = MutableStateFlow<Settings.Config?>(null)
-    private val _driving = MutableStateFlow<Settings.Config?>(null)
     override val loaded = _loaded.asStateFlow()
     override val loadFailed = _loadFailed.asStateFlow()
     override val servers = _servers.asStateFlow()
     override val current = _current.asStateFlow()
-    override val driving = _driving.asStateFlow()
 
     private val writes = Mutex()
     private var pinnedId: String? = null
@@ -144,6 +143,7 @@ class SettingsImpl internal constructor(
             },
             signalingOrigin = prefs[keys.signaling]?.let { canonicalOrigin(it) },
             notifications = prefs[keys.notifications] == true,
+            oauth = prefs[keys.oauth] == true,
         )
     }
 
@@ -163,7 +163,6 @@ class SettingsImpl internal constructor(
     private fun publish(prefs: Preferences, accounts: List<Settings.Config>) {
         _servers.value = accounts
         _current.value = accounts.firstOrNull { it.id == prefs[phoneId] }
-        _driving.value = accounts.firstOrNull { it.id == prefs[drivingId] }
     }
 
     // Serialize the durable write and its in-memory publication. Never hold the admission
@@ -215,13 +214,13 @@ class SettingsImpl internal constructor(
             if (servers.value.isEmpty()) {
                 // An explicit first save supersedes any unusable legacy configuration.
                 clearLegacy(prefs)
-                prefs[phoneId] = id
-                prefs[drivingId] = id
             }
+            if (editing == null && current.value == null) prefs[phoneId] = id
             prefs[serverIds] = prefs[serverIds].orEmpty() + id
             prefs[keys.origin] = account.pimoteOrigin
             prefs[keys.user] = account.user
             prefs[keys.label] = account.label
+            prefs[keys.oauth] = account.oauth
             if (account.signalingOrigin == null) prefs.remove(keys.signaling)
             else prefs[keys.signaling] = account.signalingOrigin
             if (account.accessClientId == null || account.accessClientSecret == null) {
@@ -242,10 +241,6 @@ class SettingsImpl internal constructor(
         return current.value?.id == id
     }
 
-    override suspend fun selectDriving(id: String) = write { prefs ->
-        prefs[drivingId] = requireServer(id).id
-    }
-
     override suspend fun setNotifications(id: String, enabled: Boolean) = write { prefs ->
         val server = requireServer(id)
         if (enabled) canonicalOrigin(server.pimoteOrigin)
@@ -257,6 +252,5 @@ class SettingsImpl internal constructor(
         Keys(id).erase(prefs)
         prefs[serverIds] = prefs[serverIds].orEmpty() - id
         if (prefs[phoneId] == id) prefs.remove(phoneId)
-        if (prefs[drivingId] == id) prefs.remove(drivingId)
     }
 }

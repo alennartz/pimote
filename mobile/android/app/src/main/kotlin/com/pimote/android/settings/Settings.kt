@@ -16,7 +16,12 @@ interface Settings {
         val label: String = "",
         val notifications: Boolean = false,
         val signalingOrigin: String? = null,
+        val oauth: Boolean = false,
     ) {
+        val direct get() = !oauth && accessClientId == null && accessClientSecret == null
+
+        fun hasRequiredGrant(signedIn: Map<String, Boolean>) = !oauth || signedIn[id] == true
+
         override fun toString() = "Config(id=$id)"
     }
 
@@ -24,13 +29,11 @@ interface Settings {
     val loadFailed: StateFlow<Boolean>
     val servers: StateFlow<List<Config>>
     val current: StateFlow<Config?>
-    val driving: StateFlow<Config?>
 
     /** An empty ID adds a connection with notifications off. Editing never changes its identity. */
     suspend fun save(config: Config): Config
     suspend fun setNotifications(id: String, enabled: Boolean)
     suspend fun select(id: String): Boolean
-    suspend fun selectDriving(id: String)
     suspend fun remove(id: String)
 
     /** Reserve an existing, unmodified account from call admission through final release. */
@@ -55,6 +58,9 @@ internal fun Settings.Config.normalized(): Settings.Config {
     val origin = canonicalOrigin(pimoteOrigin)
     val client = accessClientId?.trim()?.ifEmpty { null }
     val secret = accessClientSecret?.trim()?.ifEmpty { null }
+    if (oauth && (client != null || secret != null)) {
+        throw SettingsError("Choose either browser sign-in or Access credentials.")
+    }
     if ((client == null) != (secret == null)) {
         throw SettingsError("Enter both Access credentials or leave both empty.")
     }

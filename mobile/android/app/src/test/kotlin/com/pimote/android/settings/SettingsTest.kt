@@ -45,13 +45,14 @@ class SettingsTest {
 
     private fun sealedToken(secret: String) = Base64.getEncoder().encodeToString(secret.encodeToByteArray().reversedArray())
 
-    @Test fun `Calls upgrade and two restarts preserve credentials and independent defaults`() = runBlocking {
+    @Test fun `Calls upgrade and two restarts preserve saved credentials and the phone selection`() = runBlocking {
         val savedIds = mutableListOf<String>()
         launchApp(legacy = true) { app, disk ->
             val work = app.servers.value.single()
             savedIds += work.id
             assertEquals(work, app.current.value)
-            assertEquals(work, app.driving.value)
+            assertFalse(work.oauth)
+            assertFalse(work.direct)
             assertEquals("https://work.example", work.pimoteOrigin)
             assertEquals("dev", work.user)
             assertEquals("work-token", work.accessClientSecret)
@@ -68,12 +69,12 @@ class SettingsTest {
             launchApp { app, _ ->
                 assertEquals(2, app.servers.value.size)
                 val phone = checkNotNull(app.current.value)
-                val drive = checkNotNull(app.driving.value)
-                assertEquals(savedIds, listOf(drive.id, phone.id))
+                val work = app.servers.value.single { it.user == "dev" && it.pimoteOrigin == "https://work.example" }
+                assertEquals(savedIds, listOf(work.id, phone.id))
                 assertEquals("home-token", phone.accessClientSecret)
-                assertEquals("work-token", drive.accessClientSecret)
+                assertEquals("work-token", work.accessClientSecret)
                 assertFalse(phone.notifications)
-                assertTrue(drive.notifications)
+                assertTrue(work.notifications)
             }
         }
     }
@@ -93,7 +94,6 @@ class SettingsTest {
             app.unpin(work.id)
             app.remove(work.id)
             assertFalse(disk().contains(sealedToken("work-token")))
-            assertNull(app.driving.value)
             assertEquals(other, app.current.value)
             val replacement = app.save(original)
             assertNotEquals(work.id, replacement.id)
@@ -101,9 +101,47 @@ class SettingsTest {
             assertNull(app.pin(work.id))
             rejected { app.setNotifications(work.id, true) }
             rejected { app.save(work) }
-            app.selectDriving(replacement.id)
             assertEquals(other, app.current.value)
-            assertEquals(replacement, app.driving.value)
+            app.remove(other.id)
+            assertNull(app.current.value)
+            assertEquals(replacement, app.servers.value.single())
+        }
+    }
+
+    @Test fun `an empty selection survives restart until a new server is added or selected`() = runBlocking {
+        launchApp { app, _ ->
+            val first = app.save(Settings.Config("https://first.example"))
+            val second = app.save(Settings.Config("https://second.example"))
+            assertEquals(first, app.current.value)
+            app.remove(first.id)
+            app.save(second.copy(label = "Renamed"))
+            assertNull(app.current.value)
+        }
+        launchApp { app, _ ->
+            assertNull(app.current.value)
+            val third = app.save(Settings.Config("https://third.example"))
+            assertEquals(third, app.current.value)
+        }
+    }
+
+    @Test fun `OAuth remains required without a grant and cannot coexist with service credentials`() = runBlocking {
+        launchApp { app, disk ->
+            val service = app.save(Settings.Config("https://work.example", "work.access", "work-token"))
+            rejected { app.save(service.copy(oauth = true)) }
+            assertEquals(service, app.current.value)
+            app.save(service.copy(oauth = true, accessClientId = null, accessClientSecret = null))
+            assertFalse(disk().contains(sealedToken("work-token")))
+        }
+        launchApp { app, _ ->
+            val browser = checkNotNull(app.current.value)
+            assertTrue(browser.oauth)
+            assertFalse(browser.direct)
+            assertNull(browser.accessClientId)
+            assertNull(browser.accessClientSecret)
+            app.save(browser.copy(oauth = false))
+        }
+        launchApp { app, _ ->
+            assertTrue(checkNotNull(app.current.value).direct)
         }
     }
 

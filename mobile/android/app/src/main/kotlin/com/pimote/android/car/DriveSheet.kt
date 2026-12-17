@@ -70,10 +70,14 @@ internal fun Context.driveLauncher() = ComponentName(this, "$packageName.car.Dri
 @Composable
 internal fun DriveSheet(container: AppContainer, onClose: () -> Unit) {
     val context = LocalContext.current
-    val account = rememberDirectory(container, container.settings.driving)
+    val selected = container.settings.current.collectAsState().value
+    val grants by container.access.signedIn.collectAsState()
+    val account = rememberDirectory(container, container.settings.current)?.takeIf {
+        it.config == selected && it.config.hasRequiredGrant(grants)
+    }
     val book = key(account) { account?.repository?.directory?.collectAsState()?.value ?: CallDirectory() }
     val connection by container.carConnection.collectAsState()
-    val ws = key(account) { account?.ws?.state?.collectAsState()?.value ?: WsState.Disconnected }
+    val ws = key(account) { account?.ws?.state?.collectAsState()?.value ?: WsState.Connecting }
     val call by container.callController.state.collectAsState()
     val settingsLoaded by container.settings.loaded.collectAsState()
     var shortcut by remember(context) {
@@ -101,8 +105,8 @@ internal fun DriveSheet(container: AppContainer, onClose: () -> Unit) {
         contentColor = PimoteTheme.colors.ink,
     ) {
         DrivePicker(
-            status = DriveStatus(account?.config?.id, settingsLoaded, ws, book, connection, call, permission,
-                label = account?.config?.label),
+            status = DriveStatus(selected?.id, settingsLoaded, ws, book, connection, call, permission,
+                label = selected?.label, signInRequired = selected?.oauth == true && grants[selected.id] == false),
             shortcut = shortcut,
             changeShortcut = { enabled ->
                 val setting = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
@@ -117,7 +121,8 @@ internal fun DriveSheet(container: AppContainer, onClose: () -> Unit) {
             placeCall = { selection ->
                 account != null && account.config.id == selection.account &&
                     container.dialer.placeDriveCall(account.calls, selection.destination) {
-                        container.settings.driving.value == account.config &&
+                        container.settings.current.value == account.config &&
+                            account.config.hasRequiredGrant(container.access.signedIn.value) &&
                             account.ws.state.value == WsState.Connected && context.missingCallPermission() == null
                     }
             },
@@ -138,10 +143,12 @@ internal data class DriveStatus(
     val call: CallState = CallState.Idle,
     val permission: String? = null,
     val label: String? = null,
+    val signInRequired: Boolean = false,
 ) {
     val directoryBlocker get() = when {
         !settingsLoaded -> "Loading Pimote…"
-        account == null -> "Set up Pimote before you can call."
+        account == null -> "Choose a server in Pimote before you can call."
+        signInRequired -> "Sign in to Pimote before you can call."
         ws is WsState.Failed -> "Couldn’t reach Pimote. Reconnecting automatically."
         ws is WsState.Reconnecting -> "Reconnecting to Pimote…"
         ws == WsState.Disconnected -> "Disconnected from Pimote. Check your server settings."

@@ -160,7 +160,7 @@ internal class CallPickerScreen(
         val state = calls.status.value
         val book = state.directory
         val permission = calls.missingPermission()
-        // The host may submit speech after a different driving profile has loaded.
+        // The host may submit speech after the phone has switched profiles.
         val template = SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
             override fun onSearchTextChanged(searchText: String) {
                 if (state.account == calls.status.value.account) this@CallPickerScreen.onSearchTextChanged(searchText)
@@ -183,7 +183,7 @@ internal class CallPickerScreen(
         fun notice(title: String, detail: String, retry: Boolean = false) {
             hint("Pimote")
             items.addItem(row(title, detail, R.drawable.ic_error_outline, CarColor.YELLOW).build())
-            if (retry) action("Retry") { calls.retry() }
+            if (retry) action("Retry") { if (state.account == calls.status.value.account) calls.retry() }
         }
         val busy = confirmation?.takeIf { it.account == state.account }?.target
         when {
@@ -217,7 +217,8 @@ internal class CallPickerScreen(
                 action("Cancel") { pending?.cancel(); invalidate() }
                 return template.setLoading(true).build()
             }
-            state.loaded && state.account == null -> notice("Set up Pimote", "While parked, add a server on your phone.")
+            state.loaded && state.account == null -> notice("Choose a server", "While parked, open Pimote on your phone.")
+            state.signInRequired -> notice("Sign in to Pimote", "While parked, sign in on your phone.")
             permission != null && state.loaded -> notice("Allow $permission", "While parked, grant access in Pimote on your phone.")
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")

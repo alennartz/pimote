@@ -165,6 +165,18 @@ class DrivePickerTest {
     }
 
     @Test
+    fun `switching phone profiles blocks an open review even for identical destinations`() {
+        openPicker()
+        compose.onNodeWithText("Review login").performClick()
+        compose.runOnIdle { status = status.copy(account = "other") }
+        compose.onNodeWithText("Call Review login").assertIsNotEnabled()
+        compose.onNodeWithText("Choose another destination").performClick()
+        compose.onNodeWithText("Review login").performClick()
+        compose.onNodeWithText("Call Review login").performClick()
+        assertEquals("other", placed.single().account)
+    }
+
+    @Test
     fun `a disappearing destination disables its named call instead of choosing the current session`() {
         openPicker()
         compose.onNodeWithText("Review login").performClick()

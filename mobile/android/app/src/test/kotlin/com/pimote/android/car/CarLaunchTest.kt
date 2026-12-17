@@ -167,7 +167,7 @@ class CarLaunchTest {
     }
 
     @Test
-    fun `host callbacks from an earlier driving server cannot dial identical names or IDs`() {
+    fun `after a phone profile switch old host callbacks cannot dial identical names or IDs`() {
         calls.status.value = ready
         val screen = launch()
         val old = screen.onGetTemplate()
@@ -178,6 +178,18 @@ class CarLaunchTest {
         assertTrue(calls.placed.isEmpty())
         screen.onGetTemplate().searchCallbackDelegate.sendSearchSubmitted("resume", callback)
         assertEquals(listOf("pimote:session:id"), calls.placed)
+    }
+
+    @Test
+    fun `signing out blocks stale projected destinations and directs the user to the phone`() {
+        calls.status.value = ready
+        val screen = launch()
+        val row = screen.onGetTemplate().itemList!!.items.single() as Row
+        calls.status.value = ready.copy(signInRequired = true)
+        row.onClickDelegate!!.sendClick(callback)
+        assertTrue(calls.placed.isEmpty())
+        val notice = screen.onGetTemplate().itemList!!.items.single() as Row
+        assertEquals("Sign in to Pimote", notice.title.toString())
     }
 
     @Test

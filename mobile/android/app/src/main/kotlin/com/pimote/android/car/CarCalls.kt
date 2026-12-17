@@ -33,6 +33,7 @@ internal data class CarStatus(
     val callId: String? = null,
     val otherServerBusy: Boolean = false,
     val loaded: Boolean = false,
+    val signInRequired: Boolean = false,
     val connection: WsState = WsState.Disconnected,
     val directory: CallDirectory = CallDirectory(),
     val call: CallState = CallState.Idle,
@@ -44,7 +45,7 @@ internal data class CarStatus(
     val rotationFailed: Boolean = false,
 ) {
     val inCall get() = call !is CallState.Idle && call !is CallState.Ended
-    val ready get() = loaded && account != null && connection == WsState.Connected &&
+    val ready get() = loaded && !signInRequired && account != null && connection == WsState.Connected &&
         directory.voiceSupported == true && directory.profileLoaded
     val contacts by lazy { VoiceDirectory(directory, redial) }
     val queue by lazy { contacts.queue(rotation?.rows.orEmpty()) }
@@ -72,7 +73,7 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
     private val container = app.pimoteContainer
     private val controller = container.callController
     private val settings = container.settings
-    private val accounts = container.directory(settings.driving).stateIn(scope, SharingStarted.Eagerly, null)
+    private val accounts = container.directory(settings.current).stateIn(scope, SharingStarted.Eagerly, null)
 
     private data class Rotation(val snapshot: RotationSnapshot?)
 
@@ -102,8 +103,14 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val profile = accounts.flatMapLatest { account ->
-        if (account == null) settings.loaded.map { CarStatus(loaded = it) }
-        else profile(account).onStart { emit(CarStatus(account = account.config.id)) }
+        if (account == null) {
+            combine(settings.loaded, settings.current, container.access.signedIn) { loaded, selected, grants ->
+                CarStatus(
+                    account = selected?.id, loaded = loaded,
+                    signInRequired = selected?.oauth == true && grants[selected.id] == false,
+                )
+            }
+        } else profile(account).onStart { emit(CarStatus(account = account.config.id)) }
     }
 
     override val status = combine(
@@ -128,15 +135,17 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
             val latest = status.value
             val current = if (target.queued) latest.queue.find { it.uri == target.uri }
                 else VoiceDirectory(source.repository.directory.value).find(target.uri)
-            settings.driving.value == source.config && source.ws.state.value == WsState.Connected &&
-                missingPermission() == null && latest.account == account && current != null &&
-                !current.loading && (!current.busy || confirmed)
+            settings.current.value == source.config && source.config.hasRequiredGrant(container.access.signedIn.value) &&
+                source.ws.state.value == WsState.Connected && missingPermission() == null &&
+                latest.account == account && current != null && !current.loading && (!current.busy || confirmed)
         }
     }
 
     override fun retry() {
         val account = accounts.value ?: return
-        if (container.callServerId == account.config.id || settings.driving.value != account.config) return
+        if (container.callServerId == account.config.id || settings.current.value != account.config ||
+            !account.config.hasRequiredGrant(container.access.signedIn.value)
+        ) return
         account.ws.disconnect()
         account.ws.connect(account.config.pimoteOrigin, account.config.user)
     }
