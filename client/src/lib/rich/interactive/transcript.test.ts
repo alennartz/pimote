@@ -149,8 +149,17 @@ it('leaves oversized expanded comparisons as readable source', () => {
   expect(document.querySelector('pre code')?.textContent).toContain('compare(');
 });
 
-it('exposes a retry delivering the wrong two messages despite the correct count', () => {
-  render(
+it('leaves excess large comparisons as source but still renders a small control after them', () => {
+  const large = fence(`active = check("Enabled")\na = [${Array(100).fill('0').join(',')}]\ncompare(a,"One",a,"Two",a,"Three",a)`);
+  render((large + '\n\n').repeat(7) + review);
+  expect(document.querySelectorAll('pre code')).toHaveLength(1);
+  click('Review');
+  expect(document.body.textContent).toContain('Reviewed: Yes');
+});
+
+it('lets the reader expose a duplicate delivery in a timeline after six earlier interactive blocks', () => {
+  const append = render((review + '\n\n').repeat(6), { streaming: true });
+  append(
     fence(`events = [
       {id: "a", label: "Send", time: 0, text: "OK", intent: "A", deliberate: true},
       {id: "retry", label: "Retry", time: 4, text: "OK", intent: "A"}
@@ -160,6 +169,7 @@ it('exposes a retry delivering the wrong two messages despite the correct count'
     window = range(1, 10, 5, "Window", unit: "s")
     expected = filter(trace, deliberate)
     compare(expected.intent, "By text", unique(trace, text, window).intent, "By ID", unique(trace, intent).intent)`),
+    false,
   );
   expect(document.body.textContent).toMatch(/By text\s*A\s*Match/);
   click('Insert Send again at 3s');

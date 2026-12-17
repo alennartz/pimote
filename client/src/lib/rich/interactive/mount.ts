@@ -23,7 +23,21 @@ export type InteractionContext = {
   savedKey?: string;
 };
 
-export function mountInteractive(target: HTMLElement, source: string, index: number, { addToReply, key, savedKey }: InteractionContext) {
+// Keep the aggregate rendering bound of six full-size recipes, but let
+// smaller interactions share the space. Ordinals identify fences, not cost.
+export function interactiveRenderer(context: InteractionContext) {
+  const budget = { rows: 2400, views: 192 };
+  let ordinal = 0;
+  return (target: HTMLElement, source: string) => {
+    const index = ordinal++;
+    if (index >= 32 || budget.views === 0) {
+      return;
+    }
+    return mountInteractive(target, source, index, context, budget);
+  };
+}
+
+function mountInteractive(target: HTMLElement, source: string, index: number, { addToReply, key, savedKey }: InteractionContext, budget: { rows: number; views: number }) {
   if (source.length > 32_768) {
     return;
   }
@@ -56,7 +70,12 @@ export function mountInteractive(target: HTMLElement, source: string, index: num
       remember(previous);
     }
     const initial = evaluate(statements, previous);
+    if (initial.rowCount > budget.rows || initial.views.length > budget.views) {
+      return;
+    }
     const component = mount(Interactive, { target, props: { statements, initial, remember, replySource, addToReply } });
+    budget.rows -= initial.rowCount;
+    budget.views -= initial.views.length;
     return () => void unmount(component);
   } catch {
     // Malformed or unsupported recipes stay readable as fenced source.

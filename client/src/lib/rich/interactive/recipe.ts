@@ -15,7 +15,7 @@ export type View =
   | { kind: 'list'; title: string; rows: Array<Row> }
   | { kind: 'table'; columns: Array<string>; cells: Array<Array<string>> }
   | { kind: 'compare'; expected: Array<string>; alternatives: Array<Alternative> };
-export type Interaction = { views: Array<View>; answers: Answers; reply: string; replyTitle: string; replyId?: string; constraint?: string };
+export type Interaction = { views: Array<View>; rowCount: number; answers: Answers; reply: string; replyTitle: string; replyId?: string; constraint?: string };
 
 function display(value: Value): string {
   if (value === null) {
@@ -180,7 +180,7 @@ export function evaluate(statements: Array<Statement>, previous: Answers = {}): 
   check(Object.keys(answers).length > 0, 'Expected at least one control');
   const reply = lines.join('\n');
   check(reply.length <= 8192, 'Reply too long');
-  return { views, answers, reply, replyTitle, replyId, constraint };
+  return { views, rowCount, answers, reply, replyTitle, replyId, constraint };
 }
 
 export function runRecipe(source: string, previous?: Answers): Interaction {
