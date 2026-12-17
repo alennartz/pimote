@@ -2,9 +2,10 @@ package com.pimote.android.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
-import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +24,7 @@ import org.junit.jupiter.api.io.TempDir
 class SettingsTest {
     @TempDir lateinit var directory: File
 
-    private suspend fun launchApp(legacy: Boolean = false, test: suspend (Settings, suspend () -> Collection<Any>) -> Unit) {
+    private suspend fun launchApp(legacy: Boolean = false, multi: Boolean = false, test: suspend (Settings, suspend () -> Collection<Any>) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val file = directory.resolve("settings.preferences_pb")
         val store = PreferenceDataStoreFactory.create(scope = scope) { file }
@@ -32,9 +33,19 @@ class SettingsTest {
                 it[stringPreferencesKey("pimote_origin")] = "https://WORK.example:443/"
                 it[stringPreferencesKey("pimote_user")] = "  dev  "
                 it[stringPreferencesKey("access_client_id")] = "work.access"
-                it[stringPreferencesKey("access_client_secret_blob_b64")] = sealedToken("work-token")
+                it[stringPreferencesKey("access_client_secret_blob_b64")] = "obsolete-token"
             }
-            val settings = SettingsImpl(store, scope, seal = { it.reversedArray() }, open = { it.reversedArray() })
+            if (multi) store.edit {
+                it[stringSetPreferencesKey("server_ids")] = setOf("work", "home")
+                it[stringPreferencesKey("phone_server")] = "work"
+                it[stringPreferencesKey("work.origin")] = "https://work.example"
+                it[stringPreferencesKey("work.user")] = "dev"
+                it[stringPreferencesKey("work.client")] = "old-client"
+                it[stringPreferencesKey("work.secret")] = "obsolete-token"
+                it[booleanPreferencesKey("work.notifications")] = true
+                it[stringPreferencesKey("home.origin")] = "https://home.example"
+            }
+            val settings = SettingsImpl(store, scope)
             settings.loaded.first { it }
             assertFalse(settings.loadFailed.value)
             test(settings) { store.data.first().asMap().values }
@@ -43,57 +54,46 @@ class SettingsTest {
         }
     }
 
-    private fun sealedToken(secret: String) = Base64.getEncoder().encodeToString(secret.encodeToByteArray().reversedArray())
-
-    @Test fun `Calls upgrade and two restarts preserve saved credentials and the phone selection`() = runBlocking {
-        val savedIds = mutableListOf<String>()
+    @Test fun `Calls upgrades retain the profile and require browser sign-in without keeping credentials`() = runBlocking {
         launchApp(legacy = true) { app, disk ->
-            val work = app.servers.value.single()
-            savedIds += work.id
-            assertEquals(work, app.current.value)
-            assertFalse(work.oauth)
-            assertFalse(work.direct)
+            val work = checkNotNull(app.current.value)
             assertEquals("https://work.example", work.pimoteOrigin)
             assertEquals("dev", work.user)
-            assertEquals("work-token", work.accessClientSecret)
-            assertFalse(work.notifications)
-            val home = app.save(Settings.Config("https://home.example", "home.access", "home-token", user = "dev"))
-            savedIds += home.id
-            assertNotEquals(work.id, home.id)
-            assertTrue(app.select(home.id))
-            app.setNotifications(work.id, true)
-            assertFalse(disk().contains("home-token"))
-            assertTrue(disk().contains(sealedToken("home-token")))
+            assertTrue(work.oauth)
+            assertFalse(disk().contains("work.access"))
+            assertFalse(disk().contains("obsolete-token"))
         }
-        repeat(2) {
-            launchApp { app, _ ->
-                assertEquals(2, app.servers.value.size)
-                val phone = checkNotNull(app.current.value)
-                val work = app.servers.value.single { it.user == "dev" && it.pimoteOrigin == "https://work.example" }
-                assertEquals(savedIds, listOf(work.id, phone.id))
-                assertEquals("home-token", phone.accessClientSecret)
-                assertEquals("work-token", work.accessClientSecret)
-                assertFalse(phone.notifications)
+    }
+
+    @Test fun `saved connections lose old credentials without changing selection or network-only accounts`() = runBlocking {
+        repeat(2) { attempt ->
+            launchApp(multi = attempt == 0) { app, disk ->
+                val work = checkNotNull(app.current.value)
+                assertEquals("work", work.id)
+                assertTrue(work.oauth)
+                assertFalse(work.hasRequiredGrant(emptyMap()))
                 assertTrue(work.notifications)
+                assertFalse(app.servers.value.single { it.id == "home" }.oauth)
+                assertFalse(disk().contains("old-client"))
+                assertFalse(disk().contains("obsolete-token"))
             }
         }
     }
 
     @Test fun `switching profiles keeps call pinned and removal invalidates stale actions`() = runBlocking {
-        launchApp { app, disk ->
-            val original = Settings.Config("https://work.example", "work.access", "work-token", user = "dev")
+        launchApp { app, _ ->
+            val original = Settings.Config("https://work.example", user = "dev", oauth = true)
             val work = app.save(original)
             val other = app.save(Settings.Config(work.pimoteOrigin, user = "review"))
             assertEquals(work, app.pin(work.id))
             assertTrue(app.select(other.id))
-            assertNull(app.current.value?.accessClientSecret)
+            assertFalse(checkNotNull(app.current.value).oauth)
             assertNull(app.pin(other.id))
             app.unpin(other.id)
             rejected { app.remove(work.id) }
-            rejected { app.save(work.copy(accessClientSecret = "changed")) }
+            rejected { app.save(work.copy(oauth = false)) }
             app.unpin(work.id)
             app.remove(work.id)
-            assertFalse(disk().contains(sealedToken("work-token")))
             assertEquals(other, app.current.value)
             val replacement = app.save(original)
             assertNotEquals(work.id, replacement.id)
@@ -124,30 +124,19 @@ class SettingsTest {
         }
     }
 
-    @Test fun `OAuth remains required without a grant and cannot coexist with service credentials`() = runBlocking {
-        launchApp { app, disk ->
-            val service = app.save(Settings.Config("https://work.example", "work.access", "work-token"))
-            rejected { app.save(service.copy(oauth = true)) }
-            assertEquals(service, app.current.value)
-            app.save(service.copy(oauth = true, accessClientId = null, accessClientSecret = null))
-            assertFalse(disk().contains(sealedToken("work-token")))
-        }
+    @Test fun `changing sign-in mode on the phone persists across restarts`() = runBlocking {
+        launchApp { app, _ -> app.save(Settings.Config("https://work.example", oauth = true)) }
         launchApp { app, _ ->
-            val browser = checkNotNull(app.current.value)
-            assertTrue(browser.oauth)
-            assertFalse(browser.direct)
-            assertNull(browser.accessClientId)
-            assertNull(browser.accessClientSecret)
-            app.save(browser.copy(oauth = false))
+            val saved = checkNotNull(app.current.value)
+            assertTrue(saved.oauth)
+            app.save(saved.copy(oauth = false))
         }
-        launchApp { app, _ ->
-            assertTrue(checkNotNull(app.current.value).direct)
-        }
+        launchApp { app, _ -> assertFalse(checkNotNull(app.current.value).oauth) }
     }
 
     @Test fun `saving refuses ambiguous or untrusted destinations without rebinding a saved token`() = runBlocking {
         launchApp { app, _ ->
-            val saved = app.save(Settings.Config("https://work.example/", "work.access", "work-token", user = " "))
+            val saved = app.save(Settings.Config("https://work.example/", user = " ", oauth = true))
             for (bad in listOf("http://work.example", "https://name@work.example", "https://work.example/path",
                 "https://work.example?token", "https://work.example#fragment", "https://work.example/../")) {
                 rejected { app.save(Settings.Config(bad)) }

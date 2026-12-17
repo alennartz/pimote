@@ -29,7 +29,7 @@ internal data class PhoneState(val selection: PhoneSelection? = null, val allowe
             if (id.isNullOrBlank() || url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.encodedPath != "/" || url.query != null || url.fragment != null || url.toString() != "$origin/" ||
                 profile.isNullOrBlank() || profile != normalizeUserName(profile) ||
-                access.isNullOrBlank() || access !in listOf("direct", "oauth", "service") ||
+                access.isNullOrBlank() || access !in listOf("direct", "oauth", "pending") ||
                 (access == "oauth" && id !in allowed)) return PhoneState(null, allowed)
             return PhoneState(PhoneSelection(id, origin, profile, access), allowed)
         }

@@ -39,13 +39,13 @@ internal data class WatchSelection(
             val allowed = oauth.filter { grants[it.id] == true }.map { it.id }.sorted()
             if (current != null && current !in servers) return null
             val server = current?.takeIf { it.pimoteOrigin.startsWith("https://") }
-            if (server == null || (server.oauth && server.id !in allowed)) {
+            if (server == null) {
                 return WatchSelection("", "", "", "", allowed)
             }
             val access = when {
-                server.oauth -> "oauth"
-                server.direct -> "direct"
-                else -> "service"
+                !server.oauth -> "direct"
+                server.id in allowed -> "oauth"
+                else -> "pending"
             }
             return WatchSelection(server.id, server.pimoteOrigin, server.user, access, allowed)
         }

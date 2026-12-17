@@ -226,9 +226,6 @@ private fun ServerCard(
             }
             Hint("${server.pimoteOrigin} · ${server.user}")
             if (!secure) Hint("Add the HTTPS address to use this server in Pimote.")
-            if (server.accessClientId != null && server.accessClientSecret == null) {
-                Hint("Access secret unavailable. Edit this server to re-enter it.")
-            }
             val nativeReady = !server.oauth || signedIn
             FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
                 FilterChip(selected, onClick = select, enabled = !busy && secure,
@@ -242,8 +239,7 @@ private fun ServerCard(
                     signingIn -> "Signing in…"
                     server.oauth && signedIn -> "Signed in for calls and alerts"
                     server.oauth -> "Sign in for calls, alerts and watch access"
-                    server.direct -> "Network access"
-                    else -> "Service token · Sign in to use this server on your watch"
+                    else -> "Network access"
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(account, Modifier.weight(1f), style = PimoteTheme.typography.bodyMedium)
@@ -253,7 +249,7 @@ private fun ServerCard(
                         TextButton(onClick = signIn, enabled = !busy && canChangeAccess) { Text("Sign in") }
                     }
                 }
-                if (selected && nativeReady && (server.oauth || server.direct)) {
+                if (selected && nativeReady) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(watchStatus ?: "Open Pimote on your watch to connect", Modifier.weight(1f),
                             style = PimoteTheme.typography.bodyMedium)

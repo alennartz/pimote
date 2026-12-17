@@ -19,8 +19,13 @@ class PhoneSelectionTest {
         assertEquals("example.org:8443", direct?.host)
         assertEquals("sam", direct?.profile)
         assertNull(direct?.token)
-        val service = PhoneState.parse("work", origin, "sam", "service", allowed)
-        assertNull(checkNotNull(service.selection).credentials { error("Unexpected OAuth lookup") })
+        assertNull(PhoneState.parse("work", origin, "sam", "unknown", allowed).selection)
+    }
+
+    @Test fun `pending sign-in shows the phone selection without opening a direct socket`() = runTest {
+        val account = checkNotNull(PhoneState.parse("work", origin, "sam", "pending", emptySet()).selection)
+        assertEquals(origin, account.origin)
+        assertNull(account.credentials { error("No authorization while pending") })
     }
 
     @Test fun `OAuth uses only the selected watch grant and rejects a changed port or profile`() = runTest {

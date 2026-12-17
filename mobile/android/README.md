@@ -55,8 +55,8 @@ For local testing only, run `mobile/android/tools/android-debug-assetlinks` afte
 ### Sign in for calls, alerts and Wear OS
 
 - **Network**: if the network admits the clients already, no additional login is required. The watch needs network access too.
-- **Browser sign-in**: choose this when adding a server, or tap **Sign in** on a saved server. Authorize Pimote in the system browser. An existing service token is replaced when sign-in from the server card succeeds. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
-- **Voice and service credentials**: if signaling uses another hostname, enter its trusted HTTPS origin here. Only approve a destination in the same authentication application: it receives your credentials. Service tokens are an alternative for phone and car only, never copied to the watch.
+- **Browser sign-in**: choose this when adding a server, or tap **Sign in** on a saved server. Authorize Pimote in the system browser. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
+- **Voice settings**: if signaling uses another hostname, enter its trusted HTTPS origin here. Only approve a destination in the same authentication application: it receives your credentials.
 
 For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted Access application. Allow both exact callback URLs in addition to any existing clients:
 

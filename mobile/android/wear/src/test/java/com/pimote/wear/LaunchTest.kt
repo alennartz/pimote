@@ -84,7 +84,7 @@ class LaunchTest {
 
     @Test fun unpairedLaunchOffersPhoneSetupWithoutWatchEntry() {
         screen.waitUntil(5_000) { screen.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() }
-        screen.onNodeWithText("Open Pimote on your phone.").assertIsDisplayed()
+        screen.onNodeWithText("on your phone", substring = true).assertIsDisplayed()
         screen.onNodeWithText("Server").assertDoesNotExist()
     }
 }

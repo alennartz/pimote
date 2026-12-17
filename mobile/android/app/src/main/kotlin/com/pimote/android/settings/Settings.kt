@@ -9,8 +9,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 interface Settings {
     data class Config(
         val pimoteOrigin: String,
-        val accessClientId: String? = null,
-        val accessClientSecret: String? = null,
         val user: String = DEFAULT_USER,
         val id: String = "",
         val label: String = "",
@@ -18,8 +16,6 @@ interface Settings {
         val signalingOrigin: String? = null,
         val oauth: Boolean = false,
     ) {
-        val direct get() = !oauth && accessClientId == null && accessClientSecret == null
-
         fun hasRequiredGrant(signedIn: Map<String, Boolean>) = !oauth || signedIn[id] == true
 
         override fun toString() = "Config(id=$id)"
@@ -56,23 +52,10 @@ internal fun canonicalOrigin(input: String, allowHttp: Boolean = false): String 
 
 internal fun Settings.Config.normalized(): Settings.Config {
     val origin = canonicalOrigin(pimoteOrigin)
-    val client = accessClientId?.trim()?.ifEmpty { null }
-    val secret = accessClientSecret?.trim()?.ifEmpty { null }
-    if (oauth && (client != null || secret != null)) {
-        throw SettingsError("Choose either browser sign-in or Access credentials.")
-    }
-    if ((client == null) != (secret == null)) {
-        throw SettingsError("Enter both Access credentials or leave both empty.")
-    }
-    if (listOfNotNull(client, secret).any { value -> value.any { it !in '!'..'~' } }) {
-        throw SettingsError("Access credentials can’t contain spaces or special control characters.")
-    }
     return copy(
         pimoteOrigin = origin,
         user = normalizeUserName(user),
         label = label.trim().ifEmpty { origin.substringAfter("://") },
-        accessClientId = client,
-        accessClientSecret = secret,
         signalingOrigin = signalingOrigin?.takeIf { it.isNotBlank() }?.let { canonicalOrigin(it) }?.takeUnless { it == origin },
     )
 }

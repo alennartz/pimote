@@ -34,14 +34,7 @@ class AccessAuthInterceptor private constructor(
             response.close()
             return chain.proceed(authorized(runBlocking { token(bearer) }))
         }
-        val id = config.accessClientId
-        val secret = config.accessClientSecret
-        if (config.direct) return chain.proceed(request)
-        if (id.isNullOrBlank() || secret.isNullOrBlank()) throw IOException("Re-enter Access credentials on the phone.")
-        return chain.proceed(request.newBuilder()
-            .header("CF-Access-Client-Id", id)
-            .header("CF-Access-Client-Secret", secret)
-            .build())
+        return chain.proceed(request)
     }
 
     companion object {

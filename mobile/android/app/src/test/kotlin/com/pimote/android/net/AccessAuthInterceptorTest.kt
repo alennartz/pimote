@@ -44,34 +44,23 @@ class AccessAuthInterceptorTest {
     }
 
     @Test
-    fun `clients send only their own account's credentials to explicitly trusted TLS origins`() {
-        val first = Settings.Config("https://one.test", "first", "one", signalingOrigin = "https://voice.test:444")
-        val second = Settings.Config("https://two.test", "second", "two")
-        val received = mutableListOf<List<String?>>()
-        fun request(config: Settings.Config, url: String, signaling: Boolean = false) {
-            val client = AccessAuthInterceptor.client(config, signaling).newBuilder()
+    fun `direct connections never ask for credentials and never leave trusted origins`() {
+        val config = Settings.Config("https://one.test", signalingOrigin = "https://voice.test:444")
+        fun request(url: String, signaling: Boolean = false) {
+            val client = AccessAuthInterceptor.client(config, signaling) { error("Unexpected sign-in") }.newBuilder()
                 .addInterceptor { chain ->
                     val request = chain.request()
-                    received += listOf(request.url.host, request.header("CF-Access-Client-Id"),
-                        request.header("CF-Access-Client-Secret"))
+                    assertEquals(null, request.header("Authorization"))
                     Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                         .code(200).message("OK").body("".toResponseBody()).build()
                 }.build()
             client.newCall(Request.Builder().url(url).build()).execute().close()
         }
-
-        request(first, "wss://one.test/ws")
-        request(second, "https://two.test/api/vapid-key")
-        request(first, "wss://voice.test:444/signal", signaling = true)
-        assertThrows(IOException::class.java) { request(first, "ws://one.test/ws") }
-        assertThrows(IOException::class.java) { request(first, "https://two.test/ws") }
-        assertThrows(IOException::class.java) { request(first, "https://one.test:444/ws") }
-        assertThrows(IOException::class.java) { request(first, "wss://voice.test:444/signal") }
-        assertThrows(IOException::class.java) { request(second, "wss://voice.test:444/signal", signaling = true) }
-        assertEquals(listOf(
-            listOf("one.test", "first", "one"),
-            listOf("two.test", "second", "two"),
-            listOf("voice.test", "first", "one"),
-        ), received)
+        request("wss://one.test/ws")
+        request("wss://voice.test:444/signal", signaling = true)
+        assertThrows(IOException::class.java) { request("ws://one.test/ws") }
+        assertThrows(IOException::class.java) { request("https://two.test/ws") }
+        assertThrows(IOException::class.java) { request("https://one.test:444/ws") }
+        assertThrows(IOException::class.java) { request("wss://voice.test:444/signal") }
     }
 }

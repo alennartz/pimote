@@ -16,7 +16,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.pimote.android.app.pimoteContainer
 import com.pimote.android.net.AndroidNetworkAvailabilityMonitor
 import com.pimote.android.net.OkHttpWsTransport
@@ -52,7 +51,7 @@ internal fun ServerEditor(
 ) {
     // Credentials must not enter saved activity state.
     var draft by remember { mutableStateOf(saved ?: Settings.Config("", user = "")) }
-    var advanced by remember { mutableStateOf(saved?.accessClientId != null || saved?.signalingOrigin != null) }
+    var advanced by remember { mutableStateOf(saved?.signalingOrigin != null) }
     var removing by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var lookupError by remember { mutableStateOf<String?>(null) }
@@ -71,7 +70,7 @@ internal fun ServerEditor(
         Hint("Use the same profile as in your browser. This profile controls native calls and alerts, not browser sign-in.")
         PimoteOutlinedTextField(
             value = draft.pimoteOrigin,
-            onValueChange = { changeCredentials(draft.copy(pimoteOrigin = it, accessClientId = null, accessClientSecret = null)) },
+            onValueChange = { changeCredentials(draft.copy(pimoteOrigin = it)) },
             label = "Pimote server URL",
             placeholder = "https://pimote.example.com",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -98,15 +97,15 @@ internal fun ServerEditor(
     )
     Text("Calls and alerts", style = PimoteTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
-        FilterChip(selected = draft.direct, enabled = enabled, label = { Text("Network") },
-            onClick = { changeCredentials(draft.copy(oauth = false, accessClientId = null, accessClientSecret = null)) })
+        FilterChip(selected = !draft.oauth, enabled = enabled, label = { Text("Network") },
+            onClick = { changeCredentials(draft.copy(oauth = false)) })
         FilterChip(selected = draft.oauth, enabled = enabled, label = { Text("Browser sign-in") },
-            onClick = { changeCredentials(draft.copy(oauth = true, accessClientId = null, accessClientSecret = null)) })
+            onClick = { changeCredentials(draft.copy(oauth = true)) })
     }
     Hint(if (draft.oauth) "Sign in through your browser with a proxy that supports OAuth."
         else "Use Network for a VPN or trusted network. Other servers may require sign-in.")
     TextButton(onClick = { advanced = !advanced }) {
-        Text(if (advanced) "Hide advanced settings" else "Voice and service credentials")
+        Text(if (advanced) "Hide voice settings" else "Voice settings")
     }
     if (advanced) NativeAccess(draft, enabled, ::changeCredentials)
     if (saved == null && !draft.oauth) {
@@ -167,23 +166,6 @@ internal fun ServerEditor(
 
 @Composable
 private fun NativeAccess(draft: Settings.Config, enabled: Boolean, update: (Settings.Config) -> Unit) {
-    Hint("Only enter a Cloudflare service token instead of browser sign-in. Service secrets stay on this phone.")
-    PimoteOutlinedTextField(
-        value = draft.accessClientId.orEmpty(),
-        onValueChange = { update(draft.copy(oauth = false, accessClientId = it, accessClientSecret = null)) },
-        label = "Access Client ID (optional)",
-        placeholder = "….access",
-        enabled = enabled,
-    )
-    PimoteOutlinedTextField(
-        value = draft.accessClientSecret.orEmpty(),
-        onValueChange = { update(draft.copy(oauth = false, accessClientSecret = it)) },
-        label = "Access Client Secret (optional)",
-        placeholder = "Cloudflare service token secret",
-        enabled = enabled,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-    )
     PimoteOutlinedTextField(
         value = draft.signalingOrigin.orEmpty(),
         onValueChange = { update(draft.copy(signalingOrigin = it)) },

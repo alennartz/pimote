@@ -18,15 +18,9 @@ class WatchSelectionTest {
         assertEquals(WatchSelection("home", home.pimoteOrigin, "a", "direct", listOf("work")),
             WatchSelection.from(servers, home, loggedIn))
         val empty = WatchSelection("", "", "", "", emptyList())
-        assertEquals(empty, WatchSelection.from(servers, work, mapOf(work.id to false)))
+        assertEquals(WatchSelection("work", work.pimoteOrigin, "b", "pending", emptyList()),
+            WatchSelection.from(servers, work, mapOf(work.id to false)))
         assertEquals(empty, WatchSelection.from(listOf(home), null, loggedIn))
         assertEquals(empty, WatchSelection.from(emptyList(), null, emptyMap()))
-    }
-
-    @Test
-    fun `a shared service credential is neither a direct connection nor an OAuth grant`() {
-        val saved = Settings.Config("https://work.test", "client", "secret", "a", "test")
-        assertEquals(WatchSelection("test", "https://work.test", "a", "service", emptyList()),
-            WatchSelection.from(listOf(saved), saved, mapOf("test" to true)))
     }
 }

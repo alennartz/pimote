@@ -9,10 +9,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.pimote.android.auth.SecretVault
 import com.pimote.android.protocol.normalizeUserName
 import com.pimote.android.util.L
-import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +37,6 @@ private class Keys(id: String) {
     val user = stringPreferencesKey("$id.user")
     val label = stringPreferencesKey("$id.label")
     val oauth = booleanPreferencesKey("$id.oauth")
-    val client = stringPreferencesKey("$id.client")
-    val secret = stringPreferencesKey("$id.secret")
     val signaling = stringPreferencesKey("$id.signaling")
     val notifications = booleanPreferencesKey("$id.notifications")
 
@@ -49,8 +45,6 @@ private class Keys(id: String) {
         prefs.remove(user)
         prefs.remove(label)
         prefs.remove(oauth)
-        prefs.remove(client)
-        prefs.remove(secret)
         prefs.remove(signaling)
         prefs.remove(notifications)
     }
@@ -63,11 +57,21 @@ private fun clearLegacy(prefs: MutablePreferences) {
     prefs.remove(oldSecret)
 }
 
-/** Move the original Calls account, including its sealed bytes, in one DataStore transaction. */
+/** Discard legacy credentials atomically. Protected profiles must never silently become direct. */
 private fun migrate(prefs: MutablePreferences) {
     prefs.remove(stringPreferencesKey("driving_server"))
-    if (serverIds in prefs) return
-    val raw = prefs[oldOrigin] ?: return
+    val requiresLogin = oldClient in prefs || oldSecret in prefs
+    val raw = prefs[oldOrigin]
+    val user = prefs[oldUser]
+    clearLegacy(prefs)
+    for (id in prefs[serverIds].orEmpty()) {
+        val client = stringPreferencesKey("$id.client")
+        val secret = stringPreferencesKey("$id.secret")
+        if (client in prefs || secret in prefs) prefs[Keys(id).oauth] = true
+        prefs.remove(client)
+        prefs.remove(secret)
+    }
+    if (serverIds in prefs || raw == null) return
     val origin = try {
         canonicalOrigin(raw, allowHttp = true)
     } catch (_: SettingsError) {
@@ -78,10 +82,8 @@ private fun migrate(prefs: MutablePreferences) {
     val keys = Keys(id)
     prefs[keys.origin] = origin
     prefs[keys.label] = origin.substringAfter("://")
-    prefs[keys.user] = normalizeUserName(prefs[oldUser])
-    prefs[oldClient]?.let { prefs[keys.client] = it }
-    prefs[oldSecret]?.let { prefs[keys.secret] = it }
-    clearLegacy(prefs)
+    prefs[keys.user] = normalizeUserName(user)
+    prefs[keys.oauth] = requiresLogin
     prefs[serverIds] = setOf(id)
     prefs[phoneId] = id
 }
@@ -89,8 +91,6 @@ private fun migrate(prefs: MutablePreferences) {
 class SettingsImpl internal constructor(
     private val store: DataStore<Preferences>,
     scope: CoroutineScope,
-    private val seal: (ByteArray) -> ByteArray = SecretVault::seal,
-    private val open: (ByteArray) -> ByteArray = SecretVault::open,
 ) : Settings {
     constructor(appContext: Context, scope: CoroutineScope) : this(appContext.settingsDataStore, scope)
 
@@ -132,15 +132,6 @@ class SettingsImpl internal constructor(
             pimoteOrigin = origin,
             user = normalizeUserName(prefs[keys.user]),
             label = prefs[keys.label] ?: origin.substringAfter("://"),
-            accessClientId = prefs[keys.client]?.takeIf { it.isNotBlank() },
-            accessClientSecret = prefs[keys.secret]?.let { blob ->
-                try {
-                    open(Base64.getDecoder().decode(blob)).decodeToString()
-                } catch (e: Exception) {
-                    L.w("Settings", "Could not decrypt an Access token", e)
-                    null
-                }
-            },
             signalingOrigin = prefs[keys.signaling]?.let { canonicalOrigin(it) },
             notifications = prefs[keys.notifications] == true,
             oauth = prefs[keys.oauth] == true,
@@ -211,10 +202,6 @@ class SettingsImpl internal constructor(
             if (servers.value.any { it.id != id && it.pimoteOrigin == account.pimoteOrigin && it.user == account.user }) {
                 throw SettingsError("This server and profile are already saved.")
             }
-            if (servers.value.isEmpty()) {
-                // An explicit first save supersedes any unusable legacy configuration.
-                clearLegacy(prefs)
-            }
             if (editing == null && current.value == null) prefs[phoneId] = id
             prefs[serverIds] = prefs[serverIds].orEmpty() + id
             prefs[keys.origin] = account.pimoteOrigin
@@ -223,15 +210,6 @@ class SettingsImpl internal constructor(
             prefs[keys.oauth] = account.oauth
             if (account.signalingOrigin == null) prefs.remove(keys.signaling)
             else prefs[keys.signaling] = account.signalingOrigin
-            if (account.accessClientId == null || account.accessClientSecret == null) {
-                prefs.remove(keys.client)
-                prefs.remove(keys.secret)
-            } else {
-                prefs[keys.client] = account.accessClientId
-                if (old?.accessClientSecret != account.accessClientSecret) {
-                    prefs[keys.secret] = Base64.getEncoder().encodeToString(seal(account.accessClientSecret.encodeToByteArray()))
-                }
-            }
         }
         return requireServer(id)
     }

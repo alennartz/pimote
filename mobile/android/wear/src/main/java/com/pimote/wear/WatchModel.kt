@@ -124,11 +124,11 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
                     return@launch
                 }
                 val selection = current.selection
-                if (selection == null || selection.access == "service") {
+                if (selection == null || selection.access == "pending") {
                     val page = when {
                         alert != null -> Page.Unavailable("Watch not connected")
-                        selection == null -> Page.Setup("Open Pimote on your phone.")
-                        else -> Page.Setup("Service tokens don’t work on watch. Choose another server on your phone.")
+                        selection == null -> Page.Setup("Choose a server on your phone.")
+                        else -> Page.Setup("Sign in on your phone for ${selection.host} · ${selection.profile}.")
                     }
                     queue.reset(WatchState(page))
                     return@launch

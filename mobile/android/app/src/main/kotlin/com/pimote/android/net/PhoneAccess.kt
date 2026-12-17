@@ -43,7 +43,7 @@ internal class PhoneAccess(private val context: Context, private val settings: S
             try {
                 check(config in settings.servers.value)
                 if (!config.oauth) {
-                    settings.save(config.copy(oauth = true, accessClientId = null, accessClientSecret = null))
+                    settings.save(config.copy(oauth = true))
                 }
                 grants.update { it + (config.id to true) }
             } catch (failure: Exception) {
