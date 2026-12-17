@@ -68,7 +68,7 @@
               <span class="truncate">{pane.label}</span>
               {#if pane.dirty}<span class="bg-status-reconnecting size-1.5 shrink-0 rounded-full"><span class="sr-only">Unsaved changes</span></span>{/if}
             </span>
-            <span class="text-muted-foreground mt-0.5 block text-xs break-words">{pane.theme?.name ?? pane.subtitle}</span>
+            <span class="text-muted-foreground mt-0.5 block text-xs break-words">{pane.subtitle}</span>
           </span>
           {#if pane.theme}<span class="w-20 shrink-0"><ThemePreview theme={pane.theme} /></span>{/if}
           {#if mobile}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}

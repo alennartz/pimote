@@ -10,8 +10,7 @@
   import Choice from './Choice.svelte';
   import ModelInput from './ModelInput.svelte';
   import type { ResolvedTheme } from '@pimote/shared';
-  import Check from '@lucide/svelte/icons/check';
-  import ThemePreview from './ThemePreview.svelte';
+  import ThemePicker from './ThemePicker.svelte';
   import type { Setting, SettingValue } from './document.js';
 
   let {
@@ -82,26 +81,7 @@
     {:else if field.type === 'theme'}
       {@const selected = typeof value === 'string' ? value : 'pimote/dark'}
       {#if themes.length}
-        <div class="theme-grid" role="group" aria-label={field.label}>
-          {#each themes as theme (theme.id)}
-            <button
-              type="button"
-              aria-pressed={selected === theme.id}
-              aria-label={theme.name}
-              class="border-border bg-card hover:bg-surface-hover aria-pressed:border-ring aria-pressed:ring-ring flex min-w-0 cursor-pointer flex-col rounded-xl border p-1.5 text-left aria-pressed:ring-1"
-              onclick={() => change(theme.id)}
-            >
-              <ThemePreview {theme} />
-              <span class="flex min-h-9 w-full items-center justify-between gap-1 px-1 pt-1 text-xs font-medium">
-                <span class="min-w-0 break-words">{theme.name}</span>
-                {#if selected === theme.id}<Check class="size-4 shrink-0" />{/if}
-              </span>
-            </button>
-          {/each}
-          {#if !themes.some((theme) => theme.id === selected)}
-            <span class="text-muted-foreground col-span-full text-xs break-words">Unavailable theme: {selected}</span>
-          {/if}
-        </div>
+        <ThemePicker {themes} {selected} label={field.label} change={(id) => change(id ?? undefined)} />
       {:else}
         <Choice
           label={field.label}
@@ -206,12 +186,6 @@
     gap: 10px 24px;
     padding: 16px 0;
     font-size: 0.875rem;
-  }
-  .theme-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
-    gap: 10px;
-    width: 100%;
   }
   .wide {
     grid-template-columns: minmax(0, 1fr);

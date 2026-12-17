@@ -1,8 +1,8 @@
 # Settings and configuration
 
-Open **Settings** and choose a page. On a phone, tap **‹ Settings** to return to the list and **Done** to close it. On desktop, use the sidebar.
+Open **Settings** and choose a page. On a phone, use Back or tap **‹ Settings** to return to the list. Use Back again or tap **Done** to close it. On desktop, use the sidebar.
 
-- **Appearance** previews [themes](themes.md) for your profile. **User** changes your profile and session preferences.
+- **User** changes your profile and session preferences. Preview [themes](themes.md) under **User → Appearance**.
 - **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
 - **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.
 

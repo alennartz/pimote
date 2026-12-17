@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { settingsNavigation } from '#lib/settings/mobile-navigation.svelte.js';
   import { isConfigurationFile, type GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import UserSettings from '#lib/settings/UserSettings.svelte';
   import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
@@ -12,7 +13,6 @@
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import FileText from '@lucide/svelte/icons/file-text';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
-  import Palette from '@lucide/svelte/icons/palette';
   import Plug from '@lucide/svelte/icons/plug';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Settings2 from '@lucide/svelte/icons/settings-2';
@@ -21,7 +21,6 @@
   import SettingsForm from '#lib/settings/SettingsForm.svelte';
   import SettingsSource from '#lib/settings/SettingsSource.svelte';
   import { configurationDocuments, matchesConfiguration } from '#lib/settings/document.js';
-  import AppearanceSettings from './AppearanceSettings.svelte';
   import AppsSection from './AppsSection.svelte';
   import IntegrationsSettings from './IntegrationsSettings.svelte';
   import type { ThemeStore } from '../stores/theme-store.svelte.js';
@@ -37,28 +36,40 @@
   } = $props();
 
   const mobile = $derived(viewport === 'mobile');
-  let detail = $state(false);
-  const index = $derived(mobile && !detail);
+  const navigation = settingsNavigation({
+    get store() {
+      return store;
+    },
+    get mobile() {
+      return mobile;
+    },
+    get saving() {
+      return saving;
+    },
+    get userDirty() {
+      return userDirty;
+    },
+  });
+  const { back, requestClose, discard } = navigation;
+  const index = $derived(navigation.index);
   let query = $state('');
   let preferences = $state<ReturnType<typeof UserSettings>>();
   const userStatus = $derived(preferences?.status());
   const userDirty = $derived(userStatus?.dirty ?? false);
-  let themeSaveError = $state<string | null>(null);
-  let savingTheme = $state(false);
   let saved = $state(false);
 
   const groups = $derived.by((): PaneGroup[] => {
-    const personal: Pane[] = [];
-    if (themeStore)
-      personal.push({ key: 'appearance', label: 'Appearance', subtitle: 'Color theme and editor', icon: Palette, theme: themeStore.activeTheme, dirty: themeStore.isPreviewing });
-    personal.push({
-      key: 'user',
-      label: 'User',
-      subtitle: 'Profile, session queue and live overview',
-      keywords: 'auto-advance delay park duration cost',
-      icon: UserRound,
-      dirty: userDirty,
-    });
+    const personal: Pane[] = [
+      {
+        key: 'user',
+        label: 'User',
+        subtitle: 'Profile, appearance and sessions',
+        keywords: 'theme color editor session queue live overview auto-advance delay park duration cost',
+        icon: UserRound,
+        theme: themeStore?.activeTheme,
+        dirty: userDirty || themeStore?.isPreviewing,
+      },
+    ];
     const server: Pane[] = [];
     const extra: Pane[] = [];
     if (store.configurationFiles.length)
@@ -99,74 +110,44 @@
   const invalid = $derived(documents.find((doc) => doc.file.dirty && (doc.error || doc.validation)));
   const failed = $derived(files.find((file) => file.error));
   const fileError = $derived(failed ? `${failed.label}: ${failed.error}` : invalid ? `${invalid.file.label}: ${invalid.error ?? invalid.validation}` : null);
-  const error = $derived(key === 'appearance' ? themeSaveError : (fileError ?? store.error));
-  const saving = $derived(savingTheme || !!userStatus?.saving || store.files.some((file) => file.saving));
+  const error = $derived(key === 'user' ? userStatus?.error : (fileError ?? store.error));
+  const saving = $derived(!!userStatus?.saving || store.files.some((file) => file.saving));
   const dirty = $derived(files.filter((file) => file.dirty));
-  const saveDisabled = $derived(
-    saving || (key === 'appearance' ? themeStore?.saveDisabled : key === 'user' ? !userStatus?.canSave : !dirty.length || !!invalid || files.some((file) => !file.loaded)),
-  );
-
-  function cancelPreview() {
-    themeStore?.cancel();
-    themeSaveError = null;
-  }
+  const saveDisabled = $derived(saving || (key === 'user' ? !userStatus?.canSave : !dirty.length || !!invalid || files.some((file) => !file.loaded)));
 
   function select(pane: Pane) {
-    if (key === 'appearance' && pane.key !== 'appearance') cancelPreview();
+    if (key === 'user' && pane.key !== 'user') themeStore?.cancel();
     if (pane.key !== 'configuration' || !matchesConfiguration(query)) query = '';
-    detail = true;
+    navigation.enter();
     saved = false;
     const next = pane.key;
     if (next === 'configuration') void store.select(store.configurationFiles[0].path);
-    else if (next === 'user' || next === 'appearance' || next === 'integrations' || next === 'apps') store.selectBuiltInTab(next);
+    else if (next === 'user' || next === 'integrations' || next === 'apps') store.selectBuiltInTab(next);
     else void store.select(next);
-  }
-
-  function back() {
-    if (key === 'appearance') cancelPreview();
-    query = '';
-    detail = false;
-    saved = false;
-  }
-
-  function requestClose() {
-    if (!saving) store.close(userDirty);
   }
 
   async function save() {
     if (saveDisabled || store.discardConfirmation) return;
     if (key === 'user') return preferences?.save();
-    if (key === 'appearance' && themeStore) {
-      themeSaveError = null;
-      savingTheme = true;
-      try {
-        await themeStore.save();
-      } catch (error) {
-        themeSaveError = error instanceof Error ? error.message : String(error);
-        return;
-      } finally {
-        savingTheme = false;
-      }
-    } else {
-      const results = await Promise.all(dirty.map((file) => store.save(file.path)));
-      if (!results.every(Boolean) || dirty.length) return;
-      saved = true;
-    }
+    const results = await Promise.all(dirty.map((file) => store.save(file.path)));
+    if (!results.every(Boolean) || dirty.length) return;
     if (mobile) back();
+    else saved = true;
   }
 
   $effect(() => {
-    if (!store.open) {
-      detail = false;
+    if (!store.open || index) {
       query = '';
       saved = false;
-      untrack(cancelPreview);
+      untrack(() => {
+        if (themeStore?.isPreviewing) themeStore.cancel();
+      });
     }
   });
   $effect(() => {
     if (key === 'apps' && current) void untrack(() => appsStore.ensureLoaded());
-    if ((key === 'appearance' || key === 'apps') && !current) {
-      if (mobile) detail = false;
+    if (key === 'apps' && !current) {
+      if (mobile) back();
       else void untrack(() => store.select(null));
     }
   });
@@ -175,7 +156,7 @@
 {#snippet saveButton()}
   {#if key !== 'integrations' && key !== 'apps'}
     <Button class="min-w-[4.5rem] max-md:min-h-11 md:h-9" disabled={saveDisabled} onclick={save}>
-      {saving ? 'Saving…' : key === 'appearance' && !mobile ? 'Save theme' : 'Save'}
+      {saving ? 'Saving…' : 'Save'}
     </Button>
   {/if}
 {/snippet}
@@ -183,7 +164,7 @@
 {#snippet status()}
   {#if error}
     <p role="alert" class="text-destructive min-w-0 text-xs break-words">{error}</p>
-  {:else if saved && !dirty.length}
+  {:else if saved && !current?.dirty}
     <span role="status" class="text-status-connected flex items-center gap-1.5 text-xs"><Check class="size-4" />Saved</span>
   {:else if current?.dirty}
     <span role="status" class="text-muted-foreground text-xs">Unsaved changes</span>
@@ -264,16 +245,15 @@
         {/if}
         <UserSettings
           bind:this={preferences}
+          {themeStore}
           active={key === 'user'}
           oncomplete={() => {
             if (mobile) back();
-            else if (!store.hasDirtyDrafts()) store.close();
+            else saved = true;
           }}
         />
         {#if index}
           <SettingsNavigation {groups} {mobile} bind:query {select} disabled={saving} />
-        {:else if key === 'appearance' && themeStore}
-          <AppearanceSettings store={themeStore} {viewport} embedded />
         {:else if key === 'integrations'}
           <IntegrationsSettings dirty={store.hasDirtyDrafts() || userDirty} onopen={() => store.close()} />
         {:else if key === 'apps'}
@@ -321,7 +301,7 @@
       <AlertDialog.Description class="text-muted-foreground text-sm">Close Settings and discard all unsaved edits?</AlertDialog.Description>
       <div class="flex justify-end gap-2">
         <Button variant="outline" onclick={() => store.keepEditing()}>Keep editing</Button>
-        <Button variant="destructive" onclick={() => store.discardAndClose()}>Discard</Button>
+        <Button variant="destructive" onclick={discard}>Discard</Button>
       </div>
     </AlertDialog.Content>
   </AlertDialog.Portal>

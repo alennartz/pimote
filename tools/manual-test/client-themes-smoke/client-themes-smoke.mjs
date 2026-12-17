@@ -90,8 +90,8 @@ async function openAppearance(browser) {
   if (!dialogReady) {
     throw new Error('Settings dialog did not open');
   }
-  await browser.browser(['click', 'button[aria-label="Appearance"]']);
-  const themesReady = await waitFor(() => browser.evalBrowser(`document.querySelectorAll('[role="option"]').length >= 9`), 12_000);
+  await browser.browser(['click', 'button[aria-label="User"]']);
+  const themesReady = await waitFor(() => browser.evalBrowser(`document.querySelectorAll('[aria-label="Themes"] button').length >= 9`), 12_000);
   if (!themesReady) {
     throw new Error('Theme catalog did not render');
   }
@@ -100,7 +100,7 @@ async function openAppearance(browser) {
 
 async function clickTheme(browser, label) {
   const clicked = await browser.evalBrowser(`(() => {
-    const option = document.querySelector('[role="option"][aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']');
+    const option = document.querySelector('[aria-label="Themes"] button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']');
     option?.click();
     return Boolean(option);
   })()`);
@@ -125,10 +125,10 @@ async function clickButtonByText(browser, text) {
 
 async function appearanceState(browser) {
   return browser.evalBrowser(`(() => {
-    const selected = Array.from(document.querySelectorAll('[role="option"][aria-selected="true"]')).map((entry) => entry.getAttribute('aria-label'));
+    const selected = Array.from(document.querySelectorAll('[aria-label="Themes"] button[aria-pressed="true"]')).map((entry) => entry.getAttribute('aria-label'));
     const status = document.querySelector('[role="status"]')?.textContent?.trim() ?? '';
-    const save = Array.from(document.querySelectorAll('button')).find((button) => ['Save theme','Save'].includes((button.textContent ?? '').trim()));
-    const selectedCard = document.querySelector('[role="option"][aria-selected="true"] .theme-preview');
+    const save = Array.from(document.querySelectorAll('button')).find((button) => (button.textContent ?? '').trim() === 'Save');
+    const selectedCard = document.querySelector('[aria-label="Themes"] button[aria-pressed="true"] .theme-preview');
     return {
       selected,
       status,
@@ -279,7 +279,7 @@ async function main() {
     await openAppearance(browserA);
     await clickTheme(browserA, 'Pimote Light');
     await browserA.resetSent();
-    await clickButtonByText(browserA, 'Save theme');
+    await clickButtonByText(browserA, 'Save');
     state = await appearanceState(browserA);
     const saveMessages = await browserA.sentSince(`m.type === 'set_theme'`);
     assert(
@@ -325,7 +325,7 @@ async function main() {
     await browserB.resetSent();
     await browserB.markSent();
     await clickButtonByText(browserB, 'Save');
-    await browserB.browser(['click', 'button[aria-label="Appearance"]']);
+    await browserB.browser(['click', 'button[aria-label="User"]']);
     state = await appearanceState(browserB);
     const defaultSaveMessages = await browserB.sentSince(`m.type === 'set_theme'`);
     assert(

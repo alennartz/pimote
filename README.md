@@ -76,7 +76,7 @@ Node.js process that embeds pi `AgentSession` instances directly via the SDK. Ma
 
 ### Client
 
-Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a searchable workspace tree and Manager composer, extension UI, push notifications, and a desktop session header with total cost and Git changes. The desktop composer includes model, thinking and context controls. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
+Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a searchable workspace tree and Manager composer, extension UI, push notifications, and a desktop session header with total cost and Git changes. The desktop composer includes model, thinking and context controls. Assistant responses also show their own cost breakdowns. Settings → User → Appearance previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
 
 ## Pi documentation
 

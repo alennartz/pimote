@@ -77,7 +77,7 @@ The audit reports only themes from the supplied file while using built-ins as in
 
 Set the native `defaultTheme` field in `config.json`. It defaults to `pimote/dark` and applies immediately after a native config save. A profile's `selectedThemeId` is either a theme ID or `null`; `null` follows the server default. If a saved theme is unavailable, Pimote uses the server default without changing the saved ID. If the configured default is unavailable, Pimote uses Pimote Light without changing the config.
 
-The PWA requests the catalog over `get_theme_catalog`. Appearance previews stay local until **Save theme** (mobile **Save**) sends `set_theme`. **Cancel** or going back to the mobile Settings list restores the saved selection. A saved choice applies to every connection using the same username.
+The PWA requests the catalog over `get_theme_catalog`. Under **Settings → User → Appearance**, previews stay local until **Save** sends `set_theme`. **Cancel preview** or going back to the Settings list restores the saved selection. A saved choice applies to every connection using the same username.
 
 ## Extension registration
 

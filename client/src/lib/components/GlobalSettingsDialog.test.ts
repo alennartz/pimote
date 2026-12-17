@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { GlobalSettingsFile } from '@pimote/shared';
 import { defaultAdvanceDelay } from '@pimote/shared';
@@ -12,6 +12,41 @@ import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
 import { connection } from '../stores/connection.svelte.js';
 import { sessionRegistry } from '../stores/session-registry.svelte.js';
 
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+
+vi.mock('$app/state', async () => {
+  const { fromStore, writable } = await import('svelte/store');
+  const route = fromStore(writable({}));
+  return {
+    page: {
+      get url() {
+        return new URL(location.href);
+      },
+      get state() {
+        return route.current;
+      },
+      set state(value) {
+        route.current = value;
+      },
+    },
+  };
+});
+
+function syncHistory() {
+  Object.assign(page, { state: history.state ?? {} });
+}
+
+beforeEach(() => {
+  history.replaceState({}, '', '/?keep=1');
+  syncHistory();
+  window.addEventListener('popstate', syncHistory);
+  vi.mocked(goto).mockImplementation(async (url, options) => {
+    history.pushState(options?.state, '', url);
+    syncHistory();
+  });
+});
+
 const rotation = vi.hoisted(() => ({ snapshot: { autoAdvance: false }, act: vi.fn(async () => true) }));
 vi.mock('../stores/rotation.svelte.js', () => ({ rotation }));
 
@@ -21,6 +56,7 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
+  window.removeEventListener('popstate', syncHistory);
   serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
   document.body.innerHTML = '';
   await drainBodyScrollLockCleanup();
@@ -360,22 +396,42 @@ describe('Settings dialog rendering', () => {
     expect(button('Save').disabled).toBe(true);
   });
 
+  it('uses browser Back and Forward for fullscreen pages and protects drafts on exit', async () => {
+    const store = await render('mobile');
+    await store.loadManifest();
+    await choosePane('Configuration');
+    await fill('App name', 'local draft');
+    history.back();
+    await vi.waitFor(() => expect(control('Configuration').textContent).toContain('Unsaved changes'));
+    history.forward();
+    await vi.waitFor(() => expect(control('App name').value).toBe('local draft'));
+    button('Settings').click();
+    await vi.waitFor(() => expect(button('Done')).toBeTruthy());
+    history.back();
+    await vi.waitFor(() => expect(button('Keep editing')).toBeTruthy());
+    button('Keep editing').click();
+    await tick();
+    await choosePane('Configuration');
+    expect(control('App name').value).toBe('local draft');
+    expect(location.search).toBe('?keep=1');
+  });
+
   it('cancels a local preview on Back and reopens on the mobile list', async () => {
     const themes = createThemeStore();
     themes.catalog = { revision: 1, defaultThemeId: 'pimote/dark', themes: [resolvedTheme('pimote/dark', 'Dark'), resolvedTheme('pimote/light', 'Light')], diagnostics: [] };
     const store = await render('mobile', themes);
     await store.loadManifest();
-    await choosePane('Appearance');
+    await fill('Search settings', 'appearance');
+    await choosePane('User');
     control('Light').click();
     await tick();
     expect(themes.activeTheme?.id).toBe('pimote/light');
-    button('Settings').click();
-    await tick();
-    expect(themes.activeTheme?.id).toBe('pimote/dark');
-    button('Done').click();
-    await tick();
+    history.back();
+    await vi.waitFor(() => expect(themes.activeTheme?.id).toBe('pimote/dark'));
+    history.back();
+    await vi.waitFor(() => expect(store.open).toBe(false));
     await store.loadManifest();
-    expect(control('Appearance')).toBeTruthy();
+    expect(control('User')).toBeTruthy();
     expect(control('Configuration')).toBeTruthy();
   });
 
@@ -403,7 +459,7 @@ describe('Settings dialog rendering', () => {
     await fill('Search configuration', 'thinking level');
     await choose('Thinking level', 'High');
     button('Save').click();
-    await vi.waitFor(() => expect(control('Appearance')).toBeTruthy());
+    await vi.waitFor(() => expect(control('User')).toBeTruthy());
     expect(JSON.parse(disk.get('/pimote.json')!)).toEqual({ roots: ['/projects', '/src,work'], defaultTheme: 'ext/night' });
     expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ defaultThinkingLevel: 'high' });
   });
@@ -462,8 +518,7 @@ describe('Settings dialog rendering', () => {
     store.edit('/six.json', 'draft');
     await tick();
     button('Settings').click();
-    await tick();
-    expect(control('six.json').textContent).toContain('Unsaved changes');
+    await vi.waitFor(() => expect(control('six.json').textContent).toContain('Unsaved changes'));
   });
 
   it('shows the Tag row only for Markdown tabs', async () => {
@@ -505,6 +560,7 @@ describe('Settings dialog rendering', () => {
     close.click();
     await tick();
     if (viewport === 'mobile') {
+      await vi.waitFor(() => expect(button('Done')).toBeTruthy());
       button('Done').click();
       await tick();
     }

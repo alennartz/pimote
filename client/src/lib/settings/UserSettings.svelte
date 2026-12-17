@@ -12,8 +12,13 @@
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import ChartNoAxesColumn from '@lucide/svelte/icons/chart-no-axes-column';
   import SettingsGroup from './SettingsGroup.svelte';
+  import Palette from '@lucide/svelte/icons/palette';
+  import ThemePicker from './ThemePicker.svelte';
+  import type { ThemeStore } from '#lib/stores/theme-store.svelte.js';
 
-  let { active, oncomplete }: { active: boolean; oncomplete: () => void } = $props();
+  let { active, oncomplete, themeStore }: { active: boolean; oncomplete: () => void; themeStore: ThemeStore | null } = $props();
+  let themeError = $state<string | null>(null);
+  const previewing = $derived(!!themeStore?.isPreviewing);
 
   let userName = $state(getUser() ?? '');
   let persistedUser = $state(getUser() ?? '');
@@ -35,6 +40,7 @@
   const bands = $derived(bandDraft ?? savedBands);
   const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
   const preferencesDirty = $derived(autoDirty || bandsDirty || parkDirty);
+  const profileLocked = $derived(preferencesDirty || previewing || savingUser);
   const validDurationSettings = $derived(isAdvanceDelay(delay) && isParkMinutes(parkMinutes));
   const bandLabels = [
     { name: 'Typical', color: 'bg-foreground' },
@@ -49,7 +55,12 @@
   let adoptedProfileKnown = $derived(profiles.some((profile) => profile.name === trimmedName));
 
   export function status() {
-    return { dirty: userDirty, saving: savingUser, canSave: userDirty && validDurationSettings && isCostBands(bands) };
+    return {
+      dirty: userDirty,
+      saving: savingUser,
+      error: themeError,
+      canSave: (userDirty || previewing) && (!previewing || !themeStore?.saveDisabled) && validDurationSettings && isCostBands(bands),
+    };
   }
 
   $effect(() => {
@@ -60,6 +71,7 @@
 
   $effect(() => {
     if (active) void fetchProfiles();
+    else themeError = null;
   });
 
   $effect(() => {
@@ -85,7 +97,7 @@
   }
 
   export async function save(): Promise<void> {
-    if (savingUser || !userDirty || !validDurationSettings || !isCostBands(bands)) return;
+    if (savingUser || !status().canSave || !isCostBands(bands)) return;
     if (switchingProfile) return switchProfile(trimmedName);
     const action: RotationAction =
       bandsDirty || parkDirty ? { op: 'preferences', ...(bandsDirty && { costBands: bands }), ...(parkDirty && { parkMinutes }) } : { op: 'auto', enabled: autoAdvance };
@@ -95,7 +107,16 @@
     }
     savingUser = true;
     try {
-      if (await rotation.act(action)) {
+      if (themeStore?.isPreviewing) {
+        themeError = null;
+        try {
+          await themeStore.save();
+        } catch (error) {
+          themeError = error instanceof Error ? error.message : String(error);
+          return;
+        }
+      }
+      if (!preferencesDirty || (await rotation.act(action))) {
         bandDraft = null;
         parkDraft = null;
         delayDraft = null;
@@ -134,7 +155,7 @@
             autocomplete="off"
             spellcheck="false"
             bind:value={userName}
-            disabled={preferencesDirty || savingUser}
+            disabled={profileLocked}
             class="h-9 font-normal max-md:h-11 md:max-w-[39%]"
           />
         </label>
@@ -153,7 +174,7 @@
               <button
                 type="button"
                 aria-pressed={profile.name === currentUser}
-                disabled={preferencesDirty || savingUser}
+                disabled={profileLocked}
                 class="hover:bg-surface-hover flex min-w-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs disabled:opacity-50 max-md:min-h-11 {profile.name ===
                 currentUser
                   ? 'border-ring bg-surface-hover'
@@ -170,6 +191,42 @@
         {/if}
       </div>
     </SettingsGroup>
+
+    {#if themeStore?.catalog}
+      {@const themes = themeStore}
+      <SettingsGroup title="Appearance" icon={Palette}>
+        <fieldset class="min-w-0 space-y-3 py-4" disabled={savingUser || switchingProfile}>
+          {#if themes.isPreviewing}
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs" role="status"><strong>Previewing {themes.activeTheme?.name}</strong>. Other devices still use the saved theme.</p>
+              <button
+                type="button"
+                class="text-muted-foreground min-h-11 shrink-0 px-1 text-xs underline underline-offset-2"
+                onclick={() => {
+                  themes.cancel();
+                  themeError = null;
+                }}
+              >
+                Cancel preview
+              </button>
+            </div>
+          {:else}
+            <p class="text-xs text-(--settings-quiet)">Preview a theme for the interface and editor. Save to use it on all your devices.</p>
+            <p class="sr-only" role="status">Showing the saved theme.</p>
+          {/if}
+          <ThemePicker
+            label="Themes"
+            themes={themeStore.catalog.themes}
+            defaultThemeId={themeStore.catalog.defaultThemeId}
+            selected={themes.effectiveSelectionId}
+            change={(id) => {
+              themeError = null;
+              themes.preview(id);
+            }}
+          />
+        </fieldset>
+      </SettingsGroup>
+    {/if}
 
     <SettingsGroup title="Session queue" icon={ListChecks}>
       <div class="py-3">
