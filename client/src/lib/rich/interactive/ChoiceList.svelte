@@ -1,5 +1,6 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus';
+  import Repeat from '@lucide/svelte/icons/repeat';
   import X from '@lucide/svelte/icons/x';
   import Reorder from './Reorder.svelte';
   import type { Answer, Control, Row } from './types.js';
@@ -7,6 +8,9 @@
   type Choices = Extract<Control, { kind: 'pick' | 'order' | 'group' }>;
   let { control, onchange }: { control: Choices; onchange: (value: Answer) => void } = $props();
   const id = $props.id();
+  const cycle = { chips: 'checklist', checklist: 'cards', cards: 'chips' } as const;
+  let preferredStyle = $state<Choices['style']>();
+  const style = $derived(preferredStyle ?? control.style);
   const ids = $derived(control.value.ids ?? []);
   const added = $derived(control.value.added ?? []);
   const single = $derived(control.kind === 'pick' && control.max === 1);
@@ -127,25 +131,40 @@
 
 <fieldset class="min-w-0 [overflow-wrap:anywhere]">
   <legend class="mb-1 w-full font-medium">
-    {control.title}
-    {#if control.kind === 'pick'}
-      <span class="text-muted-foreground ms-1 text-xs font-normal tabular-nums">
-        {ids.length} selected
-        {#if control.min === control.max}
-          · choose {control.max}
-        {:else if control.min > 0}
-          · min {control.min}{/if}
-        {#if control.max < control.rows.length && control.min !== control.max}
-          · max {control.max}{/if}
+    <span class="flex items-center justify-between gap-2">
+      <span class="min-w-0">
+        {control.title}
+        {#if control.kind === 'pick'}
+          <span class="text-muted-foreground ms-1 text-xs font-normal tabular-nums">
+            {ids.length} selected
+            {#if control.min === control.max}
+              · choose {control.max}
+            {:else if control.min > 0}
+              · min {control.min}{/if}
+            {#if control.max < control.rows.length && control.min !== control.max}
+              · max {control.max}{/if}
+          </span>
+        {/if}
       </span>
-    {/if}
+      {#if control.kind === 'pick'}
+        <button
+          type="button"
+          class="text-muted-foreground hover:bg-accent hover:text-foreground -my-1 flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-normal md:min-h-7"
+          aria-label="Switch {control.title} to {cycle[style]}"
+          title="Switch to {cycle[style]}"
+          onclick={() => (preferredStyle = cycle[style])}
+        >
+          <Repeat size={14} aria-hidden="true" /><span class="capitalize">{style}</span>
+        </button>
+      {/if}
+    </span>
   </legend>
   {#if !control.rows.length}
     <span class="text-muted-foreground text-sm">No items.</span>
   {:else if control.kind === 'order'}
     <Reorder rows={control.rows} onreorder={(ids) => onchange({ ...control.value, ids })} children={entry} />
   {:else}
-    <div class={control.kind === 'group' ? 'checklist' : control.style}>
+    <div class={control.kind === 'group' ? 'checklist' : style}>
       {#each control.rows as row (row.id)}
         <div class="choice">{@render entry(row)}</div>
       {/each}

@@ -73,6 +73,22 @@ it('keeps an added item selected and distinguishes unknown from an explicit zero
   expect(answer()).toEqual([]);
 });
 
+it('cycles the presentation of a pick locally without losing selected or custom answers', async () => {
+  const answer = render('pick(["Reliability", "Performance"], "Priorities", style: "chips")');
+  document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  await tick();
+  await add('Polish');
+  const selected = answer();
+  for (const style of ['checklist', 'cards', 'chips']) {
+    const toggle = document.querySelector<HTMLButtonElement>(`button[aria-label="Switch Priorities to ${style}"]`);
+    expect(toggle).not.toBeNull();
+    toggle!.click();
+    await tick();
+    expect(document.querySelectorAll('input:checked')).toHaveLength(2);
+    expect(answer()).toEqual(selected);
+  }
+});
+
 it('assigns a new item to a bucket and lets it return to unassigned', async () => {
   const answer = render('group(["Reconnect"],["Now","Later"],"Plan")');
   await add('Restore drafts');
