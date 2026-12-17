@@ -71,6 +71,7 @@ import type { UserSessionFacts } from './user-session-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
 import type { DownloadNotificationIntent } from '../download-notification-intent.js';
 import { clearSessionDraft, getActiveSessions, getSessionDraft, setSessionDraft } from './persistence.js';
+import { joinDrafts } from '../rich/interactive/replies.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { isStaticReportUrl } from '../static-report-navigation.js';
 import { localActivity } from '../local-activity.svelte.js';
@@ -1982,9 +1983,7 @@ export class SessionRegistry {
     if (!session || queued.length === 0) {
       return;
     }
-    const recovered = queued.join('\n');
-    const text = recovered && session.draftText ? `${recovered}\n${session.draftText}` : recovered || session.draftText;
-    this.setDraftText(sessionId, text);
+    this.setDraftText(sessionId, joinDrafts([...queued, session.draftText]));
   }
 
   async recallChatMessage(sessionId: string, pending: ChatPendingMessage): Promise<void> {

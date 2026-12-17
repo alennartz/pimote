@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
   import { isEmbeddedVisual } from '@pimote/shared';
+  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import { decodeReply } from '#lib/rich/interactive/replies.js';
+  import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
   import { splitFeedback } from '#lib/browser/feedback.js';
@@ -65,6 +68,7 @@
     store,
     onRedo,
     onFork,
+    addToReply,
     toolExecutions = {},
     detachedVisuals,
   }: {
@@ -88,6 +92,7 @@
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
+    addToReply?: (chip: ReplyChip) => void;
     /** Tool executions for the selected surface, not the root registry by default. */
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
     detachedVisuals?: readonly MessageToolExecution[];
@@ -211,7 +216,8 @@
     return { name: match[1], body: match[2], after: match[3].trim() };
   }
 
-  let userText = $derived(getUserText(message));
+  const userReply = $derived(message.role === 'user' ? decodeReply(getUserText(message)) : undefined);
+  let userText = $derived(userReply?.text ?? getUserText(message));
   type CustomRow = PimoteSubagentPresentation | { label: string; text: string };
   let customRows = $derived.by((): ReadonlyArray<CustomRow> => {
     if (message.role !== 'custom') return [];
@@ -314,7 +320,12 @@
       </div>
     {/if}
     <div class="message-body">
-      {#if skillBlock}
+      {#if userReply?.chips.length}
+        <div class="user-body">
+          <ReplyChips chips={userReply.chips} />
+          {#if userText}<div class="user-text">{userText}</div>{/if}
+        </div>
+      {:else if skillBlock}
         <!-- Skill-expanded user message: collapsible skill block + optional user text -->
         <div class="skill-body">
           <button class="skill-header" onclick={() => (skillExpanded = !skillExpanded)}>
@@ -472,7 +483,16 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} />
+            <TextBlock
+              {cwd}
+              text={block.text ?? ''}
+              streaming={blockStreaming}
+              rich={true}
+              {resolveVisual}
+              {addToReply}
+              interactionKey={addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined}
+              savedInteractionKey={addToReply && entryId && block.text?.includes('interactive') ? JSON.stringify([sessionId, 'entry', entryId, key]) : undefined}
+            />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}

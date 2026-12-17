@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { InlineVisual } from '@pimote/shared';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import '../rich/visual-tiles.css';
 
   let { visual }: { visual: InlineVisual } = $props();
   const gradientId = $props.id();
@@ -44,9 +45,9 @@
   {#if expanded}
     <div class="px-4 pb-4 wrap-anywhere tabular-nums">
       {#if visual.type === 'metrics'}
-        <dl class="metrics grid gap-2">
+        <dl class="visual-tiles">
           {#each visual.items as item, i (i)}
-            <div class="metric rounded-lg p-3" style:--tint={chartColor(i + 3)}>
+            <div class="visual-tile">
               <dt class="text-muted-foreground text-xs">{item.label}</dt>
               <dd class="mt-1 text-xl font-semibold tracking-tight">{format(item.value)}</dd>
               {#if item.delta}<dd class="text-muted-foreground mt-1 text-xs">{item.delta}</dd>{/if}
@@ -142,13 +143,6 @@
 <style>
   .plot:has(input:focus-visible) {
     outline: 2px solid var(--ring);
-  }
-  .metrics {
-    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
-  }
-  .metric {
-    background: color-mix(in srgb, var(--tint) 11%, var(--card));
-    box-shadow: inset 0 2px var(--tint);
   }
   .plot {
     background: linear-gradient(var(--border) 1px, transparent 1px) 0 0 / 100% 25%;

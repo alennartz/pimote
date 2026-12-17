@@ -5,6 +5,7 @@
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
   import Message from './Message.svelte';
+  import { replyPreview } from '#lib/rich/interactive/replies.js';
 
   let {
     id,
@@ -26,7 +27,7 @@
   const detailed = $derived(height >= 230 && width >= 230);
   const labeled = $derived(!detailed && height >= 54 && width >= 190);
   const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
-  const prompt = $derived(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : ''));
+  const prompt = $derived(replyPreview(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : '')));
   const childId = $derived(node?.sessionId);
   const showSummary = $derived(node?.state === 'idle' || node?.state === 'errored' || (node?.state === 'waiting' && node.waitingFor.length > 0));
 

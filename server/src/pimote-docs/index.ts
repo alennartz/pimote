@@ -64,7 +64,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/delivery.md',
-    purpose: 'Hosted reports, mockups, and file download offers: serving rules, lifetime, and browser behavior.',
+    purpose: 'Interactive Markdown, charts, hosted reports, mockups, file links and downloads.',
   },
   {
     path: 'docs/shipped/static-reports.md',

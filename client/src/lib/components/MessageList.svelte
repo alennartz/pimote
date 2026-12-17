@@ -14,6 +14,7 @@
   import { needsDraftPrompt, applyDraftChoice, type DraftChoice } from '#lib/draft-policy.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
+  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
   import Message from './Message.svelte';
   import StickyUserPreview from './StickyUserPreview.svelte';
   import ConversationFindBar from './ConversationFindBar.svelte';
@@ -40,11 +41,18 @@
     anchorEntryId?: string | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
     child?: SubagentAttachmentState | null;
+    onAddToReply?: (sessionId: string, chip: ReplyChip) => void;
   }
-  let { readOnly = false, source = null, anchorEntryId = null, child = null }: Props = $props();
+  let { readOnly = false, source = null, anchorEntryId = null, child = null, onAddToReply }: Props = $props();
 
   let childSurface = $derived(source ? null : (child ?? sessionRegistry.viewedSubagentAttachment));
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
+  const addToReply = $derived.by(() => {
+    const stage = onAddToReply;
+    const sessionId = session?.sessionId;
+    if (!stage || !sessionId || source || readOnly || sessionId !== sessionRegistry.viewedSurfaceSessionId) return;
+    return (chip: ReplyChip) => stage(sessionId, chip);
+  });
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
@@ -758,6 +766,7 @@
               streaming={entry.streaming}
               messageKey={entry.key}
               {assistantRowUsage}
+              {addToReply}
               sessionId={session?.sessionId ?? ''}
               cwd={session?.cwd}
               subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}

@@ -5,6 +5,7 @@
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
+  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
   import { richBlocks, type ResolveVisual } from '../rich/blocks.js';
   import '#lib/highlight-theme.css';
 
@@ -15,7 +16,20 @@
     decorate,
     rich = false,
     resolveVisual,
-  }: { cwd?: string | null; rich?: boolean; resolveVisual?: ResolveVisual; text: string; streaming?: boolean; decorate?: (node: HTMLElement) => () => void } = $props();
+    addToReply,
+    interactionKey,
+    savedInteractionKey,
+  }: {
+    cwd?: string | null;
+    rich?: boolean;
+    resolveVisual?: ResolveVisual;
+    addToReply?: (chip: ReplyChip) => void;
+    interactionKey?: string;
+    savedInteractionKey?: string;
+    text: string;
+    streaming?: boolean;
+    decorate?: (node: HTMLElement) => () => void;
+  } = $props();
 
   let container: HTMLDivElement;
 
@@ -39,14 +53,17 @@
     return () => void unmount(area);
   }
 
+  function makeRenderer() {
+    const openBlock = rich ? richBlocks(resolveVisual, { addToReply, key: interactionKey, savedKey: savedInteractionKey }) : undefined;
+    return createRenderer(container, { mountScrollArea, openBlock, mountImage, cwd, openFile: (path) => void fileEditorStore.openLinkedFile(path) });
+  }
+
   $effect(() => {
     if (!container) return;
 
     const decorateSettled = decorate;
     let cleanup: (() => void) | undefined;
-    const openBlock = rich ? richBlocks(resolveVisual) : undefined;
-    const options = { mountScrollArea, openBlock, mountImage, cwd, openFile: (path: string) => void fileEditorStore.openLinkedFile(path) };
-    let renderer = createRenderer(container, options);
+    let renderer = makeRenderer();
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -64,7 +81,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container, options);
+        renderer = makeRenderer();
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;
@@ -128,12 +145,12 @@
   }
 
   .markdown-content :global(ul),
-  .markdown-content :global(ol) {
+  .markdown-content :global(ol:not(.rich-block *)) {
     margin: 0.5em 0;
     padding-left: 1.5em;
   }
 
-  .markdown-content :global(li) {
+  .markdown-content :global(li:not(.rich-block *)) {
     margin: 0.25em 0;
   }
 

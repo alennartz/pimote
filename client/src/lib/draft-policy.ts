@@ -1,3 +1,5 @@
+import { joinDrafts } from './rich/interactive/replies.js';
+
 /**
  * Draft conflict resolution for fork input restoration.
  *
@@ -27,9 +29,9 @@ export function applyDraftChoice(currentDraft: string, selectedText: string, cho
     case 'replace':
       return selectedText;
     case 'append':
-      return currentDraft + '\n' + selectedText;
+      return joinDrafts([currentDraft, selectedText]);
     case 'prepend':
-      return selectedText + '\n' + currentDraft;
+      return joinDrafts([selectedText, currentDraft]);
     case 'ignore':
       return null;
   }

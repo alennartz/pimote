@@ -1,5 +1,6 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
+  import { replyPreview } from '#lib/rich/interactive/replies.js';
   import type { ChatPendingMessage } from '@pimote/shared';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -49,15 +50,16 @@
     <div role="group" aria-label={label} class="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-1">
       <p class="text-muted-foreground text-[13px] font-medium">{label}</p>
       {#each messages as message (message.submissionId)}
+        {@const preview = replyPreview(message.message)}
         <div class="pending-message col-start-2 flex min-h-6 min-w-0 items-center gap-2 text-sm md:gap-2.5">
           {#if showUsernames}<AgentChip leading="user" path={[]} name={message.username} title={message.username} />{/if}
-          <span class="min-w-0 flex-1 truncate" title={message.message}>{message.message || 'Image attachment'}</span>
+          <span class="min-w-0 flex-1 truncate" title={preview}>{preview || 'Image attachment'}</span>
           {#if message.username === userIdentity.connectionName}
             <button
               type="button"
               class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-8 shrink-0 items-center justify-center rounded-md disabled:opacity-50"
               title="Recall message"
-              aria-label={message.message ? `Recall message: ${message.message}` : 'Recall image attachment'}
+              aria-label={preview ? `Recall message: ${preview}` : 'Recall image attachment'}
               disabled={!connection.ready || recalling.has(message.submissionId)}
               onclick={() => void recall(message)}
             >
@@ -91,7 +93,7 @@
       <Undo2 class="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         {#each pending as msg, i (i)}
-          <p class="text-muted-foreground truncate text-left text-xs">{msg}</p>
+          <p class="text-muted-foreground truncate text-left text-xs">{replyPreview(msg)}</p>
         {/each}
       </div>
       <span class="text-muted-foreground/60 mt-0.5 shrink-0 text-[10px]">tap to edit</span>
