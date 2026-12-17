@@ -136,6 +136,7 @@
   const mobileEditorActive = $derived(isMobileViewport() && activeEditor !== null && !activeEditor.minimized);
 
   let transcript = $state<MessageList>();
+  let composer = $state<InputBar>();
   // A synced selection, automatic advance or restore must see a fresh local input.
   const inputAtOpen = $derived.by(() => {
     void routeSessionId;
@@ -280,7 +281,7 @@
     <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
     <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
       {#if !draft}
-        <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} />
+        <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} onAddToReply={composer?.addToReply} />
       {/if}
       <RotationTransition />
     </div>
@@ -303,7 +304,7 @@
       {/if}
       <PendingSteeringMessages />
       <ActiveSessionBar />
-      <InputBar {draft}>
+      <InputBar bind:this={composer} {draft}>
         {#snippet beforeComposer()}
           <InlineSelect />
         {/snippet}

@@ -7,6 +7,8 @@ import Diff from './Diff.svelte';
 import VisualReference from './VisualReference.svelte';
 import { mountMap, mountTimeline } from './cards.js';
 import { mountMermaid } from './mermaid.js';
+import { mountInteractive } from './interactive/mount.js';
+import type { InteractionContext } from './interactive/mount.js';
 import { liveView, parseObject } from './live-view.svelte.js';
 import type { LiveView } from './live-view.svelte.js';
 
@@ -93,10 +95,14 @@ function previewRecord(source: string): string | undefined {
   return parseObject(prefix) ? prefix : prefix + ']}';
 }
 
-export function richBlocks(resolve?: ResolveVisual) {
+export function richBlocks(resolve?: ResolveVisual, interaction: InteractionContext = {}) {
+  let ordinal = 0;
   return (language: string, wrapper: HTMLElement) => {
     const block = blocks.get(language);
-    if (!block && language !== 'mermaid') {
+    if (language === 'interactive' && ordinal >= 6) {
+      return;
+    }
+    if (!block && language !== 'mermaid' && language !== 'interactive') {
       return;
     }
     if (language === 'mermaid') {
@@ -173,8 +179,8 @@ export function richBlocks(resolve?: ResolveVisual) {
       },
       finish(source: string) {
         clearTimeout(pending);
-        if (language === 'mermaid') {
-          const dispose = mountMermaid(host, source);
+        if (language === 'mermaid' || language === 'interactive') {
+          const dispose = language === 'mermaid' ? mountMermaid(host, source) : mountInteractive(host, source, ordinal++, interaction);
           if (dispose) {
             wrapper.before(host);
             return dispose;

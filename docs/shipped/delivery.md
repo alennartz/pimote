@@ -111,6 +111,66 @@ Omit front matter, configuration directives, external images and links. Keep dia
 
 Use one file per unified diff and include hunk headers. Readers can switch between unified, split and source views. Displaying a diff never applies it.
 
+### Interactive choices and what-ifs
+
+Introduce the question in prose, then use an `interactive` fence in your reply to let the reader explore consequences. It doesn't pause the agent. For a blocking decision, use `ask_user` if available.
+
+**Reset** restores the controls. Pimote saves no click history. Include `reply` lines to offer **Add to reply** in a live session, or omit them for a local demo. The button appends editable plain text to the current draft. Nothing reaches the agent until the reader sends or steers.
+
+**Find shared work.** Does “remove Midnight” mean unlist the theme or retire it entirely? Leave both checked to see what can start either way. Uncheck one to reveal more options.
+
+```interactive
+plans = pick(["Unlist", "Retire"], "Possible meanings", initial: "all", min: 1, style: "chips", custom: false)
+work = [
+  {id: "hide", label: "Hide Midnight in the picker", applies: ["Unlist", "Retire"]},
+  {id: "keep", label: "Test that saved Midnight profiles still load", applies: ["Unlist"]},
+  {id: "move", label: "Migrate Midnight profiles to System", applies: ["Retire"]}
+]
+shared = filter(work, containsAll(applies, plans.id))
+start = pick(shared, "Start now", initial: "all")
+hold = except(filter(work, overlaps(applies, plans.id)), start)
+list(hold, "On hold")
+reply("Possible meanings", plans)
+reply("Start now", start)
+reply("On hold", hold)
+```
+
+**Estimate the launch.** Add a task without an estimate and move it to Launch. Track unknowns separately.
+
+```interactive
+tasks = group([
+  {id: "tour", label: "Product tour", hours: 3},
+  {id: "faq", label: "FAQ", hours: 1}
+], ["Launch", "Later"], "Documentation", custom: true, estimate: "hours")
+launch = filter(tasks, group == "Launch")
+known = filter(launch, hours != null)
+text("Launch hours: {sum(known.hours)} known · Tasks without estimates: {count(launch) - count(known)}")
+reply("Documentation", tasks)
+```
+
+**Test a counterexample.** Insert a second deliberate “OK” at 3 seconds. With a 4-second window, matching by text delivers two messages, but which two?
+
+```interactive
+base = [
+  {id: "first", label: "Send OK (A)", time: 0, body: "OK", key: "A"},
+  {id: "retry", label: "Retry A", time: 4, body: "OK", key: "A"}
+]
+trace = splice(base, [{id: "second", label: "Send OK again (B)", time: 3, body: "OK", key: "B"}], "Insert a send")
+window = range(1, 10, 4, "Deduplication window", unit: "s")
+expected = filter(trace, id != "retry")
+compare(expected.key, "By text", unique(trace, body, window).key, "By send ID", unique(trace, key).key)
+```
+
+**Recipe reference.** Include at least one control. Assign each name once; later lines recompute as controls change. One statement per line (calls and arrays can span lines), up to 64 statements and 32 Ki characters. No JavaScript, HTML, CSS or network requests.
+
+- `pick(rows, "Title")` returns selected rows. Options: `initial` (`"none"`, `"all"` or IDs), `min: 0`, `max: 100` (1 for single choice), `style` (`"checklist"`, `"chips"`, `"cards"`).
+- `order(rows, "Title")` returns remaining rows in the reader's order. `group(rows, ["Now", "Later"], "Title")` adds a `group` field (`null` until assigned).
+- All three take up to 100 distinct strings (both `id` and `label`) or records with unique string `id`, `label`, optional `detail` and data fields. String lists allow additions by default. Set `custom: false` for fixed choices like files or commits. Use `custom: true` only for labels, optionally with one numeric field named by `estimate`. A blank estimate is `null`, not zero.
+- Other inputs: `check("Title", true)`, `input("Title", placeholder: "Notes", multiline: true)`, `range(1, 10, 5, "Title", step: 1, unit: "s")`. `splice(base, options, "Title")` inserts at most one option in `time` order (seconds).
+- `rows.hours` projects a column. In `filter(rows, condition)` and `map(rows, expression)`, row fields take precedence over variables. Use arithmetic, comparisons, `&&`, `||`, `!`, `count`, `sum` and `coalesce(value, fallback)`. A sum containing `null` is unknown.
+- `in`, `containsAll`, `overlaps`, `intersect`, `union` and `except` compare values or row IDs. `sort(rows, hours, "desc")` sorts by field. `unique(rows, key)` keeps the first of each key; a third argument allows repeats after that many seconds since the last accepted event.
+- Outputs: `text("{count(rows)} tasks")`, `list(rows, "Title")`, `table(rows, label, hours)`, `compare(expected, "Name", actual, ...)` for ordered lists of values. `reply("Label", value)` adds a summary line. Pass the control directly to include labels, groups and estimates.
+
 ## Explore designs with mockups
 
 For UI/UX brainstorming, visual design exploration, or layout proposals, use `pimote_static_host` to show high-fidelity mockups without waiting for a report request. Prefer showing alternatives side by side or with a switch over describing them in prose or ASCII diagrams.
@@ -226,6 +286,7 @@ A click that finds the source missing consumes the offer and answers `404`. Offe
 | A report to read or to share   | `pimote_static_host`                 |
 | UI/UX or layout alternatives   | `pimote_static_host`                 |
 | A chart or key figures in chat | `chart` or `metrics` Markdown fence  |
+| A what-if comparison in chat   | `interactive` Markdown fence         |
 | A custom interactive page      | `pimote_static_host`                 |
 | An artifact to save or upload  | `pimote_send_file`                   |
 | A short prose answer           | Neither. Answer in the conversation. |

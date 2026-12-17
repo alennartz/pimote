@@ -40,11 +40,18 @@
     anchorEntryId?: string | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
     child?: SubagentAttachmentState | null;
+    onAddToReply?: (sessionId: string, text: string) => void;
   }
-  let { readOnly = false, source = null, anchorEntryId = null, child = null }: Props = $props();
+  let { readOnly = false, source = null, anchorEntryId = null, child = null, onAddToReply }: Props = $props();
 
   let childSurface = $derived(source ? null : (child ?? sessionRegistry.viewedSubagentAttachment));
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
+  const addToReply = $derived.by(() => {
+    const append = onAddToReply;
+    const sessionId = session?.sessionId;
+    if (!append || !sessionId || source || readOnly || sessionId !== sessionRegistry.viewedSurfaceSessionId) return;
+    return (text: string) => append(sessionId, text);
+  });
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
@@ -737,6 +744,7 @@
               streaming={entry.streaming}
               messageKey={entry.key}
               {assistantRowUsage}
+              {addToReply}
               sessionId={session?.sessionId ?? ''}
               cwd={session?.cwd}
               subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}

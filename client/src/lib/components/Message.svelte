@@ -65,6 +65,7 @@
     store,
     onRedo,
     onFork,
+    addToReply,
     toolExecutions = {},
     detachedVisuals,
   }: {
@@ -88,6 +89,7 @@
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
+    addToReply?: (text: string) => void;
     /** Tool executions for the selected surface, not the root registry by default. */
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
     detachedVisuals?: readonly MessageToolExecution[];
@@ -472,7 +474,16 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} />
+            <TextBlock
+              {cwd}
+              text={block.text ?? ''}
+              streaming={blockStreaming}
+              rich={true}
+              {resolveVisual}
+              {addToReply}
+              interactionKey={addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined}
+              savedInteractionKey={addToReply && entryId && block.text?.includes('interactive') ? JSON.stringify([sessionId, 'entry', entryId, key]) : undefined}
+            />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}

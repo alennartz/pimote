@@ -56,6 +56,7 @@
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
   const isBangCommand = $derived(inputText.trimStart().startsWith('!'));
+  let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
 
@@ -757,6 +758,22 @@
     });
   }
 
+  export function addToReply(sessionId: string, text: string): void {
+    if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey || !text.trim()) return;
+    const separator = !inputText || inputText.endsWith('\n\n') ? '' : inputText.endsWith('\n') ? '\n' : '\n\n';
+    const next = inputText + separator + text;
+    if (/^[!/]/.test(next.trimStart())) {
+      blockedReply = { sessionId, command: inputText };
+      return;
+    }
+    historyStash = null;
+    handleAutocompleteDismiss();
+    inputText = next;
+    setSurfaceDraft(inputText);
+    focusTextarea();
+    settleComposerText(inputText);
+  }
+
   async function addContext(token: string) {
     if (!textareaEl) return;
     const command = token.startsWith('/');
@@ -797,10 +814,11 @@
   }
 
   function settleComposerText(text: string): void {
+    const surfaceKey = activeSurfaceKey;
     // Caret to the end and height fit, once Svelte has written the value into
     // the textarea (scrollHeight reads stale otherwise).
     tick().then(() => {
-      if (!textareaEl) return;
+      if (!textareaEl || surfaceKey !== activeSurfaceKey) return;
       textareaEl.selectionStart = textareaEl.selectionEnd = text.length;
       autoResize();
     });
@@ -1011,7 +1029,9 @@
         ondismiss={handleAutocompleteDismiss}
       />
 
-      {#if chatFailure && chatFailure.sessionId === activeSurfaceKey}
+      {#if blockedReply?.sessionId === activeSurfaceKey && blockedReply.command === inputText}
+        <p class="text-destructive mb-1 text-xs" role="alert">Clear the command before adding to your reply.</p>
+      {:else if chatFailure && chatFailure.sessionId === activeSurfaceKey}
         <p class="text-destructive mb-1 text-xs" role="alert">{chatFailure.message}</p>
       {/if}
 
