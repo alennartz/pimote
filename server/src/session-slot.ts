@@ -316,7 +316,7 @@ export function dismissSlotUi(
   slot.sessionState.rotationInputChanged?.();
 }
 
-export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseCommand, clientId: string, attachedUsername?: string): void {
+export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseCommand, clientId: string, attachedUsername?: string): 'answered' | undefined {
   const { requestId, cancelled, confirmed, value } = command;
   const pending = slot.sessionState.pendingUiResponses.get(requestId);
   if (!pending) {
@@ -326,8 +326,7 @@ export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseC
     throw new Error('Open the session before responding to this question');
   }
   if (pending.question) {
-    pending.question.respond(command, attachedUsername);
-    return;
+    return pending.question.respond(command, attachedUsername);
   }
   const confirm = pending.event.type === 'extension_ui_request' && pending.event.method === 'confirm';
   if (cancelled) {
@@ -338,6 +337,7 @@ export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseC
     throw new Error('Invalid dialog response');
   }
   dismissSlotUi(slot, requestId, confirm ? confirmed : value, { exceptClientId: clientId, answeredBy: [attachedUsername] });
+  return 'answered';
 }
 
 /** Resolve all pending UI responses with undefined. Used on abort, session close, or session reset. */

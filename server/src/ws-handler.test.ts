@@ -1621,12 +1621,12 @@ function flushPromises(): Promise<void> {
 // --- Tests ---
 
 describe('observer command boundary', () => {
-  function pair(firstUser?: string, secondUser?: string) {
+  function pair(firstUser?: string, secondUser?: string, rotation?: WsServerDependencies['rotation']) {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
     const sessions = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('a', { sessions, clientRegistry, user: firstUser });
-    const second = createTestHandler('b', { sessions, clientRegistry, user: secondUser });
+    const first = createTestHandler('a', { sessions, clientRegistry, user: firstUser, rotation });
+    const second = createTestHandler('b', { sessions, clientRegistry, user: secondUser, rotation });
     for (const ctx of [first, second]) {
       ctx.sessionManager.attachObserver = async (id, observer) => {
         sessions.get(id)!.observers.set(observer.clientId, observer);
@@ -2215,6 +2215,29 @@ describe('observer command boundary', () => {
     expect(findEvents(first.sent, 'extension_ui_resolved')).toEqual([]);
     await second.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId: 'dialog', confirmed: false, id: 'answer-b' }));
     expect(findEvents(second.sent, 'extension_ui_resolved')).toHaveLength(1);
+  });
+
+  it('returns the session to rotation only for an accepted answer, not a dismissal or stale reply', async () => {
+    const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(async () => {}) };
+    const { slot, first } = pair('alex', 'jo', rotation);
+    await open(first);
+    const options = { collectVotes: true, allowCustomAnswer: true };
+    const ask = () => createExtensionUIBridge(slot).select('Pick a route', ['North'], options);
+    const respond = (data: Partial<ExtensionUiResponseCommand>) => {
+      const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
+      return first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, ...data }));
+    };
+
+    const dismissed = ask();
+    await respond({ cancelled: true });
+    await expect(dismissed).resolves.toBeUndefined();
+    const answered = ask();
+    await respond({ vote: { optionIndex: 9 } });
+    expect(rotation.messageSent).not.toHaveBeenCalled();
+    await respond({ vote: { optionIndex: 0 } });
+    await expect(answered).resolves.toBe('North');
+    await respond({ vote: { optionIndex: 0 } });
+    expect(rotation.messageSent).toHaveBeenCalledExactlyOnceWith('alex', 'session-1');
   });
 
   it('returns choices by descending vote count with each voter and note nested under their final choice', async () => {

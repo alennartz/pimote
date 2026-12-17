@@ -1484,7 +1484,9 @@ export class WsHandler {
             const attached = this.isAttachedTo(uiSlot);
             const active = uiSlot.sessionState.pendingUiResponses.has(command.requestId);
             const anchor = active && attached && this.userProfiles ? uiSlot.session.sessionManager.getLeafId() : null;
-            respondToSlotUi(uiSlot, command, this.clientId, attached ? this.user : undefined);
+            if (respondToSlotUi(uiSlot, command, this.clientId, attached ? this.user : undefined) === 'answered') {
+              this.unparkAfterSubmission(uiSlot.sessionState.id);
+            }
             if (anchor) {
               await this.recapAccess(uiSlot)?.participate(uiSlot.session, anchor);
             }
@@ -2212,6 +2214,12 @@ export class WsHandler {
     }
   }
 
+  private unparkAfterSubmission(sessionId: string): void {
+    void this.globalSettings?.rotation?.messageSent(this.user, sessionId).catch((error: unknown) => {
+      console.warn('[WsHandler] Could not unpark session after submission', error);
+    });
+  }
+
   private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand, promptWireBytes?: number): Promise<SessionSurfaceCommandResult> {
     const surface = slot.sessionSurface;
     if (!surface) {
@@ -2249,9 +2257,7 @@ export class WsHandler {
     }
     const result = await surface.dispatch(surfaceCommand, caller);
     if (['submit_chat_message', 'prompt', 'steer', 'follow_up'].includes(surfaceCommand.type)) {
-      void this.globalSettings?.rotation?.messageSent(this.user, slot.sessionState.id).catch((error: unknown) => {
-        console.warn('[WsHandler] Could not unpark session after send', error);
-      });
+      this.unparkAfterSubmission(slot.sessionState.id);
     }
     if (['set_model', 'cycle_model', 'set_thinking_level', 'cycle_thinking_level', 'set_auto_compaction'].includes(surfaceCommand.type)) {
       this.sendSessionSettingsToObservers(slot.sessionState.id, slot);

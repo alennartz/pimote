@@ -65,7 +65,7 @@ export class SharedQuestion {
     return { voteCount: this.votes.size, countdown: this.countdown, ownVote };
   }
 
-  respond(command: ExtensionUiResponseCommand, username: string): void {
+  respond(command: ExtensionUiResponseCommand, username: string): 'answered' | undefined {
     const now = Date.now();
     const countdown = this.countdown;
     if (countdown && !countdown.held && now >= countdown.deadlineMs) {
@@ -104,7 +104,7 @@ export class SharedQuestion {
         ...(optionIndex !== undefined && { optionIndex }),
         ...(annotation !== undefined && { note: annotation }),
       });
-      return;
+      return 'answered';
     }
     const previous = this.votes.get(username);
     if (previous?.choice === ballot.choice && previous.optionIndex === ballot.optionIndex && previous.annotation === ballot.annotation) {
@@ -118,6 +118,7 @@ export class SharedQuestion {
       startedAtMs: countdown?.startedAtMs ?? now,
       deadlineMs: countdown ? deadlineMs : Math.max(now + MIN_VOTING_WINDOW_MS, deadlineMs),
     });
+    return 'answered';
   }
 
   close(): void {
