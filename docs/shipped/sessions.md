@@ -188,7 +188,7 @@ Give your agent the ID of another open session on the same server. Any root sess
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its session. The icon uses the session’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy session ID**.
 
-A message starts a turn when idle or queues a follow-up during a run. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to a closed session fails.
+A message starts a turn if the recipient is idle. During a run, it steers the agent at the next opportunity without waiting for the run to finish. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to a closed session fails.
 
 ## Ask the Manager
 

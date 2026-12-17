@@ -1084,7 +1084,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   function receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'> {
     const header = sessionMessageHeader(sender.sessionId, sender.sessionName);
-    const bytes = promptInputBytes({ type: 'follow_up', message: header + message });
+    const bytes = promptInputBytes({ type: 'steer', message: header + message });
     return admit(async () => {
       if (options.kind !== 'root' || !native.sendCustomMessage) {
         throw new Error('Only root sessions can receive messages.');
@@ -1094,7 +1094,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         { type: 'text', text: message },
       ];
       const input = { customType: SESSION_MESSAGE_TYPE, display: true, details: sender, content };
-      const delivery = { triggerTurn: true, deliverAs: 'followUp' as const };
+      const delivery = { triggerTurn: true, deliverAs: 'steer' as const };
       if (native.isStreaming) {
         await native.sendCustomMessage(input, delivery);
         return 'queued';

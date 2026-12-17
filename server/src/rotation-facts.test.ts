@@ -54,7 +54,7 @@ async function openRoot(sessionDoneCriteria?: string) {
   return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store };
 }
 
-it('starts a Done root, queues a second session message, and never reopens a closed recipient', async () => {
+it('starts a Done root, steers its next model request, and never reopens a closed recipient', async () => {
   const { cwd, facts, manager, slot, faux, id } = await openRoot();
   const senderId = await manager.openSession(cwd);
   const sender = manager.getSlot(senderId)!.session;
@@ -76,26 +76,25 @@ it('starts a Done root, queues a second session message, and never reopens a clo
   const capture = (messages: Parameters<typeof getCurrentSystemMessage>[0]) => {
     requests.push(messages.filter((message) => message.role === 'user').map((message) => contentText(message.content, '')));
   };
+  const inFlight = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   faux.setResponses([
     async (context) => {
       capture(context.messages);
+      inFlight.resolve();
       await release.promise;
       return declareDone();
     },
     (context) => {
       capture(context.messages);
-      return fauxAssistantMessage('Build checked.');
-    },
-    (context) => {
-      capture(context.messages);
-      return fauxAssistantMessage('Tests checked.');
+      return fauxAssistantMessage('Build and tests checked.');
     },
   ]);
   const bodies = ['Check the build.', '  And the tests.\n'];
   try {
     await expect(send(id, bodies[0])).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
     expect(facts.get(id)?.phase).toBe('working');
+    await inFlight.promise;
     await expect(send(id, bodies[1])).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'queued' } });
   } finally {
     release.resolve();
@@ -104,7 +103,7 @@ it('starts a Done root, queues a second session message, and never reopens a clo
   expect(facts.get(id)?.phase).toBe('waiting');
   const attribution = `Message from agent session "Review" (sessionId: ${senderId}):\n\n`;
   const first = ['Finish.', attribution + bodies[0]];
-  expect(requests).toEqual([first, first, [...first, attribution + bodies[1]]]);
+  expect(requests).toEqual([first, [...first, attribution + bodies[1]]]);
   const expected = bodies.map((body) => ({
     customType: SESSION_MESSAGE_TYPE,
     display: true,

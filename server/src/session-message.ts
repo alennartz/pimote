@@ -26,7 +26,7 @@ export function createSessionMessageExtension(
       promptSnippet: 'Message another open root session by its known ID.',
       promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
       description:
-        'Sends text with your session name and ID. Returns sessionId and dispatch outcome: started a turn or queued a follow-up. Does not reopen sessions or wait for a reply.',
+        'Sends text with your session name and ID. Returns sessionId and dispatch outcome: started a turn or queued a steering message for the active run. Does not reopen sessions or wait for a reply.',
       parameters: toolObject({
         sessionId: str({ minLength: 1, description: 'ID of another open root session on this server.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
