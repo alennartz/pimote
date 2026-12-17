@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pimote · Interaction lab</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./lab.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="top wrap">
+        <div class="brand">
+          <svg viewBox="0 0 32 32" fill="none" width="28" height="28" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#214f46" />
+            <path d="M8 21l8 4 8-4M8 16l8 4 8-4m-16-5 8-4 8 4-8 4z" stroke="#bbf4ce" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /></svg
+          ><strong>Pimote</strong><span>/</span> Interaction lab
+        </div>
+        <div class="device" role="group" aria-label="Preview size"><button id="desktop">Desktop</button><button id="mobile">Mobile</button></div>
+      </div>
+    </header>
+    <main class="wrap">
+      <nav aria-label="Interaction examples"></nav>
+      <div class="layout">
+        <div id="stage">
+          <article>
+            <div class="prompt" id="prompt"></div>
+            <div class="speaker">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <rect x="4" y="7" width="16" height="13" rx="3" />
+                <path d="M12 7V3H9M9 12v3m6-3v3M2 12v3m20-3v3" /></svg
+              >Agent
+            </div>
+            <h1 id="question"></h1>
+            <p id="explanation"></p>
+            <div id="views"></div>
+            <div class="tail"><button id="reset">↺ &nbsp;Reset example</button><a href="#answer">View reply ↓</a></div>
+          </article>
+        </div>
+        <aside>
+          <section id="answer">
+            <div class="row">
+              <h2>Reply preview</h2>
+              <span class="live"><i></i>Local only</span>
+            </div>
+            <div id="reply" aria-live="polite"></div>
+            <textarea id="note" aria-label="Add context to your reply" rows="2" placeholder="Add context for the agent…"></textarea>
+            <div class="row"><small>Nothing is sent or applied.</small><button class="primary" id="copy">Copy reply</button></div>
+            <textarea hidden id="fallback" readonly aria-label="Select and copy reply"></textarea>
+          </section>
+          <p id="hint"></p>
+          <section class="editor">
+            <div class="row">
+              <h2>Model recipe</h2>
+              <button id="expand" aria-expanded="false">Edit recipe</button>
+            </div>
+            <pre id="source"></pre>
+            <form hidden id="edit">
+              <label>Recipe<textarea id="recipe" rows="13" spellcheck="false"></textarea></label>
+              <details>
+                <summary>Input data</summary>
+                <textarea aria-label="Input data JSON" id="data" rows="14" spellcheck="false"></textarea>
+              </details>
+              <details>
+                <summary>Operations</summary>
+                <dl>
+                  <dt>pick rows all|none 0|1 "Title"</dt>
+                  <dd>Select rows. Start with all or none; require zero or one at minimum.</dd>
+                  <dt>every rows field selection · any …</dt>
+                  <dd>Keep rows whose field contains every selected ID, or at least one.</dd>
+                  <dt>except rows other</dt>
+                  <dd>Remove rows whose IDs appear in the second table.</dd>
+                  <dt>list rows "Title"</dt>
+                  <dd>Show nonempty rows using their labels and details.</dd>
+                  <dt>splice base options "Title"</dt>
+                  <dd>Insert zero or one optional event. Sort by time in seconds.</dd>
+                  <dt>range min max initial "Title" "unit"</dt>
+                  <dd>Choose an integer.</dd>
+                  <dt>where rows field</dt>
+                  <dd>Keep rows with a truthy field.</dd>
+                  <dt>unique rows field [window]</dt>
+                  <dd>Keep the first of each value. With a window, accept it again after at least that many seconds since its last acceptance.</dd>
+                  <dt>compare field target "Label" rows …</dt>
+                  <dd>Check ordered values against the target. Repeat label and table for each alternative.</dd>
+                  <dt>reply "Label" name[.field]</dt>
+                  <dd>Include a value or column in the message.</dd>
+                </dl>
+              </details>
+              <div id="error" role="alert"></div>
+              <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Run from start</button></div>
+            </form>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </body>
+</html>
