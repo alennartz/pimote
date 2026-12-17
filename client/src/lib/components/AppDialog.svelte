@@ -140,7 +140,7 @@
       <div class="flex flex-col gap-1.5">
         <label for="app-icon" class="text-sm font-medium">Icon URL</label>
         <Input id="app-icon" bind:value={icon} placeholder="Optional image URL" disabled={submitting} autocomplete="off" spellcheck={false} />
-        <p class="text-muted-foreground text-xs">Shown as the app icon on the Home screen. Pimote fetches it and serves it from its own origin.</p>
+        <p class="text-muted-foreground text-xs">Shown as the icon in Apps. Pimote fetches it and serves it from its own origin.</p>
       </div>
 
       {#if formError}

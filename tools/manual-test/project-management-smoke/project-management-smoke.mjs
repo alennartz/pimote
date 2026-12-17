@@ -40,7 +40,7 @@ const execFile = promisify(execFileCb);
 import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { CURRENT_SESSION, HOME_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { WORKSPACE_INPUT, MANAGER_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 import { existingSessionDirs } from '../lib/session-dir.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
@@ -122,11 +122,13 @@ async function sendSessionPrompt(text) {
 /** Close any other smoke sessions the client adopts until we reach Home. */
 async function closeViewedSession() {
   for (let attempt = 0; attempt < 5; attempt++) {
-    if (await evalBrowser(`Boolean(document.querySelector('${HOME_INPUT}'))`)) {
+    if (await evalBrowser(`Boolean(document.querySelector('${MANAGER_INPUT}'))`)) {
+      if (await evalBrowser('innerWidth >= 768')) {await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);}
       return true;
     }
     if (await evalBrowser("location.pathname === '/sessions'")) {
-      await browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]:visible, [data-mobile-session-navigation] [aria-label="Back to dashboard"]:visible']);
+      await browser(['press', 'Control+/']);
+      await browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     } else {
       await closeRotationSession();
     }
@@ -136,7 +138,7 @@ async function closeViewedSession() {
 }
 
 async function openManagerHistoryRecord() {
-  await browser(['fill', HOME_INPUT, 'Manager']);
+  await browser(['fill', WORKSPACE_INPUT, 'Manager']);
   await browser(['click', 'section[aria-label="Manager sessions"] button[data-home-result]:has-text("PONG")']);
   return waitForSessionSurface();
 }
@@ -174,7 +176,6 @@ async function waitForSessionSurface(timeoutMs = 15_000) {
   const mounted = await waitUntil(async () => {
     const state = await evalBrowser(`(() => ({
         composer: Boolean(document.querySelector('#session-composer:not(:disabled)')),
-        current: Boolean(document.querySelector('${CURRENT_SESSION}')),
         url: location.pathname,
       }))()`);
     const detail = JSON.stringify(state);
@@ -182,7 +183,7 @@ async function waitForSessionSurface(timeoutMs = 15_000) {
       log(`session-surface t=${Date.now() - startedAt}ms ${detail}`);
       lastDetail = detail;
     }
-    return state?.composer && state.current && state.url.startsWith('/sessions/') && !state.url.includes('pending-');
+    return state?.composer && state.url.startsWith('/sessions/') && !state.url.includes('pending-');
   }, timeoutMs);
   if (mounted !== true) {
     const state = await evalBrowser(`(() => ({
@@ -790,7 +791,7 @@ async function main() {
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
     await browser(['press', '/']);
-    assert(await evalBrowser(`document.activeElement.matches('${HOME_INPUT}')`), '/ focuses Search or ask Manager');
+    assert(await evalBrowser(`document.activeElement.matches('${WORKSPACE_INPUT}')`), '/ focuses workspace search');
 
     // west was created by client B before this browser loaded, so it is
     // part of the connection's initial pinned order.
@@ -889,7 +890,7 @@ async function main() {
     await clickDialogButton('Add tag');
     await browser(['wait', 800]);
     assert((await rowText(join(rootA, 'alpha'))).includes('client-work'), 'tag chip renders on the workspace row');
-    await browser(['fill', HOME_INPUT, 'client-work']);
+    await browser(['fill', WORKSPACE_INPUT, 'client-work']);
     await browser(['wait', 'button[data-home-result]:has-text("alpha")']);
     assert(await waitUntil(async () => (await rowRenderedNow(join(rootA, 'alpha'))) && !(await rowRenderedNow(join(rootA, 'beta')))), 'tag search narrows the directory to alpha');
     await browser(['click', 'button[aria-label="Clear search"]']);
@@ -1329,8 +1330,8 @@ async function main() {
     section('B — manager chat: streamed response (live LLM)');
     // ============================================================
     if (jetsonUsable) {
-      await browser(['fill', HOME_INPUT, 'Reply with exactly: PONG']);
-      await browser(['wait', 'button[aria-label="Ask Manager"]']);
+      await browser(['fill', MANAGER_INPUT, 'Reply with exactly: PONG']);
+      await browser(['wait', 'button[aria-label="Send"]:enabled']);
       await browser(['press', 'Enter']);
       // Catch the working state (Abort button) early.
       let sawAbort = false;
@@ -1343,7 +1344,7 @@ async function main() {
         }
       }
       soft(sawAbort, 'Send swaps to Abort while the manager is working', 'local model answered too fast to observe');
-      assert(await waitForSessionSurface(), 'Enter without a selected result opens Manager on the ordinary conversation surface');
+      assert(await waitForSessionSurface(), 'Enter in the Manager composer opens Manager on the ordinary conversation surface');
       let replied = false;
       for (let i = 0; i < 90; i++) {
         await wait(1000);
@@ -1638,12 +1639,15 @@ async function main() {
     await browser(['set', 'viewport', '390', '844']);
     await browser(['reload']);
     await browser(['wait', 2500]);
-    assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile Home shows primary workspaces');
+    await browser(['find', 'role', 'button', 'click', '--name', 'Show navigation', '--exact']);
+    await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);
+    assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile navigation shows primary workspaces');
+    await browser(['find', 'role', 'button', 'click', '--name', 'Hide navigation', '--exact']);
     assert(await evalBrowser(`Boolean(document.querySelector('[data-rotation-queue]'))`), 'mobile Home exposes the rotation');
-    await browser(['fill', HOME_INPUT, 'Reply with exactly: MOBILE']);
-    await browser(['wait', 'button[aria-label="Ask Manager"]']);
+    await browser(['fill', MANAGER_INPUT, 'Reply with exactly: MOBILE']);
+    await browser(['wait', 'button[aria-label="Send"]:enabled']);
     if (jetsonUsable) {
-      await browser(['click', 'button[aria-label="Ask Manager"]']);
+      await browser(['click', 'button[aria-label="Send"]']);
       await browser(['wait', '#session-composer:not(:disabled)']);
       assert(await evalBrowser(`Boolean(document.querySelector('#session-composer')?.offsetParent)`), 'mobile manager submission opens the ordinary conversation surface');
       await browser(['screenshot', join(shotsDir, '10-mobile-manager.png')], { allowFailure: true });

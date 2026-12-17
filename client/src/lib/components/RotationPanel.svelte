@@ -52,7 +52,7 @@
   /** The bar and composer stay outside the sheet, even as the keyboard moves them. */
   function anchor(sheet: HTMLElement) {
     const trigger = document.activeElement;
-    const bar = document.querySelector<HTMLElement>('[data-rotation-bar]');
+    const bar = onBar ? document.querySelector<HTMLElement>('[data-rotation-bar]') : null;
     const measure = () => {
       sheet.style.height = `${Math.max(0, bar?.getBoundingClientRect().top ?? innerHeight)}px`;
     };

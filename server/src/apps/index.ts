@@ -36,7 +36,7 @@ const RegisterAppParametersSchema = toolObject({
   title: str({
     minLength: 1,
     maxLength: MAX_APP_TITLE_LENGTH,
-    description: 'Display title shown on the Pimote Home screen, up to 100 characters.',
+    description: 'Display title shown in Pimote Apps, up to 100 characters.',
   }),
   target: str({
     minLength: 1,
@@ -45,13 +45,13 @@ const RegisterAppParametersSchema = toolObject({
   description: opt(
     str({
       maxLength: MAX_APP_DESCRIPTION_LENGTH,
-      description: 'Short summary shown on the Home card, up to 280 characters.',
+      description: 'Short summary shown on the App card, up to 280 characters.',
     }),
   ),
   icon: opt(
     str({
       maxLength: MAX_APP_ICON_LENGTH,
-      description: 'Optional icon image URL (http:// or https://, or data:image URI). Pimote serves it same-origin for the Home tile.',
+      description: 'Optional icon image URL (http:// or https://, or data:image URI). Pimote serves it same-origin for the App tile.',
     }),
   ),
   overwrite: opt(

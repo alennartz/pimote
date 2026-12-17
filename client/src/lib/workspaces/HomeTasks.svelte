@@ -24,7 +24,7 @@
   import X from '@lucide/svelte/icons/x';
   import SessionItem from '#lib/components/SessionItem.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
-  import { showHome, type HomeTarget } from '#lib/home/navigation.svelte.js';
+  import { showWorkspaces, type HomeTarget } from '#lib/home/navigation.svelte.js';
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -246,7 +246,7 @@
       if (!task) throw new Error('The updated task was not returned.');
       closeDialog();
       if (request.op === 'restore' || request.op === 'isolate') {
-        showHome({ kind: 'task', primary: task.primary, id: task.id });
+        showWorkspaces({ kind: 'task', primary: task.primary, id: task.id });
       } else {
         report = [request.op === 'ready' ? 'Ready for cleanup. No files removed.' : 'Ready mark removed.'];
       }
@@ -303,10 +303,10 @@
   <SessionItem {control} session={sessionInfo(session)} workspacePath={task.path} onOpen={() => start(task, session)} readOnly={task.state === 'archived'} hideDelete compact />
 {/snippet}
 
-{#if listError}<p class="text-destructive py-2" role="alert">{listError} <Button variant="ghost" onclick={() => revision++}>Retry</Button></p>{/if}
-{#if !dialog && error}<p class="text-destructive py-2" role="alert">{error}</p>{/if}
+{#if listError}<p class="text-destructive py-2 text-sm wrap-anywhere" role="alert">{listError} <Button variant="ghost" onclick={() => revision++}>Retry</Button></p>{/if}
+{#if !dialog && error}<p class="text-destructive py-2 text-sm wrap-anywhere" role="alert">{error}</p>{/if}
 {#if report.length}
-  <div class="bg-primary/10 my-2 flex items-start gap-2 rounded-lg p-3">
+  <div class="bg-primary/10 my-2 flex items-start gap-2 rounded-lg p-2 text-sm">
     <div role="status" class="min-w-0 flex-1 wrap-anywhere">
       {#each report as line, i (i)}<p>{line}</p>{/each}
     </div>

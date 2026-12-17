@@ -16,7 +16,7 @@
   import { workspaceTree, foldersOf, type HomeNode } from '#lib/home/workspace-tree.js';
   import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
   import Star from '@lucide/svelte/icons/star';
-  import { showHome, type HomeTarget } from '#lib/home/navigation.svelte.js';
+  import { showWorkspaces, type HomeTarget } from '#lib/home/navigation.svelte.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import SessionItem from './SessionItem.svelte';
   import HubMembersDialog from './HubMembersDialog.svelte';
@@ -481,21 +481,34 @@
 </script>
 
 <section bind:this={directory} class="min-w-0">
-  <div class="mb-2 flex items-center gap-2">
-    <h1 {...api.getLabelProps()} class="flex-1 text-xl font-semibold tracking-tight">Workspaces</h1>
+  <span {...api.getLabelProps()} class="sr-only">Workspaces</span>
+  <div class="mb-1 flex items-center gap-1">
     <ActionMenu
       label="New"
-      class="bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground h-9 px-3 text-[13px] font-medium max-md:h-11"
+      class="bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground mr-auto h-8 px-2.5 text-[13px] font-medium max-md:h-11"
       items={[
         { icon: MessageSquare, label: 'New session…', run: () => launchWorkspace({ view: 'pick' }) },
         { icon: Layers, label: 'New task…', run: () => launchWorkspace({ view: 'task' }) },
-        { icon: Plus, label: 'Create workspace', run: () => showHome({ kind: 'workspace' }) },
+        { icon: Plus, label: 'Create workspace', run: () => showWorkspaces({ kind: 'workspace' }) },
       ]}
     >
       {#snippet trigger()}<Plus class="size-4" />New{/snippet}
     </ActionMenu>
+    {#if rows.length}
+      <button
+        class="{link} text-muted-foreground max-md:text-xs"
+        onclick={() => {
+          const expand = !model.expandedValue.length;
+          view.choices.clear();
+          view.all = expand;
+        }}
+      >
+        {model.expandedValue.length ? 'Collapse all' : 'Expand all'}
+      </button>
+    {/if}
     <ActionMenu
       label="More workspace actions"
+      class="size-8 max-md:size-11"
       vertical
       bind:visible={actionsMenuOpen}
       items={[
@@ -520,10 +533,10 @@
       ]}
     />
   </div>
-  <div class="mb-1 flex items-center gap-1 border-b pb-2 max-md:flex-wrap">
+  <div class="mb-1 flex flex-wrap items-center gap-1 border-b pb-1">
     {#each tabs as option (option.key)}
       <button
-        class="hover:bg-accent text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium max-md:min-h-11 max-md:px-1.5 max-md:text-xs"
+        class="hover:bg-accent text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium max-md:min-h-11"
         aria-pressed={tab === option.key}
         onclick={() => tasks?.selectTab(option.key)}
       >
@@ -531,21 +544,9 @@
         {#if 'count' in option && option.count != null}<span class="text-xs font-normal tabular-nums">{option.count}</span>{/if}
       </button>
     {/each}
-    {#if rows.length}
-      <button
-        class="{link} text-muted-foreground ml-auto max-md:text-xs"
-        onclick={() => {
-          const expand = !model.expandedValue.length;
-          view.choices.clear();
-          view.all = expand;
-        }}
-      >
-        {model.expandedValue.length ? 'Collapse all' : 'Expand all'}
-      </button>
-    {/if}
   </div>
   {#if openError}
-    <p class="text-destructive px-1 py-2 text-sm" role="alert">{openError}</p>
+    <p class="text-destructive px-1 py-2 text-sm wrap-anywhere" role="alert">{openError}</p>
   {/if}
   {#if workspaceStore.loading}
     <div class="text-muted-foreground flex items-center justify-center py-8">
@@ -586,7 +587,7 @@
           {#if node.kind === 'folder'}
             <button
               {...control}
-              class="hover:bg-accent flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] max-md:min-h-11 max-md:gap-1.5 max-md:px-0.5"
+              class="hover:bg-accent flex min-h-9 w-full cursor-pointer items-center gap-1.5 rounded-lg px-1 text-left text-[13px] max-md:min-h-11"
               aria-expanded={expanded}
               title={node.label}
               onclick={() => toggle(node.value)}
@@ -740,7 +741,7 @@
 
 <style>
   .tree-row {
-    --step: min(28px, 30% / max(1, var(--depth)));
+    --step: min(16px, 18% / max(1, var(--depth)));
     padding-inline-start: calc(var(--depth) * var(--step));
     position: relative;
   }
@@ -752,10 +753,5 @@
     background: linear-gradient(to right, transparent calc(50% - 0.5px), var(--border) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)) left top /
       calc(100% / max(1, var(--depth))) 100%;
     pointer-events: none;
-  }
-  @media (max-width: 767px) {
-    .tree-row {
-      --step: min(16px, 24% / max(1, var(--depth)));
-    }
   }
 </style>

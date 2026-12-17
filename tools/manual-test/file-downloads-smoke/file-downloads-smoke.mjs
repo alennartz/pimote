@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { revealHomeSession } from '../lib/browser.mjs';
+import { WORK_QUEUE, revealHomeSession } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -387,12 +387,12 @@ async function main() {
     assert(!afterConsumeSnapshot.includes('Downloads 2'), 'consumed update does not leave a stale two-item affordance');
 
     section('Session-local isolation');
-    await abCmd(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
     await abCmd(['click', await revealHomeSession(abCmd, otherWorkspaceDir, otherMessage)]);
     await abCmd(['wait', '1800']);
     const otherSnapshot = (await abCmd(['snapshot', '-i'])).stdout;
     const otherDownloadButtons = Number(await pageEval(`document.querySelectorAll('button[title*="pending download"]').length`));
     assert(otherDownloadButtons === 0 && !/Downloads \d+/.test(otherSnapshot), 'another viewed session has no owner-session download inbox');
+    await abCmd(WORK_QUEUE);
     await abCmd(['click', `[data-rotation-rail] [data-rotation-row][aria-label="${ownerMessage}"]`]);
     await abCmd(['wait', '1500']);
     const ownerAgain = (await abCmd(['snapshot', '-i'])).stdout;

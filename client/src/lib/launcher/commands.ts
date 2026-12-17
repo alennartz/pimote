@@ -3,21 +3,14 @@ import { branchTreeStore } from '../stores/branch-tree-store.svelte.js';
 import { globalSettingsStore } from '../stores/global-settings.svelte.js';
 import { loginStore } from '../stores/login-store.js';
 import { recapDialog } from '../stores/recap-dialog.svelte.js';
-import { panelStore } from '../stores/panel-store.svelte.js';
+import { desktopPanes } from '../desktop-panes.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
 import { closeSession, openExistingSession, openNewSession, sessionRegistry, switchToSession } from '../stores/session-registry.svelte.js';
 import { isSessionOpenCancelledResponse } from '../session-open-response.js';
-import { showHome } from '../home/navigation.svelte.js';
+import { showWorkspaces, showManager } from '../home/navigation.svelte.js';
 import { rotation } from '../stores/rotation.svelte.js';
 import type { GlobalLauncherActions, LauncherCommand } from './contracts.js';
 import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
-
-function hasPanelsForViewedSession(): boolean {
-  const viewedId = sessionRegistry.viewedSessionId;
-  const hierarchy = viewedId ? sessionRegistry.subagentRoots[viewedId] : null;
-  const pendingResurrection = viewedId ? sessionRegistry.getPendingSubagentResurrection(viewedId) : null;
-  return panelStore.hasCards || Boolean(hierarchy?.nodes.length || hierarchy?.boards.teams.length) || pendingResurrection !== null;
-}
 
 export const defaultActions: GlobalLauncherActions = {
   async startSessionInWorkspace(path) {
@@ -31,7 +24,7 @@ export const defaultActions: GlobalLauncherActions = {
       if (!taskId || !primary) {
         throw new Error('Could not find this archived task.');
       }
-      return showHome({ kind: 'task', primary, id: taskId });
+      return showWorkspaces({ kind: 'task', primary, id: taskId });
     }
     if (sessionRegistry.isActiveSession(sessionId)) {
       return switchToSession(sessionId);
@@ -90,9 +83,15 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
     { id: 'pick-task', label: 'New task…', keywords: ['isolated', 'create'], group: 'session', run: () => launchWorkspace({ view: 'task' }) },
     { id: 'new-in-primary', label: 'New session in primary…', keywords: ['original files'], group: 'session', run: () => launchWorkspace({ view: 'primary' }) },
     { id: 'pick-session', label: 'New session in existing workspace…', keywords: ['create', 'chat'], group: 'session', run: openRotationLauncher },
-    { id: 'browse-workspaces', label: 'Show primary workspaces', keywords: ['browse', 'directory', 'folders'], group: 'navigation', run: () => showHome({ kind: 'directory' }) },
-    { id: 'create-workspace', label: 'Create workspace…', keywords: ['repository', 'persona', 'hub', 'team'], group: 'app', run: () => showHome({ kind: 'workspace' }) },
-    { id: 'ask-manager', label: 'Ask Manager', group: 'app', isAvailable: () => !!connection.managerRoot && connection.ready, run: () => showHome({ kind: 'manager' }) },
+    {
+      id: 'browse-workspaces',
+      label: 'Show primary workspaces',
+      keywords: ['browse', 'directory', 'folders'],
+      group: 'navigation',
+      run: () => showWorkspaces({ kind: 'directory' }),
+    },
+    { id: 'create-workspace', label: 'Create workspace…', keywords: ['repository', 'persona', 'hub', 'team'], group: 'app', run: () => showWorkspaces({ kind: 'workspace' }) },
+    { id: 'ask-manager', label: 'Ask Manager', group: 'app', isAvailable: () => !!connection.managerRoot && connection.ready, keywords: ['home', 'dashboard'], run: showManager },
   );
   const next = rotation.readyRows[0];
   if (next) {
@@ -104,14 +103,6 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
 export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defaultActions): Array<LauncherCommand> {
   return [
     ...workspaceCommands(actions),
-    {
-      id: 'go-home',
-      label: 'Go to Home',
-      keywords: ['dashboard', 'workspaces', 'back'],
-      group: 'navigation',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null || sessionRegistry.idle,
-      run: () => sessionRegistry.goHome(),
-    },
     {
       id: 'catch-me-up',
       label: 'Catch me up',
@@ -143,14 +134,8 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       label: 'Toggle Panels',
       keywords: ['sidebar', 'drawer', 'subagents', 'cards', 'team boards'],
       group: 'session',
-      isAvailable: () => hasPanelsForViewedSession(),
-      run: () => {
-        if (panelStore.isDrawer) {
-          panelStore.togglePanel();
-        } else {
-          panelStore.toggleCollapsed();
-        }
-      },
+      isAvailable: () => sessionRegistry.viewedSessionId !== null,
+      run: () => desktopPanes.toggleRight(),
     },
     {
       id: 'close-current-session',

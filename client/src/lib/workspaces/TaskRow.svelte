@@ -17,7 +17,7 @@
   import { rotationGesture } from '#lib/components/rotation-gesture.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
-  import { showHome } from '#lib/home/navigation.svelte.js';
+  import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
   import { shortRef } from './TaskPicker.svelte';
 
@@ -75,48 +75,52 @@
 <div class="group hover:bg-accent flex min-w-0 items-center rounded-lg py-px">
   <button
     {...control}
-    class="flex min-h-[46px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-0.5 text-left text-sm font-medium select-none md:min-h-[41px] md:gap-2.5 md:px-2"
+    class="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-1 py-1 text-left text-[13px] font-medium select-none max-md:min-h-11 max-md:text-sm"
     aria-expanded={expanded}
     data-task-id={task.id}
     data-home-result
     onclick={toggle}
     {@attach openMenu}
   >
-    <Chevron class="text-muted-foreground size-3.5 shrink-0" />
+    <Chevron class="text-muted-foreground size-4 shrink-0" />
     <SymbolIcon class="size-4 shrink-0 text-(--link)" />
-    <span class="min-w-0 wrap-anywhere md:truncate" title={task.name}>{task.name}</span>
-    {#if ready || archived}
-      <span class="bg-muted text-muted-foreground shrink-0 rounded-[5px] px-1 py-0.5 text-[10px] font-normal md:px-1.5 md:text-[11px]">{ready ? 'Ready' : 'Archived'}</span>
-    {/if}
-    {#if task.openSessionCount}
-      <span class="text-muted-foreground ml-auto flex shrink-0 items-center gap-2.5 text-[11px] font-normal md:text-xs">
-        <span class="max-w-32 truncate max-md:hidden" title={openUsers}>{openUsers}</span>
-        <span>{task.openSessionCount} open</span>
-      </span>
-    {/if}
+    <span class="min-w-0 flex-1">
+      <span class="wrap-anywhere {expanded ? 'block' : 'md:line-clamp-2'}" title={task.name}>{task.name}</span>
+      {#if ready || archived || task.openSessionCount}
+        <span class="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs font-normal">
+          {#if ready || archived}
+            <span class="bg-muted rounded px-1 text-[11px]">{ready ? 'Ready' : 'Archived'}</span>
+          {/if}
+          {#if task.openSessionCount}
+            <span>{task.openSessionCount} open</span>
+            <span class="min-w-0 flex-1 truncate" title={openUsers}>{openUsers}</span>
+          {/if}
+        </span>
+      {/if}
+    </span>
   </button>
   <fieldset {disabled} class="contents">
     {#if archived}
       <button
-        class="text-primary hover:bg-accent flex h-11 cursor-pointer items-center justify-center gap-1 rounded-md text-[13px] max-md:w-[34px] md:h-8 md:px-2"
+        class="text-primary hover:bg-accent flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md max-md:h-11 max-md:w-9"
         title="Restore {task.name}"
         aria-label="Restore {task.name}"
         onclick={() => onCheckout()}
       >
-        <RotateCcw class="size-4" /><span class="max-md:sr-only">Restore</span>
+        <RotateCcw class="size-4" />
       </button>
     {:else if cleanup}
-      <Button variant="ghost" class="text-muted-foreground gap-1 px-1.5 text-[13px] max-md:h-11 max-md:w-[34px] max-md:px-0" aria-label="Cleanup · {task.name}" onclick={onCleanup}>
-        <Trash2 class="size-3.5" /><span class="max-md:hidden">Cleanup</span>
+      <Button variant="ghost" size="icon" class="text-muted-foreground max-md:h-11 max-md:w-9" title="Cleanup · {task.name}" aria-label="Cleanup · {task.name}" onclick={onCleanup}>
+        <Trash2 class="size-4" />
       </Button>
     {:else}
       <NewSessionButton name={task.name} onclick={onOpen} />
     {/if}
-    <ActionMenu class="size-8 max-md:h-11 max-md:w-[34px]" bind:this={rowActions} label="Task actions for {task.name}" {items} />
+    <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Task actions for {task.name}" {items} />
   </fieldset>
 </div>
 {#if expanded && detailError}
-  <p class="text-destructive px-2 py-2 text-[13px]" role="alert">{detailError}</p>
+  <p class="text-destructive px-2 py-2 text-[13px] wrap-anywhere" role="alert">{detailError}</p>
 {:else if expanded && loading}
   <p class="text-muted-foreground px-2 py-2 text-[13px]" role="status">Loading sessions…</p>
 {/if}
@@ -135,7 +139,7 @@
             class="text-primary hover:bg-accent flex min-h-7 items-center gap-1 rounded-sm max-md:min-h-11"
             onclick={() => {
               checkoutDetails = false;
-              showHome({ kind: 'task', primary: task.primary, id: base });
+              showWorkspaces({ kind: 'task', primary: task.primary, id: base });
             }}
           >
             <GitFork class="size-3.5" />Based on {task.basedOnName ?? base}

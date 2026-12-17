@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { CURRENT_SESSION, HOME_INPUT as SEARCH_INPUT, makeBrowserHelpers } from '../lib/browser.mjs';
+import { WORKSPACE_INPUT as SEARCH_INPUT, makeBrowserHelpers } from '../lib/browser.mjs';
 
 const { assert, soft, section, log, stats, softFailures } = makeReporter('fp-smoke');
 const {
@@ -152,13 +152,14 @@ async function dashboardReady(timeoutMs = 15_000) {
 
 /** Close a viewed session and return to the dashboard (journey 1 behavior). */
 async function closeSessionToDashboard() {
-  if (await evalBrowser(`Boolean(document.querySelector('${CURRENT_SESSION}'))`)) {
+  if (await evalBrowser("location.pathname.startsWith('/sessions/')")) {
     await closeRotationSession();
     await browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
   }
   if (await evalBrowser("location.pathname === '/sessions'")) {
-    await browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
+    await browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
   }
+  await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);
   return dashboardReady();
 }
 

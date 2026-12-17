@@ -1052,22 +1052,15 @@
           >
             <X class="size-4" />
           </Button>
-        {:else}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            class="text-muted-foreground hover:text-foreground max-md:size-11"
-            aria-label="Hide panels"
-            title="Hide panels"
-            onclick={() => (panelStore.isDrawer ? panelStore.closePanel() : panelStore.toggleCollapsed())}
-          >
-            <X class="size-4" />
-          </Button>
         {/if}
       </header>
 
       {#if boards?.teams.length}
         <div class="mb-3">{@render teamBoardsButton()}</div>
+      {/if}
+
+      {#if !hasHierarchy && !boards?.teams.length && !panelStore.cards.length && !notice}
+        <p class="text-muted-foreground text-sm">No panels or subagents in this session yet.</p>
       {/if}
 
       {#if rootSession && hasHierarchy}
@@ -1103,9 +1096,9 @@
           <ArrowLeft class="size-4" aria-hidden="true" /> Panels
         </button>
         <h2 class="min-w-0 flex-1 text-center font-semibold">Team boards</h2>
-        <Button variant="ghost" size="icon-sm" aria-label="Hide panels" title="Hide panels" onclick={() => (onClose ? onClose() : panelStore.toggleCollapsed())}>
-          <X class="size-4" />
-        </Button>
+        {#if onClose}
+          <Button variant="ghost" size="icon-sm" aria-label="Close panels" title="Close panels" onclick={onClose}><X class="size-4" /></Button>
+        {/if}
       </header>
     {/if}
     {#if boards?.teams.length}

@@ -8,7 +8,7 @@
 //   const b = makeBrowserHelpers({ session: 'my-smoke-123', log });
 //   await b.browser(['open', url]);          // raw CLI passthrough
 //   await b.evalBrowser('document.title');
-//   await b.fillSelector(HOME_INPUT, 'query');
+//   await b.fillSelector(WORKSPACE_INPUT, 'query');
 //   await b.revealWorkspace('/some/canonical/path');
 //   await b.installSocketProbe();            // then resetSent()/sentLog()
 //
@@ -19,12 +19,19 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
-export const HOME_INPUT = 'textarea[aria-label="Search or ask Manager"]';
+export const MANAGER_INPUT = 'textarea[aria-label="Message Manager"]';
+export const WORKSPACE_INPUT = '[data-rotation-rail] input[aria-label="Search workspaces"]';
+export const WORK_QUEUE = ['find', 'role', 'button', 'click', '--name', 'Work queue', '--exact'];
 export const CURRENT_SESSION = '[data-rotation-rail] [data-rotation-row][aria-current="true"]';
 
 /** A seeded session in an initially collapsed primary, not its possible duplicate in the rail. */
 export async function revealHomeSession(browser, workspace, title) {
-  await browser(['click', `[data-workspace-path=${JSON.stringify(workspace)}]`]);
+  await browser(['wait', '--fn', 'Boolean(document.querySelector("[data-rotation-rail]"))']);
+  await browser(['press', 'Control+/']);
+  await browser(['wait', WORKSPACE_INPUT]);
+  const path = `[data-workspace-path=${JSON.stringify(workspace)}]`;
+  await browser(['wait', path]);
+  await browser(['eval', `document.querySelector(${JSON.stringify(path)}).closest('[aria-expanded="false"]')?.click()`]);
   const selector = `button[data-home-result]:has-text(${JSON.stringify(title)})`;
   await browser(['wait', selector]);
   return selector;
@@ -130,6 +137,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       await browser(['press', 'ArrowUp']);
       await browser(['click', '[data-rotation-menu] [aria-label="Current session actions"]']);
     } else {
+      await browser(WORK_QUEUE);
       await browser(['focus', row]);
       await browser(['press', 'Shift+F10']);
     }

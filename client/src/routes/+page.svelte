@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Dashboard from '#lib/components/Dashboard.svelte';
+  import ManagerDraft from '#lib/components/ManagerDraft.svelte';
 </script>
 
-<Dashboard />
+<ManagerDraft />

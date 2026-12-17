@@ -6,6 +6,8 @@ import type { RotationRow, RotationSnapshot } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { homeNavigation } from '#lib/home/navigation.svelte.js';
+import RotationRail from './RotationRail.svelte';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
 import SessionRotationControls from './SessionRotationControls.svelte';
 
@@ -63,6 +65,8 @@ async function swipe(name: string, dx: number, dy = 0) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  homeNavigation.view = undefined;
+  homeNavigation.mobileOpen = false;
   mobile.mockReturnValue(true);
   vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
@@ -588,7 +592,7 @@ describe('session rotation', () => {
     add('Current', 'waiting', 1);
     add('Idea', 'draft', 2);
     sessionRegistry.switchTo('Current');
-    await render((await import('./RotationRail.svelte')).default);
+    await render(RotationRail);
 
     expect(button('Options for Current')).toBeTruthy();
     expect(document.querySelector('[aria-label="Options for Idea"]')).toBeNull();
@@ -624,7 +628,7 @@ describe('session rotation', () => {
         messages: [],
       });
     }
-    await render((await import('./RotationRail.svelte')).default);
+    await render(RotationRail);
     expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);
     expect(document.body.textContent).not.toMatch(/Working|Parked|Drafts/);
     button('Root').focus();
@@ -652,7 +656,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     add('Other', 'working', 2);
     sessionRegistry.switchTo('Review');
-    await render((await import('./RotationRail.svelte')).default);
+    await render(RotationRail);
     await click('New…');
     expect(launcher).toHaveBeenCalledOnce();
     expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
@@ -673,7 +677,7 @@ describe('session rotation', () => {
     add('Current', 'waiting', 1);
     add('Review', 'working', 2);
     sessionRegistry.switchTo('Current');
-    await render((await import('./RotationRail.svelte')).default);
+    await render(RotationRail);
     button('Review').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     await click('Park session…');
@@ -687,7 +691,7 @@ describe('session rotation', () => {
     add('Current', 'waiting', 1);
     add('Source', 'working', 2);
     sessionRegistry.switchTo('Current');
-    await render((await import('./RotationRail.svelte')).default);
+    await render(RotationRail);
     button('Source').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     await click('Schedule follow-up');
@@ -707,7 +711,7 @@ describe('session rotation', () => {
     sessionRegistry.sessions.Root.sessionFile = '/w/root.jsonl';
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    await render((await import('./RotationRail.svelte')).default);
+    await render(RotationRail);
     button('Root').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     expect(document.querySelector('[data-dialog-overlay]')).toBeNull();
@@ -719,7 +723,7 @@ describe('session rotation', () => {
     mobile.mockReturnValue(screen === 'mobile');
     add('Busy', 'working', 2);
     sessionRegistry.switchTo('Busy');
-    await render(screen === 'mobile' ? ActiveSessionBar : (await import('./RotationRail.svelte')).default);
+    await render(screen === 'mobile' ? ActiveSessionBar : RotationRail);
     await click('Live overview');
     expect(rotation.openOverview).toHaveBeenCalledOnce();
     expect(rotation.act).not.toHaveBeenCalled();
@@ -729,8 +733,8 @@ describe('session rotation', () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
-    await render((await import('./RotationRail.svelte')).default);
-    await click('Pimote Home');
+    await render(RotationRail);
+    await click('Ask Manager');
     expect(sessionRegistry.viewedSessionId).toBeNull();
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
     await click('New…');
@@ -768,25 +772,32 @@ describe('session rotation', () => {
     expect(rotation.openOverview).not.toHaveBeenCalled();
   });
 
-  it('starts desktop Live with a collapsible queue and no redundant Live shortcut', async () => {
+  it('switches between workspaces and the queue without leaving the current session', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 2);
-    rotation.idle = true;
-    await render((await import('./RotationRail.svelte')).default);
-    expect(document.querySelector('[aria-label="Live overview"]')).toBeNull();
-    expect(document.querySelector('[data-rotation-row]')).toBeNull();
-    await click('Show work queue');
-    expect(button('Review')).toBeDefined();
-    await click('Hide work queue');
-    expect(document.querySelector('[data-rotation-row]')).toBeNull();
-    await click('New…');
-    expect(launcher).toHaveBeenCalledOnce();
+    sessionRegistry.switchTo('Review');
+    await render(RotationRail);
+    await click('Workspaces');
+    const input = document.querySelector<HTMLInputElement>('[aria-label="Search workspaces"]')!;
+    input.value = 'Plan';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await click('Work queue');
+    expect(button('Review').getAttribute('aria-current')).toBe('true');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    await tick();
+    await tick();
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('Plan');
+    expect(sessionRegistry.viewedSessionId).toBe('Review');
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
   });
 
   it('keeps the empty Live prompt and New action outside mobile navigation', async () => {
     await render((await import('./RotationIdle.svelte')).default);
     const navigation = document.querySelector('[data-mobile-session-navigation]')!;
-    expect(navigation.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+    expect(navigation.querySelector('[aria-label="Show navigation"]')).not.toBeNull();
     expect(document.body.textContent).toContain('You’re caught up');
     expect(navigation.textContent).not.toContain('You’re caught up');
     expect(navigation.contains(button('New…'))).toBe(false);
@@ -799,7 +810,7 @@ describe('session rotation', () => {
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
     const header = document.querySelector('header')!;
-    expect(header.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+    expect(header.querySelector('[aria-label="Show navigation"]')).not.toBeNull();
     expect(header.textContent).toContain('You’re caught up');
     expect(header.textContent).not.toContain('New…');
     expect(document.body.textContent).toMatch(/1\s+session\b/);

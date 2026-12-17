@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatForDisplay } from '@tanstack/svelte-hotkeys';
-  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import PaneToggle from './PaneToggle.svelte';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -41,26 +41,17 @@
   );
 </script>
 
-{#snippet backButton()}
-  <button
-    type="button"
-    class="back text-muted-foreground hover:text-foreground grid size-11 shrink-0 place-items-center"
-    aria-label="Back to dashboard"
-    onclick={() => sessionRegistry.goHome()}
-  >
-    <ArrowLeft class="size-5" />
-  </button>
-{/snippet}
-
-{#if mobile && !count}
+{#if !mobile}
+  <header class="flex min-h-14 shrink-0 items-center gap-2 border-b px-3 text-sm font-medium"><PaneToggle side="left" />Live overview</header>
+{:else if !count}
   <header data-session-navigation data-mobile-session-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
-    {@render backButton()}
+    <PaneToggle side="left" />
   </header>
 {/if}
 <div class:monitor={count > 0} class="rotation-idle min-h-0 flex-1 text-sm">
   <header class="queue" data-session-navigation={mobileQueue || undefined} data-mobile-session-navigation={mobileQueue || undefined}>
     {#if mobileQueue}
-      {@render backButton()}
+      <PaneToggle side="left" />
     {:else if !next}
       <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     {/if}

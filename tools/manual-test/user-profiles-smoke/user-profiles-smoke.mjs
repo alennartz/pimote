@@ -23,7 +23,7 @@ import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { HOME_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { MANAGER_INPUT, WORK_QUEUE, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, section, log, stats, softFailures } = makeReporter('user-profiles');
@@ -73,7 +73,8 @@ async function snapshotRefs(browser) {
 }
 
 /** Home also lists chats held by other users. The rail is the current profile's set. */
-function inRotation(browser, title, expected = true) {
+async function inRotation(browser, title, expected = true) {
+  await browser.browser(WORK_QUEUE);
   return waitFor(
     () =>
       browser.evalBrowser(`(() => {
@@ -286,9 +287,9 @@ async function main() {
     section('S — settings User pane: adopt a profile chip (desktop)');
     // ============================================================
     if (await browserA.evalBrowser("location.pathname === '/sessions'")) {
-      await browserA.browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
+      await browserA.browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     }
-    await browserA.browser(['wait', HOME_INPUT]);
+    await browserA.browser(['wait', MANAGER_INPUT]);
     await openSettings(browserA);
     const paneText = String(await browserA.evalBrowser(`document.querySelector('[role="dialog"]')?.innerText ?? document.body.innerText`));
     assert(paneText.includes('User name'), 'the pane shows the User name field');
@@ -371,6 +372,7 @@ async function main() {
     })()`);
     const carolConnected = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'carol', 10_000, 300);
     assert(carolConnected === true, 'the deliberate switch reconnects as the new user');
+    await browserA.browser(WORK_QUEUE);
     const emptyList = await waitFor(() => browserA.evalBrowser(`document.querySelector('[data-rotation-rail]')?.innerText.includes('No open sessions')`), 12_000, 400);
     assert(emptyList === true, "the fresh profile starts empty — bob's session did not follow the device");
     users = await summaries(defaultProbe);

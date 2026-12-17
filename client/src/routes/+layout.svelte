@@ -2,7 +2,7 @@
   import './layout.css';
 
   // Side-effect import: registers the registry's URL-sync navigator at app boot.
-  // Lives in the layout (not the dashboard page) so deep links to /sessions/<id>
+  // Lives in the layout (not the Manager draft) so deep links to /sessions/<id>
   // and reloads on a session route register it too — otherwise every
   // registry-driven navigation silently no-ops.
   import '#lib/nav.js';
@@ -26,7 +26,10 @@
   import BranchExplorer from '#lib/components/BranchExplorer.svelte';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
-  import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
+  import { desktopPanes } from '#lib/desktop-panes.svelte.js';
+  import { homeNavigation } from '#lib/home/navigation.svelte.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import PaneToggle from '#lib/components/PaneToggle.svelte';
   import RotationRail from '#lib/components/RotationRail.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
@@ -42,7 +45,6 @@
   import MobileUsageChip from '#lib/components/MobileUsageChip.svelte';
   import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
   import { getAppName } from '#lib/branding.js';
-  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import X from '@lucide/svelte/icons/x';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { syncThemeConnection } from '#lib/stores/theme-store-runtime.svelte.js';
@@ -53,7 +55,7 @@
   import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
   import { resolveAppViewportHeight } from '#lib/app-viewport.js';
   import { localActivity } from '#lib/local-activity.svelte.js';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { createSessionHistory } from '#lib/session-navigation-history.js';
   import { afterNavigate } from '$app/navigation';
   import { navigating, page } from '$app/state';
@@ -63,9 +65,9 @@
   let mobileHeaderEl: HTMLElement | undefined = $state();
   let appHeight = $state('100dvh');
   let mobileSurfaceTop = $state(48);
-  let desktopPaneWidth = $state<number>();
   let shellWidth = $state(0);
-  let railWidth = $state(0);
+  const mobile = $derived(isMobileViewport());
+  const widths = $derived(desktopPanes.widths);
   const browserRoute = $derived(page.route.id === '/browser/[sessionId]');
   $effect(() => {
     const id = browserRoute ? page.params.sessionId : page.route.id === '/sessions/[sessionId]' ? sessionRegistry.viewedSessionId : null;
@@ -74,10 +76,7 @@
 
   const homeRoute = $derived(page.route.id === '/');
   const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
-  let activeSubagentRoot = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId] : null);
-  let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
-  let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
-  let hasPanels = $derived(panelStore.hasCards || hasHierarchy || Boolean(activeSubagentRoot?.boards.teams.length) || pendingSubagentResurrection !== null);
+  const mobileNavigation = $derived(mobile && rotationRoute && homeNavigation.mobileOpen);
   const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
   let mobilePaneOpen = $derived(!isHistoryReview && Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
 
@@ -85,10 +84,15 @@
   // by one tick when a session is opened from either page.
   const sessionHistory = createSessionHistory();
   afterNavigate(() => {
+    if (!homeNavigation.target) homeNavigation.mobileOpen = false;
     sessionHistory.record(page.route.id, page.params.sessionId);
     if (page.route.id === '/') sessionRegistry.adoptHomeRoute();
     if (page.route.id === '/sessions') rotation.adoptIdleRoute();
     if (page.route.id === '/sessions/[sessionId]' && page.params.sessionId === sessionRegistry.viewedSessionId) sessionRegistry.clearViewNavigation();
+  });
+
+  $effect(() => {
+    if (!rotationRoute && homeNavigation.target) untrack(() => sessionRegistry.goHome());
   });
 
   const openIds = $derived([...connection.subscribedSessions.keys()].join('\0'));
@@ -98,7 +102,7 @@
   });
 
   $effect(() => {
-    if (shellWidth > 0) panelStore.setContainerWidth(shellWidth - (rotationRoute ? railWidth : 0));
+    if (shellWidth > 0) panelStore.setContainerWidth(shellWidth);
   });
 
   function syncNotifications() {
@@ -381,7 +385,7 @@
         <UpdateBanner />
 
         <!-- Mobile header -->
-        {#if !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
+        {#if !mobileNavigation && !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
           <header
             bind:this={mobileHeaderEl}
             data-session-navigation
@@ -397,15 +401,8 @@
               >
                 <X class="size-5" />
               </button>
-            {:else if sessionRegistry.viewedSessionId || rotation.idle}
-              <button
-                class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-                title="Back to dashboard"
-                aria-label="Back to dashboard"
-                onclick={() => sessionRegistry.goHome()}
-              >
-                <ArrowLeft class="size-5" />
-              </button>
+            {:else}
+              <PaneToggle side="left" />
             {/if}
             <MobileSessionHeading />
             {#if !mobileChild}<BrowserLink />{/if}
@@ -422,35 +419,36 @@
 
         <div class="flex min-h-0 flex-1">
           {#if rotationRoute}
-            <div class="flex shrink-0" bind:clientWidth={railWidth}>
-              <RotationRail />
-            </div>
-          {/if}
-          <main class={['flex flex-1 flex-col overflow-hidden', homeRoute && 'max-md:pb-[env(safe-area-inset-bottom)]']}>
-            {@render children()}
-            {#if homeRoute}
-              <ActiveSessionBar />
+            {#if mobile}
+              <div data-rotation-protected={mobileNavigation || undefined} class={mobileNavigation ? 'flex min-w-0 flex-1 pb-[env(safe-area-inset-bottom)]' : 'hidden'}>
+                <RotationRail />
+              </div>
+            {:else}
+              <div class={desktopPanes.leftOpen ? 'flex shrink-0' : 'hidden'}>
+                <DesktopSidePane side="left" width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
+                  <RotationRail />
+                </DesktopSidePane>
+              </div>
             {/if}
+          {/if}
+          <main class={mobileNavigation ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
+            {@render children()}
           </main>
+          {#if !mobile && rotationRoute && desktopPanes.rightOpen}
+            <DesktopSidePane side="right" width={widths.right} maxWidth={widths.rightMax} onresize={(width) => (desktopPanes.rightWidth = width)}>
+              <Panel />
+            </DesktopSidePane>
+          {/if}
         </div>
 
         <!-- Extension status bar & widgets -->
         <ExtensionStatus />
       </div>
 
-      <!-- Hierarchy-first panel host. A child hierarchy keeps the host present even
-       when no SDK cards exist. The width is measured on the app container in the
-       layout observer, not from the viewport media query. -->
-      {#if hasPanels && panelStore.presentation === 'sidebar' && panelStore.open && !panelStore.collapsed}
-        <DesktopSidePane containerWidth={panelStore.containerWidth} bind:preferredWidth={desktopPaneWidth}>
-          <Panel />
-        </DesktopSidePane>
-      {/if}
-
       <!-- Download offer prompt (global overlay) -->
       <DownloadToast />
 
-      <!-- File editor shared by dashboard and session actions -->
+      <!-- File editor shared by workspace and session actions -->
       <ConfigFileEditor />
 
       <!-- Extension UI dialogs (global overlay) -->

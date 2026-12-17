@@ -8,7 +8,7 @@
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import Settings from '@lucide/svelte/icons/settings';
   import Trash from '@lucide/svelte/icons/trash-2';
-  import { showHome } from '#lib/home/navigation.svelte.js';
+  import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
   import { launchWorkspace } from './rotation-launcher.js';
   import type { WorkspaceHit } from './results.js';
@@ -77,7 +77,7 @@
         }),
       )}
       {@render choice('New session', MessageSquare, () => onStart(hit.task.path), 'Use this task’s checkout')}
-      {@render choice('Show on Home', List, () => perform(() => showHome({ kind: 'task', primary, id })), 'View sessions and details')}
+      {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'task', primary, id })), 'View sessions and details')}
     {:else}
       {@const { path, taskCount } = hit.workspace}
       {#if taskCount !== undefined && !hit.workspace.archived}
@@ -85,10 +85,10 @@
       {/if}
       {@render choice('New session', MessageSquare, () => onStart(path), 'Use the original files')}
       {#if path === connection.managerRoot}
-        {@render choice('Show Manager sessions', List, () => perform(() => showHome({ kind: 'manager', history: true })))}
+        {@render choice('Show Manager sessions', List, () => perform(() => showWorkspaces({ kind: 'search', query: 'Manager' })))}
       {:else}
-        {@render choice('Show on Home', List, () => perform(() => showHome({ kind: 'primary', path })), 'View sessions and details')}
-        {@render choice('Manage workspace…', Settings, () => perform(() => showHome({ kind: 'primary', path, action: 'manage' })))}
+        {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'primary', path })), 'View sessions and details')}
+        {@render choice('Manage workspace…', Settings, () => perform(() => showWorkspaces({ kind: 'primary', path, action: 'manage' })))}
       {/if}
     {/if}
   </div>

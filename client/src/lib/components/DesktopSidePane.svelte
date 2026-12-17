@@ -1,17 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  const DEFAULT_PANE_WIDTH = 344;
-  const MIN_PANE_WIDTH = 288;
-  const MAX_PANE_WIDTH = 640;
-  const MIN_CHAT_WIDTH = 448;
+  import { MIN_PANE_WIDTH } from '#lib/desktop-panes.svelte.js';
   const KEYBOARD_STEP = 16;
 
-  let { containerWidth, preferredWidth = $bindable(), children }: { containerWidth: number; preferredWidth?: number; children: Snippet } = $props();
+  let { side, width, maxWidth, onresize, children }: { side: 'left' | 'right'; width: number; maxWidth: number; onresize: (width: number) => void; children: Snippet } = $props();
   const paneId = $props.id();
 
-  let maxWidth = $derived(Math.max(MIN_PANE_WIDTH, Math.min(MAX_PANE_WIDTH, Math.floor(containerWidth) - MIN_CHAT_WIDTH)));
-  let width = $derived(clampWidth(preferredWidth ?? DEFAULT_PANE_WIDTH, maxWidth));
+  const direction = $derived(side === 'left' ? 1 : -1);
   let dragStart = $state.raw<{ pointerId: number; clientX: number; width: number } | null>(null);
 
   function clampWidth(requestedWidth: number, maximum: number): number {
@@ -20,7 +16,7 @@
 
   function resizePane(requestedWidth: number): void {
     const nextWidth = clampWidth(requestedWidth, maxWidth);
-    if (nextWidth !== width) preferredWidth = nextWidth;
+    if (nextWidth !== width) onresize(nextWidth);
   }
 
   function onPointerDown(event: PointerEvent & { currentTarget: HTMLDivElement }): void {
@@ -33,7 +29,7 @@
 
   function resizeFromPointer(event: PointerEvent): void {
     if (dragStart?.pointerId !== event.pointerId) return;
-    resizePane(dragStart.width + dragStart.clientX - event.clientX);
+    resizePane(dragStart.width + direction * (event.clientX - dragStart.clientX));
   }
 
   function endDrag(event: PointerEvent): void {
@@ -50,10 +46,10 @@
     let requestedWidth: number;
     switch (event.key) {
       case 'ArrowLeft':
-        requestedWidth = width + KEYBOARD_STEP;
+        requestedWidth = width - direction * KEYBOARD_STEP;
         break;
       case 'ArrowRight':
-        requestedWidth = width - KEYBOARD_STEP;
+        requestedWidth = width + direction * KEYBOARD_STEP;
         break;
       case 'Home':
         requestedWidth = MIN_PANE_WIDTH;
@@ -69,13 +65,15 @@
   }
 </script>
 
-<div id={paneId} class="border-sidebar-border relative flex min-h-0 shrink-0 flex-col border-l" style:width={`${width}px`}>
+<div id={paneId} class="bg-sidebar border-sidebar-border relative flex min-h-0 shrink-0 flex-col {side === 'left' ? 'border-r' : 'border-l'}" style:width={`${width}px`}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A resizable separator is a focusable widget.) -->
   <div
-    class="group absolute top-1/2 -left-px z-30 flex h-14 w-8 -translate-x-1/2 -translate-y-1/2 cursor-col-resize touch-none items-center justify-center outline-none select-none"
+    class="group absolute inset-y-0 z-40 flex w-2 cursor-col-resize touch-none justify-center outline-none select-none {side === 'left'
+      ? '-right-px translate-x-1/2'
+      : '-left-px -translate-x-1/2'}"
     role="separator"
     tabindex="0"
-    aria-label="Resize panels"
+    aria-label={side === 'left' ? 'Resize navigation' : 'Resize panels'}
     aria-controls={paneId}
     aria-orientation="vertical"
     aria-valuemin={MIN_PANE_WIDTH}
@@ -90,13 +88,7 @@
     onlostpointercapture={endDrag}
     onkeydown={onKeyDown}
   >
-    <span
-      aria-hidden="true"
-      class="bg-sidebar border-muted-foreground/60 text-muted-foreground group-hover:text-sidebar-foreground group-focus-visible:outline-ring group-data-[resizing=true]:text-sidebar-foreground flex h-[38px] w-[13px] items-center justify-center gap-[3px] rounded-full border group-focus-visible:outline-2 group-focus-visible:outline-offset-2"
-    >
-      <span class="h-4 w-px rounded-full bg-current"></span>
-      <span class="h-4 w-px rounded-full bg-current"></span>
-    </span>
+    <span aria-hidden="true" class="group-hover:bg-ring/60 group-focus-visible:bg-ring group-data-[resizing=true]:bg-ring w-0.5 transition-colors"></span>
   </div>
   {@render children()}
 </div>

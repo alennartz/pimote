@@ -21,7 +21,7 @@
 </script>
 
 {#if filteredApps.length > 0}
-  <section class="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6" aria-label="Apps">
+  <section class="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-2" aria-label="Apps">
     {#each filteredApps as app (app.slug)}
       <!-- eslint-disable svelte/no-navigation-without-resolve -->
       <a

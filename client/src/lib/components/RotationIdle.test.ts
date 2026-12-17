@@ -95,7 +95,7 @@ it('moves Open next out of mobile navigation and shows queue counts when work st
   await tick();
 
   const navigation = document.querySelector('[data-mobile-session-navigation]')!;
-  expect(navigation.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+  expect(navigation.querySelector('[aria-label="Show navigation"]')).not.toBeNull();
   expect(navigation.textContent).not.toContain('Open next');
   expect(document.querySelector('dl')?.textContent).toMatch(/Waiting\s*1\s*Done\s*0\s*Drafts\s*0/);
   const select = vi.spyOn(rotation, 'select').mockImplementation(() => {});
@@ -419,7 +419,7 @@ it('fills spare Live space with failures then recently idle agents without crowd
   await settle(2, trace);
   expect(visible()).toEqual(['tests', 'review', 'mobile']);
   expect(document.querySelector('[data-member="mobile"]')?.textContent).toMatch(/Errored.*Emulator disconnected/s);
-  expect(document.querySelector('header')?.textContent).toContain('2 active subagents');
+  expect(document.body.textContent).toContain('2 active subagents');
   expect(document.body.textContent).toMatch(/6\s+subagents/);
   expect(document.body.textContent).not.toContain('unread');
   await settle(3, mobile);

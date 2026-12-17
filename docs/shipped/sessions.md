@@ -14,7 +14,11 @@ A **slot** is one running session. It holds the pi runtime, a replay buffer, and
 
 If you're waiting to review a migration until its implementation task is archived, choose **Until archived…**, select that task and confirm with **Park until archived**. Merging a pull request alone won't bring the review back. If you'd rather check tomorrow regardless of progress, park it until tomorrow morning instead.
 
-The session queue stays available on Home and in conversations. On desktop, select a row in the left rail and use the Pimote logo to return Home. On a phone, the bar is at the bottom of Home or above the conversation composer. Home stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Choose **Until I unpark** to save a draft without returning to it automatically. Reading a question does not resolve it.
+Choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. On a phone, use **Show navigation** to open the pane or use the queue bar below the Manager draft or above the conversation composer.
+
+On desktop, use the pane buttons at the left and right ends of the conversation header to hide or show navigation and panels. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening one hides the other.
+
+The Manager draft stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Choose **Until I unpark** to save a draft without returning to it automatically. Reading a question does not resolve it.
 
 The web client removes unused drafts from your open list after about 5 minutes away from the conversation. It skips saved sessions, parked or locked drafts, drafts open in another tab, and drafts with unsent text or attachments. Running Bash commands, including `!!` commands, keep the draft open. Removing a draft does not stop its runtime or delete a session file.
 
@@ -37,7 +41,7 @@ When an agent mentions a teammate on a [team board](#team-boards), a dot travels
 
 The large number is the session or subagent’s total cost. The average below it uses the last three completed assistant rows, including matching tool-result costs. Rows without reported usage do not count. The default tiers are Low (under $1), Typical ($1 to under $3), Elevated ($3 to under $10), High ($10 to under $30) and Very high ($30 or more). Change the four USD thresholds in **Settings → User → Live overview · Cost colors**. These are color cues, not spending limits. Context colors change above 70% and 90% of the model’s window.
 
-Use the **Live overview** grid icon beside the Home logo on desktop or at the left of the mobile session bar to return to the grid without stopping work. Opening the grid yourself skips sessions already in the queue. With auto-advance on, Live overview opens newly ready sessions immediately, regardless of your delay setting. The grid checks again when you return to the app. Find parked sessions in the left queue on desktop or tap the queue counts on mobile. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
+Use the **Live overview** grid icon beside the Pimote logo on desktop or at the left of the mobile session bar to return to the grid without stopping work. Opening the grid yourself skips sessions already in the queue. With auto-advance on, Live overview opens newly ready sessions immediately, regardless of your delay setting. The grid checks again when you return to the app. Find parked sessions in the left queue on desktop or tap the queue counts on mobile. Use **New…** on mobile or **Mod+K** on desktop to [start more work](tasks.md#start-a-task).
 
 ## Session changes
 
@@ -65,7 +69,7 @@ A source-listed workspace can be marked `missing: true`. Pimote attempts to crea
 
 The WebSocket `open_session` command can also open a directory outside the listing, such as the manager root. Managed task storage accepts only available task roots, not arbitrary nested paths.
 
-Archiving a workspace from Home leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
+Archiving a workspace from the tree leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
 
 ## Edit workspace instructions
 

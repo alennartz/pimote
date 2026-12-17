@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, Ellipsis, FilePen, PanelRight, Users } from '@lucide/svelte';
+  import { ArrowLeft, Ellipsis, FilePen, Users } from '@lucide/svelte';
   import * as Popover from '#lib/components/ui/popover/index.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
@@ -7,6 +7,7 @@
   import { updateStore } from '#lib/stores/update.svelte.js';
   import { downloadUi } from '#lib/stores/download-ui.svelte.js';
   import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import PaneToggle from './PaneToggle.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
   import { sessionPrice } from '#lib/session-price.js';
@@ -38,10 +39,7 @@
 
   const hierarchy = $derived(rootId ? sessionRegistry.subagentRoots?.[rootId] : null);
   const panelCount = $derived(hierarchy?.nodes.length || panelStore.cards.length || hierarchy?.boards.teams.length);
-  const panelOpen = $derived(panelStore.isDrawer ? panelStore.open : !panelStore.collapsed);
-  const panelLabel = $derived(panelOpen ? 'Hide panels' : 'Show panels');
   const unread = $derived(hierarchy?.boards.unread ?? 0);
-  const unreadId = $props.id();
 
   const navigationIndicator = createDelayedIndicator(() => conversation?.isNavigatingTree ?? false);
   $effect(() => {
@@ -81,6 +79,7 @@
 
 <div data-session-navigation class="text-muted-foreground @container relative z-30 shrink-0 text-[13px]">
   <div class="flex min-h-14 items-center gap-0.5 px-2 @max-[440px]:flex-wrap @max-[440px]:py-1 @2xl:gap-1 @2xl:px-[18px]">
+    <PaneToggle side="left" />
     {#if activeChild}
       <button type="button" class={icon} title="Close child view" aria-label="Close child view" onclick={() => void closeChildSurface()}>
         <ArrowLeft class="size-4" />
@@ -195,29 +194,6 @@
         </div>
       </Popover.Content>
     </Popover.Root>
-    {#if panelCount}
-      <button
-        type="button"
-        class={icon}
-        title={panelLabel}
-        aria-label={panelLabel}
-        aria-pressed={panelOpen}
-        aria-describedby={unread ? unreadId : undefined}
-        onclick={() => (panelStore.isDrawer ? panelStore.togglePanel() : panelStore.toggleCollapsed())}
-      >
-        <PanelRight class="size-[17px]" />
-        {#if unread}
-          <span id={unreadId} class="sr-only">{unread} unread team posts</span>
-          <span
-            class="bg-primary text-primary-foreground absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold tabular-nums"
-            title={`${unread} unread team posts`}
-          >
-            {unread > 99 ? '99+' : unread}
-          </span>
-        {:else}
-          <span class="text-muted-foreground bg-muted absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">{panelCount}</span>
-        {/if}
-      </button>
-    {/if}
+    <PaneToggle side="right" count={panelCount} {unread} />
   </div>
 </div>

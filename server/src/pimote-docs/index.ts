@@ -36,7 +36,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/workspaces.md',
-    purpose: 'Search Home, ask Manager, find missing workspaces, set scan roots, organize shortcuts and tags.',
+    purpose: 'Search the workspace tree, ask Manager, find missing workspaces, set scan roots, organize shortcuts and tags.',
   },
   {
     path: 'docs/shipped/tasks.md',
@@ -72,7 +72,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/apps.md',
-    purpose: 'Publish a durable App on Home, configure Caddy and troubleshoot routes.',
+    purpose: 'Publish a durable App, configure Caddy and troubleshoot routes.',
   },
 ];
 
