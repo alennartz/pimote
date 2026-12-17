@@ -284,6 +284,15 @@ export interface AssistantRowUsage {
   breakdown: PimoteUsageBreakdown;
 }
 
+/** Two text blocks: sender attribution for the model, then the message body. */
+export const SESSION_MESSAGE_TYPE = 'pimote:session-message';
+
+export interface SessionMessageDetails {
+  sessionId: string;
+  sessionName?: string;
+  workspacePath: string;
+}
+
 export interface PimoteAgentMessage {
   /** Some content is a preview. Request the complete entry by native ID. */
   deferred?: boolean;

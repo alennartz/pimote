@@ -31,6 +31,7 @@
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import AgentChip from './AgentChip.svelte';
+  import SessionSender, { readSessionMessage } from './SessionSender.svelte';
 
   const MAX_COLLAPSED_LINES = 10;
   const SKILL_COLLAPSED_LINES = 3;
@@ -217,7 +218,8 @@
   }
 
   const userReply = $derived(message.role === 'user' ? decodeReply(getUserText(message)) : undefined);
-  let userText = $derived(userReply?.text ?? getUserText(message));
+  const incoming = $derived(readSessionMessage(message));
+  let userText = $derived(incoming?.text ?? userReply?.text ?? getUserText(message));
   type CustomRow = PimoteSubagentPresentation | { label: string; text: string };
   let customRows = $derived.by((): ReadonlyArray<CustomRow> => {
     if (message.role !== 'custom') return [];
@@ -547,13 +549,27 @@
     <!-- Custom message (extension-injected, e.g. subagent results) -->
     <div class="message custom-message">
       <div class="custom-body" bind:this={customRootEl}>
-        <button type="button" class="custom-header transcript-disclosure" aria-expanded={!customCollapsed} onclick={() => (customCollapsed = !customCollapsed)}>
-          <ChevronRight class="shrink-0 transition-transform duration-150 {!customCollapsed ? 'rotate-90' : ''}" size={14} />
-          <span class="custom-label">[{streaming ? 'custom' : 'customType' in message ? (message.customType ?? 'custom') : 'custom'}]</span>
-          {#if !streaming && customNeedsCollapse}
-            <span class="custom-line-count">{customLines.length} lines</span>
+        <div class="flex items-center">
+          <button
+            type="button"
+            class="custom-header transcript-disclosure"
+            class:sender-toggle={incoming}
+            aria-label={incoming ? 'Session message' : undefined}
+            aria-expanded={!customCollapsed}
+            onclick={() => (customCollapsed = !customCollapsed)}
+          >
+            <ChevronRight class="shrink-0 transition-transform duration-150 {!customCollapsed ? 'rotate-90' : ''}" size={14} />
+            {#if !incoming}
+              <span class="custom-label">[{streaming ? 'custom' : (message.customType ?? 'custom')}]</span>
+              {#if !streaming && customNeedsCollapse}
+                <span class="custom-line-count">{customLines.length} lines</span>
+              {/if}
+            {/if}
+          </button>
+          {#if incoming}
+            <SessionSender sender={incoming.sender} />
           {/if}
-        </button>
+        </div>
         {#if !customCollapsed}
           <div class="custom-content">
             {#if streaming}
@@ -947,6 +963,11 @@
     padding-inline: 10px;
     color: var(--custom-foreground);
     font-weight: 600;
+  }
+
+  .custom-header.sender-toggle {
+    width: auto;
+    flex: none;
   }
 
   .custom-header:hover {

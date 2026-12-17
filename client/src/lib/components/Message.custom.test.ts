@@ -22,6 +22,36 @@ afterEach(() => {
 });
 
 describe('custom messages', () => {
+  it('links an incoming session message to its sender and copies the ID from the context menu', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const target = document.createElement('div');
+    document.body.append(target);
+    const message: PimoteAgentMessage = {
+      role: 'custom',
+      customType: 'pimote:session-message',
+      content: [
+        { type: 'text', text: 'Message from agent session "Review" (sessionId: sender-123):\n\n' },
+        { type: 'text', text: 'The checks passed.' },
+      ],
+      details: { sessionId: 'sender-123', sessionName: 'Review', workspacePath: '/repos/pimote' },
+    };
+    const component = mount(Message, { target, props: { message } });
+    destroy = () => unmount(component);
+    await tick();
+
+    const sender = target.querySelector('a[href="/sessions/sender-123"]');
+    expect(sender?.textContent).toContain('Review');
+    expect(sender?.textContent).toContain('pimote');
+    expect(target.textContent).toContain('The checks passed.');
+    expect(target.textContent).not.toContain('sender-123');
+    sender!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Copy session ID'));
+    const copy = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Copy session ID'));
+    copy!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('sender-123'));
+  });
+
   it('lets the header hide and restore a short body', async () => {
     const target = document.createElement('div');
     const component = mount(Message, {
