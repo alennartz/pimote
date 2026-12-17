@@ -2,9 +2,9 @@
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import Bell from '@lucide/svelte/icons/bell';
 
-  // Visible until this device is subscribed. No dismissal state: the
-  // subscription itself is the source of truth. The layout drives refresh.
-  let show = $derived(pushSubscription.status !== null && pushSubscription.status !== 'subscribed' && pushSubscription.status !== 'unsupported');
+  const show = $derived(
+    !pushSubscription.optedOut && (pushSubscription.status === 'needs-permission' || pushSubscription.status === 'needs-subscription' || pushSubscription.status === 'blocked'),
+  );
 </script>
 
 {#if show}
@@ -25,10 +25,10 @@
         <span class="text-foreground flex-1 text-sm">Enable notifications to know when sessions finish.</span>
         <button
           class="bg-primary text-primary-foreground hover:bg-primary/80 rounded-md px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-          onclick={() => pushSubscription.enable()}
-          disabled={pushSubscription.enabling}
+          onclick={() => pushSubscription.setEnabled(true)}
+          disabled={pushSubscription.changing}
         >
-          {pushSubscription.enabling ? 'Enabling…' : 'Enable'}
+          {pushSubscription.changing ? 'Enabling…' : 'Enable'}
         </button>
       {/if}
     </div>
