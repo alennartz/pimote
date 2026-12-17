@@ -399,6 +399,35 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     });
 
     pi.registerTool({
+      name: 'pimote_touch_workspace',
+      label: 'Touch workspace',
+      exposure: 'direct',
+      executionMode: 'sequential',
+      promptSnippet: 'Run workspace open hooks for a virtual workspace without starting a session.',
+      description:
+        'Creates a missing promised hub, then awaits workspace sources’ onWorkspaceOpen hooks for the primary workspace, even if it already exists. ' +
+        'Returns workspacePath when the hooks finish, even if the directory remains absent.',
+      parameters: toolObject({
+        workspacePath: str({ minLength: 1, description: 'Canonical primary path from pimote_find_workspaces, not a task or folder.' }),
+      }),
+      outputSchema: WorkspacePathResultSchema,
+      execute: async (_callId, { workspacePath }, signal): Promise<JsonToolResult> => {
+        signal?.throwIfAborted();
+        const workspaces = await listWorkspaceRows(context, signal);
+        signal?.throwIfAborted();
+        if (!workspaces.some((workspace) => workspace.path === workspacePath) || context.taskWorkspaces?.paths().includes(workspacePath)) {
+          return errorToolResult(`unknown primary workspace: ${workspacePath} — use pimote_find_workspaces to see known workspaces`);
+        }
+        try {
+          await context.repos.runOpenHooks(workspacePath);
+        } catch (error) {
+          return errorToolResult(`failed to touch workspace: ${errorMessage(error)}`);
+        }
+        return jsonToolResult({ workspacePath });
+      },
+    });
+
+    pi.registerTool({
       name: 'pimote_start_session',
       label: 'Start session',
       exposure: 'direct',

@@ -84,10 +84,11 @@ export interface SessionManagerPort {
   resumeSession(sessionId: string): Promise<SessionResumeOutcome>;
 }
 
-/** Narrow RepoIndex seam for manager tools: freshness only. Git facts reach
+/** Narrow RepoIndex seam for manager tools: discovery freshness and open hooks. Git facts reach
  *  the toolset through WorkspaceInfo rows (`repo`, hub `repos`) - no tool reads
  *  the repo view directly (DR-062). */
 export interface RepoIndexPort {
+  runOpenHooks(workspacePath: string): Promise<void>;
   /** Invalidate the workspace-model discovery listing so a background re-walk
    *  picks up on-disk changes. Pair with `notifyWorkspacesChanged` when clients
    *  must see the change: invalidation alone notifies nobody. */

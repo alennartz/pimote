@@ -151,6 +151,7 @@ async function main() {
     // The registry's membership paths read the lazy view (never blocked on
     // git probes); the stub serves the same fabricated rows.
     listLazy: async () => [await repoRow(alpha), await repoRow(beta)],
+    listFolderPaths: async () => new Map(),
     listSourceHubs: async () => [],
     listSourcePersonas: async () => [],
     runOpenHooks: async () => {},
@@ -257,6 +258,7 @@ async function main() {
   const expected = [
     'pimote_find_workspaces',
     'pimote_find_sessions',
+    'pimote_touch_workspace',
     'pimote_start_session',
     'pimote_resume_session',
     'pimote_archive_sessions',
@@ -270,8 +272,8 @@ async function main() {
   }
   assert(tools.get('pimote_set_theme')?.exposure === 'deferred', 'theme assignment is deferred');
   assert(tools.get('pimote_theme_demo')?.exposure === 'model-only', 'theme demo is model-only');
-  assert(names.length === 11, `the fixture registers nine direct tools plus theme tools (got: ${names.length})`);
-  assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === 9, 'the fixture exposes the direct workspace and session tools');
+  assert(names.length === expected.length + 2, `the fixture registers the direct tools plus theme tools (got: ${names.length})`);
+  assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === expected.length, 'the fixture exposes the direct workspace and session tools');
   assert(!names.some((name) => name.includes('project')), `no registered tool name contains "project" (got: ${names.join(', ')})`);
   assert(
     !['pimote_list_projects', 'pimote_project_tree', 'pimote_create_persona', 'pimote_list_personas', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_workspace_tree'].some(

@@ -111,7 +111,7 @@ A repository entry with a persona marker appears as a persona rather than a repo
 
 ## Open hooks
 
-Pimote awaits every source's `onWorkspaceOpen` in registration order, including when a different source listed the workspace. The first throw stops the open. Filter by path and make the hook safe to repeat: it runs for existing paths as well as missing ones, including opens through the manager.
+Pimote awaits every source's `onWorkspaceOpen` in registration order, including when a different source listed the workspace. The first throw stops the open. Filter by path and make the hook safe to repeat: it runs for existing paths as well as missing ones, including when Manager calls `pimote_touch_workspace` without starting a session. A touch can succeed even if the path stays absent.
 
 ```ts
 async onWorkspaceOpen(workspacePath) {

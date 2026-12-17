@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, afterAll } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
 import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
 import { createManagerExtension } from './extension.js';
+import { RepoIndex } from '../repo-index.js';
+import { WorkspaceRegistry } from '../workspace-registry.js';
 import { Rotation } from '../rotation.js';
 import { UserProfiles } from '../user-profiles.js';
 import * as spillModule from './spill.js';
@@ -52,6 +54,7 @@ const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_set_session_lock',
   'pimote_schedule_follow_up',
   'pimote_find_sessions',
+  'pimote_touch_workspace',
   'pimote_start_session',
   'pimote_resume_session',
   'pimote_archive_sessions',
@@ -105,7 +108,7 @@ function spyPorts() {
       removeMember: vi.fn(async () => undefined),
       disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
     },
-    repos: { invalidateListing: vi.fn() },
+    repos: { runOpenHooks: vi.fn(), invalidateListing: vi.fn() },
     creators: { create: vi.fn(async () => ({ workspacePath: '/w/created' })) },
     themes: {
       listKnownUsers: vi.fn(() => []),
@@ -609,6 +612,58 @@ describe('managed task workspaces', () => {
     expect(Value.Check(create.outputSchema, created.structuredContent)).toBe(true);
     expect(Value.Check(create.parameters, { ...params, overrides: [{ name: 'web', mode: 'shared', path: '/arbitrary' }] })).toBe(false);
     expect(Value.Check(create.parameters, { ...params, overrides: [{ name: 'web', mode: 'worktree' }] })).toBe(false);
+  });
+});
+
+describe('pimote_touch_workspace', () => {
+  it('runs source hooks without a session and makes provisioned workspaces discoverable immediately', async ({ onTestFinished }) => {
+    const root = await mkdtemp(join(tmpdir(), 'manager-touch-'));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const workspacePath = join(root, 'api');
+    const repos = new RepoIndex([]);
+    repos.registerSource({
+      id: 'virtual',
+      list: async () => [{ kind: 'repo', path: workspacePath, name: 'api', branch: null, dirty: false, ahead: 0, behind: 0 }],
+      async onWorkspaceOpen(path) {
+        await mkdir(join(path, '.git'), { recursive: true });
+      },
+    });
+    const workspaces = new WorkspaceRegistry(repos, join(root, 'store'), repos);
+    const context = { ...makeContext(spyPorts()), repos, workspaces };
+    const { api, toolDefs } = makeFakePi();
+    await createManagerExtension(context)(api);
+
+    expect(await workspaces.listLazy()).toMatchObject([{ path: workspacePath, missing: true }]);
+    const { result } = await callThroughPi(toolNamed(toolDefs, 'pimote_touch_workspace'), { workspacePath });
+    expect(result.structuredContent).toEqual({ workspacePath });
+    expect(await workspaces.listLazy()).toMatchObject([{ path: workspacePath, missing: false }]);
+    expect(context.sessions.openSession).not.toHaveBeenCalled();
+  });
+
+  it('allows hooks to leave a workspace virtual and reports hook failures', async () => {
+    const ports = spyPorts();
+    const workspacePath = '/w/virtual';
+    ports.workspaces.list.mockResolvedValue([{ ...makeWorkspace(workspacePath), missing: true }]);
+    const touch = toolNamed(register(ports), 'pimote_touch_workspace');
+    expect((await touch.execute('touch', { workspacePath })).structuredContent).toEqual({ workspacePath });
+
+    ports.repos.runOpenHooks.mockRejectedValueOnce(new Error('source unavailable'));
+    const failure = await touch.execute('retry', { workspacePath });
+    expect(failure.isError).toBe(true);
+    expect(failure.structuredContent.error).toContain('source unavailable');
+    expect(ports.sessions.openSession).not.toHaveBeenCalled();
+  });
+
+  it('rejects unknown paths and task checkouts before invoking hooks', async () => {
+    const ports = spyPorts();
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/api')]);
+    ports.taskWorkspaces.paths = () => ['/tasks/api'];
+    ports.taskWorkspaces.primaryFor = (path) => (path === '/tasks/api' ? '/w/api' : undefined);
+    const touch = toolNamed(register(ports), 'pimote_touch_workspace');
+    for (const workspacePath of ['/w', '/tasks/api']) {
+      expect((await touch.execute('bad', { workspacePath })).isError).toBe(true);
+    }
+    expect(ports.repos.runOpenHooks).not.toHaveBeenCalled();
   });
 });
 

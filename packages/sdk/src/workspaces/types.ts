@@ -57,7 +57,8 @@ export interface WorkspaceSource {
   /** Discover entries; called on cache miss. Must not mutate anything. */
   list(): Promise<Array<SourceEntry>>;
   /**
-   * Awaited before a listed primary workspace opens, even if it already exists.
+   * Awaited when a primary workspace opens or Manager touches it without starting
+   * a session, even if the workspace already exists.
    * Check the path before provisioning a missing repository: every source
    * receives the call. Pimote materializes promised hubs before calling hooks.
    * A thrown error aborts the open and shows its message to the user.

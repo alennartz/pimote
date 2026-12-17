@@ -67,6 +67,8 @@ Each path to a workspace is an **occurrence**. All scanned occurrences share one
 
 Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a session](sessions.md#workspaces-that-accept-sessions) may create it.
 
+To prepare a virtual workspace without starting a session, ask Manager to touch it. `pimote_touch_workspace` takes the primary workspace’s canonical `path` from `pimote_find_workspaces` as `workspacePath`. Pimote creates a missing promised hub and runs the same [open hooks](../../packages/sdk/docs/workspaces.md#open-hooks) as a session open. Success means the hooks finished, not that a directory was created.
+
 ## Finding and curating workspaces
 
 `pimote_find_workspaces` searches names, persona display names, paths, and tags. Filter by `nature` (`code` or `persona`) and `hub` independently: `nature: "persona", hub: true` selects teams. The dashboard also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.

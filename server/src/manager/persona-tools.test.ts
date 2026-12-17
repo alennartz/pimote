@@ -54,7 +54,7 @@ function makePorts(overrides: Partial<ManagerToolContext> = {}): ManagerToolCont
       addMember: vi.fn(async () => undefined),
       removeMember: vi.fn(async () => undefined),
     },
-    repos: { invalidateListing: vi.fn() },
+    repos: { runOpenHooks: vi.fn(), invalidateListing: vi.fn() },
     creators: { create: vi.fn(async () => ({ workspacePath: '/unused' })) },
     notifyWorkspacesChanged: vi.fn(),
     config: { roots: ['/tmp'], managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 },

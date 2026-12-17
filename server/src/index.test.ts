@@ -786,6 +786,7 @@ describe('main — manager toolset port wiring', () => {
         'pimote_set_session_lock',
         'pimote_schedule_follow_up',
         'pimote_find_sessions',
+        'pimote_touch_workspace',
         'pimote_start_session',
         'pimote_resume_session',
         'pimote_set_theme',
