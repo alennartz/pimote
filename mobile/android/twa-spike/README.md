@@ -14,6 +14,12 @@ Three temporary HTTPS origins were allocated after signing the APK. A and B serv
 
 The toolbar also appeared on C after leaving A. Even with the URL visible, C reported CSS `display-mode: standalone`. Check the actual browser UI, not just the display mode, callback or activity class. Chrome fetched the association file again on verified launches. A successful preflight is not a guarantee about later navigation or a second verification.
 
+## External sign-in round trip
+
+**Passed on the same Pixel and Chrome version.** The toolbar may appear on an external sign-in page but must disappear automatically on return. Two new HTTPS origins simulated an expired session. The verified site showed no toolbar, though Chrome briefly displayed a “Running in Chrome” disclosure. A top-level HTTP 302 to an unverified provider showed the URL bar. A second HTTP 302 back to a different path on the original verified origin removed it. The same Chrome Activity and task stayed in front for all three screens. No app relaunch or manual dismissal was needed.
+
+To repeat, let the verified page navigate to `/expired` and have that endpoint redirect to the unverified provider’s `/login`. From there navigate to its `/continue` endpoint, which redirects back to the verified site’s `/return`. Pause on each page long enough to inspect the toolbar. This tests same-tab navigation, not an actual identity provider, a popup or a handoff to another app.
+
 ## Repeat
 
 From the repository root, with a paired test phone selected via `ANDROID_SERIAL`:

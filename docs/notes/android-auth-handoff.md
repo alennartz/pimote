@@ -44,7 +44,7 @@ The phone bridge (`host/HostBridge.kt`, `client/src/lib/host/`) is document-scop
 
 For a TWA deployment, ship the official package and release certificate association at `/.well-known/assetlinks.json` alongside Pimote’s existing static assets. The operator only needs to let that exact path through the proxy without authentication or redirects, not author or host a separate file. Older installations without the file cannot verify by default. This is static site metadata, not a login protocol.
 
-Check the relationship before launch and keep an unverified server in native setup rather than silently falling back to a tab. Chrome still controls the toolbar after launch. Test an expired login redirect and return, profile isolation on one origin, and privileged messaging before choosing TWA for the phone.
+Check the relationship before launch and keep an unverified server in native setup rather than silently falling back to a tab. Chrome still controls the toolbar after launch. It may appear during external sign-in but must disappear automatically on return to Pimote. A simulated HTTP 302 round trip on the Pixel passed: the bar appeared only at the external provider and disappeared on return in the same Activity. Chrome can briefly show a separate “Running in Chrome” disclosure. Real sign-in, profile isolation on one origin and privileged messaging remain unverified.
 
 ## Potential directions and known limits
 
