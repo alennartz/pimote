@@ -35,9 +35,6 @@
     toolbar = null,
     toolbarVisible = true,
     tabs = null,
-    body = null,
-    viewport = null,
-    accessibleTitle = null,
     /** Render as an in-flow block instead of a fixed sheet (mobile session flow). */
     flow = false,
     /** Forwarded to the dialog portal; `disabled` keeps the content inline. */
@@ -79,10 +76,6 @@
     toolbar?: Snippet | null;
     toolbarVisible?: boolean;
     tabs?: Snippet | null;
-    /** Replaces the editor pane entirely, e.g. a structured form pane. */
-    body?: Snippet | null;
-    viewport?: 'desktop' | 'mobile' | null;
-    accessibleTitle?: string | null;
     flow?: boolean;
     portalProps?: { to?: Element | string; disabled?: boolean };
     /** Every explicit close affordance and unhandled Escape route here; the consumer owns veto and confirm semantics. */
@@ -107,7 +100,7 @@
       if (editorLoadError) editorLoadError = null;
       return;
     }
-    if (body || editorModule || editorLoadError) return;
+    if (editorModule || editorLoadError) return;
     void import('#lib/components/ExtensionCodeEditor.svelte')
       .then((mod) => {
         editorModule = mod;
@@ -203,20 +196,12 @@
     onEscapeKeydown={onDismissAttempt}
     {onInteractOutside}
     {portalProps}
-    class="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 {viewport === 'mobile'
-      ? 'settings-mobile'
-      : viewport === 'desktop'
-        ? 'settings-desktop'
-        : ''} {sessionSurface
+    class="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 {sessionSurface
       ? flow
         ? 'relative top-auto left-auto z-20 h-full max-h-none w-full'
         : 'z-20 max-md:top-[var(--pimote-mobile-surface-top)] max-md:h-[calc(100dvh-var(--pimote-mobile-surface-top))] sm:max-w-none md:top-[calc(var(--pimote-session-surface-top,3rem)+0.75rem)] md:bottom-[calc(var(--pimote-session-surface-bottom,3.5rem)+0.75rem)] md:left-1/2 md:h-auto md:max-h-none md:w-[min(96vw,1280px)] md:max-w-[min(96vw,1280px)] md:-translate-x-1/2'
       : 'z-50 sm:top-1/2 sm:left-1/2 sm:h-[min(92dvh,960px)] sm:w-[min(96vw,1280px)] sm:max-w-[min(96vw,1280px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl'}"
   >
-    {#if accessibleTitle}
-      <Dialog.Title class="sr-only">{accessibleTitle}</Dialog.Title>
-      <Dialog.Description class="sr-only">Edit and save each file independently.</Dialog.Description>
-    {/if}
     <form
       onsubmit={(event) => {
         event.preventDefault();
@@ -229,19 +214,11 @@
         style="padding-top: max(0.5rem, env(safe-area-inset-top));"
       >
         <div class="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            class={viewport === 'desktop' ? 'hidden' : viewport === 'mobile' ? 'h-11 px-3' : 'size-11 sm:hidden'}
-            aria-label="Close editor"
-            disabled={saving}
-            onclick={onclose}
-          >
-            {#if viewport === 'mobile'}Close{:else}<X class="size-5" />{/if}
+          <Button variant="ghost" size="icon" type="button" class="size-11 sm:hidden" aria-label="Close editor" disabled={saving} onclick={onclose}>
+            <X class="size-5" />
           </Button>
           <div class="min-w-0 flex-1 text-center sm:text-left">
-            <div class="truncate text-base font-semibold sm:overflow-visible sm:break-words sm:whitespace-normal">{title}</div>
+            <Dialog.Title class="truncate text-base font-semibold sm:overflow-visible sm:break-words sm:whitespace-normal">{title}</Dialog.Title>
             {#if subtitle}
               <div class="text-muted-foreground truncate text-xs" title={subtitle}>{subtitle}</div>
             {/if}
@@ -266,11 +243,9 @@
               <span class="hidden sm:inline">Minimize</span>
             </Button>
           {/if}
-          {#if viewport !== 'desktop'}
-            <Button type="submit" class={viewport === 'mobile' ? 'h-11' : 'h-11 sm:hidden'} disabled={saving || saveDisabled}>
-              {saving ? 'Saving…' : saveLabel}
-            </Button>
-          {/if}
+          <Button type="submit" class="h-11 sm:hidden" disabled={saving || saveDisabled}>
+            {saving ? 'Saving…' : saveLabel}
+          </Button>
         </div>
         {#if error}
           <p class="text-destructive text-sm break-words sm:hidden" role="alert">{error}</p>
@@ -288,9 +263,7 @@
       {/if}
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0">
-        {#if body}
-          {@render body()}
-        {:else if editorModule && ready}
+        {#if editorModule && ready}
           {#key editorKey}
             <editorModule.default bind:value bind:editorView {language} />
           {/key}
@@ -307,22 +280,18 @@
         {/if}
       </div>
 
-      {#if viewport !== 'mobile'}
-        <footer
-          class="bg-background/95 z-10 shrink-0 gap-2 border-t px-5 py-3 backdrop-blur {viewport === 'desktop'
-            ? 'flex items-center justify-end'
-            : 'hidden sm:flex sm:items-center sm:justify-end'}"
-          style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom));"
-        >
-          {#if error}
-            <p class="text-destructive mr-auto min-w-0 truncate text-sm" role="alert">{error}</p>
-          {/if}
-          <Button variant="outline" type="button" disabled={saving} onclick={onclose}>Cancel</Button>
-          <Button type="submit" disabled={saving || saveDisabled}>
-            {saving ? 'Saving…' : saveLabel}
-          </Button>
-        </footer>
-      {/if}
+      <footer
+        class="bg-background/95 z-10 hidden shrink-0 gap-2 border-t px-5 py-3 backdrop-blur sm:flex sm:items-center sm:justify-end"
+        style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom));"
+      >
+        {#if error}
+          <p class="text-destructive mr-auto min-w-0 truncate text-sm" role="alert">{error}</p>
+        {/if}
+        <Button variant="outline" type="button" disabled={saving} onclick={onclose}>Cancel</Button>
+        <Button type="submit" disabled={saving || saveDisabled}>
+          {saving ? 'Saving…' : saveLabel}
+        </Button>
+      </footer>
     </form>
   </Dialog.Content>
 </Dialog.Root>

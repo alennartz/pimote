@@ -385,19 +385,13 @@ async function main() {
     await claimUser(browserM, baseUrl, 'alice');
     await openSettings(browserM);
     await browserM.fillSelector('input[aria-label="User name"]', 'bob');
-    const headerSave = await browserM.evalBrowser(`(() => {
-      const btn = document.querySelector('header button[type="submit"]');
-      if (!btn) return 'NO_HEADER_SAVE';
-      return btn.disabled ? 'DISABLED' : 'ENABLED';
-    })()`);
-    assert(headerSave === 'ENABLED', 'the mobile header carries an enabled Save');
-    const footerGone = await browserM.evalBrowser(`!document.querySelector('footer button[type="submit"]')`);
-    assert(footerGone === true, 'the desktop footer Save is absent on mobile');
-    await browserM.evalBrowser(`document.querySelector('header button[type="submit"]')?.click()`);
+    const mobileSave = '[role="dialog"] header button:has-text("Save")';
+    await browserM.browser(['wait', mobileSave]);
+    await browserM.browser(['click', mobileSave]);
     const mSwitched = await waitFor(async () => (await browserM.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'bob', 10_000, 300);
     assert(mSwitched === true, 'saving from the header persists the user');
     await browserM.browser(['screenshot', join(shotsDir, 'mobile-user-pane.png')], { allowFailure: true }).catch(() => {});
-    await browserM.browser(['click', 'button[aria-label="Close editor"]']);
+    await browserM.browser(['click', '[role="dialog"] header button:has-text("Close")']);
     await revealHomeSession(browserM.browser, workspaceDir, T_SHARED);
     const sharedStatus = await waitFor(() =>
       browserM.evalBrowser(`Array.from(document.querySelectorAll('button[data-home-result]')).some(row =>

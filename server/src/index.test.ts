@@ -324,6 +324,23 @@ describe('main — file download bootstrap wiring', () => {
     );
   });
 
+  it('offers only cached model choices in global settings without opening a session', async () => {
+    await main();
+    const manifest = mocks.createServer.mock.calls[0][12]!.manifest!;
+    const choice = { provider: 'local', id: 'm1', name: 'Model One' };
+    const getAvailableSnapshot = vi.fn(() => [{ ...choice, headers: { Authorization: 'private' } }]);
+    mocks.sessionManager.getModelRuntime.mockReturnValueOnce({ getAvailableSnapshot });
+    const settings = await manifest();
+    expect(settings.models).toEqual([choice]);
+
+    getAvailableSnapshot.mockImplementationOnce(() => {
+      throw new Error('snapshot unavailable');
+    });
+    mocks.sessionManager.getModelRuntime.mockReturnValueOnce({ getAvailableSnapshot });
+    expect(await manifest()).toEqual({ files: settings.files, models: [] });
+    expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
+  });
+
   it('shares retained session history between startup and WebSocket dependencies', async () => {
     const actualFs = await vi.importActual<typeof fsPromises>('node:fs/promises');
     const repo = await mkdtemp(join(tmpdir(), 'pimote-startup-history-'));

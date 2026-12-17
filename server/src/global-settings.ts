@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { GetGlobalSettingsResponseData, GlobalSettingsFile } from '../../shared/dist/index.js';
 
 export interface GlobalSettingsCatalogOptions {
@@ -15,16 +16,9 @@ function hasErrnoCode(error: unknown, codes: ReadonlyArray<string>): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && codes.includes(error.code);
 }
 
-interface ManifestEntry {
-  path: string;
-  canonical?: string;
-}
+type ManifestEntry = Pick<GlobalSettingsFile, 'path' | 'kind'>;
 
-/**
- * Builds the server-owned list of files shown by the global settings editor.
- * The catalog only resolves identities. Callers use the file-edit seam for
- * contents.
- */
+/** Builds the global settings manifest. File contents travel separately via file-edit. */
 export class GlobalSettingsCatalog {
   private readonly home: string;
   private readonly agentDir: string;
@@ -40,33 +34,40 @@ export class GlobalSettingsCatalog {
     this.extensionFiles = [...(options.extensionFiles ?? [])];
   }
 
-  async snapshot(): Promise<GetGlobalSettingsResponseData> {
-    const paths = this.declaredPaths();
+  async snapshot(modelRuntime?: Pick<ModelRuntime, 'getAvailableSnapshot'>): Promise<GetGlobalSettingsResponseData> {
     const entries: Array<ManifestEntry> = [];
     const knownIdentities = new Set<string>();
 
-    for (const path of paths) {
-      const canonical = await canonicalExistingPath(path);
-      const identity = canonical ?? path;
+    for (const entry of this.declaredFiles()) {
+      const identity = (await canonicalExistingPath(entry.path)) ?? entry.path;
       if (knownIdentities.has(identity)) {
         continue;
       }
       knownIdentities.add(identity);
-      entries.push({ path, canonical });
+      entries.push(entry);
     }
 
     const labels = makeLabels(entries.map(({ path }) => path));
-    const files: Array<GlobalSettingsFile> = entries.map(({ path }, index) => ({
-      path,
-      label: labels[index],
-    }));
-    return { files };
+    const files = entries.map((entry, index) => ({ ...entry, label: labels[index] }));
+    if (!modelRuntime) {
+      return { files };
+    }
+    try {
+      const models = modelRuntime.getAvailableSnapshot().map(({ provider, id, name }) => ({ provider, id, name }));
+      return { files, models };
+    } catch {
+      return { files, models: [] };
+    }
   }
 
-  private declaredPaths(): Array<string> {
-    const builtIns = [join(this.agentDir, 'AGENTS.md'), join(this.agentDir, 'settings.json'), this.configPath];
-    const configured = this.settingsFiles.map((path) => resolveConfiguredPath(path, this.configPath, this.home));
-    return [...builtIns, ...configured, ...this.extensionFiles];
+  private declaredFiles(): Array<ManifestEntry> {
+    return [
+      { path: join(this.agentDir, 'AGENTS.md'), kind: 'instructions' },
+      { path: join(this.agentDir, 'settings.json'), kind: 'pi' },
+      { path: this.configPath, kind: 'pimote' },
+      ...this.settingsFiles.map((path) => ({ path: resolveConfiguredPath(path, this.configPath, this.home) })),
+      ...this.extensionFiles.map((path) => ({ path })),
+    ];
   }
 }
 

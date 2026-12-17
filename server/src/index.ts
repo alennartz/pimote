@@ -765,7 +765,7 @@ export async function main(options: StartOptions = {}) {
         configPath: PIMOTE_CONFIG_PATH,
         settingsFiles: configRuntime.snapshot().settingsFiles,
         extensionFiles: pimoteExtensionHost.getRegistry().settingsFiles,
-      }).snapshot(),
+      }).snapshot(sessionManager.getModelRuntime()),
     configRuntime,
     capabilities: () => configRuntime.capabilities(),
     themeCatalog,

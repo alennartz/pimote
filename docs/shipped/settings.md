@@ -1,8 +1,17 @@
 # Settings and configuration
 
-Pimote's **native config** is its own JSON file. The **Settings** dialog contains Appearance and User tabs plus the **global Settings catalog** of instruction and settings files. This page describes the native config and file catalog, plus what each native field changes and when it applies. See [Themes](themes.md) for Appearance and theme files.
+Open **Settings** and choose a pane in the sidebar. On a phone, tap the pane name at the top.
 
-To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, set `sessionDoneCriteria` in native config. For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
+- **Pimote** edits the server’s native `config.json`, including scan roots, session defaults, voice and Apps.
+- **Pi** edits the agent directory’s `settings.json`, including the default provider, model, thinking level, tools and context limits.
+- **Instructions** edits the global `AGENTS.md`. **Other files** contains files added by configuration or extensions.
+- **User** and **Appearance** change your profile preferences. To override the server theme just for your profile, use [Appearance](themes.md).
+
+In **Pimote** or **Pi**, search by label or JSON key, or choose a section. Pick from the available models or type an ID if it isn’t listed. The reset arrow removes an explicit value so the default applies again. Switch between **Form** and **JSON** without losing edits. Use JSON for advanced values such as per-model overrides or packages with resource filters. If a file isn’t a valid JSON object, correct it in JSON before switching to the form.
+
+**Save** writes only the current file. Changes to other files stay in the dialog, marked with a dot. **Revert** restores the last saved version of the current file.
+
+To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, edit **Settings → Pimote → Sessions → Completion criteria** (`sessionDoneCriteria`). For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
 
 Set **Settings → User → Default park duration** to change how long the clock parks a session for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change sessions you've already parked.
 
@@ -105,7 +114,7 @@ Pimote refuses to boot in that case. A manager root inside a scan root is legal,
 
 The catalog lists the files the dashboard Settings view edits. The server builds it on every request and resolves every path, so the client never reconstructs a host path.
 
-The files appear in this order:
+The server resolves files in this order, independently of their position in Settings:
 
 1. `<agent-dir>/AGENTS.md`
 2. `<agent-dir>/settings.json`
@@ -129,7 +138,7 @@ Labels are the shortest trailing path suffix that keeps entries distinct. Two fi
 
 A missing file stays listed. A successful save creates it, including parent directories.
 
-Saving writes the file atomically through a temporary file and a rename, and follows a symlink to its target. Only the native config is validated. Every other catalog file is written exactly as edited.
+Saving writes the file atomically through a temporary file and a rename, and follows a symlink to its target. The server validates only the native config. Other catalog files are written exactly as submitted.
 
 An `AGENTS.md` save invalidates workspace discovery and broadcasts the change.
 

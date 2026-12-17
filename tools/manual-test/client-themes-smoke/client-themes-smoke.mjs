@@ -90,10 +90,13 @@ async function openAppearance(browser) {
   if (!dialogReady) {
     throw new Error('Settings dialog did not open');
   }
+  if (await browser.evalBrowser(`Boolean(document.querySelector('button[aria-label^="Settings pane:"]'))`)) {
+    await browser.browser(['click', 'button[aria-label^="Settings pane:"]']);
+  }
   const tabReady = await waitFor(
     () =>
       browser.evalBrowser(`(() => {
-        const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((entry) => (entry.textContent ?? '').trim() === 'Appearance');
+        const tab = Array.from(document.querySelectorAll('[role="tab"],[role="menuitem"]')).find((entry) => (entry.textContent ?? '').trim() === 'Appearance');
         if (!tab) return false;
         tab.click();
         return true;
@@ -320,13 +323,7 @@ async function main() {
     assert(state.selected.includes('Pimote Dark'), 'mobile selection marks the chosen card');
     assert(state.status.includes('Previewing Pimote Dark'), 'mobile selection reports an unsaved preview');
     assert(state.bg.toLowerCase() === darkTheme.ui.background.toLowerCase(), 'mobile local preview applies a dark UI palette');
-    const mobileClose = await browserB.evalBrowser(`(() => {
-      const button = document.querySelector('button[aria-label="Close editor"]');
-      button?.click();
-      return Boolean(button);
-    })()`);
-    assert(mobileClose === true, 'mobile Close control is present');
-    await browserB.wait(800);
+    await clickButtonByText(browserB, 'Close');
     const closed = await browserB.evalBrowser(`!document.querySelector('[role="dialog"]')`);
     assert(closed === true, 'mobile Close closes the settings dialog');
     const afterClose = await rootState(browserB);

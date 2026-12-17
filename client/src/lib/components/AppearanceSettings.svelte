@@ -63,10 +63,10 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Appearance" role="tabpanel">
-  <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+  <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6" class:embedded>
     <div>
-      <h2 class="text-base font-semibold">Color theme</h2>
-      <p class="text-muted-foreground mt-1 text-sm">Select a full theme. Each choice includes the Pimote interface and code editor palettes.</p>
+      <h2 class="font-semibold">Color theme</h2>
+      <p class="text-muted-foreground mt-1 text-[0.8rem]">Preview a theme for the interface and code editor. Save it for this profile on every device.</p>
     </div>
 
     {#if store.isPreviewing}
@@ -79,7 +79,7 @@
         </span>
       </p>
     {:else}
-      <p class="text-muted-foreground text-sm" role="status">Showing the saved theme.</p>
+      <p class="sr-only" role="status">Showing the saved theme.</p>
     {/if}
 
     {#if saveError}
@@ -146,6 +146,10 @@
 </div>
 
 <style>
+  .embedded {
+    background: var(--settings-well);
+    padding-inline: var(--settings-pad);
+  }
   .theme-preview {
     display: block;
     width: 100%;

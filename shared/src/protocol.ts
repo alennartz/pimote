@@ -1260,6 +1260,8 @@ export interface ReorderSessionsResponseData {
 export interface GlobalSettingsFile {
   path: string;
   label: string;
+  /** Present only for built-in settings files. */
+  kind?: 'pimote' | 'pi' | 'instructions';
 }
 
 export interface GetGlobalSettingsCommand extends CommandBase {
@@ -1268,6 +1270,8 @@ export interface GetGlobalSettingsCommand extends CommandBase {
 
 export interface GetGlobalSettingsResponseData {
   files: Array<GlobalSettingsFile>;
+  /** Available models from the local Pi runtime's last snapshot. */
+  models?: Array<{ provider: string; id: string; name: string }>;
 }
 
 export interface GetIntegrationsCommand extends CommandBase {

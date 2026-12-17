@@ -11,10 +11,12 @@ export interface GlobalSettingsDraft extends GlobalSettingsFile {
   loaded: boolean;
   loading: boolean;
   saving: boolean;
+  showJson: boolean;
   dirty: boolean;
   error: string | null;
 }
 
+export type SettingsModel = NonNullable<GetGlobalSettingsResponseData['models']>[number];
 export type GlobalSettingsTransport = (command: PimoteCommand) => Promise<PimoteResponse>;
 export type BuiltInSettingsTab = 'appearance' | 'user' | 'apps' | 'integrations';
 
@@ -28,6 +30,7 @@ function createDraft(file: GlobalSettingsFile): GlobalSettingsDraft {
     loaded: false,
     loading: false,
     saving: false,
+    showJson: false,
     dirty: false,
     error: null,
   };
@@ -39,6 +42,18 @@ function responseError(response: PimoteResponse, fallback: string): string {
 
 function isGlobalSettingsFile(value: unknown): value is GlobalSettingsFile {
   return isObject(value) && 'path' in value && typeof value.path === 'string' && 'label' in value && typeof value.label === 'string';
+}
+
+function isSettingsModel(value: unknown): value is SettingsModel {
+  return (
+    isObject(value) &&
+    'provider' in value &&
+    typeof value.provider === 'string' &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string'
+  );
 }
 
 function isGlobalSettingsManifest(data: unknown): data is GetGlobalSettingsResponseData {
@@ -56,6 +71,7 @@ export class GlobalSettingsStore {
   loading = $state(false);
   error = $state<string | null>(null);
   files = $state<Array<GlobalSettingsDraft>>([]);
+  models = $state.raw<Array<SettingsModel>>([]);
   discardConfirmation = $state(false);
 
   #tab = $state<SettingsTab | null>(null);
@@ -105,6 +121,7 @@ export class GlobalSettingsStore {
       }
       const data = response.data;
       this.files = data.files.map(createDraft);
+      this.models = Array.isArray(data.models) ? data.models.filter(isSettingsModel) : [];
       if (!this.activeBuiltInTab) {
         await this.select(this.activePath);
       }
@@ -126,12 +143,12 @@ export class GlobalSettingsStore {
     }
   }
 
-  /** Select a settings file and load it on first selection. Null selects the first file. */
+  /** Select a settings file and load it on first selection. Prefer Pimote on first open. */
   async select(requestedPath: string | null): Promise<void> {
     if (!this.open) {
       return;
     }
-    const entry = requestedPath === null ? this.files[0] : this.findFile(requestedPath);
+    const entry = requestedPath === null ? (this.files.find((file) => file.kind === 'pimote') ?? this.files[0]) : this.findFile(requestedPath);
     if (!entry) {
       if (requestedPath === null) {
         this.#tab = null;
@@ -170,9 +187,19 @@ export class GlobalSettingsStore {
       return;
     }
 
+    if (entry.loaded) {
+      entry.error = null;
+    }
     entry.draft = draft;
     this.editRevisions.set(path, (this.editRevisions.get(path) ?? 0) + 1);
     entry.dirty = draft !== (this.baselines.get(path) ?? '');
+  }
+
+  revert(path: string): void {
+    const saved = this.baselines.get(path);
+    if (saved !== undefined) {
+      this.edit(path, saved);
+    }
   }
 
   /** Save a complete loaded draft for one file. */
@@ -220,11 +247,11 @@ export class GlobalSettingsStore {
   }
 
   /** Close cleanly, or open the one discard-confirmation state when dirty. */
-  close(): void {
+  close(otherUnsavedChanges = false): void {
     if (!this.open) {
       return;
     }
-    if (this.hasDirtyDrafts()) {
+    if (otherUnsavedChanges || this.hasDirtyDrafts()) {
       this.discardConfirmation = true;
       return;
     }
@@ -292,6 +319,7 @@ export class GlobalSettingsStore {
 
   private resetStateForOpening(): void {
     this.files = [];
+    this.models = [];
     this.error = null;
     this.loading = false;
     this.discardConfirmation = false;
