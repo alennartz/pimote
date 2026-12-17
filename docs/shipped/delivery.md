@@ -128,7 +128,7 @@ Match `ref` to the question’s `id`. Pimote supplies a reference if omitted and
 **Find shared work.** Does “remove Midnight” mean unlist the theme or retire it entirely? Leave both checked to see what can start either way. Uncheck one to reveal more options.
 
 ```interactive
-plans = pick(["Unlist", "Retire"], "Possible meanings", initial: "all", min: 1, style: "chips", custom: false)
+plans = pick(["Unlist", "Retire"], "Possible meanings", initial: "all", min: 1, style: "cards", custom: false)
 work = [
   {id: "hide", label: "Hide Midnight in the picker", applies: ["Unlist", "Retire"]},
   {id: "keep", label: "Test that saved Midnight profiles still load", applies: ["Unlist"]},
@@ -171,7 +171,7 @@ compare(expected.key, "By text", unique(trace, body, window).key, "By send ID", 
 
 **Recipe reference.** Include at least one control. Assign each name once; later lines recompute as controls change. One statement per line (calls and arrays can span lines), up to 64 statements and 32 Ki characters. No JavaScript, HTML, CSS or network requests.
 
-- `pick(rows, "Title")` returns selected rows. Options: `initial` (`"none"`, `"all"` or IDs), `min: 0`, `max: 100` (1 for single choice), `style` (`"checklist"`, `"chips"`, `"cards"`). Select the style name beside a question to cycle through layouts without changing the answer.
+- `pick(rows, "Title")` returns selected rows. Options: `initial` (`"none"`, `"all"` or IDs), `min: 0`, `max: 100` (1 for single choice), `style` (`"checklist"` or `"cards"`). Use a checklist for a compact list or cards for distinct alternatives with optional `detail` text. Select the style name beside a question to switch layouts without changing the answer.
 - `order(rows, "Title")` returns remaining rows in the reader's order. `group(rows, ["Now", "Later"], "Title")` adds a `group` field (`null` until assigned).
 - All three take up to 100 distinct strings (both `id` and `label`) or records with unique string `id`, `label`, optional `detail` and data fields. String lists allow additions by default. Set `custom: false` for fixed choices like files or commits. Use `custom: true` only for labels, optionally with one numeric field named by `estimate`. A blank estimate is `null`, not zero.
 - Other inputs: `check("Title", true)`, `input("Title", placeholder: "Notes", multiline: true)`, `range(1, 10, 5, "Title", step: 1, unit: "s")`. `splice(base, options, "Title")` inserts at most one option in `time` order (seconds).

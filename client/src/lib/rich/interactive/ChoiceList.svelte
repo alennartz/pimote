@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Check from '@lucide/svelte/icons/check';
   import Plus from '@lucide/svelte/icons/plus';
+  import '../visual-tiles.css';
   import Repeat from '@lucide/svelte/icons/repeat';
   import X from '@lucide/svelte/icons/x';
   import Reorder from './Reorder.svelte';
@@ -8,9 +10,10 @@
   type Choices = Extract<Control, { kind: 'pick' | 'order' | 'group' }>;
   let { control, onchange }: { control: Choices; onchange: (value: Answer) => void } = $props();
   const id = $props.id();
-  const cycle = { chips: 'checklist', checklist: 'cards', cards: 'chips' } as const;
   let preferredStyle = $state<Choices['style']>();
   const style = $derived(preferredStyle ?? control.style);
+  const cards = $derived(control.kind === 'pick' && style === 'cards');
+  const alternate = $derived(cards ? 'checklist' : 'cards');
   const ids = $derived(control.value.ids ?? []);
   const added = $derived(control.value.added ?? []);
   const single = $derived(control.kind === 'pick' && control.max === 1);
@@ -62,24 +65,29 @@
   {@const checked = ids.includes(row.id)}
   {@const field = control.estimate}
   {#snippet description()}
-    <span class="min-w-0 flex-[1_1_6rem] py-1.5">
-      {row.label}
+    <span class="min-w-0 flex-[1_1_6rem] {cards ? '' : 'py-1.5'}">
+      <span class:card-title={cards}>{row.label}</span>
       {#if mine}<span class="inline-block rounded bg-(--link)/10 px-1.5 py-0.5 text-xs text-(--link)">Yours</span>{/if}
-      {#if row.detail}<span class="text-muted-foreground mt-0.5 block text-xs">{row.detail}</span>{/if}
+      {#if row.detail}<span class="text-muted-foreground mt-1 block text-xs font-normal">{row.detail}</span>{/if}
     </span>
   {/snippet}
   <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 self-stretch">
     {#if control.kind === 'pick'}
-      <label class="flex min-h-10 min-w-0 flex-[1_1_6rem] cursor-pointer items-center gap-2 self-stretch has-disabled:cursor-default has-disabled:opacity-60">
+      <label class="flex min-w-0 flex-[1_1_6rem] cursor-pointer items-center gap-2 self-stretch has-disabled:cursor-default has-disabled:opacity-60" class:min-h-10={!cards}>
         <input
           type={single ? 'radio' : 'checkbox'}
           name={single ? id : undefined}
           {checked}
           disabled={atLimit && !checked}
-          class="size-4 shrink-0 cursor-[inherit] accent-(--link)"
+          class={cards ? 'sr-only' : 'size-4 shrink-0 cursor-[inherit] accent-(--link)'}
           onchange={(event) => select(row.id, event.currentTarget.checked)}
         />
         {@render description()}
+        {#if cards}
+          <span class="mark" class:single aria-hidden="true">
+            {#if checked}<Check size={12} strokeWidth={3} />{/if}
+          </span>
+        {/if}
       </label>
     {:else}
       {@render description()}
@@ -94,7 +102,7 @@
             step="any"
             inputmode="decimal"
             aria-label="Estimated {field} for {row.label}"
-            class="bg-background text-foreground border-input invalid:border-destructive w-20 rounded-md border px-1.5 py-1 text-right text-sm max-md:text-base"
+            class="text-foreground invalid:outline-destructive w-20 rounded-md bg-(--surface-subtle) px-2 py-1 text-right text-sm invalid:outline max-md:text-base"
             placeholder="?"
             value={typeof row[field] === 'number' ? row[field] : ''}
             oninput={(event) => estimate(row.id, field, event.currentTarget)}
@@ -107,7 +115,7 @@
     {/if}
     {#if control.kind === 'group'}
       <select
-        class="bg-background border-input my-1 max-w-full rounded-md border px-2 py-1.5 max-md:text-base"
+        class="my-1 max-w-full cursor-pointer rounded-lg bg-(--surface-subtle) px-2 py-1.5 text-sm hover:bg-(--surface-hover) max-md:text-base"
         aria-label="Group for {row.label}"
         value={control.value.groups?.[row.id] ?? ''}
         onchange={(event) => assign(row.id, event.currentTarget.value)}
@@ -150,9 +158,9 @@
         <button
           type="button"
           class="text-muted-foreground hover:bg-accent hover:text-foreground -my-1 flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-normal md:min-h-7"
-          aria-label="Switch {control.title} to {cycle[style]}"
-          title="Switch to {cycle[style]}"
-          onclick={() => (preferredStyle = cycle[style])}
+          aria-label="Switch {control.title} to {alternate}"
+          title="Switch to {alternate}"
+          onclick={() => (preferredStyle = alternate)}
         >
           <Repeat size={14} aria-hidden="true" /><span class="capitalize">{style}</span>
         </button>
@@ -164,9 +172,9 @@
   {:else if control.kind === 'order'}
     <Reorder rows={control.rows} onreorder={(ids) => onchange({ ...control.value, ids })} children={entry} />
   {:else}
-    <div class={control.kind === 'group' ? 'checklist' : style}>
+    <div class={cards ? 'visual-tiles' : 'checklist'} class:detailed={cards && control.rows.some((row) => row.detail || control.estimate)}>
       {#each control.rows as row (row.id)}
-        <div class="choice">{@render entry(row)}</div>
+        <div class="choice" class:visual-tile={cards}>{@render entry(row)}</div>
       {/each}
     </div>
     {#if single && control.min === 0 && ids.length}
@@ -188,12 +196,12 @@
           }
         }}
         aria-invalid={duplicate}
-        class="bg-background border-input min-w-0 flex-1 rounded-md border px-2.5 py-1.5 max-md:text-base"
+        class="placeholder:text-muted-foreground min-w-0 flex-1 rounded-lg bg-(--surface-subtle) px-2.5 py-1.5 max-md:text-base"
       />
       <button
         type="submit"
         disabled={!draft.trim() || duplicate || atLimit}
-        class="flex cursor-pointer items-center gap-1 rounded-md bg-(--link)/10 px-3 font-medium text-(--link) hover:bg-(--link)/15 disabled:cursor-default disabled:opacity-60"
+        class="disabled:text-muted-foreground flex cursor-pointer items-center gap-1 rounded-lg px-2 font-medium text-(--link) hover:bg-(--surface-hover) disabled:cursor-default"
       >
         <Plus size={16} aria-hidden="true" />Add
       </button>
@@ -209,33 +217,84 @@
     align-items: center;
     min-width: 0;
   }
-  .checklist .choice + .choice {
-    border-top: 1px solid var(--border);
-  }
-  .cards {
+  .checklist {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-    gap: 0.5rem;
+    gap: 0.125rem;
   }
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
+  .checklist .choice {
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    border-radius: 0.5rem;
   }
-  .cards .choice,
-  .chips .choice {
-    border: 1px solid var(--input);
-    padding-inline: 0.65rem;
-    border-radius: 0.625rem;
-    max-width: 100%;
-  }
-  .chips .choice {
-    width: fit-content;
-    border-radius: 1.25rem;
-  }
-  .cards .choice:has(:checked),
-  .chips .choice:has(:checked) {
-    border-color: var(--link);
+  .checklist .choice:has(input:checked) {
     background: color-mix(in srgb, var(--link) 8%, transparent);
+  }
+  @media (hover: hover) {
+    .checklist .choice:hover {
+      background: var(--surface-hover);
+    }
+  }
+  @media (pointer: fine) {
+    .checklist label {
+      min-height: 2rem;
+    }
+  }
+  .visual-tiles {
+    --tile-width: 10rem;
+    margin-top: 0.5rem;
+  }
+  .visual-tiles.detailed {
+    --tile-width: 12rem;
+  }
+  .visual-tile {
+    min-height: 2.75rem;
+  }
+  .visual-tile label {
+    align-items: flex-start;
+    margin: -0.75rem;
+    padding: 0.75rem;
+    border-radius: inherit;
+  }
+  .visual-tile:has(input:disabled) {
+    --tile-strength: 5%;
+  }
+  .card-title {
+    font-size: 1rem;
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    margin-top: 0.15rem;
+    border: 1px solid color-mix(in srgb, var(--foreground) 38%, transparent);
+    border-radius: 0.3rem;
+  }
+  .mark.single {
+    border-radius: 50%;
+  }
+  @media (hover: hover) {
+    .visual-tile:has(label:hover input:enabled) {
+      --tile-strength: 17%;
+    }
+  }
+  .visual-tile:has(input:checked) {
+    --tile-strength: 21%;
+    box-shadow:
+      inset 0 2px var(--tint),
+      inset 0 0 0 1px var(--tint);
+  }
+  input:checked ~ .mark {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+  .visual-tile:has(label input:focus-visible) {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
   }
 </style>

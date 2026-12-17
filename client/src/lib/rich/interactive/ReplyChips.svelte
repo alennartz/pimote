@@ -104,7 +104,7 @@
         {@const lifted = drag?.from === i}
         {@const position = (lifted && drag.to >= 0 ? drag.to : i) + 1}
         <div
-          class="chip flex max-w-full items-stretch rounded-lg border border-(--link)/30 bg-(--link)/10 text-[13px] font-medium text-(--link) select-none"
+          class="chip flex max-w-full items-stretch rounded-lg bg-(--link)/10 text-[13px] font-medium text-(--link) select-none"
           class:lifted
           class:target={drag?.to === i && !lifted}
           class:active={index === i}
@@ -150,14 +150,14 @@
       {/each}
     </div>
     {#if answer}
-      <div class="bg-card text-card-foreground mt-1.5 rounded-lg border p-2.5 [overflow-wrap:anywhere]">
+      <div class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]">
         <div class="text-muted-foreground mb-1 text-xs font-medium">
           {answer.title}{#if answer.ref !== answer.source}
             · {answer.ref}{/if}
         </div>
         {#if onchange}
           <textarea
-            class="bg-background text-foreground border-input block max-h-40 w-full resize-y rounded-md border px-2 py-1.5 text-base md:text-sm"
+            class="text-foreground block max-h-40 w-full resize-y rounded-md bg-(--surface-subtle) px-2 py-1.5 text-base md:text-sm"
             aria-label="Edit answer for {answer.title}"
             rows="2"
             maxlength="8192"
@@ -198,7 +198,7 @@
     outline-offset: -1px;
   }
   .active {
-    border-color: currentColor;
+    background: color-mix(in srgb, var(--link) 18%, transparent);
   }
   [role='slider'] {
     cursor: grab;

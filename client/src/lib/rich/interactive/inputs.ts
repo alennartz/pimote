@@ -61,8 +61,10 @@ function collection(name: string, call: Call, read: Read, previous?: Answer): In
   const min = named.min ? numeric(read(named.min)) : 0;
   const max = named.max ? numeric(read(named.max)) : 100;
   check(Number.isInteger(min) && Number.isInteger(max) && min >= 0 && min <= max && max > 0 && max <= 100, 'Invalid selection limits');
-  const style = named.style ? read(named.style) : 'checklist';
-  check(style === 'cards' || style === 'chips' || style === 'checklist', 'Unknown pick style');
+  const requested = named.style ? read(named.style) : 'checklist';
+  // Earlier transcripts used chips for compact picks.
+  const style = requested === 'chips' ? 'cards' : requested;
+  check(style === 'cards' || style === 'checklist', 'Unknown pick style');
   const groups: Array<string> = [];
   const value: Answer = { added };
   const control: Control = { name, title, kind, rows: items, value, min, max, style, custom, estimate, groups };

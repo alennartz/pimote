@@ -1,0 +1,29 @@
+.visual-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--tile-width, 8rem), 100%), 1fr));
+  gap: 0.5rem;
+}
+
+.visual-tiles > .visual-tile {
+  min-width: 0;
+  padding: 0.75rem;
+  border-radius: var(--radius-lg, 0.5rem);
+  background: color-mix(in srgb, var(--tint) var(--tile-strength, 11%), var(--card));
+  box-shadow: inset 0 2px var(--tint);
+}
+
+.visual-tile:nth-child(5n + 1) {
+  --tint: var(--chart-4);
+}
+.visual-tile:nth-child(5n + 2) {
+  --tint: var(--chart-5);
+}
+.visual-tile:nth-child(5n + 3) {
+  --tint: var(--chart-1);
+}
+.visual-tile:nth-child(5n + 4) {
+  --tint: var(--chart-2);
+}
+.visual-tile:nth-child(5n) {
+  --tint: var(--chart-3);
+}

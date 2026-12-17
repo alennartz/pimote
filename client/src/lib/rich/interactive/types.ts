@@ -14,7 +14,7 @@ export type Control = { name: string; title: string; value: Answer } & (
   | {
       kind: 'pick' | 'order' | 'group';
       rows: Array<Row>;
-      style: 'checklist' | 'cards' | 'chips';
+      style: 'checklist' | 'cards';
       min: number;
       max: number;
       custom: boolean;

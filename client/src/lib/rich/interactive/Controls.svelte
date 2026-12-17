@@ -2,6 +2,7 @@
   import Minus from '@lucide/svelte/icons/minus';
   import Plus from '@lucide/svelte/icons/plus';
   import ChoiceList from './ChoiceList.svelte';
+  import '../timeline.css';
   import type { Answer, Control } from './types.js';
 
   let { control, onchange }: { control: Control; onchange: (value: Answer) => void } = $props();
@@ -40,38 +41,41 @@
       value={Number(value)}
       aria-valuetext="{value}{control.unit}"
       class="block h-9 w-full min-w-0 cursor-pointer accent-(--link)"
+      style:--fill={`${(100 * (Number(value) - control.min)) / (control.max - control.min)}%`}
       oninput={(event) => onchange({ value: event.currentTarget.valueAsNumber })}
     />
   </div>
 {:else if control.kind === 'splice'}
   <fieldset class="min-w-0">
-    <legend class="mb-1 font-medium">{control.title}</legend>
-    {#each timeline as event (event.id)}
-      {@const active = event.id === value}
-      <div class="flex items-center gap-2">
-        <span class="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums">{event.time}s</span>
-        {#if control.options.includes(event)}
-          <button
-            type="button"
-            aria-label="Insert {event.label} at {event.time}s"
-            aria-pressed={active}
-            class="hover:bg-accent my-1 flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md border border-dashed border-(--link) px-2 py-1.5 text-start text-(--link) aria-pressed:border-solid aria-pressed:bg-(--link)/10"
-            onclick={() => onchange({ value: active ? '' : event.id })}
-          >
-            {#if active}<Minus class="shrink-0" size={16} aria-hidden="true" />{:else}<Plus class="shrink-0" size={16} aria-hidden="true" />{/if}
-            <span>
+    <legend class="mb-3 font-medium">{control.title}</legend>
+    <ol class="visual-timeline">
+      {#each timeline as event (event.id)}
+        {@const active = event.id === value}
+        <li>
+          <span class="text-muted-foreground tabular-nums">{event.time}s</span>
+          {#if control.options.includes(event)}
+            <button
+              type="button"
+              aria-label="Insert {event.label} at {event.time}s"
+              aria-pressed={active}
+              class="flex min-h-10 min-w-0 cursor-pointer items-center gap-2 rounded-lg bg-(--link)/5 px-2.5 py-1.5 text-start font-medium text-(--link) hover:bg-(--link)/10 aria-pressed:bg-(--link)/15"
+              onclick={() => onchange({ value: active ? '' : event.id })}
+            >
+              {#if active}<Minus class="shrink-0" size={16} aria-hidden="true" />{:else}<Plus class="shrink-0" size={16} aria-hidden="true" />{/if}
+              <span>
+                {event.label}
+                {#if active && event.detail}<span class="text-muted-foreground mt-1 block text-xs font-normal">{event.detail}</span>{/if}
+              </span>
+            </button>
+          {:else}
+            <div class="min-w-0 font-semibold">
               {event.label}
-              {#if active && event.detail}<span class="text-muted-foreground block text-xs">{event.detail}</span>{/if}
-            </span>
-          </button>
-        {:else}
-          <span class="min-w-0 flex-1 border-s-2 py-1.5 ps-3">
-            {event.label}
-            {#if event.detail}<span class="text-muted-foreground block text-xs">{event.detail}</span>{/if}
-          </span>
-        {/if}
-      </div>
-    {/each}
+              {#if event.detail}<span class="text-muted-foreground mt-1 block text-xs font-normal">{event.detail}</span>{/if}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ol>
   </fieldset>
 {:else}
   <ChoiceList {control} {onchange} />
@@ -85,10 +89,33 @@
     width: 100%;
     min-width: 0;
     padding: 0.5rem 0.625rem;
-    border: 1px solid var(--input);
-    border-radius: 0.375rem;
-    background: var(--background);
+    border-radius: 0.5rem;
+    background: var(--surface-subtle);
     resize: vertical;
+  }
+  @media (forced-colors: none) {
+    input[type='range'] {
+      appearance: none;
+      background:
+        linear-gradient(to right, var(--chart-1), var(--chart-2)) left center / var(--fill) 0.375rem no-repeat,
+        linear-gradient(var(--muted), var(--muted)) center / 100% 0.375rem no-repeat;
+    }
+    input[type='range']::-webkit-slider-thumb {
+      appearance: none;
+      height: 1rem;
+      width: 1rem;
+      background: var(--chart-2);
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px var(--card);
+    }
+    input[type='range']::-moz-range-thumb {
+      height: 1rem;
+      width: 1rem;
+      background: var(--chart-2);
+      border: 0;
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px var(--card);
+    }
   }
   @media (pointer: coarse) {
     textarea,

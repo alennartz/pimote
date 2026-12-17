@@ -145,12 +145,12 @@
   }
 
   .markdown-content :global(ul),
-  .markdown-content :global(ol:not(.interaction *)) {
+  .markdown-content :global(ol:not(.rich-block *)) {
     margin: 0.5em 0;
     padding-left: 1.5em;
   }
 
-  .markdown-content :global(li:not(.interaction *)) {
+  .markdown-content :global(li:not(.rich-block *)) {
     margin: 0.25em 0;
   }
 

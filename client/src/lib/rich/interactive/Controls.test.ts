@@ -73,13 +73,13 @@ it('keeps an added item selected and distinguishes unknown from an explicit zero
   expect(answer()).toEqual([]);
 });
 
-it('cycles the presentation of a pick locally without losing selected or custom answers', async () => {
+it('opens legacy chips as cards and switches layouts without losing selected or custom answers', async () => {
   const answer = render('pick(["Reliability", "Performance"], "Priorities", style: "chips")');
   document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
   await tick();
   await add('Polish');
   const selected = answer();
-  for (const style of ['checklist', 'cards', 'chips']) {
+  for (const style of ['checklist', 'cards', 'checklist']) {
     const toggle = document.querySelector<HTMLButtonElement>(`button[aria-label="Switch Priorities to ${style}"]`);
     expect(toggle).not.toBeNull();
     toggle!.click();

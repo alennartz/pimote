@@ -54,7 +54,7 @@
 {#snippet sequence(values: string[])}
   <span class="flex min-w-0 flex-wrap items-center gap-1">
     {#each values as value, index (index)}
-      <span class="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{value}</span>
+      <span class="rounded-md bg-(--surface-subtle) px-2 py-1 font-mono text-xs">{value}</span>
     {:else}
       <span class="text-muted-foreground">None</span>
     {/each}
@@ -62,7 +62,7 @@
 {/snippet}
 
 <div
-  class="interaction bg-card text-card-foreground my-3 grid min-w-0 gap-3 rounded-xl border p-3 text-sm leading-normal [overflow-wrap:anywhere] sm:p-4"
+  class="interaction bg-card text-card-foreground border-border/70 my-2 grid min-w-0 gap-4 rounded-xl border px-4 py-3 text-sm leading-normal [overflow-wrap:anywhere]"
   data-reply-source={addToReply && current.reply ? replySource : undefined}
   tabindex="-1"
 >
@@ -102,32 +102,31 @@
           </table>
         </ScrollArea>
       {:else if view.kind === 'compare'}
-        <div class="grid gap-2 rounded-lg border p-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2 font-medium">Expected {@render sequence(view.expected)}</div>
+        <div class="comparison grid items-center gap-x-3 gap-y-2">
+          <span class="font-medium">Expected</span>
+          {@render sequence(view.expected)}
           {#each view.alternatives as item, i (i)}
-            <div class="flex flex-wrap items-center gap-2 border-t pt-2">
-              <span class="me-auto">{item.title}</span>
-              {@render sequence(item.items)}
-              <span class={item.matches ? 'text-(--link)' : 'text-muted-foreground'}>{item.matches ? 'Match' : 'Mismatch'}</span>
-            </div>
+            <span class="col-start-1">{item.title}</span>
+            {@render sequence(item.items)}
+            <span class="text-right text-xs font-medium {item.matches ? 'text-(--status-connected)' : 'text-muted-foreground'}">{item.matches ? 'Match' : 'Mismatch'}</span>
           {/each}
         </div>
       {/if}
     {/each}
   {/key}
   {#if error}<div role="alert" class="text-destructive">Change not applied: {error}</div>{/if}
-  <div class="grid gap-2 border-t pt-2">
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
     {#if current.reply}
-      <div class="text-muted-foreground whitespace-pre-wrap" aria-live="polite">{current.constraint ?? current.reply}</div>
+      <div class="text-muted-foreground min-w-0 flex-[1_1_14rem] text-xs whitespace-pre-wrap" aria-live="polite">{current.constraint ?? current.reply}</div>
     {/if}
-    <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="ms-auto flex items-center gap-2">
       <button type="button" class="text-muted-foreground hover:text-foreground flex min-h-9 cursor-pointer items-center gap-1.5 rounded px-1.5 text-xs" onclick={reset}>
         <RotateCcw size={14} aria-hidden="true" />Reset
       </button>
       {#if addToReply && current.reply}
         <button
           type="button"
-          class="bg-primary text-primary-foreground flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-(--link)/10 px-3 font-medium text-(--link) hover:bg-(--link)/15 disabled:cursor-not-allowed disabled:opacity-50"
           disabled={!!current.constraint || !!error}
           onclick={stageReply}
         >
@@ -146,10 +145,27 @@
     outline: 2px solid var(--link);
     outline-offset: 1px;
   }
+  .comparison {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+  }
   th,
   td {
     min-width: 5rem;
     padding: 0.375rem 0.5rem;
-    border-bottom: 1px solid var(--border);
+  }
+  th {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+  }
+  tbody tr:nth-child(odd) {
+    background: var(--surface-subtle);
+  }
+  td:first-child {
+    border-start-start-radius: 0.5rem;
+    border-end-start-radius: 0.5rem;
+  }
+  td:last-child {
+    border-start-end-radius: 0.5rem;
+    border-end-end-radius: 0.5rem;
   }
 </style>

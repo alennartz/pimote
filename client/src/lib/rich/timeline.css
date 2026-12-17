@@ -1,0 +1,44 @@
+.visual-timeline {
+  container-type: inline-size;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.visual-timeline > li {
+  position: relative;
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+
+.visual-timeline > li:not(:last-child) {
+  padding-bottom: 1em;
+}
+
+.visual-timeline > li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0.5em;
+  top: 0.75em;
+  height: 100%;
+  border-inline-start: 1px solid var(--border);
+}
+
+.visual-timeline > li::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0.25em;
+  top: 0.5em;
+  width: 0.55em;
+  height: 0.55em;
+  background: var(--link);
+  border-radius: 50%;
+}
+
+@container (min-width: 26rem) {
+  .visual-timeline > li {
+    display: grid;
+    grid-template-columns: 24% 1fr;
+    gap: 1em;
+  }
+}

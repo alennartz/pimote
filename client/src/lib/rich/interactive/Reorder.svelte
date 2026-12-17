@@ -153,7 +153,12 @@
   li {
     display: flex;
     align-items: center;
-    box-shadow: inset 0 -1px var(--border);
+    border-radius: 0.5rem;
+  }
+  @media (hover: hover) {
+    li:hover {
+      background: var(--surface-subtle);
+    }
   }
   button,
   .grip {
