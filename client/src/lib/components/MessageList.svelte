@@ -573,10 +573,29 @@
     if (anchor) windowAnchor = { view: windowViewKey, key: anchor.key };
   }
 
+  // Changing the range under a dragged native thumb can move the reader by
+  // an entire prepended page on the next pointer movement.
+  let scrollbarPointer: number | null = null;
+
+  function onPointerDown(event: PointerEvent): void {
+    const sc = scrollContainer;
+    if (!sc || event.target !== sc || event.button !== 0 || event.pointerType === 'touch') return;
+    // Overlay scrollbars target the scroller too, but have no measurable gutter.
+    const x = event.clientX - sc.getBoundingClientRect().left - sc.clientLeft;
+    if (sc.offsetWidth === sc.clientWidth || x < 0 || x >= sc.clientWidth) scrollbarPointer = event.pointerId;
+  }
+
+  function releaseScrollbar(event: PointerEvent | FocusEvent): void {
+    if (scrollbarPointer === null || ('pointerId' in event && event.pointerId !== scrollbarPointer)) return;
+    scrollbarPointer = null;
+    scheduleEdgeCheck();
+    schedulePreparation();
+  }
+
   // In a bottom-origin scroller, scrollTop is zero at the tail and negative above it.
   function nearWindowStart(limit: number): boolean {
     const sc = scrollContainer;
-    return !!sc && sc.clientHeight > 0 && windowStart > 0 && sc.scrollHeight - sc.clientHeight + sc.scrollTop <= limit;
+    return scrollbarPointer === null && !!sc && sc.clientHeight > 0 && windowStart > 0 && sc.scrollHeight - sc.clientHeight + sc.scrollTop <= limit;
   }
 
   let prepareScheduled = false;
@@ -709,9 +728,11 @@
   });
 </script>
 
+<svelte:window onpointerup={releaseScrollbar} onpointercancel={releaseScrollbar} onblur={releaseScrollbar} />
+
 <div class="message-list-wrapper">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus and scroll the transcript.) -->
-  <div class="message-list" role="region" aria-label="Conversation transcript" tabindex="0" bind:this={scrollContainer} onscroll={onScroll}>
+  <div class="message-list" role="region" aria-label="Conversation transcript" tabindex="0" bind:this={scrollContainer} onpointerdown={onPointerDown} onscroll={onScroll}>
     <div class="message-list-inner" class:pointer-events-none={readOnly && !source}>
       {#if displayEntries.length === 0 && !session?.isStreaming}
         <div class="empty-state">

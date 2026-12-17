@@ -315,9 +315,10 @@
   .image-preview img {
     display: block;
     max-width: 100%;
-    max-height: 300px;
-    width: auto;
-    object-fit: contain;
+    width: 450px;
+    height: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: scale-down;
   }
 
   .image-viewer-overlay {

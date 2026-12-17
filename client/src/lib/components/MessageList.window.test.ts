@@ -215,6 +215,24 @@ describe('MessageList rendered window', () => {
     expect(distanceFromStart() - before.top).toBe(container.scrollHeight - before.height);
   });
 
+  it('keeps the scroll range fixed during a scrollbar drag and prepares older rows on release', async () => {
+    seedSession('s1', 200);
+    sessionRegistry.switchTo('s1');
+    mountList();
+    flushSync();
+    const height = container.scrollHeight;
+    Object.defineProperties(container, { offsetWidth: { value: 600 }, clientWidth: { value: 585 } });
+    container.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: 592 }));
+    await readerScrollsToWindowTop();
+    expect(container.scrollHeight).toBe(height);
+
+    const readingOffset = container.scrollTop;
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse' }));
+    paint();
+    expect(container.scrollHeight).toBeGreaterThan(height);
+    expect(container.scrollTop).toBe(readingOffset);
+  });
+
   it('keeps rows prepared ahead of the reader, out of the scroll frame', async () => {
     seedSession('s1', 400);
     sessionRegistry.switchTo('s1');
