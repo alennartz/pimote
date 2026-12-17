@@ -1,5 +1,7 @@
 import type { AgentSession, ModelRuntime, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
+import type { TextContent } from '@earendil-works/pi-ai';
+import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type {
   AutocompleteResponseItem,
   ChatCommand,
@@ -16,12 +18,14 @@ import type {
   GetTreeResponseData,
   GitScope,
   SessionMeta,
+  SessionMessageDetails,
   SessionState,
   StreamingMessage,
   TranscriptAttachment,
   TranscriptSyncEvent,
 } from '../../shared/dist/index.js';
 import type { BorrowedAgentSession, SubagentJsonObject, SubagentPresenters } from '@pimote/sdk/subagents';
+import { sessionMessageHeader } from './session-message.js';
 import type { RecapAccess, RecapSurfaceCommand } from './session-recap.js';
 import { transcriptEvent } from './transcript-event.js';
 import { createTranscriptHistory } from './transcript-history.js';
@@ -205,6 +209,7 @@ type NativeSessionExtras = Pick<
   | 'autoCompactionEnabled'
   | 'sessionName'
   | 'recordBashResult'
+  | 'sendCustomMessage'
   | 'getFollowUpMessages'
   | 'getQueuedUserMessageIds'
   | 'clearQueuedUserMessages'
@@ -295,6 +300,7 @@ export interface SessionSurface {
   /** Replay a cursor already known to belong to this surface. */
   replay(after?: number): SessionSurfaceReplay;
   dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
+  receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
   /** Full state/meta reads remain surface-local and do not move parent cursors. */
   getState(): Promise<SessionState>;
   getMeta(): Promise<SessionMeta>;
@@ -1076,6 +1082,41 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   }
 
+  function receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'> {
+    const header = sessionMessageHeader(sender.sessionId, sender.sessionName);
+    const bytes = promptInputBytes({ type: 'follow_up', message: header + message });
+    return admit(async () => {
+      if (options.kind !== 'root' || !native.sendCustomMessage) {
+        throw new Error('Only root sessions can receive messages.');
+      }
+      const content: Array<TextContent> = [
+        { type: 'text', text: header },
+        { type: 'text', text: message },
+      ];
+      const input = { customType: SESSION_MESSAGE_TYPE, display: true, details: sender, content };
+      const delivery = { triggerTurn: true, deliverAs: 'followUp' as const };
+      if (native.isStreaming) {
+        await native.sendCustomMessage(input, delivery);
+        return 'queued';
+      }
+      // Pi's custom send resolves at settlement, not at admission like a prompt's preflight.
+      let unsubscribe: (() => void) | undefined;
+      const started = new Promise<void>((resolve) => {
+        unsubscribe = native.subscribe((event) => {
+          if (event.type === 'agent_start') {
+            resolve();
+          }
+        });
+      });
+      try {
+        await Promise.race([started, native.sendCustomMessage(input, delivery)]);
+        return 'started';
+      } finally {
+        unsubscribe?.();
+      }
+    }, bytes);
+  }
+
   const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult> => {
     assertOpen();
     const session = options.session;
@@ -1600,6 +1641,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
       return { kind: 'events', cursor: eventBuffer.currentCursor, events };
     },
+    receiveSessionMessage,
     async dispatch(command, caller) {
       const result = await dispatch(command, caller);
       if (['set_model', 'cycle_model', 'set_thinking_level', 'cycle_thinking_level', 'set_auto_compaction'].includes(command.type)) {

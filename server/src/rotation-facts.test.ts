@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage } from '../../shared/dist/index.js';
 import { parseConfig } from './config.js';
 import type { PushNotificationService } from './push-notification.js';
 import { RotationFacts } from './rotation-facts.js';
@@ -63,28 +65,63 @@ it('starts a Done root, queues a second session message, and never reopens a clo
   await slot.session.waitForIdle();
   expect(facts.get(id)?.phase).toBe('done');
 
+  const surface = slot.sessionSurface!;
+  const live: Array<PimoteAgentMessage> = [];
+  surface.subscribe((event) => {
+    if (event.type === 'message_end' && event.message.customType === SESSION_MESSAGE_TYPE) {
+      live.push(event.message);
+    }
+  });
+  const requests: Array<Array<string>> = [];
+  const capture = (messages: Parameters<typeof getCurrentSystemMessage>[0]) => {
+    requests.push(messages.filter((message) => message.role === 'user').map((message) => contentText(message.content, '')));
+  };
   const release = Promise.withResolvers<void>();
   faux.setResponses([
-    async () => {
+    async (context) => {
+      capture(context.messages);
       await release.promise;
-      return fauxAssistantMessage('Checking.');
+      return declareDone();
     },
-    fauxAssistantMessage('Checked both.'),
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Build checked.');
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Tests checked.');
+    },
   ]);
+  const bodies = ['Check the build.', '  And the tests.\n'];
   try {
-    await expect(send(id, 'Check the build.')).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
+    await expect(send(id, bodies[0])).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
     expect(facts.get(id)?.phase).toBe('working');
-    await expect(send(id, 'And the tests.')).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'queued' } });
+    await expect(send(id, bodies[1])).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'queued' } });
   } finally {
     release.resolve();
     await slot.session.waitForIdle();
   }
-  const messages = (await slot.sessionSurface!.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content));
-  expect(messages.slice(1)).toEqual([expect.stringContaining('Check the build.'), expect.stringContaining('And the tests.')]);
-  for (const message of messages.slice(1)) {
-    expect(message).toContain(senderId);
-    expect(message).toContain('Review');
-  }
+  expect(facts.get(id)?.phase).toBe('waiting');
+  const attribution = `Message from agent session "Review" (sessionId: ${senderId}):\n\n`;
+  const first = ['Finish.', attribution + bodies[0]];
+  expect(requests).toEqual([first, first, [...first, attribution + bodies[1]]]);
+  const expected = bodies.map((body) => ({
+    customType: SESSION_MESSAGE_TYPE,
+    display: true,
+    details: { sessionId: senderId, sessionName: 'Review', workspacePath: cwd },
+    content: [
+      { type: 'text', text: attribution },
+      { type: 'text', text: body },
+    ],
+  }));
+  const branch = SessionManager.open(slot.session.sessionFile!).getBranch();
+  const saved = branch.filter((entry) => entry.type === 'custom_message' && entry.customType === SESSION_MESSAGE_TYPE);
+  expect(saved).toMatchObject(expected);
+  expect(live).toMatchObject(expected.map((message, i) => ({ ...message, role: 'custom', entryId: saved[i].id })));
+  const history = surface.history.window({ anchor: { kind: 'tail' }, count: 10 });
+  expect(history.entries.flatMap(({ message }) => (message?.customType === SESSION_MESSAGE_TYPE ? [message] : []))).toEqual(live);
+  const users = (await surface.getMessages()).filter((message) => message.role === 'user');
+  expect(users.map((message) => contentText(message.content))).toEqual(['Finish.']);
   await expect(send(senderId, 'Loop')).rejects.toThrow(/own session/);
   await manager.closeSession(id);
   await expect(send(id, 'One more thing.')).rejects.toThrow(/not open/);

@@ -4,12 +4,19 @@ import type { SessionSurface } from './session-surface.js';
 import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
 
-export function sessionMessage(sender: ExtensionContext['sessionManager'], message: string): string {
-  const name = sender.getSessionName();
-  return `Message from agent session${name ? ` ${JSON.stringify(name)}` : ''} (sessionId: ${sender.getSessionId()}):\n\n${message}`;
+export function sessionMessageHeader(sessionId: string, name?: string): string {
+  return `Message from agent session${name ? ` ${JSON.stringify(name)}` : ''} (sessionId: ${sessionId}):\n\n`;
 }
 
-export function createSessionMessageExtension(root: ExtensionContext['sessionManager'], findOpenRoot: (sessionId: string) => SessionSurface | undefined): ExtensionFactory {
+export function sessionMessage(sender: ExtensionContext['sessionManager'], message: string): string {
+  return sessionMessageHeader(sender.getSessionId(), sender.getSessionName()) + message;
+}
+
+export function createSessionMessageExtension(
+  root: ExtensionContext['sessionManager'],
+  workspacePath: string,
+  findOpenRoot: (sessionId: string) => SessionSurface | undefined,
+): ExtensionFactory {
   return (pi) => {
     pi.registerTool({
       name: 'pimote_send_message',
@@ -19,20 +26,20 @@ export function createSessionMessageExtension(root: ExtensionContext['sessionMan
       promptSnippet: 'Message another open root session by its known ID.',
       promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
       description:
-        'Sends text with your session name and ID. Returns sessionId and dispatch outcome: started a turn, queued a follow-up, or handled by an extension. Does not reopen sessions or wait for a reply.',
+        'Sends text with your session name and ID. Returns sessionId and dispatch outcome: started a turn or queued a follow-up. Does not reopen sessions or wait for a reply.',
       parameters: toolObject({
         sessionId: str({ minLength: 1, description: 'ID of another open root session on this server.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
       }),
-      outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued', 'handled']) }),
+      outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued']) }),
       execute: async (_id, params, signal, _onUpdate, ctx) => {
         signal?.throwIfAborted();
         if (ctx.sessionManager !== root) {
           throw new Error('Only root sessions can send messages.');
         }
         const sessionId = params.sessionId.trim();
-        const message = params.message.trim();
-        if (!message || !sessionId) {
+        const message = params.message;
+        if (!message.trim() || !sessionId) {
           throw new Error('Session ID and message cannot be blank.');
         }
         if (sessionId === root.getSessionId()) {
@@ -42,11 +49,9 @@ export function createSessionMessageExtension(root: ExtensionContext['sessionMan
         if (!recipient) {
           throw new Error(`Session is not open: ${sessionId}`);
         }
-        const result = await recipient.dispatch({ type: 'follow_up', message: sessionMessage(root, message) });
-        if (!result || !('outcome' in result)) {
-          throw new Error('Session did not confirm message dispatch.');
-        }
-        return jsonToolResult({ sessionId, outcome: result.outcome });
+        const sender = { sessionId: root.getSessionId(), sessionName: root.getSessionName(), workspacePath };
+        const outcome = await recipient.receiveSessionMessage(sender, message);
+        return jsonToolResult({ sessionId, outcome });
       },
     });
   };

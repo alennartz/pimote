@@ -1606,7 +1606,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          createSessionMessageExtension(sessionManager, (id) => {
+          createSessionMessageExtension(sessionManager, cwd, (id) => {
             const slot = this.sessions.get(id);
             return slot && !lifecycleStateFor(slot).active ? slot.sessionSurface : undefined;
           }),

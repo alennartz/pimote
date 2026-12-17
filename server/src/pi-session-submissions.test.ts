@@ -339,6 +339,29 @@ it.each([false, true])('keeps a custom system prompt and adds the author convent
   expect(system.includes('<author name=')).toBe(shared);
 });
 
+it('starts an idle root with a custom session message without sending it through human input handlers', async () => {
+  const inputs: Array<string> = [];
+  const triggers: Array<string> = [];
+  const { session, faux } = await openPi(undefined, (pi) => {
+    pi.on('input', (event) => {
+      inputs.push(event.text);
+      return { action: 'handled' };
+    });
+    pi.on('before_agent_start', (event) => {
+      triggers.push(event.messageType);
+    });
+  });
+  const surface = await openChatSurface(session, ['Alice']);
+  faux.setResponses([fauxAssistantMessage('Received.')]);
+  const sender = { sessionId: 'other', workspacePath: '/project' };
+  await expect(surface.receiveSessionMessage(sender, '/compact')).resolves.toBe('started');
+  await session.waitForIdle();
+  await session.prompt('Human input.');
+  expect(inputs).toEqual(['Human input.']);
+  expect(triggers).toEqual(['custom']);
+  expect(session.messages.filter((message) => message.role === 'user')).toHaveLength(0);
+});
+
 it('records posts before the first run and restores ordinary authors without changing saved text', async () => {
   const first = await openPi(undefined, (pi) => {
     pi.on('input', (event) => (event.text === 'Handled.' ? { action: 'handled' } : undefined));

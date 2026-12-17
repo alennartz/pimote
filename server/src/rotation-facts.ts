@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
+import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
 import { CHAT_POST, stagedChatPosts } from './session-chat-posts.js';
 
@@ -49,7 +50,7 @@ function branchWork(manager: SessionManager) {
   let last = manager.getLeafEntry();
   while (last) {
     const message = last.type === 'message' && (last.message.role === 'user' || last.message.role === 'assistant');
-    if (message || (last.type === 'custom' && last.customType === CHAT_POST)) {
+    if (message || (last.type === 'custom_message' && last.customType === SESSION_MESSAGE_TYPE) || (last.type === 'custom' && last.customType === CHAT_POST)) {
       break;
     }
     last = last.parentId ? manager.getEntry(last.parentId) : undefined;
@@ -203,8 +204,11 @@ export class RotationFacts {
         if (event.type === 'agent_start' && !work.running) {
           work.running = true;
           newWork();
-        } else if (event.type === 'message_start' && event.message.role === 'user' && work.declaration) {
-          newWork();
+        } else if (event.type === 'message_start' && work.declaration) {
+          const { message } = event;
+          if (message.role === 'user' || (message.role === 'custom' && message.customType === SESSION_MESSAGE_TYPE)) {
+            newWork();
+          }
         } else if (event.type === 'agent_settled') {
           work.running = false;
           work.anchor = branchWork(session.sessionManager).anchor;
