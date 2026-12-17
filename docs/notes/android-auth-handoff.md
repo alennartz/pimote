@@ -2,9 +2,21 @@
 
 ## Where things stand
 
-The goal is one Pimote phone app for multiple self-hosted servers, with the existing web UI, native notifications, watch handoff, Telecom calls and Android Auto. **Authentication belongs to the deployment, not Pimote.** Operators should be free to put a proxy of their choice in front of a server or use a trusted network. The PWA is the reference experience: it knows nothing about the proxy and uses ordinary browser networking.
+The goal is one Pimote phone app for multiple self-hosted servers, with the existing web UI, native notifications, watch handoff, Telecom calls and Android Auto. **The deployment authenticates users and controls access.** The PWA uses ordinary browser networking. Android no longer targets transparent native access through every browser-compatible proxy.
+
+## Compatibility decision
+
+[DR-098](../decisions/DR-098-transparent-access-and-native-authorization.md) sets the target for Android, not a description of what the installed APKs support:
+
+- If ordinary HTTPS and WebSocket requests work, use them directly. An OS-level VPN or trusted network needs no special handling in Pimote.
+- Otherwise, start with OAuth 2.0 authorization code with PKCE in the system browser. Handle credentials per saved connection, outside individual features. Add other authorization methods as real deployments require them.
+- A passkey can be part of browser sign-in. A proxy that only issues browser cookies, such as a simple Caddy passkey setup, still works for the PWA but does not by itself authorize native clients.
+
+Only native clients become proxy-aware. Neither the PWA nor the Pimote server participates in proxy authorization. Do not add a Pimote login callback or token exchange to bridge the browser and native sessions.
 
 The phone app and server should be independently upgradable. A shared protocol is expected; requiring a server deployment just to recognize an Android shell is not. The web client should not branch on Android to implement `fetch` or WebSockets. Device capabilities such as starting a native call are a separate concern from transport.
+
+## Current implementation
 
 - Branch `wear-os`, implementation `daedba35`, codemap `b6ef9afc`. Not merged into `main`. The [original plan](../plans/android-host.md) predates the sign-in failure and these constraints.
 - Both debug APKs were installed in place on a Pixel 8 and Pixel Watch 5. The phone upgraded Pimote Calls to Pimote (`com.pimote.android`); the watch remains `com.pimote.wear`. No server deployment or proxy change was made.
@@ -33,4 +45,8 @@ The phone bridge (`host/HostBridge.kt`, `client/src/lib/host/`) is document-scop
 - **Move authentication below the clients.** A trusted network, VPN or [device-authenticated proxy](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/client-sessions/) can admit web and native traffic without app-specific credentials. This fits some deployments, not every interactive proxy.
 - **Keep transport workarounds outside the PWA.** [WebView header interceptors exclude WebSockets](https://developer.android.com/reference/androidx/webkit/HeaderInterceptor). A [forward proxy tunnels TLS](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md); it cannot simply add headers. A local reverse proxy changes the origin and [exposes a listener to other apps](https://developer.android.com/training/articles/security-tips). An injected WebSocket replacement moves compatibility work into the APK. Neither solves arbitrary authentication by itself.
 
-The unresolved question is **what must connect when no browser is open**. Receiving an already-registered push does not require a live Pimote socket. Registering or renewing it does require authenticated access. A cold Android Auto launch needs the directory and call signaling; the watch currently connects independently. Any browser-owned design needs to account for those cases without assuming it can export a browser session. No replacement architecture has been selected.
+## What remains open
+
+**How does the embedded web client get a session?** Prove native access and web access separately. A native OAuth token accepted on HTTP requests and WebSocket upgrades does not automatically authorize WebView navigation, fetches or sockets. Verify those against a real deployment without relying on exported browser cookies or modifying the PWA’s transport. The older-bundle handshake is a separate compatibility issue.
+
+With the browser closed, Android Auto still needs the driving profile’s directory and call signaling. Push registration and renewal need authenticated access; receiving an already-registered push does not require a live Pimote socket. The watch connects independently and checks the live decision itself.
