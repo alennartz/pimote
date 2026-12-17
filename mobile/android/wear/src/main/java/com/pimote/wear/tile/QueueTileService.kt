@@ -72,7 +72,7 @@ class QueueTileService : TileService() {
             return@future render(requestParams, null, "Offline")
         }
         val caption = when {
-            summary == null -> "Sign in"
+            summary == null -> "Open Pimote"
             summary.next == null -> "Caught up"
             else -> "Next: ${summary.next}"
         }

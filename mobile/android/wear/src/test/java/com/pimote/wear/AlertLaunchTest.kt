@@ -20,13 +20,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w227dp-h227dp-round-watch")
 class AlertLaunchTest {
     private val account = "8da2cd218d5d476aa571554c09b1223526b49de8965b658110800c984d563cfa"
-    private val link = "pimote://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=24"
+    private val link = "pimote-android://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=24"
     private fun view(link: String) = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
 
     @Test fun destinationMatchesOnlyTheSignedInServerAndProfile() {
         val alert = requireNotNull(SessionAlert.parse(Uri.parse(link)))
         assertEquals("peer/session", alert.sessionId)
         assertTrue(alert.matches(Credentials("example.org", "alex", "watch-token")))
+        assertTrue(alert.matches(Credentials("example.org", "alex", null)))
+        assertFalse(alert.matches(Credentials("example.org:8443", "alex", null)))
+        assertNull(SessionAlert.parse(Uri.parse(link.replace("pimote-android:", "pimote:"))))
         assertFalse(alert.matches(Credentials("example.org", "sam", "watch-token")))
         assertFalse(alert.matches(Credentials("other.example.org", "alex", "watch-token")))
         assertNull(SessionAlert.parse(Uri.parse("$link&sessionId=other")))
@@ -53,7 +56,7 @@ class AlertLaunchTest {
             assertTrue(malformed is Page.Unavailable)
             assertNotEquals(signedOut, malformed)
             watch.retry()
-            assertTrue(result() is Page.Login)
+            assertTrue(result() is Page.Setup)
         } finally {
             activity.pause().stop().destroy()
         }

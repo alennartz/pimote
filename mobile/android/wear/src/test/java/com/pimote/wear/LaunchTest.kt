@@ -31,7 +31,7 @@ class LaunchTest {
         val watch = object : Watch {
             val summary = if (item.done) Summary(0, 1, item.workspace) else Summary(1, 0, item.workspace)
             override val state = MutableStateFlow(WatchState(Page.Queue(summary, item)))
-            override fun signIn(host: String, profile: String) = error("Unexpected login")
+            override fun signIn() = error("Unexpected login")
             override fun signOut() = error("Unexpected sign out")
             override fun retry() = error("Unexpected retry")
             override fun act(key: Decision, action: Action) = onAction(action)
@@ -82,8 +82,9 @@ class LaunchTest {
         }
     }
 
-    @Test fun signedOutLaunchOffersServerSetup() {
-        screen.waitUntil(5_000) { screen.onAllNodesWithText("Server").fetchSemanticsNodes().isNotEmpty() }
-        screen.onNodeWithText("Server").assertIsDisplayed()
+    @Test fun unpairedLaunchOffersPhoneSetupWithoutWatchEntry() {
+        screen.waitUntil(5_000) { screen.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithText("Open Pimote on your phone.").assertIsDisplayed()
+        screen.onNodeWithText("Server").assertDoesNotExist()
     }
 }

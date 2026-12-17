@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class Summary(val waiting: Int, val done: Int, val next: String?)
 
-data class Decision(val sessionId: String, val revision: String, val requestId: String? = null)
+data class Decision(val sessionId: String, val revision: String, val requestId: String? = null, val connectionId: String? = null)
 
 data class SessionDetails(
     val primary: String? = null,
@@ -38,6 +38,7 @@ data class Item(
 }
 
 sealed interface Page {
+    data class Setup(val instruction: String) : Page
     data class Login(val host: String, val profile: String) : Page
     data class Loading(val label: String) : Page
     data class Queue(val summary: Summary, val item: Item?) : Page {
@@ -53,6 +54,7 @@ data class WatchState(
     val notice: String? = null,
     val refreshing: Boolean = false,
     val offline: Boolean = false,
+    val canSignOut: Boolean = false,
 )
 
 sealed interface Action {
@@ -68,7 +70,7 @@ sealed interface Action {
 
 interface Watch {
     val state: StateFlow<WatchState>
-    fun signIn(host: String, profile: String)
+    fun signIn()
     fun signOut()
     fun retry()
     fun act(key: Decision, action: Action)

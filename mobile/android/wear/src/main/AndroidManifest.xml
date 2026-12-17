@@ -2,13 +2,13 @@
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:name=".WearApp"
+        android:name="com.pimote.wear.WearApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
-        <activity android:name=".MainActivity" android:exported="true" android:taskAffinity="com.pimote.wear" android:launchMode="singleTop">
+        <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
+        <activity android:name="com.pimote.wear.MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -17,11 +17,19 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pimote" android:host="session" />
+                <data android:scheme="pimote-android" android:host="session" />
             </intent-filter>
         </activity>
         <service
-            android:name=".tile.QueueTileService"
+            android:name="com.pimote.wear.SelectionListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:path="/pimote/selection" />
+            </intent-filter>
+        </service>
+        <service
+            android:name="com.pimote.wear.tile.QueueTileService"
             android:label="@string/tile_label"
             android:description="@string/tile_description"
             android:icon="@mipmap/ic_launcher"
@@ -33,7 +41,7 @@
             <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/tile_preview" />
         </service>
         <service
-            android:name=".tile.QueueShortcutService"
+            android:name="com.pimote.wear.tile.QueueShortcutService"
             android:label="@string/app_name"
             android:icon="@drawable/ic_pimote"
             android:exported="true"

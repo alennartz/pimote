@@ -16,8 +16,8 @@ import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.input.wearableExtender
 
 internal val DecisionSaver = listSaver<Decision?, String?>(
-    save = { key -> if (key == null) emptyList() else listOf(key.sessionId, key.revision, key.requestId) },
-    restore = { (session, revision, request) -> Decision(requireNotNull(session), requireNotNull(revision), request) },
+    save = { key -> if (key == null) emptyList() else listOf(key.sessionId, key.revision, key.requestId, key.connectionId) },
+    restore = { (session, revision, request, connection) -> Decision(requireNotNull(session), requireNotNull(revision), request, connection) },
 )
 
 @Composable

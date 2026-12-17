@@ -33,7 +33,8 @@ internal class QueueComplication(
     @Volatile private var latest: Snapshot? = null
 
     @Synchronized
-    fun publish(summary: Summary?) {
+    fun publish(summary: Summary?, stillCurrent: () -> Boolean = { true }) {
+        if (!stillCurrent()) return
         val previous = latest
         val next = Snapshot(summary, now())
         latest = next

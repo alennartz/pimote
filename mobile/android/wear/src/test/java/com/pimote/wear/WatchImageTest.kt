@@ -20,7 +20,7 @@ class WatchImageTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(200).message("OK").body(reply(chain.call())).build()
         }.build()
-        return WatchImages({ Credentials("watch.example", "default", "token") }, { client })
+        return WatchImages({ Credentials("watch.example:8443", "default", "token") }, { client })
     }
 
     @Test fun `only image references and server files can issue authenticated requests`() = runBlocking {
@@ -35,8 +35,8 @@ class WatchImageTest {
             "$ref?other", "/api/images/file?url=$file", "file://elsewhere.example/a.png", "data:image/png;base64,AQ==",
         )) assertNull(loader.load(source))
         assertEquals(2, requests.size)
-        assertEquals("https://watch.example$ref", requests[0].toString())
-        assertEquals("https://watch.example/api/images/file", requests[1].newBuilder().query(null).build().toString())
+        assertEquals("https://watch.example:8443$ref", requests[0].toString())
+        assertEquals("https://watch.example:8443/api/images/file", requests[1].newBuilder().query(null).build().toString())
         assertEquals(listOf(file), requests[1].queryParameterValues("url"))
     }
 

@@ -25,7 +25,7 @@ fun WatchScreen(watch: Watch) {
     }
     val type = rememberInput("Reply", confirm = "Send", onResult = send)
     val dictate = rememberDictation(type, send)
-    var signingOut by remember { mutableStateOf(false) }
+    var signingOut by remember((state.page as? Page.Queue)?.item?.key?.connectionId) { mutableStateOf(false) }
 
     MaterialTheme(colorScheme = WatchColors) {
         AppScaffold {
@@ -38,7 +38,15 @@ fun WatchScreen(watch: Watch) {
                             destination = null
                             signingOut = false
                         }
-                        Login(page, state.notice, watch::signIn)
+                        WatchList(state.notice, PrimaryAction("Sign in on phone", run = watch::signIn)) {
+                            heading(page.host, page.profile)
+                        }
+                    }
+                    page is Page.Setup -> {
+                        WatchList(primary = PrimaryAction("Retry", run = watch::retry)) {
+                            heading("Pimote")
+                            item { Text(page.instruction) }
+                        }
                     }
                     page is Page.Unavailable -> {
                         LaunchedEffect(Unit) {
@@ -50,7 +58,7 @@ fun WatchScreen(watch: Watch) {
                             item { Text("Check Pimote on your phone.") }
                         }
                     }
-                    signingOut -> Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
+                    signingOut && state.canSignOut -> Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
                         destination = null
                         signingOut = false
                         watch.signOut()
@@ -66,7 +74,7 @@ fun WatchScreen(watch: Watch) {
                                 heading(item.title ?: item.workspace)
                                 message?.invoke(this)
                             }
-                            command("Sign out", Tone.Quiet) { signingOut = true }
+                            if (state.canSignOut) command("Sign out", Tone.Quiet) { signingOut = true }
                         }
                     }
                     page is Page.Queue -> Queue(
@@ -75,25 +83,11 @@ fun WatchScreen(watch: Watch) {
                             destination = key
                             if (voice) dictate() else type()
                         },
-                        signOut = { signingOut = true },
+                        signOut = if (state.canSignOut) ({ signingOut = true }) else null,
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Login(page: Page.Login, notice: String?, signIn: (String, String) -> Unit) {
-    var host by rememberSaveable(page.host) { mutableStateOf(page.host) }
-    var profile by rememberSaveable(page.profile) { mutableStateOf(page.profile) }
-    val editHost = rememberInput("Server hostname") { host = it }
-    val editProfile = rememberInput("Pimote profile") { profile = it }
-    val login = PrimaryAction("Sign in", enabled = host.isNotBlank() && profile.isNotBlank()) { signIn(host, profile) }
-    WatchList(notice, login) {
-        heading("Pimote")
-        command("Server", detail = host.ifBlank { "Enter hostname" }, run = editHost)
-        command("Profile", detail = profile, run = editProfile)
     }
 }
 
@@ -103,14 +97,14 @@ private fun Queue(
     page: Page.Queue,
     notice: String?,
     reply: (Decision, Boolean) -> Unit,
-    signOut: () -> Unit,
+    signOut: (() -> Unit)?,
 ) {
     val current = page.item
     if (current == null) {
         WatchList(notice, PrimaryAction("Refresh", run = watch::retry)) {
             heading("All caught up", "Pimote")
             counts(page.summary, done = false)
-            command("Sign out", Tone.Quiet, run = signOut)
+            if (signOut != null) command("Sign out", Tone.Quiet, run = signOut)
         }
         return
     }
@@ -146,7 +140,7 @@ private fun Queue(
                         if (current.previous == null) act(Action.Previous)
                     }
                     if (!current.done && current.canArchive) command("Archive session") { archiving = true }
-                    command("Sign out", Tone.Quiet, run = signOut)
+                    if (signOut != null) command("Sign out", Tone.Quiet, run = signOut)
                 }
             }
             else -> key(current.deferred) {

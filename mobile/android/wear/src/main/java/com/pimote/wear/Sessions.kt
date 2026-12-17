@@ -13,8 +13,8 @@ class SignInRequired : Exception()
 class StaleDecision : Exception()
 class CommandRejected : Exception()
 
-fun sessions(scope: CoroutineScope, transport: WsTransport, origin: String, profile: String): QueueSource =
-    Sessions(SessionNotifications(normalizeUserName(profile))) { events -> Wire(scope, transport, origin, profile, events) }
+fun sessions(scope: CoroutineScope, transport: WsTransport, origin: String, profile: String, connectionId: String? = null): QueueSource =
+    Sessions(SessionNotifications(normalizeUserName(profile)), connectionId) { events -> Wire(scope, transport, origin, profile, events) }
 
 private fun previousQuery(role: String) = JSONObject()
     .put("anchor", JSONObject().put("kind", "previous").put("role", role))
@@ -45,6 +45,7 @@ private fun JSONObject.details(): SessionDetails {
 
 private class Sessions(
     private val notifications: SessionNotifications,
+    private val connectionId: String?,
     private val connect: ((JSONObject) -> Unit) -> Wire,
 ) : QueueSource {
     private val invalidations = Channel<Unit>(Channel.CONFLATED)
@@ -237,7 +238,7 @@ private class Sessions(
                 else -> null
             }
         }
-        val key = Decision(row.id, row.revision, dialog?.getString("requestId"))
+        val key = Decision(row.id, row.revision, dialog?.getString("requestId"), connectionId)
         if (dialog != null) {
             val options = dialog.optJSONArray("options")
             if (dialog.string("method") != "select" || options == null || options.length() == 0) {

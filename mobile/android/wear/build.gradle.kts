@@ -7,15 +7,14 @@ android {
     namespace = "com.pimote.wear"
     compileSdk = 37
     defaultConfig {
+        applicationId = "com.pimote.android"
         minSdk = 30
         targetSdk = 36
         versionCode = 3
         versionName = "0.1.1"
-        resValue("string", "host", providers.gradleProperty("wearHost").orElse("").get())
     }
     buildFeatures {
         compose = true
-        resValues = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -30,6 +29,8 @@ android {
 dependencies {
     implementation("androidx.wear:wear-phone-interactions:1.1.1")
     implementation(project(":client"))
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     val commonmark = "0.33.0"
     implementation("org.commonmark:commonmark:$commonmark")
     implementation("org.commonmark:commonmark-ext-gfm-tables:$commonmark")

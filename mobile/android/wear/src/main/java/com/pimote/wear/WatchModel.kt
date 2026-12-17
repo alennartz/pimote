@@ -15,109 +15,168 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
     private var foreground = false
     private var access: Job? = null
     private var live: Job? = null
-    private var login = Page.Login(app.getString(R.string.host), "default")
+    private var checking: Job? = null
+    private var account = app.selection.connection.value
+
+    init {
+        viewModelScope.launch {
+            app.selection.connection.collect { next ->
+                if (account === next) return@collect
+                account = next
+                if (state.value.page is Page.Queue) saved.remove<String>("alert")
+                live?.cancel()
+                access?.cancel()
+                queue.reset(WatchState(Page.Loading("Checking queue")))
+                if (foreground && next != null && checking?.isActive != true) connect(next)
+            }
+        }
+    }
 
     fun openAlert(uri: Uri?) {
         if (access?.isActive == true) return
         live?.cancel()
         saved["alert"] = uri?.toString().orEmpty()
         queue.reset(WatchState(Page.Loading("Checking alert")))
-        if (foreground) retry()
+        if (foreground) checkPhone()
     }
 
     fun start() {
         if (foreground) return
         foreground = true
-        if (access?.isActive != true && state.value.page !is Page.Login && state.value.page !is Page.Unavailable) retry()
+        checkPhone()
     }
 
     fun stop() {
         foreground = false
+        checking?.cancel()
         live?.cancel()
         queue.disconnect()
     }
 
-    override fun signIn(host: String, profile: String) {
-        login = Page.Login(host, profile)
-        changeAccess("Continue on phone") { app.auth.login(host, profile) }
+    override fun signIn() {
+        val page = state.value.page as? Page.Login ?: return
+        changeAccess("Continue on phone") { _, selection -> app.auth(selection).login(page.host, page.profile) }
     }
 
-    override fun signOut() = changeAccess("Signing out") { app.auth.signOut() }
+    override fun signOut() = changeAccess("Signing out") { current, selection ->
+        app.selection.signOut(current) { app.auth(selection).signOut() }
+    }
 
-    private fun changeAccess(label: String, change: suspend () -> Unit) {
-        if (access?.isActive == true) return
+    private fun changeAccess(label: String, change: suspend (WatchConnection, PhoneSelection) -> Unit) {
+        val current = account ?: return
+        val selection = current.selection ?: return
+        if (!selection.oauth || current !== app.selection.connection.value || access?.isActive == true) return
         live?.cancel()
         saved.remove<String>("alert")
         queue.reset(WatchState(Page.Loading(label)))
         access = viewModelScope.launch {
             try {
-                change()
+                change(current, selection)
+                ensureActive()
                 app.complication.clear()
                 app.refreshTile()
-                if (foreground) retry()
+                if (foreground && current === app.selection.connection.value) connect(current)
             } catch (e: Exception) {
                 ensureActive()
-                state.value = WatchState(login, notice = e.message)
+                state.value = WatchState(Page.Login(selection.host, selection.profile), notice = e.message)
             }
         }
     }
 
     override fun retry() {
-        live?.cancel()
-        queue.disconnect()
         if (state.value.page is Page.Unavailable) {
             saved.remove<String>("alert")
             queue.reset(WatchState(Page.Loading("Checking queue")))
         }
+        checkPhone()
+    }
+
+    private fun checkPhone() {
+        checking?.cancel()
+        live?.cancel()
+        queue.disconnect()
+        checking = viewModelScope.launch {
+            val current = try {
+                app.selection.refresh()
+            } catch (_: Exception) {
+                ensureActive()
+                queue.reset(WatchState(Page.Setup("Check Pimote on your phone.")))
+                return@launch
+            }
+            ensureActive()
+            if (current.selection == null) app.phone.requestSelection()
+            else app.phone.report(current.selection, "received")
+            if (access?.isActive != true && current === account && state.value.page !is Page.Unavailable) connect(current)
+        }
+    }
+
+    private fun connect(current: WatchConnection) {
+        live?.cancel()
         live = viewModelScope.launch {
             var attempt = 0
             var refresh = false
-            while (isActive) {
+            var ready = false
+            while (isActive && current === app.selection.connection.value) {
                 val link = saved.get<Any>("alert") as? String
                 val alert = link?.let { SessionAlert.parse(Uri.parse(it)) }
                 if (link != null && alert == null) {
                     queue.reset(WatchState(Page.Unavailable("Unsupported alert")))
                     return@launch
                 }
+                val selection = current.selection
+                if (selection == null || selection.access == "service") {
+                    val page = when {
+                        alert != null -> Page.Unavailable("Watch not connected")
+                        selection == null -> Page.Setup("Open Pimote on your phone.")
+                        else -> Page.Setup("Service tokens don’t work on watch. Choose another server on your phone.")
+                    }
+                    queue.reset(WatchState(page))
+                    return@launch
+                }
                 try {
-                    val credentials = if (refresh) app.auth.refresh() else app.auth.credentials()
+                    val credentials = selection.credentials {
+                        val auth = app.auth(selection)
+                        if (refresh) auth.refresh() else auth.credentials()
+                    }
+                    ensureActive()
+                    if (current !== app.selection.connection.value) return@launch
                     if (credentials == null) {
-                        app.complication.clear()
-                        queue.reset(WatchState(if (alert != null) Page.Unavailable("Watch not signed in") else login))
+                        requireLogin(selection, alert)
                         return@launch
                     }
                     if (alert != null && !alert.matches(credentials)) {
                         queue.reset(WatchState(Page.Unavailable("Different server or profile")))
                         return@launch
                     }
-                    login = Page.Login(credentials.host, credentials.profile)
                     coroutineScope {
                         val scope = CoroutineScope(coroutineContext + worker)
                         val selected = (state.value.page as? Page.Queue)?.item?.key
-                        val controller = startQueue(scope, app.sessionsFor(scope, credentials), selected, alert)
+                        val controller = startQueue(scope, app.sessionsFor(scope, current, credentials), selected, alert)
                         controller.state.collect {
+                            if (current !== app.selection.connection.value) return@collect
                             if (it.page is Page.Unavailable) {
                                 queue.reset(it)
                                 this@launch.cancel()
                             }
                             if (it.page is Page.Queue) {
+                                if (!ready) app.phone.report(selection, "ready")
+                                ready = true
                                 if (it.page.item?.alert == null) saved.remove<String>("alert")
-                                app.complication.publish(it.page.summary)
+                                app.complication.publish(it.page.summary) { app.selection.connection.value === current }
                                 attempt = 0
                                 refresh = false
                             }
-                            queue.show(controller, it)
+                            queue.show(controller, it.copy(canSignOut = selection.oauth))
                         }
                     }
                 } catch (e: Exception) {
                     ensureActive()
+                    if (current !== app.selection.connection.value) return@launch
                     val uncertain = state.value.busy
                     queue.disconnect()
                     if (e is SignInRequired) {
-                        if (refresh) {
-                            app.complication.clear()
-                            queue.reset(if (alert != null) WatchState(Page.Unavailable("Watch sign-in expired"))
-                                else WatchState(login, notice = "Please sign in again"))
+                        if (refresh || !selection.oauth) {
+                            requireLogin(selection, alert)
                             return@launch
                         }
                         refresh = true
@@ -133,5 +192,18 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
         }
     }
 
-    override fun act(key: Decision, action: Action) { queue.act(key, action) }
+    private fun requireLogin(selection: PhoneSelection, alert: SessionAlert?) {
+        app.complication.clear()
+        if (selection.oauth) app.phone.report(selection, "sign-in")
+        val page = when {
+            alert != null -> Page.Unavailable("Watch not signed in")
+            !selection.oauth -> Page.Setup("Access denied. Check Pimote on your phone.")
+            else -> Page.Login(selection.host, selection.profile)
+        }
+        queue.reset(WatchState(page))
+    }
+
+    override fun act(key: Decision, action: Action) {
+        if (account === app.selection.connection.value) queue.act(key, action)
+    }
 }

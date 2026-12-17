@@ -19,7 +19,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.pimote.wear.auth.Credentials
 import kotlinx.coroutines.*
-import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -86,15 +86,16 @@ internal class WatchImages(
     private val worker = Dispatchers.IO.limitedParallelism(1)
 
     suspend fun load(source: String): ImageBitmap? = withContext(worker) {
-        val url = HttpUrl.Builder().scheme("https")
-        when {
-            imageRef.matches(source) -> url.encodedPath(source)
+        val path = when {
+            imageRef.matches(source) -> source
             source.length in 9..4096 && source.startsWith("file:///") && source[8] != '/' ->
-                url.encodedPath("/api/images/file").addQueryParameter("url", source)
+                "/api/images/file"
             else -> return@withContext null
         }
         val grant = credentials() ?: return@withContext null
-        val request = Request.Builder().url(url.host(grant.host).build()).build()
+        val url = "https://${grant.host}".toHttpUrl().newBuilder().encodedPath(path)
+        if (path == "/api/images/file") url.addQueryParameter("url", source)
+        val request = Request.Builder().url(url.build()).build()
         val call = authorized(grant).newCall(request)
         call.timeout().timeout(12, TimeUnit.SECONDS)
         suspendCancellableCoroutine { result ->
