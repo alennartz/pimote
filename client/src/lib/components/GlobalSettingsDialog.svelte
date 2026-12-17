@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
-  import { defaultAdvanceDelay, defaultCostBands, isAdvanceDelay, isCostBands, type RotationAction } from '@pimote/shared';
+  import { durationLabel, parseMinutes } from './parking-duration.js';
+  import { defaultAdvanceDelay, defaultCostBands, defaultParkMinutes, isAdvanceDelay, isCostBands, isParkMinutes, type RotationAction } from '@pimote/shared';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
   import type { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import { connection } from '../stores/connection.svelte.js';
@@ -67,11 +68,16 @@
   let delayDraft = $state<number | null>(null);
   const delay = $derived(delayDraft ?? savedDelay);
   const autoDirty = $derived(autoAdvance !== rotation.snapshot.autoAdvance || delay !== savedDelay);
+  const savedParkMinutes = $derived(rotation.snapshot.parkMinutes ?? defaultParkMinutes);
+  let parkDraft = $state<string | null>(null);
+  const parkMinutes = $derived(parkDraft === null ? savedParkMinutes : parseMinutes(parkDraft));
+  const parkDirty = $derived(parkMinutes !== savedParkMinutes);
   const savedBands = $derived(rotation.snapshot.costBands ?? defaultCostBands);
   let bandDraft = $state.raw<readonly number[] | null>(null);
   const bands = $derived(bandDraft ?? savedBands);
   const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
-  const preferencesDirty = $derived(autoDirty || bandsDirty);
+  const preferencesDirty = $derived(autoDirty || bandsDirty || parkDirty);
+  const validDurationSettings = $derived(isAdvanceDelay(delay) && isParkMinutes(parkMinutes));
   const bandLabels = [
     { name: 'Typical', color: 'bg-foreground' },
     { name: 'Elevated', color: 'bg-primary' },
@@ -137,6 +143,7 @@
       userName = persistedUser;
       autoDraft = null;
       delayDraft = null;
+      parkDraft = null;
       bandDraft = null;
     }
   });
@@ -225,9 +232,10 @@
   }
 
   async function saveUser(): Promise<void> {
-    if (!userDirty || savingUser || !isAdvanceDelay(delay) || !isCostBands(bands)) return;
+    if (!userDirty || savingUser || !validDurationSettings || !isCostBands(bands)) return;
     if (switchingProfile) return switchProfile(trimmedName);
-    const action: RotationAction = bandsDirty ? { op: 'preferences', costBands: bands } : { op: 'auto', enabled: autoAdvance };
+    const action: RotationAction =
+      bandsDirty || parkDirty ? { op: 'preferences', ...(bandsDirty && { costBands: bands }), ...(parkDirty && { parkMinutes }) } : { op: 'auto', enabled: autoAdvance };
     if (autoDirty) {
       action.enabled = autoAdvance;
       action.delaySeconds = delay;
@@ -236,6 +244,7 @@
     try {
       if (await rotation.act(action)) {
         bandDraft = null;
+        parkDraft = null;
         delayDraft = null;
         autoDraft = null;
         if (userTabActive && !store.hasDirtyDrafts()) store.close();
@@ -249,6 +258,7 @@
    * the open-session list from the previous one. */
   function switchProfile(name: string): void {
     autoDraft = null;
+    parkDraft = null;
     userIdentity.setName(name);
     persistedUser = name;
     userName = name;
@@ -318,6 +328,25 @@
         seconds
       </label>
       <p class="text-muted-foreground mt-1 text-xs">Use 0–60 whole seconds. This also applies when a session becomes ready in Live overview. Set 0 to switch immediately.</p>
+    </div>
+    <div class="border-t pt-4">
+      <label class="flex flex-wrap items-center gap-3 text-sm font-semibold">
+        Default park duration
+        <Input
+          class="w-32 font-normal"
+          aria-label="Default park duration"
+          value={parkDraft ?? durationLabel(savedParkMinutes)}
+          disabled={switchingProfile || savingUser}
+          autocomplete="off"
+          spellcheck={false}
+          oninput={(event) => (parkDraft = event.currentTarget.value)}
+          onblur={() => {
+            if (!parkDirty) parkDraft = null;
+          }}
+        />
+      </label>
+      <p class="text-muted-foreground mt-1 text-xs">Click or tap the clock to park for this long. Try 45m, 1h 30m or 2d. Numbers alone mean minutes.</p>
+      {#if !isParkMinutes(parkMinutes)}<p class="text-destructive mt-2 text-xs">Enter a duration from 1 minute to 365 days.</p>{/if}
     </div>
     <fieldset class="border-t pt-4" disabled={switchingProfile || savingUser}>
       <div class="flex items-center justify-between gap-2">
@@ -440,7 +469,7 @@
   saveDisabled={appearanceTabActive
     ? (themeStore?.saveDisabled ?? true)
     : userTabActive
-      ? !userDirty || !isAdvanceDelay(delay) || !isCostBands(bands)
+      ? !userDirty || !validDurationSettings || !isCostBands(bands)
       : readOnlyPane
         ? true
         : !presentation.actions.saveEnabled || !active?.loaded}

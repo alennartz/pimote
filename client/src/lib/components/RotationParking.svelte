@@ -1,13 +1,14 @@
 <script lang="ts">
   import { SvelteDate, SvelteSet } from 'svelte/reactivity';
-  import { archivePark, type RotationPark } from '@pimote/shared';
-  import Clock from '@lucide/svelte/icons/clock';
+  import { archivePark, defaultParkMinutes, type RotationPark } from '@pimote/shared';
+  import Archive from '@lucide/svelte/icons/archive';
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+  import InfinityIcon from '@lucide/svelte/icons/infinity';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Timer from '@lucide/svelte/icons/timer';
   import Sunrise from '@lucide/svelte/icons/sunrise';
-  import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
-  import * as Popover from '#lib/components/ui/popover/index.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { parkingShortcut } from './parking-duration.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { getSessionDisplayName } from '#lib/session-summary.js';
@@ -15,8 +16,10 @@
   import type { Entry } from './rotation-view.js';
 
   let { entry, dismiss }: { entry: Entry; dismiss: () => void } = $props();
-  let custom = $state(false);
-  let shortcuts = $state(false);
+  let page = $state<'options' | 'custom' | 'archive'>('options');
+  const minutes = $derived(rotation.snapshot.parkMinutes ?? defaultParkMinutes);
+  const shortcut = $derived(parkingShortcut(minutes));
+  const alternative = $derived(parkingShortcut(minutes === 60 ? 30 : 60));
   const selected = { sessions: new SvelteSet<string>(), tasks: new SvelteSet<string>() };
   const tasks = $derived(rotation.snapshot.tasks.filter((task) => task.id !== entry.row?.task?.id && task.path !== entry.session.workspacePath));
   const sessions = $derived(
@@ -57,14 +60,20 @@
   }
 </script>
 
-{#if custom}
-  <CustomParking
-    onpark={(at) => park({ kind: 'until', at })}
-    back={() => {
-      custom = false;
-      shortcuts = true;
-    }}
-  />
+{#if page === 'options'}
+  <div class="flex flex-col gap-1">
+    <Button class="mb-1 h-12" onclick={() => park(shortcut.park())}><Timer /> {shortcut.label}</Button>
+    <Button variant="ghost" class="h-11 justify-start gap-3" onclick={() => park(alternative.park())}><Timer /> {alternative.label}</Button>
+    <Button variant="ghost" class="h-11 justify-start gap-3" onclick={() => park({ kind: 'until', at: tomorrow() })}><Sunrise /> Until tomorrow at 9:00</Button>
+    <Button variant="ghost" class="h-11 justify-start gap-3" onclick={() => (page = 'custom')}><SlidersHorizontal /> Custom…</Button>
+    {#if sessions.length || tasks.length}
+      <Button variant="ghost" class="h-11 justify-start gap-3" onclick={() => (page = 'archive')}><Archive /> Until archived…</Button>
+    {/if}
+    <div class="border-border my-1 border-t"></div>
+    <Button variant="ghost" class="text-muted-foreground h-11 justify-start gap-3" onclick={() => park({ kind: 'manual' })}><InfinityIcon /> Until I unpark</Button>
+  </div>
+{:else if page === 'custom'}
+  <CustomParking initialMinutes={minutes} onpark={(at) => park({ kind: 'until', at })} back={() => (page = 'options')} />
 {:else}
   <div class="flex min-h-0 flex-col">
     {#if sessions.length && tasks.length}
@@ -105,17 +114,9 @@
         {/each}
       </div>
     {/if}
-    <div class="border-border mt-1 flex shrink-0 border-t pt-3">
-      <Button class="h-12 flex-1 rounded-r-none" onclick={() => park(dependencies ?? { kind: 'manual' })}>{dependencies ? 'Park until archived' : 'Park'}</Button>
-      <Popover.Root bind:open={shortcuts}>
-        <Popover.Trigger aria-label="Timed parking" class={buttonVariants({ class: 'border-l-primary-foreground/25 h-12 w-13 rounded-l-none' })}><Clock /></Popover.Trigger>
-        <Popover.Content portalProps={{ disabled: isMobileViewport() }} side={isMobileViewport() ? 'top' : 'bottom'} align="end" class="w-auto p-1" aria-label="Timed parking">
-          <Button variant="ghost" class="flex h-11 w-full justify-start gap-3" onclick={() => park({ kind: 'until', at: Date.now() + 3_600_000 })}><Timer /> For 1 hour</Button>
-          <Button variant="ghost" class="flex h-11 w-full justify-start gap-3" onclick={() => park({ kind: 'until', at: tomorrow() })}><Sunrise /> Until tomorrow at 9:00</Button>
-          <div class="border-border my-1 border-t"></div>
-          <Button variant="ghost" class="flex h-11 w-full justify-start gap-3" onclick={() => (custom = true)}><SlidersHorizontal /> Custom…</Button>
-        </Popover.Content>
-      </Popover.Root>
+    <div class="border-border mt-1 flex shrink-0 gap-2 border-t pt-3">
+      <Button variant="outline" class="h-12" onclick={() => (page = 'options')}><ChevronLeft /> Back</Button>
+      <Button class="h-12 flex-1" disabled={!dependencies} onclick={() => dependencies && park(dependencies)}>Park until archived</Button>
     </div>
   </div>
 {/if}

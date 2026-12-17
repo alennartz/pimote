@@ -210,6 +210,7 @@ export class Rotation {
       tasks,
       autoAdvance: this.users.autoAdvance(user),
       delaySeconds: this.users.advanceDelay(user),
+      parkMinutes: this.users.parkMinutes(user),
       costBands: this.users.costBands(user),
     };
   }
@@ -240,6 +241,7 @@ export class Rotation {
       await this.users.setRotationPreferences(user, {
         autoAdvance: action.enabled,
         delaySeconds: action.delaySeconds,
+        parkMinutes: action.op === 'preferences' ? action.parkMinutes : undefined,
         costBands: action.op === 'preferences' ? action.costBands : undefined,
       });
       this.invalidate(user);

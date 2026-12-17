@@ -42,6 +42,11 @@ export function isAdvanceDelay(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 60;
 }
 
+export const defaultParkMinutes = 60;
+export function isParkMinutes(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 365 * 1440;
+}
+
 export type CostBands = readonly [number, number, number, number];
 export const defaultCostBands: CostBands = [1, 3, 10, 30];
 
@@ -62,6 +67,7 @@ export function isCostBands(value: unknown): value is CostBands {
 export interface RotationSnapshot {
   costBands?: CostBands;
   delaySeconds?: number;
+  parkMinutes?: number;
   autoAdvance: boolean;
   rows: Array<RotationRow>;
   archives: Array<RotationArchive>;
@@ -69,7 +75,7 @@ export interface RotationSnapshot {
 }
 export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
-  | { op: 'preferences'; costBands: CostBands; enabled?: boolean; delaySeconds?: number }
+  | { op: 'preferences'; parkMinutes?: number; costBands?: CostBands; enabled?: boolean; delaySeconds?: number }
   | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
   | { op: 'follow_up'; sessionId: string; message: string }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
@@ -89,6 +95,7 @@ interface RotationFields {
   action?: unknown;
   enabled?: unknown;
   delaySeconds?: unknown;
+  parkMinutes?: unknown;
   costBands?: unknown;
   locked?: unknown;
   leaving?: unknown;
@@ -134,7 +141,9 @@ export function isRotationAction(value: unknown): value is RotationAction {
   switch (value.op) {
     case 'preferences':
       return (
-        isCostBands(value.costBands) &&
+        (value.parkMinutes !== undefined || value.costBands !== undefined) &&
+        (value.parkMinutes === undefined || isParkMinutes(value.parkMinutes)) &&
+        (value.costBands === undefined || isCostBands(value.costBands)) &&
         (value.enabled === undefined || typeof value.enabled === 'boolean') &&
         (value.delaySeconds === undefined || isAdvanceDelay(value.delaySeconds))
       );

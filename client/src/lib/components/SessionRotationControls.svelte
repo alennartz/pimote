@@ -7,19 +7,21 @@
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import RotationPanel from './RotationPanel.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
+  import { parkingShortcut } from './parking-duration.js';
   import { rotationView, toggleParking, type Panel } from './rotation-view.js';
 
   let { onabort }: { onabort?: () => void } = $props();
   const view = $derived(rotationView());
   const row = $derived(view.current?.row);
+  const shortcut = $derived(parkingShortcut(rotation.snapshot.parkMinutes));
   let panel = $state<Panel | null>(null);
 
   function toggleLock() {
     if (row) void rotation.act({ op: 'lock', sessionId: row.sessionId, locked: !row.locked });
   }
 
-  function toggleManualPark() {
-    if (row) void rotation.act({ op: 'park', sessionId: row.sessionId, park: row.park ? null : { kind: 'manual' } });
+  function toggleQuickPark() {
+    if (row) void rotation.act({ op: 'park', sessionId: row.sessionId, park: row.park ? null : shortcut.park() });
   }
 
   const icon =
@@ -30,7 +32,8 @@
   <MobileSessionActions
     {onabort}
     onlock={row ? toggleLock : undefined}
-    onpark={row ? toggleManualPark : undefined}
+    onpark={row ? toggleQuickPark : undefined}
+    parkLabel={shortcut.label}
     locked={!!row?.locked}
     parked={!!row?.park}
     onparking={() => (panel = row ? toggleParking(row) : null)}
@@ -49,10 +52,10 @@
       {#if row.locked}<Lock size={16} />{:else}<LockOpen size={16} />{/if}
     </button>
     {#if row.park}
-      <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={toggleManualPark}><Clock size={16} /></button>
+      <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={toggleQuickPark}><Clock size={16} /></button>
     {:else}
       <div class="flex items-center">
-        <button type="button" class="{icon} rounded-r-none" aria-label="Park session" title="Park until I unpark" onclick={toggleManualPark}>
+        <button type="button" class="{icon} rounded-r-none" aria-label={shortcut.label} title={shortcut.label} onclick={toggleQuickPark}>
           <Clock size={16} />
         </button>
         <button

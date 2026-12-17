@@ -4,6 +4,8 @@ Pimote's **native config** is its own JSON file. The **Settings** dialog contain
 
 To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, set `sessionDoneCriteria` in native config. For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
 
+Set **Settings → User → Default park duration** to change how long the clock parks a session for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change sessions you've already parked.
+
 Project-scoped pi settings never appear in the catalog. Use pi's own `.pi` files for those.
 
 ## Native config

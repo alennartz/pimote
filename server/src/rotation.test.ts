@@ -102,6 +102,16 @@ describe('session rotation', () => {
     expect((await after.snapshot('Alice')).delaySeconds).toBe(5);
     expect((await after.snapshot('Bob')).delaySeconds).toBe(0);
   });
+  it('remembers the quick park duration per user without overwriting other preferences', async () => {
+    const { rotation } = await fixture();
+    const costBands = [1, 2, 3, 4] as const;
+    await rotation.action('Alice', { op: 'preferences', costBands });
+    await rotation.action('Alice', { op: 'preferences', parkMinutes: 45 });
+    await rotation.action('Alice', { op: 'auto', enabled: false });
+    const { rotation: after } = await fixture();
+    expect(await after.snapshot('Alice')).toMatchObject({ parkMinutes: 45, costBands, autoAdvance: false });
+    expect((await after.snapshot('Bob')).parkMinutes).toBe(60);
+  });
   it('keeps personal cost colors across restarts and independent auto-advance edits', async () => {
     const { rotation } = await fixture();
     const costBands = [0.5, 2, 10, 40] as const;
@@ -278,6 +288,9 @@ describe('session rotation', () => {
       { op: 'archive', scope: 'task', sessionId: 'a', revision: 'a1' },
       { op: 'auto', enabled: 'false' },
       { op: 'auto', enabled: true, delaySeconds: -1 },
+      { op: 'preferences', parkMinutes: 0 },
+      { op: 'preferences', parkMinutes: 1.5 },
+      { op: 'preferences', parkMinutes: '60' },
       { op: 'preferences', costBands: [1, 2, 3] },
       { op: 'preferences', costBands: [0, 2, 3, 4] },
       { op: 'preferences', costBands: [1, 2, 3, 3] },

@@ -58,7 +58,7 @@
   <Button variant="ghost" class={itemClass} onclick={followUp}><CalendarPlus /> Schedule follow-up</Button>
   <Button variant="ghost" class={itemClass} onclick={parking}>
     <Clock />
-    {entry.row.followUp ? 'Cancel schedule and unpark' : entry.row.park ? 'Unpark session' : 'Park session'}
+    {entry.row.followUp ? 'Cancel schedule and unpark' : entry.row.park ? 'Unpark session' : 'Park session…'}
   </Button>
 {/if}
 <Button

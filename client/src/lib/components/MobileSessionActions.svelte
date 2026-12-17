@@ -12,6 +12,7 @@
     onlock,
     onpark,
     onparking,
+    parkLabel,
     locked,
     parked,
   }: {
@@ -19,6 +20,7 @@
     onlock?: Action;
     onpark?: Action;
     onparking: Action;
+    parkLabel: string;
     locked: boolean;
     parked: boolean;
   } = $props();
@@ -28,7 +30,7 @@
     [
       { kind: 'abort', label: 'Abort', icon: OctagonX, run: onabort },
       { kind: 'lock', label: locked ? 'Unlock session' : 'Lock session', icon: locked ? Lock : LockOpen, run: onlock, pressed: locked },
-      { kind: 'park', label: parked ? 'Unpark session' : 'Park session', icon: Clock, run: onpark, pressed: parked },
+      { kind: 'park', label: parked ? 'Unpark session' : parkLabel, icon: Clock, run: onpark, pressed: parked },
     ].filter((action) => action.run),
   );
   let expanded = $state(false);
@@ -87,6 +89,9 @@
             }
           })}
         >
+          {#if options}
+            <span class="bg-popover border-border text-foreground absolute right-full mr-2 rounded-md border px-2 py-1 text-xs whitespace-nowrap shadow-sm">{action.label}</span>
+          {/if}
           {#if hint}
             <span class="sr-only" id="{id}-hint">Swipe up, hold or press Arrow Up {hint}</span>
             <ChevronUp class="absolute top-0.5 size-3" />

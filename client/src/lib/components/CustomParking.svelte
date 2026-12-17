@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { durationLabel, durationMinutes, parseMinutes } from './parking-duration.js';
   import { Calendar, TimeField } from 'bits-ui';
   import { getLocalTimeZone, Time, today, toCalendarDateTime, type DateValue } from '@internationalized/date';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -8,7 +9,7 @@
   import { Input } from '#lib/components/ui/input/index.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
 
-  let { onpark, back }: { onpark: (at: number) => void; back: () => void } = $props();
+  let { onpark, back, initialMinutes }: { initialMinutes: number; onpark: (at: number) => void; back: () => void } = $props();
   const zone = getLocalTimeZone();
   const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   let now = $state(Date.now());
@@ -16,10 +17,11 @@
   let mode = $state<(typeof modes)[number]>('For');
   let date = $state<DateValue>(today(zone).add({ days: 1 }));
   let time = $state<Time | undefined>(new Time(9));
-  let duration = $state('1h 30m');
-  let days = $state('0');
-  let hours = $state('1');
-  let minutes = $state('30');
+  const initial = untrack(() => initialMinutes);
+  let duration = $state(durationLabel(initial));
+  let days = $state(String(Math.floor(initial / 1440)));
+  let hours = $state(String(Math.floor((initial % 1440) / 60)));
+  let minutes = $state(String(initial % 60));
   let input = $state<HTMLInputElement | null>(null);
 
   onMount(() => {
@@ -27,25 +29,6 @@
     const timer = setInterval(() => (now = Date.now()), 15_000);
     return () => clearInterval(timer);
   });
-
-  function durationMinutes(days = '', hours = '', minutes = '') {
-    if (![days, hours, minutes].every((value) => /^\d*$/.test(value))) return 0;
-    return Number(days) * 1440 + Number(hours) * 60 + Number(minutes);
-  }
-
-  function parseMinutes(text: string) {
-    const value = text.trim();
-    if (/^\d+$/.test(value)) return Number(value);
-    const parts = /^(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?$/i.exec(value);
-    return parts ? durationMinutes(parts[1], parts[2], parts[3]) : 0;
-  }
-
-  function durationLabel(total: number) {
-    const d = Math.floor(total / 1440);
-    const h = Math.floor((total % 1440) / 60);
-    const m = total % 60;
-    return [d && `${d}d`, h && `${h}h`, m && `${m}m`].filter(Boolean).join(' ');
-  }
 
   const total = $derived(isMobileViewport() ? durationMinutes(days, hours, minutes) : parseMinutes(duration));
 

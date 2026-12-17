@@ -143,6 +143,25 @@ describe('Settings dialog rendering', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true, delaySeconds: 6 });
   });
 
+  it('saves a positive default park duration for the current profile', async () => {
+    const store = await render();
+    await store.loadManifest();
+    button('User').click();
+    await tick();
+    const duration = document.querySelector<HTMLInputElement>('[aria-label="Default park duration"]')!;
+    expect(duration.value).toBe('1h');
+    duration.value = '0m';
+    duration.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Save').disabled).toBe(true);
+    duration.value = '1h 15m';
+    duration.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    button('Save').click();
+    await tick();
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'preferences', parkMinutes: 75 });
+  });
+
   it('validates and resets cost thresholds before saving the profile', async () => {
     const store = await render('mobile');
     await store.loadManifest();

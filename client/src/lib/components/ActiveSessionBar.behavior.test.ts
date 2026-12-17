@@ -163,7 +163,7 @@ describe('session rotation', () => {
   async function openParkingOptions() {
     if (mobile()) {
       await swipe('Lock session', 0, -50);
-      await swipe('Park session', 0, -50);
+      await swipe('Park for 1h', 0, -50);
     } else {
       await click('Parking options');
     }
@@ -180,7 +180,7 @@ describe('session rotation', () => {
     await swipe('Abort', 0, -50);
     abort.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(onabort).not.toHaveBeenCalled();
-    expect(button('Park session')).toBeDefined();
+    expect(button('Park for 1h')).toBeDefined();
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'lock', sessionId: 'Busy', locked: true });
     expect(document.querySelectorAll('button')).toHaveLength(1);
@@ -195,37 +195,50 @@ describe('session rotation', () => {
     await swipe('Lock session', 0, -50);
     pointer(document.body, 'pointerdown');
     await tick();
-    expect(document.querySelector('[aria-label="Park session"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Park for 1h"]')).toBeNull();
     await swipe('Lock session', 0, -50);
-    button('Park session').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    button('Park for 1h').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await tick();
-    expect(document.querySelector('[aria-label="Park session"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Park for 1h"]')).toBeNull();
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
-  it('parks immediately even without other sessions or tasks', async () => {
+  it('parks for one hour on tap even without other sessions or tasks', async () => {
+    vi.useFakeTimers();
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await swipe('Lock session', 0, -50);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await click('Park session');
-    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
+    await click('Park for 1h');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: Date.now() + 3_600_000 } });
   });
 
   it.each([
-    ['For 1 hour', new Date(2026, 11, 31, 17)],
+    ['Park for 45m', new Date(2026, 11, 31, 16, 45)],
+    ['Park for 1h', new Date(2026, 11, 31, 17)],
     ['Until tomorrow at 9:00', new Date(2027, 0, 1, 9)],
-  ] as const)('parks from the clock shortcut: %s', async (shortcut, expected) => {
+  ] as const)('parks directly from parking options: %s', async (shortcut, expected) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 31, 16));
+    rotation.snapshot.parkMinutes = 45;
+    add('Review', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    await swipe('Lock session', 0, -50);
+    await swipe('Park for 45m', 0, -50);
+    await click(shortcut);
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
+  });
+
+  it('offers indefinite parking as an explicit choice in parking options', async () => {
+    mobile.mockReturnValue(false);
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Timed parking');
-    await click(shortcut);
-    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
+    await click('Until I unpark');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
   });
 
   async function openCustomParking(device: 'desktop' | 'mobile') {
@@ -236,7 +249,6 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Timed parking');
     await click('Custom…');
   }
 
@@ -295,6 +307,7 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
+    await click('Until archived…');
     const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
     checkbox().click();
     await tick();
@@ -320,6 +333,7 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
+    await click('Until archived…');
     const options = [...document.querySelectorAll('label')];
     expect(options.map((label) => label.textContent)).toEqual([expect.stringContaining('Build')]);
     options[0].click();
@@ -343,8 +357,9 @@ describe('session rotation', () => {
     lock.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await tick();
     expect(rotation.act).toHaveBeenCalledOnce();
-    await swipe('Park session', 0, -50);
-    expect(button('Park').matches(':disabled')).toBe(false);
+    await swipe('Park for 1h', 0, -50);
+    await click('Until archived…');
+    expect(button('Park until archived').matches(':disabled')).toBe(true);
     expect(document.body.textContent).not.toContain(task.name);
     for (const label of ['Docs', 'Tests']) {
       const option = [...document.querySelectorAll('label')].find((el) => el.textContent?.includes(label));
@@ -642,12 +657,29 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
     expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
 
+    rotation.snapshot.parkMinutes = 90;
     await render(SessionRotationControls);
     await click('Lock session');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
-    await click('Park session');
+    vi.useFakeTimers();
+    await click('Park for 1h 30m');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'manual' } });
+    expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: Date.now() + 90 * 60_000 } });
+  });
+
+  it('parks another session from its context menu without switching transcripts', async () => {
+    vi.useFakeTimers();
+    mobile.mockReturnValue(false);
+    add('Current', 'waiting', 1);
+    add('Review', 'working', 2);
+    sessionRegistry.switchTo('Current');
+    await render((await import('./RotationRail.svelte')).default);
+    button('Review').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
+    await tick();
+    await click('Park session…');
+    await click('Park for 30m');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: Date.now() + 30 * 60_000 } });
+    expect(sessionRegistry.viewedSessionId).toBe('Current');
   });
 
   it('schedules from another row with Enter without switching transcripts', async () => {
