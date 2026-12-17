@@ -8,7 +8,7 @@ import { connection } from '#lib/stores/connection.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { managerDraft } from '#lib/home/manager-draft.svelte.js';
-import ManagerDraft from './ManagerDraft.svelte';
+import Home from '../../routes/+page.svelte';
 
 let destroy: (() => Promise<void>) | undefined;
 
@@ -16,7 +16,7 @@ async function renderManagerDraft(): Promise<HTMLDivElement> {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(ManagerDraft, { target });
+  const component = mount(Home, { target });
   destroy = () => unmount(component);
   await tick();
   return target;

@@ -1,6 +1,6 @@
 # Task workspaces
 
-At the top of the left pane, choose **+ → New task** and pick a repository or [hub](hubs.md) for a separate checkout. Choose **… → New task** on a primary workspace to skip the picker. The **+** beside a workspace starts a new session there: the original files in a primary or the existing checkout in a task.
+On mobile Home or in the desktop left pane, choose **+ → New task** and pick a repository or [hub](hubs.md) for a separate checkout. Choose **… → New task** on a primary workspace to skip the picker. The **+** beside a workspace starts a new session there: the original files in a primary or the existing checkout in a task.
 
 For example, if a refactor is underway and you need a separate bug fix, start a new task from the default branch. It won't copy your uncommitted refactor. If you want a second opinion on those uncommitted edits, start a new session in the same checkout instead.
 

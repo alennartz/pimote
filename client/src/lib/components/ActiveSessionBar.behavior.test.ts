@@ -6,7 +6,7 @@ import type { RotationRow, RotationSnapshot } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import { homeNavigation } from '#lib/home/navigation.svelte.js';
+import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
 import RotationRail from './RotationRail.svelte';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
 import SessionRotationControls from './SessionRotationControls.svelte';
@@ -66,7 +66,8 @@ async function swipe(name: string, dx: number, dy = 0) {
 beforeEach(() => {
   vi.clearAllMocks();
   homeNavigation.view = undefined;
-  homeNavigation.mobileOpen = false;
+  homeNavigation.target = undefined;
+  homeNavigation.focusManager = false;
   mobile.mockReturnValue(true);
   vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
@@ -745,6 +746,17 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
+  it('opens mobile Home directly on the workspace tree even after using the desktop queue', async () => {
+    homeNavigation.view = 'queue';
+    add('Review', 'waiting', 2);
+    await render((await import('../../routes/+page.svelte')).default);
+    expect(document.querySelector('[aria-label="Search workspaces"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Navigation view"], [aria-label="Show navigation"], [aria-label="Message Manager"]')).toBeNull();
+    expect(button('Next: Review')).toBeDefined();
+    await click('Ask Manager');
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Message Manager"]')).not.toBeNull());
+  });
+
   it('shows the full mobile queue on Home without a current session or lock', async () => {
     add('Review', 'waiting', 2, { locked: true });
     add('Busy', 'working', 1);
@@ -786,7 +798,7 @@ describe('session rotation', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await click('Work queue');
     expect(button('Review').getAttribute('aria-current')).toBe('true');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    showWorkspaces({ kind: 'search' });
     await tick();
     await tick();
     expect(document.activeElement).toBe(input);
@@ -798,7 +810,7 @@ describe('session rotation', () => {
   it('keeps the empty Live prompt and New action outside mobile navigation', async () => {
     await render((await import('./RotationIdle.svelte')).default);
     const navigation = document.querySelector('[data-mobile-session-navigation]')!;
-    expect(navigation.querySelector('[aria-label="Show navigation"]')).not.toBeNull();
+    expect(button('Back to workspaces', navigation)).toBeDefined();
     expect(document.body.textContent).toContain('You’re caught up');
     expect(navigation.textContent).not.toContain('You’re caught up');
     expect(navigation.contains(button('New…'))).toBe(false);
@@ -811,11 +823,13 @@ describe('session rotation', () => {
     add('Later', 'waiting', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
     const header = document.querySelector('header')!;
-    expect(header.querySelector('[aria-label="Show navigation"]')).not.toBeNull();
     expect(header.textContent).toContain('You’re caught up');
     expect(header.textContent).not.toContain('New…');
     expect(document.body.textContent).toMatch(/1\s+session\b/);
     expect(document.body.textContent).not.toMatch(/Parked|Later/);
+    const home = vi.spyOn(sessionRegistry, 'goHome');
+    button('Back to workspaces', header).click();
+    expect(home).toHaveBeenCalledOnce();
   });
 
   it('leaves Open next to the queue bar while monitoring work on mobile', async () => {

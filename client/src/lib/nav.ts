@@ -7,7 +7,7 @@ import { sessionRegistry } from './stores/session-registry.svelte.js';
  * URL sync for the registry's viewed-session state.
  *
  * The registry owns which conversation is open; the URL mirrors it so browser
- * back/forward and reloads restore the same UI state (Manager draft at `/`,
+ * back/forward and reloads restore the same UI state (Home at `/`,
  * idle at `/sessions`, conversations at `/sessions/<id>`). Registered here so the
  * registry module itself stays free of SvelteKit imports and unit-testable.
  * Before registration (SSR/tests) the registry just skips URL updates.

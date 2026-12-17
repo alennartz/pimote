@@ -1,19 +1,16 @@
 <script lang="ts">
   import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from '@lucide/svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
-  import { homeNavigation } from '#lib/home/navigation.svelte.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
 
   let { side, count, unread = 0 }: { side: 'left' | 'right'; count?: number; unread?: number } = $props();
   const left = $derived(side === 'left');
-  const expanded = $derived(left ? (isMobileViewport() ? homeNavigation.mobileOpen : desktopPanes.leftOpen) : desktopPanes.rightOpen);
+  const expanded = $derived(left ? desktopPanes.leftOpen : desktopPanes.rightOpen);
   const Icon = $derived(left ? (expanded ? PanelLeftClose : PanelLeftOpen) : expanded ? PanelRightClose : PanelRightOpen);
   const label = $derived((expanded ? 'Hide ' : 'Show ') + (left ? 'navigation' : 'panels'));
   const unreadId = $props.id();
 
   function toggle() {
     if (!left) desktopPanes.toggleRight();
-    else if (isMobileViewport()) homeNavigation.mobileOpen = !homeNavigation.mobileOpen;
     else if (expanded) desktopPanes.leftCollapsed = true;
     else desktopPanes.showLeft();
   }

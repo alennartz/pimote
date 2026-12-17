@@ -13,7 +13,7 @@
   import SessionItem from './SessionItem.svelte';
   import AppTiles, { matchingApps } from './AppTiles.svelte';
 
-  let { onSessionSelect }: { onSessionSelect: () => void } = $props();
+  let { onSessionSelect }: { onSessionSelect?: () => void } = $props();
   let search = $state('');
   let scrollElement = $state<HTMLDivElement | null>(null);
   let toolbar: WorkspaceSearch;

@@ -9,20 +9,17 @@ export type HomeTarget =
   | { kind: 'workspace' }
   | { kind: 'search'; query?: string };
 
-export const homeNavigation = $state<{ target?: HomeTarget; view?: 'tree' | 'queue'; mobileOpen: boolean; focusManager: boolean }>({ mobileOpen: false, focusManager: false });
+export const homeNavigation = $state<{ target?: HomeTarget; view?: 'tree' | 'queue'; focusManager: boolean }>({ focusManager: false });
 
 export function showWorkspaces(target: HomeTarget): void {
-  if (isMobileViewport()) {
-    homeNavigation.mobileOpen = true;
-  } else {
+  if (!isMobileViewport()) {
     desktopPanes.showLeft();
+    homeNavigation.view = 'tree';
   }
-  homeNavigation.view = 'tree';
   homeNavigation.target = target;
 }
 
 export function showManager(): void {
-  homeNavigation.mobileOpen = false;
   homeNavigation.focusManager = true;
   sessionRegistry.goHome();
 }

@@ -1640,11 +1640,10 @@ async function main() {
     await browser(['set', 'viewport', '390', '844']);
     await browser(['reload']);
     await browser(['wait', 2500]);
-    await browser(['find', 'role', 'button', 'click', '--name', 'Show navigation', '--exact']);
-    await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);
-    assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile navigation shows primary workspaces');
-    await browser(['find', 'role', 'button', 'click', '--name', 'Hide navigation', '--exact']);
+    assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile Home shows primary workspaces directly');
+    assert(await evalBrowser(`!document.querySelector('[aria-label="Navigation view"]')`), 'mobile Home has no desktop queue switcher');
     assert(await evalBrowser(`Boolean(document.querySelector('[data-rotation-queue]'))`), 'mobile Home exposes the rotation');
+    await browser(['find', 'role', 'button', 'click', '--name', 'Ask Manager', '--exact']);
     await browser(['fill', MANAGER_INPUT, 'Reply with exactly: MOBILE']);
     await browser(['wait', 'button[aria-label="Send"]:enabled']);
     if (jetsonUsable) {

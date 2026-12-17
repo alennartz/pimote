@@ -1,15 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { AlertTriangle, Image, X } from '@lucide/svelte';
+  import { Image, X } from '@lucide/svelte';
   import { managerDraft as draft } from '#lib/home/manager-draft.svelte.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
-  import { appsStore } from '#lib/stores/apps-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
-  import ManagerToolbar from './ManagerToolbar.svelte';
-  import ActiveSessionBar from './ActiveSessionBar.svelte';
 
   let input: HTMLTextAreaElement;
   let picker: HTMLInputElement;
@@ -17,9 +13,9 @@
   const disabled = $derived(!draft.canSend || reading > 0);
 
   $effect(() => {
-    if (!homeNavigation.focusManager) return;
+    if (isMobileViewport() || !homeNavigation.focusManager) return;
     homeNavigation.focusManager = false;
-    if (!isMobileViewport()) void tick().then(() => input?.focus());
+    void tick().then(() => input?.focus());
   });
 
   function addImages(files?: FileList) {
@@ -41,17 +37,10 @@
   }
 </script>
 
-<ManagerToolbar />
 <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
-  {#if !serverCapabilities.apps && appsStore.loaded && appsStore.sync.status === 'error'}
-    <div class="border-destructive/40 bg-destructive/10 text-destructive mt-3 flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-sm" role="alert">
-      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-      <span>Apps are disabled, but existing routes can still be reachable. Cleanup will retry.</span>
-    </div>
-  {/if}
   <div class="flex-1"></div>
   <section class="mx-auto w-full max-w-[852px] py-4" aria-label="Ask Manager">
-    <h1 class="mb-5 text-center text-[clamp(1.25rem,2vw,1.625rem)] font-medium tracking-[-0.035em]">What are we working on?</h1>
+    <h1 class="mb-5 text-center text-[clamp(1.25rem,2vw,1.625rem)] font-medium tracking-[-0.035em] max-md:hidden">What are we working on?</h1>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="border-input bg-secondary focus-within:border-ring/70 rounded-[19px] border px-3 pt-[13px] pb-2.5 shadow-md transition-colors"
@@ -111,4 +100,3 @@
   </section>
   <div class="flex-[1.4]"></div>
 </div>
-<div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar /></div>

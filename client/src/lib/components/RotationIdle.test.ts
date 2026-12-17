@@ -95,7 +95,7 @@ it('moves Open next out of mobile navigation and shows queue counts when work st
   await tick();
 
   const navigation = document.querySelector('[data-mobile-session-navigation]')!;
-  expect(navigation.querySelector('[aria-label="Show navigation"]')).not.toBeNull();
+  expect(navigation.querySelector('[aria-label="Back to workspaces"]')).not.toBeNull();
   expect(navigation.textContent).not.toContain('Open next');
   expect(document.querySelector('dl')?.textContent).toMatch(/Waiting\s*1\s*Done\s*0\s*Drafts\s*0/);
   const select = vi.spyOn(rotation, 'select').mockImplementation(() => {});

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatForDisplay } from '@tanstack/svelte-hotkeys';
+  import BackToWorkspaces from './BackToWorkspaces.svelte';
   import PaneToggle from './PaneToggle.svelte';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
@@ -45,13 +46,13 @@
   <header class="flex min-h-14 shrink-0 items-center gap-2 border-b px-3 text-sm font-medium"><PaneToggle side="left" />Live overview</header>
 {:else if !count}
   <header data-session-navigation data-mobile-session-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
-    <PaneToggle side="left" />
+    <BackToWorkspaces />
   </header>
 {/if}
 <div class:monitor={count > 0} class="rotation-idle min-h-0 flex-1 text-sm">
   <header class="queue" data-session-navigation={mobileQueue || undefined} data-mobile-session-navigation={mobileQueue || undefined}>
     {#if mobileQueue}
-      <PaneToggle side="left" />
+      <BackToWorkspaces />
     {:else if !next}
       <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     {/if}

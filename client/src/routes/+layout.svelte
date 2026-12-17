@@ -27,9 +27,10 @@
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
-  import { homeNavigation } from '#lib/home/navigation.svelte.js';
+  import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
-  import PaneToggle from '#lib/components/PaneToggle.svelte';
+  import BackToWorkspaces from '#lib/components/BackToWorkspaces.svelte';
+  import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import RotationRail from '#lib/components/RotationRail.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
@@ -76,7 +77,6 @@
 
   const homeRoute = $derived(page.route.id === '/');
   const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
-  const mobileNavigation = $derived(mobile && rotationRoute && homeNavigation.mobileOpen);
   const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
   let mobilePaneOpen = $derived(!isHistoryReview && Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
 
@@ -84,7 +84,6 @@
   // by one tick when a session is opened from either page.
   const sessionHistory = createSessionHistory();
   afterNavigate(() => {
-    if (!homeNavigation.target) homeNavigation.mobileOpen = false;
     sessionHistory.record(page.route.id, page.params.sessionId);
     if (page.route.id === '/') sessionRegistry.adoptHomeRoute();
     if (page.route.id === '/sessions') rotation.adoptIdleRoute();
@@ -92,8 +91,22 @@
   });
 
   $effect(() => {
-    if (!rotationRoute && homeNavigation.target) untrack(() => sessionRegistry.goHome());
+    const hasWorkspaceTree = mobile ? homeRoute : rotationRoute;
+    if (!hasWorkspaceTree && homeNavigation.target) untrack(() => sessionRegistry.goHome());
   });
+
+  // The workspace directory supplies the Manager root even when the tree isn't visible.
+  $effect(() => {
+    if (rotationRoute && connection.status === 'connected') untrack(() => void workspaceStore.ensureLoaded());
+  });
+
+  function focusShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.key !== '/' || event.altKey || event.shiftKey) return;
+    if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]') && !event.ctrlKey && !event.metaKey) return;
+    if (document.querySelector(':is([role="dialog"],[role="alertdialog"],[role="menu"],dialog[open]):not([hidden],[data-state="closed"])')) return;
+    event.preventDefault();
+    showWorkspaces({ kind: 'search' });
+  }
 
   const openIds = $derived([...connection.subscribedSessions.keys()].join('\0'));
   $effect(() => {
@@ -364,7 +377,10 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (!navigating.to && rotationRoute) sessionHistory.keydown(event);
+    if (!navigating.to && rotationRoute) {
+      sessionHistory.keydown(event);
+      focusShortcut(event);
+    }
   }}
 />
 
@@ -385,7 +401,7 @@
         <UpdateBanner />
 
         <!-- Mobile header -->
-        {#if !mobileNavigation && !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
+        {#if !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
           <header
             bind:this={mobileHeaderEl}
             data-session-navigation
@@ -402,7 +418,7 @@
                 <X class="size-5" />
               </button>
             {:else}
-              <PaneToggle side="left" />
+              <BackToWorkspaces />
             {/if}
             <MobileSessionHeading />
             {#if !mobileChild}<BrowserLink />{/if}
@@ -418,20 +434,14 @@
         {/if}
 
         <div class="flex min-h-0 flex-1">
-          {#if rotationRoute}
-            {#if mobile}
-              <div data-rotation-protected={mobileNavigation || undefined} class={mobileNavigation ? 'flex min-w-0 flex-1 pb-[env(safe-area-inset-bottom)]' : 'hidden'}>
+          {#if !mobile && rotationRoute}
+            <div class={desktopPanes.leftOpen ? 'flex shrink-0' : 'hidden'}>
+              <DesktopSidePane side="left" width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
                 <RotationRail />
-              </div>
-            {:else}
-              <div class={desktopPanes.leftOpen ? 'flex shrink-0' : 'hidden'}>
-                <DesktopSidePane side="left" width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
-                  <RotationRail />
-                </DesktopSidePane>
-              </div>
-            {/if}
+              </DesktopSidePane>
+            </div>
           {/if}
-          <main class={mobileNavigation ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
+          <main class="flex flex-1 flex-col overflow-hidden">
             {@render children()}
           </main>
           {#if !mobile && rotationRoute && desktopPanes.rightOpen}

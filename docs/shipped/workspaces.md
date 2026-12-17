@@ -1,18 +1,18 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. In the left pane, choose **Workspaces** instead of **Work queue**. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
+Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, choose **Workspaces** in the left pane. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
 
 Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
 
-## Find work in the left pane
+## Find work in the tree
 
-With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **+ → Create workspace** at the top of the left pane to add a workspace.
+With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **+ → Create workspace** above the tree to add a workspace.
 
-Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing in a composer. Search filters tasks, workspaces, sessions and apps without leaving the conversation. **↑** and **↓** select a result; **Enter** opens the selection. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
+Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing in a composer. Search filters tasks, workspaces, sessions and apps. On desktop, your conversation stays visible. **↑** and **↓** select a result; **Enter** opens the selection. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
 
 ## Start a Manager conversation
 
-When you open Pimote without a session selected, you can type directly to Manager. Use **Shift+Enter** for a newline and **Enter** or **Send** to start a conversation. Until you send, the text and attached images stay in this tab and nothing is added to your queue. Other new sessions still open immediately. To return to this composer, choose the Pimote logo in the left pane or **Ask Manager** in the launcher.
+On mobile, tap **Ask Manager** on Home. On desktop, you can type directly to Manager when you open Pimote without a session selected. Use **Shift+Enter** for a newline and **Enter** or **Send** to start a conversation. Until you send, the text and attached images stay in this tab and nothing is added to your queue. Other new sessions still open immediately. To return to this composer, choose **Ask Manager** in the launcher or, on desktop, the Pimote logo in the left pane.
 
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 

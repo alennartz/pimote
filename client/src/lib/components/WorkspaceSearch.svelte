@@ -53,7 +53,7 @@
   }
 </script>
 
-<div class="bg-background border-border focus-within:border-ring mx-2 mb-2 flex shrink-0 items-center gap-2 rounded-lg border pl-2.5">
+<div class="bg-background border-border focus-within:border-ring mx-2 mb-2 flex shrink-0 items-center gap-2 rounded-lg border pl-2.5 max-md:mt-2">
   <Search class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
   <input
     bind:this={input}

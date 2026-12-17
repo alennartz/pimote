@@ -14,9 +14,9 @@ A **slot** is one running session. It holds the pi runtime, a replay buffer, and
 
 If you're waiting to review a migration until its implementation task is archived, choose **Until archived…**, select that task and confirm with **Park until archived**. Merging a pull request alone won't bring the review back. If you'd rather check tomorrow regardless of progress, park it until tomorrow morning instead.
 
-Choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. On a phone, use **Show navigation** to open the pane or use the queue bar below the Manager draft or above the conversation composer.
+On a phone, tap the back arrow in a conversation or Live overview to return to the workspace tree on Home. Use the queue bar at the bottom of Home or above the conversation composer to switch sessions.
 
-On desktop, use the pane buttons at the left and right ends of the conversation header to hide or show navigation and panels. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening one hides the other.
+On desktop, choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. Use the pane buttons at the left and right ends of the conversation header to hide or show navigation and panels. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening one hides the other.
 
 The Manager draft stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Choose **Until I unpark** to save a draft without returning to it automatically. Reading a question does not resolve it.
 
