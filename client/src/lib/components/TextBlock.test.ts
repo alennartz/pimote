@@ -61,6 +61,13 @@ describe('TextBlock', () => {
     expect(target.querySelector('h3')?.textContent).toBe('Frequency');
   });
 
+  it('keeps invalid LaTeX readable alongside a rendered fence', async () => {
+    const { target } = render('```latex\nx^{2\n```\n\n```latex\ny^2\n```', false, true);
+    await expect.poll(() => target.querySelector('.katex-display msup')).not.toBeNull();
+    expect(target.textContent).toContain('x^{2');
+    expect(target.querySelector('.katex-error')).toBeNull();
+  });
+
   const metrics = '```metrics\n{"title":"Checks","items":[{"label":"Build","value":"Passed"}]}\n```';
 
   it('weaves visuals between paragraphs without resetting them as the answer streams', () => {

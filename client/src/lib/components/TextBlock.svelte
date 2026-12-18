@@ -216,13 +216,6 @@
     font-variant-ligatures: none;
   }
 
-  /* Math blocks — smd emits custom equation elements while they stream. */
-  .markdown-content :global(equation-inline) {
-    display: inline-block;
-    max-width: 100%;
-    vertical-align: middle;
-  }
-
   .markdown-content :global(equation-block) {
     display: block;
     max-width: 100%;

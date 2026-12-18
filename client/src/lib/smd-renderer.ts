@@ -1,13 +1,11 @@
 /**
- * Custom streaming-markdown renderer with code highlighting and math rendering.
+ * Custom streaming-markdown renderer with code highlighting.
  *
  * Wraps smd's default_renderer to highlight fenced code _while it streams_:
  * each `add_text` into a <code> element (re)schedules a throttled re-highlight
  * over the full buffer, and `end_token` forces a final synchronous flush. The
  * language class is set by smd's set_attr(LANG) call; we read the hljs language
  * id from that `language-<id>` class rather than threading separate state.
- * Completed equation nodes are handed to the lazy KaTeX renderer at the same
- * token-closing seam; open equations remain source text while they stream.
  *
  * Safe because smd holds references to elements only (never text nodes) and
  * inside a fence only ever appends text: replacing the <code> element's
@@ -18,7 +16,6 @@
 import { Attr, Token, default_add_text, default_add_token, default_end_token, default_renderer, default_set_attr } from 'streaming-markdown';
 import type { Default_Renderer, Default_Renderer_Data } from 'streaming-markdown';
 import { createIncrementalHighlighter } from './code-highlight.js';
-import { createMathRenderer } from './math-renderer.js';
 import { setCopyIcon } from './copy-icon.js';
 import { isMobileViewport } from './mobile-viewport.svelte.js';
 import { shouldNavigateStaticReportInCurrentTab } from './static-report-navigation.js';
@@ -154,7 +151,6 @@ export function createRenderer(
 ): Default_Renderer & { dispose: () => void; preview: () => void; discardPreview: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
-  const mathRenderer = createMathRenderer();
   const mounted = new Map<HTMLElement, () => void>();
   type CodeBuffer = { chunks: Array<string>; language: string | null; fence?: RichFence; getText: () => string };
   const codeBuffers = new WeakMap<HTMLElement, CodeBuffer>();
@@ -199,7 +195,6 @@ export function createRenderer(
     dispose() {
       discardPreview();
       highlighter.dispose();
-      mathRenderer.dispose();
       for (const dispose of mounted.values()) {
         dispose();
       }
@@ -208,9 +203,6 @@ export function createRenderer(
     add_token(data, type) {
       default_add_token(data, type);
       const node = data.nodes[data.index];
-      if (type === Token.Equation_Block || type === Token.Equation_Inline) {
-        node.classList.add('pan-x');
-      }
       if (!mountScrollArea) {
         return;
       }
@@ -284,9 +276,6 @@ export function createRenderer(
     },
     end_token(data: Default_Renderer_Data) {
       const node = data.nodes[data.index];
-      if (node?.localName === 'equation-inline' || node?.localName === 'equation-block') {
-        mathRenderer.render(node, node.localName === 'equation-block');
-      }
       // CODE_FENCE and CODE_BLOCK both create <pre><code> — force the final
       // highlight pass when the <code> closes.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {

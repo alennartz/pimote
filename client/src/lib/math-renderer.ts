@@ -33,51 +33,29 @@ export function mountLatex(host: HTMLElement, source: string): (() => void) | un
   node.className = 'pan-x';
   node.textContent = expression;
   host.append(node);
-  const renderer = createMathRenderer();
-  renderer.render(node, true);
-  return () => renderer.dispose();
-}
-
-export interface MathRenderer {
-  render(node: HTMLElement, displayMode: boolean): void;
-  dispose(): void;
-}
-
-/**
- * Render completed streaming-markdown equation nodes without touching open
- * equations. KaTeX replaces the node contents only after the parser closes it.
- */
-export function createMathRenderer(): MathRenderer {
-  const lifecycle = { disposed: false };
-
-  return {
-    render(node, displayMode) {
-      const source = node.textContent ?? '';
-      void ensureKatex()
-        .then(({ default: katex }) => {
-          if (lifecycle.disposed) {
-            return;
-          }
-
-          try {
-            katex.render(source, node, {
-              displayMode,
-              throwOnError: true,
-              trust: false,
-              maxExpand: 1000,
-              maxSize: 1000,
-            });
-          } catch {
-            // KaTeX clears the node before parsing, even when parsing fails.
-            node.textContent = source;
-          }
-        })
-        .catch(() => {
-          // Keep the source text readable if the optional math chunk fails to load.
+  let disposed = false;
+  void ensureKatex()
+    .then(({ default: katex }) => {
+      if (disposed) {
+        return;
+      }
+      try {
+        katex.render(expression, node, {
+          displayMode: true,
+          throwOnError: true,
+          trust: false,
+          maxExpand: 1000,
+          maxSize: 1000,
         });
-    },
-    dispose() {
-      lifecycle.disposed = true;
-    },
+      } catch {
+        // KaTeX clears the node before parsing, even when parsing fails.
+        node.textContent = expression;
+      }
+    })
+    .catch(() => {
+      // Keep the source text readable if the optional math chunk fails to load.
+    });
+  return () => {
+    disposed = true;
   };
 }

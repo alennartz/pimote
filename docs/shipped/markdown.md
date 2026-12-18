@@ -114,15 +114,7 @@ Use one file per unified diff and include hunk headers. Readers can switch betwe
 
 ### Equations
 
-Pimote renders LaTeX math with KaTeX. For inline math, write `$f(x) = x^2$` or `\(f(x) = x^2\)`. For a display equation, put `$$` on its own line before and after the expression, or use `\[` and `\]`:
-
-```markdown
-$$
-f(x) = \frac{1}{1 + e^{-x}}
-$$
-```
-
-On clients with `latex` fence support, use a display fence without dollar signs:
+Pimote renders equations with KaTeX only in `latex` fences. Write the expression without dollar signs:
 
 ````markdown
 ```latex
@@ -130,7 +122,7 @@ f(x) = \frac{1}{1 + e^{-x}}
 ```
 ````
 
-These clients also accept `$$f(x) = x^2$$` on one line. Use the separate-line delimiters above for compatibility with older clients, or a `text` fence to show the source without rendering it.
+Use a `text` fence to show the source without rendering it.
 
 ### Images and editable files
 

@@ -340,67 +340,20 @@ describe('createRenderer', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // Equations
+  // Dollar signs and Markdown escapes
   // ---------------------------------------------------------------------------
-  describe('equation rendering', () => {
-    it.each([
-      ['inline dollar delimiters', 'Inline $x^2$ here', 'equation-inline'],
-      ['inline slash delimiters', String.raw`Inline \(x^2\) here`, 'equation-inline'],
-      ['block dollar delimiters', '$$\nE = mc^2\n$$', 'equation-block'],
-      ['block slash delimiters', '\\[\nE = mc^2\n\\]', 'equation-block'],
-    ])('renders %s with KaTeX', async (_name, markdown, selector) => {
-      const container = renderComplete(markdown);
-      await vi.waitFor(() => expect(container.querySelector(`${selector} .katex`)).not.toBeNull());
-    });
-
-    it('preserves a closing parenthesis after inline dollar math', () => {
-      const container = renderStreamed('Inline ($x^2$), then text.');
-      expect(container.textContent).toContain('), then text.');
-    });
-
-    it('keeps an open equation as source text until its delimiter closes', async () => {
-      const container = document.createElement('div');
-      const renderer = createRenderer(container);
-      const p = smd.parser(renderer);
-
-      smd.parser_write(p, 'Before $x^2');
-      const equation = container.querySelector('equation-inline');
-      expect(equation?.textContent).toContain('x^');
-      expect(equation?.querySelector('.katex')).toBeNull();
-
-      smd.parser_write(p, '$');
-      smd.parser_end(p);
-      await vi.waitFor(() => expect(equation?.querySelector('.katex')).not.toBeNull());
-      renderer.dispose();
-    });
-
-    it('keeps a table and heading between streamed same-line display equations', async () => {
-      const container = renderStreamed(
-        '$$R = \\frac{1}{1 + \\text{daysAgo}/3}$$\n\n| Last activity | Recency |\n|---|---:|\n| Now | 100% |\n\n### Frequency\n\n$$F = \\frac{W}{2+W}$$\n\n**After**',
-      );
-      expect(container.querySelector('td')?.textContent?.trim()).toBe('Now');
-      expect(container.querySelector('h3')?.textContent).toBe('Frequency');
-      expect(container.querySelector('strong')?.textContent).toBe('After');
-      await vi.waitFor(() => expect(container.querySelectorAll('.katex-display mfrac')).toHaveLength(2));
-    });
-
-    it('keeps unmatched same-line dollars literal without consuming the next paragraph', () => {
-      const container = renderStreamed('Cost: $$ per person\n\n**Next**');
-      expect(container.textContent).toContain('Cost: $$ per person');
+  describe('ordinary prose', () => {
+    it('preserves shell variables and following Markdown as they stream', () => {
+      const prose = 'Check $HOME and $PATH, then echo $$ and $USER.';
+      const container = renderStreamed(prose + '\n\n**Next**');
+      expect(container.textContent).toContain(prose);
       expect(container.querySelector('strong')?.textContent).toBe('Next');
     });
 
-    it('leaves invalid math readable instead of rendering a KaTeX error', async () => {
-      const container = renderComplete('$x^{2$ and $y^2$');
-      await vi.waitFor(() => expect(container.querySelector('.katex')).not.toBeNull());
-      expect(container.querySelector('.katex-error')).toBeNull();
-      expect(container.textContent).toContain('x^{2');
-    });
-
-    it('does not parse dollar delimiters inside fenced code', () => {
-      const container = renderComplete('```text\n$x^2$\n```');
-      expect(container.querySelector('equation-inline')).toBeNull();
-      expect(container.querySelector('pre code')?.textContent).toContain('$x^2$');
+    it('leaves dollar delimiters in the text and treats escaped brackets as Markdown escapes', () => {
+      const container = renderComplete('$x$ and $$y$$ and \\(z\\)\n\n$$\nA\n$$\n\n\\[\nB\n\\]');
+      expect(container.textContent).toContain('$x$ and $$y$$ and (z)');
+      expect(container.textContent?.replaceAll(/\s/g, '')).toContain('$$A$$[B]');
     });
   });
 
