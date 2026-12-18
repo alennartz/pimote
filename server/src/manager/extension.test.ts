@@ -795,8 +795,8 @@ describe('Manager work queue', () => {
     ]);
     expect((await call('get_rotation', { username: 'Nobody' })).isError).toBe(true);
     expect(await rows('Alice')).toMatchObject([
-      { sessionId: 'shared', phase: 'waiting', name: 'Live' },
       { sessionId: 'saved', phase: 'done', name: 'Saved' },
+      { sessionId: 'shared', phase: 'waiting', name: 'Live' },
       { sessionId: 'draft', phase: 'draft' },
     ]);
     await call('set_session_lock', { ...alice, sessionId: 'shared', locked: true });

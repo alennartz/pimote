@@ -38,8 +38,8 @@ function activityScore(metadata: SessionMetadata | undefined, now: number): numb
   return (75 * total) / (1 + total);
 }
 
-// A waiting favorite with maximum activity can reach 181.
-const priority = { current: 200, parent: 190, waiting: 90, done: 60, draft: 36, working: 24, parked: 10 };
+// A done favorite with maximum activity can reach 181.
+const priority = { current: 200, parent: 190, done: 90, waiting: 60, draft: 36, working: 24, parked: 10 };
 
 export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, tasks: ReadonlyArray<TaskWorkspace>, now: number) {
   const current = context.find((row) => row.phase === 'current')?.workspacePath;

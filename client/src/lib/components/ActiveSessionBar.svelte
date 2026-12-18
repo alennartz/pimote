@@ -5,14 +5,14 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { elapsed, rotationClock, rotationView, type Panel } from './rotation-view.js';
+  import { elapsed, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
   import RotationDecision from './RotationDecision.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
   const id = $props.id();
   const view = $derived(rotationView());
   const queue = $derived.by(() => {
-    for (const phase of ['waiting', 'done', 'draft'] as const) {
+    for (const phase of queuePhases) {
       const others = view.groups[phase].filter((entry) => entry !== view.current && entry.row);
       if (others.length) {
         const label = phase === 'draft' && others.length > 1 ? 'drafts' : phase;

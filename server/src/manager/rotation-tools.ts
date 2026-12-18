@@ -91,9 +91,8 @@ async function sessionNames(sessions: SessionManagerPort, rows: Array<RotationRo
   return names;
 }
 
-const priority = { waiting: 0, done: 1, draft: 2, working: 3 };
 function group(item: RotationRow) {
-  return item.park ? 4 : priority[item.phase];
+  return item.park ? 2 : item.phase === 'working' ? 1 : 0;
 }
 
 async function getRotation(queue: Queue, sessions: SessionManagerPort, user: string, signal?: AbortSignal) {
@@ -146,7 +145,7 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
     promptSnippet: 'Inspect one user’s open sessions in work queue order.',
     promptGuidelines: ['For personal queue requests, use pimote_get_rotation with the speaker’s username; if unclear, ask rather than guessing.'],
     description:
-      'Returns username, autoAdvance, delaySeconds and rows grouped Waiting, Done, Drafts, Working, then Parked. Rows include sessionId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
+      'Returns username, autoAdvance, delaySeconds and rows grouped Done, Waiting, Drafts, Working, then Parked. Rows include sessionId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
     annotations: { readOnlyHint: true },
     parameters: toolObject({ username }),
     outputSchema: obj({ username, autoAdvance: bool(), delaySeconds: opt(int()), rows: arr(row) }),

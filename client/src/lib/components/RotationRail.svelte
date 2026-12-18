@@ -9,7 +9,7 @@
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
-  import { rotationView, type Panel } from './rotation-view.js';
+  import { queuePhases, rotationView, type Panel } from './rotation-view.js';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
@@ -111,7 +111,7 @@
           {#if !view.entries.size}<p class="text-muted-foreground px-2.5 py-4 text-sm">No open sessions</p>{/if}
           <RotationGroups
             {view}
-            groups={['waiting', 'done', 'draft', 'working', 'parked']}
+            groups={[...queuePhases, 'working', 'parked']}
             surface="bg-sidebar"
             menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })}
           />

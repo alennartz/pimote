@@ -11,15 +11,16 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry, type TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
-  import { rotationView, type Entry } from './rotation-view.js';
+  import { queuePhases, rotationView, type Entry } from './rotation-view.js';
   import { agentGrid, isActiveSubagent } from './agent-grid.js';
   import AgentTile from './AgentTile.svelte';
   import AgentTree from './AgentTree.svelte';
   import { openAgentChat } from '#lib/open-agent-chat.js';
 
   const view = $derived(rotationView());
-  const drafts = $derived(view.groups.draft.filter((entry) => entry.row));
-  const next = $derived(view.groups.waiting[0] ?? view.groups.done[0] ?? drafts[0]);
+  const labels = { done: 'Done', waiting: 'Waiting', draft: 'Drafts' };
+  const queue = $derived(queuePhases.map((phase) => ({ label: labels[phase], entries: view.groups[phase].filter((entry) => entry.row) })));
+  const next = $derived(queue.find(({ entries }) => entries.length)?.entries[0]);
   const agents = $derived.by(() => {
     const active: { entry: Entry; nodes: TrackedSubagent[]; activeCount: number }[] = [];
     for (const entry of view.entries.values()) {
@@ -73,10 +74,10 @@
       <h1 bind:this={heading} tabindex="-1" class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
       {#if !count && next}
         <dl class="mx-auto my-5 grid max-w-xs grid-cols-3">
-          {#each [['Waiting', view.groups.waiting.length], ['Done', view.groups.done.length], ['Drafts', drafts.length]] as [label, total] (label)}
+          {#each queue as { label, entries } (label)}
             <div class="flex flex-col-reverse gap-1">
               <dt class="text-muted-foreground text-xs">{label}</dt>
-              <dd class="text-2xl font-semibold tabular-nums">{total}</dd>
+              <dd class="text-2xl font-semibold tabular-nums">{entries.length}</dd>
             </div>
           {/each}
         </dl>

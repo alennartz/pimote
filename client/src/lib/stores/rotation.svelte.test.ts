@@ -206,7 +206,7 @@ describe('personal session rotation', () => {
   });
 
   it('leaves the reader alone until dispatch, then takes the first open, unparked item in queue order, not chip order', async () => {
-    snapshot.rows = [row('detached', 'waiting'), { ...row('d', 'waiting'), park: { kind: 'manual' } }, row('b', 'waiting', 20), row('c', 'done'), row('a', 'working')];
+    snapshot.rows = [row('detached', 'done'), { ...row('d', 'done'), park: { kind: 'manual' } }, row('b', 'done', 20), row('c', 'waiting'), row('a', 'working')];
     emit({ type: 'rotation_changed' });
     await settle();
     expect(rotation.snapshot.rows).toHaveLength(5);
@@ -263,7 +263,7 @@ describe('personal session rotation', () => {
     expect(rotation.idle).toBe(true);
   });
 
-  it('lands on caught up, not Home, and wakes up for Done when no Waiting items are left', async () => {
+  it('lands on caught up, not Home, and wakes up for Done when work arrives', async () => {
     snapshot.rows.push(row('b', 'working'));
     dispatchHere();
     await settle();
@@ -585,7 +585,7 @@ describe('personal session rotation', () => {
   });
 
   it('handles archival before the advance without selecting a second session or losing the transcript', async () => {
-    snapshot.rows = [row('b', 'waiting'), row('c', 'done')];
+    snapshot.rows = [row('b', 'done'), row('c', 'waiting')];
     connection.onSessionArchived?.('a');
     await settle();
     emit({ type: 'rotation_advance', reason: 'archive', sourceId: 'a' });

@@ -110,7 +110,7 @@ function snapshot(origin: string): RotationSnapshot {
         workspacePath: '/repo',
         phase: origin ? 'waiting' : 'done',
         revision: 'token',
-        since: origin ? 200 : 100,
+        since: origin ? 100 : 200,
         task: { id: 'task', name: 'Shared name', allDone: false, remaining: 2, token: 'token' },
         park: { kind: 'mixed', sessionIds: ['next'], taskIds: ['other'] },
       },
@@ -139,8 +139,8 @@ it('merges the queue by handoff priority, keeps live countdowns separate, and ro
     autoAdvance: false,
     delaySeconds: 2,
     rows: [
-      { sessionId: remoteSession, workspacePath: remoteWorkspace, task: { id: remoteId('task') }, park: { sessionIds: [remoteId('next')], taskIds: [remoteId('other')] } },
       { sessionId: 'same' },
+      { sessionId: remoteSession, workspacePath: remoteWorkspace, task: { id: remoteId('task') }, park: { sessionIds: [remoteId('next')], taskIds: [remoteId('other')] } },
     ],
     tasks: [{ id: 'other' }, { id: remoteId('other'), path: qualifyPath(remote, '/other'), primary: remoteWorkspace }],
     archives: expect.arrayContaining([expect.objectContaining({ id: remoteId('archive') }), expect.objectContaining({ id: 'archive' })]),

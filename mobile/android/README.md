@@ -120,7 +120,7 @@ Expect a short spoken greeting naming the workspace. Try “Give me a quick reca
 
 ### Start by voice in the car
 
-**Pimote Calls** opens to your work queue in the same order as the web app: Waiting, Done, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
+**Pimote Calls** opens to your work queue in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
 
 | Say in car search  | Result                                                                                         |
 | ------------------ | ---------------------------------------------------------------------------------------------- |

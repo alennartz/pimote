@@ -130,8 +130,8 @@ describe('session rotation', () => {
       await click('Next done session');
       expect(rotation.select).toHaveBeenLastCalledWith(name);
     }
-    await click('Next: Review');
-    expect(rotation.select).toHaveBeenLastCalledWith('Review');
+    await click('Next: Second');
+    expect(rotation.select).toHaveBeenLastCalledWith('Second');
   });
 
   it('opens a finished review ahead of a draft', async () => {
@@ -143,27 +143,30 @@ describe('session rotation', () => {
     expect(rotation.select).toHaveBeenCalledExactlyOnceWith('Finished');
   });
 
-  it('previews other waiting work first; switches among sheets without selecting a session', async () => {
+  it('previews Done ahead of older waiting work; switches among sheets without selecting a session', async () => {
     add('Reading', 'waiting', 25);
     add('Recent', 'waiting', 3);
     add('Oldest', 'waiting', 12);
-    add('Finished', 'done', 16);
+    add('Finished', 'done', 1);
     add('Busy', 'working', 4);
     add('Later', 'waiting', 30, { park: { kind: 'manual' } });
     sessionRegistry.switchTo('Reading');
     await render();
-    expect(button('Next: Oldest').textContent).toMatch(/12m.*2 waiting.*Oldest/);
-    await swipe('Next: Oldest', 0, -50);
-    expect(document.body.textContent).toMatch(/Reading.*Oldest.*Recent.*Later/);
-    expect(document.body.textContent).not.toMatch(/Finished|Busy/);
+    expect(button('Next: Finished').textContent).toMatch(/1m.*1 done.*Finished/);
+    await swipe('Next: Finished', 0, -50);
+    const sheet = document.querySelector('[role="dialog"]')!;
+    expect(sheet.textContent).toMatch(/Reading.*Oldest.*Recent.*Later/);
+    expect(sheet.textContent).not.toMatch(/Finished|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
     await swipe('Next done session', 0, -50);
     expect(document.body.textContent).toContain('Finished');
     expect(document.body.textContent).not.toContain('Busy');
     expect(rotation.select).not.toHaveBeenCalled();
+    rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
     await click('Finished');
     expect(rotation.select).toHaveBeenCalledWith('Finished');
-    await swipe('Next: Oldest', 0, -50);
+    expect(button('Next: Reading').textContent).toMatch(/25m.*3 waiting.*Reading/);
+    await swipe('Next: Reading', 0, -50);
     await click('New…');
     expect(launcher).toHaveBeenCalledOnce();
   });
@@ -769,18 +772,18 @@ describe('session rotation', () => {
       });
     }
     await render(RotationRail);
-    expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);
+    expect(document.body.textContent).toMatch(/Done.*Finished.*Waiting.*Root/);
     expect(document.body.textContent).not.toMatch(/Working|Parked|Drafts/);
     button('Root').focus();
     const press = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     press('ArrowDown');
     expect(document.activeElement).toBe(button('scout'));
     press('End');
-    expect(document.activeElement).toBe(button('Finished'));
-    press('ArrowUp');
     expect(document.activeElement).toBe(button('worker'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(button('scout'));
     press('Home');
-    expect(document.activeElement).toBe(button('Root'));
+    expect(document.activeElement).toBe(button('Finished'));
     expect(rotation.select).not.toHaveBeenCalled();
     await click('worker');
     expect(sessionRegistry.getSelectedSubagentPath('Root')).toEqual(['worker']);
@@ -903,11 +906,11 @@ describe('session rotation', () => {
     sessionRegistry.goHome();
     await render();
     expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
-    expect(button('Next: Review').textContent).toContain('1 waiting');
+    expect(button('Next: Finished').textContent).toContain('1 done');
     expect(button('Live overview').textContent).toContain('1');
     await swipe('Next done session', 0, -50);
     expect(document.body.textContent).toContain('Finished');
-    await swipe('Next: Review', 0, -50);
+    await swipe('Next: Finished', 0, -50);
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
     expect(rotation.select).not.toHaveBeenCalled();
     await click('Dismiss');

@@ -90,8 +90,8 @@ describe('session rotation', () => {
     await rotation.action('Alice', { op: 'park', sessionId: 'b', park: { kind: 'manual' } });
     const { rotation: after } = await fixture();
     const snapshot = await after.snapshot('Alice');
-    expect(snapshot.rows.map((x) => x.sessionId)).toEqual(['c', 'b', 'a']);
-    expect(snapshot.rows[1].park).toEqual({ kind: 'manual' });
+    expect(snapshot.rows.map((x) => x.sessionId)).toEqual(['a', 'c', 'b']);
+    expect(snapshot.rows[2].park).toEqual({ kind: 'manual' });
     expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
     await expect(after.action('Bob', { op: 'lock', sessionId: 'a', locked: true })).rejects.toThrow();
   });

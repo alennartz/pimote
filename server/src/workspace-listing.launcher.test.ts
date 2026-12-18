@@ -202,7 +202,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     }
   });
 
-  it('puts frequent use today above stale done work, but a busy week ago below one session today', async () => {
+  it('puts frequent use today above stale waiting work, but a busy week ago below one session today', async () => {
     const today = new Date().toISOString();
     const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const service = new WorkspaceListing(
@@ -224,7 +224,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
         { workspacePath: '/w/done', sessionId: 'done', phase: 'done', since: 1 },
       ],
     });
-    expect(hits.workspaceOrder).toEqual(['/w/waiting', '/w/busy', '/w/done', '/w/once', '/w/past']);
+    expect(hits.workspaceOrder).toEqual(['/w/done', '/w/busy', '/w/waiting', '/w/once', '/w/past']);
   });
 
   it('ranks parked work below working but above ordinary history for both workspaces and sessions', async () => {
@@ -244,8 +244,8 @@ describe('WorkspaceListing.searchLauncher contract', () => {
       }),
     );
     const hits = await service.searchLauncher({ query: '', context: rows });
-    expect(hits.sessions.map((hit) => hit.sessionId)).toEqual(['s5', 's4', 's3', 's2', 's6', 's1', 'history']);
-    expect(hits.sessions[0].phase).toBe('waiting');
+    expect(hits.sessions.map((hit) => hit.sessionId)).toEqual(['s3', 's5', 's4', 's2', 's6', 's1', 'history']);
+    expect(hits.sessions[0].phase).toBe('done');
     expect(hits.workspaceOrder?.[0]).toBe('/w/0');
     expect(hits.workspaceOrder?.slice(-3)).toEqual(['/w/6', '/w/1', '/w/history']);
   });

@@ -7,6 +7,7 @@ import { rotation } from '#lib/stores/rotation.svelte.js';
 
 import type { MenuAnchor } from './rotation-gesture.js';
 
+export const queuePhases = ['done', 'waiting', 'draft'] as const;
 export type Group = RotationPhase | 'parked';
 export const groupColor: Record<Group, string> = {
   waiting: 'text-status-reconnecting',

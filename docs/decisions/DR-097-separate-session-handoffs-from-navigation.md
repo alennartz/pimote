@@ -10,7 +10,7 @@ An idle agent may have asked a question in prose, returned a result for review, 
 
 ## Decision
 
-Record handoffs against root session identities. Default to Waiting after work unless the agent explicitly declares completion and settles. Keep the user's park and lock choices outside that shared state. Order Waiting before Done by handoff time rather than rearranging profile order. Only attribute advancement to a contribution when Pi takes it, and let the web client decide whether the originating view can still yield.
+Record handoffs against root session identities. Default to Waiting after work unless the agent explicitly declares completion and settles. Keep the user's park and lock choices outside that shared state. Put Done before Waiting and order each group by handoff time rather than rearranging profile order. Only attribute advancement to a contribution when Pi takes it, and let the web client decide whether the originating view can still yield.
 
 Keep task retirement separate from declaration. A whole-task decision names the scope reviewed, including detached sessions. Revalidate that scope under admission rather than interpreting a session archive as permission to remove a checkout when it happens to be the last one.
 
