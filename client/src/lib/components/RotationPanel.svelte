@@ -39,6 +39,11 @@
 
   function navigateActions(event: KeyboardEvent & { currentTarget: HTMLElement }) {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
     const index = buttons.findIndex((button) => button === event.target);

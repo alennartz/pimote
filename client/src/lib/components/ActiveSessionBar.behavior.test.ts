@@ -783,7 +783,7 @@ describe('session rotation', () => {
     expect(desktopPanes.widths.left).toBe(fullWidth);
   });
 
-  it('moves focus from the composer through the queue and back without changing the draft or session', async () => {
+  it.each(['Escape', 'ArrowLeft'])('returns from session actions with %s without changing the draft or session', async (back) => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 4);
     add('Recent', 'waiting', 1);
@@ -815,7 +815,7 @@ describe('session rotation', () => {
     expect(document.activeElement).toBe(button('Park session…', menu));
     press('ArrowUp');
     expect(document.activeElement).toBe(button('Schedule follow-up', menu));
-    press('Escape');
+    press(back);
     await vi.waitFor(() => expect(menu.isConnected).toBe(false));
     expect(document.activeElement).toBe(button('Recent'));
     press('Tab');
