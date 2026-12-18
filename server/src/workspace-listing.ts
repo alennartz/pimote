@@ -25,7 +25,7 @@ import type {
 } from '../../shared/dist/index.js';
 import { randomUUID } from 'node:crypto';
 import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
-import { launcherRanking, launcherResponse, launcherTaskRank } from './workspace-launcher.js';
+import { launcherRanking, launcherResponse, launcherSessionWeight, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
 import { rankTaskIndex } from './task-index.js';
 import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
@@ -185,7 +185,8 @@ interface SessionSearchEntry {
 
 export interface SessionMetadata {
   readonly lastActivity: number;
-  readonly unarchivedCount: number;
+  readonly launcherActivity: { readonly weight: number; readonly measuredAt: number };
+  readonly unarchivedSessions: ReadonlyArray<SessionSearchEntry>;
   readonly sessions: ReadonlyArray<SessionSearchEntry>;
 }
 
@@ -215,23 +216,30 @@ interface ConnectionPin {
 const METADATA_TTL_MS = 30_000;
 const ORPHAN_PIN_TTL_MS = 30 * 60_000;
 
-function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, archivedLookup: (path: string) => boolean): ReadonlyMap<string, SessionMetadata> {
+function projectMetadata(
+  summaries: ReadonlyMap<string, Array<SessionSummary>>,
+  archivedLookup: (path: string) => boolean,
+  measuredAt: number,
+): ReadonlyMap<string, SessionMetadata> {
   return new Map(
     Array.from(summaries, ([path, sessions]) => {
       let lastActivity = 0;
-      let unarchivedCount = 0;
+      let weight = 0;
+      const unarchivedSessions: Array<SessionSearchEntry> = [];
       const entries = sessions.map((summary) => {
         const nameLower = (summary.name ?? '').toLowerCase();
         const firstMessageLower = summary.firstMessage.toLowerCase();
         const archived = archivedLookup(summary.path);
         const modified = summary.modified.getTime();
         lastActivity = Math.max(lastActivity, modified);
+        weight += launcherSessionWeight(modified, archived, measuredAt);
+        const entry = { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
         if (!archived) {
-          unarchivedCount++;
+          unarchivedSessions.push(entry);
         }
-        return { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
+        return entry;
       });
-      return [path, { lastActivity, unarchivedCount, sessions: entries }];
+      return [path, { lastActivity, launcherActivity: { weight, measuredAt }, unarchivedSessions, sessions: entries }];
     }),
   );
 }
@@ -589,7 +597,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         }
         return workspaceKey(row, 'primary' in row ? launcherTaskRank(row, query, rank) : rank, activity(row.path));
       };
-      const counts = (path: string) => (query ? {} : { unarchivedSessionCount: metadata.get(path)?.unarchivedCount ?? 0 });
+      const counts = (path: string) => (query ? {} : { unarchivedSessionCount: metadata.get(path)?.unarchivedSessions.length ?? 0 });
       if (scope === 'all' && includeArchived && !req.taskCapableOnly) {
         const retired = eligibleTasks.filter((task) => task.state === 'archived');
         archivedTasks = rankLauncherMatches(retired, scoreTask, limit, order).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
@@ -634,10 +642,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         }
         const workspaceName = workspaceDisplayName(row);
         const ownerMatched = 'primary' in row ? scoreTask(row) > 0 : workspaceName.toLowerCase().includes(query);
-        for (const session of workspaceMeta.sessions) {
-          if (!includeArchived && session.archived) {
-            continue;
-          }
+        for (const session of includeArchived ? workspaceMeta.sessions : workspaceMeta.unarchivedSessions) {
           const rank = query ? nameRank(session.nameLower, query) || Number(session.firstMessageLower.includes(query)) : 0;
           if (query && !rank && !ownerMatched) {
             continue;
@@ -712,7 +717,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       const summaries = await this.deps.sessionSummaries.listMany(paths);
       const sessionPaths = [...summaries.values()].flatMap((list) => list.map((session) => session.path));
       const archived = this.deps.archivedLookup(sessionPaths);
-      const projected = projectMetadata(summaries, (path) => archived.get(path) === true);
+      const projected = projectMetadata(summaries, (path) => archived.get(path) === true, Date.now());
       if (full) {
         this.metadata = projected;
       } else {

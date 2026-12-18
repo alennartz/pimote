@@ -152,10 +152,10 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect((await service.searchLauncher({ query: '', context: [...context], scope: 'workspaces' })).workspaceOrder?.slice(0, 3)).toEqual([task.path, primary, '/w/waiting']);
   });
 
-  it('ranks both kinds of workspace by recent session frequency even after archiving, without exposing archived sessions', async () => {
+  it('gives archived sessions half weight in both kinds of workspace without exposing them', async () => {
     const task: TaskWorkspace = { id: 't', primary: '/w/app', path: '/tasks/t', name: 'Fix', createdAt: 1, state: 'active', checkouts: [] };
     const recent = new Date().toISOString();
-    const archived = ['a1', 'a2', 'a3', 'a4', 'a5'];
+    const archived = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
     const service = new WorkspaceListing({
       ...fakeDeps({
         rows: [row('/w/app'), row('/w/old'), row('/w/retired'), row('/w/busy')],
@@ -171,10 +171,35 @@ describe('WorkspaceListing.searchLauncher contract', () => {
       listTasks: () => [task],
     });
     const hits = await service.searchLauncher({ query: '' });
-    expect(hits.workspaceOrder).toEqual(['/w/retired', '/w/busy', task.path, '/w/app', '/w/old']);
+    expect(hits.workspaceOrder).toEqual(['/w/busy', '/w/retired', task.path, '/w/app', '/w/old']);
     expect(hits.tasks).toMatchObject([{ unarchivedSessionCount: 2 }]);
-    expect(hits.workspaces[0].unarchivedSessionCount).toBe(0);
+    expect(hits.workspaces.find((workspace) => workspace.path === '/w/retired')?.unarchivedSessionCount).toBe(0);
     expect(hits.sessions.some((hit) => hit.archived)).toBe(false);
+  });
+
+  it('halves each session’s weight every six hours and ages cached activity against favorites', async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const hour = 3_600_000;
+      const pair = (age: number) => ['a', 'b'].map((id) => summary(id + age, new Date(now - age * hour).toISOString()));
+      const service = new WorkspaceListing(
+        fakeDeps({
+          rows: [row('/w/favorite', { favorite: true }), row('/w/now'), row('/w/five'), row('/w/seven')],
+          summaries: {
+            '/w/now': [summary('now', new Date(now).toISOString())],
+            '/w/five': pair(5),
+            '/w/seven': pair(7),
+          },
+        }),
+      );
+      const order = async () => (await service.searchLauncher({ query: '' })).workspaceOrder;
+      expect(await order()).toEqual(['/w/five', '/w/now', '/w/seven', '/w/favorite']);
+      vi.setSystemTime(now + 24 * hour);
+      expect(await order()).toEqual(['/w/favorite', '/w/five', '/w/now', '/w/seven']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('puts frequent use today above stale done work, but a busy week ago below one session today', async () => {
@@ -464,7 +489,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     await warm(service);
 
     const empty = await service.searchLauncher({ query: '' });
-    expect(empty.workspaces.map((f) => f.path)).toEqual(['/w/my-pimote-tools', '/w/pimote', '/w/zeta']);
+    expect(empty.workspaces.map((f) => f.path)).toEqual(['/w/my-pimote-tools', '/w/zeta', '/w/pimote']);
     expect(empty.sessions.map((s) => s.sessionId)).toEqual(['s-latest', 's-msg-newer', 's-name-older']);
 
     // Non-empty workspace query: display-name prefix match ('pimote') beats substring match ('my-pimote-tools').

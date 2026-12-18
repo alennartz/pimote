@@ -18,6 +18,26 @@ export function launcherResponse({ workspaces, tasks, sessions, archivedTasks }:
   };
 }
 
+const HALF_LIFE_MS = 6 * 60 * 60 * 1000;
+
+function decay(since: number, now: number): number {
+  return 2 ** (-Math.max(0, now - since) / HALF_LIFE_MS);
+}
+
+export function launcherSessionWeight(modified: number, archived: boolean, now: number): number {
+  return (archived ? 0.5 : 1) * decay(modified, now);
+}
+
+function activityScore(metadata: SessionMetadata | undefined, now: number): number {
+  if (!metadata) {
+    return 0;
+  }
+  // Exponential decay applies equally to the sum and to each individual session.
+  const { weight, measuredAt } = metadata.launcherActivity;
+  const total = weight * decay(measuredAt, now);
+  return (75 * total) / (1 + total);
+}
+
 // A waiting favorite with maximum activity can reach 181.
 const priority = { current: 200, parent: 190, waiting: 90, done: 60, draft: 36, working: 24, parked: 10 };
 
@@ -28,19 +48,6 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
   const byPath = new Map<string, number>();
   for (const { workspacePath, phase } of context) {
     byPath.set(workspacePath, Math.max(byPath.get(workspacePath) ?? -Infinity, priority[phase]));
-  }
-
-  const ageDays = (timestamp: number) => Math.max(0, now - timestamp) / 86_400_000;
-
-  function activityScore(activity: number, metadata: SessionMetadata | undefined): number {
-    // Each session's weight halves every two weeks, regardless of archive state.
-    let weightedCount = 0;
-    for (const { summary } of metadata?.sessions ?? []) {
-      weightedCount += 2 ** (-ageDays(summary.modified.getTime()) / 14);
-    }
-    const frequency = weightedCount / (2 + weightedCount);
-    const recency = activity ? 1 / (1 + ageDays(activity) / 3) : 0;
-    return 18 * recency + 12 * frequency + 45 * recency * frequency;
   }
 
   function workspace(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined): OrderKey {
@@ -57,7 +64,7 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
 
     const sibling = task && row.primary === (parent ?? current);
     const unavailable = !task && (row.archived || row.missing);
-    const rank = (byPath.get(row.path) ?? 0) + activityScore(activity, metadata) + favorite * 16 + Number(sibling) * 12 - Number(unavailable) * 150;
+    const rank = (byPath.get(row.path) ?? 0) + activityScore(metadata, now) + favorite * 16 + Number(sibling) * 12 - Number(unavailable) * 150;
     return { ...key, rank };
   }
 
