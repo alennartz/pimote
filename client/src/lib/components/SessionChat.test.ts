@@ -97,7 +97,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-it('offers only the current desktop alternate and never reinterprets its shortcut', async () => {
+it('uses Ctrl or Command+Enter for the current alternate delivery as the agent starts', async () => {
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
   const field = await draftIn(target, 'Context first');
@@ -124,14 +124,17 @@ it('offers only the current desktop alternate and never reinterprets its shortcu
   button(target, 'Message delivery options')!.click();
   await tick();
   expect(button(document, 'With next message')).toBeUndefined();
-  expect(button(document, 'Follow up')?.getAttribute('aria-keyshortcuts')).toBe('Alt+Enter');
-  key(field, { ctrlKey: true });
-  key(field, { metaKey: true });
+  expect(button(document, 'Follow up')?.getAttribute('aria-keyshortcuts')).toBe('Control+Enter Meta+Enter');
+  key(field, { altKey: true });
   await tick();
   expect(field.value).toBe('When done');
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'When done' }));
-  key(field, { altKey: true });
+  key(field, { ctrlKey: true });
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'When done', delivery: 'followUp' })));
+
+  await draftIn(target, 'One more thing');
+  key(field, { metaKey: true });
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One more thing', delivery: 'followUp' })));
 
   await draftIn(target, 'Immediately');
   key(field);
@@ -182,7 +185,7 @@ it.each([
   expect(field.value).toBe('');
 
   await draftIn(target, `  ${message}`);
-  key(field, { altKey: true });
+  key(field, { ctrlKey: true });
   await vi.waitFor(() => expect(field.value).toBe(''));
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message, delivery: 'followUp' }));
 });
@@ -198,7 +201,7 @@ it('keeps follow-up delivery unavailable for action commands, unknown commands, 
   for (const message of ['/tree', '/skill:action', '/skill:unknown', '!pwd']) {
     const field = await draftIn(target, message);
     expect(button(target, 'Message delivery options')).toBeUndefined();
-    key(field, { altKey: true });
+    key(field, { ctrlKey: true });
     await tick();
     expect(field.value).toBe(message);
   }

@@ -214,9 +214,9 @@
             onclick={submitAlternate}
             {disabled}
             aria-label={alternateLabel}
-            aria-keyshortcuts={alternate === 'followUp' ? 'Alt+Enter' : 'Control+Enter Meta+Enter'}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
           >
-            {alternateLabel}<kbd class="text-muted-foreground text-xs" aria-hidden="true">{alternate === 'followUp' ? 'Alt/Option+Enter' : 'Ctrl/⌘+Enter'}</kbd>
+            {alternateLabel}<kbd class="text-muted-foreground text-xs" aria-hidden="true">Ctrl/⌘+Enter</kbd>
           </button>
         </Popover.Content>
       </Popover.Root>

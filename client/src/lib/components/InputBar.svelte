@@ -942,10 +942,7 @@
     if (e.key === 'Enter' && e.isComposing) return;
     if (chatEnabled && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      const followUp = e.altKey && !e.ctrlKey && !e.metaKey;
-      const nextTurn = !e.altKey && e.ctrlKey !== e.metaKey;
-      if (followUp && delivery === 'followUp') void sendMessage(delivery);
-      if (nextTurn && delivery === 'nextTurn') void sendMessage(delivery);
+      if (!e.altKey && e.ctrlKey !== e.metaKey && delivery) void sendMessage(delivery);
       return;
     }
 
