@@ -4,10 +4,11 @@ import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { ChangeHistoryPreviewDetails } from '../../../shared/dist/index.js';
+import type { ChangeHistoryPreviewDetails, ChangeQuoteRef } from '../../../shared/dist/index.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { runRecorderGit, runRecorderGitPreview } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
+import { matchingWorktreePaths } from './git.js';
 import type { Checkout, GitObservation, OmittedFile } from './git.js';
 import type { BranchCounts, ChangeHistory, ChangePoint } from './log.js';
 import type { SessionChangeRecorder } from './recorder.js';
@@ -489,18 +490,23 @@ async function availableTrees(trees: ReadonlyArray<string>, verify: VerifyTrees)
   return available;
 }
 
-async function singlePathTree(run: GitRun, tree: string, path: string): Promise<string> {
-  const records = (await run(['ls-tree', '-z', '--full-tree', tree, '--', path])).toString('utf8').split('\0').filter(Boolean);
-  let entry: { mode: string; type: string; id: string } | undefined;
+async function treeEntries(run: GitRun, tree: string, paths: ReadonlySet<string>) {
+  const records = (await run(['ls-tree', '-z', '--full-tree', tree, '--', ...paths])).toString('utf8').split('\0').filter(Boolean);
+  const entries = new Map<string, { mode: string; type: string; id: string }>();
   for (const record of records) {
     const match = /^(\d+) (blob|tree|commit) ([0-9a-f]+)\t([\s\S]*)$/.exec(record);
     if (!match) {
       throw new Error('Invalid Git tree record');
     }
-    if (match[4] === path && match[2] !== 'tree') {
-      entry = { mode: match[1], type: match[2], id: match[3] };
+    if (paths.has(match[4]) && match[2] !== 'tree') {
+      entries.set(match[4], { mode: match[1], type: match[2], id: match[3] });
     }
   }
+  return entries;
+}
+
+async function singlePathTree(run: GitRun, tree: string, path: string): Promise<string> {
+  let entry = (await treeEntries(run, tree, new Set([path]))).get(path);
   if (!entry) {
     return (await run(['mktree', '-z', '--missing'], Buffer.alloc(0))).toString('utf8').trim();
   }
@@ -905,6 +911,51 @@ export class ChangeHistoryReview {
       throw new RangeError('Unknown comparison file');
     }
     return result;
+  }
+
+  /** Resolve opaque file keys against the exact recorded comparisons before
+   * consulting disk. Neither client paths nor a decoded key are trusted. */
+  async unchangedQuotes(history: ChangeHistory, checkout: Checkout, quotes: ReadonlyArray<ChangeQuoteRef>): Promise<Array<ChangeQuoteRef>> {
+    const latest = history.points.at(-1);
+    const after = latest?.observations[checkout.id];
+    if (!latest || after?.kind !== 'available') {
+      return [];
+    }
+    return withGit(
+      checkout,
+      async (run, _preview, verify) => {
+        const files = new Map<ChangeQuoteRef, ChangeFile>();
+        for (const from of new Set(quotes.map((quote) => quote.from))) {
+          const first = history.points.find((item) => item.id === from);
+          if (!first || first === latest) {
+            continue;
+          }
+          const comparison = await this.compareWithGit(history, checkout, first, latest, run, verify, false);
+          if (comparison.kind !== 'available') {
+            continue;
+          }
+          for (const quote of quotes) {
+            if (quote.from === from) {
+              const file = comparison.files.find((item) => item.key === quote.fileKey);
+              if (file?.content === 'text') {
+                files.set(quote, file);
+              }
+            }
+          }
+        }
+        if (!files.size) {
+          return [];
+        }
+        const paths = new Set([...files.values()].flatMap((file) => (file.oldPath ? [file.oldPath, file.path] : [file.path])));
+        const recorded = await treeEntries(run, after.tree, paths);
+        const matches = await matchingWorktreePaths(checkout, paths, recorded);
+        return [...files].flatMap(([quote, file]) => {
+          const present = recorded.has(file.path) === (file.status !== 'deleted');
+          return present && matches.has(file.path) && (!file.oldPath || matches.has(file.oldPath)) ? [quote] : [];
+        });
+      },
+      this.verifiedTrees,
+    );
   }
 
   private async adjacent(

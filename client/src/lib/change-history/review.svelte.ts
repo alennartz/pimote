@@ -24,6 +24,7 @@ export interface ReviewState {
   sessionId: string;
   historyId: string;
   history: ChangeHistoryData | null;
+  revision: ChangeHistoryRevision | undefined;
   repoIds: ReadonlyArray<string>;
   mode: 'summary' | 'seek' | 'range';
   from: number | null;
@@ -32,7 +33,6 @@ export interface ReviewState {
   comparison: Comparison | null;
   selectedFile: ReviewFile | null;
   patch: ChangeHistoryPatch | null;
-  summaryPane: 'files' | 'patch';
   loading: boolean;
   comparing: boolean;
   patchLoading: boolean;
@@ -47,7 +47,6 @@ export interface ReviewSnapshot {
   from: number | null;
   to: number | null;
   selectedFile: ReviewFile | null;
-  summaryPane: ReviewState['summaryPane'];
 }
 
 function initialState(target: ReviewTarget): ReviewState {
@@ -55,6 +54,7 @@ function initialState(target: ReviewTarget): ReviewState {
     sessionId: target.sessionId,
     historyId: target.historyId,
     history: null,
+    revision: undefined,
     repoIds: [],
     mode: 'summary',
     from: null,
@@ -63,7 +63,6 @@ function initialState(target: ReviewTarget): ReviewState {
     comparison: null,
     selectedFile: null,
     patch: null,
-    summaryPane: 'patch',
     loading: false,
     comparing: false,
     patchLoading: false,
@@ -133,7 +132,7 @@ export class ChangeHistoryReview {
   }
 
   capture(): ReviewSnapshot {
-    const { sessionId, historyId, repoIds, mode, from, to, selectedFile, summaryPane } = this.state;
+    const { sessionId, historyId, repoIds, mode, from, to, selectedFile } = this.state;
     return {
       sessionId,
       historyId,
@@ -142,7 +141,6 @@ export class ChangeHistoryReview {
       from,
       to,
       selectedFile: selectedFile ? { ...selectedFile } : null,
-      summaryPane,
     };
   }
 
@@ -161,15 +159,10 @@ export class ChangeHistoryReview {
     this.state.from = snapshot.from;
     this.state.to = snapshot.to;
     this.state.selectedFile = snapshot.selectedFile ? { ...snapshot.selectedFile } : null;
-    this.state.summaryPane = snapshot.summaryPane;
     if (history) {
       this.updateProjection();
       void this.loadComparison();
     }
-  }
-
-  setSummaryPane(pane: ReviewState['summaryPane']): void {
-    this.state.summaryPane = pane;
   }
 
   async setConnectionState(connected: boolean): Promise<void> {
@@ -274,6 +267,7 @@ export class ChangeHistoryReview {
     this.revision = update.revision;
     this.history = update.history;
     this.state.history = update.history;
+    this.state.revision = update.revision;
   }
 
   private bundledComparison(update: HistoryUpdate, ids: ReadonlyArray<string>, bundledIds: ReadonlyArray<string> | null): Comparison | undefined {
@@ -345,65 +339,63 @@ export class ChangeHistoryReview {
   }
 
   async seek(pointId: number): Promise<void> {
-    const { history, projection, mode } = this.state;
-    if (!history || !projection || this.disposed) {
+    if (this.state.mode === 'range' && this.state.from !== null) {
+      await this.compareRange(this.state.from, pointId);
+    } else {
+      await this.seekChange(pointId);
+    }
+  }
+
+  async seekChange(pointId: number): Promise<void> {
+    const stop = this.state.projection?.stops.find((item) => item.point.id === pointId);
+    if (stop) {
+      await this.selectRange('seek', stop.from, pointId);
+    }
+  }
+
+  async compareRange(from: number, to: number): Promise<void> {
+    const points = this.state.history?.points;
+    if (points?.some((point) => point.id === from) && points.some((point) => point.id === to)) {
+      await this.selectRange('range', from, to);
+    }
+  }
+
+  private async selectRange(mode: ReviewState['mode'], from: number, to: number): Promise<void> {
+    const state = this.state;
+    if (this.disposed || (state.mode === mode && state.from === from && state.to === to && (state.comparing || state.comparison))) {
       return;
     }
-    if (mode !== 'range') {
-      const stop = projection.stops.find((item) => item.point.id === pointId);
-      if (!stop) {
-        return;
-      }
-      if (mode === 'seek' && this.state.from === stop.from && this.state.to === stop.point.id && (this.state.comparing || this.state.comparison)) {
-        return;
-      }
-      this.state.mode = 'seek';
-      this.state.from = stop.from;
-      this.state.to = stop.point.id;
-    } else {
-      if (!history.points.some((point) => point.id === pointId)) {
-        return;
-      }
-      if (this.state.to === pointId && (this.state.comparing || this.state.comparison)) {
-        return;
-      }
-      this.state.to = pointId;
-    }
+    Object.assign(state, { mode, from, to });
     await this.loadComparison();
+  }
+
+  async previewComparison(mode: ReviewState['mode'], from: number, to: number): Promise<Comparison | null> {
+    if (!this.connected || this.disposed) {
+      return null;
+    }
+    const { sessionId, historyId, projection, repoIds } = this.state;
+    return this.reads.comparison({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: comparisonRepoIds(projection, mode, from, to, repoIds) }, repoIds);
   }
 
   async pinRange(): Promise<void> {
     if (this.state.mode !== 'seek' || this.state.to === null || this.disposed) {
       return;
     }
-    this.state.mode = 'range';
-    this.state.from = this.state.to;
-    await this.loadComparison();
+    await this.compareRange(this.state.to, this.state.to);
   }
 
   async startAtBaseline(): Promise<void> {
-    if (this.state.mode !== 'range' || !this.state.projection?.baseline || this.disposed) {
+    if (this.state.mode !== 'range' || this.state.to === null || !this.state.projection?.baseline || this.disposed) {
       return;
     }
-    this.state.from = this.state.projection.baseline.id;
-    await this.loadComparison();
+    await this.compareRange(this.state.projection.baseline.id, this.state.to);
   }
 
   async endAtLatest(): Promise<void> {
-    if (this.state.mode !== 'range' || !this.state.projection?.latest || this.disposed) {
+    if (this.state.mode !== 'range' || this.state.from === null || !this.state.projection?.latest || this.disposed) {
       return;
     }
-    this.state.to = this.state.projection.latest.id;
-    await this.loadComparison();
-  }
-
-  async browseChanges(): Promise<void> {
-    if (!this.state.projection || this.disposed) {
-      return;
-    }
-    this.state.mode = 'seek';
-    this.updateEndpoints();
-    await this.loadComparison();
+    await this.compareRange(this.state.from, this.state.projection.latest.id);
   }
 
   async selectFile(repoId: string, fileKey: string): Promise<void> {

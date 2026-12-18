@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import type { ChangeHistoryFile, ChangeHistoryPatch } from '@pimote/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import PatchContent from './PatchContent.svelte';
+import type { ReviewFeedback } from './feedback.js';
+import { PatchDraft } from './patch-draft.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -11,7 +13,10 @@ const textPatch: ChangeHistoryPatch = {
   patch: 'diff --git a/file b/file\nindex abc..def 100644\n--- a/file\n+++ b/file\n@@ -7,2 +9,3 @@\n shared\n-old\n+new\n+extra\n@@ -30 +40 @@\n-last\n+final\n',
 };
 
-async function render(patch: ChangeHistoryPatch, props: { mode?: 'split' | 'unified'; beforeLabel?: string; afterLabel?: string; file?: ChangeHistoryFile } = {}) {
+async function render(
+  patch: ChangeHistoryPatch,
+  props: { mode?: 'split' | 'unified'; beforeLabel?: string; afterLabel?: string; file?: ChangeHistoryFile; feedback?: ReviewFeedback } = {},
+) {
   const target = document.createElement('div');
   document.body.append(target);
   component = mount(PatchContent, { target, props: { patch, ...props } });
@@ -40,15 +45,18 @@ describe('PatchContent', () => {
     expect(target.textContent).not.toContain('index abc');
     expect(target.textContent).not.toContain('--- a/file');
     expect(target.textContent).not.toContain('+++ b/file');
-    expect(target.textContent).toContain('Changed hunks only');
+    expect(target.textContent).not.toContain('Changed hunks only');
+    expect(target.querySelector('button')).toBeNull();
     expect(target.querySelector('[aria-label="Unshown lines between hunks"]')).not.toBeNull();
   });
 
-  it('labels both snapshots in the unified heading', async () => {
-    const target = await render(textPatch, { mode: 'unified', beforeLabel: 'Snapshot 12 · 10:30', afterLabel: 'Snapshot 18 · 10:45' });
-    const heading = target.querySelector('thead');
-    expect(heading?.textContent).toContain('Before: Snapshot 12 · 10:30');
-    expect(heading?.textContent).toContain('After: Snapshot 18 · 10:45');
+  it('keeps unified patches compact without repeating range and file details', async () => {
+    const target = await render(textPatch, {
+      beforeLabel: 'Snapshot 12',
+      afterLabel: 'Snapshot 18',
+      file: { key: 'f', path: 'f', status: 'modified', content: 'text', added: 2, removed: 1, beforeSize: 1024, afterSize: 2048 },
+    });
+    expect(target.textContent).not.toMatch(/Snapshot|1 KB|2 KB/);
   });
 
   it.each([
@@ -93,12 +101,14 @@ describe('PatchContent', () => {
     expect(extra?.querySelector('[aria-label="After line 11"]')).not.toBeNull();
   });
 
-  it('escapes source and snapshot labels and shows no-newline notices', async () => {
+  it('escapes highlighted source and snapshot labels and shows no-newline notices', async () => {
+    const source = 'const snippet = "<img src=x onerror=alert(1)>";';
     const target = await render(
-      { kind: 'text', patch: '@@ -0,0 +1 @@\n+<img src=x onerror=alert(1)>\n\\ No newline at end of file\n' },
-      { afterLabel: '<script>alert(1)</script>' },
+      { kind: 'text', patch: `@@ -0,0 +1 @@\n+${source}\n\\ No newline at end of file\n` },
+      { mode: 'split', afterLabel: '<script>alert(1)</script>', file: { key: 'f', path: 'f.ts', status: 'added', content: 'text', added: 1, removed: 0 } },
     );
-    expect(target.querySelector('code')?.textContent).toBe('<img src=x onerror=alert(1)>');
+    await vi.waitFor(() => expect(target.querySelector('code span')).not.toBeNull());
+    expect(target.querySelector('code')?.textContent).toBe(source);
     expect(target.querySelector('thead')?.textContent).toContain('<script>alert(1)</script>');
     expect(target.querySelector('img, script')).toBeNull();
     expect(target.textContent).toContain('No newline at end of file');
@@ -132,16 +142,111 @@ describe('PatchContent', () => {
     expect(target.querySelector('code')).toBeNull();
   });
 
-  it('virtualizes large patches so only a bounded window of rows mounts', async () => {
+  it('virtualizes large patches without limiting a hunk quote to the rendered window', async () => {
     const lines = Array.from({ length: 600 }, (_, i) => `+line ${i + 1}`);
     const largePatch: ChangeHistoryPatch = {
       kind: 'text',
       patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join('\n')}\n`,
     };
-    const target = await render(largePatch, { mode: 'unified' });
+    const feedback = makeFeedback();
+    const target = await render(largePatch, { feedback });
     const renderedRows = target.querySelectorAll('tbody tr:not(.virtual-spacer)');
     expect(renderedRows.length).toBeGreaterThan(0);
     expect(renderedRows.length).toBeLessThan(200);
     expect(target.querySelector('code')?.textContent).toBe('line 1');
+    await click('Quote hunk');
+    await typeNote('Check all these lines.');
+    await click('Add to reply');
+    expect(feedback.add.mock.calls[0][0]).toHaveLength(600);
+    expect(feedback.add.mock.calls[0][0].at(-1)?.text).toBe('line 600');
+  });
+});
+
+function makeFeedback() {
+  return { canQuote: true, draft: new PatchDraft(), count: 0, selectionKey: 'snapshot 1', add: vi.fn<ReviewFeedback['add']>(), openReply: vi.fn() };
+}
+
+async function click(label: string) {
+  const button = [...document.querySelectorAll('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent.trim()) === label);
+  expect(button, label).toBeDefined();
+  button!.click();
+  await tick();
+}
+
+async function typeNote(value: string) {
+  const textarea = document.querySelector('textarea')!;
+  textarea.value = value;
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+}
+
+describe('Quoting a diff', () => {
+  it.each(['unified', 'split'] as const)('extends a %s selection backwards without changing the note or patch order', async (mode) => {
+    const feedback = makeFeedback();
+    const target = await render(textPatch, { feedback, mode });
+    await click('Quote line 11');
+    expect(target.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true);
+    await typeNote('Why remove this?');
+    await click('Quote old line 8');
+    expect(target.querySelectorAll('button[aria-pressed=true]')).toHaveLength(3);
+    expect(target.querySelector('form')?.textContent).toContain('Old L8 → L10–11');
+    expect(feedback.add).not.toHaveBeenCalled();
+    await click('Add to reply');
+    expect(feedback.add.mock.calls[0][0].map((line) => line.text)).toEqual(['old', 'new', 'extra']);
+    expect(feedback.add.mock.calls[0][1]).toBe('Why remove this?');
+    expect(feedback.openReply).not.toHaveBeenCalled();
+    expect(target.querySelector('textarea')).toBeNull();
+    expect(target.querySelector('button[aria-pressed=true]')).toBeNull();
+  });
+
+  it('starts a new selection across a hunk gap and supports keyboard submission and retry', async () => {
+    const feedback = makeFeedback();
+    feedback.add.mockReturnValueOnce('Reply unavailable');
+    const target = await render(textPatch, { feedback });
+    await click('Quote line 9');
+    await click('Quote old line 30');
+    expect(target.querySelector('form')?.textContent).toContain('Old L30');
+    await typeNote('Keep this.');
+    const textarea = target.querySelector('textarea')!;
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+    await tick();
+    expect(target.querySelector('[role=alert]')?.textContent).toBe('Reply unavailable');
+    expect(textarea.value).toBe('Keep this.');
+    await click('Add to reply');
+    expect(feedback.add.mock.calls[1][0].map((line) => line.text)).toEqual(['last']);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Quote old line 30');
+  });
+
+  it('keeps a note through a new snapshot, but requires selecting fresh lines before adding it', async () => {
+    const feedback = makeFeedback();
+    await render(textPatch, { feedback });
+    await click('Quote line 10');
+    await typeNote('Please update.');
+    await unmount(component!);
+    const latest = { ...feedback, selectionKey: 'snapshot 2' };
+    const target = await render({ kind: 'text', patch: '@@ -0,0 +10 @@\n+updated\n' }, { feedback: latest });
+    expect(target.querySelector('button[aria-pressed=true]')).toBeNull();
+    expect(target.querySelector('textarea')?.value).toBe('Please update.');
+    expect(target.textContent).not.toContain('Add to reply');
+    await click('Quote line 10');
+    await click('Add to reply');
+    expect(latest.add).toHaveBeenCalledWith([expect.objectContaining({ text: 'updated' })], 'Please update.');
+  });
+
+  it('lets the user reselect an existing quote and cancel without touching the reply', async () => {
+    const feedback = { ...makeFeedback(), replacing: { title: 'old.ts · L1', comment: 'Keep it', cancel: vi.fn() } };
+    const target = await render(textPatch, { feedback });
+    await click('Quote line 9');
+    expect(target.querySelector('textarea')?.value).toBe('Keep it');
+    expect(target.textContent).toContain('Update reply');
+    await click('Cancel quote');
+    expect(target.querySelector('textarea')).toBeNull();
+    expect(feedback.add).not.toHaveBeenCalled();
+  });
+
+  it('keeps historical patches read-only even when the user has a live reply', async () => {
+    const target = await render(textPatch, { feedback: { ...makeFeedback(), canQuote: false } });
+    expect(target.querySelector('button')).toBeNull();
+    expect(target.textContent).toContain('new');
   });
 });

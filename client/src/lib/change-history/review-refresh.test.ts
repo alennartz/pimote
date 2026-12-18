@@ -122,15 +122,18 @@ describe('revision-aware change review', () => {
     const refresh = review.refresh();
     await requested.promise;
     expect(review.state.comparison?.to).toBe(18);
+    expect(review.state.revision).toEqual(original);
     expect(review.state.projection?.latest?.id).toBe(18);
     pending.resolve({ id: 'error', success: false, error: 'Could not read patch' });
     await refresh;
     expect(review.state.patch).toEqual(previous);
     expect(review.state.error).toBe('Could not read patch');
+    expect(review.state.revision).toEqual(original);
     removed = true;
     await review.refresh();
     expect(review.state.projection?.latest?.id).toBe(19);
     expect(review.state.comparison?.repositories).toEqual([{ kind: 'unavailable', checkoutId: 'b' }]);
+    expect(review.state.revision).toEqual(next);
     expect(review.state.selectedFile).toBeNull();
     expect(review.state.patch).toBeNull();
     review.dispose();

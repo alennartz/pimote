@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { isPimoteCommandEnvelope, isTaskResult } from '../../shared/dist/index.js';
+import { isPimoteCommandEnvelope, isTaskResult, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
   PimoteSessionSurfaceCommand,
   TranscriptAttachment,
   ChatCommand,
+  ChangeQuoteRef,
   PimoteResponse,
   PimoteEvent,
   FullResyncEvent,
@@ -71,6 +72,7 @@ import type { SessionChangeRecorder } from './session-change-history/recorder.js
 import { ChangeHistoryReview } from './session-change-history/review.js';
 import { ChangeTranscriptReader, matchesSessionFile } from './session-change-history/transcript.js';
 import { readTimeline } from './session-change-history/timeline.js';
+import { checkChangeQuotes } from './session-change-history/quotes.js';
 import type { TranscriptSource } from './session-change-history/transcript.js';
 import { validateRootSessionId } from './session-change-history/log.js';
 import type { RepoIndex } from './repo-index.js';
@@ -121,7 +123,16 @@ function isSubagentCommand(command: PimoteCommand): command is SubagentCommand {
 
 type ChangeHistoryCommand = Extract<
   PimoteCommand,
-  { type: 'list_change_histories' | 'get_change_history_preview' | 'get_change_history' | 'compare_change_history' | 'get_change_patch' | 'get_change_transcript' }
+  {
+    type:
+      | 'list_change_histories'
+      | 'get_change_history_preview'
+      | 'get_change_history'
+      | 'compare_change_history'
+      | 'get_change_patch'
+      | 'get_change_transcript'
+      | 'check_change_quotes';
+  }
 >;
 
 function isNonemptyString(value: unknown): value is string {
@@ -148,6 +159,35 @@ function validHistoryRevision(value: unknown): boolean {
     typeof value.digest === 'string' &&
     /^[0-9a-f]{64}$/.test(value.digest)
   );
+}
+
+function validChangeQuote(quote: unknown): quote is ChangeQuoteRef {
+  return (
+    isRecord(quote) &&
+    Object.keys(quote).length === 6 &&
+    'historyId' in quote &&
+    isNonemptyString(quote.historyId) &&
+    'revision' in quote &&
+    validHistoryRevision(quote.revision) &&
+    'from' in quote &&
+    isPointId(quote.from) &&
+    'to' in quote &&
+    isPointId(quote.to) &&
+    'repoId' in quote &&
+    isNonemptyString(quote.repoId) &&
+    'fileKey' in quote &&
+    isNonemptyString(quote.fileKey)
+  );
+}
+
+function liveTranscriptSource(slot: ManagedSlot): TranscriptSource {
+  const manager = slot.session.sessionManager;
+  return {
+    rootSessionFile: slot.session.sessionFile,
+    liveLeafId: manager.getLeafId(),
+    liveBranchIds: manager.getBranch().map((entry) => entry.id),
+    liveChildBranchIds: (anchor) => (anchor.sessionFile ? slot.subagentHost?.readViewBranch(anchor.childPath, anchor.sessionId, anchor.sessionFile) : undefined),
+  };
 }
 
 function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
@@ -195,6 +235,12 @@ function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
     case 'get_change_patch':
       allowed = [...common, 'historyId', 'from', 'to', 'repoId', 'fileKey'];
       if (!isNonemptyString(command.historyId) || !isPointId(command.from) || !isPointId(command.to) || !isNonemptyString(command.repoId) || !isNonemptyString(command.fileKey)) {
+        return false;
+      }
+      break;
+    case 'check_change_quotes':
+      allowed = [...common, 'quotes'];
+      if (!Array.isArray(command.quotes) || command.quotes.length > MAX_DIFF_QUOTES || !command.quotes.every(validChangeQuote)) {
         return false;
       }
       break;
@@ -773,6 +819,7 @@ export class WsHandler {
         case 'get_change_history':
         case 'compare_change_history':
         case 'get_change_patch':
+        case 'check_change_quotes':
         case 'get_change_transcript': {
           try {
             if (!validChangeHistoryCommand(command)) {
@@ -2615,16 +2662,7 @@ export class WsHandler {
     validateRootSessionId(sessionId);
     const slot = this.sessionManager.getSession(sessionId);
     if (slot && slot.session.sessionId === sessionId) {
-      if (!includeTranscript) {
-        return { rootSessionFile: slot.session.sessionFile };
-      }
-      const manager = slot.session.sessionManager;
-      return {
-        rootSessionFile: slot.session.sessionFile,
-        liveLeafId: manager.getLeafId(),
-        liveBranchIds: manager.getBranch().map((entry) => entry.id),
-        liveChildBranchIds: (anchor) => (anchor.sessionFile ? slot.subagentHost?.readViewBranch(anchor.childPath, anchor.sessionId, anchor.sessionFile) : undefined),
-      };
+      return includeTranscript ? liveTranscriptSource(slot) : { rootSessionFile: slot.session.sessionFile };
     }
     const record = await this.findSessionRecord(sessionId);
     if (record && (await matchesSessionFile(record.sessionFilePath, sessionId))) {
@@ -2644,6 +2682,35 @@ export class WsHandler {
     const review = this.changeHistoryReview;
     if (!recorder || !review) {
       throw new Error('Change history is unavailable');
+    }
+    if (command.type === 'check_change_quotes') {
+      const { sessionId, quotes } = command;
+      const stale = { stale: quotes.map((_, index) => index) };
+      const slot = this.sessionManager.getSession(sessionId);
+      const file = slot?.session.sessionFile;
+      if (
+        !slot ||
+        !file ||
+        slot.session.sessionId !== sessionId ||
+        isSlotClosing(slot) ||
+        this.sessionMetadataStore.isArchived(file) ||
+        !(await matchesSessionFile(file, sessionId))
+      ) {
+        this.sendResponse(id, true, stale);
+        return;
+      }
+      const source = liveTranscriptSource(slot);
+      const result = await checkChangeQuotes(recorder, review, source, command);
+      const live = this.sessionManager.getSession(sessionId);
+      const current =
+        live &&
+        live.session.sessionId === sessionId &&
+        !isSlotClosing(live) &&
+        live.session.sessionFile === file &&
+        live.session.sessionManager.getLeafId() === source.liveLeafId &&
+        !this.sessionMetadataStore.isArchived(file);
+      this.sendResponse(id, true, current ? result : stale);
+      return;
     }
     const source = await this.changeHistoryRoot(command.sessionId, recorder, command.type === 'get_change_history' || command.type === 'get_change_transcript');
     if (command.type === 'get_change_history_preview') {

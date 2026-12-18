@@ -41,6 +41,7 @@ const commandTypeList = [
   'get_change_history',
   'compare_change_history',
   'get_change_patch',
+  'check_change_quotes',
   'get_change_transcript',
   'navigate_tree',
   'set_tree_label',

@@ -763,6 +763,28 @@ export interface GetChangePatchCommand extends CommandBase {
   fileKey: string;
 }
 
+export const MAX_DIFF_QUOTES = 128;
+
+export interface ChangeQuoteRef {
+  historyId: string;
+  revision: ChangeHistoryRevision;
+  from: number;
+  to: number;
+  repoId: string;
+  fileKey: string;
+}
+
+export interface CheckChangeQuotesCommand extends CommandBase {
+  type: 'check_change_quotes';
+  sessionId: string;
+  quotes: ReadonlyArray<ChangeQuoteRef>;
+}
+
+export interface CheckChangeQuotesResponseData {
+  /** Zero-based indices into the request's quotes. */
+  stale: Array<number>;
+}
+
 export interface GetChangeTranscriptCommand extends CommandBase {
   type: 'get_change_transcript';
   sessionId: string;
@@ -1750,6 +1772,7 @@ export type PimoteCommand =
   | GetChangeHistoryCommand
   | CompareChangeHistoryCommand
   | GetChangePatchCommand
+  | CheckChangeQuotesCommand
   | GetChangeTranscriptCommand
   | NewSessionCommand
   | ForkCommand

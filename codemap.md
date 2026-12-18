@@ -58,7 +58,7 @@ sequenceDiagram
   R-->>C: Replay missing events or resynchronize
 ```
 
-**Record and review session changes.** A history records working trees, not who edited each file. Review compares recorded trees rather than the current checkout.
+**Record and review session changes.** A history records working trees, not who edited each file. Review compares recorded trees. For a quoted diff, the composer checks the latest recording and the quoted paths on disk before sending.
 
 ```mermaid
 sequenceDiagram
@@ -190,7 +190,7 @@ Publishes `@pimote/sdk` for process-wide Pimote extensions and session-scoped Pi
 
 Provides the installable SvelteKit PWA for desktop and mobile.
 
-**Responsibilities:** shell and navigation (`routes/+layout.svelte`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), resizable navigation and panels (`desktop-panes.svelte.ts`, `DesktopSidePane.svelte`), queue and workspace tree (`RotationRail.svelte`, `WorkspacePane.svelte`), client-only Manager draft (`ManagerDraft.svelte`, `lib/home/`), launcher (`lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), interactive recipes and local answer state (`lib/rich/interactive/`), extension editors and panels, team boards and mentions (`team-boards.svelte.ts`), timeline, patch and transcript review (`lib/change-history/`), shared browser input and feedback (`lib/browser/`), voice, Apps, downloads, global settings (`GlobalSettingsDialog.svelte`, `lib/settings/` for the shared Pimote and Pi Configuration form, JSON editors, theme previews and profile preferences, `lib/stores/global-settings.svelte.ts` for per-file drafts), theme bootstrap and report bridge, service worker and push
+**Responsibilities:** shell and navigation (`routes/+layout.svelte`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), resizable navigation and panels (`desktop-panes.svelte.ts`, `DesktopSidePane.svelte`), queue and workspace tree (`RotationRail.svelte`, `WorkspacePane.svelte`), client-only Manager draft (`ManagerDraft.svelte`, `lib/home/`), launcher (`lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), interactive recipes and local answer state (`lib/rich/interactive/`), extension editors and panels, team boards and mentions (`team-boards.svelte.ts`), timeline, patch and transcript review, diff quotes and freshness (`lib/change-history/`, `lib/rich/interactive/replies.ts`), shared browser input and feedback (`lib/browser/`), voice, Apps, downloads, global settings (`GlobalSettingsDialog.svelte`, `lib/settings/` for the shared Pimote and Pi Configuration form, JSON editors, theme previews and profile preferences, `lib/stores/global-settings.svelte.ts` for per-file drafts), theme bootstrap and report bridge, service worker and push
 
 **Dependencies:** Protocol for shared types and guards, Server for WebSocket and HTTP APIs. `client/src/roundtrip/` exercises Sessions directly against the client stores with a scripted pi model.
 

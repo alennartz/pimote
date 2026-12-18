@@ -1,57 +1,49 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ChevronDown, File, FilePlus, FileMinus, FilePenLine, FileSymlink, Folder, Search, Rows2, Files, AlignLeft } from '@lucide/svelte';
+  import { ChevronDown, ChevronLeft, ChevronRight, Columns2, FilePlus, FileMinus, FilePenLine, FileSymlink, Files, Folder, PanelLeft, Rows2, Search, X } from '@lucide/svelte';
   import type { ChangeHistoryFile } from '@pimote/shared';
   import type { ChangeHistoryReview } from './review.svelte.js';
+  import type { ReviewFeedback } from './feedback.js';
+  import { comparisonTotals } from './comparison.js';
   import PatchContent from './PatchContent.svelte';
 
   let {
     review,
-    mode = 'split',
-    beforeLabel = 'Before',
-    afterLabel = 'After',
-    rangeLabel = '',
+    mode = $bindable<'split' | 'unified'>('unified'),
+    beforeLabel,
+    afterLabel,
     query = $bindable(''),
-    compact = false,
-    onShowTranscript = () => {},
+    filesHidden = $bindable(false),
+    compact,
+    feedback,
   }: {
     review: ChangeHistoryReview;
     mode?: 'split' | 'unified';
-    beforeLabel?: string;
-    afterLabel?: string;
-    rangeLabel?: string;
+    beforeLabel: string;
+    afterLabel: string;
     query?: string;
-    compact?: boolean;
-    onShowTranscript?: (pointId: number) => void;
+    filesHidden?: boolean;
+    compact: boolean;
+    feedback?: ReviewFeedback;
   } = $props();
+
   const id = $props.id();
-  const fileOptions = $derived(
-    review.state.comparison?.repositories.flatMap((repo) =>
-      repo.kind === 'available' ? repo.files.map((file) => ({ repoId: repo.checkoutId, file, value: JSON.stringify([repo.checkoutId, file.key]) })) : [],
-    ) ?? [],
+  const comparison = $derived(review.state.comparison);
+  const fileOptions = $derived(comparison?.repositories.flatMap((repo) => (repo.kind === 'available' ? repo.files.map((file) => ({ repoId: repo.checkoutId, file })) : [])) ?? []);
+  const selectedIndex = $derived(fileOptions.findIndex(({ repoId, file }) => repoId === review.state.selectedFile?.repoId && file.key === review.state.selectedFile.fileKey));
+  const selected = $derived(fileOptions[selectedIndex]?.file);
+  const filename = $derived(selected?.path.split('/').at(-1));
+  const multiRepo = $derived((review.state.history?.scope.length ?? 0) > 1);
+  const fileContext = $derived(
+    selected && filename ? `${multiRepo ? checkoutLabel(fileOptions[selectedIndex].repoId) + ' / ' : ''}${selected.path.slice(0, -filename.length)}` : '',
   );
-  const selectedIndex = $derived(fileOptions.findIndex((option) => option.repoId === review.state.selectedFile?.repoId && option.file.key === review.state.selectedFile.fileKey));
-
-  async function selectFromPicker(event: Event): Promise<void> {
-    if (!(event.currentTarget instanceof HTMLSelectElement)) return;
-    const value = event.currentTarget.value;
-    const option = fileOptions.find((item) => item.value === value);
-    if (!option) return;
-    review.setSummaryPane('patch');
-    await review.selectFile(option.repoId, option.file.key);
-  }
-
-  function tabKeydown(event: KeyboardEvent): void {
-    if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const pane = event.key === 'Home' ? 'patch' : event.key === 'End' ? 'files' : review.state.summaryPane === 'patch' ? 'files' : 'patch';
-    review.setSummaryPane(pane);
-    workspace?.querySelector<HTMLElement>(`[role="tab"][data-pane="${pane}"]`)?.focus();
-  }
-  const fileCount = $derived(review.state.comparison?.repositories.reduce((count, repo) => count + (repo.kind === 'available' ? repo.files.length : 0), 0) ?? 0);
-  const partialCount = $derived(review.state.comparison?.repositories.some((repo) => repo.kind === 'unavailable' || repo.summary.unknownContents));
+  const ambiguous = $derived(compact && filename && fileOptions.some(({ file }, index) => index !== selectedIndex && file.path.split('/').at(-1) === filename));
+  const seekStop = $derived(
+    review.state.mode === 'seek' ? review.state.projection?.stops.find((stop) => stop.point.id === review.state.to && stop.from === review.state.from) : undefined,
+  );
+  const total = $derived(comparison && comparisonTotals(comparison, seekStop?.notComparableRepoIds));
+  const partialCount = $derived(total && (total.unavailable || total.notComparable || total.unknownContents));
   const search = $derived(query.trim().toLocaleLowerCase());
-  const seekStop = $derived(review.state.mode === 'seek' ? review.state.projection?.stops.find((stop) => stop.point.id === review.state.to) : undefined);
 
   function matches(file: ChangeHistoryFile): boolean {
     return !search || file.path.toLocaleLowerCase().includes(search) || Boolean(file.oldPath?.toLocaleLowerCase().includes(search));
@@ -116,22 +108,26 @@
     return trees;
   });
 
-  let workspace: HTMLDivElement | undefined = $state();
   let patchPane: HTMLElement | undefined = $state();
-  const focusRequest = { version: 0 };
-  const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
-  const selected = $derived(
-    review.state.comparison?.repositories.flatMap((repo) =>
-      repo.kind === 'available' ? repo.files.filter((file) => repo.checkoutId === review.state.selectedFile?.repoId && file.key === review.state.selectedFile.fileKey) : [],
-    )[0],
-  );
+  let sheet: HTMLDialogElement | undefined = $state();
+  let sheetOpen = $state(false);
 
-  async function chooseFile(repoId: string, file: ChangeHistoryFile): Promise<void> {
-    const version = ++focusRequest.version;
-    review.setSummaryPane('patch');
-    await review.selectFile(repoId, file.key);
+  async function openFiles(): Promise<void> {
+    sheet?.showModal();
+    sheetOpen = true;
     await tick();
-    if (version === focusRequest.version && review.state.summaryPane === 'patch' && compact) patchPane?.focus({ preventScroll: true });
+    sheet?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  function chooseFile(repoId: string, file: ChangeHistoryFile): void {
+    if (sheet?.open) sheet.close();
+    if (patchPane) patchPane.scrollTop = 0;
+    void review.selectFile(repoId, file.key);
+  }
+
+  function stepFile(step: number): void {
+    const option = fileOptions[selectedIndex + step];
+    if (option) chooseFile(option.repoId, option.file);
   }
 
   function treeKeydown(event: KeyboardEvent): void {
@@ -183,110 +179,62 @@
         aria-pressed={review.state.selectedFile?.repoId === repoId && review.state.selectedFile.fileKey === file.key}
         title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
         data-review-focus={JSON.stringify(['file', repoId, file.key])}
-        onclick={() => void chooseFile(repoId, file)}
+        onclick={() => chooseFile(repoId, file)}
         onkeydown={treeKeydown}
       >
-        {#if compact}<File class="size-4 shrink-0" aria-hidden="true" />{:else}
-          <span class="change-icon" data-status={file.status} title={file.status} aria-hidden="true">
-            {#if file.status === 'added'}<FilePlus class="size-3.5" />{:else if file.status === 'deleted'}<FileMinus
-                class="size-3.5"
-              />{:else if file.status === 'renamed'}<FileSymlink class="size-3.5" />{:else}<FilePenLine class="size-3.5" />{/if}
-          </span>
-        {/if}
+        <span class="change-icon" data-status={file.status} title={file.status} aria-hidden="true">
+          {#if file.status === 'added'}<FilePlus size={15} />{:else if file.status === 'deleted'}<FileMinus size={15} />{:else if file.status === 'renamed'}<FileSymlink
+              size={15}
+            />{:else}<FilePenLine size={15} />{/if}
+        </span>
         <span class="file-name">{file.path.split('/').at(-1)}</span>
-        <span class="status" class:sr-only={!compact} title={file.status}><span class="sr-only">{file.oldPath ? `Renamed from ${file.oldPath} · ` : ''}</span>{file.status}</span>
-        <span class="text-status-connected">+{file.added ?? '?'}</span>
-        <span class="text-destructive">−{file.removed ?? '?'}</span>
+        <span class="sr-only">{file.oldPath ? `Renamed from ${file.oldPath} · ` : ''}{file.status}</span>
+        {@render counts(file.added, file.removed)}
       </button>
     </li>
   {/each}
 {/snippet}
 
-<div class="workspace" data-pane={review.state.summaryPane} bind:this={workspace}>
-  {#if compact}
-    <label class="mobile-file-picker">
-      <File class="size-4 shrink-0" aria-hidden="true" />
-      <span class="picker-path" title={selected?.path}>{selected?.path ?? 'No changed file'}</span>
-      {#if selected}<span class="picker-counts">
-          <span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span>
-        </span>{/if}
-      <span class="file-position">{selectedIndex < 0 ? '0 files' : `File ${selectedIndex + 1} of ${fileCount}${partialCount ? ' known' : ''}`}</span>
-      <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
-      <select
-        aria-label="Select changed file"
-        data-review-focus="file-picker"
-        value={fileOptions[selectedIndex]?.value ?? ''}
-        disabled={!fileOptions.length}
-        onchange={(event) => void selectFromPicker(event)}
-      >
-        {#if !fileOptions.length}<option value="">No changed file</option>{/if}
-        {#each fileOptions as option (option.value)}<option value={option.value}>
-            {review.state.repoIds.length > 1 ? `${checkoutLabel(option.repoId)} / ` : ''}{option.file.path}
-          </option>{/each}
-      </select>
-    </label>
-    <div class="mobile-tabs">
-      <div role="tablist" aria-label="Review view">
-        <button
-          type="button"
-          role="tab"
-          id={`${id}-patch-tab`}
-          aria-controls={`${id}-patch`}
-          aria-selected={review.state.summaryPane === 'patch'}
-          tabindex={review.state.summaryPane === 'patch' ? 0 : -1}
-          data-pane="patch"
-          data-review-focus="diff-tab"
-          onclick={() => review.setSummaryPane('patch')}
-          onkeydown={tabKeydown}
-        >
-          <Rows2 class="size-3.5" aria-hidden="true" /> Unified diff
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id={`${id}-files-tab`}
-          aria-controls={`${id}-files`}
-          aria-selected={review.state.summaryPane === 'files'}
-          tabindex={review.state.summaryPane === 'files' ? 0 : -1}
-          data-pane="files"
-          data-review-focus="files-tab"
-          onclick={() => review.setSummaryPane('files')}
-          onkeydown={tabKeydown}
-        >
-          <Files class="size-3.5" aria-hidden="true" /> Files ({fileCount}{partialCount ? ' known' : ''})
-        </button>
+{#snippet counts(added: number | null, removed: number | null, partial = false)}
+  <span class="counts">
+    <span class="additions">+{added ?? '?'}{partial ? '?' : ''}</span>
+    <span class="removals">−{removed ?? '?'}{partial ? '?' : ''}</span>
+  </span>
+{/snippet}
+
+{#snippet fileBrowser()}
+  {#if total}
+    <div class="statistics" role="group" aria-label="Comparison statistics">
+      <div class="statistics-heading">
+        {#if (total.unavailable || total.notComparable) && !total.available}
+          <span>File count unavailable · Line counts unavailable</span>
+        {:else}
+          <h2><span class="sr-only">Changed files: </span>{total.files}{partialCount ? ' known changed' : ''} {total.files === 1 ? 'file' : 'files'}</h2>
+          {@render counts(total.added, total.removed, total.unknown || total.unavailable || total.notComparable)}
+        {/if}
       </div>
-      <button
-        type="button"
-        class="transcript-link"
-        data-review-focus="transcript-tab"
-        disabled={endpoint?.anchor.kind !== 'available'}
-        onclick={() => {
-          if (endpoint?.anchor.kind === 'available') onShowTranscript(endpoint.id);
-        }}
-      >
-        <AlignLeft class="size-3.5" aria-hidden="true" /> Transcript
-      </button>
+      {#if total.unknown}<p>Some line counts unknown</p>{/if}
+      {#if total.unknownContents}<p>Some file contents unknown</p>{/if}
+      {#if total.unavailable}<p>Some captures unavailable</p>{/if}
+      {#if total.notComparable}<p>Some changes lack a comparable prior capture</p>{/if}
     </div>
   {/if}
-  <section
-    class="tree-pane"
-    id={`${id}-files`}
-    role={compact ? 'tabpanel' : undefined}
-    aria-labelledby={compact ? `${id}-files-tab` : undefined}
-    aria-label="Changed files"
-    hidden={compact && review.state.summaryPane !== 'files'}
-  >
-    <div class="pane-heading"><h2>Changed files <span class="text-muted-foreground">({fileCount}{partialCount ? ' known' : ''})</span></h2></div>
-    <label class="file-search">
-      <Search class="size-3.5" aria-hidden="true" /><input aria-label="Search changed files" type="search" placeholder="Search files…" bind:value={query} />
-    </label>
-    {#if review.state.comparison?.repositories.length === 0}
-      <p class="notice">Select a repository to see its changes.</p>
+  <label class="file-search">
+    <Search class="size-3.5 shrink-0" aria-hidden="true" /><input
+      aria-label="Search changed files"
+      data-review-focus="file-search"
+      type="search"
+      placeholder="Filter files"
+      bind:value={query}
+    />
+  </label>
+  <div class="tree-pane">
+    {#if comparison?.repositories.length === 0}
+      <p class="notice">Select a repository in review details to see its changes.</p>
     {:else}
-      {#each review.state.comparison?.repositories ?? [] as repo (repo.checkoutId)}
+      {#each comparison?.repositories ?? [] as repo (repo.checkoutId)}
         <section class="checkout">
-          <h3>{checkoutLabel(repo.checkoutId)}</h3>
+          {#if multiRepo}<h3>{checkoutLabel(repo.checkoutId)}</h3>{/if}
           {#if repo.kind === 'unavailable'}
             <p class="notice">
               {seekStop?.notComparableRepoIds.includes(repo.checkoutId) ? 'No comparable prior capture for this change.' : 'Capture unavailable for this repository.'}
@@ -301,77 +249,189 @@
         </section>
       {/each}
     {/if}
-  </section>
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
-  <section
-    class="patch-pane"
-    bind:this={patchPane}
-    id={`${id}-patch`}
-    role={compact ? 'tabpanel' : undefined}
-    aria-labelledby={compact ? `${id}-patch-tab` : undefined}
-    aria-label="Selected patch"
-    hidden={compact && review.state.summaryPane !== 'patch'}
-    data-transcript-end={selected ? '' : undefined}
-    data-review-focus="summary-patch"
-    tabindex="0"
-  >
-    {#if selected}
-      {#if compact}<h2 class="sr-only">{selected.path} · {rangeLabel}</h2>{:else}
-        <div class="pane-heading patch-heading">
-          <h2>{selected.path}</h2>
-          <span class="patch-status text-muted-foreground">{selected.status}</span>
-          <span class="file-counts"><span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span></span>
-          {#if endpoint?.anchor.kind === 'available'}
-            <button type="button" aria-label="Patch options" aria-haspopup="menu" title="Patch options" data-transcript-options data-review-focus="patch-options">•••</button>
-          {/if}
+  </div>
+{/snippet}
+
+<div class="workspace">
+  {#if compact}
+    <dialog class="file-sheet" aria-label="Changed files" bind:this={sheet} closedby="any" onclose={() => (sheetOpen = false)}>
+      <header>
+        <h2>Changed files</h2>
+        <button type="button" aria-label="Close file picker" onclick={() => sheet?.close()}><X size={18} aria-hidden="true" /></button>
+      </header>
+      {#if sheetOpen}{@render fileBrowser()}{/if}
+    </dialog>
+  {:else if !filesHidden}
+    <section id={`${id}-files`} class="file-rail" aria-label="Changed files">{@render fileBrowser()}</section>
+  {/if}
+
+  <div class="reader">
+    <div class="file-bar">
+      {#if compact}
+        <button class="picker" type="button" aria-label="Select changed file" data-review-focus="file-picker" aria-haspopup="dialog" onclick={() => void openFiles()}>
+          <Files size={17} class="shrink-0" aria-hidden="true" />
+          <strong class="file-name" title={selected?.path}>
+            {filename ?? 'Changed files'}
+            {#if ambiguous && fileContext}<small>{fileContext}</small>{/if}
+          </strong>
+          <ChevronDown size={14} class="shrink-0" aria-hidden="true" />
+        </button>
+      {:else}
+        <button
+          type="button"
+          title="Toggle file list"
+          aria-label="Toggle file list"
+          aria-expanded={!filesHidden}
+          aria-controls={filesHidden ? undefined : `${id}-files`}
+          data-review-focus="toggle-files"
+          onclick={() => (filesHidden = !filesHidden)}
+        >
+          <PanelLeft size={17} aria-hidden="true" />
+        </button>
+        {#if selected && filename}
+          <h2 class="path" title={selected.path}>
+            <span>{fileContext}</span><strong>{filename}</strong>
+          </h2>
+        {/if}
+      {/if}
+      {#if selected}{@render counts(selected.added, selected.removed)}{/if}
+      {#if compact}
+        <div class="file-nav">
+          <button type="button" aria-label="Previous file" disabled={selectedIndex <= 0} onclick={() => stepFile(-1)}><ChevronLeft size={16} aria-hidden="true" /></button>
+          <span>{selectedIndex + 1}/{fileOptions.length}{partialCount ? '?' : ''}</span>
+          <button type="button" aria-label="Next file" disabled={selectedIndex < 0 || selectedIndex >= fileOptions.length - 1} onclick={() => stepFile(1)}>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      {:else}
+        <div class="view-controls" role="group" aria-label="Diff layout">
+          <button type="button" data-review-focus="unified" aria-pressed={mode === 'unified'} onclick={() => (mode = 'unified')}>
+            <Rows2 size={14} aria-hidden="true" /> Unified
+          </button>
+          <button type="button" data-review-focus="split" aria-pressed={mode === 'split'} onclick={() => (mode = 'split')}><Columns2 size={14} aria-hidden="true" /> Split</button>
         </div>
       {/if}
-      {#if selected.oldPath}<p class="notice">Renamed from {selected.oldPath}</p>{/if}
-      {#if review.state.patchLoading}
-        <p class="notice">Loading patch…</p>
-      {:else if review.state.patch}
-        <PatchContent patch={review.state.patch} file={selected} {mode} {beforeLabel} {afterLabel} scrollElement={patchPane ?? null} />
+    </div>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus and scroll the patch.) -->
+    <section class="patch-pane" bind:this={patchPane} aria-label="Selected patch" data-transcript-end={selected ? '' : undefined} data-review-focus="summary-patch" tabindex="0">
+      {#if compact && (partialCount || total?.unknown)}
+        <p class="notice" role="status">Partial comparison. Open the file list for details.</p>
       {/if}
-    {:else}
-      <p class="notice">Select a file to view its patch.</p>
-    {/if}
-  </section>
+      {#if selected}
+        <h2 class="sr-only">{selected.path} · {selected.status} · {beforeLabel} → {afterLabel}</h2>
+        {#if selected.oldPath}<p class="notice">Renamed from {selected.oldPath}</p>{/if}
+        {#if review.state.patchLoading}
+          <p class="notice">Loading patch…</p>
+        {:else if review.state.patch}
+          <PatchContent patch={review.state.patch} file={selected} mode={compact ? 'unified' : mode} {beforeLabel} {afterLabel} {feedback} scrollElement={patchPane ?? null} />
+        {/if}
+      {:else if !comparison?.repositories.length}
+        <p class="notice">Select a repository in review details to see its changes.</p>
+      {:else if !fileOptions.length}
+        <p class="notice">{partialCount ? 'No known file changes.' : 'No file changes.'}</p>
+      {/if}
+    </section>
+  </div>
 </div>
 
 <style>
   .workspace {
-    display: grid;
-    grid-template-columns: clamp(14rem, 17%, 16rem) minmax(0, 1fr);
+    display: flex;
     height: 100%;
     min-height: 0;
+    font-size: 0.8125rem;
+  }
+  .reader,
+  .file-rail,
+  .file-sheet[open] {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .reader {
+    flex: 1;
+  }
+  .file-rail {
+    width: clamp(15rem, 21%, 19rem);
+    background: color-mix(in srgb, var(--muted) 56%, var(--background));
+    border-right: 1px solid var(--border);
   }
   .tree-pane,
   .patch-pane {
-    min-width: 0;
+    flex: 1;
+    min-height: 0;
     overflow: hidden auto;
+    overscroll-behavior: contain;
   }
   .tree-pane {
-    background: var(--muted);
-    border-right: 1px solid var(--border);
+    padding: 0.25rem 0.5rem 1rem;
   }
-  .pane-heading {
+  .file-sheet {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: min(85dvh, 44rem);
+    margin: 0 auto;
+    border-radius: 1rem 1rem 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    color: var(--popover-foreground);
+    background: var(--popover);
+  }
+  .file-sheet::backdrop {
+    background: var(--shadow-color);
+  }
+  .file-sheet header,
+  .file-bar,
+  .statistics-heading {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 0.75rem;
-    min-height: 2.75rem;
-    padding: 0.5rem 0.875rem;
+    justify-content: space-between;
+    gap: 0.625rem;
+    min-height: 3.25rem;
+    padding: 0 1rem;
+  }
+  .file-sheet header,
+  .file-bar {
     border-bottom: 1px solid var(--border);
-    font-size: 0.8125rem;
+    padding: 0 0.75rem;
+  }
+  .file-sheet header {
+    font-size: 0.9375rem;
+  }
+  h2,
+  strong {
     font-weight: 600;
+  }
+  .statistics {
+    max-height: 40%;
+    overflow: auto;
+    flex: none;
+  }
+  .statistics p,
+  .notice {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .statistics p {
+    padding: 0 1rem 0.375rem;
+  }
+  .notice {
+    padding: 0.625rem;
   }
   .file-search {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    margin: 0.5rem 0.625rem;
-    padding: 0.35rem 0.5rem;
+    flex: none;
+    gap: 0.5rem;
+    margin: 0 0.75rem 0.375rem;
+    padding: 0 0.625rem;
+    min-height: 2rem;
     border: 1px solid var(--border);
-    border-radius: 0.3rem;
+    border-radius: 0.4375rem;
     color: var(--muted-foreground);
     background: var(--background);
   }
@@ -386,32 +446,12 @@
   .file-search:focus-within {
     outline: 2px solid var(--ring);
   }
-  .patch-heading {
-    flex-wrap: wrap;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--background);
-  }
-  .file-counts {
-    white-space: nowrap;
-  }
-  .patch-heading h2 {
-    overflow-wrap: anywhere;
-    font-family: var(--font-mono, monospace);
-  }
-  .patch-heading button {
-    min-width: 2.25rem;
-    min-height: 2rem;
-    margin-left: auto;
-    border: 1px solid var(--border);
-    border-radius: 0.375rem;
-  }
   .checkout h3 {
     color: var(--muted-foreground);
-    padding: 0.625rem 0.875rem 0.25rem;
+    padding: 0.625rem 0.625rem 0.25rem;
     font-size: 0.75rem;
     font-weight: 600;
+    overflow-wrap: anywhere;
   }
   ul {
     list-style: none;
@@ -419,218 +459,186 @@
     margin: 0;
   }
   .nested {
-    padding-left: 1rem;
+    padding-left: 0.75rem;
+  }
+  .nested .nested .nested .nested {
+    padding-left: 0;
   }
   .folder-row,
   .file-row {
     display: flex;
     align-items: center;
     gap: 0.375rem;
-    min-height: 1.75rem;
+    min-height: 2.125rem;
     width: 100%;
-    padding: 0.25rem 0.75rem;
+    padding: 0.25rem 0.5rem;
     text-align: left;
-    font-size: 0.75rem;
+    font-size: 0.78125rem;
+    border-radius: 0.4375rem;
   }
   .folder-row {
     cursor: pointer;
     list-style: none;
+    color: var(--muted-foreground);
     font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .folder-row :global(svg) {
+    flex: none;
   }
   details:not([open]) > .folder-row :global(svg:first-child) {
     transform: rotate(-90deg);
   }
-  .file-row {
-    display: grid;
-    grid-template-columns: 1rem minmax(0, 1fr) auto auto;
-    gap: 0.15rem 0.4rem;
-    padding-block: 0.1875rem;
-  }
   .change-icon {
-    display: grid;
-    place-items: center;
-    width: 1rem;
     color: var(--muted-foreground);
   }
   .change-icon[data-status='added'] {
     color: var(--status-connected);
   }
   .change-icon[data-status='deleted'] {
-    color: var(--status-error, var(--destructive));
+    color: var(--status-error);
   }
   .change-icon[data-status='modified'] {
     color: var(--status-active);
-  }
-  .file-row .file-name {
-    grid-column: 2;
-  }
-  .file-row .status {
-    grid-column: 2;
-    font-size: 0.6875rem;
-    font-weight: 400;
   }
   .file-row:hover,
   .folder-row:hover {
     background: var(--accent);
   }
   .file-row.selected {
-    background: var(--accent);
-    box-shadow: inset 3px 0 var(--primary);
+    color: var(--status-active);
+    background: color-mix(in srgb, var(--status-active) 12%, transparent);
+    font-weight: 600;
   }
-  .file-row:focus-visible,
-  .folder-row:focus-visible {
+  button:focus-visible,
+  .folder-row:focus-visible,
+  .patch-pane:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  .file-name {
+  .file-name,
+  .path span,
+  .path strong {
     min-width: 0;
-    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--font-mono, monospace);
   }
-  .status {
+  .file-name {
+    flex: 1;
+    text-align: left;
+  }
+  .file-name small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--muted-foreground);
-    font-weight: 600;
+    font-weight: 400;
   }
-  .notice {
-    padding: 0.75rem;
+  .path {
+    min-width: 0;
+    display: flex;
+  }
+  .path span {
     color: var(--muted-foreground);
-    font-size: 0.8125rem;
+    font-weight: 400;
   }
-  .mobile-file-picker,
-  .mobile-tabs {
-    display: none;
+  .path strong {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  .additions {
+    color: color-mix(in srgb, var(--status-connected) 75%, var(--foreground));
+  }
+  .removals {
+    color: color-mix(in srgb, var(--status-error) 72%, var(--foreground));
+  }
+  .counts {
+    display: inline-flex;
+    gap: 0.375rem;
+    font: 500 0.71875rem var(--font-mono, monospace);
+    letter-spacing: -0.035em;
+    white-space: nowrap;
+  }
+  .file-bar {
+    justify-content: flex-start;
+  }
+  .file-bar button,
+  .file-sheet header button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.375rem;
+    min-width: 2rem;
+    min-height: 2rem;
+    color: var(--muted-foreground);
+  }
+  .file-bar button:hover:not(:disabled),
+  .file-sheet header button:hover {
+    background: var(--accent);
+  }
+  .file-bar button:disabled {
+    opacity: 0.4;
+  }
+  .view-controls,
+  .file-nav {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    font-size: 0.75rem;
+  }
+  .view-controls {
+    background: var(--muted);
+    padding: 0.1875rem;
+    border-radius: 0.5625rem;
+  }
+  .view-controls button {
+    min-height: 1.625rem;
+    padding: 0 0.625rem;
+  }
+  .view-controls button[aria-pressed='true'] {
+    color: var(--foreground);
+    background: var(--background);
+    box-shadow: 0 1px 3px var(--shadow-color);
+  }
+  .file-bar .picker {
+    min-width: 0;
+    color: var(--foreground);
+  }
+  .file-nav {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
   }
   @media (max-width: 740px) {
-    .workspace {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto minmax(0, 1fr);
-      gap: 0.375rem;
-      padding: 0.375rem 0.5rem;
-    }
-    .mobile-file-picker {
-      display: grid;
-      grid-template-columns: 1.25rem minmax(0, 1fr) auto auto 1rem;
-      align-items: center;
-      position: relative;
+    .file-bar {
       gap: 0.5rem;
-      min-width: 0;
+      padding: 0 0.375rem 0 0.75rem;
+      min-height: 3rem;
+    }
+    .file-bar button,
+    .file-sheet header button {
       min-height: 2.75rem;
-      padding: 0.4rem 0.6rem;
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-      background: var(--background);
     }
-    .mobile-file-picker:focus-within {
-      outline: 2px solid var(--ring);
+    .file-nav button,
+    .file-sheet header button {
+      min-width: 2.25rem;
     }
-    .mobile-file-picker select {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      opacity: 0;
-      font-size: 1rem;
-      cursor: pointer;
-    }
-    .picker-path {
-      min-width: 0;
-      flex: 1;
-      overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
-      font: 0.8125rem/1.4 var(--font-sans, sans-serif);
-    }
-    .picker-counts {
-      flex: none;
-      padding: 0.125rem 0.25rem;
-      border: 1px solid color-mix(in srgb, var(--status-connected) 25%, transparent);
-      border-radius: 0.25rem;
-      background: color-mix(in srgb, var(--status-connected) 10%, transparent);
-      font-size: 0.6875rem;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .file-position {
-      flex: none;
-      color: var(--muted-foreground);
-      font-size: 0.75rem;
-      white-space: nowrap;
-    }
-    .mobile-tabs {
-      display: flex;
-      grid-row: 2;
-      gap: 0.125rem;
-      min-width: 0;
-      background: transparent;
-      border-bottom: 1px solid var(--border);
-      padding: 0;
-    }
-    .mobile-tabs [role='tablist'] {
-      display: flex;
-      flex: 2;
-      min-width: 0;
-    }
-    .mobile-tabs button {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex: 1;
-      min-width: 0;
-      gap: 0.3rem;
+    .file-search {
       min-height: 2.5rem;
-      padding: 0.25rem;
-      border-radius: 0;
-      font-size: 0.6875rem;
-      color: var(--muted-foreground);
-      white-space: nowrap;
     }
-    .mobile-tabs button[aria-selected='true'] {
-      color: var(--status-active);
-      box-shadow: inset 0 -2px 0 var(--status-active);
-      font-weight: 600;
-    }
-    .mobile-tabs button:disabled {
-      opacity: 0.45;
-    }
-    .mobile-tabs .transcript-link {
-      flex: 1;
-    }
-    .workspace > section {
-      grid-row: 3;
-      grid-column: 1;
-      min-height: 0;
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-    }
-    .workspace[data-pane='files'] .patch-pane,
-    .workspace[data-pane='patch'] .tree-pane {
-      display: none;
-    }
-    .tree-pane {
-      background: var(--background);
+    .file-search input {
+      font-size: 1rem;
     }
     .file-row,
     .folder-row {
       min-height: 2.75rem;
-    }
-    .file-row {
-      padding-block: 0.5rem;
-    }
-    .file-row > :global(svg) {
-      grid-row: 1 / 3;
+      font-size: 0.875rem;
     }
     .file-row .file-name {
-      grid-column: 2 / -1;
       white-space: normal;
       overflow-wrap: anywhere;
-      text-overflow: clip;
-    }
-    .file-search input {
-      font-size: 1rem;
     }
   }
 </style>

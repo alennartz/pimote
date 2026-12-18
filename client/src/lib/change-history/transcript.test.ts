@@ -57,8 +57,8 @@ function button(name: string): HTMLButtonElement {
 }
 
 async function explore(): Promise<void> {
-  button('Browse changes').click();
-  await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
+  await review.explore();
+  await tick();
 }
 
 function marker(id: number): HTMLButtonElement {
@@ -101,24 +101,14 @@ describe('transcript actions', () => {
 
   it('offers the summary patch action for the actual latest capture', async () => {
     await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
-    button('Patch options').click();
-    await tick();
-    button('Show in transcript').click();
+    button('Transcript').click();
     expect(showTranscript).toHaveBeenCalledWith(18);
   });
 
   it('targets the reverse range end but uses a marker’s own capture for its context menu', async () => {
-    await explore();
-    marker(13).click();
-    await vi.waitFor(() => expect(review.state.to).toBe(13));
-    button('Start range here').click();
+    await review.compareRange(13, 11);
     await tick();
-    marker(11).click();
-    await vi.waitFor(() => expect(review.state.to).toBe(11));
-    expect(review.state.from).toBe(13);
-    button('More options').click();
-    await tick();
-    button('Show in transcript').click();
+    button('Transcript').click();
     expect(showTranscript).toHaveBeenLastCalledWith(11);
     context(marker(13));
     await tick();
@@ -127,14 +117,9 @@ describe('transcript actions', () => {
   });
 
   it('keeps the unchanged latest endpoint distinct from the marker sharing its position', async () => {
-    await explore();
-    button('Start range here').click();
+    await review.compareRange(11, 18);
     await tick();
-    button('End at latest').click();
-    await vi.waitFor(() => expect(review.state.to).toBe(18));
-    button('More options').click();
-    await tick();
-    button('Show in transcript').click();
+    button('Transcript').click();
     expect(showTranscript).toHaveBeenLastCalledWith(18);
     context(marker(17));
     await tick();
@@ -167,20 +152,16 @@ describe('transcript actions', () => {
     const recorded = history('root');
     const points = recorded.points.map((point) => (point.id === 18 ? { ...point, anchor: { kind: 'unavailable' as const } } : point));
     await mountReview(transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: { ...recorded, points } } } : undefined)));
-    expect([...target.querySelectorAll('button')].some((item) => item.getAttribute('aria-label') === 'Patch options')).toBe(false);
+    expect(button('Transcript').disabled).toBe(true);
     await explore();
-    button('More options').click();
-    await tick();
-    expect(button('Show in transcript')).toBeDefined();
-    button('Show in transcript').click();
+    button('Transcript').click();
     expect(showTranscript).toHaveBeenCalledWith(11);
-    button('Start range here').click();
-    await tick();
     context(marker(10));
+    await tick();
     expect([...target.querySelectorAll('button')].some((item) => item.textContent?.trim() === 'Show in transcript')).toBe(false);
-    button('End at latest').click();
-    await vi.waitFor(() => expect(review.state.to).toBe(18));
-    expect([...target.querySelectorAll('button')].some((item) => item.getAttribute('aria-label') === 'More options')).toBe(false);
+    await review.compareRange(11, 18);
+    await tick();
+    expect(button('Transcript').disabled).toBe(true);
   });
 
   it('dismisses an open action when a refresh makes its anchor unavailable', async () => {
@@ -192,7 +173,7 @@ describe('transcript actions', () => {
     const wire = transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: recorded.value } } : undefined));
     await mountReview(wire);
     await explore();
-    button('More options').click();
+    context(marker(11));
     await tick();
     expect(button('Show in transcript')).toBeDefined();
     recorded.value = { ...recorded.value, points: recorded.value.points.map((point) => (point.id === 11 ? { ...point, anchor: { kind: 'unavailable' } } : point)) };
@@ -275,7 +256,7 @@ describe('transcript actions', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('[aria-label="Selected patch"]')));
   });
 
-  it('restores the filtered reverse range, selected file, scroll, and menu opener on return', async () => {
+  it('restores the filtered reverse range, split layout, selected file, scroll and Transcript button on return', async () => {
     const filters = [...target.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     filters[1].checked = false;
     filters[1].dispatchEvent(new Event('change', { bubbles: true }));
@@ -287,31 +268,24 @@ describe('transcript actions', () => {
     });
     button('a.txt').click();
     await vi.waitFor(() => expect(review.state.selectedFile?.fileKey).toBe('file-a'));
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(review.state.mode).toBe('seek'));
-    marker(13).click();
-    await vi.waitFor(() => expect(review.state.to).toBe(13));
-    button('Start range here').click();
-    await tick();
-    marker(11).click();
+    await review.compareRange(13, 11);
     await vi.waitFor(() => {
       expect(review.state.to).toBe(11);
       expect(target.textContent).toContain('root:13>11:a:file-a');
     });
-    button('Unified').click();
+    button('Split').click();
     const search = target.querySelector<HTMLInputElement>('[aria-label="Search changed files"]')!;
     search.value = 'a.txt';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     const canvas = target.querySelector<HTMLElement>('[aria-label="Selected patch"]')!;
-    const rail = target.querySelector<HTMLElement>('[aria-label="Change timeline"]')!;
+    const rail = marker(11).parentElement!;
     target.scrollTop = 160;
     canvas.scrollTop = 85;
     rail.scrollLeft = 64;
     target.querySelector<HTMLElement>('[aria-label="Patch hunks"]')!.scrollLeft = 125;
-    button('More options').click();
-    await tick();
-    button('Show in transcript').click();
+    button('Transcript').focus();
+    button('Transcript').click();
     expect(showTranscript).toHaveBeenCalledWith(11);
     const view = component as unknown as ReturnType<typeof ChangeHistoryReview>;
     const snapshot = view.capture();
@@ -333,11 +307,11 @@ describe('transcript actions', () => {
       expect(review.state.to).toBe(11);
       expect(target.textContent).toContain('root:13>11:a:file-a');
       expect(target.querySelector<HTMLInputElement>('[aria-label="Search changed files"]')?.value).toBe('a.txt');
-      expect(button('Unified').getAttribute('aria-pressed')).toBe('true');
+      expect(button('Split').getAttribute('aria-pressed')).toBe('true');
       expect(target.querySelector<HTMLElement>('[aria-label="Selected patch"]')?.scrollTop).toBe(85);
-      expect(target.querySelector<HTMLElement>('[aria-label="Change timeline"]')?.scrollLeft).toBe(64);
+      expect(marker(11).parentElement?.scrollLeft).toBe(64);
       expect(target.querySelector<HTMLElement>('[aria-label="Patch hunks"]')?.scrollLeft).toBe(125);
-      expect(document.activeElement).toBe(button('More options'));
+      expect(document.activeElement).toBe(button('Transcript'));
     });
   });
 });

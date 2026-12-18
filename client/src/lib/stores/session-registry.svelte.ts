@@ -886,7 +886,7 @@ export interface PerSessionState {
   draftText: string;
   archiveAfterReplyRevision?: string;
   submittedDoneRevision?: string;
-  /** Uploaded attachments recovered by recalling a running chat submission. */
+  /** Recalled uploads and locally staged images kept while reviewing changes. */
   chatDraftImages?: ReadonlyArray<string>;
   chat?: SessionChatSnapshot;
   pendingSteeringMessages: Array<string>;

@@ -8,6 +8,23 @@ export type PatchLine = Readonly<{
 
 export type PatchRow = Readonly<{ before: PatchLine | null; after: PatchLine | null }>;
 
+export function patchLineLabel(lines: ReadonlyArray<PatchLine>): string {
+  function range(side: 'beforeLine' | 'afterLine'): string {
+    const first = lines.find((line) => line[side] !== null)?.[side];
+    const last = lines.findLast((line) => line[side] !== null)?.[side];
+    if (first === undefined || first === null) {
+      return '';
+    }
+    return first === last ? `L${first}` : `L${first}–${last}`;
+  }
+  const current = range('afterLine');
+  if (!lines.some((line) => line.kind === 'deletion')) {
+    return current;
+  }
+  const removed = `Old ${range('beforeLine')}`;
+  return current ? `${removed} → ${current}` : removed;
+}
+
 export type ParsedPatchHunk = Readonly<{
   header: string;
   lines: ReadonlyArray<PatchLine>;
