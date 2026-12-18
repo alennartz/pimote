@@ -39,13 +39,13 @@
   {@const label = `Review session changes · ${summary}`}
   <a
     class={labeled
-      ? buttonVariants({ variant: 'ghost', class: 'h-10 px-2 text-[13px] md:h-8' })
+      ? buttonVariants({ variant: 'ghost', class: 'h-9 px-2 text-[13px] md:h-8' })
       : 'text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs tabular-nums outline-none focus-visible:ring-2 max-md:h-[42px] max-md:min-w-10'}
     aria-label={labeled ? undefined : label}
     title={label}
     href={resolve(previewReviewPath(sessionId, preview))}
     data-sveltekit-preload-data="off"
   >
-    <GitCompareArrows size={17} aria-hidden="true" />{labeled ? 'Review changes' : partial ? (files ? `${count}+` : '?') : count}
+    <GitCompareArrows size={17} aria-hidden="true" />{#if labeled}<span class="max-md:sr-only">Review changes</span>{:else}{partial ? (files ? `${count}+` : '?') : count}{/if}
   </a>
 {/if}

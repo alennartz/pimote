@@ -442,7 +442,7 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Finished');
     await render();
     const choices = [...document.querySelectorAll('button')].flatMap((el) => {
-      const text = el.textContent.trim();
+      const text = el.getAttribute('aria-label') ?? el.textContent.trim();
       return text.startsWith('Archive') ? [text] : [];
     });
     expect(choices).toEqual(expected);
@@ -457,8 +457,8 @@ describe('session rotation', () => {
     add('Finished', 'done', 4, { task });
     sessionRegistry.switchTo('Finished');
     await render();
-    expect(document.body.textContent).toContain('Archive entire task');
-    expect(document.body.textContent).not.toContain('Start new session');
+    expect(button(task.remaining === 1 ? 'Archive entire task' : 'Archive entire task (2 sessions)')).toBeTruthy();
+    expect(document.querySelector('[aria-label="Start new session"]')).toBeNull();
   });
 
   it('opens a new session in the unfinished task without closing or archiving the last Done session', async ({ onTestFinished }) => {
@@ -469,7 +469,7 @@ describe('session rotation', () => {
     add('Finished', 'done', 4, { task: incompleteTask });
     sessionRegistry.switchTo('Finished');
     await render();
-    expect(document.body.textContent).not.toContain('Archive entire task');
+    expect(document.querySelector('[aria-label="Archive entire task"]')).toBeNull();
     vi.mocked(connection.send).mockResolvedValueOnce({ id: 'open', success: true, data: { sessionId: 'Next' } });
     await click('Start new session');
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Finished' });
@@ -483,7 +483,7 @@ describe('session rotation', () => {
     add('Finished', 'done', 4, { task: incompleteTask });
     sessionRegistry.switchTo('Finished');
     await render();
-    expect(document.body.textContent).not.toContain('Archive entire task');
+    expect(document.querySelector('[aria-label="Archive entire task"]')).toBeNull();
     expect(button('Start new session')).toBeTruthy();
     if (method === 'mobile swipe') {
       const archive = button('Archive session');

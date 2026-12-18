@@ -3,6 +3,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import FoldVertical from '@lucide/svelte/icons/fold-vertical';
   import Plus from '@lucide/svelte/icons/plus';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
@@ -19,7 +20,7 @@
   const done = $derived(
     view.current?.archives.length && !view.current.session.draftText && !sessionRegistry.viewedSubagentAttachment && doneRevision(view.current.session) ? view.current : null,
   );
-  const actionClass = 'h-auto min-h-10 min-w-0 flex-auto px-2 py-1 text-[13px] leading-tight text-balance whitespace-normal md:min-h-8 md:px-2.5';
+  const actionClass = 'h-9 px-2 text-xs md:h-auto md:min-h-8 md:min-w-0 md:flex-auto md:px-2.5 md:py-1 md:text-[13px] md:leading-tight md:text-balance md:whitespace-normal';
   const archiveOption = $derived(done?.archives.find((choice) => choice.menuOnly));
   const archiveHint = $props.id();
   let archiveMenu = $state<ActionMenu>();
@@ -59,7 +60,7 @@
 </script>
 
 {#if done || pending.length}
-  <div class="max-h-[33dvh] shrink-0 overflow-y-auto overscroll-contain text-sm max-md:px-3 max-md:py-2 md:pb-3">
+  <div class="max-h-[33dvh] shrink-0 overflow-y-auto overscroll-contain text-sm max-md:px-2 max-md:py-1 md:pb-3">
     <div class="@container mx-auto grid grid-cols-1 gap-3 max-md:max-w-3xl md:max-w-[852px]">
       {#each pending as { archive, affected } (archive.id)}
         {@const target = archive.scope === 'task' ? (affected.row?.task?.name ?? affected.name) : affected.name}
@@ -105,31 +106,37 @@
       {/each}
       {#if done}
         {@const hasTaskAction = done.archives.length > 1}
-        <section aria-label="Session completion" class="flex flex-wrap items-center gap-x-2 gap-y-1 md:py-1">
+        <section aria-label="Session completion" class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
           <p class="text-status-connected mr-auto flex items-center gap-1.5 font-semibold">
-            <CircleCheck class="size-4" /> Marked done
+            <CircleCheck class="size-4" />
+            <span class={hasTaskAction ? 'max-md:@max-[28rem]:sr-only' : '@max-[21rem]:sr-only'}>Marked done</span>
           </p>
 
-          <div class="grid grid-cols-2 gap-2 @min-[35rem]:flex {hasTaskAction ? '@max-[51rem]:order-last @max-[51rem]:w-full' : '@max-[39rem]:order-last @max-[39rem]:w-full'}">
+          <div
+            class="flex gap-1.5 md:gap-2 md:@max-[35rem]:grid md:@max-[35rem]:grid-cols-2 {hasTaskAction
+              ? 'md:@max-[51rem]:order-last md:@max-[51rem]:w-full'
+              : 'md:@max-[39rem]:order-last md:@max-[39rem]:w-full'}"
+          >
             {#each done.archives as choice (JSON.stringify(choice.action))}
               {#if choice.action.scope === 'session'}
                 {@const swipe = archiveOption && isMobileViewport()}
-                <div class="flex min-w-0 flex-auto" class:col-span-full={hasTaskAction}>
+                <div class="flex md:min-w-0 md:flex-auto" class:col-span-full={hasTaskAction}>
                   <Button
                     id={`archive-session-${done.id}`}
                     class="{actionClass} {archiveOption ? 'touch-none rounded-r-none [-webkit-touch-callout:none]' : ''}"
+                    aria-label={choice.label}
                     aria-describedby={swipe ? archiveHint : undefined}
                     onclick={() => void rotation.act(choice.action)}
                     {@attach swipe ? rotationGesture('action', () => archiveMenu?.open()) : undefined}
                   >
-                    <Archive />{choice.label}
+                    <Archive class={hasTaskAction ? 'max-md:hidden' : ''} />{isMobileViewport() ? 'Archive' : choice.label}
                   </Button>
                   {#if archiveOption}
                     {#if swipe}<span id={archiveHint} class="sr-only">Swipe up or press Arrow Up for archive options</span>{/if}
                     <ActionMenu
                       bind:this={archiveMenu}
                       label="Archive options"
-                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 size-10 rounded-l-none rounded-r-lg border-l md:size-8"
+                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 size-9 rounded-l-none rounded-r-lg border-l md:size-8"
                       items={[{ label: archiveOption.label, icon: Archive, run: () => void rotation.act(archiveOption.action) }]}
                     >
                       {#snippet trigger()}
@@ -139,17 +146,29 @@
                   {/if}
                 </div>
               {:else if choice.menuOnly}
-                <Button variant="outline" class={actionClass} disabled={!connection.ready} onclick={() => void startNewSession(done.id)}>
-                  <Plus />Start new session
+                <Button variant="outline" class={actionClass} aria-label="Start new session" disabled={!connection.ready} onclick={() => void startNewSession(done.id)}>
+                  <Plus />{isMobileViewport() ? 'New' : 'Start new session'}
                 </Button>
               {:else}
-                <Button variant="outline" class={actionClass} onclick={() => void rotation.act(choice.action)}>
-                  {choice.label}
+                <Button variant="outline" class={actionClass} aria-label={choice.label} onclick={() => void rotation.act(choice.action)}>
+                  {#if isMobileViewport()}
+                    {@const count = done.row?.task?.remaining}
+                    Archive task{count && count > 1 ? ` (${count})` : ''}
+                  {:else}
+                    {choice.label}
+                  {/if}
                 </Button>
               {/if}
             {/each}
-            <Button variant="outline" class={actionClass} disabled={!connection.ready || done.session.isNavigatingTree} onclick={() => void compactAndContinue(done)}>
-              Compact and continue
+            <Button
+              variant="outline"
+              class={actionClass}
+              aria-label="Compact and continue"
+              disabled={!connection.ready || done.session.isNavigatingTree}
+              onclick={() => void compactAndContinue(done)}
+            >
+              {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
+              <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
             </Button>
           </div>
           <SessionChangesButton labeled />
