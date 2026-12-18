@@ -15,7 +15,7 @@
   import RotationParking from './RotationParking.svelte';
   import { toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
 
-  let { view, panel = $bindable(), onBar = false }: { view: View; panel: Panel | null; onBar?: boolean } = $props();
+  let { view, panel = $bindable(), onBar = false, queueBottomInset = 8 }: { view: View; panel: Panel | null; onBar?: boolean; queueBottomInset?: number } = $props();
   let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
   let followUp = $state.raw<Entry | null>(null);
   let deleting = $state.raw<Entry | null>(null);
@@ -165,6 +165,7 @@
     </div>
   {:else if 'anchor' in panel && panel.anchor}
     {@const parking = panel.kind === 'park'}
+    {@const besideRow = panel.anchor instanceof HTMLElement && panel.anchor.hasAttribute('data-rotation-row')}
     <Popover.Root
       open
       onOpenChange={(open) => {
@@ -176,13 +177,13 @@
         role="dialog"
         aria-label={title}
         customAnchor={panel.anchor}
-        side="bottom"
-        align={parking ? 'center' : 'start'}
-        sideOffset={parking ? 8 : 4}
-        collisionPadding={8}
+        side={besideRow ? 'right' : 'bottom'}
+        align={besideRow || parking ? 'center' : 'start'}
+        sideOffset={besideRow ? 16 : parking ? 8 : 4}
+        collisionPadding={besideRow ? { top: 8, left: 8, right: 8, bottom: Math.max(8, queueBottomInset) } : 8}
         class={parking
           ? 'grid max-h-(--bits-popover-content-available-height) w-[440px] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto overscroll-contain rounded-xl text-sm shadow-xl'
-          : 'max-h-[calc(100dvh-1rem)] w-64 overflow-y-auto overscroll-contain p-1 text-sm'}
+          : 'max-h-(--bits-popover-content-available-height) w-64 overflow-y-auto overscroll-contain p-1 text-sm'}
       >
         {#if parking}
           <div class="flex items-center justify-between">

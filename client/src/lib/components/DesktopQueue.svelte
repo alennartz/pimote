@@ -11,6 +11,7 @@
   let trigger = $state<HTMLButtonElement>();
   let panel = $state<Panel | null>(null);
   let compact = $state(false);
+  let bottomInset = $state(8);
   let open = $state(false);
   const highestAtTop = $derived(view.highestAtTop);
 
@@ -27,7 +28,7 @@
       const bottom = beside ? box.top - 16 : host.getBoundingClientRect().top - 6;
       list.style.right = beside ? `${innerWidth - box.left + gap}px` : 'auto';
       list.style.left = beside ? 'auto' : `${bounds.left + 12}px`;
-      list.style.bottom = `${innerHeight - bottom}px`;
+      bottomInset = innerHeight - bottom;
       list.style.maxHeight = `${Math.max(100, bottom - bounds.top - 68)}px`;
     };
     const observer = new ResizeObserver(measure);
@@ -136,6 +137,7 @@
   {/if}
   <nav
     bind:this={list}
+    style:bottom="{bottomInset}px"
     aria-label="Work queue"
     hidden={compact && !open}
     class="border-border bg-popover text-popover-foreground fixed z-20 flex w-[268px] [scrollbar-width:thin] overflow-y-auto overscroll-contain rounded-2xl border p-1.5 pt-0 shadow-md"
@@ -152,7 +154,7 @@
     </div>
   </nav>
 </div>
-<RotationPanel {view} bind:panel />
+<RotationPanel {view} bind:panel queueBottomInset={bottomInset} />
 
 <style>
   nav :global(button:not(:disabled)) {
