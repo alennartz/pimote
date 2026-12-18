@@ -150,6 +150,7 @@ export interface SessionInteractionState {
   readonly queueOwnership: QueueOwnership;
   readonly promptAdmission: PromptAdmission;
   bashAdmission?: AbortController;
+  manualCompaction?: { username?: string };
 }
 
 export function createSessionInteractionState(): SessionInteractionState {
@@ -1132,6 +1133,19 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
     };
 
+    const compact = async (instructions?: string) => {
+      ensure('compact');
+      if (interaction.manualCompaction) {
+        throw new Error('Compaction already in progress');
+      }
+      interaction.manualCompaction = { username: caller?.username };
+      try {
+        return { result: await session.compact(instructions) };
+      } finally {
+        interaction.manualCompaction = undefined;
+      }
+    };
+
     const participation = caller?.isAttached?.() === false ? undefined : caller?.recap;
     const dispatchDirectPrompt = async (
       input: { message: string; images?: Array<string>; clientMessageId?: string; delivery: 'steer' | 'followUp' },
@@ -1155,8 +1169,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         return getTree();
       }
       if (slash === 'compact') {
-        ensure('compact');
-        return { result: await session.compact(input.message.trim().slice('/compact'.length).trim() || undefined) };
+        return compact(input.message.trim().slice('/compact'.length).trim() || undefined);
       }
       const send = async (images: PromptOptions['images']) => {
         const sender = options.kind === 'root' ? caller?.username : undefined;
@@ -1393,8 +1406,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         return { level: session.cycleThinkingLevel() };
       }
       case 'compact':
-        ensure('compact');
-        return { result: await session.compact(command.customInstructions) };
+        return compact(command.customInstructions);
       case 'set_auto_compaction':
         ensure('set_auto_compaction');
         session.setAutoCompactionEnabled(command.enabled);

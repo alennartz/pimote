@@ -1221,6 +1221,7 @@ export class ConnectionStore {
         command.type === 'prompt' ||
         command.type === 'steer' ||
         command.type === 'follow_up' ||
+        command.type === 'compact' ||
         (command.type === 'extension_ui_response' &&
           !command.cancelled &&
           !command.questionControl &&

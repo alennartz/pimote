@@ -816,7 +816,10 @@ export function createSessionState(
   // Subscribe to session events
   const unsubscribe = session.subscribe((event) => {
     rotation?.event(event);
-    if (event.type === 'agent_start' && state.status !== 'working') {
+    if (event.type === 'compaction_start' && event.reason === 'manual' && state.interaction.manualCompaction?.username) {
+      // Advance without starting a new turn: failed compaction must preserve Done.
+      callbacks.rotationDispatch?.(sessionId, [state.interaction.manualCompaction.username]);
+    } else if (event.type === 'agent_start' && state.status !== 'working') {
       state.status = 'working';
       state.idleSince = null;
       callbacks.onStatusChange?.(sessionId, workspacePath);
