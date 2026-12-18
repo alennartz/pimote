@@ -1037,6 +1037,15 @@ describe('session rotation', () => {
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
   });
 
+  it('offers Open next without a separate work queue on desktop Live', async () => {
+    mobile.mockReturnValue(false);
+    add('Ready', 'waiting', 2);
+    await render((await import('../../routes/sessions/+page.svelte')).default);
+    expect(document.querySelector('[aria-label="Work queue"]')).toBeNull();
+    await click('Open next');
+    expect(rotation.select).toHaveBeenCalledWith('Ready');
+  });
+
   it('keeps the empty Live prompt and New action outside mobile navigation', async () => {
     await render((await import('./RotationIdle.svelte')).default);
     const navigation = document.querySelector('[data-mobile-session-navigation]')!;

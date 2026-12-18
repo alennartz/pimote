@@ -72,22 +72,6 @@ async function snapshotRefs(browser) {
   return (await browser(['snapshot', '-i'])).stdout ?? '';
 }
 
-/** Home also lists chats held by other users. The queue is the current profile's set. */
-async function inRotation(browser, title, expected = true) {
-  if (await browser.evalBrowser("location.pathname === '/'")) {
-    await browser.browser(['click', '[data-rotation-rail] button[aria-label="Live overview"]']);
-    await browser.browser(['wait', '--fn', "location.pathname === '/sessions'"]);
-  }
-  return waitFor(
-    () =>
-      browser.evalBrowser(`(() => {
-    return Array.from(document.querySelectorAll('[data-desktop-queue] [data-rotation-row]')).some(row => row.getAttribute('aria-label') === ${JSON.stringify(title)}) === ${expected};
-  })()`),
-    12_000,
-    300,
-  );
-}
-
 async function openSharedChat(browser, workspace) {
   const row = await revealHomeSession(browser.browser, workspace, T_SHARED);
   await browser.browser(['click', row]);
@@ -132,6 +116,18 @@ async function main() {
   const configDir = join(sandboxHome, '.config', 'pimote');
   const agentDir = join(sandboxHome, 'agent');
   const workspaceDir = join(sandboxHome, WORKSPACE_NAME);
+
+  async function inRotation(browser, title, expected = true) {
+    await revealHomeSession(browser.browser, workspaceDir, title);
+    return waitFor(
+      () => browser.evalBrowser(`(() => {
+        const row = Array.from(document.querySelectorAll('button[data-home-result]')).find(button => button.textContent.includes(${JSON.stringify(title)}));
+        return !!row && !!row.querySelector('[title="You"], [title^="You, "]') === ${expected};
+      })()`),
+      12_000,
+      300,
+    );
+  }
   await mkdir(configDir, { recursive: true });
   await mkdir(agentDir, { recursive: true });
   await gitInit(workspaceDir, 'main');
@@ -474,9 +470,10 @@ async function main() {
       10_000,
     );
     assert(Boolean(joined), 'New… adds a session without replacing the shared one');
-    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="Live overview"]']);
-    await browserN.browser(['wait', '--fn', "location.pathname === '/sessions'"]);
-    await browserN.closeRotationSession(`[data-desktop-queue] [data-rotation-row][aria-label="${T_SHARED}"]`);
+    const sharedRow = await revealHomeSession(browserN.browser, workspaceDir, T_SHARED);
+    await browserN.browser(['focus', sharedRow]);
+    await browserN.browser(['press', 'Shift+F10']);
+    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'Close session', '--exact']);
     const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
     assert(Boolean(niaMove), "nia's other device keeps only the fresh session");
     assert(await inRotation(browserN, T_SHARED, false), "the old session dropped from nia's own list");
