@@ -1,4 +1,5 @@
-import type { SessionEntry } from '@earendil-works/pi-coding-agent';
+import { getCurrentSystemMessage } from '@earendil-works/pi-ai';
+import type { AgentSession, SessionEntry } from '@earendil-works/pi-coding-agent';
 import { CHAT_SHARED } from './session-chat-posts.js';
 
 const AUTHOR_INSTRUCTIONS = [
@@ -38,10 +39,11 @@ export class SessionChatPresence {
   // Pi consults this set on every request, including steers in a running turn.
   private readonly attributed = new Set<string>();
   private savedShared?: boolean;
-  private participants?: ReadonlyArray<string>;
+  private participantRows: ReadonlyArray<string>;
 
   constructor(
     entries: ReadonlyArray<SessionEntry>,
+    messages: AgentSession['messages'],
     private readonly save: (mode: { shared: boolean }) => void,
     private readonly apply: (instructions: string, submissionIds: ReadonlySet<string>) => void,
   ) {
@@ -52,11 +54,23 @@ export class SessionChatPresence {
         this.attributed.add(entry.submission.id);
       }
     }
+    // A restored run can resume before its first observer attaches.
+    const section = getCurrentSystemMessage(messages)?.sections?.['message-authors'];
+    this.participantRows = section?.split('\n').filter((line) => line.startsWith('<participant username="')) ?? [];
+    if (this.participantRows.length > 0) {
+      this.applyParticipants();
+    } else if (this.attributed.size > 0) {
+      this.apply(AUTHOR_INSTRUCTIONS, this.attributed);
+    }
   }
 
   refresh(participants: ReadonlyArray<string>): void {
-    const previous = this.participants;
-    if (previous?.length === participants.length && participants.every((name, index) => name === previous[index])) {
+    // Losing the last connection doesn't change who Pi is talking to.
+    if (participants.length === 0) {
+      return;
+    }
+    const rows = participants.map(participant);
+    if (this.participantRows.length === rows.length && rows.every((row, index) => row === this.participantRows[index])) {
       return;
     }
     // A single shared visit also makes the conversation eligible for a recap.
@@ -64,18 +78,19 @@ export class SessionChatPresence {
       this.save({ shared: true });
       this.savedShared = true;
     }
-    this.participants = participants;
-    const instructions = [
-      'This is the complete list of current chat participants. It supersedes all previous participant lists.',
-      ...(participants.length ? participants.map(participant) : ['No participants are currently connected.']),
-    ];
+    this.participantRows = rows;
+    this.applyParticipants();
+  }
+
+  private applyParticipants(): void {
+    const instructions = ['This is the complete list of current chat participants. It supersedes all previous participant lists.', ...this.participantRows];
     if (this.savedShared !== undefined) {
       instructions.push(AUTHOR_INSTRUCTIONS);
     }
     this.apply(instructions.join('\n'), this.attributed);
   }
 
-  recordSubmission(id: string, shared = (this.participants?.length ?? 0) > 1): void {
+  recordSubmission(id: string, shared = this.participantRows.length > 1): void {
     if (shared !== (this.savedShared ?? false)) {
       this.save({ shared });
       this.savedShared = shared;

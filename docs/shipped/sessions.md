@@ -121,7 +121,7 @@ Opening a session from a browser adds it only to that user's open sessions. To i
 
 **Session actions** (…) shows who’s connected with the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
-Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
+Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. If everyone disconnects, Pi keeps the last nonempty list. Reconnecting with the same participants sends no update. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
 
 - **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.

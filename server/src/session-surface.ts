@@ -792,7 +792,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   const chatPresence =
     chat && native.setUserMessageAuthors && appendCustomEntry
-      ? new SessionChatPresence(manager.getEntries(), (mode) => appendCustomEntry(CHAT_SHARED, mode), native.setUserMessageAuthors.bind(native))
+      ? new SessionChatPresence(manager.getEntries(), native.messages, (mode) => appendCustomEntry(CHAT_SHARED, mode), native.setUserMessageAuthors.bind(native))
       : undefined;
   function refreshChatPresence(): void {
     if (chat) {

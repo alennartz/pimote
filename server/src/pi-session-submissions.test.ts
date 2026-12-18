@@ -171,16 +171,26 @@ it('preserves shared attribution but leaves new solo messages unlabelled during 
 
   surface.close();
   const restored = await openPi(SessionManager.open(session.sessionFile!));
-  await openChatSurface(restored.session, ['Alice']);
+  const restoredUsers: Array<string> = [];
+  const restoredSurface = await openChatSurface(restored.session, restoredUsers);
   restored.faux.setResponses([
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Continue.');
+    },
     (context) => {
       capture(context.messages);
       return fauxAssistantMessage('Done.');
     },
   ]);
-  await restored.session.prompt('Still solo.', { submission: { id: 'later', username: 'Alice' } });
+  await restored.session.prompt('Resume.');
   expect(requests[3].authorSections).toEqual(requests[2].authorSections);
-  expect(requests[3].users).toEqual([...requests[2].users, 'Still solo.']);
+  expect(requests[3].users).toEqual([...requests[2].users, 'Resume.']);
+  restoredUsers.push('Alice');
+  restoredSurface.refreshChatPresence();
+  await restored.session.prompt('Still solo.', { submission: { id: 'later', username: 'Alice' } });
+  expect(requests[4].authorSections).toEqual(requests[2].authorSections);
+  expect(requests[4].users).toEqual([...requests[3].users, 'Still solo.']);
 });
 
 it('attributes staged and queued messages according to who was present at submission, not delivery', async () => {
@@ -221,12 +231,16 @@ it('attributes staged and queued messages according to who was present at submis
   expect(requests[1]).toEqual([...requests[0], expect.stringMatching(/^<author name="Alice"\/>\s+Shared steer\.$/)]);
 });
 
-it('sends one escaped row per current participant and supersedes previous lists, including an empty list', async () => {
+it('updates participants on membership changes but keeps the last participant across a reconnect', async () => {
   const { session, faux } = await openPi();
-  const users = ['Bob', 'Alice', 'Bob'];
+  const users: Array<string> = [];
   const surface = await openChatSurface(session, users);
-  const capture = async () => {
+  const setParticipants = (...names: Array<string>) => {
+    users.splice(0, users.length, ...names);
     surface.refreshChatPresence();
+  };
+  const capture = async (...names: Array<string>) => {
+    setParticipants(...names);
     const sections: Array<string> = [];
     faux.setResponses([
       (context) => {
@@ -237,25 +251,24 @@ it('sends one escaped row per current participant and supersedes previous lists,
     await session.prompt('Continue.');
     return sections;
   };
-  const shared = await capture();
+  const shared = await capture('Bob', 'Alice', 'Bob');
   expect(shared).toHaveLength(1);
   expect(shared[0]).toMatch(/supersedes all previous participant lists/i);
   expect(shared[0].match(/<participant .*? \/>/g)).toEqual(['<participant username="Alice" />', '<participant username="Bob" />']);
 
-  users.splice(0, 1);
-  expect(await capture()).toEqual(shared);
-  users.push('Carol');
-  surface.refreshChatPresence();
-  users.pop();
-  expect(await capture()).toEqual(shared);
+  expect(await capture('Alice', 'Bob')).toEqual(shared);
+  setParticipants('Alice', 'Bob', 'Carol');
+  expect(await capture('Alice', 'Bob')).toEqual(shared);
 
-  users.splice(0);
-  const empty = await capture();
-  expect(empty.at(-1)).toMatch(/no participants/i);
-  expect(empty.at(-1)).not.toMatch(/<participant |Alice|Bob|Carol/);
+  const alice = await capture('Alice');
+  expect(alice.at(-1)).toContain('<participant username="Alice" />');
+  expect(alice.at(-1)).not.toContain('Bob');
 
-  users.push('A&B\n<"Sam">\'s');
-  const solo = await capture();
+  expect(await capture()).toEqual(alice);
+  expect(await capture('Alice')).toEqual(alice);
+
+  setParticipants();
+  const solo = await capture('A&B\n<"Sam">\'s');
   expect(solo.at(-1)).toContain('<participant username="A&amp;B&#10;&lt;&quot;Sam&quot;&gt;&apos;s" />');
   expect(solo.at(-1)).not.toMatch(/Alice|Bob|Carol|joined the chat|left the chat/);
 });
