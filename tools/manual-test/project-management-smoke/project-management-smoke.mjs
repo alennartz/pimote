@@ -123,7 +123,9 @@ async function sendSessionPrompt(text) {
 async function closeViewedSession() {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (await evalBrowser(`Boolean(document.querySelector('${MANAGER_INPUT}'))`)) {
-      if (await evalBrowser('innerWidth >= 768')) {await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);}
+      if (await evalBrowser('innerWidth >= 768')) {
+        await browser(['press', 'Control+/']);
+      }
       return true;
     }
     if (await evalBrowser("location.pathname === '/sessions'")) {
@@ -1641,7 +1643,7 @@ async function main() {
     await browser(['reload']);
     await browser(['wait', 2500]);
     assert((await rowText(join(rootA, 'alpha'))).includes('alpha'), 'mobile Home shows primary workspaces directly');
-    assert(await evalBrowser(`!document.querySelector('[aria-label="Navigation view"]')`), 'mobile Home has no desktop queue switcher');
+    assert(await evalBrowser(`!document.querySelector('[data-desktop-queue]')`), 'mobile Home has no desktop queue');
     assert(await evalBrowser(`Boolean(document.querySelector('[data-rotation-queue]'))`), 'mobile Home exposes the rotation');
     await browser(['find', 'role', 'button', 'click', '--name', 'Ask Manager', '--exact']);
     await browser(['fill', MANAGER_INPUT, 'Reply with exactly: MOBILE']);

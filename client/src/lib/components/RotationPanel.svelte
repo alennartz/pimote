@@ -22,6 +22,7 @@
   let deleteError = $state('');
   let busy = $state(false);
   const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
+  const queue = $derived(panel?.kind === 'queue' || panel?.kind === 'done');
   const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'done' ? 'Done' : 'Your rotation');
 
   $effect(() => {
@@ -102,9 +103,9 @@
         <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
       {/if}
     </div>
-    <RotationGroups {view} groups={['waiting', 'draft', 'parked']} {menu} {dismiss} surface="bg-popover" />
+    <RotationGroups {view} groups={['waiting', 'draft', 'parked']} {menu} {dismiss} />
   {:else if panel?.kind === 'done'}
-    <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} surface="bg-popover" />
+    <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} />
   {:else if target}
     {@const entry = target}
     {#key entry.id}
@@ -140,18 +141,26 @@
       <button class="absolute inset-0" tabindex="-1" aria-label="Close sheet" onclick={dismiss}></button>
       <div
         class="bg-popover text-popover-foreground border-border motion-safe:animate-in motion-safe:slide-in-from-bottom relative max-h-[96%] w-full overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 p-3 pt-1.5 text-sm shadow-xl outline-none motion-safe:duration-200"
-        class:flex={panel.kind === 'park'}
-        class:flex-col={panel.kind === 'park'}
+        class:flex={queue || panel.kind === 'park'}
+        class:flex-col={queue || panel.kind === 'park'}
         role="dialog"
         data-rotation-menu
         aria-label={title}
         tabindex="-1"
       >
-        <div class="flex items-center gap-2 pl-2">
+        <div class="flex shrink-0 items-center gap-2 pl-2">
           <h2 class="min-w-0 flex-1 truncate text-base font-semibold">{title}</h2>
           <Button variant="ghost" class="text-muted-foreground size-11" aria-label="Dismiss" onclick={dismiss}><X /></Button>
         </div>
-        {@render contents()}
+        {#if queue}
+          {#key panel.kind}
+            <div class="flex overflow-y-auto overscroll-contain" class:flex-col-reverse={!view.highestAtTop} class:flex-col={view.highestAtTop}>
+              <div class="min-w-0 shrink-0">{@render contents()}</div>
+            </div>
+          {/key}
+        {:else}
+          {@render contents()}
+        {/if}
       </div>
     </div>
   {:else if 'anchor' in panel && panel.anchor}

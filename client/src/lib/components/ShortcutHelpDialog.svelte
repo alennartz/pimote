@@ -29,9 +29,17 @@
       rows: [
         { keys: 'Mod+K', label: 'Open or close the launcher' },
         { keys: 'Mod+L', label: 'Lock or unlock the current session' },
-        { keys: 'ArrowLeft', label: 'Back in session history (desktop)' },
-        { keys: 'ArrowRight', label: 'Forward in session history (desktop)' },
         { keys: '?', label: 'Show or hide this shortcut map' },
+      ],
+    },
+    {
+      title: 'Work queue (desktop)',
+      rows: [
+        { keys: 'ArrowLeft', label: 'From the start of the composer, focus the queue' },
+        { keys: 'ArrowUp', label: 'Focus the row above, wrapping at the top' },
+        { keys: 'ArrowDown', label: 'Focus the row below, wrapping at the bottom' },
+        { keys: 'Enter', label: 'Open the focused session' },
+        { keys: 'ArrowRight', label: 'Return to the composer' },
       ],
     },
     {

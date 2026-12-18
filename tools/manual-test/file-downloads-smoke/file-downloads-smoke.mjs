@@ -386,7 +386,7 @@ async function main() {
     assert((await pending()).length === 0, 'another viewed session has no owner-session download inbox');
     await closeOutputs();
     await abCmd(WORK_QUEUE);
-    await abCmd(['click', `[data-rotation-rail] [data-rotation-row][aria-label="${ownerMessage}"]`]);
+    await abCmd(['click', `[data-desktop-queue] [data-rotation-row][aria-label="${ownerMessage}"]`]);
     await abCmd(['wait', '1500']);
     await openOutputs();
     assert((await pending()).length === 1, 'switching back restores only the owner session pending download');

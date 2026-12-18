@@ -126,7 +126,7 @@ export function rotationView() {
       add(session);
     }
   }
-  return { entries, groups, current: entries.get(sessionRegistry.viewedSessionId ?? '') };
+  return { entries, groups, highestAtTop: rotation.snapshot.queuePriorityPosition === 'top', current: entries.get(sessionRegistry.viewedSessionId ?? '') };
 }
 
 export type View = ReturnType<typeof rotationView>;

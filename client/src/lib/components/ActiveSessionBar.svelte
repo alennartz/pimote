@@ -7,6 +7,7 @@
   import { rotationGesture } from './rotation-gesture.js';
   import { elapsed, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
   import RotationDecision from './RotationDecision.svelte';
+  import DesktopQueue from './DesktopQueue.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
   const id = $props.id();
@@ -84,6 +85,8 @@
     </button>
   </nav>
   <RotationPanel {view} bind:panel onBar />
+{:else if view.entries.size}
+  <DesktopQueue {view} />
 {/if}
 
 <style>

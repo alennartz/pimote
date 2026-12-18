@@ -159,7 +159,7 @@ async function closeSessionToDashboard() {
   if (await evalBrowser("location.pathname === '/sessions'")) {
     await browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
   }
-  await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);
+  await browser(['press', 'Control+/']);
   return dashboardReady();
 }
 

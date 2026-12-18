@@ -23,7 +23,7 @@ import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { MANAGER_INPUT, WORK_QUEUE, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { MANAGER_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, section, log, stats, softFailures } = makeReporter('user-profiles');
@@ -72,15 +72,12 @@ async function snapshotRefs(browser) {
   return (await browser(['snapshot', '-i'])).stdout ?? '';
 }
 
-/** Home also lists chats held by other users. The rail is the current profile's set. */
+/** Home also lists chats held by other users. The queue is the current profile's set. */
 async function inRotation(browser, title, expected = true) {
-  await browser.browser(WORK_QUEUE);
   return waitFor(
     () =>
       browser.evalBrowser(`(() => {
-    const rail = document.querySelector('[data-rotation-rail]');
-    if (!rail) return false;
-    return Array.from(rail.querySelectorAll('[data-rotation-row]')).some(row => row.getAttribute('aria-label') === ${JSON.stringify(title)}) === ${expected};
+    return Array.from(document.querySelectorAll('[data-desktop-queue] [data-rotation-row]')).some(row => row.getAttribute('aria-label') === ${JSON.stringify(title)}) === ${expected};
   })()`),
     12_000,
     300,
@@ -365,8 +362,7 @@ async function main() {
     })()`);
     const carolConnected = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'carol', 10_000, 300);
     assert(carolConnected === true, 'the deliberate switch reconnects as the new user');
-    await browserA.browser(WORK_QUEUE);
-    const emptyList = await waitFor(() => browserA.evalBrowser(`document.querySelector('[data-rotation-rail]')?.innerText.includes('No open sessions')`), 12_000, 400);
+    const emptyList = await waitFor(() => browserA.evalBrowser(`!document.querySelector('[data-desktop-queue] [data-rotation-row]')`), 12_000, 400);
     assert(emptyList === true, "the fresh profile starts empty — bob's session did not follow the device");
     users = await summaries(defaultProbe);
     assert(!users.some((u) => u.name === 'carol'), 'a switched-to profile with no opens creates no server key');
@@ -469,7 +465,7 @@ async function main() {
       10_000,
     );
     assert(Boolean(joined), 'New… adds a session without replacing the shared one');
-    await browserN.closeRotationSession(`[data-rotation-rail] [data-rotation-row][aria-label="${T_SHARED}"]`);
+    await browserN.closeRotationSession(`[data-desktop-queue] [data-rotation-row][aria-label="${T_SHARED}"]`);
     const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
     assert(Boolean(niaMove), "nia's other device keeps only the fresh session");
     assert(await inRotation(browserN, T_SHARED, false), "the old session dropped from nia's own list");

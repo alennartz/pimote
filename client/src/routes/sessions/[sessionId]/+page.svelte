@@ -204,7 +204,7 @@
     if (!column || !status || !footer) return;
     const root = document.documentElement;
     const update = () => {
-      const gutter = (column.clientWidth - footer.clientWidth) / 2;
+      const gutter = footer.getBoundingClientRect().left - column.getBoundingClientRect().left;
       browserPreview = gutter >= 126 + 2 * 10;
       const top = Math.ceil(status.getBoundingClientRect().bottom);
       const bottom = Math.max(Math.ceil(window.innerHeight - footer.getBoundingClientRect().top), 0);
@@ -278,42 +278,44 @@
         <ExtensionEditorWorkspaces flow />
       </div>
     {/if}
-    <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
-    <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
-      {#if !draft}
-        <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} onAddToReply={composer?.addToReply} />
-      {/if}
-      <RotationTransition />
+    <div class="queue-space flex min-h-0 flex-1 flex-col max-md:contents">
+      <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
+      <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
+        {#if !draft}
+          <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} onAddToReply={composer?.addToReply} />
+        {/if}
+        <RotationTransition />
+      </div>
+      <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
+        {#if draft}
+          <h1>What are we working on?</h1>
+        {/if}
+        {#if activeEditor?.minimized}
+          {@const request = activeEditor.request}
+          <button
+            type="button"
+            class="border-border bg-muted/50 hover:bg-accent flex min-h-11 w-full min-w-0 shrink-0 items-center gap-2 border-y px-4 text-sm md:mb-2 md:min-h-10 md:rounded-lg md:border md:px-3"
+            onclick={() => editorHost.setMinimized(request.key, false)}
+          >
+            <FilePenLine class="text-muted-foreground size-4 shrink-0" />
+            <span class="min-w-0 flex-1 truncate text-left" title={request.title}>{request.title ?? 'Editor'}</span>
+            <span class="text-primary shrink-0 font-medium">Reopen editor</span>
+            <ChevronUp class="text-primary size-4 shrink-0" />
+          </button>
+        {/if}
+        <PendingSteeringMessages />
+        <ActiveSessionBar />
+        <InputBar bind:this={composer} {draft}>
+          {#snippet beforeComposer()}
+            <InlineSelect />
+          {/snippet}
+        </InputBar>
+        {#if browserPreview && !isMobileViewport() && !sessionRegistry.viewedSubagentAttachment}
+          <div class="relative"><BrowserLink preview /></div>
+        {/if}
+      </div>
+      {#if draft}<div class="draft-space" aria-hidden="true"></div>{/if}
     </div>
-    <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
-      {#if draft}
-        <h1>What are we working on?</h1>
-      {/if}
-      {#if activeEditor?.minimized}
-        {@const request = activeEditor.request}
-        <button
-          type="button"
-          class="border-border bg-muted/50 hover:bg-accent flex min-h-11 w-full min-w-0 shrink-0 items-center gap-2 border-y px-4 text-sm md:mb-2 md:min-h-10 md:rounded-lg md:border md:px-3"
-          onclick={() => editorHost.setMinimized(request.key, false)}
-        >
-          <FilePenLine class="text-muted-foreground size-4 shrink-0" />
-          <span class="min-w-0 flex-1 truncate text-left" title={request.title}>{request.title ?? 'Editor'}</span>
-          <span class="text-primary shrink-0 font-medium">Reopen editor</span>
-          <ChevronUp class="text-primary size-4 shrink-0" />
-        </button>
-      {/if}
-      <PendingSteeringMessages />
-      <ActiveSessionBar />
-      <InputBar bind:this={composer} {draft}>
-        {#snippet beforeComposer()}
-          <InlineSelect />
-        {/snippet}
-      </InputBar>
-      {#if browserPreview && !isMobileViewport() && !sessionRegistry.viewedSubagentAttachment}
-        <div class="relative"><BrowserLink preview /></div>
-      {/if}
-    </div>
-    {#if draft}<div class="draft-space" aria-hidden="true"></div>{/if}
   </div>
 {/if}
 

@@ -21,10 +21,10 @@ import { once } from 'node:events';
 
 export const MANAGER_INPUT = 'textarea[aria-label="Message Manager"]';
 export const WORKSPACE_INPUT = '[data-rotation-rail] input[aria-label="Search workspaces"]';
-export const WORK_QUEUE = ['find', 'role', 'button', 'click', '--name', 'Work queue', '--exact'];
-export const CURRENT_SESSION = '[data-rotation-rail] [data-rotation-row][aria-current="true"]';
+export const WORK_QUEUE = ['eval', `document.querySelector('[data-desktop-queue] button[aria-expanded="false"]')?.click()`];
+export const CURRENT_SESSION = '[data-desktop-queue] [data-rotation-row][aria-current="true"]';
 
-/** A seeded session in an initially collapsed primary, not its possible duplicate in the rail. */
+/** A seeded session in an initially collapsed primary, not its possible duplicate in the queue. */
 export async function revealHomeSession(browser, workspace, title) {
   await browser(['wait', '--fn', 'Boolean(document.querySelector("[data-rotation-rail]"))']);
   await browser(['press', 'Control+/']);

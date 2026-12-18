@@ -1047,7 +1047,7 @@
   {/if}
 
   {@render beforeComposer?.()}
-  <div class="composer-row relative flex items-end gap-2">
+  <div data-queue-anchor class="composer-row relative flex items-end gap-2">
     <!-- Slash shortcut button (mobile only) -->
     {#if !noSession && !chips.length && !inputText.startsWith('/')}
       <button

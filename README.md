@@ -86,7 +86,7 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ### Workspaces and the Manager
 
-On mobile, Home shows the workspace tree. On desktop, switch the left pane between **Work queue** and **Workspaces**. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. Collapse the left pane to an icon rail, hover to preview it, or click **Expand navigation** to keep it open. Drag either pane’s inner edge to resize it.
+On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/sessions.md#session-rotation) floats beside the composer. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. Collapse the left pane to an icon rail, hover to preview it, or click **Expand navigation** to keep it open. Drag either pane’s inner edge to resize it.
 
 On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Nothing is created on the server until you send.
 
@@ -100,7 +100,7 @@ The manager persona can help manage workspaces, hubs, sessions, and themes. See 
 
 Each conversation with pi is a **session**, tied to a workspace. You can:
 
-- **[Work through open sessions](docs/shipped/sessions.md#session-rotation)** across workspaces — unblock waiting agents first, then review completed work
+- **[Work through open sessions](docs/shipped/sessions.md#session-rotation)** across workspaces — review completed work, unblock waiting agents, then return to drafts
 - **Resume existing sessions** — the session list shows all past conversations with creation date, message count, and a preview of the first message
 - **Rename sessions** for easier identification
 - **Archive sessions** to hide them from the default list without deleting them (toggle "show archived" to see them again); archiving closes the live session for all observers, and unarchiving does not reopen it

@@ -37,12 +37,13 @@
   }
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+<div class="queue-space flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
   <div class="flex-1"></div>
   <section class="mx-auto w-full max-w-[852px] py-4" aria-label="Ask Manager">
     <h1 class="mb-5 text-center text-[clamp(1.25rem,2vw,1.625rem)] font-medium tracking-[-0.035em] max-md:hidden">What are we working on?</h1>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
+      data-queue-anchor
       class="border-input bg-secondary focus-within:border-ring/70 rounded-[19px] border px-3 pt-[13px] pb-2.5 shadow-md transition-colors"
       ondragover={(event) => event.preventDefault()}
       ondrop={(event) => {
@@ -62,6 +63,7 @@
         </div>
       {/if}
       <textarea
+        id="manager-composer"
         bind:this={input}
         bind:value={draft.text}
         readonly={draft.busy}

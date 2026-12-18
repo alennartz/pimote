@@ -67,10 +67,9 @@ async function swipe(name: string, dx: number, dy = 0) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  homeNavigation.view = undefined;
   homeNavigation.target = undefined;
   homeNavigation.focusManager = false;
-  desktopPanes.leftCollapsed = false;
+  desktopPanes.leftExpanded = { home: true, session: false };
   mobile.mockReturnValue(true);
   vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
@@ -155,7 +154,7 @@ describe('session rotation', () => {
     expect(button('Next: Finished').textContent).toMatch(/1m.*1 done.*Finished/);
     await swipe('Next: Finished', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
-    expect(sheet.textContent).toMatch(/Reading.*Oldest.*Recent.*Later/);
+    expect(sheet.textContent).toMatch(/Later.*Recent.*Oldest.*Reading/);
     expect(sheet.textContent).not.toMatch(/Finished|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
     await swipe('Next done session', 0, -50);
@@ -714,13 +713,13 @@ describe('session rotation', () => {
     expect(button('Archive session')).toBeTruthy();
   });
 
-  it('previews the queue without taking chat space and pins it only on expand', async () => {
+  it('previews workspaces without taking chat space and pins it only on expand', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 1);
     await render(RotationRail);
     const navigation = document.querySelector<HTMLElement>('aside[aria-label="Navigation"]')!;
-    const review = button('Review', navigation);
-    const queueHidden = () => !!review.closest('[aria-hidden=true]');
+    const search = navigation.querySelector('[aria-label="Search workspaces"]')!;
+    const treeHidden = () => !!search.closest('[aria-hidden=true]');
     const hover = async (inside: boolean) => {
       navigation.dispatchEvent(new PointerEvent(inside ? 'pointerenter' : 'pointerleave', { pointerType: 'mouse' }));
       await tick();
@@ -732,26 +731,93 @@ describe('session rotation', () => {
     const railWidth = desktopPanes.widths.left;
     expect(railWidth).toBeLessThan(fullWidth);
     expect(railWidth).toBeGreaterThan(0);
-    expect(queueHidden()).toBe(true);
+    expect(treeHidden()).toBe(true);
     await hover(true);
-    expect(queueHidden()).toBe(false);
+    expect(treeHidden()).toBe(false);
     expect(desktopPanes.widths.left).toBe(railWidth);
     await hover(false);
-    expect(queueHidden()).toBe(true);
+    expect(treeHidden()).toBe(true);
 
     await hover(true);
     await click('Expand navigation');
     await hover(false);
-    expect(queueHidden()).toBe(false);
+    expect(treeHidden()).toBe(false);
     expect(desktopPanes.widths.left).toBe(fullWidth);
   });
 
-  it('closes a draft directly from the desktop rail without switching sessions', async () => {
+  it('moves focus from the composer through the queue and back without changing the draft or session', async () => {
+    mobile.mockReturnValue(false);
+    add('Review', 'waiting', 4);
+    add('Recent', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    const press = (key: string, options?: KeyboardEventInit) =>
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+    composer.focus();
+    composer.value = 'Draft';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    composer.setSelectionRange(1, 1);
+    expect(press('ArrowLeft')).toBe(true);
+    composer.setSelectionRange(0, 1);
+    expect(press('ArrowLeft')).toBe(true);
+    composer.setSelectionRange(0, 0);
+    expect(press('ArrowLeft', { shiftKey: true })).toBe(true);
+    expect(press('ArrowLeft', { isComposing: true })).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(button('Review'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(button('Recent'));
+    press('ArrowRight');
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe('Draft');
+    expect(rotation.select).not.toHaveBeenCalled();
+  });
+
+  it.each(['bottom', 'top'] as const)('focuses the highest-priority row from Manager with priority at the %s', async (position) => {
+    mobile.mockReturnValue(false);
+    rotation.snapshot.queuePriorityPosition = position;
+    add('Recent', 'done', 2);
+    add('First', 'done', 6);
+    add('Reading', 'waiting', 12);
+    sessionRegistry.goHome();
+    await render((await import('../../routes/+page.svelte')).default);
+    const composer = document.querySelector<HTMLTextAreaElement>('[aria-label="Message Manager"]')!;
+    composer.focus();
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(document.activeElement).toBe(button('First'));
+    const queue = document.querySelector('nav[aria-label="Work queue"]')!;
+    expect(queue.textContent).toMatch(position === 'top' ? /First.*Recent.*Reading/ : /Reading.*Recent.*First/);
+    button('First').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it.each(['bottom', 'top'] as const)('orders both mobile sheets with priority at the %s without changing Next', async (position) => {
+    rotation.snapshot.queuePriorityPosition = position;
+    add('First', 'done', 4);
+    add('Second', 'done', 1);
+    add('Reading', 'waiting', 8);
+    add('Question', 'waiting', 2);
+    add('Idea', 'draft', 10);
+    await render();
+    await swipe('Next: First', 0, -50);
+    const sheet = document.querySelector('[role="dialog"]')!;
+    expect(sheet.textContent).toMatch(position === 'top' ? /Reading.*Question.*Idea/ : /Idea.*Question.*Reading/);
+    await swipe('Next done session', 0, -50);
+    expect(sheet.textContent).toMatch(position === 'top' ? /First.*Second/ : /Second.*First/);
+    await click('Next: First');
+    expect(rotation.select).toHaveBeenCalledWith('First');
+  });
+
+  it('closes a draft directly from the desktop queue without switching sessions', async () => {
     mobile.mockReturnValue(false);
     add('Current', 'waiting', 1);
     add('Idea', 'draft', 2);
     sessionRegistry.switchTo('Current');
-    await render(RotationRail);
+    await render();
 
     expect(button('Options for Current')).toBeTruthy();
     expect(document.querySelector('[aria-label="Options for Idea"]')).toBeNull();
@@ -760,7 +826,7 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it('groups the desktop rail, switches child views, and closes a child without closing its parent', async () => {
+  it('groups the desktop queue, switches child views, and closes a child without closing its parent', async () => {
     mobile.mockReturnValue(false);
     add('Finished', 'done', 20);
     add('Root', 'waiting', 1);
@@ -787,18 +853,22 @@ describe('session rotation', () => {
         messages: [],
       });
     }
-    await render(RotationRail);
-    expect(document.body.textContent).toMatch(/Done.*Finished.*Waiting.*Root/);
+    await render();
+    expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);
     expect(document.body.textContent).not.toMatch(/Working|Parked|Drafts/);
     button('Root').focus();
     const press = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     press('ArrowDown');
     expect(document.activeElement).toBe(button('scout'));
     press('End');
+    expect(document.activeElement).toBe(button('Finished'));
+    press('ArrowUp');
     expect(document.activeElement).toBe(button('worker'));
     press('ArrowUp');
     expect(document.activeElement).toBe(button('scout'));
     press('Home');
+    expect(document.activeElement).toBe(button('Root'));
+    press('ArrowUp');
     expect(document.activeElement).toBe(button('Finished'));
     expect(rotation.select).not.toHaveBeenCalled();
     await click('worker');
@@ -815,7 +885,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     add('Other', 'working', 2);
     sessionRegistry.switchTo('Review');
-    await render(RotationRail);
+    await render();
     expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
 
     rotation.snapshot.parkMinutes = 90;
@@ -834,7 +904,7 @@ describe('session rotation', () => {
     add('Current', 'waiting', 1);
     add('Review', 'working', 2);
     sessionRegistry.switchTo('Current');
-    await render(RotationRail);
+    await render();
     button('Review').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     await click('Park session…');
@@ -848,7 +918,7 @@ describe('session rotation', () => {
     add('Current', 'waiting', 1);
     add('Source', 'working', 2);
     sessionRegistry.switchTo('Current');
-    await render(RotationRail);
+    await render();
     button('Source').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     await click('Schedule follow-up');
@@ -868,7 +938,7 @@ describe('session rotation', () => {
     sessionRegistry.sessions.Root.sessionFile = '/w/root.jsonl';
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    await render(RotationRail);
+    await render();
     button('Root').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     expect(document.querySelector('[data-dialog-overlay]')).toBeNull();
@@ -886,11 +956,12 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
-  it('offers all three creation actions above the desktop queue after returning to Manager', async () => {
+  it('offers all three creation actions in the workspace pane after returning to Manager', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
     await render(RotationRail);
+    await render();
     await click('Ask Manager');
     expect(sessionRegistry.viewedSessionId).toBeNull();
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
@@ -904,8 +975,7 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it('opens mobile Home directly on the workspace tree even after using the desktop queue', async () => {
-    homeNavigation.view = 'queue';
+  it('opens mobile Home directly on the workspace tree', async () => {
     add('Review', 'waiting', 2);
     await render((await import('../../routes/+page.svelte')).default);
     expect(document.querySelector('[aria-label="Search workspaces"]')).not.toBeNull();
@@ -943,18 +1013,19 @@ describe('session rotation', () => {
     expect(rotation.openOverview).not.toHaveBeenCalled();
   });
 
-  it('switches between workspaces and the queue without leaving the current session', async () => {
+  it('opens workspace search alongside the queue without leaving the current session', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
     await render(RotationRail);
-    await click('Workspaces');
+    await render();
+    await click('Expand navigation');
     const input = document.querySelector<HTMLInputElement>('[aria-label="Search workspaces"]')!;
     input.value = 'Plan';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await click('Work queue');
+    await click('Collapse navigation');
     expect(button('Review').getAttribute('aria-current')).toBe('true');
     showWorkspaces({ kind: 'search' });
     await tick();
