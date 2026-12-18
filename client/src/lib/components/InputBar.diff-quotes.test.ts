@@ -102,7 +102,7 @@ it('edits only the comment, reorders mixed chips, and discloses the original lin
 
 it.each([
   { delivery: 'steer', streaming: true, key: {} },
-  { delivery: 'followUp', streaming: true, key: { altKey: true } },
+  { delivery: 'followUp', streaming: true, key: { ctrlKey: true } },
   { delivery: 'nextTurn', streaming: false, key: { ctrlKey: true } },
 ])('rechecks before $delivery, keeps stale drafts and allows sending after re-review', async ({ delivery, streaming, key }) => {
   const session = sessionRegistry.sessions.root;

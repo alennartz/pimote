@@ -50,6 +50,15 @@ describe('PatchContent', () => {
     expect(target.querySelector('[aria-label="Unshown lines between hunks"]')).not.toBeNull();
   });
 
+  it.each(['unified', 'split'] as const)('keeps wide %s diffs in a keyboard-accessible horizontal scroll region', async (mode) => {
+    const line = 'longIdentifier'.repeat(100);
+    const target = await render({ kind: 'text', patch: `@@ -1 +1 @@\n-old\n+${line}\n` }, { mode });
+    const region = target.querySelector<HTMLElement>('[role="region"][aria-label="Patch hunks"]')!;
+    expect(region.textContent).toContain(line);
+    expect(region.tabIndex).toBe(0);
+    expect(getComputedStyle(region).overflowX).toMatch(/^(auto|scroll)$/);
+  });
+
   it('keeps unified patches compact without repeating range and file details', async () => {
     const target = await render(textPatch, {
       beforeLabel: 'Snapshot 12',

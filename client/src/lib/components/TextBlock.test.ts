@@ -194,7 +194,11 @@ describe('TextBlock', () => {
     streaming.current = false;
     flushSync();
     expect(codeRegion?.querySelector('code')?.textContent).toContain('last line');
-    expect(target.querySelector('[role="region"][aria-label="Table"] td')?.textContent?.trim()).toBe('Value');
+    const tableRegion = target.querySelector('[role="region"][aria-label="Table"]');
+    expect(tableRegion?.querySelector('td')?.textContent?.trim()).toBe('Value');
+    for (const region of [codeRegion, tableRegion]) {
+      expect(getComputedStyle(region!).overflowX).toMatch(/^(auto|scroll)$/);
+    }
 
     text.current = 'Replacement';
     flushSync();
