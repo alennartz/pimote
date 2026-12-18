@@ -208,7 +208,7 @@ export function createRenderer(
     add_token(data, type) {
       default_add_token(data, type);
       const node = data.nodes[data.index];
-      if (type === Token.Equation_Inline) {
+      if (type === Token.Equation_Block || type === Token.Equation_Inline) {
         node.classList.add('pan-x');
       }
       if (!mountScrollArea) {
@@ -284,8 +284,8 @@ export function createRenderer(
     },
     end_token(data: Default_Renderer_Data) {
       const node = data.nodes[data.index];
-      if (node?.localName === 'equation-inline') {
-        mathRenderer.render(node, false);
+      if (node?.localName === 'equation-inline' || node?.localName === 'equation-block') {
+        mathRenderer.render(node, node.localName === 'equation-block');
       }
       // CODE_FENCE and CODE_BLOCK both create <pre><code> — force the final
       // highlight pass when the <code> closes.

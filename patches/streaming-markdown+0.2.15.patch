@@ -1,14 +1,8 @@
 diff --git a/node_modules/streaming-markdown/smd.js b/node_modules/streaming-markdown/smd.js
-index f7ad270f..784d8b83 100644
+index f7ad270f..1bf64cbf 100644
 --- a/node_modules/streaming-markdown/smd.js
 +++ b/node_modules/streaming-markdown/smd.js
-@@ -42,4 +42,3 @@ export const
-     MAYBE_TASK      = 103,
--    MAYBE_BR        = 104,
--    MAYBE_EQ_BLOCK  = 105
-+    MAYBE_BR        = 104
-
-@@ -1030,6 +1029,9 @@ export function parser_write(p, chunk) {
+@@ -1030,6 +1030,9 @@ export function parser_write(p, chunk) {
                         ^
                  */
                  else {
@@ -18,66 +12,54 @@ index f7ad270f..784d8b83 100644
                      add_text(p)
                      end_token(p)
                      p.pending = char
-@@ -1061,44 +1063,11 @@ export function parser_write(p, chunk) {
-                 continue
-             }
-             break
--        case MAYBE_EQ_BLOCK:
--            /*
--             \[?  or  $$?
--               ^        ^
--            */
+@@ -1066,19 +1069,31 @@ export function parser_write(p, chunk) {
+              \[?  or  $$?
+                ^        ^
+             */
 -            if (char === '\n') {
--                add_text(p)
--                add_token(p, EQUATION_BLOCK)
--                p.pending = ""
++            if (char === '\n' && p.pending.length === 2) {
+                 add_text(p)
+                 add_token(p, EQUATION_BLOCK)
+                 p.pending = ""
 -            } else {
--                p.token = p.tokens[p.len]
++            } else if (p.pending === "\\[") {
+                 p.token = p.tokens[p.len]
 -                if (p.pending[0] === '\\') {
 -                    p.text += '['
 -                } else {
 -                    p.text += '$$'
 -                }
--                p.pending = ""
--                parser_write(p, char)
--            }
--            continue
--        case EQUATION_BLOCK:
--            if ("\\]" === pending_with_char || "$$" === pending_with_char) {
--                add_text(p)
--                end_token(p)
--                p.pending = ""
--                continue
--            }
--            break
-         case EQUATION_INLINE:
--            if ("\\)" === pending_with_char || "$" === p.pending[0]) {
-+            if ("$" === p.pending) {
-                 add_text(p)
-                 end_token(p)
--
--                if(char === ')'){
--                    p.pending = ""
--                } else {
--                    p.pending = char
--                }
-+                p.pending = char
-                 continue
++                p.text += '['
+                 p.pending = ""
+                 parser_write(p, char)
++            } else if (char === '\n') {
++                // Unpaired $$ in prose: replay only the rest of this line.
++                const rest = pending_with_char.slice(2)
++                p.token = p.tokens[p.len]
++                p.text += '$$'
++                p.pending = ""
++                parser_write(p, rest)
++            } else if (char === '$' && p.pending.length > 2 && p.pending.endsWith('$')) {
++                add_text(p)
++                add_token(p, EQUATION_BLOCK)
++                p.text = p.pending.slice(2, -1)
++                p.pending = ""
++                add_text(p)
++                end_token(p)
++            } else {
++                p.pending = pending_with_char
              }
-             break
-@@ -1221,11 +1190,2 @@ export function parser_write(p, chunk) {
-             switch (char) {
--            case '(':
--                add_text(p)
--                add_token(p, EQUATION_INLINE)
--                p.pending = ""
--                continue
--            case '[':
--                p.token = MAYBE_EQ_BLOCK
--                p.pending = pending_with_char
--                continue
-             case '\n':
-@@ -1322,6 +1282,12 @@ export function parser_write(p, chunk) {
+             continue
+         case EQUATION_BLOCK:
+@@ -1095,6 +1110,6 @@ export function parser_write(p, chunk) {
+                 end_token(p)
+
+-                if(char === ')'){
++                if ("\\)" === pending_with_char) {
+                     p.pending = ""
+                 } else {
+                     p.pending = char
+@@ -1322,6 +1337,12 @@ export function parser_write(p, chunk) {
                  /* *Em*
                      ^
                  */
@@ -90,7 +72,7 @@ index f7ad270f..784d8b83 100644
                  if (' ' !== char && '\n' !== char) {
                      add_text(p)
                      add_token(p, italic)
-@@ -1342,6 +1308,12 @@ export function parser_write(p, chunk) {
+@@ -1342,6 +1363,12 @@ export function parser_write(p, chunk) {
                  /* **Strong**
                       ^
                  */
@@ -103,25 +85,3 @@ index f7ad270f..784d8b83 100644
                  if (' ' !== char && '\n' !== char) {
                      add_text(p)
                      add_token(p, strong)
-@@ -1377,18 +1349,15 @@ export function parser_write(p, chunk) {
-                 }
-             }
-             break
--        /* $eq$ | $$eq$$ */
-+        /* $eq$ */
-         case '$':
-             if (p.token !== IMAGE &&
-                 p.token !== STRIKE &&
-                 "$" === p.pending
-             ) {
--                /* $$EQUATION_BLOCK$$
--                    ^
--                */
-                 if ('$' === char) {
--                    p.token = MAYBE_EQ_BLOCK
--                    p.pending = pending_with_char
-+                    p.text += '$$'
-+                    p.pending = ""
-                     continue
-                 }
-                 /* $123

@@ -343,11 +343,19 @@ describe('createRenderer', () => {
   // Equations
   // ---------------------------------------------------------------------------
   describe('equation rendering', () => {
-    it('renders only single-dollar inline math and preserves surrounding punctuation', async () => {
-      const container = renderStreamed('Inline ($x^2$), not \\(y^2\\) or \\[\nz^2\n\\].');
-      await vi.waitFor(() => expect(container.querySelector('equation-inline .katex')).not.toBeNull());
-      expect(container.querySelectorAll('equation-inline, equation-block')).toHaveLength(1);
-      expect(container.textContent).toContain('), not (y^2)');
+    it.each([
+      ['inline dollar delimiters', 'Inline $x^2$ here', 'equation-inline'],
+      ['inline slash delimiters', String.raw`Inline \(x^2\) here`, 'equation-inline'],
+      ['block dollar delimiters', '$$\nE = mc^2\n$$', 'equation-block'],
+      ['block slash delimiters', '\\[\nE = mc^2\n\\]', 'equation-block'],
+    ])('renders %s with KaTeX', async (_name, markdown, selector) => {
+      const container = renderComplete(markdown);
+      await vi.waitFor(() => expect(container.querySelector(`${selector} .katex`)).not.toBeNull());
+    });
+
+    it('preserves a closing parenthesis after inline dollar math', () => {
+      const container = renderStreamed('Inline ($x^2$), then text.');
+      expect(container.textContent).toContain('), then text.');
     });
 
     it('keeps an open equation as source text until its delimiter closes', async () => {
@@ -366,15 +374,14 @@ describe('createRenderer', () => {
       renderer.dispose();
     });
 
-    it('treats double dollars as text without consuming tables or headings', () => {
+    it('keeps a table and heading between streamed same-line display equations', async () => {
       const container = renderStreamed(
-        '$$R = \\frac{1}{1 + \\text{daysAgo}/3}$$\n\n| Last activity | Recency |\n|---|---:|\n| Now | 100% |\n\n### Frequency\n\n$$\nF = \\frac{W}{2+W}\n$$\n\n**After**',
+        '$$R = \\frac{1}{1 + \\text{daysAgo}/3}$$\n\n| Last activity | Recency |\n|---|---:|\n| Now | 100% |\n\n### Frequency\n\n$$F = \\frac{W}{2+W}$$\n\n**After**',
       );
       expect(container.querySelector('td')?.textContent?.trim()).toBe('Now');
       expect(container.querySelector('h3')?.textContent).toBe('Frequency');
       expect(container.querySelector('strong')?.textContent).toBe('After');
-      expect(container.textContent).toContain('$$R = ');
-      expect(container.querySelector('equation-inline, equation-block')).toBeNull();
+      await vi.waitFor(() => expect(container.querySelectorAll('.katex-display mfrac')).toHaveLength(2));
     });
 
     it('keeps unmatched same-line dollars literal without consuming the next paragraph', () => {
