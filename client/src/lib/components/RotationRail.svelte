@@ -5,6 +5,8 @@
   import PaneToggle from './PaneToggle.svelte';
   import NewMenu from './NewMenu.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
+  import Settings from '@lucide/svelte/icons/settings';
+  import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -36,7 +38,7 @@
     {#if pinned}<PaneToggle />{/if}
     <Button
       variant="ghost"
-      class={pinned ? 'mr-auto h-10 min-w-0 shrink gap-2 px-2 text-[21px] font-[680] tracking-[-0.05em]' : 'size-10 p-0'}
+      class={pinned ? 'mr-auto h-10 min-w-0 shrink gap-1.5 pr-0 pl-1 text-[21px] font-[680] tracking-[-0.05em]' : 'size-10 p-0'}
       aria-label="Ask Manager"
       title="Ask Manager"
       onclick={showManager}
@@ -51,6 +53,16 @@
       </Button>
     {/if}
     <NewMenu />
+    <Button
+      variant="ghost"
+      size="icon"
+      class="text-muted-foreground size-10"
+      aria-label="Open Settings"
+      title="Open Settings"
+      onclick={() => void globalSettingsStore.loadManifest()}
+    >
+      <Settings />
+    </Button>
   </div>
   <div class="drawer flex min-h-0 flex-1 flex-col" style:width={pinned ? undefined : `${desktopPanes.widths.preview}px`} inert={hidden} aria-hidden={hidden ? 'true' : undefined}>
     <div class="content flex min-h-0 flex-1 flex-col">

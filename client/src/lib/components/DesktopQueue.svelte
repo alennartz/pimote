@@ -1,11 +1,10 @@
 <script lang="ts">
   import ListTodo from '@lucide/svelte/icons/list-todo';
-  import Minus from '@lucide/svelte/icons/minus';
   import { defaultTranscriptWidth } from '@pimote/shared';
   import { tick } from 'svelte';
-  import RotationGroups from './RotationGroups.svelte';
-  import RotationPanel from './RotationPanel.svelte';
-  import { queuePhases, type Panel, type View } from './rotation-view.js';
+  import DesktopQueueList from './DesktopQueueList.svelte';
+  import DrawerHeader from './DrawerHeader.svelte';
+  import type { Panel, View } from './rotation-view.js';
 
   let { view, draft }: { view: View; draft: boolean } = $props();
   let host: HTMLDivElement;
@@ -16,7 +15,7 @@
   let compact = $state(false);
   let bottomInset = $state(8);
   let open = $state(false);
-  const highestAtTop = $derived(view.highestAtTop);
+  let rows: DesktopQueueList;
 
   function positionQueue() {
     const main = host.closest('main');
@@ -57,27 +56,18 @@
     return document.querySelector<HTMLTextAreaElement>('#session-composer');
   }
 
-  function queueRows() {
-    return Array.from(list.querySelectorAll<HTMLButtonElement>('[data-rotation-row]'));
-  }
-
-  function currentRow() {
-    const rows = list.querySelectorAll<HTMLButtonElement>('[data-rotation-session]');
-    return list.querySelector<HTMLButtonElement>('[data-rotation-row][aria-current]') ?? rows[highestAtTop ? 0 : rows.length - 1];
-  }
-
   async function minimize() {
     minimized = true;
     await tick();
     trigger?.focus({ preventScroll: true });
   }
 
-  function focusQueue(target = currentRow()) {
+  function focusQueue(last = false) {
     if (compact && !open) {
       if (!draft) minimized = false;
       open = true;
-      void tick().then(() => target?.focus());
-    } else target?.focus();
+      void tick().then(() => rows?.focus(last));
+    } else rows.focus(last);
   }
 
   function navigate(event: KeyboardEvent) {
@@ -94,7 +84,7 @@
     if (target instanceof HTMLAnchorElement && target.hasAttribute('data-browser-preview')) {
       if (key === 'ArrowUp') {
         event.preventDefault();
-        focusQueue(queueRows().at(-1));
+        focusQueue(true);
       } else if (key === 'ArrowRight') {
         event.preventDefault();
         composer()?.focus({ preventScroll: true });
@@ -102,25 +92,12 @@
       return;
     }
     if (!(target instanceof HTMLButtonElement) || !list.contains(target)) return;
-    if (key === 'ArrowRight' && target.dataset.rotationSession) {
-      event.preventDefault();
-      panel = { kind: 'actions', id: target.dataset.rotationSession, anchor: target };
-      return;
-    }
     if (key === 'Tab' || key === 'Escape') {
       event.preventDefault();
       open = false;
       (composer() ?? trigger)?.focus({ preventScroll: true });
       return;
     }
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
-    const rows = queueRows();
-    const row = target.parentElement?.querySelector<HTMLButtonElement>('[data-rotation-row]');
-    if (!row) return;
-    event.preventDefault();
-    const next = (rows.indexOf(row) + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
-    const destination = key === 'Home' ? rows[0] : key === 'End' ? rows.at(-1) : rows[next];
-    destination?.focus();
   }
 </script>
 
@@ -154,32 +131,11 @@
     class="border-border bg-popover text-popover-foreground fixed z-20 flex w-[268px] flex-col overflow-hidden rounded-2xl border shadow-md"
   >
     {#if !compact}
-      <div class="border-border flex shrink-0 items-center justify-between border-b py-1 pr-1.5 pl-4 text-sm font-medium">
-        Work queue
-        <button
-          type="button"
-          title="Minimize work queue"
-          aria-label="Minimize work queue"
-          class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 place-items-center rounded-lg"
-          onclick={minimize}
-        >
-          <Minus class="size-4" />
-        </button>
-      </div>
+      <DrawerHeader title="Work queue" {minimize} />
     {/if}
-    <div class="flex [scrollbar-width:thin] overflow-y-auto overscroll-contain p-1.5 pt-0" class:flex-col={highestAtTop} class:flex-col-reverse={!highestAtTop}>
-      <div class="min-w-0 shrink-0">
-        <RotationGroups
-          {view}
-          groups={[...queuePhases, 'working', 'parked']}
-          dismiss={() => (open = false)}
-          menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })}
-        />
-      </div>
-    </div>
+    <DesktopQueueList bind:this={rows} {view} bind:panel {bottomInset} dismiss={() => (open = false)} />
   </nav>
 </div>
-<RotationPanel {view} bind:panel queueBottomInset={bottomInset} />
 
 <style>
   nav :global(button:not(:disabled)) {

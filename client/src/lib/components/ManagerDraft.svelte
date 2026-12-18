@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { Image, X } from '@lucide/svelte';
   import { managerDraft as draft } from '#lib/home/manager-draft.svelte.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
@@ -7,6 +7,7 @@
   import { connection } from '#lib/stores/connection.svelte.js';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
 
+  let { children }: { children?: Snippet } = $props();
   let input: HTMLTextAreaElement;
   let picker: HTMLInputElement;
   let reading = $state(0);
@@ -98,5 +99,11 @@
       </div>
     </div>
   </section>
-  <div class="flex-[1.4]"></div>
+  {#if children}
+    <div class="-mx-1 flex min-h-12 flex-[1.4] items-end gap-3 pb-3 has-[nav]:min-h-40">
+      {@render children()}
+    </div>
+  {:else}
+    <div class="flex-[1.4]"></div>
+  {/if}
 </div>

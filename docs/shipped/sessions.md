@@ -16,7 +16,9 @@ If you're waiting to review a migration until its implementation task is archive
 
 On a phone, tap the back arrow in a conversation or Live overview to return to the workspace tree on Home. Use the queue bar at the bottom of Home or above the conversation composer to switch sessions.
 
-On desktop, the work queue floats to the left of the composer, above the browser preview when one is available. On the Manager draft and in new sessions, choose **Work queue** at the bottom left to open it. Choose **Minimize work queue** (−) to give the conversation more room. The queue also collapses automatically on narrower screens, regardless of your [transcript width](settings.md). Choose **Work queue** above the composer to reopen it.
+On desktop Home, choose **Work queue** at the bottom left or **Apps** at the bottom right. Both drawers can stay open while you type. Use the **−** button at the top right of either drawer to minimize it.
+
+In a new desktop session, open **Work queue** at the bottom left. Once the conversation starts, the queue floats to the left of the composer, above the browser preview when one is available. Choose **Minimize work queue** (−) to give the conversation more room. The queue also collapses automatically on narrower screens, regardless of your [transcript width](settings.md). Choose **Work queue** above the composer to reopen it.
 
 Press **←** at the start of the composer to focus the browser preview. From there, press **↑** for the bottom queue row or **→** to return to the composer. Without a preview, **←** goes straight to the current session in the queue. Use **↑** and **↓** to move between rows, wrapping at either end. Press **Enter** to open a session, **→** for its options, or **Tab** to return to the composer without switching.
 

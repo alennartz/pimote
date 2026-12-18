@@ -4,6 +4,9 @@ import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
 import type { RotationRow, RotationSnapshot } from '@pimote/shared';
 import { desktopPanes } from '#lib/desktop-panes.svelte.js';
+import { appsStore } from '#lib/stores/apps-store.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
@@ -86,6 +89,7 @@ afterEach(async () => {
   for (const instance of mounted.splice(0)) {
     await unmount(instance);
   }
+  appsStore.reset();
   for (const sessionId of Object.keys(sessionRegistry.sessions)) {
     sessionRegistry.clearSubagentRoot(sessionId);
     sessionRegistry.removeSession(sessionId);
@@ -824,6 +828,36 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
+  it('keeps the Home drawers open independently while composing until each is minimized', async () => {
+    mobile.mockReturnValue(false);
+    add('Review', 'waiting', 1);
+    sessionRegistry.goHome();
+    vi.spyOn(serverCapabilities, 'apps', 'get').mockReturnValue(true);
+    appsStore.handleEvent({
+      type: 'apps_changed',
+      apps: [{ slug: 'notes', title: 'Notes', target: 'http://127.0.0.1:4173', url: 'https://notes.example.com', createdAt: '2026-06-01', updatedAt: '2026-06-01' }],
+      sync: { status: 'synced' },
+    });
+    await render((await import('../../routes/+page.svelte')).default);
+    await click('Work queue');
+    await click('Apps');
+    const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Manager"]')!;
+    pointer(composer, 'pointerdown');
+    composer.focus();
+    composer.click();
+    await tick();
+    expect(button('Review')).toBeDefined();
+    expect(document.querySelector('a[href="https://notes.example.com"]')).not.toBeNull();
+    expect(document.querySelector('button[aria-label="Work queue"], button[aria-label="Apps"]')).toBeNull();
+
+    await click('Minimize work queue');
+    expect(document.activeElement).toBe(button('Work queue'));
+    expect(document.querySelector('nav[aria-label="Work queue"]')).toBeNull();
+    await click('Minimize apps');
+    expect(document.activeElement).toBe(button('Apps'));
+    expect(document.querySelector('a[href="https://notes.example.com"]')).toBeNull();
+  });
+
   it('opens the work queue from the Manager draft without switching sessions', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 1);
@@ -1009,6 +1043,17 @@ describe('session rotation', () => {
     await click('Live overview');
     expect(rotation.openOverview).toHaveBeenCalledOnce();
     expect(rotation.act).not.toHaveBeenCalled();
+  });
+
+  it('keeps Settings accessible on both the expanded navigation and the collapsed rail', async () => {
+    mobile.mockReturnValue(false);
+    sessionRegistry.goHome();
+    const load = vi.spyOn(globalSettingsStore, 'loadManifest').mockResolvedValue(undefined);
+    await render(RotationRail);
+    await click('Open Settings');
+    await click('Collapse navigation');
+    await click('Open Settings');
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it('offers all three creation actions in the workspace pane after returning to Manager', async () => {
