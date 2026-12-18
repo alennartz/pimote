@@ -113,7 +113,7 @@ Each conversation with pi is a **session**, tied to a workspace. You can:
 
 When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.md#team-boards) to follow assignments and post to any team without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
 
-Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs, run settings and session details. Choose **Team board** → **Agents** for the full subagent tree.
+Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs and session details. Change run settings in the desktop composer or in **Session actions** on mobile. Choose **Team board** → **Agents** for the full subagent tree.
 
 Unarchived session state persists across browser restarts — reopening Pimote restores your open sessions and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
 

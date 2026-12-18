@@ -86,7 +86,9 @@ Switching tabs keeps your edits. **Save all** writes only the changed files. If 
 
 ## Session actions
 
-Choose **Session actions** (…) in the chat header on desktop or mobile. **Outputs** appears when the session has reports, pending downloads or extension cards. **Run settings** lets you change the model and thinking level and check usage. **Session details** shows participants, workspace, branch and diagnostics. You can copy the session ID, working directory and session file here.
+Choose **Session actions** (…) in the chat header on desktop or mobile. **Outputs** appears when the session has reports, pending downloads or extension cards. **Session details** shows participants, branch and diagnostics. You can copy the session ID, working directory and session file here.
+
+On desktop, use the composer to change the model and thinking level, check usage or start a voice call when available. On mobile, use **Session actions** → **Run settings** for model, thinking and usage, and **Session details** for voice calls.
 
 A child chat keeps the root’s outputs. Run settings and diagnostics follow the conversation you’re viewing.
 

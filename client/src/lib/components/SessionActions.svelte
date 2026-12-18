@@ -19,7 +19,7 @@
   import ModelPicker from './ModelPicker.svelte';
   import ThinkingPicker from './ThinkingPicker.svelte';
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { onClose, desktop = false }: { onClose: () => void; desktop?: boolean } = $props();
 
   const id = $props.id();
   const rootId = $derived(sessionRegistry.viewedSessionId);
@@ -76,7 +76,25 @@
   </div>
 {/snippet}
 
-<div class="text-foreground divide-border min-h-0 min-w-0 flex-auto divide-y overflow-y-auto overscroll-contain px-[19px] text-sm md:text-[13px]">
+{#snippet editInstructions()}
+  <button
+    type="button"
+    aria-label="Edit workspace AGENTS.md"
+    class={desktop
+      ? 'hover:bg-accent focus-visible:ring-ring flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 font-medium outline-none focus-visible:ring-2 disabled:opacity-50'
+      : undefined}
+    disabled={!canEditInstructions}
+    onclick={() => void openWorkspaceInstructions()}
+  >
+    <Pencil class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+    Edit AGENTS.md
+  </button>
+{/snippet}
+
+<div class="text-foreground divide-border min-h-0 min-w-0 flex-auto divide-y overflow-y-auto overscroll-contain px-[19px] text-sm md:px-4">
+  {#if desktop && session}
+    <div class="-mx-2.5 py-1.5">{@render editInstructions()}</div>
+  {/if}
   {#if panelStore.cards.length || downloads.length}
     <section aria-labelledby="{id}-outputs">
       <h2 id="{id}-outputs">
@@ -100,20 +118,22 @@
     </section>
   {/if}
 
-  <section aria-labelledby="{id}-settings">
-    <h2 id="{id}-settings">Run settings</h2>
-    {#if session}
-      {#key session.sessionId}
-        <div class="grid grid-cols-2 gap-2.5">
-          <ModelPicker variant="pane" />
-          <ThinkingPicker variant="pane" />
-        </div>
-        <ComposerUsage variant="pane" />
-      {/key}
-    {:else}
-      <p class="text-muted-foreground">Conversation unavailable.</p>
-    {/if}
-  </section>
+  {#if !desktop}
+    <section aria-labelledby="{id}-settings">
+      <h2 id="{id}-settings">Run settings</h2>
+      {#if session}
+        {#key session.sessionId}
+          <div class="grid grid-cols-2 gap-2.5">
+            <ModelPicker variant="pane" />
+            <ThinkingPicker variant="pane" />
+          </div>
+          <ComposerUsage variant="pane" />
+        {/key}
+      {:else}
+        <p class="text-muted-foreground">Conversation unavailable.</p>
+      {/if}
+    </section>
+  {/if}
 
   <section aria-labelledby="{id}-details">
     <h2 id="{id}-details">Session details</h2>
@@ -124,7 +144,7 @@
           <dd>{participants.join(' · ')}</dd>
         </div>
       {/if}
-      {#if workspace}
+      {#if !desktop && workspace}
         <div>
           <dt>Workspace</dt>
           <dd title={session?.workspacePath}>{workspace}</dd>
@@ -137,18 +157,15 @@
         </div>
       {/if}
     </dl>
-    {#if session}
+    {#if !desktop && session}
       <div class="quick flex gap-2.5 pt-2.5 pb-3.5">
         {#if !child && serverCapabilities.voice}
           <CallButton sessionId={session.sessionId} variant="pane-row" onAction={onClose} />
         {/if}
-        <button type="button" aria-label="Edit workspace AGENTS.md" disabled={!canEditInstructions} onclick={() => void openWorkspaceInstructions()}>
-          <Pencil class="text-muted-foreground size-[15px] shrink-0" aria-hidden="true" />
-          Edit AGENTS.md
-        </button>
+        {@render editInstructions()}
       </div>
     {/if}
-    <dl aria-label="Diagnostics" class="diagnostics border-border border-t pt-2 text-[13px] md:text-xs">
+    <dl aria-label="Diagnostics" class="diagnostics border-border border-t pt-2 text-[13px] md:border-0 md:pt-0">
       <div>
         <dt>Connection</dt>
         <dd class={connectionColor}>{connection.phaseLabel}</dd>

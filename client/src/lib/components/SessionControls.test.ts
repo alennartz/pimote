@@ -10,6 +10,7 @@ import { desktopPanes } from '#lib/desktop-panes.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { downloadUi } from '#lib/stores/download-ui.svelte.js';
 import { panelStore } from '#lib/stores/panel-store.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 const node: SubagentNodeSnapshot = {
@@ -214,6 +215,30 @@ it('opens the tree directly for a provider without boards and supports a rightwa
   touch('pointerdown', 20, 10);
   touch('pointermove', 60, 10);
   touch('pointerup', 130, 10);
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+});
+
+it('opens desktop session actions with outputs and details but no duplicate composer or workspace controls', async () => {
+  vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
+  sessionRegistry.viewed!.gitBranch = 'main';
+  setPanels('root', true);
+  const target = document.createElement('div');
+  document.body.append(target);
+  component = mount(SessionControls, { target });
+  const trigger = button('Session actions', target);
+  trigger.click();
+  await tick();
+
+  const actions = dialog()!;
+  expect(actions.textContent).toContain('Report');
+  expect(button('Edit workspace AGENTS.md', actions)).toBeDefined();
+  expect(button('Git branch info: main', actions)).toBeDefined();
+  expect(button('Copy session id', actions)).toBeDefined();
+  expect(actions.textContent).not.toContain('Run settings');
+  expect(actions.textContent).not.toContain('Workspace');
+  expect(actions.querySelector('[aria-label="Start voice call"]')).toBeNull();
+
+  trigger.click();
   await vi.waitFor(() => expect(dialog()).toBeNull());
 });
 

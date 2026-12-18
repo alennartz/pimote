@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowLeft, Ellipsis, MessagesSquare, Network } from '@lucide/svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
   import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -24,6 +25,7 @@
   const icon =
     'text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring relative grid size-8 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2 max-md:size-11';
   let actionsOpen = $state(false);
+  let dismissedOutside = false;
   let teamTrigger: HTMLButtonElement | undefined = $state();
 
   function changeActions(open: boolean) {
@@ -47,19 +49,23 @@
   });
 </script>
 
-<Dialog.Root bind:open={() => (navigation ? navigation.screen === 'session' : actionsOpen), changeActions}>
-  <Dialog.Trigger class={icon} aria-label="Session actions" title="Session actions">
-    <Ellipsis class="size-[18px] max-md:size-5" />
-    {#if connection.phase !== 'ready' || restoring}
-      <span
-        class="bg-status-reconnecting absolute top-1 right-1 size-2 rounded-full"
-        title={restoring ? (getRestoreModeLabel(sessionRegistry.viewedConversation?.restoreMode) ?? 'Restoring') : connection.phaseLabel}
-      ></span>
-    {:else if hasDownloads || updateStore.showMarker}
-      <span class="bg-primary absolute top-1 right-1 size-1.5 rounded-full" aria-hidden="true"></span>
-    {/if}
-  </Dialog.Trigger>
-  {#if navigation}
+{#snippet actionsIcon()}
+  <Ellipsis class="size-[18px] max-md:size-5" />
+  {#if connection.phase !== 'ready' || restoring}
+    <span
+      class="bg-status-reconnecting absolute top-1 right-1 size-2 rounded-full"
+      title={restoring ? (getRestoreModeLabel(sessionRegistry.viewedConversation?.restoreMode) ?? 'Restoring') : connection.phaseLabel}
+    ></span>
+  {:else if hasDownloads || updateStore.showMarker}
+    <span class="bg-primary absolute top-1 right-1 size-1.5 rounded-full" aria-hidden="true"></span>
+  {/if}
+{/snippet}
+
+{#if navigation}
+  <Dialog.Root bind:open={() => navigation?.screen === 'session', changeActions}>
+    <Dialog.Trigger class={icon} aria-label="Session actions" title="Session actions">
+      {@render actionsIcon()}
+    </Dialog.Trigger>
     <SessionDrawer {viewportHeight} onBack={() => navigation?.back()} title="Session actions">
       <div class="border-border flex min-h-13 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)]">
         <button type="button" class={icon} aria-label="Back to chat" onclick={() => navigation?.close()}><ArrowLeft class="size-5" /></button>
@@ -67,14 +73,30 @@
       </div>
       <SessionActions onClose={() => changeActions(false)} />
     </SessionDrawer>
-  {:else}
-    <Dialog.Content class="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[420px]">
-      <Dialog.Title class="border-border border-b px-5 py-3.5 text-base">Session actions</Dialog.Title>
-      <Dialog.Description class="sr-only">Outputs, run settings and session details</Dialog.Description>
-      <SessionActions onClose={() => changeActions(false)} />
-    </Dialog.Content>
-  {/if}
-</Dialog.Root>
+  </Dialog.Root>
+{:else}
+  <Popover.Root bind:open={actionsOpen}>
+    <Popover.Trigger class="{icon} aria-expanded:bg-accent aria-expanded:text-foreground" aria-label="Session actions" title="Session actions">
+      {@render actionsIcon()}
+    </Popover.Trigger>
+    <Popover.Content
+      aria-label="Session actions"
+      side="bottom"
+      align="end"
+      sideOffset={6}
+      collisionPadding={8}
+      trapFocus={false}
+      onInteractOutside={() => (dismissedOutside = true)}
+      onCloseAutoFocus={(event) => {
+        if (dismissedOutside) event.preventDefault();
+        dismissedOutside = false;
+      }}
+      class="flex max-h-(--bits-popover-content-available-height) w-96 max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 shadow-xl"
+    >
+      <SessionActions desktop onClose={() => changeActions(false)} />
+    </Popover.Content>
+  </Popover.Root>
+{/if}
 
 {#if hierarchy?.nodes.length || teamOpen}
   <button
