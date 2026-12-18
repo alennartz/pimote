@@ -63,12 +63,17 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Theme files, catalog precedence, defaults, profile overrides, and PWA Appearance behavior.',
   },
   {
+    path: 'docs/shipped/markdown.md',
+    purpose:
+      'Read for chat Markdown: chart, metrics, timeline, map, Mermaid, diff, LaTeX, images, file links. Interactive choices and what-ifs: pick, order, group, check, input, range, splice, reply.',
+  },
+  {
     path: 'docs/shipped/delivery.md',
-    purpose: 'Interactive Markdown, charts, hosted reports, mockups, file links and downloads.',
+    purpose: 'Host reports and offer downloads.',
   },
   {
     path: 'docs/shipped/static-reports.md',
-    purpose: 'Layout and visual design for HTML reports and mockups hosted with pimote_static_host.',
+    purpose: 'Design HTML reports and mockups.',
   },
   {
     path: 'docs/shipped/apps.md',
