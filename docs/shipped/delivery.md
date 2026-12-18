@@ -6,11 +6,11 @@ For inline visuals, interactive choices and editable file links, see [Markdown i
 
 ## Explore designs with mockups
 
-For UI/UX brainstorming, visual design exploration, or layout proposals, use `pimote_static_host` to show high-fidelity mockups without waiting for a report request. Prefer showing alternatives side by side or with a switch over describing them in prose or ASCII diagrams.
+For UI or layout exploration, make a quick mockup and publish it with `pimote_static_host` without asking for permission. Show alternatives side by side or with a switch.
 
 ## Host a report
 
-Use `pimote_static_host` when the reader asks for a standalone report or the content needs a custom layout or interaction that chat Markdown cannot provide.
+When the user explicitly asks for a report, create it and publish it with `pimote_static_host`. Choose the style that fits the report; matching Pimote is optional. Otherwise, keep analysis, visualizations and interactive questions in [chat](markdown.md).
 
 ```text
 pimote_static_host { slug: "build-report", folder: "/srv/work/report", title: "Build report", tag: "weekly", color: "success" }

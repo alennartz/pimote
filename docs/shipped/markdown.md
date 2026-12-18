@@ -1,6 +1,6 @@
 # Markdown in chat
 
-Write Markdown directly in an assistant reply. Introduce the question before a block and explain what to notice or try. Prefer native blocks to a separate page when they can express the answer.
+Write Markdown directly in an assistant reply. Introduce the question before a block and explain what to notice or try. Keep visualizations and interactive questions in chat.
 
 | To show information                                       | To let the reader explore or respond                                                 |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -9,7 +9,7 @@ Write Markdown directly in an assistant reply. Introduce the question before a b
 | Explain a flow with `mermaid` or show a patch with `diff` | Choose alternatives with `pick`, rank with `order` or sort into buckets with `group` |
 | Write equations, show images or link editable files       | Collect notes with `input` and offer structured answers with `reply`                 |
 
-Use [display blocks](#display-blocks) for a result and [interactive blocks](#interactive-blocks) for a question the reader can explore without pausing the agent. For a decision you **must wait for**, use `ask_user` when available. For a standalone report, a design mockup or interaction beyond these blocks, see [browser delivery](delivery.md).
+Use [display blocks](#display-blocks) for a result and [interactive blocks](#interactive-blocks) for a question the reader can explore without pausing the agent. For a decision you **must wait for**, use `ask_user` when available. Reserve [hosted HTML](delivery.md) for quick design mockups and reports the user explicitly requests.
 
 Use the fence names below in lowercase. To show the Markdown syntax itself, wrap the example in a four-backtick fence. Invalid or oversized blocks fall back to source text. For charts, metrics, timelines, maps and diffs, keep each fence body within 128 Ki characters.
 

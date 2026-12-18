@@ -2,7 +2,6 @@ export const APP_REGISTER_TOOL_SNIPPET = 'Register a durable web app on its own 
 
 export const APP_REGISTER_TOOL_GUIDELINES = [
   'For durable web applications that outlive the current session, use pimote_app_register instead of pimote_static_host.',
-  'For ephemeral HTML reports tied to the current session, use pimote_static_host instead of pimote_app_register.',
   'Before using pimote_app_register, read the Apps guide listed in the <pimote-docs> section.',
 ];
 

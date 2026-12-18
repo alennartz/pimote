@@ -1,14 +1,11 @@
-export const STATIC_HOST_TOOL_SNIPPET = 'Publish standalone HTML reports, mockups, and interactive pages.';
+export const STATIC_HOST_TOOL_SNIPPET = 'Publish quick design mockups and explicitly requested HTML reports.';
 
 export const STATIC_HOST_TOOL_GUIDELINES = [
   'Images returned by read are already visible to the user in chat and can be opened full screen. Do not show them again or offer a download unless the user asks.',
-  'For a requested standalone report or a layout or interaction that chat Markdown cannot provide, use pimote_static_host.',
-  'For UI/UX brainstorming, visual design exploration, or layout proposals, proactively use pimote_static_host to show high-fidelity mockups even without an explicit report request.',
-  'For design alternatives, prefer showing mockups with pimote_static_host over describing them in prose or ASCII diagrams.',
-  'For text answers, use chat rather than choosing pimote_static_host based on length alone.',
-  'For reports or mockups routed to pimote_static_host, proceed without a separate permission request.',
+  'For UI or layout exploration, use pimote_static_host to show a quick mockup without a separate permission request.',
+  'For anything other than a mockup, use pimote_static_host only when the user explicitly requests a report; otherwise answer in chat.',
   'After pimote_static_host publishes a report or mockup, keep chat to a one-to-three-sentence summary plus the card.',
-  'Before authoring a pimote_static_host report or mockup, read the static report design guide listed in the <pimote-docs> section.',
+  'Before authoring a pimote_static_host report, read the static report design guide in <pimote-docs> for optional Pimote styling.',
   'Before using pimote_static_host, keep bundle files free of secrets and calls to services that require authentication.',
 ];
 
