@@ -15,7 +15,6 @@ export default async function ({ turn, browser, capture, workspaceDir }) {
   await browser('wait', '--text', 'Added retry details.');
   await browser('wait', 'button[title="Send"]');
   await browser('fill', '#session-composer', 'Keep the rest as is.');
-  await browser('click', 'button[aria-label^="Git branch info"]');
   await browser('wait', 'a[href^="/change-history/"]');
   await browser('click', 'a[href^="/change-history/"]');
   await browser('wait', '[aria-label="Unified diff"]');

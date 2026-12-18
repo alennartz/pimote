@@ -1,6 +1,6 @@
 # Panels
 
-The panels module pushes structured cards from a pi extension into the Pimote web client. A card is a small block of text in the session panel. Use cards for status, build results, or links to a hosted report. Do not use them for prose answers, and do not use them for dialogs. pi's own [extension UI APIs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) cover dialogs.
+The panels module pushes structured cards from a pi extension into the Pimote web client. Cards appear under **Session actions** (…) → **Outputs**. Use cards for status, build results, or links to a hosted report. Do not use them for prose answers, and do not use them for dialogs. pi's own [extension UI APIs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) cover dialogs.
 
 ## Detect Pimote
 
@@ -65,7 +65,7 @@ interface Card {
 | `header.tag`   | Short label beside the title.                                                 |
 | `body`         | Ordered sections. `text` is prose, `code` is monospace, `secondary` is muted. |
 | `footer`       | Short strings along the bottom.                                               |
-| `href`         | Link target. The session panel renders the whole card as a link.              |
+| `href`         | Link target. Outputs renders the whole card as a link.                        |
 
 Use `color` for state, not decoration:
 
@@ -78,7 +78,7 @@ Use `color` for state, not decoration:
 | `muted`   | Low-priority information.         |
 | `accent`  | General emphasis.                 |
 
-`href` opens in a new tab in the session panel, except a static-host route such as `/s/<slug>/`, which opens in the current tab on mobile. Pimote does not validate the value, and a cross-origin URL works as a plain anchor.
+`href` opens in a new tab from Outputs, except a static-host route such as `/s/<slug>/`, which opens in the current tab on mobile. Pimote does not validate the value, and a cross-origin URL works as a plain anchor.
 
 ## Repaint when the client asks
 

@@ -109,11 +109,11 @@ Each conversation with pi is a **session**, tied to a workspace. You can:
 - **Redo from a message** to move the active branch within the same session; abandoned continuations remain available in the branch explorer
 - **Fork from a message** to create a new session without changing the original history. Forking from a user message restores its prompt to the composer. Forking from an assistant message keeps that response in the new session.
 - **Start fresh** with a new session in the same project at any time
-- **Review session changes in the web client** from Git branch info in the desktop status bar or mobile Session pane. Saved and archived sessions also offer **View session changes** without reopening the session.
+- **Review session changes in the web client** from the changed-file count in the chat header. Saved and archived sessions also offer **View session changes** without reopening the session.
 
 When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.md#team-boards) to follow assignments and post to any team without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
 
-On mobile, open the **Session** icon in the chat header to switch conversations, inspect subagents, and reach files and run settings. See the [Mobile Session pane](docs/shipped/sessions.md#mobile-session-pane).
+Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs, run settings and session details. Choose **Team board** → **Agents** for the full subagent tree.
 
 Unarchived session state persists across browser restarts — reopening Pimote restores your open sessions and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
 
@@ -148,7 +148,7 @@ Pimote bridges selected Pi UI APIs over WebSocket:
 
 Custom UI components are not supported, and several terminal-specific methods are ignored. Pi extensions that depend on those features need adaptation.
 
-The Pimote SDK also supports structured cards in the desktop side pane and mobile Session pane. See the [panels guide](packages/sdk/docs/panels.md).
+The Pimote SDK also supports structured cards in **Session actions** → **Outputs**. See the [panels guide](packages/sdk/docs/panels.md).
 
 Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every session. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pimote session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
 

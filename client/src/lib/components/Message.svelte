@@ -503,6 +503,7 @@
             {@const exec = toolExecution(block.toolCallId)}
             <ToolCall
               content={block}
+              {sessionId}
               streaming={blockStreaming}
               inProgress={exec?.status === 'running'}
               completed={exec?.status === 'completed'}
@@ -517,7 +518,7 @@
               {readOnly}
             />
           {:else if block.type === 'tool_result'}
-            <ToolCall content={block} data={block.data} />
+            <ToolCall content={block} {sessionId} />
           {/if}
         {/each}
         {#if isAbortedAssistant}

@@ -36,10 +36,12 @@
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
   import LoginDialog from '#lib/components/LoginDialog.svelte';
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
-  import Panel from '#lib/components/Panel.svelte';
+  import DesktopTeamPane from '#lib/components/DesktopTeamPane.svelte';
+  import SubagentDialogs from '#lib/components/SubagentDialogs.svelte';
+  import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
   import DesktopSidePane from '#lib/components/DesktopSidePane.svelte';
   import DownloadToast from '#lib/components/DownloadToast.svelte';
-  import MobileSessionPane from '#lib/components/MobileSessionPane.svelte';
+  import SessionControls from '#lib/components/SessionControls.svelte';
   import { mobileSessionNavigation } from '#lib/mobile-session-router.js';
   import BrowserLink from '#lib/components/BrowserLink.svelte';
   import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
@@ -50,7 +52,6 @@
   import { connection } from '#lib/stores/connection.svelte.js';
   import { syncThemeConnection } from '#lib/stores/theme-store-runtime.svelte.js';
   import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import { updateStore } from '#lib/stores/update.svelte.js';
   import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
@@ -78,7 +79,7 @@
   const homeRoute = $derived(page.route.id === '/');
   const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
   const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
-  let mobilePaneOpen = $derived(!isHistoryReview && Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
+  let mobilePaneOpen = $derived(!isHistoryReview && Boolean(mobile && mobileSessionNavigation.screen));
 
   // Adopt empty views only once navigation commits: the registry leads the URL
   // by one tick when a session is opened from either page.
@@ -115,7 +116,7 @@
   });
 
   $effect(() => {
-    if (shellWidth > 0) panelStore.setContainerWidth(shellWidth);
+    if (shellWidth > 0) desktopPanes.containerWidth = shellWidth;
   });
 
   function syncNotifications() {
@@ -401,12 +402,12 @@
         <UpdateBanner />
 
         <!-- Mobile header -->
-        {#if !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
+        {#if mobile && !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
           <header
             bind:this={mobileHeaderEl}
             data-session-navigation
             data-mobile-session-navigation
-            class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
+            class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-0.5 border-b px-2 pt-[max(env(safe-area-inset-top),0.25rem)] md:hidden"
           >
             {#if mobileChild}
               <button
@@ -425,10 +426,10 @@
 
             {#if sessionRegistry.viewedSessionId}
               <MobileUsageChip />
-            {/if}
-
-            {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
-              <MobileSessionPane navigation={mobileSessionNavigation} viewportHeight={appHeight} />
+              <SessionChangesButton />
+              {#key sessionRegistry.viewedSessionId}
+                <SessionControls navigation={mobileSessionNavigation} viewportHeight={appHeight} />
+              {/key}
             {/if}
           </header>
         {/if}
@@ -441,19 +442,19 @@
               </DesktopSidePane>
             </div>
           {/if}
-          <main class="flex flex-1 flex-col overflow-hidden">
+          <main class={rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
             {@render children()}
           </main>
-          {#if !mobile && rotationRoute && desktopPanes.rightOpen}
-            <DesktopSidePane side="right" width={widths.right} maxWidth={widths.rightMax} onresize={(width) => (desktopPanes.rightWidth = width)}>
-              <Panel />
-            </DesktopSidePane>
-          {/if}
+          <DesktopTeamPane visible={!mobile && rotationRoute} />
         </div>
 
         <!-- Extension status bar & widgets -->
         <ExtensionStatus />
       </div>
+
+      {#if page.route.id === '/sessions/[sessionId]'}
+        <SubagentDialogs />
+      {/if}
 
       <!-- Download offer prompt (global overlay) -->
       <DownloadToast />

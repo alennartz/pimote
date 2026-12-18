@@ -205,8 +205,8 @@ A slug uses lowercase letters, digits, and single hyphens, with 1 to 64 characte
 
 A registration does three things:
 
-- It adds a card to the session panel, with the title, optional tag, optional color, and the report as its link.
-- A report opens automatically only if you're viewing that session in a visible, focused Pimote window and have interacted with it in the last five minutes. It opens in a new tab on desktop (unless blocked) and in the current tab on mobile. If you were away, it won't open when you return. Use the panel card to open it.
+- It adds a link under **Session actions** (…) → **Outputs**. While the report is available, select the report card in the transcript to open it or the chevron to inspect the tool details.
+- A report opens automatically only if you're viewing that session in a visible, focused Pimote window and have interacted with it in the last five minutes. It opens in a new tab on desktop (unless blocked) and in the current tab on mobile. If you were away, it won't open when you return. Open it from the transcript or **Outputs**.
 - It persists the registration for the session.
 
 The card keeps the metadata from registration. A later title change reaches only the next registration.

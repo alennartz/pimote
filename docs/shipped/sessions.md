@@ -16,7 +16,7 @@ If you're waiting to review a migration until its implementation task is archive
 
 On a phone, tap the back arrow in a conversation or Live overview to return to the workspace tree on Home. Use the queue bar at the bottom of Home or above the conversation composer to switch sessions.
 
-On desktop, choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. Use the pane buttons at the left and right ends of the conversation header to hide or show navigation and panels. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening one hides the other.
+On desktop, choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. The left header button toggles navigation. The right pane is for the [team board](#team-boards) and its subagents. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening one hides the other.
 
 The Manager draft stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Choose **Until I unpark** to save a draft without returning to it automatically. Reading a question does not resolve it.
 
@@ -35,7 +35,7 @@ The web client removes unused drafts from your open list after about 5 minutes a
 - **Close** removes a session from your open set. **Archive session** removes it for everyone but keeps its record. Swipe a mobile row left to close or right to archive. Long-press for other actions. Check the scope before [archiving a whole task](tasks.md#ready-archive-and-restore).
 - If someone else has an affected session open and is connected, a 15-second countdown allows either of you to hold, resume, cancel or archive now. **Keep open** cancels the archive. New work cancels the pending archive.
 
-With auto-advance on, sending a message, closing, archiving or parking the current session takes you to **Live overview** if no Waiting, Done or Draft sessions remain, even if only one session is working. **You’re caught up** shows one tile per working session, including sessions where only subagents are still active. On narrow screens, tiles stack and the grid scrolls once they reach their minimum height. Task tiles show the primary workspace beside the task name. Running and waiting subagents get priority inside their parent’s tile. A count shows active subagents that don’t fit. If the same space can show more tiles without losing detail, Live adds errored subagents first, then recently idle ones. The header counts active subagents; the count under the working directory includes all registered subagents, even those no longer running. Each tile pins your latest message or the subagent’s assignment above the live reply. On mobile, You and Agent previews show a few lines of plain text, with an ellipsis when the text is cut off. Larger desktop tiles also show earlier steps from the same reply, fading at the top. When space allows, you also see the working directory, model, context window and usage breakdown. The file counts under the Git branch show recorded session changes, not the current staging area. Select a tile to open its conversation.
+With auto-advance on, sending a message, closing, archiving or parking the current session takes you to **Live overview** if no Waiting, Done or Draft sessions remain, even if only one session is working. **You’re caught up** shows one tile per working session, including sessions where only subagents are still active. On narrow screens, tiles stack and the grid scrolls once they reach their minimum height. Task tiles show the primary workspace beside the task name. Running and waiting subagents get priority inside their parent’s tile. If the same space can show more tiles without losing detail, Live adds errored subagents first, then recently idle ones. The header counts active subagents. Select the subagent count in a session tile to see its full tree, including nested and idle agents, without leaving Live overview. Each tile pins your latest message or the subagent’s assignment above the live reply. On mobile, You and Agent previews show a few lines of plain text, with an ellipsis when the text is cut off. Larger desktop tiles also show earlier steps from the same reply, fading at the top. When space allows, you also see the working directory, model, context window and usage breakdown. The file counts under the Git branch show recorded session changes, not the current staging area. Select a tile to open its conversation.
 
 When an agent mentions a teammate on a [team board](#team-boards), a dot travels through the gaps between their tiles and the receiving tile briefly glows. Both tiles must be visible. Live overview skips old posts when reconnecting and respects your device’s reduced motion setting.
 
@@ -53,7 +53,7 @@ The review compares observed working trees, not commits. It shows net changes an
 
 A root history covers the root checkout and direct Git members of its hub. A child working in that scope appears in the root history. A child working in a Git checkout outside that scope gets a separate history owned by the root session. Managed children that use the same outside checkout share that history. Child turns are recorded without opening a child view. A child outside any Git checkout still triggers a root capture when the root has a Git scope.
 
-Session change review is available in the web client. The Android client does not show it. For an active session, open **Git branch info** in the desktop header or mobile Session pane, then choose **View session changes**. In a hub, expand a repository in the desktop preview to see its changed files. For a saved or archived session, choose **View session changes** from its session actions. This opens a read-only review and does not reopen the session. A child with a recorded history opens its matching checkout and hub-member filter.
+Session change review is available in the web client. The Android client does not show it. For an active session, select the changed-file count in the chat header to open **Review session changes**. The count comes from recorded changes, not the staging area. For a preview, open **Session actions** (…), then select the branch under **Session details**. In a hub, expand a repository in the desktop preview to see its changed files. For a saved or archived session, choose **View session changes** from its session actions. This opens a read-only review and does not reopen the session. A child with a recorded history opens its matching checkout and hub-member filter.
 
 The review opens with the net difference from session start to the latest snapshot. Choose a file on the left, or tap the filename on a phone to search the changed files. Desktop offers **Unified** and **Split** views. Open the session name to filter repositories without moving a pinned range.
 
@@ -79,15 +79,15 @@ Archiving a workspace from the tree leaves session archive flags alone. **Archiv
 
 ## Edit workspace instructions
 
-Choose **Edit AGENTS.md** in the session actions menu or the mobile Session pane. If the workspace root contains variants such as `AGENTS.local.md`, each opens in a separate tab. This includes files ignored by Git, but not files in subdirectories.
+Choose **Session actions** (…) → **Edit AGENTS.md**. If the workspace root contains variants such as `AGENTS.local.md`, each opens in a separate tab. This includes files ignored by Git, but not files in subdirectories.
 
 Switching tabs keeps your edits. **Save all** writes only the changed files. If `AGENTS.md` is missing, editing a variant alone won't create it.
 
-## Mobile Session pane
+## Session actions
 
-Open the **Session** icon in the chat header to switch conversations, inspect subagents, or reach files and settings. Tap a subagent row to see its activity and controls without switching chats. Tap **Open** to open its chat.
+Choose **Session actions** (…) in the chat header on desktop or mobile. **Outputs** appears when the session has reports, pending downloads or extension cards. **Run settings** lets you change the model and thinking level and check usage. **Session details** shows participants, workspace, branch and diagnostics. You can copy the session ID, working directory and session file here.
 
-Each subagent row shows its context percentage and dollar cost when known. It lists the model only when it differs from the direct parent’s model. A child view still shows the root session’s files and panels.
+A child chat keeps the root’s outputs. Run settings and diagnostics follow the conversation you’re viewing.
 
 ## Shared browser
 
@@ -99,11 +99,15 @@ Settings → Integrations checks the CLI and interactive subagent provider. Inst
 
 ## Team boards
 
-With my-pi's subagents extension, choose **Team boards** in the desktop side pane or the mobile **Session** pane. The team picker includes nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
+When a session has subagents, choose **Team board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.
+
+Choose **Agents** to inspect the full tree. Select a row for activity, usage and controls, or choose **Open** to enter that chat. If the provider doesn’t support boards, **All subagents** opens the tree directly. Use Back to return to the board.
+
+Choose the team name to switch between boards, including nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
 
 Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root team has `parent`, `review` and `build`. The review team has `parent` (the reviewer) and `audit`. For the reviewer, the first board is local and the second is downstream. Posts do not cross between them automatically.
 
-Select the team, write a message and choose **Post** or press **Ctrl/⌘+Enter**. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
+Select the team and choose **Post to** that team. Write a message, then select the post button or press **Ctrl/⌘+Enter**. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
 
 - `@parent` addresses the selected team's parent.
 - `@name` addresses one child by its local ID, such as `@audit`.
@@ -113,7 +117,7 @@ Select the team, write a message and choose **Post** or press **Ctrl/⌘+Enter**
 
 Opening a session from a browser adds it only to that user's open sessions. To invite someone, choose **Invite to chat** and select a connected user who does not already have the chat open. The invitation appears as a banner in their web client. **Join** opens the same conversation. **Dismiss** keeps their current view.
 
-The mobile Session pane shows who's connected with the chat open. The desktop header shows the list when two or more users have the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
+**Session actions** (…) shows who’s connected with the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
 Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
 

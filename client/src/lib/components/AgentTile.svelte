@@ -1,10 +1,12 @@
 <script lang="ts">
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Clock from '@lucide/svelte/icons/clock';
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
-  import { recentTurnCost, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
+  import Network from '@lucide/svelte/icons/network';
+  import { recentTurnCost, type AgentPath, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
@@ -17,7 +19,19 @@
   import { sessionRegistry, subagentPathKey, type TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
 
-  let { entry, node, nodes }: { entry: Entry; node?: SubagentNodeSnapshot; nodes: TrackedSubagent[] } = $props();
+  let {
+    entry,
+    node,
+    nodes,
+    onOpenChat,
+    onOpenTree,
+  }: {
+    entry: Entry;
+    node?: SubagentNodeSnapshot;
+    nodes: TrackedSubagent[];
+    onOpenChat: (path: AgentPath) => void;
+    onOpenTree?: (trigger: HTMLButtonElement) => void;
+  } = $props();
   const depth = $derived(node?.path.length ?? 0);
   const children = $derived(nodes.filter((child) => child.path.length === depth + 1));
   const branches = $derived(
@@ -45,7 +59,8 @@
     return sessionRegistry.subagentRoots[entry.id]?.boards.teams.find((team) => subagentPathKey(team.parentPath) === path);
   });
   const traceLayout = $derived(JSON.stringify([board?.boardId, tileWidth, tileHeight, shown.map((child) => [child.path[depth], child.incarnation])]));
-  const descendants = $derived.by(() => {
+  const hiddenActive = $derived.by(() => {
+    if (!node) return 0;
     const visible = new Set(shown.map((child) => child.path[depth]));
     return nodes.filter((child) => isActiveSubagent(child) && !visible.has(child.path[depth])).length;
   });
@@ -77,13 +92,6 @@
   let observed = $state.raw<SubagentStepEvent['step']>(null);
   const mean = $derived(conversation ? recentTurnCost(conversation.messages, (message) => message) : observed?.recentCost);
   const tokens = $derived(node ? node.usage : session.usageBreakdown?.tokens);
-
-  function open() {
-    rotation.select(entry.id);
-    if (!node) return;
-    if (conversation) sessionRegistry.selectSubagentView(entry.id, node.path);
-    else void sessionRegistry.openSubagentView(entry.id, node.path);
-  }
 </script>
 
 <div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
@@ -94,9 +102,23 @@
         <strong class="truncate">
           {name}
         </strong>
-        {#if descendants}
-          {@const count = `${descendants} ${descendants === 1 ? 'subagent' : 'subagents'}`}
-          <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{descendants}</span>
+        {#if onOpenTree && nodes.length}
+          {@const count = nodes.length === 1 ? '1 subagent' : `All ${nodes.length} subagents`}
+          <button
+            type="button"
+            class="tree text-status-active hover:bg-muted focus-visible:ring-ring relative z-10 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium focus-visible:ring-2"
+            aria-label={`${count} for ${label}`}
+            aria-haspopup="dialog"
+            title={count}
+            onclick={(event) => onOpenTree?.(event.currentTarget)}
+          >
+            <span class="all">{count}</span>
+            <span class="compact"><Network class="size-3.5" />{nodes.length}</span>
+            <ChevronRight class="size-3.5" />
+          </button>
+        {:else if hiddenActive}
+          {@const count = `${hiddenActive} ${hiddenActive === 1 ? 'subagent' : 'subagents'}`}
+          <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{hiddenActive}</span>
         {/if}
         {#if node?.held}<span class="held">Held</span>{/if}
         {#if settled}<span class="state">{phase === 'errored' ? 'Errored' : 'Idle'}</span>
@@ -145,13 +167,14 @@
         </span>
       {/if}
     </div>
-    <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={open}></button>
+    <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={() => onOpenChat(node?.path ?? [])}
+    ></button>
   </article>
   {#if shown.length}
     <section bind:this={group} aria-label={`Subagents of ${label}`} style:grid-template={grid.tracks}>
       {#each shown as child, i (JSON.stringify([child.path, child.incarnation]))}
         <div class="tile" data-member={child.path[depth]} style:grid-column={`span ${grid.spans[i]}`}>
-          <AgentTile {entry} node={child} nodes={branches.get(child.path[depth]) ?? []} />
+          <AgentTile {entry} {onOpenChat} node={child} nodes={branches.get(child.path[depth]) ?? []} />
         </div>
       {/each}
     </section>
@@ -214,10 +237,10 @@
   .agent :global(*::-webkit-scrollbar) {
     display: none;
   }
-  .agent:hover {
+  .agent:has(> button:hover) {
     border-color: color-mix(in oklab, var(--status-active) 65%, var(--border));
   }
-  .agent:focus-within {
+  .agent:has(> button:focus-visible) {
     outline: 2px solid var(--status-active);
     outline-offset: 1px;
   }
@@ -303,7 +326,25 @@
     border-radius: 6px;
     background: var(--muted);
   }
-  .agent:hover :global(.open) {
+  .tree {
+    height: 36px;
+    margin-block: -9px;
+    white-space: nowrap;
+  }
+  .compact {
+    display: none;
+  }
+  @container (width < 540px) {
+    .all {
+      display: none;
+    }
+    .compact {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+  }
+  .agent:has(> button:hover) :global(.open) {
     color: var(--status-active);
   }
   .lineage {
@@ -443,7 +484,7 @@
   }
   @container (width < 230px) {
     .settled .price,
-    .heading:has(.descendants) .price,
+    .heading:has(.descendants, .tree) .price,
     .held {
       display: none;
     }

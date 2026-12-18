@@ -4,8 +4,8 @@
   import SubagentCost from './SubagentCost.svelte';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import { formatCompactToolDuration, formatToolDuration } from '#lib/tool-call-rendering.js';
+  import { openAgentChat } from '#lib/open-agent-chat.js';
   import { sessionRegistry, type SubagentResurrectionDraft } from '#lib/stores/session-registry.svelte.js';
-  import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import {
     agentPathFromId,
     boardMemberPath,
@@ -196,14 +196,7 @@
 
   async function openAgentView(path: AgentPath): Promise<void> {
     if (!rootSessionId || readOnly) return;
-    if (path.length === 0) {
-      sessionRegistry.selectSubagentView(rootSessionId, null);
-    } else {
-      const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
-      if (attachment && !attachment.closed) sessionRegistry.selectSubagentView(rootSessionId, path);
-      else await sessionRegistry.openSubagentView(rootSessionId, path);
-    }
-    if (panelStore.isDrawer) panelStore.closePanel();
+    await openAgentChat(rootSessionId, path);
   }
 
   function requestResurrection(agent: SubagentLifecycleAgent): void {

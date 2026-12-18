@@ -2,6 +2,8 @@
   import type { PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent } from '@pimote/shared';
   import { isEmbeddedVisual, isInlineVisual } from '@pimote/shared';
   import { resolve } from '$app/paths';
+  import { activeStaticReport } from '#lib/static-report-navigation.js';
+  import InlineReport from './InlineReport.svelte';
   import NativeVisual from './NativeVisual.svelte';
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -29,6 +31,7 @@
     isError = false,
     durationMs = undefined,
     codemodeCalls,
+    sessionId = '',
     rootSessionId = '',
     readOnly = false,
   }: {
@@ -43,6 +46,7 @@
     isError?: boolean;
     durationMs?: number;
     codemodeCalls?: ReadonlyArray<PimoteCodemodeCall>;
+    sessionId?: string;
     rootSessionId?: string;
     readOnly?: boolean;
   } = $props();
@@ -64,6 +68,11 @@
   let resultImages = $derived(toolResultImages(toolName, content.type === 'tool_result' ? content.images : images, isResult ? undefined : data));
   let hasReadImages = $derived(toolName === 'read' && resultImages.length > 0);
   let resultValue = $derived(isResult ? content.result : completed || result !== undefined ? result : partialResult);
+  let report = $derived.by(() => {
+    if (toolName !== 'pimote_static_host' || !isCompleted || failed || inProgress) return;
+    const session = sessionRegistry.getSessionState(sessionId);
+    return session && activeStaticReport(resultData ?? resultValue, session.panelCards, window.location.origin);
+  });
   let questionOutcome = $derived(
     question?.outcome ?? (questionPrompt && isCompleted && !failed ? legacyAskUserOutcome(resultValue, resultData, questionPrompt.options) : undefined),
   );
@@ -128,40 +137,49 @@
   <QuestionResult title={question?.title ?? questionPrompt?.title ?? ''} options={questionPrompt?.options} outcome={questionOutcome} pending={!isCompleted} {failed} />
 {:else}
   <div class="tool-block" bind:this={rootEl} class:tool-result={isResult} class:tool-completed={isCompleted} class:tool-error={failed} class:in-progress={inProgress}>
-    <button type="button" class="tool-header transcript-disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-      <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
-      {#if inProgress || isWriting}
-        <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-      {:else if isCompleted && failed}
-        <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
-      {:else if isCompleted}
-        <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
-      {:else}
-        <Wrench size={14} class="shrink-0" aria-hidden="true" />
+    {#if report}
+      <InlineReport {...report} bind:expanded />
+      {#if expanded}
+        <div class="text-muted-foreground mt-2 ml-5 text-xs">
+          <span class="font-mono">{toolName}</span>{durationText ? ` · ${durationText}` : ''}
+        </div>
       {/if}
-      {#if hasReadImages}
-        <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
-      {/if}
-      <span class="tool-name">{toolName}</span>
-      {#if toolDetail}
-        <span class="tool-detail" title={toolDetail}>{toolDetail}</span>
-      {/if}
-      {#if isWriting || inProgress || isCompleted}
-        <span class="tool-status">
-          {#if isWriting}
-            {isCodemode || toolName === 'bash' ? 'Writing script' : 'Preparing…'}
-          {:else if inProgress}
-            {isCodemode ? 'Running' : 'running…'}
-          {:else}
-            {#if failed}
-              Error{durationText ? ` · ${durationText}` : ''}
+    {:else}
+      <button type="button" class="tool-header transcript-disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+        <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
+        {#if inProgress || isWriting}
+          <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+        {:else if isCompleted && failed}
+          <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
+        {:else if isCompleted}
+          <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
+        {:else}
+          <Wrench size={14} class="shrink-0" aria-hidden="true" />
+        {/if}
+        {#if hasReadImages}
+          <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
+        {/if}
+        <span class="tool-name">{toolName}</span>
+        {#if toolDetail}
+          <span class="tool-detail" title={toolDetail}>{toolDetail}</span>
+        {/if}
+        {#if isWriting || inProgress || isCompleted}
+          <span class="tool-status">
+            {#if isWriting}
+              {isCodemode || toolName === 'bash' ? 'Writing script' : 'Preparing…'}
+            {:else if inProgress}
+              {isCodemode ? 'Running' : 'running…'}
             {:else}
-              <span class="sr-only">{isCodemode ? 'Completed' : 'completed'}{durationText ? ' · ' : ''}</span>{durationText}
+              {#if failed}
+                Error{durationText ? ` · ${durationText}` : ''}
+              {:else}
+                <span class="sr-only">{isCodemode ? 'Completed' : 'completed'}{durationText ? ' · ' : ''}</span>{durationText}
+              {/if}
             {/if}
-          {/if}
-        </span>
-      {/if}
-    </button>
+          </span>
+        {/if}
+      </button>
+    {/if}
 
     {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'sessionId' in resultData && typeof resultData.sessionId === 'string'}
       <a class="ml-6 text-sm underline" href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(resultData.sessionId) })}>Open Manager session</a>
@@ -177,7 +195,7 @@
       hasCalls={!!codemodeCalls?.length}
       {expanded}
       result={resultValue}
-      {data}
+      data={resultData}
       images={resultImages}
       calls={isCodemode ? renderCodemodeCalls : undefined}
     />

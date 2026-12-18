@@ -4,7 +4,14 @@
   import { MIN_PANE_WIDTH } from '#lib/desktop-panes.svelte.js';
   const KEYBOARD_STEP = 16;
 
-  let { side, width, maxWidth, onresize, children }: { side: 'left' | 'right'; width: number; maxWidth: number; onresize: (width: number) => void; children: Snippet } = $props();
+  let {
+    side,
+    width,
+    maxWidth,
+    onresize,
+    children,
+    expanded = false,
+  }: { expanded?: boolean; side: 'left' | 'right'; width: number; maxWidth: number; onresize: (width: number) => void; children: Snippet } = $props();
   const paneId = $props.id();
 
   const direction = $derived(side === 'left' ? 1 : -1);
@@ -65,15 +72,21 @@
   }
 </script>
 
-<div id={paneId} class="bg-sidebar border-sidebar-border relative flex min-h-0 shrink-0 flex-col {side === 'left' ? 'border-r' : 'border-l'}" style:width={`${width}px`}>
+<div
+  id={paneId}
+  class="bg-sidebar border-sidebar-border relative flex min-h-0 shrink-0 flex-col {side === 'left' ? 'border-r' : 'border-l'}"
+  style:width={expanded ? undefined : `${width}px`}
+  class:flex-1={expanded}
+>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A resizable separator is a focusable widget.) -->
   <div
     class="group absolute inset-y-0 z-40 flex w-2 cursor-col-resize touch-none justify-center outline-none select-none {side === 'left'
       ? '-right-px translate-x-1/2'
       : '-left-px -translate-x-1/2'}"
+    hidden={expanded}
     role="separator"
     tabindex="0"
-    aria-label={side === 'left' ? 'Resize navigation' : 'Resize panels'}
+    aria-label={side === 'left' ? 'Resize navigation' : 'Resize team pane'}
     aria-controls={paneId}
     aria-orientation="vertical"
     aria-valuemin={MIN_PANE_WIDTH}

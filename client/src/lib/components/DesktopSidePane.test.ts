@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount, createRawSnippet } from 'svelte';
 import { desktopPanes } from '#lib/desktop-panes.svelte.js';
-import { panelStore } from '#lib/stores/panel-store.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import DesktopSidePane from './DesktopSidePane.svelte';
@@ -9,12 +8,31 @@ import DesktopSidePane from './DesktopSidePane.svelte';
 const mounted = new Set<ReturnType<typeof mount>>();
 
 function setupPane(side: 'left' | 'right' = 'right') {
-  panelStore.setContainerWidth(1280);
+  desktopPanes.containerWidth = 1280;
   desktopPanes.leftCollapsed = side === 'right';
   desktopPanes.leftWidth = 320;
   desktopPanes.rightWidth = 344;
   sessionRegistry.addSession('panes', '/w', 'test');
   sessionRegistry.switchTo('panes');
+  sessionRegistry.handleEvent({
+    type: 'subagent_snapshot',
+    sessionId: 'panes',
+    ready: true,
+    sequence: 1,
+    nodes: [
+      {
+        path: ['worker'],
+        incarnation: '1',
+        sessionId: 'child',
+        state: 'idle',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+        channels: [],
+        waitingFor: [],
+        hasSubgroup: false,
+        held: false,
+      },
+    ],
+  });
   if (side === 'right') {
     desktopPanes.toggleRight();
   }
@@ -131,11 +149,11 @@ describe('DesktopSidePane', () => {
     expect(paneWidth(separator)).toBeLessThan(initial + 45);
 
     desktopPanes.toggleRight();
-    panelStore.setContainerWidth(1050);
+    desktopPanes.containerWidth = 1050;
     await tick();
     await press(separator, 'End');
     expect(1050 - paneWidth(separator) - desktopPanes.widths.right).toBeGreaterThanOrEqual(448);
-    panelStore.setContainerWidth(900);
+    desktopPanes.containerWidth = 900;
     expect(desktopPanes.leftOpen).toBe(false);
     desktopPanes.showLeft();
     expect(desktopPanes.rightOpen).toBe(false);
@@ -154,18 +172,18 @@ describe('DesktopSidePane', () => {
 
     const { separator } = desktop.open();
     expect(paneWidth(separator)).toBe(chosenWidth);
-    panelStore.setContainerWidth(768);
+    desktopPanes.containerWidth = 768;
     await tick();
     const narrowMaximum = paneWidth(separator);
     expect(narrowMaximum).toBeLessThan(chosenWidth);
     expect(768 - narrowMaximum).toBeGreaterThanOrEqual(400);
     expect(narrowMaximum).toBe(Number(separator.getAttribute('aria-valuemax')));
 
-    panelStore.setContainerWidth(1280);
+    desktopPanes.containerWidth = 1280;
     await tick();
     expect(paneWidth(separator)).toBe(chosenWidth);
 
-    panelStore.setContainerWidth(768);
+    desktopPanes.containerWidth = 768;
     await tick();
     await press(separator, 'Home');
     const minimum = paneWidth(separator);

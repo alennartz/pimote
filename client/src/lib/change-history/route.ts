@@ -1,4 +1,4 @@
-import type { ChangeHistoryAnchor } from '@pimote/shared';
+import type { ChangeHistoryAnchor, ChangeHistoryBranchPreview } from '@pimote/shared';
 import type { PendingTranscriptJump } from '../transcript-navigation.js';
 
 type TranscriptActions = {
@@ -65,7 +65,11 @@ export function showTranscript(target: { sessionId: string; historyId: string; p
 }
 
 export function reviewHref(sessionId: string, historyId: string, repoIds?: ReadonlyArray<string>): string {
-  const path = `/change-history/${encodeURIComponent(sessionId)}/${encodeURIComponent(historyId)}`;
+  return `/${reviewPath(sessionId, historyId, repoIds)}`;
+}
+
+function reviewPath(sessionId: string, historyId: string, repoIds?: ReadonlyArray<string>): `change-history/${string}/${string}` {
+  const path = `change-history/${encodeURIComponent(sessionId)}/${encodeURIComponent(historyId)}` as const;
   if (repoIds === undefined) {
     return path;
   }
@@ -77,6 +81,10 @@ export function reviewHref(sessionId: string, historyId: string, repoIds?: Reado
     params.append('repo', id);
   }
   return `${path}?${params.toString()}`;
+}
+
+export function previewReviewPath(sessionId: string, preview: ChangeHistoryBranchPreview) {
+  return reviewPath(sessionId, preview.historyId, preview.repoIds);
 }
 
 export function repoIdsFromSearchParams(params: Pick<URLSearchParams, 'has' | 'getAll'>): ReadonlyArray<string> | undefined {

@@ -22,7 +22,7 @@
   import ExtensionEditorWorkspaces from '#lib/components/ExtensionEditorWorkspaces.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isActiveSince, localActivity } from '#lib/local-activity.svelte.js';
-  import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import { mobileSessionNavigation } from '#lib/mobile-session-router.js';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import FilePenLine from '@lucide/svelte/icons/file-pen-line';
   import { workspaceKeyId, type EditorWorkspaceRecord } from '#lib/extension-editor-workspace.js';
@@ -153,7 +153,7 @@
     const sessionId = routeSessionId;
     if ((!interacted && openedAt === null) || !connection.ready || !sessionId || sessionId !== sessionRegistry.viewedSessionId) return;
     const idle = connection.notificationState?.pending.find((item) => item.sessionId === sessionId && item.reason === 'idle');
-    if (!idle || sessionRegistry.viewedSubagentAttachment || (activeEditor && !activeEditor.minimized) || (panelStore.isDrawer && panelStore.open)) return;
+    if (!idle || sessionRegistry.viewedSubagentAttachment || (activeEditor && !activeEditor.minimized) || (isMobileViewport() && mobileSessionNavigation.screen)) return;
     const session = sessionRegistry.viewed;
     if (!session || session.isRestoring || session.isStreaming || !transcript?.showingLatest()) return;
 

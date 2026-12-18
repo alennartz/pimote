@@ -1,6 +1,6 @@
-type Screen = 'overview' | 'details' | 'boards';
+type Screen = 'session' | 'boards' | 'agents';
 
-// Present only when the pane pushed a parent entry. A direct link has no parent in this tab.
+// Only routes pushed by the drawer can safely travel back through this tab's history.
 export interface MobileSessionHistory {
   backToChat?: 1 | 2;
 }
@@ -17,25 +17,19 @@ interface Router {
 }
 
 function readScreen(url: URL): Screen | null {
-  switch (url.searchParams.get('pane')) {
-    case 'session':
-      return 'overview';
-    case 'details':
-      return 'details';
-    case 'boards':
-      return 'boards';
-    default:
-      return null;
+  const pane = url.searchParams.get('pane');
+  if (pane === 'details') {
+    return 'session';
   }
+  return pane === 'session' || pane === 'boards' || pane === 'agents' ? pane : null;
 }
 
 function screenUrl(base: URL, screen: Screen | null): URL {
   const url = new URL(base);
-  url.searchParams.delete('pane');
-  if (screen === 'overview') {
-    url.searchParams.set('pane', 'session');
-  } else if (screen) {
+  if (screen) {
     url.searchParams.set('pane', screen);
+  } else {
+    url.searchParams.delete('pane');
   }
   return url;
 }
@@ -49,20 +43,21 @@ export function createMobileSessionNavigation(router: Router) {
       const route = router.readRoute();
       return route ? readScreen(route.url) : null;
     },
-    open(): void {
+    open(screen: Screen): void {
       const route = router.readRoute();
-      if (!route || readScreen(route.url)) {
+      if (!route) {
         return;
       }
-      router.navigate(screenUrl(route.url, 'overview'), { replace: false, history: { backToChat: 1 } });
-    },
-    openPage(screen: 'details' | 'boards'): void {
-      const route = router.readRoute();
-      if (!route || readScreen(route.url) !== 'overview') {
+      const current = readScreen(route.url);
+      if (current === screen) {
         return;
       }
-      const history: MobileSessionHistory = route.history?.backToChat === 1 ? { backToChat: 2 } : {};
-      router.navigate(screenUrl(route.url, screen), { replace: false, history });
+      if (current === 'boards' && screen === 'agents') {
+        const backToChat = route.history?.backToChat === 1 ? 2 : undefined;
+        router.navigate(screenUrl(route.url, screen), { replace: false, history: { backToChat } });
+      } else if (!current) {
+        router.navigate(screenUrl(route.url, screen), { replace: false, history: { backToChat: 1 } });
+      }
     },
     back(): void {
       const route = router.readRoute();
@@ -76,7 +71,7 @@ export function createMobileSessionNavigation(router: Router) {
       if (route.history) {
         router.go(-1);
       } else {
-        router.navigate(screenUrl(route.url, screen === 'overview' ? null : 'overview'), { replace: true });
+        router.navigate(screenUrl(route.url, screen === 'agents' ? 'boards' : null), { replace: true });
       }
     },
     close(): void {

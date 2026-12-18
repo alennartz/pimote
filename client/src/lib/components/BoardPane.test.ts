@@ -4,7 +4,12 @@ import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse, SubagentBoard, SubagentBoardPost } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-import Panel from './Panel.svelte';
+import { fromStore, writable } from 'svelte/store';
+import TeamPane from './TeamPane.svelte';
+
+const { isMobileViewport, closeDrawer } = vi.hoisted(() => ({ isMobileViewport: vi.fn(() => false), closeDrawer: vi.fn() }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport }));
+vi.mock('#lib/mobile-session-router.js', () => ({ mobileSessionNavigation: { close: closeDrawer } }));
 
 const root: SubagentBoard = { boardId: 'a', parentPath: [], latest: 0, members: ['parent', 'worker'] };
 const nested: SubagentBoard = { boardId: 'b', parentPath: ['worker', 'design'], latest: 0, members: ['parent', 'scout'] };
@@ -41,11 +46,42 @@ function write(message: string): void {
   composer().dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-async function choose(boardId: string): Promise<void> {
-  const selector = document.querySelector<HTMLSelectElement>('select[aria-label="Team"]')!;
-  selector.value = boardId;
-  selector.dispatchEvent(new Event('change', { bubbles: true }));
+const nestedLabel = 'worker / design team';
+
+async function choose(team: string): Promise<void> {
+  button('Switch team').click();
   await tick();
+  button(team).click();
+  await tick();
+}
+
+async function compose(team = 'Root team'): Promise<void> {
+  button(`Post to ${team}`).click();
+  await tick();
+}
+
+const closePane = vi.fn();
+
+function mountPane(mobile = false) {
+  isMobileViewport.mockReturnValue(mobile);
+  const agents = fromStore(writable(false));
+  const expanded = fromStore(writable(false));
+  return mount(TeamPane, {
+    target: document.body,
+    props: {
+      rootSessionId: 'root',
+      get agents() {
+        return agents.current;
+      },
+      get expanded() {
+        return expanded.current;
+      },
+      onAgents: () => (agents.current = true),
+      onBack: () => (agents.current = false),
+      onClose: closePane,
+      onExpand: mobile ? undefined : () => (expanded.current = !expanded.current),
+    },
+  });
 }
 
 function messages(): Array<string> {
@@ -56,7 +92,8 @@ beforeEach(() => {
   connection.ready = true;
   sessionRegistry.addSession('root', '/workspace', 'project');
   sessionRegistry.switchTo('root');
-  component = mount(Panel, { target: document.body });
+  vi.clearAllMocks();
+  component = mountPane();
 });
 
 afterEach(async () => {
@@ -75,15 +112,20 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   const send = vi.spyOn(connection, 'send').mockResolvedValue(page(assignment));
   directory({ ...nested, latest: 1 }, root);
   await tick();
-  expect(button('Team boards').textContent).toContain('1 unread');
-  button('Team boards').click();
-  await tick();
+  expect(button('Switch team').textContent).toContain('1 unread');
   expect(send).not.toHaveBeenCalled();
+  expect(composer()).toBeNull();
+  await compose();
   write('Root draft');
-  button('Go to worker / design team, 1 unread').click();
+  button('Switch team').click();
+  await tick();
+  expect(button(nestedLabel).textContent).toContain('1 unread');
+  expect(button(nestedLabel).textContent).toContain('design · scout');
+  button(nestedLabel).click();
   await vi.waitFor(() => expect(messages()).toEqual(['Check the route']));
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'subagent_board_read', sessionId: 'root', boardId: nested.boardId });
   expect(document.querySelector('[role="log"]')?.textContent).toContain('Assignment');
+  await compose(nestedLabel);
   expect(composer().value).toBe('');
   button('Mention scout').click();
   expect(composer().value).toBe('@scout ');
@@ -92,12 +134,11 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   expect(button('Mention writer')).toBeDefined();
   expect(document.querySelector('[aria-label="Mention scout"]')).toBeNull();
   expect(composer().value).toBe('@scout ');
-  await choose(root.boardId);
+  await choose('Root team');
+  await compose();
   expect(composer().value).toBe('Root draft');
   expect(messages()).toEqual([]);
-  button('Back to panels').click();
-  await tick();
-  expect(button('Team boards').textContent).not.toContain('unread');
+  expect(button('Switch team').textContent).not.toContain('unread');
 });
 
 it('merges pages with live and replayed posts, pauses unread progress while scrolled up, and fills a reconnect gap', async () => {
@@ -107,7 +148,6 @@ it('merges pages with live and replayed posts, pauses unread progress while scro
     .mockResolvedValueOnce(page(post(1, 'One'), post(2, 'Two')));
   directory({ ...root, latest: 3 });
   await tick();
-  button('Team boards').click();
   await vi.waitFor(() => expect(messages()).toEqual(['Three']));
   button('Load earlier posts').click();
   await vi.waitFor(() => expect(messages()).toEqual(['One', 'Two', 'Three']));
@@ -131,7 +171,7 @@ it('merges pages with live and replayed posts, pauses unread progress while scro
   send.mockResolvedValueOnce(page(post(4, 'Four'), post(5, 'Five'), post(6, 'Six')));
   connection.ready = true;
   await vi.waitFor(() => expect(messages()).toEqual(['One', 'Two', 'Three', 'Four', 'Five', 'Six']));
-  expect(button('Team boards').textContent).not.toContain('unread');
+  expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(0);
 });
 
 it('posts only to the chosen board, preserves failed drafts and deduplicates the live echo and confirmation', async () => {
@@ -139,14 +179,13 @@ it('posts only to the chosen board, preserves failed drafts and deduplicates the
   const send = vi.spyOn(connection, 'send').mockResolvedValueOnce({ id: 'a', success: false, error: 'Please try again' }).mockReturnValueOnce(sent.promise);
   directory(root, nested);
   await tick();
-  button('Team boards').click();
-  await tick();
-  await choose(nested.boardId);
+  await choose(nestedLabel);
+  await compose(nestedLabel);
   button('Mention all').click();
   const message = composer().value + 'What’s left?';
   write(message);
   await tick();
-  button('Post').click();
+  button(`Post to ${nestedLabel}`).click();
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Please try again'));
   expect(composer().value).toBe('@all What’s left?');
   composer().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
@@ -158,7 +197,7 @@ it('posts only to the chosen board, preserves failed drafts and deduplicates the
   await tick();
   expect(messages()).toEqual([message]);
   expect(composer().value).toBe('Next question');
-  await choose(root.boardId);
+  await choose('Root team');
   expect(messages()).toEqual([]);
   expect(sessionRegistry.viewed?.messages).toEqual([]);
   expect(send).toHaveBeenCalledTimes(2);
@@ -168,8 +207,6 @@ it('keeps posts received while history is loading and highlights only the confir
   const pending = Promise.withResolvers<PimoteResponse>();
   const send = vi.spyOn(connection, 'send').mockReturnValueOnce(pending.promise);
   directory({ ...root, latest: 1 });
-  await tick();
-  button('Team boards').click();
   await tick();
   const update = '@parent Check the @external package';
   push(post(2, update, { mentions: ['parent'] }));
@@ -184,8 +221,8 @@ it('retries failed history and ignores late responses and events for a replaceme
   vi.spyOn(connection, 'send').mockResolvedValueOnce({ id: 'read', success: false, error: 'History not available' }).mockReturnValueOnce(pending.promise);
   directory({ ...root, latest: 1 });
   await tick();
-  button('Team boards').click();
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('History not available'));
+  await compose();
   button('Retry').click();
   write('Unsent draft');
   directory({ ...root, boardId: 'replacement' });
@@ -193,7 +230,90 @@ it('retries failed history and ignores late responses and events for a replaceme
   pending.resolve(page(post(1, 'Previous team')));
   push(post(2, 'Late'));
   await tick();
+  expect(composer()).toBeNull();
+  await compose();
   expect(composer().value).toBe('');
   expect(messages()).toEqual([]);
-  expect(button('Team boards').textContent).not.toContain('unread');
+  expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(0);
+});
+
+it('keeps the reader’s place and draft while Agents is open, without marking either board read', async () => {
+  const first = post(1, 'First');
+  const next = post(2, 'New');
+  vi.spyOn(connection, 'send').mockResolvedValueOnce(page(first)).mockResolvedValueOnce(page(first, next));
+  directory({ ...root, latest: 1 }, nested);
+  await vi.waitFor(() => expect(messages()).toEqual(['First']));
+  await compose();
+  write('Draft');
+  const log = document.querySelector<HTMLElement>('[role="log"]')!;
+  Object.defineProperties(log, { clientHeight: { value: 180 }, scrollHeight: { value: 900 } });
+  log.scrollTop = 150;
+  log.dispatchEvent(new Event('scroll'));
+  button('Agents').click();
+  await tick();
+  expect(document.querySelector('[role="log"]')).toBeNull();
+  expect(button('Show root session')).toBeDefined();
+  push(next);
+  push(post(1, 'Nested', { boardId: nested.boardId }));
+  await tick();
+  expect(document.body.textContent).toContain('2 unread');
+  button('Back to board').click();
+  await vi.waitFor(() => expect(messages()).toEqual(['First', 'New']));
+  expect(composer().value).toBe('Draft');
+  expect(document.querySelector('[role="log"]')?.scrollTop).toBe(150);
+  expect(button('Switch team').textContent).toContain('1 unread');
+  button('1 new').click();
+  await tick();
+  expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(1);
+});
+
+it('opens the current child and parent by their full paths on mobile, not former members or the user', async () => {
+  await unmount(component);
+  component = mountPane(true);
+  const open = vi.spyOn(sessionRegistry, 'openSubagentView').mockResolvedValue(null);
+  const authors = ['scout', 'parent', 'former', 'user'];
+  vi.spyOn(connection, 'send').mockResolvedValue(page(...authors.map((author, index) => post(index + 1, author, { boardId: nested.boardId, author }))));
+  directory({ ...nested, latest: authors.length });
+  await vi.waitFor(() => expect(messages()).toEqual(authors));
+  expect(document.querySelectorAll('article button')).toHaveLength(2);
+  button('Open worker/design/scout chat').click();
+  expect(open).toHaveBeenCalledWith('root', ['worker', 'design', 'scout']);
+  button('Open worker/design chat').click();
+  expect(open).toHaveBeenCalledWith('root', ['worker', 'design']);
+  expect(closeDrawer).toHaveBeenCalledTimes(2);
+  button('Back to chat').click();
+  expect(closePane).toHaveBeenCalledOnce();
+});
+
+it('shows the tree without boards and reveals the root chat from an expanded board', async () => {
+  const select = vi.spyOn(sessionRegistry, 'selectSubagentView');
+  expect(button('Show root session')).toBeDefined();
+  vi.spyOn(connection, 'send').mockResolvedValue(page(post(1, 'Welcome', { author: 'parent' })));
+  directory({ ...root, latest: 1 });
+  await vi.waitFor(() => expect(messages()).toEqual(['Welcome']));
+  button('Expand board').click();
+  await tick();
+  expect(button('Collapse board')).toBeDefined();
+  button('Open root chat').click();
+  await tick();
+  expect(select).toHaveBeenCalledWith('root', null);
+  expect(button('Expand board')).toBeDefined();
+  button('Close board').click();
+  expect(closePane).toHaveBeenCalledOnce();
+});
+
+it('keeps a cancelled draft and closes the composer after the post is confirmed', async () => {
+  vi.spyOn(connection, 'send').mockResolvedValue({ id: 'post', success: true, data: { post: post(1, 'Ready', { author: 'user' }) } });
+  directory(root);
+  await tick();
+  await compose();
+  write('Ready');
+  button('Cancel').click();
+  await tick();
+  expect(composer()).toBeNull();
+  await compose();
+  expect(composer().value).toBe('Ready');
+  button('Post to Root team').click();
+  await vi.waitFor(() => expect(messages()).toEqual(['Ready']));
+  expect(composer()).toBeNull();
 });

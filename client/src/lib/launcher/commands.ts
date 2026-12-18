@@ -4,6 +4,8 @@ import { globalSettingsStore } from '../stores/global-settings.svelte.js';
 import { loginStore } from '../stores/login-store.js';
 import { recapDialog } from '../stores/recap-dialog.svelte.js';
 import { desktopPanes } from '../desktop-panes.svelte.js';
+import { mobileSessionNavigation } from '../mobile-session-router.js';
+import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
 import { closeSession, openExistingSession, openNewSession, sessionRegistry, switchToSession } from '../stores/session-registry.svelte.js';
 import { isSessionOpenCancelledResponse } from '../session-open-response.js';
@@ -131,11 +133,22 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
     },
     {
       id: 'toggle-panels',
-      label: 'Toggle Panels',
-      keywords: ['sidebar', 'drawer', 'subagents', 'cards', 'team boards'],
+      label: 'Toggle Team Board',
+      keywords: ['sidebar', 'drawer', 'subagents', 'panels'],
       group: 'session',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null,
-      run: () => desktopPanes.toggleRight(),
+      isAvailable: () => {
+        const id = sessionRegistry.viewedSessionId;
+        return Boolean(id && sessionRegistry.subagentRoots[id]?.nodes.length);
+      },
+      run: () => {
+        if (!isMobileViewport()) {
+          desktopPanes.toggleRight();
+        } else if (mobileSessionNavigation.screen) {
+          mobileSessionNavigation.close();
+        } else {
+          mobileSessionNavigation.open('boards');
+        }
+      },
     },
     {
       id: 'close-current-session',

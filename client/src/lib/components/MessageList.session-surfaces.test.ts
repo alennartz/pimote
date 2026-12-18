@@ -132,6 +132,72 @@ it('resolves a saved chart across detached rows without showing it at the tool c
   expect(document.body.textContent).toMatch(/Summary[\s\S]*Today/);
 });
 
+describe('inline static reports', () => {
+  const host = { toolName: 'pimote_static_host', toolCallId: 'host' };
+  const args = { title: 'Menu preview', slug: 'demo', folder: '/tmp/menu' };
+  const request = { role: 'assistant', content: [{ type: 'tool_call', ...host, args }] };
+  const output = { slug: 'demo-2', url: '/s/demo-2/' };
+  const card = { id: 'static-host:static-host:demo-2', header: { title: 'Menu preview' }, href: output.url };
+
+  it('links a completed call to the resolved route, keeping its input and output accessible until and after removal', async () => {
+    const f = fixture('root');
+    f.dispatch('message_start', { role: 'assistant' });
+    f.dispatch('message_end', { message: request });
+    f.dispatch('tool_execution_start', { ...host, args });
+    f.dispatch('panel_update', { cards: [card] });
+    const target = f.mount();
+    expect(target.querySelector('a')).toBeNull();
+    expect(target.textContent).toContain('running');
+    f.dispatch('tool_execution_end', { ...host, result: { content: [], structuredContent: output } });
+    const link = target.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe(output.url);
+    expect(link.target).toBe('_blank');
+    expect(link.textContent).toContain(card.header.title);
+    expect(target.textContent).not.toContain(args.folder);
+    target.querySelector<HTMLButtonElement>('[aria-label="Tool details: pimote_static_host"]')!.click();
+    await tick();
+    expect(target.textContent).toContain(args.folder);
+    expect(target.textContent).toContain(output.url);
+    f.dispatch('panel_update', { cards: [] });
+    expect(target.querySelector('a')).toBeNull();
+    expect(target.textContent).toContain(host.toolName);
+    expect(target.textContent).toContain(args.folder);
+  });
+
+  it('replays alreadyHosted against the original card, using the federated href in the current tab on mobile', async ({ onTestFinished }) => {
+    const viewport = vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+    onTestFinished(() => viewport.mockRestore());
+    const f = fixture('root');
+    const result = JSON.stringify({ ...output, alreadyHosted: true });
+    f.dispatch('full_resync', { state: f.surface, messages: [request, { role: 'toolResult', content: [{ type: 'tool_result', ...host, result }] }] });
+    const target = f.mount();
+    expect(target.querySelector('a')).toBeNull();
+    const original = { ...card, href: '/s/~peer/demo-2/', header: { title: 'Original report' } };
+    f.dispatch('panel_update', { cards: [original] });
+    const link = target.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe(original.href);
+    expect(link.textContent).toContain(original.header.title);
+    expect(link.target).toBe('');
+  });
+
+  it.each([
+    { kind: 'root', result: JSON.stringify(output), isError: true },
+    { kind: 'root', result: 'unrecognized response' },
+    { kind: 'root', result: JSON.stringify({ ...output, url: `https://elsewhere.test${output.url}` }) },
+    { kind: 'child', result: JSON.stringify(output) },
+  ] as const)('keeps the ordinary disclosure for an error, unsupported result, or another conversation’s card: $kind $result', ({ kind, ...response }) => {
+    const f = fixture(kind);
+    f.dispatch('message_start', { role: 'assistant' });
+    f.dispatch('message_end', { message: request });
+    f.dispatch('tool_execution_start', { ...host, args });
+    f.dispatch('tool_execution_end', { ...host, ...response });
+    sessionRegistry.handleEvent({ type: 'panel_update', sessionId: 'root', cards: [card] });
+    const target = f.mount();
+    expect(target.querySelector('a')).toBeNull();
+    expect(target.textContent).toContain(host.toolName);
+  });
+});
+
 describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
   it('resolves a chart from an earlier tool call only in the answer', () => {
     const f = fixture(kind);

@@ -125,7 +125,7 @@ async function main() {
     browserStarted = true;
     await browser('set', 'viewport', String(width), String(height));
     await browser('open', sandbox.url);
-    await browser('wait', MANAGER_INPUT);
+    await browser('wait', width < 768 ? '[aria-label="Search workspaces"]' : MANAGER_INPUT);
     async function capture(label) {
       if (label !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(label)) {
         throw new Error('Capture labels must use letters, digits, and hyphens.');

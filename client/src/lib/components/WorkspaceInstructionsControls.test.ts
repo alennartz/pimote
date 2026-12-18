@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import StatusBar from './StatusBar.svelte';
-import SessionPaneSettings from './SessionPaneSettings.svelte';
+import SessionActions from './SessionActions.svelte';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
@@ -42,16 +42,13 @@ afterEach(async () => {
 async function renderControl(surface: string, onExit = () => {}): Promise<HTMLButtonElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionPaneSettings, { target, props: { details: true, onExit } });
+  component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionActions, { target, props: { onClose: onExit } });
   await tick();
   if (surface === 'desktop') {
     target.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
     await tick();
   }
-  const button =
-    surface === 'desktop'
-      ? document.querySelector<HTMLButtonElement>('button[aria-label="Edit workspace AGENTS.md"]')
-      : [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Edit AGENTS.md'));
+  const button = document.querySelector<HTMLButtonElement>('button[aria-label="Edit workspace AGENTS.md"]');
   if (!(button instanceof HTMLButtonElement)) {
     throw new Error('workspace instructions control not found');
   }
@@ -69,7 +66,6 @@ describe.each(['desktop', 'mobile'])('%s workspace instructions control', (surfa
     button.click();
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/ada'));
     if (surface === 'mobile') {
-      expect(button.textContent).toContain('Workspace instructions');
       expect(exitedBeforeOpen).toBe(true);
     }
   });

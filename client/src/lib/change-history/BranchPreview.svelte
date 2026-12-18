@@ -2,14 +2,11 @@
   import { ArrowRight, ChevronRight, GitBranch } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import type { ChangeHistoryBranchPreview } from '@pimote/shared';
-  import { reviewHref } from './route.js';
+  import { fileCount } from './branch-preview.svelte.js';
+  import { previewReviewPath } from './route.js';
 
   type Repository = ChangeHistoryBranchPreview['repositories'][number];
   let { preview, label, workspace, sessionId }: { preview: ChangeHistoryBranchPreview; label: string; workspace?: string; sessionId: string } = $props();
-
-  function fileCount({ counts }: Repository) {
-    return counts ? counts.addedFiles + counts.modifiedFiles + counts.deletedFiles + counts.renamedFiles : 0;
-  }
 
   function name(repo: Repository) {
     return repo.label === '.' ? workspace || 'Root checkout' : repo.label;
@@ -129,11 +126,7 @@
     </div>
   {/if}
   <footer>
-    <a
-      class="row text-primary bg-foreground/5 hover:bg-accent"
-      href={resolve(reviewHref(sessionId, preview.historyId, preview.repoIds).slice(1) as `change-history/${string}/${string}`)}
-      data-sveltekit-preload-data="off"
-    >
+    <a class="row text-primary bg-foreground/5 hover:bg-accent" href={resolve(previewReviewPath(sessionId, preview))} data-sveltekit-preload-data="off">
       View session changes <ArrowRight size={16} aria-hidden="true" />
     </a>
   </footer>
