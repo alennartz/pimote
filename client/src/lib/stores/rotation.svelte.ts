@@ -138,7 +138,7 @@ class RotationStore {
     sessionRegistry.onViewedSessionRemoved = (sourceId) => {
       this.cancelAdvance();
       if (!connection.ready) {
-        sessionRegistry.goIdle();
+        this.showQueueOrHome();
         return;
       }
       // Resolve the destination from a post-removal read, not the old task membership.
@@ -227,9 +227,17 @@ class RotationStore {
     });
   }
 
+  private showQueueOrHome(): void {
+    if (this.snapshot.rows.some((row) => !row.park && sessionRegistry.isActiveSession(row.sessionId))) {
+      sessionRegistry.goIdle();
+    } else {
+      sessionRegistry.goHome({ replace: true });
+    }
+  }
+
   private fallbackAfterRemoval(): void {
     if (this.advance?.reason === 'removed' && this.advance.visit === sessionRegistry.viewVersion) {
-      sessionRegistry.goIdle();
+      this.showQueueOrHome();
     }
   }
 
@@ -445,7 +453,7 @@ class RotationStore {
       sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
       sessionRegistry.selectSession(next.sessionId, { automatic: true });
     } else if (source) {
-      sessionRegistry.goIdle();
+      this.showQueueOrHome();
     }
   }
 }

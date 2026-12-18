@@ -76,7 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   homeNavigation.target = undefined;
   homeNavigation.focusManager = false;
-  desktopPanes.leftExpanded = { home: true, session: false };
+  desktopPanes.leftExpanded = false;
   mobile.mockReturnValue(true);
   vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
@@ -767,11 +767,7 @@ describe('session rotation', () => {
       await tick();
     };
 
-    const fullWidth = desktopPanes.widths.left;
-    button('Collapse navigation', navigation).click();
-    await tick();
     const railWidth = desktopPanes.widths.left;
-    expect(railWidth).toBeLessThan(fullWidth);
     expect(railWidth).toBeGreaterThan(0);
     expect(treeHidden()).toBe(true);
     await hover(true);
@@ -784,7 +780,7 @@ describe('session rotation', () => {
     await click('Expand navigation');
     await hover(false);
     expect(treeHidden()).toBe(false);
-    expect(desktopPanes.widths.left).toBe(fullWidth);
+    expect(desktopPanes.widths.left).toBeGreaterThan(railWidth);
   });
 
   it.each(['Escape', 'ArrowLeft'])('returns from session actions with %s without changing the draft or session', async (back) => {
@@ -1051,7 +1047,7 @@ describe('session rotation', () => {
     const load = vi.spyOn(globalSettingsStore, 'loadManifest').mockResolvedValue(undefined);
     await render(RotationRail);
     await click('Open Settings');
-    await click('Collapse navigation');
+    await click('Expand navigation');
     await click('Open Settings');
     expect(load).toHaveBeenCalledTimes(2);
   });

@@ -14,7 +14,6 @@ import { sessionRegistry } from './stores/session-registry.svelte.js';
  */
 sessionRegistry.setViewNavigator({
   followsSelection: () => page.route.id === '/sessions/[sessionId]',
-  isHome: () => page.route.id === '/',
   isIdle: () => page.route.id === '/sessions',
   canYield(parking) {
     if (navigating.to || (page.params.sessionId ?? null) !== sessionRegistry.viewedSessionId) {

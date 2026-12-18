@@ -6,8 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import DesktopSidePane from './DesktopSidePane.svelte';
 import PaneToggle from './PaneToggle.svelte';
 
-const defaultExpansion = { ...desktopPanes.leftExpanded };
-
 const mounted = new Set<ReturnType<typeof mount>>();
 
 function setupPane(side: 'left' | 'right' = 'right') {
@@ -103,60 +101,29 @@ afterEach(async () => {
     desktopPanes.toggleRight();
   }
   sessionRegistry.removeSession('panes');
-  sessionRegistry.removeSession('other');
-  desktopPanes.leftExpanded = { ...defaultExpansion };
+  desktopPanes.leftExpanded = false;
 });
 
 describe('DesktopSidePane', () => {
-  it('defaults to the workspace tree on Home and the compact rail in sessions, remembering each toggle independently', async () => {
+  it('starts collapsed and keeps the same navigation choice across Home, sessions and Live overview', async () => {
     sessionRegistry.addSession('panes', '/w', 'test');
-    sessionRegistry.addSession('other', '/w', 'test');
     sessionRegistry.goHome();
     mounted.add(mount(PaneToggle, { target: document.body }));
     const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    const width = desktopPanes.widths.left;
-
-    sessionRegistry.switchTo('panes');
-    await tick();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(desktopPanes.widths.left).toBeLessThan(width);
-    toggle.click();
-    sessionRegistry.switchTo('other');
-    await tick();
-    expect(desktopPanes.widths.left).toBe(width);
 
-    sessionRegistry.goHome();
-    await tick();
     toggle.click();
     sessionRegistry.switchTo('panes');
     await tick();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    sessionRegistry.goHome();
-    await tick();
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  });
-
-  it('keeps the rail collapsed when moving from a session to Live overview', async () => {
-    const route = { home: false };
-    sessionRegistry.setViewNavigator({
-      toViewed(id) {
-        route.home = id === null;
-      },
-      isHome: () => route.home,
-    });
-    sessionRegistry.addSession('panes', '/w', 'test');
-    sessionRegistry.switchTo('panes');
-    mounted.add(mount(PaneToggle, { target: document.body }));
-    const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     sessionRegistry.goIdle();
     await tick();
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    toggle.click();
     sessionRegistry.goHome();
-    expect(desktopPanes.leftOpen).toBe(true);
-    sessionRegistry.clearViewNavigation();
-    sessionRegistry.setViewNavigator({ toViewed: () => undefined });
+    await tick();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('exposes a focusable vertical separator that widens and narrows the pane', async () => {

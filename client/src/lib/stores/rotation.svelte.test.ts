@@ -256,7 +256,7 @@ describe('personal session rotation', () => {
     expect(sessionRegistry.viewedSessionId).toBe('b');
   });
 
-  it('returns to Live when only parked or detached sessions remain', async () => {
+  it('shows Live for the sending session even if every other session is parked or detached', async () => {
     snapshot.rows.push({ ...row('b', 'draft'), park: { kind: 'manual' } }, row('detached', 'working'));
     dispatchHere();
     await settle();
@@ -512,6 +512,32 @@ describe('personal session rotation', () => {
     expect(send).toHaveBeenCalledWith({ type: 'detach_session', sessionId: 'a' });
     expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/sessions/b']);
     expect(sessionRegistry.viewedSessionId).toBe('b');
+  });
+
+  it.each([true, false])('returns Home when closing the last unparked session (auto-advance: %s)', async (autoAdvance) => {
+    snapshot = { ...snapshot, autoAdvance, rows: [row('a', 'done'), { ...row('b', 'working'), park: { kind: 'manual' } }, row('detached', 'working')] };
+    await rotation.refresh();
+    rotation.close('a');
+    await settle();
+    expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/']);
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+  });
+
+  it('returns Home after archiving the last session and stays there when work arrives', async () => {
+    snapshot.rows = [];
+    connection.onSessionArchived?.('a');
+    await settle();
+    expect(browser.page.route.id).toBe('/');
+    snapshot.rows = [row('b', 'waiting')];
+    await rotation.refresh();
+    expect(browser.page.route.id).toBe('/');
+  });
+
+  it('returns Home when parking the only unparked session', async () => {
+    snapshot.rows = [{ ...row('a', 'waiting'), park: { kind: 'manual' } }];
+    emit({ type: 'rotation_advance', sourceId: 'a', reason: 'park' });
+    await settle();
+    expect(browser.page.route.id).toBe('/');
   });
 
   it.each(['close', 'archive', 'drop', 'session_closed'])('shows Live for the last working session after %s', async (action) => {

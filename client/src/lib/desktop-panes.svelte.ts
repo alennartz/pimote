@@ -10,7 +10,7 @@ function width(preferred: number, available: number) {
 }
 
 class DesktopPanes {
-  leftExpanded = $state({ home: true, session: false });
+  leftExpanded = $state(false);
   leftWidth = $state(320);
   rightWidth = $state(344);
   containerWidth = $state(Number.POSITIVE_INFINITY);
@@ -52,17 +52,13 @@ class DesktopPanes {
     return this.containerWidth >= 2 * MIN_PANE_WIDTH + MIN_CHAT_WIDTH;
   }
 
-  private get leftContext() {
-    return sessionRegistry.onHomeRoute ? 'home' : 'session';
-  }
-
   get leftOpen() {
-    return this.leftExpanded[this.leftContext] && (this.fitsBoth || !this.rightOpen);
+    return this.leftExpanded && (this.fitsBoth || !this.rightOpen);
   }
 
   toggleLeft() {
     if (this.leftOpen) {
-      this.leftExpanded[this.leftContext] = false;
+      this.leftExpanded = false;
     } else {
       this.showLeft();
     }
@@ -72,7 +68,7 @@ class DesktopPanes {
     if (!this.fitsBoth) {
       this.closeRight();
     }
-    this.leftExpanded[this.leftContext] = true;
+    this.leftExpanded = true;
   }
 
   // Constrain the rendered widths without overwriting either desktop preference.
