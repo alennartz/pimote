@@ -151,7 +151,7 @@ it('keeps the desktop composer mounted as a draft becomes a conversation', async
   const main = document.createElement('main');
   document.body.append(main);
   const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    return domRect({ x: this.hasAttribute('data-queue-anchor') ? 400 : 0 });
+    return domRect({ x: this.hasAttribute('data-queue-anchor') ? 400 : 0, width: this === main ? 1652 : 852 });
   });
   const page = mount(SessionPage, { target: main });
   try {
@@ -176,6 +176,16 @@ it('keeps the desktop composer mounted as a draft becomes a conversation', async
     expect(queue()?.hidden).toBe(false);
     expect(document.querySelector('[aria-label="Conversation transcript"]')?.textContent).toContain('Review the changes');
     expect(document.querySelector('textarea[aria-label="Message"]')).toBe(composer);
+
+    main.querySelector<HTMLButtonElement>('button[aria-label="Minimize work queue"]')!.click();
+    await tick();
+    expect(queue()?.hidden).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(toggle()));
+    toggle()!.click();
+    await tick();
+    expect(toggle()).toBeUndefined();
+    expect(queue()?.hidden).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(queue()?.querySelector('button[aria-current]')));
   } finally {
     await unmount(page);
     bounds.mockRestore();

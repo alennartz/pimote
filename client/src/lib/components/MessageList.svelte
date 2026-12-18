@@ -1035,7 +1035,7 @@
     flex: none;
     min-height: 100%;
     width: 100%;
-    max-width: 884px;
+    max-width: calc(var(--transcript-width, 852px) + 32px);
     margin: 0 auto;
     padding: 16px 16px 24px;
   }

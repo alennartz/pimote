@@ -436,10 +436,7 @@
               <RotationRail />
             </DesktopSidePane>
           {/if}
-          <main
-            class:queue-layout={!mobile && rotationRoute}
-            class={rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}
-          >
+          <main class={rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
             {@render children()}
           </main>
           <DesktopTeamPane visible={!mobile && rotationRoute} />

@@ -1,5 +1,7 @@
 <script lang="ts">
   import ListTodo from '@lucide/svelte/icons/list-todo';
+  import Minus from '@lucide/svelte/icons/minus';
+  import { defaultTranscriptWidth } from '@pimote/shared';
   import { tick } from 'svelte';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
@@ -10,6 +12,7 @@
   let list: HTMLElement;
   let trigger = $state<HTMLButtonElement>();
   let panel = $state<Panel | null>(null);
+  let minimized = $state(false);
   let compact = $state(false);
   let bottomInset = $state(8);
   let open = $state(false);
@@ -18,13 +21,14 @@
   function positionQueue() {
     const main = host.closest('main');
     if (!main) return;
-    const anchor = draft ? null : main.querySelector<HTMLElement>('[data-queue-anchor]');
+    const anchor = draft || minimized ? null : main.querySelector<HTMLElement>('[data-queue-anchor]');
     const measure = () => {
       const bounds = main.getBoundingClientRect();
       const box = anchor?.getBoundingClientRect();
       const gap = 32;
-      const beside = box && box.left - bounds.left >= 268 + gap + 10;
+      const beside = box && bounds.width >= 310 + defaultTranscriptWidth.pixels + 16;
       compact = !beside;
+      if (beside) open = false;
       const bottom = beside ? box.top - 16 : host.getBoundingClientRect().top - 6;
       list.style.right = beside ? `${innerWidth - box.left + gap}px` : 'auto';
       list.style.left = beside ? 'auto' : `${bounds.left + 12}px`;
@@ -62,8 +66,15 @@
     return list.querySelector<HTMLButtonElement>('[data-rotation-row][aria-current]') ?? rows[highestAtTop ? 0 : rows.length - 1];
   }
 
+  async function minimize() {
+    minimized = true;
+    await tick();
+    trigger?.focus({ preventScroll: true });
+  }
+
   function focusQueue(target = currentRow()) {
     if (compact && !open) {
+      if (!draft) minimized = false;
       open = true;
       void tick().then(() => target?.focus());
     } else target?.focus();
@@ -120,7 +131,7 @@
   }}
 />
 
-<div bind:this={host} data-desktop-queue>
+<div bind:this={host} data-desktop-queue={compact ? 'compact' : 'beside'}>
   {#if compact}
     <button
       bind:this={trigger}
@@ -140,17 +151,31 @@
     style:bottom="{bottomInset}px"
     aria-label="Work queue"
     hidden={compact && !open}
-    class="border-border bg-popover text-popover-foreground fixed z-20 flex w-[268px] [scrollbar-width:thin] overflow-y-auto overscroll-contain rounded-2xl border p-1.5 pt-0 shadow-md"
-    class:flex-col={highestAtTop}
-    class:flex-col-reverse={!highestAtTop}
+    class="border-border bg-popover text-popover-foreground fixed z-20 flex w-[268px] flex-col overflow-hidden rounded-2xl border shadow-md"
   >
-    <div class="min-w-0 shrink-0">
-      <RotationGroups
-        {view}
-        groups={[...queuePhases, 'working', 'parked']}
-        dismiss={() => (open = false)}
-        menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })}
-      />
+    {#if !compact}
+      <div class="border-border flex shrink-0 items-center justify-between border-b py-1 pr-1.5 pl-4 text-sm font-medium">
+        Work queue
+        <button
+          type="button"
+          title="Minimize work queue"
+          aria-label="Minimize work queue"
+          class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 place-items-center rounded-lg"
+          onclick={minimize}
+        >
+          <Minus class="size-4" />
+        </button>
+      </div>
+    {/if}
+    <div class="flex [scrollbar-width:thin] overflow-y-auto overscroll-contain p-1.5 pt-0" class:flex-col={highestAtTop} class:flex-col-reverse={!highestAtTop}>
+      <div class="min-w-0 shrink-0">
+        <RotationGroups
+          {view}
+          groups={[...queuePhases, 'working', 'parked']}
+          dismiss={() => (open = false)}
+          menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })}
+        />
+      </div>
     </div>
   </nav>
 </div>

@@ -15,6 +15,8 @@
   import { page } from '$app/state';
   import { sessionRegistry, openExistingSession } from '#lib/stores/session-registry.svelte.js';
   import { decideSessionRoute } from '#lib/session-route.js';
+  import { defaultTranscriptWidth } from '@pimote/shared';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { voiceCallStore } from '#lib/stores/voice-call-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -184,6 +186,8 @@
     );
   });
 
+  const transcriptWidth = $derived(draft ? defaultTranscriptWidth : (rotation.snapshot.transcriptWidth ?? defaultTranscriptWidth));
+
   // A newly active editor must own the first screen, even when the column was
   // last left scrolled down at the session bar.
   $effect(() => {
@@ -255,7 +259,12 @@
        scroll container: the editor fills the first screen and the session bar
        plus composer sit below the fold, reachable by scrolling to the
        bottom. -->
-  <div bind:this={sessionColumnEl} class="session-column relative flex min-h-0 flex-1 flex-col" class:overflow-y-auto={mobileEditorActive}>
+  <div
+    bind:this={sessionColumnEl}
+    class="session-column relative flex min-h-0 flex-1 flex-col"
+    class:overflow-y-auto={mobileEditorActive}
+    style:--transcript-width={isMobileViewport() || transcriptWidth.fullWidth ? '100%' : `${transcriptWidth.pixels}px`}
+  >
     {#if !isMobileViewport()}
       <div class="min-w-0 shrink-0" bind:this={statusBarWrapEl}>
         <StatusBar {browserPreview} />
@@ -321,13 +330,18 @@
 
 <style>
   .session-column {
-    --session-column: min(852px, 100% - 32px);
+    --session-column: min(var(--transcript-width), 100% - 32px);
     --session-working-height: 0px;
   }
 
   @media (width >= 48rem) {
     .session-column {
       --session-working-height: 2rem;
+    }
+
+    /* Center when possible, then shift right just enough to clear the queue. */
+    .queue-space:has(:global([data-desktop-queue='beside'])) {
+      margin-left: clamp(0px, var(--transcript-width) + 2 * 310px - 100%, 310px - 16px);
     }
 
     .session-composer {

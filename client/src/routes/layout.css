@@ -5,17 +5,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-.queue-layout {
-  container: queue-layout / inline-size;
-}
-
-/* Leave 310px for the queue, 852px for the conversation and 16px on the right. */
-@container queue-layout (min-width: 1178px) {
-  .queue-layout:has([data-desktop-queue]) .queue-space {
-    margin-left: max(0px, 852px + 2 * 310px - 100%);
-  }
-}
-
 /* ThemeStore writes the --pimote-ui-* slots. These aliases keep the existing
  * Tailwind and component variables on the same palette, with the shipped
  * light and dark values as the no-cache fallback. */

@@ -116,6 +116,17 @@ describe('session rotation', () => {
     await after.action('Alice', { op: 'preferences', queuePriorityPosition: 'bottom' });
     expect(await after.snapshot('Alice')).toMatchObject({ queuePriorityPosition: 'bottom', autoAdvance: false });
   });
+  it('persists the desktop transcript width and full-width choice per profile', async () => {
+    const { rotation } = await fixture();
+    const transcriptWidth = { pixels: 1100, fullWidth: true };
+    const action = { op: 'preferences', transcriptWidth } as const;
+    expect(isPimoteCommandEnvelope({ type: 'rotation_action', action })).toBe(true);
+    await rotation.action('Alice', action);
+    await rotation.action('Alice', { op: 'preferences', parkMinutes: 90 });
+    const { rotation: after } = await fixture();
+    expect((await after.snapshot('Alice')).transcriptWidth).toEqual(transcriptWidth);
+    expect((await after.snapshot('Bob')).transcriptWidth).toEqual({ pixels: 852, fullWidth: false });
+  });
   it('remembers the quick park duration per user without overwriting other preferences', async () => {
     const { rotation } = await fixture();
     const costBands = [1, 2, 3, 4] as const;
@@ -303,6 +314,8 @@ describe('session rotation', () => {
       { op: 'auto', enabled: 'false' },
       { op: 'auto', enabled: true, delaySeconds: -1 },
       { op: 'preferences', parkMinutes: 45, queuePriorityPosition: 'middle' },
+      { op: 'preferences', transcriptWidth: { pixels: 0, fullWidth: false } },
+      { op: 'preferences', transcriptWidth: { pixels: 852, fullWidth: 'false' } },
       { op: 'preferences', parkMinutes: 0 },
       { op: 'preferences', parkMinutes: 1.5 },
       { op: 'preferences', parkMinutes: '60' },

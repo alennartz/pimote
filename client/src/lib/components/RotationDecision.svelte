@@ -75,7 +75,7 @@
 
 {#if done || pending.length}
   <div class="max-h-[33dvh] shrink-0 overflow-y-auto overscroll-contain text-sm max-md:px-2 max-md:py-1 md:pb-3">
-    <div class="@container mx-auto grid grid-cols-1 gap-3 max-md:max-w-3xl md:max-w-[852px]">
+    <div class="@container mx-auto grid grid-cols-1 gap-3 max-md:max-w-3xl md:max-w-[var(--transcript-width,852px)]">
       {#each pending as { archive, affected } (archive.id)}
         {@const target = archive.scope === 'task' ? (affected.row?.task?.name ?? affected.name) : affected.name}
         {@const seconds = Math.max(0, Math.ceil((archive.deadline - now) / 1000))}

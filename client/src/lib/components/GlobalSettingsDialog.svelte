@@ -64,7 +64,7 @@
         key: 'user',
         label: 'User',
         subtitle: 'Profile, appearance and sessions',
-        keywords: 'theme color editor session queue live overview auto-advance delay park duration cost',
+        keywords: 'theme color editor session queue live overview auto-advance delay park duration cost' + (mobile ? '' : ' transcript width'),
         icon: UserRound,
         theme: themeStore?.activeTheme,
         dirty: userDirty || themeStore?.isPreviewing,
@@ -245,6 +245,7 @@
         {/if}
         <UserSettings
           bind:this={preferences}
+          {mobile}
           {themeStore}
           active={key === 'user'}
           oncomplete={() => {

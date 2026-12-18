@@ -61,6 +61,25 @@ export function isQueuePriorityPosition(value: unknown): value is QueuePriorityP
   return value === 'bottom' || value === 'top';
 }
 
+export interface TranscriptWidth {
+  pixels: number;
+  fullWidth: boolean;
+}
+export const defaultTranscriptWidth: TranscriptWidth = { pixels: 852, fullWidth: false };
+export const minTranscriptWidth = 480;
+export function isTranscriptWidth(value: unknown): value is TranscriptWidth {
+  return (
+    record(value) &&
+    Object.keys(value).length === 2 &&
+    'pixels' in value &&
+    typeof value.pixels === 'number' &&
+    Number.isSafeInteger(value.pixels) &&
+    value.pixels >= minTranscriptWidth &&
+    'fullWidth' in value &&
+    typeof value.fullWidth === 'boolean'
+  );
+}
+
 export type CostBands = readonly [number, number, number, number];
 export const defaultCostBands: CostBands = [1, 3, 10, 30];
 
@@ -79,6 +98,7 @@ export function isCostBands(value: unknown): value is CostBands {
 }
 
 export interface RotationSnapshot {
+  transcriptWidth?: TranscriptWidth;
   costBands?: CostBands;
   delaySeconds?: number;
   parkMinutes?: number;
@@ -90,7 +110,15 @@ export interface RotationSnapshot {
 }
 export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
-  | { op: 'preferences'; parkMinutes?: number; queuePriorityPosition?: QueuePriorityPosition; costBands?: CostBands; enabled?: boolean; delaySeconds?: number }
+  | {
+      op: 'preferences';
+      transcriptWidth?: TranscriptWidth;
+      parkMinutes?: number;
+      queuePriorityPosition?: QueuePriorityPosition;
+      costBands?: CostBands;
+      enabled?: boolean;
+      delaySeconds?: number;
+    }
   | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
   | { op: 'follow_up'; sessionId: string; message: string }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
@@ -110,6 +138,7 @@ interface RotationFields {
   action?: unknown;
   enabled?: unknown;
   delaySeconds?: unknown;
+  transcriptWidth?: unknown;
   parkMinutes?: unknown;
   queuePriorityPosition?: unknown;
   costBands?: unknown;
@@ -157,7 +186,8 @@ export function isRotationAction(value: unknown): value is RotationAction {
   switch (value.op) {
     case 'preferences':
       return (
-        (value.parkMinutes !== undefined || value.queuePriorityPosition !== undefined || value.costBands !== undefined) &&
+        (value.transcriptWidth !== undefined || value.parkMinutes !== undefined || value.queuePriorityPosition !== undefined || value.costBands !== undefined) &&
+        (value.transcriptWidth === undefined || isTranscriptWidth(value.transcriptWidth)) &&
         (value.queuePriorityPosition === undefined || isQueuePriorityPosition(value.queuePriorityPosition)) &&
         (value.parkMinutes === undefined || isParkMinutes(value.parkMinutes)) &&
         (value.costBands === undefined || isCostBands(value.costBands)) &&

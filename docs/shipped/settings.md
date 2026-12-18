@@ -10,6 +10,8 @@ Choose a model or type an ID if it isn’t listed. The reset arrow removes an ex
 
 **Save** writes the edited files on the current page. If one write fails, correct the error and save again. Files already saved aren’t rewritten. **Revert** restores the last saved versions on that page. Other pages keep their drafts, marked with a dot.
 
+On desktop, open **Settings → User → Transcript** to change the maximum width of the conversation and composer. The default is 852 pixels. Turn on **Use all available space** to fill the space beside the work queue. Turn it off to return to your saved width. Phones always use the available space.
+
 The [work queue](sessions.md#session-rotation) shows the highest-priority sessions at the bottom by default. To reverse the display for your profile, turn on **Settings → User → Work queue → Highest priority at top** and save. This doesn’t change which session comes next.
 
 To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what agents consider finished across the installation, edit **Settings → Configuration → Sessions → Completion criteria** (`sessionDoneCriteria`). For example, you can ask agents to stop at a reviewable change rather than wait for a merge.

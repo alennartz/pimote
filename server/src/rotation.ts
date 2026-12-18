@@ -212,6 +212,7 @@ export class Rotation {
       delaySeconds: this.users.advanceDelay(user),
       parkMinutes: this.users.parkMinutes(user),
       queuePriorityPosition: this.users.queuePriorityPosition(user),
+      transcriptWidth: this.users.transcriptWidth(user),
       costBands: this.users.costBands(user),
     };
   }
@@ -244,6 +245,7 @@ export class Rotation {
         delaySeconds: action.delaySeconds,
         parkMinutes: action.op === 'preferences' ? action.parkMinutes : undefined,
         queuePriorityPosition: action.op === 'preferences' ? action.queuePriorityPosition : undefined,
+        transcriptWidth: action.op === 'preferences' ? action.transcriptWidth : undefined,
         costBands: action.op === 'preferences' ? action.costBands : undefined,
       });
       this.invalidate(user);

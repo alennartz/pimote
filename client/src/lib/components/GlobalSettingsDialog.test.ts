@@ -314,6 +314,24 @@ describe('Settings dialog rendering', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true, delaySeconds: 6 });
   });
 
+  it('validates the desktop transcript limit and remembers it when switching to full width', async () => {
+    const store = await render();
+    await store.loadManifest();
+    await choosePane('User');
+    const label = 'Transcript width in pixels';
+    expect(control(label).value).toBe('852');
+    await fill(label, '0');
+    expect(button('Save').disabled).toBe(true);
+    await fill(label, '1200');
+    expect(button('Save').disabled).toBe(false);
+    button('Use all available space').click();
+    await tick();
+    expect(control(label).disabled).toBe(true);
+    button('Save').click();
+    await tick();
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'preferences', transcriptWidth: { pixels: 1200, fullWidth: true } });
+  });
+
   it('saves the work queue display order independently of Auto-advance', async () => {
     const store = await render();
     await store.loadManifest();

@@ -5,9 +5,13 @@
     defaultCostBands,
     defaultParkMinutes,
     defaultQueuePriorityPosition,
+    defaultTranscriptWidth,
     isAdvanceDelay,
     isCostBands,
     isParkMinutes,
+    isTranscriptWidth,
+    minTranscriptWidth,
+    type TranscriptWidth,
     type QueuePriorityPosition,
     type RotationAction,
   } from '@pimote/shared';
@@ -19,6 +23,7 @@
   import SwitchRow from '#lib/components/SwitchRow.svelte';
   import { Input } from '#lib/components/ui/input/index.js';
   import UserRound from '@lucide/svelte/icons/user-round';
+  import AlignLeft from '@lucide/svelte/icons/align-left';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import ChartNoAxesColumn from '@lucide/svelte/icons/chart-no-axes-column';
   import SettingsGroup from './SettingsGroup.svelte';
@@ -26,7 +31,7 @@
   import ThemePicker from './ThemePicker.svelte';
   import type { ThemeStore } from '#lib/stores/theme-store.svelte.js';
 
-  let { active, oncomplete, themeStore }: { active: boolean; oncomplete: () => void; themeStore: ThemeStore | null } = $props();
+  let { active, mobile, oncomplete, themeStore }: { active: boolean; mobile: boolean; oncomplete: () => void; themeStore: ThemeStore | null } = $props();
   let themeError = $state<string | null>(null);
   const previewing = $derived(!!themeStore?.isPreviewing);
 
@@ -49,11 +54,16 @@
   let positionDraft = $state<QueuePriorityPosition | null>(null);
   const queuePriorityPosition = $derived(positionDraft ?? savedPosition);
   const positionDirty = $derived(queuePriorityPosition !== savedPosition);
+  const savedWidth = $derived(rotation.snapshot.transcriptWidth ?? defaultTranscriptWidth);
+  let widthDraft = $state.raw<TranscriptWidth | null>(null);
+  const transcriptWidth = $derived(widthDraft ?? savedWidth);
+  const widthDirty = $derived(transcriptWidth.pixels !== savedWidth.pixels || transcriptWidth.fullWidth !== savedWidth.fullWidth);
   const savedBands = $derived(rotation.snapshot.costBands ?? defaultCostBands);
   let bandDraft = $state.raw<readonly number[] | null>(null);
   const bands = $derived(bandDraft ?? savedBands);
   const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
-  const preferencesDirty = $derived(autoDirty || bandsDirty || parkDirty || positionDirty);
+  const otherPreferencesDirty = $derived(bandsDirty || parkDirty || positionDirty || widthDirty);
+  const preferencesDirty = $derived(autoDirty || otherPreferencesDirty);
   const profileLocked = $derived(preferencesDirty || previewing || savingUser);
   const validDurationSettings = $derived(isAdvanceDelay(delay) && isParkMinutes(parkMinutes));
   const bandLabels = [
@@ -73,7 +83,7 @@
       dirty: userDirty,
       saving: savingUser,
       error: themeError,
-      canSave: (userDirty || previewing) && (!previewing || !themeStore?.saveDisabled) && validDurationSettings && isCostBands(bands),
+      canSave: (userDirty || previewing) && (!previewing || !themeStore?.saveDisabled) && validDurationSettings && isCostBands(bands) && isTranscriptWidth(transcriptWidth),
     };
   }
 
@@ -82,6 +92,7 @@
     if (delayDraft === savedDelay) delayDraft = null;
     if (!bandsDirty) bandDraft = null;
     if (!positionDirty) positionDraft = null;
+    if (!widthDirty) widthDraft = null;
   });
 
   $effect(() => {
@@ -107,6 +118,11 @@
     }
   }
 
+  function toggleFullWidth() {
+    const pixels = isTranscriptWidth(transcriptWidth) ? transcriptWidth.pixels : savedWidth.pixels;
+    widthDraft = { pixels, fullWidth: !transcriptWidth.fullWidth };
+  }
+
   function editBand(index: number, amount: number) {
     bandDraft = bands.map((value, i) => (i === index ? amount : value));
   }
@@ -114,15 +130,15 @@
   export async function save(): Promise<void> {
     if (savingUser || !status().canSave || !isCostBands(bands)) return;
     if (switchingProfile) return switchProfile(trimmedName);
-    const action: RotationAction =
-      bandsDirty || parkDirty || positionDirty
-        ? {
-            op: 'preferences',
-            ...(bandsDirty && { costBands: bands }),
-            ...(parkDirty && { parkMinutes }),
-            ...(positionDirty && { queuePriorityPosition }),
-          }
-        : { op: 'auto', enabled: autoAdvance };
+    const action: RotationAction = otherPreferencesDirty
+      ? {
+          op: 'preferences',
+          ...(bandsDirty && { costBands: bands }),
+          ...(parkDirty && { parkMinutes }),
+          ...(positionDirty && { queuePriorityPosition }),
+          ...(widthDirty && { transcriptWidth }),
+        }
+      : { op: 'auto', enabled: autoAdvance };
     if (autoDirty) {
       action.enabled = autoAdvance;
       action.delaySeconds = delay;
@@ -142,6 +158,7 @@
         bandDraft = null;
         parkDraft = null;
         positionDraft = null;
+        widthDraft = null;
         delayDraft = null;
         autoDraft = null;
         if (active) oncomplete();
@@ -248,6 +265,38 @@
             }}
           />
         </fieldset>
+      </SettingsGroup>
+    {/if}
+
+    {#if !mobile}
+      <SettingsGroup title="Transcript" icon={AlignLeft}>
+        <div class="py-3">
+          <label class="flex items-center justify-between gap-2 font-medium">
+            Maximum width
+            <span class="flex items-center gap-2 text-xs font-normal">
+              <Input
+                type="number"
+                min={minTranscriptWidth}
+                step="1"
+                aria-label="Transcript width in pixels"
+                class="h-9 w-24 tabular-nums"
+                value={transcriptWidth.pixels}
+                disabled={switchingProfile || savingUser || transcriptWidth.fullWidth}
+                oninput={(event) => (widthDraft = { ...transcriptWidth, pixels: event.currentTarget.valueAsNumber })}
+              />
+              px
+            </span>
+          </label>
+          {#if !isTranscriptWidth(transcriptWidth)}
+            <p class="text-destructive mt-2 text-xs">Enter a whole number of at least {minTranscriptWidth} pixels.</p>
+          {/if}
+          <div class="font-medium">
+            <SwitchRow label="Use all available space" checked={transcriptWidth.fullWidth} disabled={switchingProfile || savingUser} toggle={toggleFullWidth} />
+          </div>
+          <p class="text-xs leading-normal text-(--settings-quiet)">
+            The default is {defaultTranscriptWidth.pixels} px. Full width leaves room for the work queue.
+          </p>
+        </div>
       </SettingsGroup>
     {/if}
 
