@@ -45,13 +45,12 @@
     tasks?: HomeTaskState;
     expandedIds?: string[];
     scrollElement?: HTMLDivElement | null;
-    onSessionSelect?: () => void;
     target?: HomeTarget;
     onHandled?: () => void;
     onSearchState?: (state: { loading: boolean; count: number }) => void;
   }
 
-  let { search = '', tasks, expandedIds = $bindable([]), scrollElement = null, onSessionSelect, target, onHandled, onSearchState }: Props = $props();
+  let { search = '', tasks, expandedIds = $bindable([]), scrollElement = null, target, onHandled, onSearchState }: Props = $props();
 
   const link =
     'text-primary hover:bg-accent inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50 max-md:min-h-11';
@@ -432,7 +431,6 @@
   async function startSession(workspace: WorkspaceInfo) {
     openError = '';
     try {
-      if (!workspace.missing) onSessionSelect?.();
       const response = await openNewSession(workspace.path);
       if (!response.success && !isSessionOpenCancelledResponse(response)) openError = response.error ?? 'Failed to open workspace';
     } catch (e) {
@@ -632,7 +630,7 @@
           {:else if node.kind === 'task-session' && tasks}
             {@render tasks.taskSession(node.task, node.session, control)}
           {:else if node.kind === 'session'}
-            <SessionItem session={node.session} workspacePath={node.path} {onSessionSelect} compact {control} />
+            <SessionItem session={node.session} workspacePath={node.path} compact {control} />
           {/if}
           {#if expanded && !node.children.length && ((node.kind === 'primary' && !node.contextOnly && !tasks?.loading) || (node.kind === 'task' && node.loaded))}
             <p class="text-muted-foreground pb-2 pl-12 text-[13px]">{searching ? 'No matching sessions' : 'No sessions yet'}</p>

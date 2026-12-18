@@ -34,7 +34,6 @@
   interface Props {
     session: SessionInfo;
     workspacePath: string;
-    onSessionSelect?: () => void;
     onOpen?: () => void;
     readOnly?: boolean;
     hideDelete?: boolean;
@@ -42,7 +41,7 @@
     control?: HTMLButtonAttributes;
   }
 
-  let { session, workspacePath, control, onSessionSelect, onOpen, readOnly = false, hideDelete = false, compact = false }: Props = $props();
+  let { session, workspacePath, control, onOpen, readOnly = false, hideDelete = false, compact = false }: Props = $props();
 
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
   const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.sessionId === session.id) : undefined);
@@ -150,7 +149,6 @@
     if (onOpen) return onOpen();
     if (readOnly) return;
     try {
-      onSessionSelect?.();
       if (isActive) {
         switchToSession(session.id);
         return;
@@ -310,7 +308,6 @@
             <a
               class="hover:bg-accent focus-visible:ring-ring block rounded-md px-3 py-2 text-sm outline-none focus-visible:ring-2"
               href={resolve(reviewHref(session.id, history.id).slice(1) as `change-history/${string}/${string}`)}
-              onclick={() => onSessionSelect?.()}
             >
               <span class="font-medium">{history.kind === 'root' ? 'Session changes' : history.checkouts.map((checkout) => checkout.label).join(', ')}</span>
               {#if history.kind === 'checkout'}<span class="text-muted-foreground block text-xs">Outside checkout</span>{/if}

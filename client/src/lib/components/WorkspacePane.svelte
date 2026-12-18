@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { desktopPanes } from '#lib/desktop-panes.svelte.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { homeNavigation, type HomeTarget } from '#lib/home/navigation.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
@@ -13,7 +15,6 @@
   import SessionItem from './SessionItem.svelte';
   import AppTiles, { matchingApps } from './AppTiles.svelte';
 
-  let { onSessionSelect }: { onSessionSelect?: () => void } = $props();
   let search = $state('');
   let scrollElement = $state<HTMLDivElement | null>(null);
   let toolbar: WorkspaceSearch;
@@ -71,6 +72,7 @@
     const next = homeNavigation.target;
     if (!next) return;
     homeNavigation.target = undefined;
+    if (!isMobileViewport()) desktopPanes.showLeft();
     if (next.kind === 'workspace') creating = true;
     else if (next.kind === 'search') {
       if (next.query !== undefined) search = next.query;
@@ -88,22 +90,13 @@
     <div class="flex w-full min-w-0 flex-col gap-4 px-2 pb-8">
       <HomeTasks {search} {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
         {#snippet children(tasks)}
-          <WorkspaceList
-            {onSessionSelect}
-            {tasks}
-            bind:expandedIds
-            {search}
-            {scrollElement}
-            {target}
-            onHandled={() => (target = undefined)}
-            onSearchState={(value) => (directoryState = value)}
-          />
+          <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
         {/snippet}
       </HomeTasks>
       {#if managerRoot && managerSessions.length}
         <section aria-label="Manager sessions">
           <h2 class="mx-2 mb-1 text-sm font-semibold">Manager <span class="text-muted-foreground text-xs font-normal">{managerSessions.length}</span></h2>
-          {#each managerSessions as session (session.id)}<SessionItem compact {onSessionSelect} {session} workspacePath={managerRoot} />{/each}
+          {#each managerSessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
         </section>
       {/if}
       {#if apps.length}

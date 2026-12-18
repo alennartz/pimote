@@ -1,5 +1,3 @@
-import { desktopPanes } from '#lib/desktop-panes.svelte.js';
-import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 export type HomeTarget =
@@ -9,13 +7,9 @@ export type HomeTarget =
   | { kind: 'workspace' }
   | { kind: 'search'; query?: string };
 
-export const homeNavigation = $state<{ target?: HomeTarget; view?: 'tree' | 'queue'; focusManager: boolean }>({ focusManager: false });
+export const homeNavigation = $state<{ target?: HomeTarget; focusManager: boolean }>({ focusManager: false });
 
 export function showWorkspaces(target: HomeTarget): void {
-  if (!isMobileViewport()) {
-    desktopPanes.showLeft();
-    homeNavigation.view = 'tree';
-  }
   homeNavigation.target = target;
 }
 
