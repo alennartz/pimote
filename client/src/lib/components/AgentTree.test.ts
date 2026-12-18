@@ -2,16 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { ComponentProps } from 'svelte';
-import { fromStore, writable } from 'svelte/store';
-import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
-import type { PimoteResponse } from '@pimote/shared';
-import Panel from './Panel.svelte';
-import { panelStore } from '#lib/stores/panel-store.svelte.js';
+import type { PimoteResponse, SubagentNodeSnapshot } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-import type { SubagentNodeSnapshot } from '@pimote/shared';
+import AgentTree from './AgentTree.svelte';
+import SubagentDialogs from './SubagentDialogs.svelte';
 
-// Panel imports the session registry, whose command paths flow through the
-// connection. Mock it so teardown outcomes stay observable without a socket.
+const { isMobileViewport, closeDrawer } = vi.hoisted(() => ({ isMobileViewport: vi.fn(() => false), closeDrawer: vi.fn() }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport }));
+vi.mock('#lib/mobile-session-router.js', () => ({ mobileSessionNavigation: { close: closeDrawer } }));
+
 vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} }) as PimoteResponse) };
   const connection = new Proxy<Record<string, unknown>>(base, {
@@ -65,33 +64,23 @@ function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   };
 }
 
-function render(onClose?: () => void, mobileSession?: ComponentProps<typeof Panel>['mobileSession']): HTMLElement {
+function render(props: ComponentProps<typeof AgentTree> = { rootSessionId: 'root' }): HTMLElement {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(Panel, { target, props: { onClose, mobileSession } });
+  const component = mount(AgentTree, { target, props });
   destroy = () => unmount(component);
   return target;
 }
 
 function renderMobile(): HTMLElement {
-  panelStore.setContainerWidth(390);
-  panelStore.openPanel();
-  const screen = fromStore(writable<MobileSessionNavigation['screen']>('overview'));
-  return render(() => panelStore.closePanel(), {
-    get screen() {
-      return screen.current;
-    },
-    openPage(page) {
-      screen.current = page;
-    },
-    back() {
-      screen.current = 'overview';
-    },
-  });
+  isMobileViewport.mockReturnValue(true);
+  return render();
 }
 
-function touch(element: Element, type: string, x: number, y: number, pointerId = 1, isPrimary = true): void {
-  element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId, isPrimary, clientX: x, clientY: y }));
+function renderDialogs(): HTMLElement {
+  const component = mount(SubagentDialogs, { target: document.body });
+  destroy = () => unmount(component);
+  return document.body;
 }
 
 function rootButton(target: HTMLElement): HTMLButtonElement {
@@ -108,10 +97,7 @@ function teardownButton(target: HTMLElement, path: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  panelStore.reset();
-  panelStore.collapsed = false;
-  panelStore.presentation = 'sidebar';
-  panelStore.openPanel();
+  isMobileViewport.mockReturnValue(false);
   sessionRegistry.addSession('root', '/workspace', 'workspace');
   sessionRegistry.sessions.root.sessionName = rootName;
   sessionRegistry.switchTo('root');
@@ -153,182 +139,33 @@ afterEach(async () => {
   sessionRegistry.clearSubagentRoot('root');
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
-  panelStore.reset();
-  panelStore.collapsed = false;
-  panelStore.presentation = 'sidebar';
-  panelStore.openPanel();
+  sessionRegistry.clearSubagentRoot('other');
   document.body.replaceChildren();
 });
 
-describe('mobile Git branch entry', () => {
-  it('does not offer root history while the selected child has no attachment', async () => {
-    sessionRegistry.viewed!.gitBranch = 'root-branch';
-    const target = renderMobile();
+describe('AgentTree hierarchy navigation', () => {
+  it('inspects another root without navigating and delegates full chat paths to its host', async () => {
+    sessionRegistry.addSession('other', '/other', 'other');
+    sessionRegistry.switchTo('other');
+    const onOpenChat = vi.fn();
+    const target = render({ rootSessionId: 'root', onOpenChat });
     await tick();
-    expect(target.querySelector('button[aria-label="Git branch info: root-branch"]')).not.toBeNull();
-    sessionRegistry.selectSubagentView('root', ['worker', 'scout']);
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
     await tick();
-    expect(target.textContent).toContain('Subagent of');
-    expect(target.querySelector('button[aria-label="Git branch info: root-branch"]')).toBeNull();
+    expect(target.textContent).toContain(rootName);
+    expect(target.querySelector('[aria-label="Selected subagent details"]')).not.toBeNull();
+    expect(onOpenChat).not.toHaveBeenCalled();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Open worker/scout chat"]')!.click();
+    await tick();
+    rootButton(target).click();
+    await tick();
+    expect(onOpenChat.mock.calls).toEqual([[['worker', 'scout']], [[]]]);
+    expect(sessionRegistry.viewedSessionId).toBe('other');
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view' }));
+    expect(closeDrawer).not.toHaveBeenCalled();
   });
 
-  it('opens a child member history with the member filter', async () => {
-    sessionRegistry.selectSubagentView('root', ['worker']);
-    sessionRegistry.updateMeta('child-worker', { gitBranch: 'member-branch', gitScope: 'checkout', contextUsage: null, lifetimeCostUsd: 0 });
-    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type === 'get_change_history_preview' && command.childSessionId === 'child-worker') {
-        return { id: 'preview', success: true, data: { preview: { historyId: 'root', repoIds: ['b'], repositories: [{ label: 'member', counts: null }] } } };
-      }
-      return { id: 'unexpected', success: false, error: 'Unexpected command' };
-    });
-    try {
-      const target = renderMobile();
-      await tick();
-      const branch = target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: member-branch"]');
-      expect(branch).not.toBeNull();
-      branch!.click();
-      await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/root/root?repo=b"]')).not.toBeNull());
-      expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'root', childSessionId: 'child-worker' });
-      expect(target.textContent).toContain('Subagent of');
-    } finally {
-      send.mockRestore();
-    }
-  });
-});
-
-describe('Panel drawer gestures', () => {
-  function renderDrawer(): HTMLElement {
-    panelStore.setContainerWidth(390);
-    panelStore.openPanel();
-    return render(() => panelStore.closePanel());
-  }
-
-  it('closes the drawer when a touch swipes right across its content', async () => {
-    const target = renderDrawer();
-    await tick();
-    const element = rootButton(target);
-
-    touch(element, 'pointerdown', 100, 100);
-    touch(element, 'pointermove', 160, 105);
-    touch(element, 'pointerup', 210, 108);
-    await tick();
-
-    expect(panelStore.open).toBe(false);
-  });
-
-  it.each([
-    ['a short drag', 125, 102],
-    ['a leftward swipe', 0, 102],
-    ['a vertical swipe', 110, 220],
-    ['a vertical-leaning diagonal swipe', 200, 220],
-  ])('keeps the drawer open after %s', async (_label, endX, endY) => {
-    const target = renderDrawer();
-    await tick();
-    const element = rootButton(target);
-
-    touch(element, 'pointerdown', 100, 100);
-    touch(element, 'pointermove', endX, endY);
-    touch(element, 'pointerup', endX, endY);
-    await tick();
-
-    expect(panelStore.open).toBe(true);
-  });
-
-  it('does not close the drawer when the touch is cancelled', async () => {
-    const target = renderDrawer();
-    await tick();
-    const element = rootButton(target);
-
-    touch(element, 'pointerdown', 100, 100);
-    touch(element, 'pointermove', 210, 100);
-    touch(element, 'pointercancel', 210, 100);
-    touch(element, 'pointerup', 210, 100);
-    await tick();
-
-    expect(panelStore.open).toBe(true);
-  });
-
-  it('does not close the drawer during a multi-touch gesture', async () => {
-    const target = renderDrawer();
-    await tick();
-    const element = rootButton(target);
-
-    touch(element, 'pointerdown', 100, 100);
-    touch(element, 'pointermove', 160, 100);
-    touch(element, 'pointerdown', 120, 110, 2, false);
-    touch(element, 'pointerup', 220, 100);
-    await tick();
-
-    expect(panelStore.open).toBe(true);
-  });
-
-  it.each([true, false])('accepts the next tap after a short drag (gesture click delivered: %s)', async (gestureClickDelivered) => {
-    const target = renderDrawer();
-    await tick();
-    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Close panels"]')!;
-
-    touch(button, 'pointerdown', 100, 100);
-    touch(button, 'pointermove', 130, 100);
-    touch(button, 'pointerup', 130, 100);
-    if (gestureClickDelivered) {
-      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
-    }
-    await tick();
-    expect(panelStore.open).toBe(true);
-
-    touch(button, 'pointerdown', 130, 100);
-    touch(button, 'pointerup', 130, 100);
-    button.click();
-    await tick();
-    expect(panelStore.open).toBe(false);
-  });
-
-  it('accepts keyboard activation after a drag without a click', async () => {
-    const target = renderDrawer();
-    await tick();
-    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Close panels"]')!;
-
-    touch(button, 'pointerdown', 100, 100);
-    touch(button, 'pointermove', 130, 100);
-    touch(button, 'pointerup', 130, 100);
-    button.click();
-    await tick();
-
-    expect(panelStore.open).toBe(false);
-  });
-
-  it('does not close the drawer after a mouse drag', async () => {
-    const target = renderDrawer();
-    await tick();
-    const element = rootButton(target);
-
-    for (const [type, clientX] of [
-      ['pointerdown', 100],
-      ['pointermove', 220],
-      ['pointerup', 220],
-    ] as const) {
-      element.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, clientX, clientY: 100 }));
-    }
-    await tick();
-
-    expect(panelStore.open).toBe(true);
-  });
-
-  it('does not close the sidebar after a touch swipe', async () => {
-    const target = render(() => panelStore.closePanel());
-    await tick();
-    const element = rootButton(target);
-
-    touch(element, 'pointerdown', 100, 100);
-    touch(element, 'pointermove', 220, 100);
-    touch(element, 'pointerup', 220, 100);
-    await tick();
-
-    expect(panelStore.open).toBe(true);
-  });
-});
-
-describe('Panel hierarchy navigation', () => {
   it.each(['desktop', 'mobile'])('shows a new descendant under its parent before the next peer on %s', async (pane) => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
@@ -380,10 +217,8 @@ describe('Panel hierarchy navigation', () => {
     await tick();
 
     const scoutRow = target.querySelector<HTMLElement>('[data-node="worker/scout"]')!;
-    const scoutCommand = scoutRow.querySelector('dl.tree-row-command');
-    expect(scoutCommand).not.toBeNull();
-    expect(scoutCommand?.textContent).toContain('Child rejected its initial task');
-    expect(scoutCommand?.textContent).not.toContain('checking callback ownership');
+    expect(scoutRow.textContent).toContain('Child rejected its initial task');
+    expect(scoutRow.textContent).not.toContain('checking callback ownership');
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
     await tick();
@@ -418,11 +253,7 @@ describe('Panel hierarchy navigation', () => {
     await tick();
     expect(target.querySelector('button[aria-label="Inspect worker/scout"]')).not.toBeNull();
     const mainRow = target.querySelector<HTMLElement>('[data-node="worker"]');
-    const mainCommand = mainRow?.querySelector('dl.tree-row-command');
-    expect(mainCommand).not.toBeNull();
-    expect(mainCommand?.querySelector('dt')).toBeNull();
-    expect(mainCommand?.querySelector('dd')?.textContent).toContain('checking callback ownership');
-    expect(mainCommand?.parentElement).toBe(mainRow);
+    expect(mainRow?.textContent).toContain('checking callback ownership');
     expect(mainRow?.querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
     const mainRowButton = mainRow?.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]');
     expect(mainRowButton?.getAttribute('aria-expanded')).toBe('false');
@@ -430,7 +261,7 @@ describe('Panel hierarchy navigation', () => {
     expect(mainRowButton?.textContent).not.toContain('waiting');
     expect(mainRowButton?.querySelector('[data-agent-chip]')?.getAttribute('aria-label')).toContain(', waiting');
     expect(mainRow?.textContent).toContain('31%');
-    expect(mainRow?.querySelector('button[aria-label="Show worker view"]')).not.toBeNull();
+    expect(mainRow?.querySelector('button[aria-label="Open worker chat"]')).not.toBeNull();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
     await tick();
@@ -444,7 +275,7 @@ describe('Panel hierarchy navigation', () => {
     expect(mainRow!.compareDocumentPosition(nestedRow) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(hierarchy.querySelector('button[aria-label="Inspect worker/scout"]')).not.toBeNull();
     expect(target.querySelectorAll('[aria-label="Selected subagent details"]')).toHaveLength(1);
-    expect(mainRow?.querySelector('dl.tree-row-command')).toBeNull();
+    expect(mainRow?.textContent?.match(/checking callback ownership/g)).toHaveLength(1);
     expect(details.textContent).not.toContain(initialTask);
     expect(details.textContent).not.toContain('reviewer');
     expect(details.textContent).not.toContain('Persona');
@@ -507,7 +338,7 @@ describe('Panel hierarchy navigation', () => {
     await tick();
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
     expect(mainRowButton?.getAttribute('aria-expanded')).toBe('false');
-    expect(mainRow?.querySelector('dl.tree-row-command')).not.toBeNull();
+    expect(mainRow?.textContent).toContain('checking callback ownership');
     expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.messages[0].content[0]).toMatchObject({ type: 'text', text: initialTask });
   });
 
@@ -766,7 +597,7 @@ describe('Panel hierarchy navigation', () => {
     expect(details?.textContent).not.toContain('Waits');
   });
 
-  it('hides the root row and section labels when the hierarchy has no children', async () => {
+  it('still offers the root chat when the last child disappears', async () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
@@ -777,14 +608,29 @@ describe('Panel hierarchy navigation', () => {
     const target = render();
     await tick();
 
-    expect(target.querySelector('button[aria-label="Show root session"]')).toBeNull();
+    expect(rootButton(target).getAttribute('aria-current')).toBe('page');
     expect(target.querySelector('[aria-label="Subagents"]')).toBeNull();
     expect(target.textContent).not.toContain('Extensions');
   });
 
+  it('requests a new view rather than selecting a stale attachment after a session rebind', async () => {
+    const target = render();
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...node(['worker']), sessionId: 'replacement' },
+    });
+    await tick();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Open worker chat"]')!.click();
+    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view', path: ['worker'], sessionId: 'root' }));
+  });
+
   it.each(['sidebar', 'drawer'] as const)('returns to the root from the %s without releasing the child', async (presentation) => {
-    panelStore.setContainerWidth(presentation === 'drawer' ? 390 : 1120);
-    panelStore.openPanel();
+    isMobileViewport.mockReturnValue(presentation === 'drawer');
     sessionRegistry.selectSubagentView('root', ['worker']);
     const target = render();
     await tick();
@@ -799,12 +645,9 @@ describe('Panel hierarchy navigation', () => {
     expect(rootButton(target).getAttribute('aria-current')).toBe('page');
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
     expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
-    expect(panelStore.open).toBe(presentation === 'sidebar');
+    expect(closeDrawer).toHaveBeenCalledTimes(presentation === 'drawer' ? 1 : 0);
 
-    if (presentation === 'drawer') {
-      panelStore.openPanel();
-    }
-    target.querySelector<HTMLButtonElement>('[data-node="worker"] button[aria-label="Show worker view"]')!.click();
+    target.querySelector<HTMLButtonElement>('[data-node="worker"] button[aria-label="Open worker chat"]')!.click();
     await tick();
     expect(sessionRegistry.viewedSurface?.kind).toBe('child');
     expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.draftText).toBe('Child draft');
@@ -812,31 +655,7 @@ describe('Panel hierarchy navigation', () => {
   });
 });
 
-describe('Panel row teardown', () => {
-  function openWorkerChildView(): void {
-    sessionRegistry.handleEvent({
-      type: 'subagent_view_snapshot',
-      sessionId: 'root',
-      childSessionId: 'child-worker',
-      path: ['worker'],
-      incarnation: 'inc-worker',
-      viewCursor: 1,
-      state: {
-        sessionId: 'child-worker',
-        sessionFile: undefined,
-        model: null,
-        thinkingLevel: 'off',
-        availableThinkingLevels: [],
-        isStreaming: false,
-        isCompacting: false,
-        autoCompactionEnabled: true,
-        messageCount: 1,
-      },
-      messages: [{ role: 'user', content: [{ type: 'text', text: initialTask }] }],
-    });
-    sessionRegistry.selectSubagentView('root', ['worker']);
-  }
-
+describe('AgentTree row teardown', () => {
   function settleTeardown(): void {
     sessionRegistry.handleEvent({
       type: 'subagent_event',
@@ -853,7 +672,7 @@ describe('Panel row teardown', () => {
     const target = render();
     await tick();
 
-    expect(target.querySelector('[data-node="worker"] button[aria-label="Show worker view"]')).not.toBeNull();
+    expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker chat"]')).not.toBeNull();
     expect(target.querySelector('[data-node="worker"] button[aria-label="Teardown worker"]')).toBeNull();
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
 
@@ -861,7 +680,7 @@ describe('Panel row teardown', () => {
     await tick();
 
     const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(details?.querySelector('button[aria-label="Show worker view"]')).toBeNull();
+    expect(details?.querySelector('button[aria-label="Open worker chat"]')).toBeNull();
     expect(details?.querySelector('button[aria-label="Teardown worker"]')).not.toBeNull();
   });
 
@@ -896,8 +715,8 @@ describe('Panel row teardown', () => {
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
     await tick();
     const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker view"]')).not.toBeNull();
-    expect(details?.querySelector('button[aria-label="Open worker view"]')).toBeNull();
+    expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker chat"]')).not.toBeNull();
+    expect(details?.querySelector('button[aria-label="Open worker chat"]')).toBeNull();
     details?.querySelector<HTMLButtonElement>('button[aria-label="Interrupt worker"]')!.click();
     await tick();
     await Promise.resolve();
@@ -913,21 +732,20 @@ describe('Panel row teardown', () => {
   });
 
   it('opens the confirmation dialog from the inspector and tears down on confirm', async () => {
-    vi.mocked(connection.send).mockClear();
-    openWorkerChildView();
+    sessionRegistry.selectSubagentView('root', ['worker']);
     const target = render();
     await tick();
 
     teardownButton(target, 'worker').click();
     await tick();
 
-    const dialog = target.querySelector('[role="alertdialog"]');
+    const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('Teardown worker?');
     // The dialog names the row's child; the inspected view stays untouched.
     expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
 
-    target.querySelector<HTMLButtonElement>('[role="alertdialog"] button[aria-label="Teardown worker"]')!.click();
+    document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Teardown worker"]')!.click();
     await tick();
     await Promise.resolve();
     await Promise.resolve();
@@ -937,31 +755,47 @@ describe('Panel row teardown', () => {
     await tick();
 
     expect(target.querySelector('[aria-label="Teardown worker"]')).toBeNull();
-    expect(target.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(target.querySelector('[role="status"]')).toBeNull();
     expect(sessionRegistry.getLatestSubagentClosedNotice('root')).not.toBeNull();
   });
 
   it('keeps the child when the row teardown is canceled', async () => {
-    openWorkerChildView();
+    sessionRegistry.selectSubagentView('root', ['worker']);
     const target = render();
     await tick();
 
     teardownButton(target, 'worker').click();
     await tick();
-    expect(target.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
-    const cancel = [...target.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent?.trim() === 'Cancel');
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Cancel');
     cancel!.click();
     await tick();
 
-    expect(target.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown' }));
     expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
   });
 });
 
-describe('Panel lifecycle notices', () => {
+describe('SubagentDialogs', () => {
+  it('shows only requests for the viewed session and cancels without sending', async () => {
+    sessionRegistry.addSession('other', '/other', 'other');
+    sessionRegistry.requestSubagentResurrection('other', ['worker'], { savedSessionId: 'other-worker' });
+    const target = renderDialogs();
+    await tick();
+    expect(target.querySelector('[role="dialog"]')).toBeNull();
+    sessionRegistry.switchTo('other');
+    await tick();
+    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('other-worker');
+    const cancel = [...target.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Cancel');
+    cancel!.click();
+    await tick();
+    expect(sessionRegistry.getPendingSubagentResurrection('other')).toBeNull();
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_resurrect' }));
+  });
+
   function removeWorkerNode(): void {
     sessionRegistry.handleEvent({
       type: 'subagent_event',
@@ -975,7 +809,7 @@ describe('Panel lifecycle notices', () => {
   }
 
   it('does not render a teardown notice', async () => {
-    const target = render();
+    const target = renderDialogs();
     await tick();
 
     removeWorkerNode();
@@ -987,7 +821,7 @@ describe('Panel lifecycle notices', () => {
 
   it('auto-dismisses an unavailable notice after ten seconds', async () => {
     vi.useFakeTimers();
-    const target = render();
+    const target = renderDialogs();
     await tick();
 
     sessionRegistry.handleEvent({
@@ -1005,8 +839,8 @@ describe('Panel lifecycle notices', () => {
     expect(target.querySelector('[role="status"]')).toBeNull();
   });
 
-  it('opens resurrection from a request without a panel notice', async () => {
-    const target = render();
+  it('opens resurrection from a request without an unavailable notice', async () => {
+    const target = renderDialogs();
     await tick();
 
     sessionRegistry.requestSubagentResurrection('root', ['worker'], {
@@ -1031,7 +865,7 @@ describe('Panel lifecycle notices', () => {
     { savedModel: 'provider/model:variant:low', initialLevel: 'low', selectedLevel: 'high', sentModel: 'provider/model:variant:high' },
     { savedModel: 'provider/model:low', initialLevel: 'low', selectedLevel: '', sentModel: 'provider/model' },
   ])('sends $sentModel when resurrecting $savedModel', async ({ savedModel, initialLevel, selectedLevel, sentModel }) => {
-    const target = render();
+    const target = renderDialogs();
     await tick();
     sessionRegistry.requestSubagentResurrection('root', ['worker'], { model: savedModel });
     await tick();
@@ -1106,7 +940,7 @@ describe('Panel lifecycle notices', () => {
     ];
     root.messageKeys = ['msg-a', 'msg-b'];
 
-    const target = render();
+    const target = renderDialogs();
     await tick();
     sessionRegistry.requestSubagentResurrection('root', ['worker']);
     await tick();
@@ -1120,7 +954,7 @@ describe('Panel lifecycle notices', () => {
   });
 });
 
-describe('Panel tree identity menu', () => {
+describe('AgentTree identity menu', () => {
   it('copies a child session id from the desktop row menu', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -1142,7 +976,7 @@ describe('Panel tree identity menu', () => {
   });
 });
 
-describe('Panel explicit hold', () => {
+describe('AgentTree explicit hold', () => {
   function updateWorker(sequence: number, overrides: Partial<SubagentNodeSnapshot>): void {
     sessionRegistry.handleEvent({
       type: 'subagent_event',
@@ -1228,7 +1062,7 @@ describe('Panel explicit hold', () => {
   });
 });
 
-describe('Mobile Session pane', () => {
+describe('Mobile AgentTree', () => {
   function action(target: ParentNode, label: string): HTMLButtonElement {
     const button = target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     expect(button).not.toBeNull();
@@ -1256,7 +1090,7 @@ describe('Mobile Session pane', () => {
     }
     expect(worker.textContent).toContain('provider/review-model');
     expect(scout.textContent).not.toContain('review-model');
-    expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
   });
 
   it('shows the latest activity in a collapsed mobile row, including a failure', async () => {
@@ -1313,24 +1147,24 @@ describe('Mobile Session pane', () => {
     expect(price).toBeDefined();
     price!.click();
     await tick();
-    const activity = target.querySelector('[aria-label="Activity"]')!;
+    const activity = target.querySelector('[aria-label="Selected subagent details"]')!;
     expect(activity.textContent).toContain('checking callback ownership');
-    const context = [...activity.querySelectorAll('dt')].find((label) => label.textContent === 'Context');
+    const context = [...activity.querySelectorAll('.metadata-label')].find((label) => label.textContent === 'Context');
     expect(context?.nextElementSibling?.textContent?.trim()).toBe('31%');
     expect(action(activity, 'Expand usage breakdown')).not.toBeNull();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
-    expect(panelStore.open).toBe(true);
+    expect(closeDrawer).not.toHaveBeenCalled();
 
     inspect.click();
     await tick();
-    expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
 
     const chat = action(target, 'Open worker chat');
     expect(chat.textContent?.trim()).toBe('Open');
     chat.click();
     await tick();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
-    expect(panelStore.open).toBe(false);
+    expect(closeDrawer).toHaveBeenCalledTimes(1);
   });
 
   it('groups hold and remove actions and updates the hold control from live state', async () => {
@@ -1378,7 +1212,7 @@ describe('Mobile Session pane', () => {
 
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop', path: ['worker'] })));
     expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
-    expect(panelStore.open).toBe(true);
+    expect(closeDrawer).not.toHaveBeenCalled();
   });
 
   it('confirms removal before tearing down an inspected agent', async () => {
@@ -1413,27 +1247,5 @@ describe('Mobile Session pane', () => {
 
     expect(action(target, 'Release worker results')).not.toBeNull();
     expect(target.querySelector('button[aria-label="Remove worker"]')).toBeNull();
-  });
-
-  it('shows the root session’s files and panels from a child chat', async () => {
-    sessionRegistry.selectSubagentView('root', ['worker']);
-    sessionRegistry.handleEvent({
-      type: 'download_update',
-      sessionId: 'root',
-      cause: 'restored',
-      downloads: [{ id: 'offer', filename: 'audit.md', sizeBytes: 1024, href: '/d/offer' }],
-    });
-    sessionRegistry.handleEvent({
-      type: 'panel_update',
-      sessionId: 'root',
-      cards: [{ id: 'report', header: { title: 'Mobile audit' }, href: '/s/audit/' }],
-    });
-    const target = renderMobile();
-    await tick();
-
-    expect(target.querySelector('a[download][href="/d/offer"]')?.textContent).toContain('audit.md');
-    expect(target.querySelector('a[href="/s/audit/"]')?.textContent).toContain('Mobile audit');
-    expect(target.textContent).toContain(`From ${rootName}`);
-    expect(action(target, 'Return to worker chat').getAttribute('aria-current')).toBe('page');
   });
 });

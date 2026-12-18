@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack, tick, type Snippet } from 'svelte';
+  import { beforeNavigate } from '$app/navigation';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
@@ -16,7 +17,9 @@
   import { parseBangBashCommand } from '#lib/bash-command.js';
   import { uploadImages } from '#lib/image-upload.js';
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '#lib/caret-visual-rows.js';
+  import { MAX_DIFF_QUOTES } from '@pimote/shared';
   import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
+  import { watchQuoteFreshness } from '#lib/change-history/quote-freshness.svelte.js';
   import ComposerTools from './ComposerTools.svelte';
   import ComposerUsage from './ComposerUsage.svelte';
   import CallButton from './CallButton.svelte';
@@ -57,6 +60,13 @@
   const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
+  const quotes = watchQuoteFreshness(
+    () => (activeChild ? undefined : conversation?.sessionId),
+    () => chips,
+  );
+  let submittingQuotes = $state.raw<ReplyChip[]>();
+  const missingComment = $derived(chips.some((chip) => chip.diff && !chip.body.trim()));
+  const quoteBlocked = $derived(submittingQuotes === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'fresh'));
   const hasContent = $derived(draftMessage.trim().length > 0 || draftImages.length > 0);
   // A leading bang switches the composer into shell-command mode. Keep this
   // separate from parsing so the feedback appears as soon as the prefix is
@@ -478,13 +488,55 @@
     return true;
   }
 
+  beforeNavigate(({ to }) => {
+    if (to?.route.id !== '/change-history/[sessionId]/[historyId]' || !conversation || !stagedImages.length) return;
+    conversation.chatDraftImages = draftImages;
+    stagedImages = [];
+  });
+
   async function sendMessage(requestedDelivery: ChatDelivery = 'steer') {
-    historyStash = null;
-    if (commandWithAnswers) return;
+    if (commandWithAnswers || quoteBlocked) return;
     const text = encodeReply(chips, inputText.trim());
     const origin = conversation;
     if (!canSend || !origin) return;
     const sessionId = origin.sessionId;
+    if (!chips.length && decodeReply(text).chips.some((chip) => chip.diff)) {
+      loadDraft(text);
+      setSurfaceDraft(text);
+      settleComposerText(inputText);
+      return;
+    }
+
+    // Upload first so the freshness check runs immediately before dispatch. Keep
+    // the composer intact until the exact draft we checked is ready to send.
+    let checkedImages: string[] | undefined;
+    if (quotes.state === 'fresh') {
+      const attached = chips;
+      const draft = draftMessage;
+      const savedDraft = origin.draftText;
+      const images = draftImages;
+      const unchanged = () =>
+        textareaEl?.isConnected &&
+        canSend &&
+        conversation === origin &&
+        origin.draftText === savedDraft &&
+        chips === attached &&
+        draftMessage === draft &&
+        draftImages === images &&
+        (requestedDelivery === 'steer' || requestedDelivery === delivery);
+      submittingQuotes = attached;
+      chatFailure = undefined;
+      try {
+        checkedImages = images.length ? await resolveImageRefs(images) : [];
+        if (!unchanged() || !(await quotes.check()) || !unchanged() || quotes.state !== 'fresh') return;
+      } catch (error) {
+        if (unchanged()) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not upload images' };
+        return;
+      } finally {
+        if (submittingQuotes === attached) submittingQuotes = undefined;
+      }
+    }
+    historyStash = null;
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
@@ -610,7 +662,7 @@
       chatFailure = undefined;
       clearSubmittedComposer(preserveImages);
       try {
-        const images = preserveImages ? [] : await resolveImageRefs(submittedImages);
+        const images = preserveImages ? [] : (checkedImages ?? (await resolveImageRefs(submittedImages)));
         const response = await submit(images, crypto.randomUUID());
         if (!response.success) throw new Error(response.error ?? 'Could not send message');
         openDispatchedTree(sessionId, response.data);
@@ -635,7 +687,7 @@
         if (index !== -1) pending!.splice(index, 1);
       };
       try {
-        const imageRefs = isSlashCommand || submittedImages.length === 0 ? [] : await resolveImageRefs(submittedImages);
+        const imageRefs = isSlashCommand || submittedImages.length === 0 ? [] : (checkedImages ?? (await resolveImageRefs(submittedImages)));
         const response = await submit(imageRefs);
         if (!response.success) {
           dropPill();
@@ -662,7 +714,7 @@
       if (clientMessageId) sessionRegistry.dropOptimisticUserMessage(sessionId, clientMessageId);
     };
     try {
-      const imageRefs = submittedImages.length > 0 ? await resolveImageRefs(submittedImages) : [];
+      const imageRefs = checkedImages ?? (submittedImages.length > 0 ? await resolveImageRefs(submittedImages) : []);
       const response = await submit(imageRefs, clientMessageId);
       if (!response.success) {
         dropOptimistic();
@@ -784,7 +836,7 @@
       return;
     }
     handleAutocompleteDismiss();
-    const index = chips.findIndex((answer) => answer.source === chip.source);
+    const index = chips.findIndex((answer) => !answer.diff && answer.source === chip.source);
     updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
     if (!isMobileViewport()) focusTextarea();
   }
@@ -1055,11 +1107,24 @@
 
       {#if chips.length}
         {#key activeSurfaceKey}
-          <ReplyChips {chips} onchange={updateChips} onPlainText={makePlainText} />
+          <ReplyChips {chips} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} />
         {/key}
       {/if}
       {#if commandWithAnswers}
-        <p class="text-destructive mb-1 text-xs" role="alert">Remove attached answers before running a command.</p>
+        <p class="text-destructive mb-1 text-xs" role="alert">Remove attached {quotes.state === 'none' ? 'answers' : 'replies'} before running a command.</p>
+      {:else if quotes.state === 'wrongSession'}
+        <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other sessions before sending.</p>
+      {:else if quotes.state === 'tooMany'}
+        <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Include at most {MAX_DIFF_QUOTES} diff quotes per message.</p>
+      {:else if quotes.state === 'failed'}
+        <p class="mb-1 text-xs text-(--error-foreground)" role="alert">
+          Could not check quoted changes.
+          <button type="button" class="p-1 text-(--link) underline" disabled={!canSend} onclick={() => void quotes.check()}>Retry</button>
+        </p>
+      {:else if missingComment}
+        <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Add a comment to each quote before sending.</p>
+      {:else if quotes.state === 'checking'}
+        <p class="text-muted-foreground mb-1 text-xs" role="status">Checking quoted changes…</p>
       {:else if blockedReply?.sessionId === activeSurfaceKey && blockedReply.command === inputText}
         <p class="text-destructive mb-1 text-xs" role="alert">Clear the command before adding to your reply.</p>
       {:else if chatFailure && chatFailure.sessionId === activeSurfaceKey}
@@ -1152,7 +1217,7 @@
               draft={chips.length ? replyPreview(draftMessage) : inputText}
               imageCount={draftImages.length}
               streaming={surfaceStreaming()}
-              disabled={!canSend || commandWithAnswers || (surfaceStreaming() ? !draftMessage.trim() : !hasContent)}
+              disabled={!canSend || commandWithAnswers || quoteBlocked || (surfaceStreaming() ? !draftMessage.trim() : !hasContent)}
               onsubmit={(intent) => void sendMessage(intent)}
             />
           {/key}

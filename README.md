@@ -66,7 +66,7 @@ Pimote is published as the app package `@pimote/pimote` at the repo root, backed
 | **client**           | `client/`       | SvelteKit PWA (Svelte 5, Tailwind CSS, shadcn-svelte)                       |
 | **`@pimote/sdk`**    | `packages/sdk/` | Extensibility SDK: Pi session bridges plus the global Pimote extension host |
 
-The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host and file-download extensions deliver content to the browser. The home dashboard includes global Settings.
+The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host and file-download extensions deliver content to the browser. The Manager toolbar includes global Settings.
 
 The [native Android client](mobile/android/README.md) runs Pimote voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
 
@@ -76,7 +76,7 @@ Node.js process that embeds pi `AgentSession` instances directly via the SDK. Ma
 
 ### Client
 
-Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a task-first Home with inline search and Manager access, extension UI, push notifications, and a desktop session header with total cost and Git changes. The desktop composer includes model, thinking and context controls. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
+Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a searchable workspace tree and Manager composer, extension UI, push notifications, and a desktop session header with total cost and Git changes. The desktop composer includes model, thinking and context controls. Assistant responses also show their own cost breakdowns. Settings → User → Appearance previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
 
 ## Pi documentation
 
@@ -84,11 +84,13 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ## Usage
 
-### Home, workspaces, and the Manager
+### Workspaces and the Manager
 
-Home shows tasks across workspaces beside your session queue. On a phone, the queue sits at the bottom. Use **/** to filter Home in place. Choose a result with the arrow keys and **Enter**, or press **Enter** without a selection to ask Manager. Search includes sessions, first messages, and Apps.
+On mobile, Home shows the workspace tree. On desktop, switch the left pane between **Work queue** and **Workspaces**. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. On desktop, toggle either pane from the conversation header and drag its inner edge to resize it.
 
-Workspaces come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
+On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Nothing is created on the server until you send.
+
+Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
 
 Choose **New task** to start an isolated [task workspace](docs/shipped/tasks.md). From anywhere, **Mod+K** searches workspaces before sessions. Select a workspace and press **Enter** for a new session in that checkout or **→** for actions such as **New task** or **Stack task**.
 
@@ -107,11 +109,11 @@ Each conversation with pi is a **session**, tied to a workspace. You can:
 - **Redo from a message** to move the active branch within the same session; abandoned continuations remain available in the branch explorer
 - **Fork from a message** to create a new session without changing the original history. Forking from a user message restores its prompt to the composer. Forking from an assistant message keeps that response in the new session.
 - **Start fresh** with a new session in the same project at any time
-- **Review session changes in the web client** from Git branch info in the desktop status bar or mobile Session pane. Saved and archived sessions also offer **View session changes** without reopening the session.
+- **Review session changes in the web client** from the changed-file count in the chat header. Saved and archived sessions also offer **View session changes** without reopening the session.
 
 When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.md#team-boards) to follow assignments and post to any team without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
 
-On mobile, open the **Session** icon in the chat header to switch conversations, inspect subagents, and reach files and run settings. See the [Mobile Session pane](docs/shipped/sessions.md#mobile-session-pane).
+Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs, run settings and session details. Choose **Team board** → **Agents** for the full subagent tree.
 
 Unarchived session state persists across browser restarts — reopening Pimote restores your open sessions and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
 
@@ -146,9 +148,11 @@ Pimote bridges selected Pi UI APIs over WebSocket:
 
 Custom UI components are not supported, and several terminal-specific methods are ignored. Pi extensions that depend on those features need adaptation.
 
-The Pimote SDK also supports structured cards in the desktop side pane and mobile Session pane. See the [panels guide](packages/sdk/docs/panels.md).
+The Pimote SDK also supports structured cards in **Session actions** → **Outputs**. See the [panels guide](packages/sdk/docs/panels.md).
 
 Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every session. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pimote session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
+
+Agents can [use Markdown in chat](docs/shipped/markdown.md) to show data, diagrams and patches or let readers explore scenarios and send structured replies.
 
 The static-host and file-download extensions let agents publish reports and offer files to the browser. See [Delivering output to the browser](docs/shipped/delivery.md). Offers are session-scoped and are not exposed to the Android client.
 

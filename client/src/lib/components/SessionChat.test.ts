@@ -404,23 +404,24 @@ it('shows chat usernames only while more than one user has the session open', as
   await tick();
   expect(transcript.textContent).toContain('Ada');
   expect(queue.textContent).toContain('Ada');
-  expect(header.textContent).toContain('Ada, Sam');
+  expect(header.textContent).not.toContain('Sam');
+  button(header, 'Session actions')!.click();
+  await tick();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Sam');
 
   chat({ participants: ['Ada'], pending });
   await tick();
   expect(transcript.textContent).not.toContain('Ada');
   expect(queue.textContent).not.toContain('Ada');
-  expect(header.textContent).not.toContain('Ada');
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Sam');
 });
 
-it('shows participants in the desktop header and follows kickoff state until held zero', async () => {
+it('follows kickoff state until held zero', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(10_000);
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   chat({ kickoff: { startedAtMs: 10_000, deadlineMs: 12_000, held: false } });
-  const header = await render(StatusBar);
   const transcript = await render(MessageList);
-  expect(header.textContent).toContain('Ada, Sam');
   expect(transcript.textContent).not.toContain('Ada, Sam');
   expect(button(transcript, 'Hold')?.textContent).toContain('2s');
   expect(transcript.textContent).not.toContain('On hold');

@@ -3,7 +3,7 @@
 //
 // Drives the client-side behaviours that the test review (`docs/reviews/
 // static-resources-tests.md`) deferred to manual testing:
-//   - Panel.svelte renders Card.href as a clickable <a>.
+//   - Session actions renders Card.href as a clickable <a>.
 //   - Service worker passes /s/* through to the network unmodified.
 //   - Desktop opens a new tab. On mobile, Back returns to the session.
 //
@@ -230,7 +230,9 @@ async function main() {
     await abCmd(['wait', '3000']);
 
     // ============================================================
-    section('Verify the panel renders <a href> for the card');
+    section('Verify Session actions renders <a href> for the card');
+    await abCmd(['click', 'button[aria-label="Session actions"]']);
+    await abCmd(['wait', '[role="dialog"] a[href^="/s/"]']);
     // ============================================================
     const expectedHref = `/s/${slug}/`;
     // Use a snapshot to find the panel anchor by accessible name (a link's
@@ -253,8 +255,10 @@ async function main() {
     if (hasAnchor) {
       const desktopTarget = (await abCmd(['get', 'attr', 'a[href^="/s/"]', 'target'])).stdout.trim();
       assert(desktopTarget === '_blank', 'desktop opens the report in a new tab');
+      await abCmd(['press', 'Escape']);
       await abCmd(['set', 'viewport', '390', '844']);
-      await abCmd(['click', 'button[aria-label="Session"]']);
+      await abCmd(['click', 'button[aria-label="Session actions"]']);
+      await abCmd(['wait', '[role="dialog"] a[href^="/s/"]']);
       await abCmd(['find', 'role', 'link', 'click', '--name', 'Smoke Bundle Card']);
       await abCmd(['wait', '2000']);
       const url = (await abCmd(['get', 'url'])).stdout.trim();

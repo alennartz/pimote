@@ -1,7 +1,6 @@
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { createMobileSessionNavigation } from './mobile-session-navigation.js';
-import { panelStore } from './stores/panel-store.svelte.js';
 import { sessionRegistry } from './stores/session-registry.svelte.js';
 
 export const mobileSessionNavigation = createMobileSessionNavigation({
@@ -18,5 +17,3 @@ export const mobileSessionNavigation = createMobileSessionNavigation({
     window.history.go(delta);
   },
 });
-
-panelStore.setDrawerNavigation(mobileSessionNavigation);

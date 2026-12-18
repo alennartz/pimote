@@ -18,7 +18,7 @@
   import type { LauncherContextRow } from '@pimote/shared';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { showHome } from '#lib/home/navigation.svelte.js';
+  import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { matchingApps } from './AppTiles.svelte';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
@@ -203,7 +203,7 @@
         void perform(() => hit.command.run());
         break;
       case 'archived':
-        showHome({ kind: 'task', primary: hit.task.primary, id: hit.task.id });
+        showWorkspaces({ kind: 'task', primary: hit.task.primary, id: hit.task.id });
         close();
         break;
       case 'app':

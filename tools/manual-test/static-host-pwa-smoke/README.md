@@ -2,7 +2,7 @@
 
 Verifies client-side behavior for static-host bundles:
 
-- `Panel.svelte` renders a card with `href` as a clickable `<a>`.
+- **Session actions** renders a card with `href` as a clickable `<a>`.
 - `/s/<slug>/` requests pass through the service worker to the network
   unmodified.
 - Browser-back from a hosted bundle returns to the session view.
@@ -19,7 +19,7 @@ The script:
    panel card with `href: /s/<slug>/`.
 6. Asserts:
    - An `<a href="/s/static-host-pwa-smoke-bundle/">` element renders
-     in the panel.
+     under **Outputs**.
    - Clicking it lands on `/s/static-host-pwa-smoke-bundle/` and the
      bundle's `index.html` body is visible (proves SW pass-through —
      no SPA shell).

@@ -91,8 +91,8 @@ The application-wide settings experience and its manifest of user-level settings
 _Avoid_: session settings, agent instructions
 
 **Settings file**:
-A user-level file Pimote exposes as one tab in the Global settings experience. Settings files can be built-in, named in Pimote configuration, or contributed by a Pimote extension.
-_Avoid_: settings document, configuration file (when referring to the tabbed settings surface)
+A user-level file exposed in Global settings, built in, named in Pimote configuration, or contributed by an extension. The **Configuration** page edits two settings files together: Pimote’s `config.json` and Pi’s `settings.json`.
+_Avoid_: settings document, settings tab
 
 **Web theme**:
 A named appearance preset for the Pimote PWA. It pairs Pimote UI color tokens with code-editor and terminal colors; selecting it applies both palettes. Agent-hosted static reports can opt into it through the theme helper.
@@ -316,7 +316,7 @@ A server-level WebSocket command for reading or atomically writing a file by pat
 _Avoid_: session file command
 
 **App**:
-A durable, process-global web application registered in Pimote (`apps.json`) and routed on its own origin by an external Caddy sidecar. Unlike a session-scoped static host (`/s/<slug>/`), an App outlives the creating session and appears on the Home screen.
+A durable, process-global web application registered in Pimote (`apps.json`) and routed on its own origin by an external Caddy sidecar. Unlike a session-scoped static host (`/s/<slug>/`), an App outlives the creating session and appears in Apps.
 _Avoid_: static host (reserved for session-scoped HTML reports)
 
 **Subagent card**:

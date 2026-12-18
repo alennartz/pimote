@@ -393,7 +393,8 @@ async function main() {
     }
 
     // ============================================================
-    section('2 — dialog opens on the effective Pi AGENTS.md');
+    section('2 — open the effective Pi AGENTS.md in Instructions');
+    await browser(['click', 'button[aria-label="Instructions"]']);
     // ============================================================
     const opened = await waitFor(() => editorOpen(), { timeoutMs: 15_000 });
     assert(opened, 'editor mounts after the dialog opens (lazy CodeMirror load)');

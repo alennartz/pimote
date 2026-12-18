@@ -234,17 +234,26 @@
       <div class="bg-background flex w-full items-center gap-0.5">
         <button
           {...control}
-          class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm select-none {compact
-            ? 'text-[13px] max-md:gap-1.5 max-md:pl-0.5 md:min-h-9'
-            : ''}"
+          class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center rounded-lg py-1.5 text-left select-none {compact
+            ? 'gap-1.5 px-1 text-[13px]'
+            : 'gap-2.5 px-2 text-sm'}"
           data-home-result
           onclick={openSession}
           {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
         >
           <MessageSquare class="size-4 shrink-0 {compact && phase && !session.archived ? groupColor[phase] : 'text-muted-foreground'}" />
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span class="block md:truncate" class:font-medium={!compact} class:opacity-60={session.archived}>{displayName()}</span>
-            {#if !compact}
+            <span class={compact ? 'md:line-clamp-2' : 'block font-medium md:truncate'} class:opacity-60={session.archived} title={displayName()}>{displayName()}</span>
+            {#if compact}
+              <span class="text-muted-foreground flex items-center gap-1.5 text-xs">
+                {#if session.archived}
+                  <span>Archived</span>
+                {:else if openUsers}
+                  <span class="wrap-anywhere md:truncate" title={openUsers}>{openUsers}</span>
+                {/if}
+                <time class="shrink-0 tabular-nums not-first:border-l not-first:pl-1.5" datetime={session.modified}>{formatRelativeTime(session.modified)}</time>
+              </span>
+            {:else}
               {#if cwdLabel}
                 <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
               {/if}
@@ -253,21 +262,21 @@
               </span>
             {/if}
           </span>
-          {#if compact && session.archived}
-            <span class="text-muted-foreground text-xs">Archived</span>
-          {:else if compact && openUsers}
-            <span class="text-muted-foreground max-w-[45%] text-right text-xs wrap-anywhere">{openUsers}</span>
-          {/if}
-          {#if compact}<time class="text-muted-foreground shrink-0 text-xs tabular-nums" datetime={session.modified}>{formatRelativeTime(session.modified)}</time>{/if}
         </button>
-        <ActionMenu bind:this={rowActions} bind:visible={menuVisible} label="Options for {displayName()}" items={sessionActions(openRenameDialog)} />
+        <ActionMenu
+          class={compact ? 'size-8 max-md:h-11 max-md:w-9' : undefined}
+          bind:this={rowActions}
+          bind:visible={menuVisible}
+          label="Options for {displayName()}"
+          items={sessionActions(openRenameDialog)}
+        />
       </div>
     </SwipeableCard>
   {/snippet}
 </SessionRenameDialog>
 
 {#if actionError}
-  <p role="alert" class="text-destructive px-2 text-sm">{actionError}</p>
+  <p role="alert" class="text-destructive px-2 text-sm wrap-anywhere">{actionError}</p>
 {/if}
 
 {#if showParking}

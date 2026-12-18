@@ -18,6 +18,34 @@ it('combines a recalled steer with an unsent draft without putting markup in the
   expect(decodeReply(result)).toEqual({ chips: [mobile, desktop], text: 'First\nSecond' });
 });
 
+it('keeps recalled quotes separately reviewable and treats noncanonical diff tags as prose', () => {
+  const quote = {
+    ref: 'diff:1',
+    source: 'diff:1',
+    title: 'new & improved.ts · L1',
+    body: 'Why </comment>?',
+    diff: {
+      sessionId: 'session',
+      historyId: 'root',
+      from: 1,
+      to: 2,
+      revision: { through: 2, digest: 'abcdef' },
+      repoId: 'repo',
+      repoLabel: 'Client',
+      fileKey: 'key',
+      oldPath: 'original.ts',
+      path: 'new & improved.ts',
+      patch: '@@ +1,1 @@\n+const value = "</patch>";',
+    },
+  };
+  const message = encodeReply([quote], 'Check this');
+  const combined = decodeReply(joinDrafts([message, encodeReply([desktop, quote], '')]));
+  expect(combined.chips).toMatchObject([quote, desktop, { diff: quote.diff, body: quote.body }]);
+  expect(combined.chips[2].source).not.toBe(quote.source);
+  const malformed = message.replace('&lt;/patch&gt;', '</patch>');
+  expect(decodeReply(malformed)).toEqual({ chips: [], text: malformed });
+});
+
 it('leaves examples and incomplete or malformed tags visible as prose', () => {
   const wire = encodeReply([desktop], 'Hello');
   for (const text of [`Example:\n${wire}`, wire.slice(0, -10), wire.replace('Search', '<b>Search</b>'), wire.replace('desktop', 'bad id')]) {

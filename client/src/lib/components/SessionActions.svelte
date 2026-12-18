@@ -1,0 +1,249 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { Download, File, Pencil } from '@lucide/svelte';
+  import GitBranchInfo from '#lib/change-history/GitBranchInfo.svelte';
+  import { gitLabel } from '#lib/change-history/git-label.js';
+  import { formatDownloadSize } from '#lib/download-presentation.js';
+  import { getRestoreModeLabel } from '#lib/restore-status.js';
+  import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { updateStore } from '#lib/stores/update.svelte.js';
+  import CallButton from './CallButton.svelte';
+  import CardList from './CardList.svelte';
+  import ComposerUsage from './ComposerUsage.svelte';
+  import CopyButton from './CopyButton.svelte';
+  import ModelPicker from './ModelPicker.svelte';
+  import ThinkingPicker from './ThinkingPicker.svelte';
+
+  let { onClose }: { onClose: () => void } = $props();
+
+  const id = $props.id();
+  const rootId = $derived(sessionRegistry.viewedSessionId);
+  const root = $derived(sessionRegistry.viewed);
+  const rootLabel = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root session');
+  const participants = $derived(root?.chat?.participants ?? []);
+  const downloads = $derived(root?.downloads ?? []);
+  const selectedPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
+  const child = $derived(sessionRegistry.viewedSubagentAttachment);
+  const session = $derived(selectedPath ? child : root);
+  const workspace = $derived(session?.workspace?.name ?? (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName));
+  const branch = $derived(gitLabel(session?.gitBranch, session?.gitScope));
+  const update = $derived(updateStore.showMarker ? updateStore.status : null);
+
+  const connectionColor = $derived(
+    connection.phase === 'ready'
+      ? 'text-status-connected'
+      : connection.phase === 'syncing'
+        ? 'text-status-active'
+        : connection.phase === 'backoff' || connection.phase === 'connecting'
+          ? 'text-status-reconnecting'
+          : 'text-status-error',
+  );
+
+  const runtime = $derived(
+    [
+      session?.isRestoring && (getRestoreModeLabel(session.restoreMode) ?? 'Restoring…'),
+      session?.isStreaming && 'Streaming',
+      session?.isCompacting && 'Compacting…',
+      session?.isNavigatingTree && (session.treeNavigationSummarizing ? 'Summarizing…' : 'Navigating…'),
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Idle',
+  );
+
+  const canEditInstructions = $derived(connection.status === 'connected' && !!session?.workspacePath && !session.isRestoring && !session.sessionId.startsWith('pending-'));
+
+  async function openWorkspaceInstructions(): Promise<void> {
+    const workspacePath = session?.workspacePath;
+    if (!canEditInstructions || !workspacePath) return;
+    onClose();
+    await tick();
+    await fileEditorStore.openWorkspaceInstructions(workspacePath);
+  }
+</script>
+
+{#snippet identityRow(label: string, value: string)}
+  <div>
+    <dt>{label}</dt>
+    <dd class="flex items-center gap-1.5">
+      <span class="truncate font-mono select-all" title={value} dir="rtl"><bdi dir="ltr">{value}</bdi></span>
+      <CopyButton text={value} title={`Copy ${label.toLowerCase()}`} />
+    </dd>
+  </div>
+{/snippet}
+
+<div class="text-foreground divide-border min-h-0 min-w-0 flex-auto divide-y overflow-y-auto overscroll-contain px-[19px] text-sm md:text-[13px]">
+  {#if panelStore.cards.length || downloads.length}
+    <section aria-labelledby="{id}-outputs">
+      <h2 id="{id}-outputs">
+        Outputs{#if selectedPath}<span class="text-muted-foreground font-normal">{` · ${rootLabel}`}</span>{/if}
+      </h2>
+      <CardList cards={panelStore.cards} />
+      {#each downloads as item (item.id)}
+        <!-- eslint-disable svelte/no-navigation-without-resolve -->
+        <a
+          class="hover:bg-accent focus-visible:ring-ring flex min-h-11 items-center gap-2.5 rounded-md py-1.5 outline-none focus-visible:ring-2 md:min-h-9"
+          download
+          href={item.href}
+        >
+          <File class="text-muted-foreground size-[17px] shrink-0" aria-hidden="true" />
+          <span class="min-w-0 flex-1 wrap-anywhere"><span class="sr-only">Download </span>{item.filename}</span>
+          <span class="text-muted-foreground shrink-0">{formatDownloadSize(item.sizeBytes)}</span>
+          <Download class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+        </a>
+        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+      {/each}
+    </section>
+  {/if}
+
+  <section aria-labelledby="{id}-settings">
+    <h2 id="{id}-settings">Run settings</h2>
+    {#if session}
+      {#key session.sessionId}
+        <div class="grid grid-cols-2 gap-2.5">
+          <ModelPicker variant="pane" />
+          <ThinkingPicker variant="pane" />
+        </div>
+        <ComposerUsage variant="pane" />
+      {/key}
+    {:else}
+      <p class="text-muted-foreground">Conversation unavailable.</p>
+    {/if}
+  </section>
+
+  <section aria-labelledby="{id}-details">
+    <h2 id="{id}-details">Session details</h2>
+    <dl>
+      {#if participants.length}
+        <div>
+          <dt>In this session</dt>
+          <dd>{participants.join(' · ')}</dd>
+        </div>
+      {/if}
+      {#if workspace}
+        <div>
+          <dt>Workspace</dt>
+          <dd title={session?.workspacePath}>{workspace}</dd>
+        </div>
+      {/if}
+      {#if rootId && branch}
+        <div>
+          <dt>Branch</dt>
+          <dd><GitBranchInfo desktop sessionId={rootId} childSessionId={child?.sessionId} label={branch} workspace={workspace ?? undefined} /></dd>
+        </div>
+      {/if}
+    </dl>
+    {#if session}
+      <div class="quick flex gap-2.5 pt-2.5 pb-3.5">
+        {#if !child && serverCapabilities.voice}
+          <CallButton sessionId={session.sessionId} variant="pane-row" onAction={onClose} />
+        {/if}
+        <button type="button" aria-label="Edit workspace AGENTS.md" disabled={!canEditInstructions} onclick={() => void openWorkspaceInstructions()}>
+          <Pencil class="text-muted-foreground size-[15px] shrink-0" aria-hidden="true" />
+          Edit AGENTS.md
+        </button>
+      </div>
+    {/if}
+    <dl aria-label="Diagnostics" class="diagnostics border-border border-t pt-2 text-[13px] md:text-xs">
+      <div>
+        <dt>Connection</dt>
+        <dd class={connectionColor}>{connection.phaseLabel}</dd>
+      </div>
+      {#if session}
+        <div>
+          <dt>Runtime</dt>
+          <dd>{runtime}</dd>
+        </div>
+        {@render identityRow('Session ID', session.sessionId)}
+        {#if session.cwd}{@render identityRow('Working directory', session.cwd)}{/if}
+        {#if session.sessionFile}{@render identityRow('Session file', session.sessionFile)}{/if}
+      {/if}
+      {#if update}
+        <div>
+          <dt>Pimote update</dt>
+          <dd>
+            Running {update.currentVersion} · Available {update.latestVersion}
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+            <a class="text-primary block underline" href={update.releaseUrl} target="_blank" rel="noopener noreferrer">View release</a>
+          </dd>
+        </div>
+      {/if}
+    </dl>
+  </section>
+</div>
+
+<style>
+  section {
+    padding: 11px 0 8px;
+  }
+  h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+  }
+  dl > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 28px;
+  }
+  dt {
+    color: var(--muted-foreground);
+    flex-shrink: 0;
+  }
+  dd {
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .diagnostics :global(.copy-button) {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    background: transparent;
+  }
+  .quick :global(button) {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 7px;
+    background: var(--secondary);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .quick :global(button:disabled) {
+    opacity: 0.5;
+  }
+  .quick :global(button:enabled:hover),
+  .diagnostics :global(.copy-button:hover) {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+  section :global(button:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  @media (max-width: 767px) {
+    section {
+      padding: 16px 0 10px;
+    }
+    dl > div {
+      min-height: 33px;
+    }
+    .quick :global(button),
+    .diagnostics :global(.copy-button) {
+      min-height: 44px;
+    }
+    .diagnostics :global(.copy-button) {
+      width: 44px;
+    }
+  }
+</style>

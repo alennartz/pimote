@@ -763,6 +763,28 @@ export interface GetChangePatchCommand extends CommandBase {
   fileKey: string;
 }
 
+export const MAX_DIFF_QUOTES = 128;
+
+export interface ChangeQuoteRef {
+  historyId: string;
+  revision: ChangeHistoryRevision;
+  from: number;
+  to: number;
+  repoId: string;
+  fileKey: string;
+}
+
+export interface CheckChangeQuotesCommand extends CommandBase {
+  type: 'check_change_quotes';
+  sessionId: string;
+  quotes: ReadonlyArray<ChangeQuoteRef>;
+}
+
+export interface CheckChangeQuotesResponseData {
+  /** Zero-based indices into the request's quotes. */
+  stale: Array<number>;
+}
+
 export interface GetChangeTranscriptCommand extends CommandBase {
   type: 'get_change_transcript';
   sessionId: string;
@@ -1260,6 +1282,8 @@ export interface ReorderSessionsResponseData {
 export interface GlobalSettingsFile {
   path: string;
   label: string;
+  /** Present only for built-in settings files. */
+  kind?: 'pimote' | 'pi' | 'instructions';
 }
 
 export interface GetGlobalSettingsCommand extends CommandBase {
@@ -1268,6 +1292,8 @@ export interface GetGlobalSettingsCommand extends CommandBase {
 
 export interface GetGlobalSettingsResponseData {
   files: Array<GlobalSettingsFile>;
+  /** Available models from the local Pi runtime's last snapshot. */
+  models?: Array<{ provider: string; id: string; name: string }>;
 }
 
 export interface GetIntegrationsCommand extends CommandBase {
@@ -1746,6 +1772,7 @@ export type PimoteCommand =
   | GetChangeHistoryCommand
   | CompareChangeHistoryCommand
   | GetChangePatchCommand
+  | CheckChangeQuotesCommand
   | GetChangeTranscriptCommand
   | NewSessionCommand
   | ForkCommand

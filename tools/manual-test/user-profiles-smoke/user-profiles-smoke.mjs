@@ -23,7 +23,7 @@ import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { HOME_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { MANAGER_INPUT, WORK_QUEUE, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, section, log, stats, softFailures } = makeReporter('user-profiles');
@@ -73,7 +73,8 @@ async function snapshotRefs(browser) {
 }
 
 /** Home also lists chats held by other users. The rail is the current profile's set. */
-function inRotation(browser, title, expected = true) {
+async function inRotation(browser, title, expected = true) {
+  await browser.browser(WORK_QUEUE);
   return waitFor(
     () =>
       browser.evalBrowser(`(() => {
@@ -114,12 +115,7 @@ async function openSettings(browser) {
     await browser.evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Open Settings"]'); b?.click(); return Boolean(b); })()`);
   }
   await browser.browser(['wait', '[role="dialog"]']);
-  if (await browser.evalBrowser(`Boolean(document.querySelector('button[aria-label^="Settings pane:"]'))`)) {
-    await browser.browser(['click', 'button[aria-label^="Settings pane:"]']);
-    await browser.browser(['click', '[role="menuitem"]:has-text("User")']);
-  } else {
-    await browser.browser(['click', '[role="tab"]:has-text("User")']);
-  }
+  await browser.browser(['click', 'button[aria-label="User"]']);
   await browser.browser(['wait', 'input[aria-label="User name"]']);
 }
 
@@ -286,9 +282,9 @@ async function main() {
     section('S — settings User pane: adopt a profile chip (desktop)');
     // ============================================================
     if (await browserA.evalBrowser("location.pathname === '/sessions'")) {
-      await browserA.browser(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
+      await browserA.browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     }
-    await browserA.browser(['wait', HOME_INPUT]);
+    await browserA.browser(['wait', MANAGER_INPUT]);
     await openSettings(browserA);
     const paneText = String(await browserA.evalBrowser(`document.querySelector('[role="dialog"]')?.innerText ?? document.body.innerText`));
     assert(paneText.includes('User name'), 'the pane shows the User name field');
@@ -355,9 +351,7 @@ async function main() {
     // ============================================================
     section('S — rename to a brand-new user starts empty');
     // ============================================================
-    await browserA.evalBrowser(
-      `(() => { const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => (t.textContent ?? '').trim().startsWith('User')); tab?.click(); return true; })()`,
-    );
+    await browserA.browser(['click', 'button[aria-label="User"]']);
     await browserA.wait(400);
     const filled = await browserA.fillSelector('input[aria-label="User name"]', 'carol');
     assert(filled === true, 'the name field accepts a brand-new user name');
@@ -371,6 +365,7 @@ async function main() {
     })()`);
     const carolConnected = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'carol', 10_000, 300);
     assert(carolConnected === true, 'the deliberate switch reconnects as the new user');
+    await browserA.browser(WORK_QUEUE);
     const emptyList = await waitFor(() => browserA.evalBrowser(`document.querySelector('[data-rotation-rail]')?.innerText.includes('No open sessions')`), 12_000, 400);
     assert(emptyList === true, "the fresh profile starts empty — bob's session did not follow the device");
     users = await summaries(defaultProbe);
@@ -383,19 +378,13 @@ async function main() {
     await claimUser(browserM, baseUrl, 'alice');
     await openSettings(browserM);
     await browserM.fillSelector('input[aria-label="User name"]', 'bob');
-    const headerSave = await browserM.evalBrowser(`(() => {
-      const btn = document.querySelector('header button[type="submit"]');
-      if (!btn) return 'NO_HEADER_SAVE';
-      return btn.disabled ? 'DISABLED' : 'ENABLED';
-    })()`);
-    assert(headerSave === 'ENABLED', 'the mobile header carries an enabled Save');
-    const footerGone = await browserM.evalBrowser(`!document.querySelector('footer button[type="submit"]')`);
-    assert(footerGone === true, 'the desktop footer Save is absent on mobile');
-    await browserM.evalBrowser(`document.querySelector('header button[type="submit"]')?.click()`);
+    const mobileSave = '[role="dialog"] header button:has-text("Save")';
+    await browserM.browser(['wait', mobileSave]);
+    await browserM.browser(['click', mobileSave]);
     const mSwitched = await waitFor(async () => (await browserM.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'bob', 10_000, 300);
     assert(mSwitched === true, 'saving from the header persists the user');
     await browserM.browser(['screenshot', join(shotsDir, 'mobile-user-pane.png')], { allowFailure: true }).catch(() => {});
-    await browserM.browser(['click', 'button[aria-label="Close editor"]']);
+    await browserM.browser(['click', '[role="dialog"] header button:has-text("Close")']);
     await revealHomeSession(browserM.browser, workspaceDir, T_SHARED);
     const sharedStatus = await waitFor(() =>
       browserM.evalBrowser(`Array.from(document.querySelectorAll('button[data-home-result]')).some(row =>
@@ -453,7 +442,8 @@ async function main() {
     assert(await inRotation(browserN, T_SHARED), 'nia opens the shared session from Home');
 
     const beforeControl = Date.now();
-    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="New…"]']);
+    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="New"]']);
+    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'New session…', '--exact']);
     await browserN.browser(['click', `[role="dialog"] [role="option"]:has-text("${WORKSPACE_NAME}")`]);
     let freshPath = null;
     const freshLanded = await waitFor(

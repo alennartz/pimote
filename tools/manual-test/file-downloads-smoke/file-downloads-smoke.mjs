@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { revealHomeSession } from '../lib/browser.mjs';
+import { WORK_QUEUE, revealHomeSession } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -336,31 +336,24 @@ async function main() {
     const dismissed = await pageEval(`document.querySelectorAll('[aria-live="polite"]').length`);
     assert(Number(dismissed) === 0, 'dismissing the toast leaves no duplicate actionable prompt');
 
-    let inboxButton = await abCmd(['find', 'title', 'Open 2 pending downloads', 'click'], { allowFailure: true });
-    // Desktop and mobile presenters are mounted together. The semantic title
-    // therefore resolves twice; choose the presenter that is actually visible
-    // rather than accidentally opening the CSS-hidden mobile trigger.
-    const clickedByEval = await pageEval(`(() => {
-      const buttons = Array.from(document.querySelectorAll('button[title="Open 2 pending downloads"]'));
-      const button = buttons.find((candidate) => getComputedStyle(candidate).display !== 'none' && candidate.getBoundingClientRect().width > 0);
-      if (!button) return false;
-      button.click();
-      return true;
-    })()`);
-    if (clickedByEval === true) {
-      inboxButton = { ...inboxButton, code: 0 };
+    async function openOutputs() {
+      await abCmd(['click', 'button[aria-label="Session actions"]']);
+      await abCmd(['wait', '[role="dialog"]']);
     }
-    assert(inboxButton.code === 0, 'viewed owner session exposes a two-item Downloads inbox affordance');
-    await abCmd(['wait', '300']);
+    async function closeOutputs() {
+      await abCmd(['press', 'Escape']);
+      await abCmd(['wait', '--fn', '!document.querySelector(\'[role="dialog"]\')']);
+    }
+    await openOutputs();
     const inboxSnapshot = (await abCmd(['snapshot', '-i'])).stdout;
     const inboxState = await pageEval(`JSON.stringify({
-      heading: document.body.innerText.includes('Downloads (2)'),
+      heading: document.body.innerText.includes('Outputs'),
       offerHref: document.querySelector('a[href="/d/${offerId}"]')?.getAttribute('href') || null,
       pendingHref: document.querySelector('a[href="/d/${pendingId}"]')?.getAttribute('href') || null,
       offerText: Array.from(document.querySelectorAll('a[href="/d/${offerId}"]')).some((link) => link.textContent?.includes('offer.txt')),
       pendingText: Array.from(document.querySelectorAll('a[href="/d/${pendingId}"]')).some((link) => link.textContent?.includes('pending.txt'))
     })`);
-    assert(inboxState?.heading || inboxSnapshot.includes('Downloads 2'), 'fallback inbox opens for the viewed owner session');
+    assert(inboxState?.heading, 'fallback inbox opens for the viewed owner session');
     assert(inboxState?.offerHref === `/d/${offerId}` && inboxState?.pendingHref === `/d/${pendingId}`, 'inbox preserves native links for both pending registrations');
     if (!(inboxState?.offerText && inboxState?.pendingText)) {
       console.log('[file-downloads-smoke] inbox state:', JSON.stringify(inboxState), 'snapshot:', inboxSnapshot.slice(0, 4000));
@@ -381,22 +374,22 @@ async function main() {
     );
     const staleResponse = await fetch(`${baseUrl}/d/${offerId}`);
     assert(staleResponse.status === 404, 'a second request for the one-shot id returns 404');
-    const afterConsumeSnapshot = (await abCmd(['snapshot', '-i'])).stdout;
-    const afterConsumeButtons = Number(await pageEval(`document.querySelectorAll('button[title*="pending download"]').length`));
-    assert(afterConsumeButtons > 0 && afterConsumeSnapshot.includes('Downloads 1'), 'consumed update removes the item from the live inbox and leaves one pending');
-    assert(!afterConsumeSnapshot.includes('Downloads 2'), 'consumed update does not leave a stale two-item affordance');
+    const pending = async () => pageEval(`Array.from(document.querySelectorAll('[role="dialog"] a[download]'), (link) => link.getAttribute('href'))`);
+    const remaining = await pending();
+    assert(remaining.length === 1 && remaining[0] === `/d/${pendingId}`, 'consumption removes only the claimed download from Outputs');
+    await closeOutputs();
 
     section('Session-local isolation');
-    await abCmd(['click', '[data-rotation-rail] button[aria-label$=" Home"]']);
     await abCmd(['click', await revealHomeSession(abCmd, otherWorkspaceDir, otherMessage)]);
     await abCmd(['wait', '1800']);
-    const otherSnapshot = (await abCmd(['snapshot', '-i'])).stdout;
-    const otherDownloadButtons = Number(await pageEval(`document.querySelectorAll('button[title*="pending download"]').length`));
-    assert(otherDownloadButtons === 0 && !/Downloads \d+/.test(otherSnapshot), 'another viewed session has no owner-session download inbox');
+    await openOutputs();
+    assert((await pending()).length === 0, 'another viewed session has no owner-session download inbox');
+    await closeOutputs();
+    await abCmd(WORK_QUEUE);
     await abCmd(['click', `[data-rotation-rail] [data-rotation-row][aria-label="${ownerMessage}"]`]);
     await abCmd(['wait', '1500']);
-    const ownerAgain = (await abCmd(['snapshot', '-i'])).stdout;
-    assert(ownerAgain.includes('Downloads 1'), 'switching back restores only the owner session pending count');
+    await openOutputs();
+    assert((await pending()).length === 1, 'switching back restores only the owner session pending download');
 
     section('Reconnect/reopen and silent restore');
     await abCmd(['close'], { allowFailure: true });
@@ -410,9 +403,9 @@ async function main() {
     assert(reopenedLanding.includes(ownerMessage), 'reopen discovers the persisted owner session');
     await abCmd(['click', restoredOwner]);
     await abCmd(['wait', '2200']);
-    const reopened = (await abCmd(['snapshot', '-i'])).stdout;
+    await openOutputs();
     const reopenedToastCount = Number(await pageEval(`document.querySelectorAll('[aria-live="polite"]').length`));
-    assert(reopened.includes('Downloads 1'), 'reconnect/reopen restores the surviving pending registration');
+    assert((await pending())[0] === `/d/${pendingId}`, 'reconnect/reopen restores the surviving pending registration');
     assert(reopenedToastCount === 0, 'restored snapshot is silent and does not duplicate the consumed/old offer toast');
 
     const restoredStore = await readStore(storePath);

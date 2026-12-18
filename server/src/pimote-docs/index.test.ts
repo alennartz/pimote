@@ -27,7 +27,7 @@ describe('pimote-docs prompt section', () => {
     expect(event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION]).toBe(pimoteDocsSection());
   });
 
-  it.each(['docs/shipped/themes.md', 'packages/sdk/docs/themes.md'])('makes the %s guide available to every session', (guide) => {
+  it.each(['docs/shipped/markdown.md', 'docs/shipped/themes.md', 'packages/sdk/docs/themes.md'])('makes the %s guide available to every session', (guide) => {
     const { handlers } = setup();
     const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
 

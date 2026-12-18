@@ -16,7 +16,7 @@ function renderCard(href: string): HTMLElement {
   const target = document.createElement('div');
   document.body.append(target);
   const card: Card = { id: 'link-card', header: { title: 'Linked page' }, href };
-  const component = mount(CardList, { target, props: { cards: [card], openInNewTab: true } });
+  const component = mount(CardList, { target, props: { cards: [card] } });
   destroy = () => unmount(component);
   return target;
 }

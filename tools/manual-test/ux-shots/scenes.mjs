@@ -1,6 +1,6 @@
 export const scenes = {
   dashboard: async ({ browser }) => {
-    await browser('wait', 'section[aria-label="Tasks"]');
+    await browser('press', 'Control+/');
     await browser('wait', '[data-workspace-path]');
   },
 

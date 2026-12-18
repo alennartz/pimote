@@ -9,6 +9,7 @@ declare global {
     // interface PageData {}
     interface PageState {
       mobileSessionHistory?: MobileSessionHistory;
+      mobileSettings?: 'list' | 'detail';
       changeHistoryReturn?: boolean;
     }
     // interface Platform {}

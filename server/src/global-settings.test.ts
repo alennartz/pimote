@@ -14,20 +14,20 @@ afterEach(async () => {
 const options = () => ({ home: dir, agentDir: join(dir, 'pi-agent'), configPath: join(dir, 'xdg/pimote/config.json') });
 
 describe('Global settings manifest', () => {
-  it('orders effective built-ins, configured paths, then extension registrations', async () => {
+  it('identifies built-ins before configured and extension files, even when basenames collide', async () => {
     const catalog = new GlobalSettingsCatalog({
       ...options(),
-      settingsFiles: ['first.md', 'second.txt'],
-      extensionFiles: [join(dir, 'modules/ext.md')],
+      settingsFiles: ['settings.json', 'second.txt'],
+      extensionFiles: [join(dir, 'modules/AGENTS.md')],
     });
     const { files } = await catalog.snapshot();
-    expect(files.map((file) => file.path)).toEqual([
-      join(dir, 'pi-agent/AGENTS.md'),
-      join(dir, 'pi-agent/settings.json'),
-      join(dir, 'xdg/pimote/config.json'),
-      join(dir, 'xdg/pimote/first.md'),
-      join(dir, 'xdg/pimote/second.txt'),
-      join(dir, 'modules/ext.md'),
+    expect(files).toEqual([
+      { path: join(dir, 'pi-agent/AGENTS.md'), label: 'pi-agent/AGENTS.md', kind: 'instructions' },
+      { path: join(dir, 'pi-agent/settings.json'), label: 'pi-agent/settings.json', kind: 'pi' },
+      { path: join(dir, 'xdg/pimote/config.json'), label: 'config.json', kind: 'pimote' },
+      { path: join(dir, 'xdg/pimote/settings.json'), label: 'pimote/settings.json' },
+      { path: join(dir, 'xdg/pimote/second.txt'), label: 'second.txt' },
+      { path: join(dir, 'modules/AGENTS.md'), label: 'modules/AGENTS.md' },
     ]);
   });
 

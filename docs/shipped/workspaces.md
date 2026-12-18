@@ -1,20 +1,24 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On Home, expand folders in the **Workspaces** tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
+Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, choose **Workspaces** in the left pane. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
 
 Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
 
-## Find work on Home
+## Find work in the tree
 
-With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **New → Create workspace** to add a workspace.
+With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **+ → Create workspace** above the tree to add a workspace.
 
-Press **/** or focus **Search or ask Manager**. Typing filters tasks, workspaces, sessions and apps in place. **↑** and **↓** select a result; **Enter** opens the selection. With text but no selection, **Enter** sends your question to Manager, even when there are matches. Use **Shift+Enter** for a newline. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
+Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing in a composer. Search filters tasks, workspaces, sessions and apps. On desktop, your conversation stays visible. **↑** and **↓** select a result; **Enter** opens the selection. **Esc** clears the selection, then the search. Search for “Manager” to find previous conversations.
+
+## Start a Manager conversation
+
+On mobile, tap **Ask Manager** on Home. On desktop, you can type directly to Manager when you open Pimote without a session selected. Use **Shift+Enter** for a newline and **Enter** or **Send** to start a conversation. Until you send, the text and attached images stay in this tab and nothing is added to your queue. Other new sessions still open immediately. To return to this composer, choose **Ask Manager** in the launcher or, on desktop, the Pimote logo in the left pane.
 
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 
 **Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Primary counts exclude task checkouts. The queue shows only your open sessions.
 
-**Mod+K** opens the launcher with the first suggestion selected. From a session, your current workspace comes first, followed by its primary if you’re in a task. With the search empty, all available primary and task workspaces appear before sessions. Favorites and your rotation affect the order. Frequent use gives a workspace a bigger boost when you’ve also used it recently. Parked work gets a smaller boost than work in progress. Archived sessions count toward ranking, but the session count beside a workspace excludes them. In the sessions list, sessions waiting for you come before recent history.
+**Mod+K** opens the launcher with the first suggestion selected. From a session, your current workspace comes first, followed by its primary if you’re in a task. With the search empty, all available primary and task workspaces appear before sessions. Favorites and your rotation affect the order. Each session boosts its workspace based on when it was last modified. Its weight halves every six hours. Archived sessions carry half the weight of unarchived sessions of the same age and don’t appear in the count beside a workspace. Parked work gets a smaller boost than work in progress. In the sessions list, sessions waiting for you come before recent history.
 
 Press **Enter** to start a new session in the selected workspace or resume a selected session. Use **Actions** or **→** on a workspace to [start a task](tasks.md#start-a-task) instead. Type **#** for workspaces only, **@** to jump straight to sessions, or **>** for commands. Typing a name prioritizes matches over suggestions.
 
@@ -26,7 +30,7 @@ Pimote combines a scan of the `roots` in [Settings](settings.md) with entries fr
 - Otherwise, a `.git` file or directory makes it a repository.
 - With neither marker, the scanner keeps looking inside. It retains the directory as a folder only if it leads to a workspace or is itself a scan root.
 
-A repository with members is a **hub**; a persona with members is a **team**. The manager root is excluded from the primary directory. Use Home search or the global launcher (**Mod+K**) to find Manager sessions.
+A repository with members is a **hub**; a persona with members is a **team**. The manager root is excluded from the primary directory. Use workspace search or the global launcher (**Mod+K**) to find Manager sessions.
 
 When looking inside unmarked directories, the scanner skips these names before classification:
 
@@ -71,7 +75,7 @@ To prepare a virtual workspace without starting a session, ask Manager to touch 
 
 ## Finding and curating workspaces
 
-`pimote_find_workspaces` searches names, persona display names, paths, and tags. Filter by `nature` (`code` or `persona`) and `hub` independently: `nature: "persona", hub: true` selects teams. The dashboard also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
+`pimote_find_workspaces` searches names, persona display names, paths, and tags. Filter by `nature` (`code` or `persona`) and `hub` independently: `nature: "persona", hub: true` selects teams. The workspace tree also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 

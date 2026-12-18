@@ -886,7 +886,7 @@ export interface PerSessionState {
   draftText: string;
   archiveAfterReplyRevision?: string;
   submittedDoneRevision?: string;
-  /** Uploaded attachments recovered by recalling a running chat submission. */
+  /** Recalled uploads and locally staged images kept while reviewing changes. */
   chatDraftImages?: ReadonlyArray<string>;
   chat?: SessionChatSnapshot;
   pendingSteeringMessages: Array<string>;
@@ -1034,14 +1034,9 @@ export class SessionRegistry {
   private selectedSubagentPaths: Record<string, AgentPath | null> = $state({});
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listeners are an imperative edge, not UI state
   private subagentViewListeners = new Set<(notice: SubagentViewClosedNotice) => void>();
-  // Resurrection actions can originate in the transcript while the panel is
-  // closed. Keep the closed node metadata until the confirmation flow consumes
-  // it, and expose a small bridge for the panel to open that flow.
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listener registry, not UI state
-  private subagentResurrectionListeners = new Set<(notice: SubagentViewClosedNotice) => void>();
+  // A transcript can request resurrection after the last child has been removed.
   private subagentClosedNotices: Record<string, SubagentViewClosedNotice> = $state({});
   private subagentResurrectionRequests: Record<string, SubagentViewClosedNotice> = $state({});
-  subagentNoticeVersion = $state(0);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight child opens are request bookkeeping
   private pendingSubagentOpens = new Map<string, Promise<SubagentAttachmentState | null>>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- retry timers are request bookkeeping
@@ -1296,7 +1291,6 @@ export class SessionRegistry {
     this.selectedSubagentPaths = remainingSelected;
     this.subagentClosedNotices = Object.fromEntries(Object.entries(this.subagentClosedNotices).filter(([key]) => !key.startsWith(prefix)));
     this.subagentResurrectionRequests = Object.fromEntries(Object.entries(this.subagentResurrectionRequests).filter(([key]) => !key.startsWith(prefix)));
-    this.subagentNoticeVersion += 1;
   }
 
   getSubagentAttachment(rootSessionId: string, path: AgentPath): SubagentAttachmentState | null {
@@ -1369,11 +1363,6 @@ export class SessionRegistry {
     return () => this.subagentViewListeners.delete(listener);
   }
 
-  onSubagentResurrectionRequested(listener: (notice: SubagentViewClosedNotice) => void): () => void {
-    this.subagentResurrectionListeners.add(listener);
-    return () => this.subagentResurrectionListeners.delete(listener);
-  }
-
   getPendingSubagentResurrection(rootSessionId: string): SubagentViewClosedNotice | null {
     const pending = Object.entries(this.subagentResurrectionRequests).find(([key]) => key.startsWith(`${rootSessionId}\u0000`));
     return pending?.[1] ?? null;
@@ -1416,15 +1405,6 @@ export class SessionRegistry {
       stored ?? (node ? { rootSessionId, path: copyAgentPath(path), reason: 'teardown', node } : { rootSessionId, path: copyAgentPath(path), reason: 'teardown' });
     const notice: SubagentViewClosedNotice = Object.keys(resurrection).length > 0 ? { ...base, resurrection } : base;
     this.subagentResurrectionRequests = { ...this.subagentResurrectionRequests, [key]: notice };
-    this.subagentNoticeVersion += 1;
-    panelStore.revealPanel();
-    for (const listener of Array.from(this.subagentResurrectionListeners)) {
-      try {
-        listener(notice);
-      } catch (error) {
-        console.error('[SessionRegistry] Subagent resurrection listener error:', error);
-      }
-    }
   }
 
   clearPendingSubagentResurrection(rootSessionId: string, path: AgentPath): void {
@@ -1437,7 +1417,6 @@ export class SessionRegistry {
       const { [key]: _removed, ...remaining } = this.subagentClosedNotices;
       this.subagentClosedNotices = remaining;
     }
-    this.subagentNoticeVersion += 1;
   }
 
   private notifySubagentClosed(rootSessionId: string, path: AgentPath, reason: SubagentAttachmentCloseReason, node?: SubagentNodeSnapshot): void {
@@ -1828,7 +1807,6 @@ export class SessionRegistry {
           node: event.node,
         };
         this.subagentClosedNotices = { ...this.subagentClosedNotices, [this.subagentNoticeKey(root.rootSessionId, removedPath)]: notice };
-        this.subagentNoticeVersion += 1;
         root.nodes = root.nodes.filter((node) => !pathStartsWith(removedPath, node.path));
         for (const attachment of Object.values(root.attachments)) {
           if (pathStartsWith(removedPath, attachment.path)) {

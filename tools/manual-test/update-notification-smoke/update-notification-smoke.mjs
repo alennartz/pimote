@@ -314,13 +314,12 @@ async function main() {
     assert((await evalBrowser('localStorage.getItem("pimote:dismissedUpdateVersion")')) === NEWER_VERSION, 'dismissal persists the latest version key');
 
     await browser(['click', await revealHomeSession(browser, workspaceDir, '0 msgs')]);
-    const mobileSession = 'button[aria-label="Session"]';
+    const mobileSession = 'button[aria-label="Session actions"]';
     await browser(['wait', mobileSession]);
     const markerPresent = await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`);
     assert(markerPresent === true, 'the mobile Session button keeps an ambient dot after dismissal');
 
     await browser(['click', mobileSession]);
-    await browser(['click', '[role="dialog"] button:has-text("details")']);
     await browser(['wait', '--text', 'Pimote update']);
     const settingsText = String(await evalBrowser('document.body.innerText'));
     const settingsHref = await evalBrowser(
@@ -336,8 +335,7 @@ async function main() {
     section('Desktop StatusBar twin and visual layout');
     await browser(['set', 'viewport', '1280', '900']);
     await browser(['wait', '500']);
-    const statusTitle = await evalBrowser('document.querySelector(\'[title^="Pimote update:"]\')?.getAttribute("title") ?? null');
-    assert(typeof statusTitle === 'string' && statusTitle.includes(`available ${NEWER_VERSION}`), 'desktop StatusBar keeps the ambient update item');
+    assert(await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`), 'desktop Session actions keeps the ambient update marker');
     await browser(['screenshot', join(shotsDir, 'desktop-ambient-marker.png')], { allowFailure: true });
 
     section('Reload and reconnect preserve dismissal');

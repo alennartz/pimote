@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import SessionPaneSettings from './SessionPaneSettings.svelte';
-import StatusBar from './StatusBar.svelte';
+import SessionActions from './SessionActions.svelte';
 import type { PimoteResponse } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
@@ -27,7 +26,6 @@ beforeEach(() => {
   connection.phase = 'ready';
   sessionRegistry.addSession('root', '/workspace/ada', 'ada');
   sessionRegistry.switchTo('root');
-  sessionRegistry.sessions['root'].sessionId = 'root-session';
   sessionRegistry.sessions['root'].sessionFile = '/sessions/root-session.jsonl';
 });
 
@@ -71,21 +69,73 @@ function openChildView(): void {
   sessionRegistry.selectSubagentView('root', ['worker']);
 }
 
-async function renderPane(props: { details?: boolean; onExit?: () => void } = {}): Promise<HTMLElement> {
+async function renderPane(onClose = () => {}): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = mount(SessionPaneSettings, { target, props: { onExit: () => {}, ...props } });
+  component = mount(SessionActions, { target, props: { onClose } });
   await tick();
   return target;
 }
 
+async function openUsage(pane: HTMLElement) {
+  const usage = [...pane.querySelectorAll('button')].find((button) => button.textContent?.trim().startsWith('Usage'));
+  expect(usage).toBeDefined();
+  usage!.click();
+  await tick();
+  return document.querySelector('[aria-label="Context and token usage"]')!;
+}
+
+describe('Session actions', () => {
+  it('keeps root outputs and participants in the same view as the selected child’s settings and diagnostics', async () => {
+    sessionRegistry.viewed!.sessionName = 'Keyboard shortcuts';
+    sessionRegistry.handleEvent({ type: 'session_chat', sessionId: 'root', cursor: 1, chat: { participants: ['Ada', 'Sam'], pending: [] } });
+    sessionRegistry.handleEvent({
+      type: 'download_update',
+      sessionId: 'root',
+      cause: 'restored',
+      downloads: [{ id: 'offer', filename: 'audit.md', sizeBytes: 1024, href: '/d/offer' }],
+    });
+    sessionRegistry.handleEvent({
+      type: 'panel_update',
+      sessionId: 'root',
+      cards: [
+        { id: 'report', header: { title: 'Mobile audit' }, href: '/s/audit/' },
+        { id: 'widget', header: { title: 'Audit progress', tag: 'Done' }, body: [{ style: 'code', content: 'All passed' }], footer: ['2 checks'] },
+      ],
+    });
+    openChildView();
+    sessionRegistry.viewedConversation!.model = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
+    const pane = await renderPane();
+
+    expect(pane.textContent).toContain('Outputs · Keyboard shortcuts');
+    const download = pane.querySelector<HTMLAnchorElement>('a[download][href="/d/offer"]')!;
+    download.focus();
+    expect(document.activeElement).toBe(download);
+    expect(download.textContent).toContain('audit.md');
+    expect(download.textContent).toContain('1 KB');
+    expect(pane.querySelector('a[href="/s/audit/"]')?.textContent).toContain('Mobile audit');
+    for (const text of ['Audit progress', 'Done', 'All passed', '2 checks', 'Run settings', 'Claude Opus', 'Session details', 'Ada · Sam', 'child-session']) {
+      expect(pane.textContent).toContain(text);
+    }
+  });
+
+  it('withholds root controls and history while the selected child is unattached', async () => {
+    sessionRegistry.viewed!.gitBranch = 'root-branch';
+    const pane = await renderPane();
+    expect(pane.textContent).toContain('root-branch');
+    sessionRegistry.selectSubagentView('root', ['worker', 'scout']);
+    await tick();
+    expect(pane.textContent).not.toContain('root-branch');
+    expect(pane.textContent).not.toContain('root-session');
+    expect(pane.textContent).not.toContain('Edit AGENTS.md');
+    expect(pane.textContent).not.toContain('Thinking');
+  });
+});
+
 describe('Git branch entry', () => {
   it('offers review for a confirmed detached checkout without inventing a branch name', async () => {
     sessionRegistry.updateMeta('root', { gitBranch: null, gitScope: 'detached', contextUsage: null, lifetimeCostUsd: 0 });
-    const target = document.createElement('div');
-    document.body.append(target);
-    component = mount(StatusBar, { target });
-    await tick();
+    const target = await renderPane();
     expect(target.querySelector('button[aria-label="Git branch info: Detached HEAD"]')).not.toBeNull();
     expect(sessionRegistry.viewed!.gitBranch).toBeNull();
   });
@@ -93,10 +143,7 @@ describe('Git branch entry', () => {
   it('reports that session stats need a connection', async () => {
     connection.status = 'disconnected';
     sessionRegistry.viewed!.gitBranch = 'main';
-    const target = document.createElement('div');
-    document.body.append(target);
-    component = mount(StatusBar, { target });
-    await tick();
+    const target = await renderPane();
     target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Connect to view session changes'));
   });
@@ -113,10 +160,7 @@ describe('Git branch entry', () => {
       }
       return { id: 'child', success: true, data: { preview: { historyId: 'child-history', repoIds: ['b'], repositories: [{ label: 'member', counts: null }] } } };
     });
-    const target = document.createElement('div');
-    document.body.append(target);
-    component = mount(StatusBar, { target });
-    await tick();
+    const target = await renderPane();
     target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'root', details: true }));
     openChildView();
@@ -135,12 +179,12 @@ describe('Session pane details', () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const pane = await renderPane({ details: true });
+    const pane = await renderPane();
 
     try {
       for (const [label, value] of [
         ['Working directory', '/workspace/app/api'],
-        ['Session ID', 'root-session'],
+        ['Session ID', 'root'],
         ['Session file', '/sessions/root-session.jsonl'],
       ]) {
         expect(pane.textContent).toContain(label);
@@ -157,7 +201,7 @@ describe('Session pane details', () => {
     }
   });
 
-  it('shows the viewed child session id and file without a cost row', async () => {
+  it('uses child diagnostics and topology usage until live usage arrives', async () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
@@ -169,6 +213,7 @@ describe('Session pane details', () => {
           sessionId: 'child-session',
           incarnation: 'inc-1',
           state: 'running',
+          contextFill: 28,
           usage: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, cost: 1.23, turns: 1 },
           channels: [],
           waitingFor: [],
@@ -180,14 +225,21 @@ describe('Session pane details', () => {
     sessionRegistry.viewed!.cwd = '/workspace/root';
     openChildView();
     sessionRegistry.viewedConversation!.cwd = '/workspace/child';
-    const pane = await renderPane({ details: true });
+    const pane = await renderPane();
 
     expect(pane.textContent).toContain('/workspace/child');
     expect(pane.textContent).not.toContain('/workspace/root');
     expect(pane.textContent).toContain('child-session');
     expect(pane.textContent).toContain('/sessions/child-session.jsonl');
     expect(pane.textContent).not.toContain('/sessions/root-session.jsonl');
-    expect(pane.textContent).not.toContain('$1.23');
+    expect(pane.textContent).toContain('28% · $1.23');
+    const usage = await openUsage(pane);
+    expect(usage.textContent).toContain('30 tok');
+    sessionRegistry.updateMeta('child-session', { gitBranch: null, contextUsage: { percent: 65, contextWindow: 20_000 }, lifetimeCostUsd: 3 });
+    await tick();
+    expect(pane.textContent).toContain('65% · $3.00');
+    expect(usage.textContent).not.toContain('30 tok');
+    expect(usage.textContent).toContain('13,000 of 20,000 tokens');
   });
 
   it('shows connection, runtime, git branch, and the advertised release', async () => {
@@ -197,7 +249,7 @@ describe('Session pane details', () => {
     const releaseUrl = 'https://example.com/releases/latest';
     vi.spyOn(updateStore, 'showMarker', 'get').mockReturnValue(true);
     vi.spyOn(updateStore, 'status', 'get').mockReturnValue({ currentVersion: '1.0.0', latestVersion: '1.1.0', releaseUrl });
-    const pane = await renderPane({ details: true });
+    const pane = await renderPane();
 
     for (const label of ['Connected', 'Streaming', 'Compacting…', 'main', 'Running 1.0.0', 'Available 1.1.0']) {
       expect(pane.textContent).toContain(label);
@@ -212,10 +264,10 @@ describe('Session pane details', () => {
     const call = vi.spyOn(voiceCallStore, 'startCall').mockImplementation(async () => {
       exitedBeforeStart = onExit.mock.calls.length > 0;
     });
-    const pane = await renderPane({ details: true, onExit });
+    const pane = await renderPane(onExit);
 
     pane.querySelector<HTMLButtonElement>('button[aria-label="Start voice call"]')!.click();
-    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('root-session'));
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('root'));
     expect(exitedBeforeStart).toBe(true);
   });
 
@@ -225,9 +277,9 @@ describe('Session pane details', () => {
     openChildView();
     sessionRegistry.viewedConversation!.workspacePath = '/workspace/child-workspace';
     sessionRegistry.viewedConversation!.cwd = '/workspace/child-runtime';
-    const pane = await renderPane({ details: true });
+    const pane = await renderPane();
 
-    expect(pane.textContent).not.toContain('Voice call');
+    expect(pane.textContent).not.toContain('voice call');
     [...pane.querySelectorAll('button')].find((button) => button.textContent?.includes('Edit AGENTS.md'))!.click();
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/child-workspace'));
   });
@@ -239,7 +291,7 @@ describe('Session pane run settings', () => {
     openChildView();
     const refresh = Promise.withResolvers<PimoteResponse>();
     const cached = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type !== 'subagent_get_available_models') {
         return { id: 'other', success: false };
       }
@@ -261,6 +313,23 @@ describe('Session pane run settings', () => {
     refresh.resolve({ id: 'refresh', success: true, data: { models: [cached, { provider: 'anthropic', id: 'sonnet', name: 'Claude Sonnet' }] } });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Claude Sonnet'));
     expect(document.body.textContent).not.toContain('Claude Opus');
+    document.querySelector<HTMLElement>('[role="menuitem"]')!.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_model', modelId: 'sonnet', path: ['worker'] })));
+  });
+
+  it('changes thinking for the selected child without changing the root', async () => {
+    openChildView();
+    sessionRegistry.viewedConversation!.availableThinkingLevels = ['off', 'high'];
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'thinking', success: true, data: { level: 'high' } });
+    const pane = await renderPane();
+    const trigger = [...pane.querySelectorAll('button')].find((button) => button.textContent?.includes('Thinking'))!;
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector('[role="menuitemradio"]')).not.toBeNull());
+    const high = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent?.includes('High'))!;
+    high.click();
+    await vi.waitFor(() => expect(sessionRegistry.viewedConversation!.thinkingLevel).toBe('high'));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_thinking_level', level: 'high', path: ['worker'] }));
+    expect(sessionRegistry.viewed!.thinkingLevel).toBe('off');
   });
 
   it('shows the viewed model, thinking level, and context usage in the compact settings', async () => {
@@ -271,19 +340,21 @@ describe('Session pane run settings', () => {
     session.lifetimeCostUsd = 1.23;
     const pane = await renderPane();
 
-    for (const label of ['Run settings', 'Claude Opus', 'High', '42%', '84k / 200k']) {
+    for (const label of ['Run settings', 'Claude Opus', 'High', '42% · $1.23']) {
       expect(pane.textContent).toContain(label);
     }
-    expect(pane.querySelector('[role="progressbar"][aria-label="Context window usage"]')?.getAttribute('aria-valuenow')).toBe('42');
-    expect(pane.textContent).not.toContain('$1.23');
+    const usage = await openUsage(pane);
+    expect(usage.textContent).toContain('84,000 of 200,000 tokens');
+    expect(usage.querySelector('[role="progressbar"][aria-label="Context window usage"]')?.getAttribute('aria-valuenow')).toBe('42');
   });
 
   it('shows the context window without implying that unknown usage is zero', async () => {
     sessionRegistry.viewed!.contextUsage = { percent: null, contextWindow: 200_000 };
     const pane = await renderPane();
 
-    expect(pane.textContent).toContain('200k');
-    expect(pane.textContent).not.toContain('0%');
-    expect(pane.querySelector('[role="progressbar"]')).toBeNull();
+    const usage = await openUsage(pane);
+    expect(usage.textContent).toContain('200,000 tokens');
+    expect(usage.textContent).not.toContain('0%');
+    expect(usage.querySelector('[role="progressbar"]')).toBeNull();
   });
 });

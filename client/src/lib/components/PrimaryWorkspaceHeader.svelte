@@ -37,6 +37,8 @@
   } = $props();
   const name = $derived(workspace.persona?.name ?? workspace.name);
   const iconKind = $derived(workspaceIconKind(workspace));
+  const showOpen = $derived(!contextOnly && !searching && workspace.openSessionCount);
+  const openUsers = $derived(openUsersLabel(workspace.openUsers));
   let rowActions: ActionMenu;
   const hasChips = $derived(workspace.archived || workspace.missing || workspace.hub?.representation === 'worktree' || workspace.tags.length);
 </script>
@@ -46,35 +48,38 @@
   <div
     role="presentation"
     onclick={toggle}
-    class="hover:bg-accent/60 relative flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left select-none max-md:gap-1.5 max-md:px-0.5 max-md:py-2"
+    class="hover:bg-accent/60 flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-lg px-1 py-1.5 text-left select-none max-md:min-h-11"
   >
     <div class="min-w-0 flex-1">
       <button
         {...control}
         type="button"
-        class="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-left text-sm max-md:gap-1.5 max-md:text-[15px]"
+        class="flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-sm max-md:text-[15px]"
         title={workspace.missing ? 'Open — its source will create this workspace' : workspace.path}
         aria-expanded={workspace.missing ? undefined : expanded}
         data-home-result={contextOnly ? undefined : true}
       >
         <ChevronRight class="text-muted-foreground size-4 shrink-0 {expanded ? 'rotate-90' : ''}" />
         <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
-        <span class="min-w-0 leading-5 wrap-anywhere">
-          <span class="font-semibold" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
-          {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning ml-1 inline size-3 align-baseline" />{/if}
-        </span>
-        <span class="flex-1"></span>
-        {#if !expanded && count}
-          <span class="bg-status-active/10 text-status-active shrink-0 rounded px-1.5 py-0.5 text-[11px]">{count} task{count === 1 ? '' : 's'}</span>
-        {/if}
-        {#if !contextOnly && !searching && workspace.openSessionCount}
-          <span class="text-muted-foreground max-w-36 truncate text-xs font-normal max-md:hidden">{openUsersLabel(workspace.openUsers)}</span>
-          <span class="text-muted-foreground shrink-0 text-xs font-normal" title="{workspace.openSessionCount} open sessions in this checkout">
-            {workspace.openSessionCount} open
+        <span class="min-w-0 flex-1">
+          <span class="block leading-5 wrap-anywhere">
+            <span class="font-semibold" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
+            {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning ml-1 inline size-3 align-baseline" />{/if}
           </span>
-        {/if}
+          {#if (!expanded && count) || showOpen}
+            <span class="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs">
+              {#if !expanded && count}
+                <span class="bg-status-active/10 text-status-active rounded px-1 text-[11px]">{count} task{count === 1 ? '' : 's'}</span>
+              {/if}
+              {#if showOpen}
+                <span title="{workspace.openSessionCount} open sessions in this checkout">{workspace.openSessionCount} open</span>
+                <span class="min-w-0 flex-1 truncate" title={openUsers}>{openUsers}</span>
+              {/if}
+            </span>
+          {/if}
+        </span>
       </button>
-      <div class="ml-[52px] max-md:ml-11">
+      <div class="ml-11 max-md:ml-12">
         {#if workspace.nature === 'persona' && workspace.persona?.description}
           <span class="text-muted-foreground mt-0.5 block text-xs wrap-anywhere" class:truncate={!expanded}>{workspace.persona.description}</span>
         {/if}
@@ -116,7 +121,7 @@
   {#if !workspace.missing && !workspace.archived}
     <NewSessionButton {name} onclick={startSession} />
   {/if}
-  <ActionMenu class="max-md:w-[10%] max-md:max-w-11" bind:this={rowActions} label="Manage {name}" {items} bind:visible={menuVisible} />
+  <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Manage {name}" {items} bind:visible={menuVisible} />
 </div>
 
 <style>

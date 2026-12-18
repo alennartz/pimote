@@ -69,7 +69,7 @@ export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, 
       hint: session.phase && phases[session.phase],
       title: session.name?.trim() || session.firstMessage.trim() || session.sessionId,
       detail: session.taskArchived
-        ? `${session.workspaceName} · Archived task · Show on Home`
+        ? `${session.workspaceName} · Archived task · Show in Workspaces`
         : session.archived
           ? `${session.workspaceName} · Archived · Unarchive & resume`
           : session.workspaceName,
@@ -82,7 +82,14 @@ export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, 
     rows.push({ kind: 'app', app, key: `app:${app.slug}`, heading: 'Apps', title: app.title, detail: app.slug });
   }
   for (const task of snapshot.archivedTasks) {
-    rows.push({ kind: 'archived', task, key: `archived:${task.id}`, heading: 'Archived tasks', title: task.name, detail: `${task.primary.split('/').at(-1)} · Show on Home` });
+    rows.push({
+      kind: 'archived',
+      task,
+      key: `archived:${task.id}`,
+      heading: 'Archived tasks',
+      title: task.name,
+      detail: `${task.primary.split('/').at(-1)} · Show in Workspaces`,
+    });
   }
   return rows;
 }

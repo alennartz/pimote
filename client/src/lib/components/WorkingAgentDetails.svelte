@@ -7,7 +7,7 @@
   import { gitLabel } from '#lib/change-history/git-label.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
-  import { sessionRegistry, type PerSessionState } from '#lib/stores/session-registry.svelte.js';
+  import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
   import { formatCacheHitRate, usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import type { Entry } from './rotation-view.js';
@@ -15,7 +15,6 @@
   let { entry, node, conversation, sidebar, compact }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState; sidebar: boolean; compact: boolean } = $props();
   const rootId = $derived(entry.id);
   const childId = $derived(node?.sessionId);
-  const root = $derived(sessionRegistry.subagentRoots[rootId]);
   const cwd = $derived(node?.cwd ?? conversation?.cwd ?? conversation?.workspacePath);
   const model = $derived(conversation?.model?.name ?? node?.model);
   const thinking = $derived(conversation?.thinkingLevel ?? node?.thinkingLevel);
@@ -67,12 +66,6 @@
     {/if}
     {#if cwd}<span class="fact" title={cwd}><Folder /><span class="truncate">{cwd}</span></span>{/if}
     {#if !node && participants.length > 1}<span class="fact"><Users /><span class="truncate">{participants.join(', ')}</span></span>{/if}
-    {#if !node && root?.nodes.length}
-      <span class="fact">
-        <Users />{root.nodes.length}
-        {root.nodes.length === 1 ? 'subagent' : 'subagents'}
-      </span>
-    {/if}
     {#if branch || files}
       <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Session changes'}</span></span>
       <span title={files ? `Recorded file changes since the session baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">{files}</span>

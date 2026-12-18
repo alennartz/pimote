@@ -3,12 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { formatForDisplay } from '@tanstack/svelte-hotkeys';
 import { onRotationLauncherRequest } from '#lib/launcher/rotation-launcher.js';
+import '#lib/nav.js';
 import type { PimoteEvent, RotationRow, SubagentNodeSnapshot } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { domRect } from '../../test/dom-fixtures.js';
 import RotationIdle from './RotationIdle.svelte';
+
+vi.mock('$app/state', () => ({ page: { route: { id: '/sessions' }, params: {} }, navigating: { to: null } }));
 
 const root = 'session';
 const row: RotationRow = { sessionId: root, workspacePath: '/app', phase: 'working', since: Date.now(), revision: '1' };
@@ -24,6 +27,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await unmount(component);
+  sessionRegistry.adoptHomeRoute();
   sessionRegistry.clearSubagentRoot(root);
   sessionRegistry.removeSession(root);
   connection.status = 'disconnected';
@@ -95,7 +99,7 @@ it('moves Open next out of mobile navigation and shows queue counts when work st
   await tick();
 
   const navigation = document.querySelector('[data-mobile-session-navigation]')!;
-  expect(navigation.querySelector('[aria-label="Back to dashboard"]')).not.toBeNull();
+  expect(navigation.querySelector('[aria-label="Back to workspaces"]')).not.toBeNull();
   expect(navigation.textContent).not.toContain('Open next');
   expect(document.querySelector('dl')?.textContent).toMatch(/Waiting\s*1\s*Done\s*0\s*Drafts\s*0/);
   const select = vi.spyOn(rotation, 'select').mockImplementation(() => {});
@@ -303,6 +307,57 @@ function runningChild(name: string): SubagentNodeSnapshot {
   };
 }
 
+it('inspects all registered descendants without leaving Live, and opens the chosen nested chat only on request', async () => {
+  expect(document.querySelector('article [aria-haspopup="dialog"]')).toBeNull();
+  const parent = { ...runningChild('tests'), hasSubgroup: true };
+  const nested = { ...runningChild('audit'), path: ['tests', 'audit'], state: 'idle' as const };
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [parent, nested] });
+  await tick();
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="All 2 subagents for Checkout"]')!;
+  trigger.focus();
+  trigger.click();
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true));
+  expect(sessionRegistry.canAutoAdvance()).toBe(false);
+  expect(document.querySelector('[aria-label="Inspect tests/audit"]')).not.toBeNull();
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(sessionRegistry.canAutoAdvance()).toBe(true);
+
+  trigger.click();
+  await tick();
+  document.querySelector<HTMLButtonElement>('[aria-label="Inspect tests/audit"]')!.click();
+  await tick();
+  expect(sessionRegistry.viewedSessionId).toBeNull();
+  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view' }));
+  document.querySelector<HTMLButtonElement>('[aria-label="Open tests/audit chat"]')!.click();
+  await tick();
+  expect(sessionRegistry.viewedSessionId).toBe(root);
+  expect(connection.send).toHaveBeenCalledWith({ type: 'subagent_open_view', sessionId: root, path: nested.path });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it('keeps the mobile tree open when the last agent settles and can return to the root instead of a previous child', async () => {
+  await unmount(component);
+  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+  const node = runningChild('review');
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node] });
+  sessionRegistry.selectSubagentView(root, node.path);
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  document.querySelector<HTMLButtonElement>('[aria-label="1 subagent for Checkout"]')!.click();
+  await tick();
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes: [{ ...node, state: 'idle' }] });
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };
+  await tick();
+  expect(document.querySelector('[aria-label="Open Checkout"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Inspect review"]')).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('[aria-label="Show root session"]')!.click();
+  await tick();
+  expect(sessionRegistry.viewedSessionId).toBe(root);
+  expect(sessionRegistry.getSelectedSubagentPath(root)).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
 it('traces live mentions only between visible teammates and clears them when a tile is replaced', async () => {
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(272);
@@ -386,7 +441,7 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes });
   await tick();
   expect(chips()).toHaveLength(2);
-  expect(document.querySelector('[aria-label="1 subagent"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="All 3 subagents for Checkout"]')).not.toBeNull();
 
   await unmount(component);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(380);
@@ -419,7 +474,7 @@ it('fills spare Live space with failures then recently idle agents without crowd
   await settle(2, trace);
   expect(visible()).toEqual(['tests', 'review', 'mobile']);
   expect(document.querySelector('[data-member="mobile"]')?.textContent).toMatch(/Errored.*Emulator disconnected/s);
-  expect(document.querySelector('header')?.textContent).toContain('2 active subagents');
+  expect(document.body.textContent).toContain('2 active subagents');
   expect(document.body.textContent).toMatch(/6\s+subagents/);
   expect(document.body.textContent).not.toContain('unread');
   await settle(3, mobile);
@@ -473,7 +528,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node, nested] });
   await tick();
   expect(document.querySelectorAll('article')).toHaveLength(1);
-  expect(document.querySelector('article [aria-label="2 subagents"]')).not.toBeNull();
+  expect(document.querySelector('article [aria-label="All 2 subagents for Checkout"]')).not.toBeNull();
   expect(connection.send).not.toHaveBeenCalled();
 
   await unmount(component);
@@ -540,7 +595,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   expect(child()).toBeNull();
   rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };
   await tick();
-  expect(document.querySelector('article [aria-label="1 subagent"]')).not.toBeNull();
+  expect(document.querySelector('article [aria-label="All 2 subagents for Checkout"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="Open Checkout"]')).not.toBeNull();
   expect(document.body.textContent).not.toContain('Review refunds');
 });

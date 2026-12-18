@@ -72,6 +72,14 @@ it('projects live, replayed and paged messages alike without rewriting tool or e
   expect(message.content[0].text).toBe('[plot](/s/report)');
 });
 
+it('routes quote checks by root and keeps history and file references opaque', () => {
+  const quote = { historyId: 'checkout', revision: { through: 4, digest: 'a'.repeat(64) }, from: 2, to: 4, repoId: 'repository', fileKey: 'file' };
+  const command = { type: 'check_change_quotes' as const, sessionId: id('root'), quotes: [quote] };
+  expect(toOrigin(destination(command), command)).toEqual({ ...command, sessionId: 'root' });
+  const response = { success: true, data: { stale: [0] } };
+  expect(projectReply(origin, command, response)).toEqual(response);
+});
+
 it('keeps child identity guarded across presentation updates, runtime replacement and commands', () => {
   const previous: SubagentPresentation = { ...card, data: { operation: 'await', parameters: {}, result: { statuses: [] } } };
   const ops = diffPresentation(previous, card);

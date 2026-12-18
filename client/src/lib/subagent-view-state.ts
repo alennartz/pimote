@@ -68,32 +68,9 @@ export interface SubagentPanelSnapshot {
 type WirePanelSnapshot = Pick<WireSubagentSnapshot, 'nodes'>;
 type PanelSnapshotInput = SubagentPanelSnapshot | WirePanelSnapshot;
 
-export type SubagentSelectedView =
-  | { readonly kind: 'root' }
-  | {
-      readonly kind: 'child';
-      readonly path: AgentPath;
-      readonly incarnation?: string;
-    };
-
-export interface SubagentViewNotice {
-  readonly path: AgentPath;
-  readonly reason: 'teardown' | 'unavailable';
-}
-
-export interface SubagentTeardownConfirmation {
-  readonly path: AgentPath;
-  readonly incarnation?: string;
-}
-
 export interface SubagentPanelState {
   readonly inspectedPath: AgentPath | null;
   readonly openChildPaths: ReadonlyArray<AgentPath>;
-  readonly selectedView: SubagentSelectedView;
-  readonly panelPresentation: 'sidebar' | 'drawer';
-  readonly panelOpen: boolean;
-  readonly notice: SubagentViewNotice | null;
-  readonly teardownConfirmation: SubagentTeardownConfirmation | null;
 }
 
 export interface SubagentPanelRow {
@@ -109,41 +86,8 @@ export interface SubagentPanelRow {
   readonly openAction: 'open' | 'show';
 }
 
-export type SubagentPanelAction =
-  | { readonly type: 'inspect'; readonly path: AgentPath }
-  | {
-      readonly type: 'open_child_view';
-      readonly path: AgentPath;
-      readonly incarnation?: string;
-    }
-  | { readonly type: 'close_child_view' }
-  | { readonly type: 'view_closed'; readonly path: AgentPath; readonly reason: 'teardown' | 'unavailable' }
-  | { readonly type: 'dismiss_notice' }
-  | { readonly type: 'set_viewport_width'; readonly width: number }
-  | { readonly type: 'toggle_panel' }
-  | { readonly type: 'close_panel' };
-
-export type SubagentTeardownAction =
-  | {
-      readonly type: 'request_teardown';
-      readonly target: 'selected_view' | 'inspected';
-      readonly incarnation?: string;
-    }
-  | { readonly type: 'cancel_teardown' }
-  | { readonly type: 'confirm_teardown' };
-
-export interface SubagentTeardownTransition {
-  readonly state: SubagentPanelState;
-  readonly request?: {
-    readonly path: AgentPath;
-    readonly incarnation?: string;
-  };
-}
-
 /** Writable form of a readonly object type, for stepwise construction. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-
-const PANEL_DRAWER_BREAKPOINT = 768;
 
 function copyPath(path: AgentPath): AgentPath {
   return Object.freeze([...path]);
@@ -151,145 +95,6 @@ function copyPath(path: AgentPath): AgentPath {
 
 function samePath(left: AgentPath | null | undefined, right: AgentPath | null | undefined): boolean {
   return left !== null && left !== undefined && right !== null && right !== undefined && left.length === right.length && left.every((part, index) => part === right[index]);
-}
-
-function isPathPrefix(prefix: AgentPath, path: AgentPath): boolean {
-  return prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
-}
-
-function withoutPath(paths: ReadonlyArray<AgentPath>, target: AgentPath, removeDescendants = false): ReadonlyArray<AgentPath> {
-  return Object.freeze(paths.flatMap((path) => (!samePath(path, target) && (!removeDescendants || !isPathPrefix(target, path)) ? [copyPath(path)] : [])));
-}
-
-function withPath(paths: ReadonlyArray<AgentPath>, target: AgentPath): ReadonlyArray<AgentPath> {
-  if (paths.some((path) => samePath(path, target))) {
-    return Object.freeze(paths.map(copyPath));
-  }
-  return Object.freeze([...paths.map(copyPath), copyPath(target)]);
-}
-
-export function panelPresentationForWidth(width: number): SubagentPanelState['panelPresentation'] {
-  return Number.isFinite(width) && width < PANEL_DRAWER_BREAKPOINT ? 'drawer' : 'sidebar';
-}
-
-function panelForWidth(state: SubagentPanelState, width: number): Pick<SubagentPanelState, 'panelPresentation' | 'panelOpen'> {
-  if (panelPresentationForWidth(width) === 'drawer') {
-    return { panelPresentation: 'drawer', panelOpen: false };
-  }
-  return { panelPresentation: 'sidebar', panelOpen: true };
-}
-
-function selectedPath(state: SubagentPanelState): AgentPath | null {
-  return state.selectedView.kind === 'child' ? state.selectedView.path : null;
-}
-
-/** Request confirmation or emit a teardown request without changing runtime ownership. */
-export function reduceSubagentTeardown(state: SubagentPanelState, action: SubagentTeardownAction): SubagentTeardownTransition {
-  if (action.type === 'cancel_teardown') {
-    return { state: { ...state, teardownConfirmation: null } };
-  }
-
-  if (action.type === 'confirm_teardown') {
-    const confirmation = state.teardownConfirmation;
-    if (!confirmation) {
-      return { state };
-    }
-    const request: Mutable<NonNullable<SubagentTeardownTransition['request']>> = {
-      path: copyPath(confirmation.path),
-    };
-    if (confirmation.incarnation !== undefined) {
-      request.incarnation = confirmation.incarnation;
-    }
-    return {
-      state: { ...state, teardownConfirmation: null },
-      request,
-    };
-  }
-
-  const path = action.target === 'selected_view' ? selectedPath(state) : state.inspectedPath;
-  if (!path || path.length === 0) {
-    return { state };
-  }
-
-  const selected = state.selectedView.kind === 'child' && samePath(state.selectedView.path, path) ? state.selectedView : undefined;
-  const confirmation: SubagentTeardownConfirmation = {
-    path: copyPath(path),
-    ...(action.incarnation !== undefined ? { incarnation: action.incarnation } : selected?.incarnation !== undefined ? { incarnation: selected.incarnation } : {}),
-  };
-  return { state: { ...state, teardownConfirmation: confirmation } };
-}
-
-/** Reduce explicit panel actions without changing child runtime ownership. */
-export function reduceSubagentPanelState(state: SubagentPanelState, action: SubagentPanelAction): SubagentPanelState {
-  switch (action.type) {
-    case 'inspect':
-      return { ...state, inspectedPath: copyPath(action.path) };
-
-    case 'open_child_view': {
-      if (action.path.length === 0) {
-        return state;
-      }
-      const openChildPaths = withPath(state.openChildPaths, action.path);
-      const selectedView: Mutable<Extract<SubagentSelectedView, { kind: 'child' }>> = {
-        kind: 'child',
-        path: copyPath(action.path),
-      };
-      if (action.incarnation !== undefined) {
-        selectedView.incarnation = action.incarnation;
-      }
-      return {
-        ...state,
-        openChildPaths,
-        selectedView,
-        panelOpen: state.panelPresentation === 'drawer' ? false : state.panelOpen,
-      };
-    }
-
-    case 'close_child_view': {
-      const selected = selectedPath(state);
-      if (!selected) {
-        return state;
-      }
-      return {
-        ...state,
-        openChildPaths: withoutPath(state.openChildPaths, selected),
-        selectedView: { kind: 'root' },
-      };
-    }
-
-    case 'view_closed': {
-      const selected = selectedPath(state);
-      const removeDescendants = action.reason === 'teardown';
-      const openChildPaths = withoutPath(state.openChildPaths, action.path, removeDescendants);
-      const closesSelection = selected !== null && (samePath(action.path, selected) || (removeDescendants && isPathPrefix(action.path, selected)));
-      return {
-        ...state,
-        openChildPaths,
-        selectedView: closesSelection ? { kind: 'root' } : state.selectedView,
-        notice: { path: copyPath(action.path), reason: action.reason },
-        teardownConfirmation:
-          state.teardownConfirmation &&
-          (samePath(action.path, state.teardownConfirmation.path) || (removeDescendants && isPathPrefix(action.path, state.teardownConfirmation.path)))
-            ? null
-            : state.teardownConfirmation,
-      };
-    }
-
-    case 'dismiss_notice':
-      return { ...state, notice: null };
-
-    case 'set_viewport_width':
-      return { ...state, ...panelForWidth(state, action.width) };
-
-    case 'toggle_panel':
-      return { ...state, panelOpen: !state.panelOpen };
-
-    case 'close_panel':
-      return { ...state, panelOpen: false };
-
-    default:
-      return state;
-  }
 }
 
 interface WireNodeProjection {

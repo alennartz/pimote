@@ -89,22 +89,30 @@ export default async function ({ turn, browser, capture }) {
   await browser('wait', 'button[title="Send"]');
   await click('Dismiss download notification');
   await capture('chat');
-  await click('Session');
+  await click('Session actions');
   await waitForText(report);
   if ((await browser('snapshot', '-i')).includes('textbox "Message"')) {
-    throw new Error('The background composer is still exposed while the Session pane is open.');
+    throw new Error('The background composer is still exposed while Session actions is open.');
   }
-  await capture('root');
+  await capture('actions');
+  await click('Back to chat');
+  await browser('wait', '--fn', '!document.querySelector(\'[role="dialog"]\')');
+  await click('Team board');
+  await browser('wait', 'button[aria-label="Switch team"]');
+  await capture('board');
+  await click('Agents');
   await click('Inspect scout');
-  await browser('wait', 'section[aria-label="Activity"]');
+  await browser('wait', 'section[aria-label="Selected subagent details"]');
   await capture('scout-inspector');
-  await browser('click', '[role="dialog"] button:text-is("Session")');
   await click('Open scout chat');
+  await browser('wait', 'button[aria-label="Close child view"]');
   await waitForText(children[0].reply);
-  await click('Session');
+  await click('Team board');
+  await browser('wait', 'button[aria-label="Switch team"]');
+  await click('Agents');
   await browser('wait', 'button[aria-label="Return to scout chat"][aria-current="page"]');
   await browser('press', 'Escape');
-  await browser('wait', 'button[aria-label="Session"]:focus');
-  await click('Session');
-  await browser('wait', 'button[aria-label="Return to scout chat"][aria-current="page"]');
+  await browser('wait', 'button[aria-label="Switch team"]');
+  await browser('press', 'Escape');
+  await browser('wait', 'button[aria-label="Team board"]:focus');
 }

@@ -7,19 +7,24 @@ function isPreviewData(data: unknown): data is GetChangeHistoryPreviewResponseDa
   return isObject(data) && 'preview' in data && (data.preview === null || (isObject(data.preview) && 'repositories' in data.preview && Array.isArray(data.preview.repositories)));
 }
 
+export function fileCount({ counts }: ChangeHistoryBranchPreview['repositories'][number]) {
+  return counts ? counts.addedFiles + counts.modifiedFiles + counts.deletedFiles + counts.renamedFiles : 0;
+}
+
 /** Read once while visible; coalesce invalidations received during the read. */
-export function watchBranchPreview(target: () => { sessionId: string; childSessionId?: string; details?: boolean }, visible: () => boolean) {
+export function watchBranchPreview(target: () => { sessionId: string; childSessionId?: string; details?: boolean } | null, visible: () => boolean = () => true) {
   let preview = $state.raw<ChangeHistoryBranchPreview | null>();
   let message = $state<string | null>(null);
 
   $effect(() => {
-    const request = target();
+    const scope = target();
     preview = undefined;
     message = null;
-    if (connection.status !== 'connected') {
+    if (!scope || connection.status !== 'connected') {
       return;
     }
 
+    const request = { type: 'get_change_history_preview' as const, ...scope };
     let active = true;
     let pending = false;
     let invalidated = false;
@@ -46,7 +51,7 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
         invalidated = false;
         message = null;
         try {
-          const result = await connection.send({ type: 'get_change_history_preview', ...request });
+          const result = await connection.send(request);
           if (!result.success) {
             throw new Error(result.error ?? 'Session changes are unavailable.');
           }

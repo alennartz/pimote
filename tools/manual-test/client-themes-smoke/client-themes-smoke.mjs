@@ -90,20 +90,8 @@ async function openAppearance(browser) {
   if (!dialogReady) {
     throw new Error('Settings dialog did not open');
   }
-  const tabReady = await waitFor(
-    () =>
-      browser.evalBrowser(`(() => {
-        const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((entry) => (entry.textContent ?? '').trim() === 'Appearance');
-        if (!tab) return false;
-        tab.click();
-        return true;
-      })()`),
-    5000,
-  );
-  if (!tabReady) {
-    throw new Error('Appearance tab did not render');
-  }
-  const themesReady = await waitFor(() => browser.evalBrowser(`document.querySelectorAll('[role="option"]').length >= 9`), 12_000);
+  await browser.browser(['click', 'button[aria-label="User"]']);
+  const themesReady = await waitFor(() => browser.evalBrowser(`document.querySelectorAll('[aria-label="Themes"] button').length >= 9`), 12_000);
   if (!themesReady) {
     throw new Error('Theme catalog did not render');
   }
@@ -112,7 +100,7 @@ async function openAppearance(browser) {
 
 async function clickTheme(browser, label) {
   const clicked = await browser.evalBrowser(`(() => {
-    const option = document.querySelector('[role="option"][aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']');
+    const option = document.querySelector('[aria-label="Themes"] button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']');
     option?.click();
     return Boolean(option);
   })()`);
@@ -137,10 +125,10 @@ async function clickButtonByText(browser, text) {
 
 async function appearanceState(browser) {
   return browser.evalBrowser(`(() => {
-    const selected = Array.from(document.querySelectorAll('[role="option"][aria-selected="true"]')).map((entry) => entry.getAttribute('aria-label'));
+    const selected = Array.from(document.querySelectorAll('[aria-label="Themes"] button[aria-pressed="true"]')).map((entry) => entry.getAttribute('aria-label'));
     const status = document.querySelector('[role="status"]')?.textContent?.trim() ?? '';
-    const save = Array.from(document.querySelectorAll('button')).find((button) => (button.textContent ?? '').trim() === 'Save theme');
-    const selectedCard = document.querySelector('[role="option"][aria-selected="true"] .theme-preview');
+    const save = Array.from(document.querySelectorAll('button')).find((button) => (button.textContent ?? '').trim() === 'Save');
+    const selectedCard = document.querySelector('[aria-label="Themes"] button[aria-pressed="true"] .theme-preview');
     return {
       selected,
       status,
@@ -291,7 +279,7 @@ async function main() {
     await openAppearance(browserA);
     await clickTheme(browserA, 'Pimote Light');
     await browserA.resetSent();
-    await clickButtonByText(browserA, 'Save theme');
+    await clickButtonByText(browserA, 'Save');
     state = await appearanceState(browserA);
     const saveMessages = await browserA.sentSince(`m.type === 'set_theme'`);
     assert(
@@ -304,7 +292,7 @@ async function main() {
     assert(state.bg.toLowerCase() === lightTheme.ui.background.toLowerCase(), 'desktop Save keeps the previewed palette active');
     await browserA.browser(['screenshot', join(shotsDir, 'desktop-saved.png')]);
 
-    section('C — same-user propagation and mobile Close/Save');
+    section('C — same-user propagation and mobile Back/Save');
     await setViewport(browserB, 390, 840);
     await prepareBrowser(browserB, baseUrl);
     await browserB.installSocketProbe();
@@ -320,17 +308,12 @@ async function main() {
     assert(state.selected.includes('Pimote Dark'), 'mobile selection marks the chosen card');
     assert(state.status.includes('Previewing Pimote Dark'), 'mobile selection reports an unsaved preview');
     assert(state.bg.toLowerCase() === darkTheme.ui.background.toLowerCase(), 'mobile local preview applies a dark UI palette');
-    const mobileClose = await browserB.evalBrowser(`(() => {
-      const button = document.querySelector('button[aria-label="Close editor"]');
-      button?.click();
-      return Boolean(button);
-    })()`);
-    assert(mobileClose === true, 'mobile Close control is present');
-    await browserB.wait(800);
+    await clickButtonByText(browserB, 'Settings');
+    await clickButtonByText(browserB, 'Done');
     const closed = await browserB.evalBrowser(`!document.querySelector('[role="dialog"]')`);
-    assert(closed === true, 'mobile Close closes the settings dialog');
+    assert(closed === true, 'mobile Done closes the settings dialog');
     const afterClose = await rootState(browserB);
-    assert(afterClose.bg.toLowerCase() === lightTheme.ui.background.toLowerCase(), 'mobile Close cancels the unsaved dark preview');
+    assert(afterClose.bg.toLowerCase() === lightTheme.ui.background.toLowerCase(), 'mobile Back cancels the unsaved dark preview');
 
     await openAppearance(browserB);
     state = await appearanceState(browserB);
@@ -341,7 +324,8 @@ async function main() {
     assert(state.bg.toLowerCase() === defaultTheme.ui.background.toLowerCase(), 'Follow server default resolves the configured Dracula palette');
     await browserB.resetSent();
     await browserB.markSent();
-    await clickButtonByText(browserB, 'Save theme');
+    await clickButtonByText(browserB, 'Save');
+    await browserB.browser(['click', 'button[aria-label="User"]']);
     state = await appearanceState(browserB);
     const defaultSaveMessages = await browserB.sentSince(`m.type === 'set_theme'`);
     assert(

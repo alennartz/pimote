@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
+import type { ChangeQuoteRef, ChangeHistoryRepositoryComparison } from '../../shared/dist/index.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -45,6 +46,7 @@ interface TestCommand {
   repoId?: string;
   fileKey?: string;
   sessionFile?: string;
+  quotes?: ReadonlyArray<unknown>;
   known?: { through: number; digest: string };
   initialComparison?: { repoIds?: ReadonlyArray<string> };
 }
@@ -172,6 +174,34 @@ async function fixture() {
   const port = await server.start(0, '127.0.0.1');
   const socket = await openSocket(port);
   return { repo, member, outside, rootFile, childFile, recorder, profiles, metadata, metadataFile, openSessions, manager, socket, port };
+}
+
+async function quoteFixture() {
+  const data = await fixture();
+  const { socket, rootFile, repo, metadata, manager } = data;
+  const live = SessionManager.inMemory(repo, undefined, parseSessionEntries(await readFile(rootFile, 'utf8')));
+  const slot = { session: { sessionId: 'root', sessionFile: rootFile, sessionManager: live } };
+  await metadata.setArchived(rootFile, false);
+  Object.assign(manager, { getSession: (id: string) => (id === 'root' ? slot : undefined) });
+  const refs = async (historyId = 'root') => {
+    const response = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId, initialComparison: {} });
+    const { revision, comparison } = response.data;
+    const files = new Map<string, ChangeQuoteRef>();
+    for (const repo of comparison.repositories as ReadonlyArray<ChangeHistoryRepositoryComparison>) {
+      if (repo.kind === 'available') {
+        for (const file of repo.files) {
+          files.set(file.path, { historyId, revision, from: comparison.from, to: comparison.to, repoId: repo.checkoutId, fileKey: file.key });
+        }
+      }
+    }
+    return files;
+  };
+  const check = async (...quotes: Array<ChangeQuoteRef>) => {
+    const result = await request(socket, { type: 'check_change_quotes', sessionId: 'root', quotes });
+    expect(result.success).toBe(true);
+    return result.data.stale;
+  };
+  return { ...data, live, slot, refs, check };
 }
 
 beforeEach(async () => {
@@ -439,6 +469,83 @@ describe('unattached change-history requests', () => {
     ]) {
       expect((await request(socket, command)).success).toBe(false);
     }
+  }, 30_000);
+
+  it('accepts only current quotes from a live unarchived root and the exact history revision', async () => {
+    const { refs, check, repo, recorder, live, metadata, rootFile, manager, socket, openSessions } = await quoteFixture();
+    const capture = () => recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo });
+    await capture();
+    const quote = (await refs()).get('root.txt')!;
+    expect(
+      await check(
+        quote,
+        { ...quote, to: quote.to - 1 },
+        { ...quote, revision: { ...quote.revision, digest: '0'.repeat(64) } },
+        { ...quote, repoId: 'missing' },
+        { ...quote, fileKey: Buffer.from(JSON.stringify(['../child.jsonl', null])).toString('base64url') },
+        { ...quote, from: quote.to },
+        quote,
+      ),
+    ).toEqual([1, 2, 3, 4, 5]);
+    const malformed = await request(socket, { type: 'check_change_quotes', sessionId: 'root', quotes: [{ ...quote, path: '../child.jsonl' }] });
+    expect(malformed.success).toBe(false);
+    live.branch('old');
+    expect(await check((await refs()).get('root.txt')!)).toEqual([0]);
+    live.branch('current');
+    await capture();
+    const current = (await refs()).get('root.txt')!;
+    expect(await check(quote, current)).toEqual([0]);
+    await metadata.setArchived(rootFile, true);
+    expect(await check(current)).toEqual([0]);
+    await metadata.setArchived(rootFile, false);
+    Object.assign(manager, { getSession: () => undefined });
+    expect(await check(current)).toEqual([0]);
+    expect(openSessions).toEqual([]);
+  }, 30_000);
+
+  it('checks recorded text and both sides of moves and deletions without recapturing a working tree', async () => {
+    const { refs, check, repo, recorder } = await quoteFixture();
+    const capture = () => recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo });
+    const original = join(repo, 'root.txt');
+    const moved = join(repo, 'moved.txt');
+    const other = join(repo, 'other.txt');
+    const latest = join(repo, 'latest.txt');
+    await rename(original, moved);
+    await writeFile(moved, 'before\n');
+    await writeFile(other, 'new file\n');
+    await capture();
+    const files = await refs();
+    const renameQuote = files.get('moved.txt')!;
+    const added = files.get('other.txt')!;
+    await writeFile(latest, 'unrelated\n');
+    expect(await check(renameQuote, added)).toEqual([]);
+    await writeFile(original, 'recreated\n');
+    expect(await check(renameQuote, added)).toEqual([0]);
+    await rm(original);
+    await writeFile(other, 'replacement\n');
+    expect(await check(renameQuote, added)).toEqual([1]);
+    await rm(moved);
+    await capture();
+    const deleted = (await refs()).get('root.txt')!;
+    expect(await check(deleted)).toEqual([]);
+    await symlink('missing', original);
+    expect(await check(deleted)).toEqual([0]);
+    expect(await readFile(other, 'utf8')).toBe('replacement\n');
+    expect((await refs()).get('root.txt')).toEqual(deleted);
+  }, 30_000);
+
+  it('checks child checkout histories independently and honors live child branches', async () => {
+    const { refs, check, outside, slot, socket } = await quoteFixture();
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
+    const historyId = list.data.selection.historyId;
+    const root = (await refs()).get('root.txt')!;
+    const child = (await refs(historyId)).get('child.txt')!;
+    expect(await check(root, child, { ...child, historyId: 'root' })).toEqual([2]);
+    await writeFile(join(outside, 'child.txt'), 'drift\n');
+    expect(await check(root, child)).toEqual([1]);
+    await writeFile(join(outside, 'child.txt'), 'after\n');
+    Object.assign(slot, { subagentHost: { readViewBranch: () => [] } });
+    expect(await check((await refs(historyId)).get('child.txt')!)).toEqual([0]);
   }, 30_000);
 
   it('delivers fresh durable change notifications to unattached sockets', async () => {

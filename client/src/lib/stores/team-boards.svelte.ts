@@ -28,7 +28,7 @@ function isPost(value: unknown, boardId: string): value is SubagentBoardPost {
   );
 }
 
-/** A reader lives only while this board is on screen. Late pages cannot land on a replacement team. */
+/** Keep loaded pages with their team so returning to an older post doesn't require paging back again. */
 class BoardHistory {
   posts = $state.raw<ReadonlyArray<SubagentBoardPost>>([]);
   loading = $state(false);
@@ -92,7 +92,11 @@ export class TeamBoard {
   members = $state.raw<ReadonlyArray<string>>([]);
   latest = $state(0);
   seen = $state(0);
-  history = $state.raw<BoardHistory | null>(null);
+  readonly history = new BoardHistory(this);
+  private watching = false;
+  /** Null follows the latest post. Zero is the top of a thread the reader scrolled back through. */
+  scrollTop = $state<number | null>(null);
+  composing = $state(false);
   draft = $state('');
   posting = $state(false);
   postError = $state('');
@@ -118,6 +122,20 @@ export class TeamBoard {
     return !this.posting && this.remaining >= 0 && Boolean(this.draft.trim());
   }
 
+  memberName(member: string): string {
+    if (member === 'user') {
+      return 'You';
+    }
+    return member === 'parent' ? (this.parentPath.at(-1) ?? 'parent') : member;
+  }
+
+  authorPath(author: string): SubagentBoard['parentPath'] | null {
+    if (author === 'user' || !this.members.includes(author)) {
+      return null;
+    }
+    return author === 'parent' ? this.parentPath : [...this.parentPath, author];
+  }
+
   update(board: SubagentBoard): void {
     this.members = board.members;
     this.latest = Math.max(this.latest, board.latest);
@@ -125,16 +143,15 @@ export class TeamBoard {
 
   receive(post: SubagentBoardPost): void {
     this.latest = Math.max(this.latest, post.sequence);
-    this.history?.append(post);
+    if (this.watching) {
+      this.history.append(post);
+    }
   }
 
   watch(): () => void {
-    const history = new BoardHistory(this);
-    this.history = history;
+    this.watching = true;
     return () => {
-      if (history === this.history) {
-        this.history = null;
-      }
+      this.watching = false;
     };
   }
 
@@ -165,6 +182,7 @@ export class TeamBoard {
       this.receive(data.post);
       if (this.draft === message) {
         this.draft = '';
+        this.composing = false;
       }
     } catch (error) {
       this.postError = isConnectionLossError(error) ? 'Connection lost. Check the board before posting again.' : error instanceof Error ? error.message : String(error);

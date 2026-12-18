@@ -3,7 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteCommand, PimoteResponse, ThemeCatalogSnapshot, UserSessionsChangedEvent } from '@pimote/shared';
 import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
-import AppearanceSettings from './AppearanceSettings.svelte';
+import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
+import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
+import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+
+vi.mock('$app/state', () => ({ page: { state: {} } }));
+const rotation = vi.hoisted(() => ({ snapshot: { autoAdvance: false }, act: vi.fn(async () => true) }));
+vi.mock('../stores/rotation.svelte.js', () => ({ rotation }));
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -13,6 +19,7 @@ afterEach(async () => {
   }
   component = undefined;
   document.body.innerHTML = '';
+  await drainBodyScrollLockCleanup();
 });
 
 const snapshot: ThemeCatalogSnapshot = {
@@ -35,14 +42,17 @@ function button(name: RegExp): HTMLButtonElement {
   return found;
 }
 
-async function render(viewport: 'desktop' | 'mobile' = 'desktop') {
+async function render() {
   const send = vi.fn(async (command: PimoteCommand): Promise<PimoteResponse> => ({ id: '1', success: true, data: command.type === 'get_theme_catalog' ? snapshot : undefined }));
   const apply = vi.fn();
   const store = new ThemeStore({ user: 'alice', send, storage: { getItem: () => null, setItem: () => {} }, apply });
   await store.loadCatalog();
   const target = document.createElement('div');
   document.body.append(target);
-  component = mount(AppearanceSettings, { target, props: { store, viewport } });
+  const settings = new GlobalSettingsStore(async () => ({ id: '1', success: true, data: { files: [] } }));
+  component = mount(GlobalSettingsDialog, { target, props: { store: settings, themeStore: store } });
+  await settings.loadManifest();
+  button(/^User$/).click();
   await tick();
   return { store, send, apply };
 }
@@ -64,7 +74,7 @@ describe('Appearance settings', () => {
     const { store, send, apply } = await render();
     button(/Alice Custom/i).click();
     await tick();
-    expect(button(/Save theme/i).disabled).toBe(true);
+    expect(button(/^Save$/i).disabled).toBe(true);
     store.handleProfile(profile('pimote/light'));
     store.sessionAdoptionComplete = true;
     button(/Alice Custom/i).click();
@@ -74,7 +84,7 @@ describe('Appearance settings', () => {
     expect(status?.textContent).toMatch(/Alice Custom/i);
     expect(status?.textContent).toMatch(/other devices/i);
     expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'alice/custom' }));
-    expect(button(/Save theme/i).disabled).toBe(false);
+    expect(button(/^Save$/i).disabled).toBe(false);
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_theme' }));
     button(/^Cancel$/i).click();
     await tick();
@@ -87,26 +97,29 @@ describe('Appearance settings', () => {
     store.sessionAdoptionComplete = true;
     button(/Alice Custom/i).click();
     await tick();
-    button(/Save theme/i).click();
+    button(/^Save$/i).click();
     await tick();
     expect(send).toHaveBeenCalledWith({ type: 'set_theme', themeId: 'alice/custom' });
+    await vi.waitFor(() => expect(button(/^Save$/i).disabled).toBe(true));
     store.handleProfile(profile('alice/custom'));
     button(/Follow server default/i).click();
     await tick();
-    button(/Save theme/i).click();
+    button(/^Save$/i).click();
     await tick();
     expect(send).toHaveBeenCalledWith({ type: 'set_theme', themeId: null });
   });
 
-  it('cancels a preview when mobile settings close', async () => {
-    const { store, send, apply } = await render('mobile');
+  it('saves a theme and session preferences together without switching profile', async () => {
+    const { store, send } = await render();
     store.handleProfile(profile('pimote/light'));
     store.sessionAdoptionComplete = true;
     button(/Alice Custom/i).click();
     await tick();
-    button(/Close/i).click();
+    expect(document.querySelector<HTMLInputElement>('[aria-label="User name"]')!.disabled).toBe(true);
+    button(/Auto-advance/i).click();
     await tick();
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'pimote/light' }));
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_theme' }));
+    button(/^Save$/).click();
+    await vi.waitFor(() => expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'auto', enabled: true })));
+    expect(send).toHaveBeenCalledWith({ type: 'set_theme', themeId: 'alice/custom' });
   });
 });

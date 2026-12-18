@@ -2,14 +2,13 @@ export const APP_REGISTER_TOOL_SNIPPET = 'Register a durable web app on its own 
 
 export const APP_REGISTER_TOOL_GUIDELINES = [
   'For durable web applications that outlive the current session, use pimote_app_register instead of pimote_static_host.',
-  'For ephemeral HTML reports tied to the current session, use pimote_static_host instead of pimote_app_register.',
   'Before using pimote_app_register, read the Apps guide listed in the <pimote-docs> section.',
 ];
 
 export const APP_REGISTER_TOOL_DESCRIPTION = [
   'Persists a durable App backed by an HTTP or HTTPS origin, reconciles its Caddy route, and returns {app, sync}.',
   'Rejects an existing slug unless overwrite is true, blocks Pimote, Caddy, and metadata targets, and rejects non-root target paths.',
-  'Accepts an optional icon image URL that Pimote proxies same-origin for the Home tile.',
+  'Accepts an optional icon image URL that Pimote proxies same-origin for the App tile.',
   'When Caddy is unreachable, the App stays persisted with sync.status set to "error" and sync.error set to the failure message.',
 ].join(' ');
 

@@ -5,7 +5,7 @@
   import { watchBranchPreview } from './branch-preview.svelte.js';
   import * as Popover from '#lib/components/ui/popover/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { reviewHref } from './route.js';
+  import { previewReviewPath } from './route.js';
 
   interface Props {
     sessionId: string;
@@ -79,11 +79,7 @@
               </div>
             {/each}
           </div>
-          <a
-            class="text-primary mt-3 inline-block text-sm font-medium underline"
-            href={resolve(reviewHref(sessionId, preview.historyId, preview.repoIds).slice(1) as `change-history/${string}/${string}`)}
-            data-sveltekit-preload-data="off"
-          >
+          <a class="text-primary mt-3 inline-block text-sm font-medium underline" href={resolve(previewReviewPath(sessionId, preview))} data-sveltekit-preload-data="off">
             View session changes →
           </a>
         {/if}

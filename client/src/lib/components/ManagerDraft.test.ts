@@ -7,15 +7,16 @@ import { appsStore } from '#lib/stores/apps-store.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-import Dashboard from './Dashboard.svelte';
+import { managerDraft } from '#lib/home/manager-draft.svelte.js';
+import Home from '../../routes/+page.svelte';
 
 let destroy: (() => Promise<void>) | undefined;
 
-async function renderDashboard(): Promise<HTMLDivElement> {
+async function renderManagerDraft(): Promise<HTMLDivElement> {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(Dashboard, { target });
+  const component = mount(Home, { target });
   destroy = () => unmount(component);
   await tick();
   return target;
@@ -24,6 +25,8 @@ async function renderDashboard(): Promise<HTMLDivElement> {
 afterEach(async () => {
   await destroy?.();
   destroy = undefined;
+  managerDraft.text = '';
+  managerDraft.error = '';
   appsStore.reset();
   for (const sessionId of Object.keys(sessionRegistry.sessions)) {
     sessionRegistry.removeSession(sessionId);
@@ -38,21 +41,65 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-describe('Dashboard Manager', () => {
-  it('invites a fresh profile to get started without filling the search box', async () => {
+describe('Manager draft', () => {
+  it('invites a fresh profile to get started without filling the composer', async () => {
     connection.ready = true;
     connection.managerRoot = '/w/manager';
     connection.freshProfile = true;
-    const target = await renderDashboard();
-    const search = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Search or ask Manager"]')!;
-    expect(search.placeholder).toContain('how to get started');
-    expect(search.value).toBe('');
+    const target = await renderManagerDraft();
+    const composer = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Manager"]')!;
+    expect(composer.placeholder).toContain('how to get started');
+    expect(composer.value).toBe('');
 
     connection.freshProfile = false;
     await tick();
-    expect(search.placeholder).toBe('Search or ask Manager…');
+    expect(composer.placeholder).toBe('Ask Manager…');
   });
-  it.each(['server rejection', 'transport error'])('keeps the draft after a %s and retries in the opened Manager session', async (failure) => {
+  it('opens nothing while composing and sends only once, to a new Manager session, on Enter', async () => {
+    connection.ready = true;
+    connection.managerRoot = '/w/manager';
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
+      id: 'test',
+      success: true,
+      data: command.type === 'open_session' ? { sessionId: 'manager', workspacePath: '/w/manager' } : {},
+    }));
+    const target = await renderManagerDraft();
+    const input = target.querySelector('textarea')!;
+    const enter = (options: KeyboardEventInit = {}) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...options }));
+    enter();
+    input.value = '  Plan release  ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    enter({ shiftKey: true });
+    enter({ isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+    enter();
+    enter();
+    await vi.waitFor(() => expect(input.value).toBe(''));
+    expect(send.mock.calls.filter(([cmd]) => ['open_session', 'submit_chat_message'].includes(cmd.type)).map(([cmd]) => cmd)).toEqual([
+      { type: 'open_session', workspacePath: '/w/manager' },
+      { type: 'submit_chat_message', sessionId: 'manager', message: 'Plan release', delivery: 'steer' },
+    ]);
+  });
+
+  it('keeps the local draft across a failed open and remount', async () => {
+    connection.ready = true;
+    connection.managerRoot = '/w/manager';
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: false, error: 'No session' });
+    const target = await renderManagerDraft();
+    const input = target.querySelector('textarea')!;
+    input.value = 'Keep me';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click();
+    await destroy?.();
+    const restored = await renderManagerDraft();
+    await vi.waitFor(() => expect(restored.querySelector('[role=alert]')?.textContent).toMatch(/could not open/i));
+    expect(restored.querySelector('textarea')!.value).toBe('Keep me');
+  });
+
+  it.each(['server rejection', 'transport error'])('moves the draft to the opened Manager session after a %s', async (failure) => {
     const managerRoot = '/w/manager';
     const sessionId = `manager-${failure.replace(' ', '-')}`;
     connection.ready = true;
@@ -72,30 +119,23 @@ describe('Dashboard Manager', () => {
       return { id: 'ack', success: true, data: {} };
     });
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const target = await renderDashboard();
-    const draft = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Search or ask Manager"]')!;
+    const target = await renderManagerDraft();
+    const draft = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Manager"]')!;
     draft.value = '  Check release notes  ';
     draft.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
 
-    const sendButton = () => target.querySelector<HTMLButtonElement>('button[aria-label="Ask Manager"]');
+    const sendButton = () => target.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
     const chatCommand = { type: 'submit_chat_message', sessionId, message: 'Check release notes', delivery: 'steer' };
     sendButton()!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand)));
-    await vi.waitFor(() => expect(sendButton()?.disabled).toBe(false));
-    expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: managerRoot });
+    await vi.waitFor(() => expect(sessionRegistry.viewed?.draftText).toBe('  Check release notes  '));
     expect(sessionRegistry.viewedSessionId).toBe(sessionId);
-    expect(draft.value).toBe('  Check release notes  ');
-
-    send.mockClear();
-    sendButton()!.click();
-    await vi.waitFor(() => expect(draft.value).toBe(''));
-    expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand));
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(draft.value).toBe('');
   });
 });
 
-describe('Dashboard Apps cleanup warning', () => {
+describe('Manager draft Apps cleanup warning', () => {
   it('warns while disabled routes are pending and removes the warning after cleanup', async () => {
     serverCapabilities.handleEvent({ type: 'server_capabilities', apps: false, voice: false, tagSnippets: [] });
     appsStore.handleEvent({
@@ -103,7 +143,7 @@ describe('Dashboard Apps cleanup warning', () => {
       apps: [{ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4173', url: 'https://demo.example.com', createdAt: '2026-06-01', updatedAt: '2026-06-01' }],
       sync: { status: 'error', error: 'Caddy offline' },
     });
-    const target = await renderDashboard();
+    const target = await renderManagerDraft();
 
     expect(target.querySelector('[role="alert"]')?.textContent).toMatch(/disabled.*routes.*reachable/is);
     expect(target.querySelector('a[href="https://demo.example.com"]')).toBeNull();

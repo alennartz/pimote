@@ -48,13 +48,13 @@
       ],
     },
     {
-      title: 'Home toolbar',
+      title: 'Workspaces',
       rows: [
-        { keys: '/', label: 'Focus Home search' },
+        { keys: '/', label: 'Focus workspace search' },
         { keys: 'ArrowDown', label: 'Select a search result' },
         { keys: 'Escape', label: 'Deselect a result' },
-        { keys: 'Enter', label: 'Ask Manager or open the selected result' },
-        { keys: 'Mod+/', label: 'Focus Search or ask Manager' },
+        { keys: 'Enter', label: 'Open the selected result' },
+        { keys: 'Mod+/', label: 'Focus workspace search while typing' },
       ],
     },
     {

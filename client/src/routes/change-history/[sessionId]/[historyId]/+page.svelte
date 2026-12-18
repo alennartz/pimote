@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { ChangeHistoryReview } from '#lib/change-history/review.svelte.js';
   import ChangeHistoryReviewView from '#lib/change-history/ChangeHistoryReview.svelte';
   import { repoIdsFromSearchParams, showTranscript } from '#lib/change-history/route.js';
+  import { getSessionDisplayName } from '#lib/session-summary.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
+  import { findQuote, reviewFeedback } from '#lib/change-history/feedback.js';
+  import { PatchDraft } from '#lib/change-history/patch-draft.svelte.js';
 
   type ReviewView = ReturnType<typeof ChangeHistoryReviewView>;
   type ViewSnapshot = ReturnType<ReviewView['capture']>;
@@ -15,6 +18,49 @@
   let view = $state<ReviewView | undefined>();
   let scrollContainer = $state<HTMLDivElement>();
   let pendingSnapshot = $state<ViewSnapshot | null>(null);
+  let draft = $state.raw(new PatchDraft());
+  let quoteSource = $state<string | null>(null);
+  let locateQuote = $state(false);
+  const replacing = $derived(review && findQuote(sessionRegistry.sessions[review.state.sessionId]?.draftText ?? '', review.state, quoteSource));
+  const feedback = $derived.by(() => {
+    if (!review) return;
+    const { sessionId } = review.state;
+    if (!sessionRegistry.isActiveSession(sessionId)) return;
+    return reviewFeedback(review.state, draft, replacing ?? undefined, {
+      read: () => (sessionRegistry.isActiveSession(sessionId) ? sessionRegistry.sessions[sessionId].draftText : undefined),
+      write: (message) => sessionRegistry.setDraftText(sessionId, message),
+      open() {
+        sessionRegistry.selectSubagentView(sessionId, null);
+        switchToSession(sessionId);
+      },
+      finishReplacement() {
+        quoteSource = null;
+        draft.clear();
+      },
+    });
+  });
+
+  $effect(() => {
+    const instance = review;
+    const quote = replacing?.diff;
+    const history = instance?.state.history;
+    const latest = history?.points.at(-1);
+    if (!instance || !locateQuote || !quote || !history || !latest) return;
+    locateQuote = false;
+    if (!history.points.some((point) => point.id === quote.from) || quote.from >= latest.id) return;
+    untrack(() =>
+      instance.restore({
+        sessionId: quote.sessionId,
+        historyId: quote.historyId,
+        repoIds: [quote.repoId],
+        mode: quote.from === history.baselineId ? 'summary' : 'range',
+        from: quote.from,
+        to: latest.id,
+        selectedFile: { repoId: quote.repoId, fileKey: quote.fileKey },
+      }),
+    );
+  });
+
   const transcriptRequests = { generation: 0 };
   onDestroy(() => {
     transcriptRequests.generation++;
@@ -32,6 +78,7 @@
     const saved = pendingSnapshot;
     if (!current || !saved) return;
     pendingSnapshot = null;
+    locateQuote = false;
     current.restore(saved);
   });
 
@@ -59,6 +106,9 @@
       { send: (command) => connection.send(command), onEvent: (listener) => connection.onEvent(listener) },
       { sessionId, historyId, initialRepoIds: repoIdsFromSearchParams(page.url.searchParams) },
     );
+    draft = new PatchDraft();
+    quoteSource = page.url.searchParams.get('quote');
+    locateQuote = page.url.searchParams.has('quote');
     review = instance;
     return () => instance.dispose();
   });
@@ -70,12 +120,13 @@
   });
 </script>
 
-<div bind:this={scrollContainer} class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-0 pt-0 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pt-3">
+<div bind:this={scrollContainer} class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
   {#if review}
     <ChangeHistoryReviewView
       {review}
+      {feedback}
       {scrollContainer}
-      sessionName={sessionRegistry.sessions[review.state.sessionId]?.sessionName ?? 'Session changes'}
+      sessionName={getSessionDisplayName(sessionRegistry.sessions[review.state.sessionId]) ?? 'Session changes'}
       onShowTranscript={openTranscript}
       bind:this={view}
     />

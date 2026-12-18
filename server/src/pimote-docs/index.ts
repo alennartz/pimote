@@ -36,7 +36,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/workspaces.md',
-    purpose: 'Search Home, ask Manager, find missing workspaces, set scan roots, organize shortcuts and tags.',
+    purpose: 'Search the workspace tree, ask Manager, find missing workspaces, set scan roots, organize shortcuts and tags.',
   },
   {
     path: 'docs/shipped/tasks.md',
@@ -63,16 +63,21 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Theme files, catalog precedence, defaults, profile overrides, and PWA Appearance behavior.',
   },
   {
+    path: 'docs/shipped/markdown.md',
+    purpose:
+      'Read for chat Markdown: chart, metrics, timeline, map, Mermaid, diff, LaTeX, images, file links. Interactive choices and what-ifs: pick, order, group, check, input, range, splice, reply.',
+  },
+  {
     path: 'docs/shipped/delivery.md',
-    purpose: 'Interactive Markdown, charts, hosted reports, mockups, file links and downloads.',
+    purpose: 'Host reports and offer downloads.',
   },
   {
     path: 'docs/shipped/static-reports.md',
-    purpose: 'Layout and visual design for HTML reports and mockups hosted with pimote_static_host.',
+    purpose: 'Design HTML reports and mockups.',
   },
   {
     path: 'docs/shipped/apps.md',
-    purpose: 'Publish a durable App on Home, configure Caddy and troubleshoot routes.',
+    purpose: 'Publish a durable App, configure Caddy and troubleshoot routes.',
   },
 ];
 

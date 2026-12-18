@@ -1,14 +1,51 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import type { GlobalSettingsFile } from '@pimote/shared';
 import { defaultAdvanceDelay } from '@pimote/shared';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
 import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
 import { connection } from '../stores/connection.svelte.js';
 import { sessionRegistry } from '../stores/session-registry.svelte.js';
+
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+
+vi.mock('$app/state', async () => {
+  const { fromStore, writable } = await import('svelte/store');
+  const route = fromStore(writable({}));
+  return {
+    page: {
+      get url() {
+        return new URL(location.href);
+      },
+      get state() {
+        return route.current;
+      },
+      set state(value) {
+        route.current = value;
+      },
+    },
+  };
+});
+
+function syncHistory() {
+  Object.assign(page, { state: history.state ?? {} });
+}
+
+beforeEach(() => {
+  history.replaceState({}, '', '/?keep=1');
+  syncHistory();
+  window.addEventListener('popstate', syncHistory);
+  vi.mocked(goto).mockImplementation(async (url, options) => {
+    history.pushState(options?.state, '', url);
+    syncHistory();
+  });
+});
 
 const rotation = vi.hoisted(() => ({ snapshot: { autoAdvance: false }, act: vi.fn(async () => true) }));
 vi.mock('../stores/rotation.svelte.js', () => ({ rotation }));
@@ -19,28 +56,43 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
+  window.removeEventListener('popstate', syncHistory);
   serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
   document.body.innerHTML = '';
   await drainBodyScrollLockCleanup();
 });
 
+const builtIns: Array<GlobalSettingsFile> = [
+  { path: '/agent/AGENTS.md', label: 'AGENTS.md', kind: 'instructions' },
+  { path: '/agent/settings.json', label: 'agent/settings.json', kind: 'pi' },
+  { path: '/pimote.json', label: 'pimote.json', kind: 'pimote' },
+];
+
 async function render(
   viewport: 'desktop' | 'mobile' = 'desktop',
   themeStore: ThemeStore | null = null,
-  files = [
-    { path: '/agent/AGENTS.md', label: 'AGENTS.md' },
-    { path: '/config.json', label: 'config.json' },
-  ],
+  files = builtIns,
+  disk = new Map([
+    ['/agent/AGENTS.md', ''],
+    ['/pimote.json', '{"roots":["/projects"]}'],
+  ]),
 ) {
   const store = new GlobalSettingsStore(async (command) => {
     if (command.type === 'get_global_settings') {
       return {
         id: '1',
         success: true,
-        data: { files },
+        data: { files, models: [{ provider: 'local', id: 'v1', name: 'Model One' }] },
       };
     }
-    return { id: '1', success: true, data: { path: '/agent/AGENTS.md', exists: command.type === 'file_get' && command.path !== '/config.json', content: '' } };
+    if (command.type === 'file_get') {
+      return { id: '1', success: true, data: { path: command.path, exists: disk.has(command.path), content: disk.get(command.path) ?? '' } };
+    }
+    if (command.type === 'file_put') {
+      disk.set(command.path, command.content);
+      return { id: '1', success: true };
+    }
+    throw new Error(`Unexpected command: ${command.type}`);
   });
   const target = document.createElement('div');
   document.body.append(target);
@@ -58,31 +110,154 @@ function createThemeStore(): ThemeStore {
 }
 
 function button(text: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll('button')].find((node) => node.textContent?.trim() === text);
+  const found = [...document.querySelectorAll('button')].find((node) => (node.getAttribute('aria-label') ?? node.textContent?.trim()) === text);
   if (!found) {
     throw new Error(`Missing button: ${text}`);
   }
   return found;
 }
 
-/** Open the mobile pane picker and choose one pane by its label. */
 async function choosePane(label: string): Promise<void> {
-  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Settings pane:"]');
-  if (!trigger) {
-    throw new Error('Missing settings pane picker');
+  control(label).click();
+  await tick();
+  await tick();
+}
+
+function control(label: string): HTMLInputElement {
+  const element = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  if (!element) {
+    throw new Error(`Missing control: ${label}`);
   }
-  trigger.click();
+  return element;
+}
+
+async function fill(label: string, value: string) {
+  const input = control(label);
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
   await tick();
+}
+
+async function choose(label: string, value: string) {
+  control(label).click();
   await tick();
-  const item = [...document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-item"]')].find((node) => node.textContent?.trim().startsWith(label));
+  const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.trim() === value);
   if (!item) {
-    throw new Error(`Missing settings pane: ${label}`);
+    throw new Error(`Missing option: ${value}`);
   }
-  item.click();
+  item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));
   await tick();
 }
 
 describe('Settings dialog rendering', () => {
+  it('saves only edited Pimote fields and keeps other values intact when switching views', async () => {
+    const original = '{"roots":["/repos"],"other":9007199254740993,"voice":{"custom":true},"vapidPrivateKey":"private"}';
+    const disk = new Map([['/pimote.json', original]]);
+    const store = await render('desktop', null, builtIns, disk);
+    await store.loadManifest();
+    expect(document.body.textContent).not.toContain('private');
+    expect(button('Save').disabled).toBe(true);
+    await choose('Default theme', 'Pimote Light');
+    control('Check for updates').click();
+    await fill('Search settings', 'speechmuxSignalUrl');
+    await fill('Signalling URL', 'wss://example.org');
+    await fill('Search settings', '');
+    button('Edit advanced settings in JSON').click();
+    await tick();
+    expect(disk.get('/pimote.json')).toBe(original);
+    const draft = store.files.find((file) => file.path === '/pimote.json')!.draft;
+    expect(draft).toContain('9007199254740993');
+    expect(JSON.parse(draft)).toEqual({
+      ...JSON.parse(original),
+      defaultTheme: 'pimote/light',
+      updateCheck: false,
+      voice: { custom: true, speechmuxSignalUrl: 'wss://example.org' },
+    });
+    store.edit('/pimote.json', draft.replace('/repos', '/new'));
+    button('Return to form').click();
+    await tick();
+    expect(control('Scan roots 1').value).toBe('/new');
+    button('Save').click();
+    await tick();
+    expect(disk.get('/pimote.json')).toBe(draft.replace('/repos', '/new'));
+    await vi.waitFor(() => expect(button('Save').disabled).toBe(true));
+  });
+
+  it('creates missing Pi settings from model, enum and nested controls without materializing defaults', async () => {
+    const disk = new Map<string, string>();
+    const store = await render('mobile', null, builtIns, disk);
+    await store.loadManifest();
+    await choosePane('Configuration');
+    control('Choose default model').click();
+    await tick();
+    await tick();
+    const model = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.includes('Model One'));
+    expect(model).toBeDefined();
+    model!.click();
+    await tick();
+    expect(control('Default provider').value).toBe('local');
+    await choose('Thinking level', 'Extra high');
+    await choose('Startup output', 'Quiet');
+    await choose('Transcript padding', 'None');
+    control('Automatic compaction').click();
+    await fill('Context reserve', '32000');
+    button('Save').click();
+    await tick();
+    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({
+      defaultProvider: 'local',
+      defaultModel: 'v1',
+      defaultThinkingLevel: 'xhigh',
+      quietStartup: true,
+      outputPad: 0,
+      compaction: { enabled: false, reserveTokens: 32_000 },
+    });
+  });
+
+  it('keeps a malformed file in JSON and leaves custom Pi values alone when the form is used', async () => {
+    const disk = new Map([['/agent/settings.json', 'not JSON']]);
+    const store = await render('desktop', null, builtIns, disk);
+    await store.loadManifest();
+    await store.select('/agent/settings.json');
+    await tick();
+    expect(button('Return to form')).toBeTruthy();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Invalid JSON');
+    const custom = { packages: [{ source: 'npm:example', extensions: [] }], retry: { provider: { future: 1, maxRetries: 3 } }, transport: 'future', terminal: null };
+    store.edit('/agent/settings.json', JSON.stringify(custom));
+    await tick();
+    button('Return to form').click();
+    await tick();
+    expect(document.querySelector('[aria-label="Transport"]')).toBeNull();
+    expect(button('Edit in JSON')).toBeTruthy();
+    control('Reset Provider retries to default').click();
+    await tick();
+    button('Save').click();
+    await tick();
+    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ ...custom, retry: { provider: { future: 1 } } });
+  });
+
+  it('validates scan roots and numeric limits across filtering, then reverts only Configuration', async () => {
+    const store = await render();
+    await store.loadManifest();
+    button('Add scan root').click();
+    await tick();
+    expect(button('Save').disabled).toBe(true);
+    await fill('Scan roots 2', '/second');
+    expect(button('Save').disabled).toBe(false);
+    await fill('HTTP port', '65536');
+    await fill('Search settings', 'theme');
+    expect(button('Save').disabled).toBe(true);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('HTTP port');
+    await fill('Search settings', '');
+    await store.select('/agent/AGENTS.md');
+    store.edit('/agent/AGENTS.md', 'changed');
+    await store.select('/pimote.json');
+    await tick();
+    button('Revert').click();
+    await tick();
+    expect(control('Scan roots 1').value).toBe('/projects');
+    expect(button('Save').disabled).toBe(true);
+    expect(store.hasDirtyDrafts()).toBe(true);
+  });
   it.each([
     { viewport: 'desktop', status: 'incompatible', subagents: 'available', action: 'Update', request: 'agent-browser' },
     { viewport: 'mobile', status: 'available', subagents: 'missing', action: 'Install', request: 'my-pi' },
@@ -102,11 +277,7 @@ describe('Settings dialog rendering', () => {
     try {
       await store.loadManifest();
       expect(send).not.toHaveBeenCalledWith({ type: 'get_integrations' });
-      if (viewport === 'mobile') {
-        await choosePane('Integrations');
-      } else {
-        button('Integrations').click();
-      }
+      await choosePane('Integrations');
       await vi.waitFor(() => expect(document.body.textContent).toContain('1.2.3'));
       button(`${action} via Manager`).click();
       await vi.waitFor(() => expect(store.open).toBe(false));
@@ -141,6 +312,23 @@ describe('Settings dialog rendering', () => {
     button('Save').click();
     await tick();
     expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true, delaySeconds: 6 });
+  });
+
+  it('guards an unsaved profile edit even after navigating to another pane', async () => {
+    const store = await render();
+    await store.loadManifest();
+    button('User').click();
+    await tick();
+    button('Auto-advance').click();
+    await tick();
+    await choosePane('Configuration');
+    await tick();
+    button('Cancel').click();
+    await tick();
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    button('Discard').click();
+    await tick();
+    expect(store.open).toBe(false);
   });
 
   it('saves a positive default park duration for the current profile', async () => {
@@ -196,83 +384,123 @@ describe('Settings dialog rendering', () => {
     expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
   });
 
-  it('renders desktop tabs, dirty state, and a missing-file creation hint without a visible Settings title', async () => {
+  it('opens Configuration by default on desktop and keeps other drafts visible', async () => {
     const store = await render();
     await store.loadManifest();
-    await store.select('/agent/AGENTS.md');
+    expect(control('Default provider')).toBeTruthy();
+    expect(control('Scan roots 1')).toBeTruthy();
+    await choosePane('Instructions');
     store.edit('/agent/AGENTS.md', 'draft');
-    await tick();
-    const tabs = document.querySelector('[aria-label="Settings files"]');
-    expect(tabs?.textContent).toContain('AGENTS.md');
-    expect(tabs?.textContent).toContain('config.json');
-    expect(tabs?.textContent).toMatch(/unsaved|\*/i);
-    expect([...document.querySelectorAll('h1,h2,h3')].some((node) => node.textContent?.trim() === 'Settings')).toBe(false);
-    await store.select('/config.json');
-    await tick();
-    expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/new file|created.*sav|sav.*creat/i);
+    await choosePane('Configuration');
+    expect(document.querySelector('[aria-label="Settings pages"]')?.textContent).toContain('Unsaved changes');
+    expect(button('Save').disabled).toBe(true);
   });
 
-  it.each(['Appearance', 'User', 'Apps', 'config.json'])('reopens on the %s pane', async (label) => {
-    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, apps: true, tagSnippets: [] });
-    const store = await render('mobile', createThemeStore());
+  it('uses browser Back and Forward for fullscreen pages and protects drafts on exit', async () => {
+    const store = await render('mobile');
     await store.loadManifest();
-    await choosePane(label);
-
-    button('Close').click();
+    await choosePane('Configuration');
+    await fill('App name', 'local draft');
+    history.back();
+    await vi.waitFor(() => expect(control('Configuration').textContent).toContain('Unsaved changes'));
+    history.forward();
+    await vi.waitFor(() => expect(control('App name').value).toBe('local draft'));
+    button('Settings').click();
+    await vi.waitFor(() => expect(button('Done')).toBeTruthy());
+    history.back();
+    await vi.waitFor(() => expect(button('Keep editing')).toBeTruthy());
+    button('Keep editing').click();
     await tick();
-    expect(store.open).toBe(false);
-    await store.loadManifest();
-    await tick();
-    expect(document.querySelector(`button[aria-label="Settings pane: ${label}"]`)).not.toBeNull();
+    await choosePane('Configuration');
+    expect(control('App name').value).toBe('local draft');
+    expect(location.search).toBe('?keep=1');
   });
 
-  it('constrains the Appearance pane inside the scrollable dialog body', async () => {
-    const store = await render('mobile', createThemeStore());
+  it('cancels a local preview on Back and reopens on the mobile list', async () => {
+    const themes = createThemeStore();
+    themes.catalog = { revision: 1, defaultThemeId: 'pimote/dark', themes: [resolvedTheme('pimote/dark', 'Dark'), resolvedTheme('pimote/light', 'Light')], diagnostics: [] };
+    const store = await render('mobile', themes);
     await store.loadManifest();
-    await choosePane('Appearance');
-    expect(document.querySelector('[role="tabpanel"][aria-label="Appearance"]')).not.toBeNull();
-    const body = document.querySelector<HTMLElement>('[role="dialog"] form > div.min-h-0.flex-1.overflow-hidden');
-    expect(body?.classList.contains('flex')).toBe(true);
-    expect(body?.classList.contains('flex-col')).toBe(true);
+    await fill('Search settings', 'appearance');
+    await choosePane('User');
+    control('Light').click();
+    await tick();
+    expect(themes.activeTheme?.id).toBe('pimote/light');
+    history.back();
+    await vi.waitFor(() => expect(themes.activeTheme?.id).toBe('pimote/dark'));
+    history.back();
+    await vi.waitFor(() => expect(store.open).toBe(false));
+    await store.loadManifest();
+    expect(control('User')).toBeTruthy();
+    expect(control('Configuration')).toBeTruthy();
   });
 
-  it('keeps the desktop tab strip to four files plus an overflow menu', async () => {
-    const files = [
-      { path: '/one.json', label: 'one.json' },
-      { path: '/two.json', label: 'two.json' },
-      { path: '/three.json', label: 'three.json' },
-      { path: '/four.json', label: 'four.json' },
-      { path: '/five.json', label: 'five.json' },
-      { path: '/six.json', label: 'six.json' },
-    ];
-    const directFileCount = 4;
-    const store = await render('desktop', null, files);
+  it('saves the server theme, a list of scan roots and Pi settings together without previewing on this profile', async () => {
+    const themes = createThemeStore();
+    themes.catalog = {
+      revision: 1,
+      defaultThemeId: 'pimote/dark',
+      themes: [resolvedTheme('pimote/dark', 'Dark'), resolvedTheme('ext/night', 'Night', 'extension')],
+      diagnostics: [],
+    };
+    const disk = new Map([['/pimote.json', '{"roots":["/projects"]}']]);
+    const store = await render('mobile', themes, builtIns, disk);
     await store.loadManifest();
+    await fill('Search settings', 'default theme');
+    await choosePane('Configuration');
+    control('Night').click();
     await tick();
-
-    const tabs = document.querySelector('[aria-label="Settings files"]');
-    expect(tabs?.textContent).toContain(files[directFileCount - 1].label);
-    expect(tabs?.textContent).not.toContain(files[directFileCount].label);
-
-    const more = document.querySelector<HTMLButtonElement>('button[aria-label^="More settings files"]');
-    expect(more).not.toBeNull();
-    more?.click();
+    expect(control('Night').getAttribute('aria-pressed')).toBe('true');
+    expect(themes.isPreviewing).toBe(false);
+    await fill('Search configuration', '');
+    button('Add scan root').click();
     await tick();
-    await tick();
-    const menuItems = [...document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-item"]')];
-    const items = menuItems.map((item) => item.textContent?.trim());
-    expect(items).toEqual(expect.arrayContaining(files.slice(directFileCount).map((file) => file.label)));
-    const selectedFile = files[directFileCount];
-    menuItems.find((item) => item.textContent?.trim() === selectedFile.label)?.click();
-    await tick();
-    expect(store.activePath).toBe(selectedFile.path);
-    expect(more?.getAttribute('aria-label')).toContain(`current ${selectedFile.label}`);
-    button('User').click();
-    await tick();
-    expect(more?.getAttribute('aria-label')).toBe('More settings files');
+    await fill('Scan roots 2', '/src,work');
+    await fill('Search configuration', 'thinking level');
+    await choose('Thinking level', 'High');
+    button('Save').click();
+    await vi.waitFor(() => expect(control('User')).toBeTruthy());
+    expect(JSON.parse(disk.get('/pimote.json')!)).toEqual({ roots: ['/projects', '/src,work'], defaultTheme: 'ext/night' });
+    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ defaultThinkingLevel: 'high' });
   });
 
-  it('reaches every settings pane from the mobile picker', async () => {
+  it('keeps only the failed configuration draft pending after a partial save', async () => {
+    const disk = new Map([['/pimote.json', '{"roots":["/projects"]}']]);
+    const store = await render('mobile', null, builtIns, disk);
+    await store.loadManifest();
+    await choosePane('Configuration');
+    await fill('App name', 'New name');
+    await choose('Thinking level', 'High');
+    const write = vi.spyOn(disk, 'set').mockImplementationOnce(() => {
+      throw new Error('Read only');
+    });
+    button('Save').click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Read only'));
+    const failedPath = write.mock.calls[0][0];
+    expect(store.files.filter((file) => file.dirty).map((file) => file.path)).toEqual([failedPath]);
+    write.mockClear();
+    button('Save').click();
+    await vi.waitFor(() => expect(control('Configuration')).toBeTruthy());
+    expect(write.mock.calls.map(([path]) => path)).toEqual([failedPath]);
+    expect(JSON.parse(disk.get('/pimote.json')!).appName).toBe('New name');
+    expect(JSON.parse(disk.get('/agent/settings.json')!).defaultThinkingLevel).toBe('high');
+  });
+
+  it('keeps contributed files separate even when they share built-in names', async () => {
+    const file = { path: '/custom/settings.json', label: 'custom/settings.json' };
+    const store = await render('desktop', null, [...builtIns, file]);
+    await store.loadManifest();
+    await choosePane(file.label);
+    expect(store.activePath).toBe(file.path);
+    expect(document.querySelector('[aria-label="Thinking level"]')).toBeNull();
+    store.edit(file.path, 'not JSON');
+    await tick();
+    button('Save').click();
+    await tick();
+    expect(store.hasDirtyDrafts()).toBe(false);
+  });
+
+  it('reaches every settings pane from the mobile list', async () => {
     const files = [
       { path: '/one.json', label: 'one.json' },
       { path: '/two.json', label: 'two.json' },
@@ -285,16 +513,12 @@ describe('Settings dialog rendering', () => {
     await store.loadManifest();
     await tick();
 
-    expect(document.querySelector('button[aria-label^="More settings files"]')).toBeNull();
     await choosePane('six.json');
     expect(store.activePath).toBe('/six.json');
-    expect(document.querySelector('button[aria-label^="Settings pane: six.json"]')).not.toBeNull();
-
     store.edit('/six.json', 'draft');
     await tick();
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Settings pane:"]');
-    expect(trigger?.textContent).toContain('*');
-    expect(trigger?.getAttribute('aria-label')).toContain('unsaved changes');
+    button('Settings').click();
+    await vi.waitFor(() => expect(control('six.json').textContent).toContain('Unsaved changes'));
   });
 
   it('shows the Tag row only for Markdown tabs', async () => {
@@ -303,7 +527,7 @@ describe('Settings dialog rendering', () => {
     await store.select('/agent/AGENTS.md');
     await tick();
     expect(button('Tag')).toBeTruthy();
-    await store.select('/config.json');
+    await store.select('/pimote.json');
     await tick();
     expect([...document.querySelectorAll('button')].some((node) => node.textContent?.trim() === 'Tag')).toBe(false);
   });
@@ -311,13 +535,12 @@ describe('Settings dialog rendering', () => {
   it('keeps tag insertion reachable on mobile', async () => {
     const store = await render('mobile');
     await store.loadManifest();
-    await store.select('/agent/AGENTS.md');
-    await tick();
+    await choosePane('Instructions');
     button('Tag').click();
     await tick();
     expect(document.querySelector('input[aria-label="Tag name"]')).not.toBeNull();
     expect(button('Wrap')).toBeTruthy();
-    await store.select('/config.json');
+    await store.select('/pimote.json');
     await tick();
     expect([...document.querySelectorAll('button')].some((node) => node.textContent?.trim() === 'Tag')).toBe(false);
   });
@@ -325,18 +548,22 @@ describe('Settings dialog rendering', () => {
   it.each(['desktop', 'mobile'] as const)('renders %s per-file actions in the approved location', async (viewport) => {
     const store = await render(viewport);
     await store.loadManifest();
-    await store.select('/agent/AGENTS.md');
-    await tick();
+    await choosePane('Instructions');
     expect(button('Save').disabled).toBe(true);
     store.edit('/agent/AGENTS.md', 'draft');
     await tick();
-    const close = button(viewport === 'desktop' ? 'Cancel' : 'Close');
+    const close = button(viewport === 'desktop' ? 'Cancel' : 'Settings');
     const region = viewport === 'desktop' ? 'footer' : 'header';
     expect(close.closest(region)).not.toBeNull();
     expect(button('Save').closest(region)).not.toBeNull();
     expect(button('Save').disabled).toBe(false);
     close.click();
     await tick();
+    if (viewport === 'mobile') {
+      await vi.waitFor(() => expect(button('Done')).toBeTruthy());
+      button('Done').click();
+      await tick();
+    }
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Discard unsaved changes?');
     button('Keep editing').click();
     await tick();

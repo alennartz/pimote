@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import ChangeHistoryReview from './ChangeHistoryReview.svelte';
 import { ChangeHistoryReview as ReviewModel } from './review.svelte.js';
+import { PatchDraft } from './patch-draft.svelte.js';
 import { counts, history, transport } from './fixtures.test-support.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -56,31 +57,51 @@ describe('session change review', () => {
     await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
   });
 
-  it('shows the desktop timeline with all session changes and selects a change directly', async () => {
-    await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
-    expect(target.querySelector('[aria-label="Change timeline"]')).not.toBeNull();
-    expect(target.textContent).not.toContain('Explore timeline');
-    target.querySelector<HTMLButtonElement>('button[aria-label^="Change 2 ·"]')!.click();
-    await vi.waitFor(() => expect(target.textContent).toContain('root:11>12:a:file-a'));
-    expect(target.querySelector('[aria-label="Change timeline"]')).not.toBeNull();
+  it('preserves the start of a historical diff when jumping to latest', async () => {
+    await review.compareRange(11, 13);
+    await tick();
+    expect(target.textContent).toContain('Historical diff');
+    button('End at latest').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('root:11>18:a:file-a'));
+    expect(target.textContent).not.toContain('Historical diff');
+  });
+
+  it('opens the session reply from its pending quote count and lets the user stop replacing a quote', async () => {
+    await unmount(component!);
+    const feedback = {
+      count: 2,
+      openReply: vi.fn(),
+      canQuote: true,
+      draft: new PatchDraft(),
+      selectionKey: 'now',
+      replacing: { title: 'a.txt · L1', comment: 'Check this', cancel: vi.fn() },
+      add: vi.fn(),
+    };
+    component = mount(ChangeHistoryReview, { target, props: { review, feedback } });
+    await tick();
+    expect(target.textContent).toContain('Select new lines for a.txt');
+    button('Cancel').click();
+    expect(feedback.replacing.cancel).toHaveBeenCalledOnce();
+    const shortcut = target.querySelector<HTMLButtonElement>('[aria-label="Open reply · 2 pending quotes"]')!;
+    expect(shortcut.textContent).toContain('2');
+    shortcut.click();
+    expect(feedback.openReply).toHaveBeenCalledOnce();
   });
 
   it('switches diff layouts without changing the selected file or range', async () => {
-    button('Browse changes').click();
+    await review.explore();
     await vi.waitFor(() => expect(target.textContent).toContain('root:10>11:a:file-a'));
-    expect(target.querySelector('[aria-label="Side-by-side diff"]')).not.toBeNull();
+    expect(target.querySelector('[aria-label="Unified diff"]')).not.toBeNull();
     button('b.txt').click();
     await vi.waitFor(() => expect(target.textContent).toContain('root:10>11:b:file-b'));
+    button('Split').click();
+    await tick();
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')).not.toBeNull();
+    expect(button('b.txt').getAttribute('aria-pressed')).toBe('true');
     button('Unified').click();
     await tick();
     expect(target.querySelector('[aria-label="Unified diff"]')).not.toBeNull();
     expect(target.querySelector('[aria-label="Side-by-side diff"]')).toBeNull();
-    expect(button('b.txt').getAttribute('aria-pressed')).toBe('true');
-    expect(target.textContent).toContain('Snapshot 11');
-    expect(target.textContent).toContain('Session start');
-    button('Split view').click();
-    await tick();
-    expect(target.querySelector('[aria-label="Side-by-side diff"]')).not.toBeNull();
     expect(target.textContent).toContain('root:10>11:b:file-b');
   });
 
@@ -110,9 +131,10 @@ describe('session change review', () => {
       await useTransport(transport());
       await vi.waitFor(() => expect(target.querySelector('[aria-label="Unified diff"]')).not.toBeNull());
       expect(target.querySelector('[aria-label="Side-by-side diff"]')).toBeNull();
-      expect(target.textContent).toContain('Recorded session');
+      expect(target.querySelector('[aria-label="Diff layout"]')).toBeNull();
+      expect(target.querySelector('[role="tablist"]')).toBeNull();
+      expect(target.querySelector('[aria-label="Change timeline"]')).not.toBeNull();
       expect(target.textContent).toContain('5 recorded changes');
-      expect(target.querySelector('[aria-label="Selected patch"]')?.textContent?.replaceAll(/\s+/g, ' ')).toContain('Start → S18');
     } finally {
       window.matchMedia = previous;
     }
@@ -157,48 +179,47 @@ describe('session change review', () => {
     }
   });
 
-  it('opens the mobile diff first and keeps the file selection across tabs', async () => {
-    const previous = window.matchMedia;
-    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
-    try {
-      await useTransport(transport());
-      await vi.waitFor(() => expect(button('Unified diff').getAttribute('aria-selected')).toBe('true'));
-      expect(target.querySelector<HTMLElement>('[aria-label="Changed files"]')?.hidden).toBe(true);
-      button('Files (2)').click();
-      await tick();
-      const selected = button('b.txt');
-      selected.click();
-      await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:b:file-b'));
-      expect(button('Unified diff').getAttribute('aria-selected')).toBe('true');
-      expect(target.querySelector<HTMLElement>('[aria-label="Selected patch"]')?.contains(document.activeElement)).toBe(true);
-      button('Files (2)').click();
-      await tick();
-      expect(selected.getAttribute('aria-pressed')).toBe('true');
-      button('Files (2)').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-      await tick();
-      expect(document.activeElement).toBe(button('Unified diff'));
-      expect(button('Unified diff').getAttribute('aria-selected')).toBe('true');
-    } finally {
-      window.matchMedia = previous;
-    }
-  });
-
-  it('selects a mobile patch from the file picker', async () => {
-    const previous = window.matchMedia;
-    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+  it('searches and selects files in the mobile sheet and steps through them without reopening it', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     try {
       await useTransport(transport());
       await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
-      const picker = target.querySelector<HTMLSelectElement>('[aria-label="Select changed file"]')!;
-      const option = [...picker.options].find((item) => item.textContent?.endsWith('b.txt'))!;
-      picker.value = option.value;
-      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      const picker = target.querySelector<HTMLButtonElement>('[aria-label="Select changed file"]')!;
+      const previous = target.querySelector<HTMLButtonElement>('[aria-label="Previous file"]')!;
+      const next = target.querySelector<HTMLButtonElement>('[aria-label="Next file"]')!;
+      expect(previous.disabled).toBe(true);
+      expect(picker.textContent).toContain('a.txt');
+      const sheet = target.querySelector('dialog')!;
+      Object.assign(sheet, {
+        showModal(this: HTMLDialogElement) {
+          this.open = true;
+        },
+        close(this: HTMLDialogElement) {
+          this.open = false;
+          this.dispatchEvent(new Event('close'));
+        },
+      });
+
+      picker.click();
+      await tick();
+      expect(sheet.open).toBe(true);
+      const search = sheet.querySelector<HTMLInputElement>('[aria-label="Search changed files"]')!;
+      search.value = 'B.TXT';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      expect(sheet.querySelector('button[title="a.txt"]')).toBeNull();
+      sheet.querySelector<HTMLButtonElement>('button[title="b.txt"]')!.click();
       await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:b:file-b'));
-      expect(button('Unified diff').getAttribute('aria-selected')).toBe('true');
-      expect(picker.selectedOptions[0].textContent).toContain('b.txt');
-      expect(target.textContent).toContain('2 of 2');
+      expect(sheet.hasAttribute('open')).toBe(false);
+      expect(picker.textContent).toContain('b.txt');
+      expect(next.disabled).toBe(true);
+      previous.click();
+      await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
+      next.click();
+      await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:b:file-b'));
+      expect(sheet.hasAttribute('open')).toBe(false);
     } finally {
-      window.matchMedia = previous;
+      vi.unstubAllGlobals();
     }
   });
 
@@ -306,56 +327,6 @@ describe('session change review', () => {
     expect(target.textContent).toContain('a.txt');
   });
 
-  it('distinguishes timeline capture gaps from unavailable comparison endpoints', async () => {
-    expect(target.textContent).toContain('2 unavailable captures');
-    expect(target.textContent).not.toContain('Capture unavailable for this repository');
-    expect(target.textContent).toContain('a.txt');
-  });
-
-  it('keeps a capture gap visible and allows a range when no changes are known', async () => {
-    const source = history();
-    const recorded = { ...source, scope: source.scope.slice(0, 1), points: [source.points[0], source.points[6]] };
-    const wire = transport((command) => {
-      if (command.type === 'get_change_history') {
-        return { id: 'history', success: true, data: { history: recorded } };
-      }
-      if (command.type === 'compare_change_history') {
-        return { id: 'comparison', success: true, data: { comparison: { from: command.from, to: command.to, repositories: [{ kind: 'unavailable', checkoutId: 'a' }] } } };
-      }
-      return undefined;
-    });
-    await useTransport(wire);
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(review.state.mode).toBe('seek'));
-    expect([review.state.from, review.state.to]).toEqual([10, 16]);
-    expect(target.textContent).toContain('1 unavailable capture');
-    expect(target.textContent).not.toContain('No recorded changes in the selected repositories');
-    expect(button('Start range here').disabled).toBe(false);
-    button('Start range here').click();
-    await vi.waitFor(() => expect(review.state.mode).toBe('range'));
-    button('Start at baseline').click();
-    await vi.waitFor(() => expect([review.state.from, review.state.to]).toEqual([10, 16]));
-  });
-
-  it('reports an unknown delta even when both captures are available', async () => {
-    const source = history();
-    const [baseline, first] = source.points;
-    const unknown = { ...first, deltas: { ...first.deltas, a: { kind: 'unavailable' as const, checkoutId: 'a' } } };
-    const recorded = { ...source, scope: source.scope.slice(0, 1), points: [baseline, unknown] };
-    await useTransport(transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: recorded } } : undefined)));
-    expect(target.textContent).toContain('Some timeline changes are unknown');
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(review.state.mode).toBe('seek'));
-    expect(target.textContent).toContain('Some timeline changes are unknown');
-    expect(target.textContent).not.toContain('No recorded changes in the selected repositories');
-  });
-
-  it('keeps trailing capture gaps visible while browsing earlier changes', async () => {
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    expect(target.textContent).toContain('2 unavailable captures');
-  });
-
   it('reports unavailable and partial totals without presenting unknown values as zero', async () => {
     const wire = transport((command) => {
       if (command.type !== 'compare_change_history') {
@@ -397,21 +368,6 @@ describe('session change review', () => {
     expect(statistics.textContent).not.toContain('−0');
   });
 
-  it('marks a timeline annotation partial when a selected checkout has an unknown delta', async () => {
-    const source = history();
-    const [baseline, first] = source.points;
-    const changed = { ...first, availability: { ...first.availability, b: 'unavailable' }, deltas: { ...first.deltas, b: { kind: 'unavailable' as const, checkoutId: 'b' } } };
-    await useTransport(
-      transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: { ...source, points: [baseline, changed] } } } : undefined)),
-    );
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 1'));
-    const marker = target.querySelector<HTMLButtonElement>('button[aria-label^="Change 1 ·"]');
-    expect(marker?.textContent).toContain('1 known file');
-    expect(marker?.textContent).toContain('+1?');
-    expect(marker?.textContent).toContain('−0?');
-  });
-
   it('identifies checkout, status, and the old path for timeline files', async () => {
     const wire = transport((command) => {
       if (command.type !== 'compare_change_history') {
@@ -440,10 +396,10 @@ describe('session change review', () => {
       };
     });
     await useTransport(wire);
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    const a = [...target.querySelectorAll('section')].find((section) => section.querySelector('h3')?.textContent === 'A');
-    const b = [...target.querySelectorAll('section')].find((section) => section.querySelector('h3')?.textContent === 'B');
+    await review.explore();
+    await tick();
+    const a = [...target.querySelectorAll('section')].find((section) => section.querySelector('h3')?.textContent === 'A' && !section.querySelector('section'));
+    const b = [...target.querySelectorAll('section')].find((section) => section.querySelector('h3')?.textContent === 'B' && !section.querySelector('section'));
     expect(a?.textContent).toContain('README.md');
     expect(a?.textContent).toContain('added');
     expect(b?.textContent).toContain('README.md');
@@ -473,68 +429,5 @@ describe('session change review', () => {
     expect(target.textContent).toContain('Some changes lack a comparable prior capture');
     expect(target.textContent).toContain('No comparable prior capture for this change');
     expect(wire.commands.findLast((command) => command.type === 'compare_change_history')).toMatchObject({ from: 12, to: 15, repoIds: ['a'] });
-  });
-
-  it('labels a filtered-out pin by its capture, not as latest', async () => {
-    await review.setRepositories(['a']);
-    await review.explore();
-    await review.pinRange();
-    await review.setRepositories(['b']);
-    await tick();
-    expect([review.state.from, review.state.to]).toEqual([11, 11]);
-    expect(target.textContent).toContain('Pinned capture 11');
-    expect(target.textContent).not.toContain('Pinned latest');
-  });
-
-  it('restores the original change when a mobile seek is cancelled', async () => {
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    const marker = target.querySelector<HTMLButtonElement>('button[aria-label^="Change 1 ·"]')!;
-    const geometry = vi
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockReturnValue({ left: 0, right: 520, top: 0, bottom: 64, x: 0, y: 0, width: 520, height: 64, toJSON: () => ({}) });
-    try {
-      marker.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: 260, clientY: 20 }));
-      marker.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: 100, clientY: 20 }));
-      await vi.waitFor(() => expect(target.textContent).toContain('Change 2 of 5'));
-      marker.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: 100, clientY: 20 }));
-      await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    } finally {
-      geometry.mockRestore();
-    }
-  });
-
-  it('returns to all session changes without closing the timeline', async () => {
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    button('All session changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Changed files'));
-    expect(target.textContent).toContain('Session start → latest snapshot');
-    expect(target.querySelector('[aria-label="Change timeline"]')).not.toBeNull();
-  });
-
-  it('seeks, pins a reverse range, moves each endpoint, and returns to browsing', async () => {
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    const next = target.querySelector<HTMLButtonElement>('button[aria-label="Next change"]')!;
-    next.click();
-    await tick();
-    next.click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 3 of 5'));
-    button('Start range here').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Pinned Δ3'));
-    target.querySelector<HTMLButtonElement>('button[aria-label="Previous change"]')!.click();
-    await vi.waitFor(() => expect(target.textContent).toContain('End Δ2'));
-    button('Start at baseline').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Pinned baseline'));
-    button('End at latest').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('End latest'));
-    button('Browse changes').click();
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 5 of 5'));
-    const timeline = target.querySelector<HTMLElement>('[aria-label="Change timeline"]')!;
-    timeline.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
-    timeline.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    await vi.waitFor(() => expect(target.textContent).toContain('Change 5 of 5'));
   });
 });

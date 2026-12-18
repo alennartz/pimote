@@ -320,7 +320,11 @@ type ParentDirectory = { readonly path: string; readonly dev: number; readonly i
 /** Refuse paths whose intermediate directories are links or have disappeared.
  *  When `parentCache` is supplied, intermediate directory `lstat` results are
  *  memoized across the capture and re-verified once after all reads complete. */
-async function worktreePath(root: string, path: string, parentCache?: Map<string, ParentDirectory | null>): Promise<{ path: string; parents: Array<ParentDirectory> } | null> {
+async function worktreePath(
+  root: string,
+  path: string,
+  parentCache?: Map<string, ParentDirectory | null>,
+): Promise<{ path: string; parents: Array<ParentDirectory> } | 'missing' | null> {
   const parts = path.split('/');
   const name = parts.at(-1);
   if (name === undefined || parts.some((part) => part === '' || part === '.' || part === '..' || part === '.git')) {
@@ -350,7 +354,7 @@ async function worktreePath(root: string, path: string, parentCache?: Map<string
     } catch (error) {
       if (missing(error)) {
         parentCache?.set(parent, null);
-        return null;
+        return 'missing';
       }
       throw error;
     }
@@ -427,7 +431,7 @@ async function regularFile(path: string): Promise<Content> {
 
 async function readContent(root: string, entry: IndexPath, parentCache?: Map<string, ParentDirectory | null>): Promise<Content | null> {
   const target = await worktreePath(root, entry.path, parentCache);
-  if (!target) {
+  if (!target || target === 'missing') {
     return null;
   }
   let content: Content | null;
@@ -629,6 +633,45 @@ async function verifyCheckoutUnchanged(checkout: Checkout, gitMarkerBefore: BigI
   } catch {
     return false;
   }
+}
+
+async function absent(root: string, path: string): Promise<boolean> {
+  const target = await worktreePath(root, path);
+  if (!target || target === 'missing') {
+    return target === 'missing';
+  }
+  const gone = await lstat(target.path).then(() => false, missing);
+  await verifyParents(target.parents);
+  return gone;
+}
+
+/** Check only paths resolved from recorded changes. A missing blob requires
+ * actual absence, not just an unreadable file or a path behind a symlink. */
+export async function matchingWorktreePaths(checkout: Checkout, paths: ReadonlySet<string>, recorded: ReadonlyMap<string, { mode: string; id: string }>): Promise<Set<string>> {
+  const matches = new Set<string>();
+  const marker = await lstat(join(checkout.checkoutPath, '.git'), { bigint: true });
+  const current = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
+  if (current.kind !== 'found' || !sameCheckout(checkout, current.value)) {
+    return matches;
+  }
+  for (const path of paths) {
+    const expected = recorded.get(path);
+    try {
+      if (!expected) {
+        if (await absent(checkout.checkoutPath, path)) {
+          matches.add(path);
+        }
+        continue;
+      }
+      const content = await readContent(checkout.checkoutPath, { path });
+      if (content?.kind === 'blob' && content.mode === expected.mode && blobOid(expected.id.length === 40 ? 'sha1' : 'sha256', content.bytes) === expected.id) {
+        matches.add(path);
+      }
+    } catch {
+      // An unreadable file makes only its own quotes stale.
+    }
+  }
+  return (await verifyCheckoutUnchanged(checkout, marker)) ? matches : new Set();
 }
 
 /** Capture one baseline checkout without modifying its index, refs, or files. */

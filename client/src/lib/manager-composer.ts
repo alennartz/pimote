@@ -43,11 +43,11 @@ let submitInFlight = false;
  * If the send fails, select the confirmed session so a retry can reuse it.
  * Return true only when the server accepts the message. */
 export async function submitManagerMessage(
-  input: { viewed: SessionView | undefined; viewedIsManager: boolean; managerRoot: string; text: string },
+  input: { viewed: SessionView | undefined; viewedIsManager: boolean; managerRoot: string; text: string; hasImages?: boolean },
   ports: ManagerSubmitPorts,
 ): Promise<boolean> {
   const message = input.text.trim();
-  if (!message || !input.managerRoot) {
+  if ((!message && !input.hasImages) || !input.managerRoot) {
     return false;
   }
   if (submitInFlight) {

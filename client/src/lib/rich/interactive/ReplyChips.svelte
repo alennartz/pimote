@@ -1,15 +1,20 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { resolve } from '$app/paths';
+  import { reviewQuoteUrl } from '#lib/change-history/feedback.js';
+  import FileDiff from '@lucide/svelte/icons/file-diff';
   import GripVertical from '@lucide/svelte/icons/grip-vertical';
   import X from '@lucide/svelte/icons/x';
-  import type { ReplyChip } from './replies.js';
+  import type { DiffQuote, ReplyChip } from './replies.js';
 
   let {
     chips,
+    staleQuotes = [],
     onchange,
     onPlainText,
   }: {
     chips: ReplyChip[];
+    staleQuotes?: readonly DiffQuote[];
     onchange?: (chips: ReplyChip[]) => void;
     onPlainText?: (index: number) => void;
   } = $props();
@@ -18,6 +23,8 @@
   let open = $state<{ index: number; source: string }>();
   const index = $derived(open && chips[open.index]?.source === open.source ? open.index : -1);
   const answer = $derived(chips[index]);
+  const stale = (chip: ReplyChip) => !!chip.diff && staleQuotes.includes(chip.diff);
+  const needsReview = $derived(answer && stale(answer) ? answer : chips.find(stale));
 
   function question(source: string) {
     return list?.closest('.session-column')?.querySelector<HTMLElement>(`[data-reply-source="${source}"]`);
@@ -134,12 +141,17 @@
           <button
             type="button"
             class="min-h-8 truncate rounded px-1 first:ps-2.5 last:pe-2.5 hover:bg-(--link)/10"
-            aria-label={chip.title}
+            aria-label={stale(chip) ? `Stale quote: ${chip.title}` : chip.title}
             title={chip.title}
             aria-expanded={index === i}
             onclick={() => (open = index === i ? undefined : { index: i, source: chip.source })}
           >
-            {chip.title.trim().split(/\s+/, 2).join(' ')}
+            {#if chip.diff}
+              {#if stale(chip)}<span class="me-1 text-(--status-reconnecting)">Stale</span>{/if}
+              <FileDiff size={14} class="me-1 inline-block" aria-hidden="true" />{chip.title}
+            {:else}
+              {chip.title.trim().split(/\s+/, 2).join(' ')}
+            {/if}
           </button>
           {#if onchange}
             <button type="button" class="grid w-8 shrink-0 place-items-center rounded-r-lg hover:bg-(--link)/10" aria-label="Remove {chip.title}" onclick={() => remove(i)}>
@@ -149,25 +161,45 @@
         </div>
       {/each}
     </div>
+    {#if needsReview}
+      <div role="alert" class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-(--status-reconnecting)">
+        Review or remove stale quotes before sending.
+        <a class="py-1 font-medium text-(--link) underline" href={resolve(reviewQuoteUrl(needsReview).slice(1) as `change-history/${string}/${string}`)}> Review latest </a>
+      </div>
+    {/if}
     {#if answer}
-      <div class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]">
+      <div class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]" class:diff-editor={answer.diff && onchange}>
         <div class="text-muted-foreground mb-1 text-xs font-medium">
-          {answer.title}{#if answer.ref !== answer.source}
-            · {answer.ref}{/if}
+          {#if answer.diff}
+            <span class="text-foreground">{answer.diff.repoLabel} / {answer.diff.oldPath ? `${answer.diff.oldPath} → ` : ''}{answer.diff.path}</span>
+            · Snapshots {answer.diff.from} → {answer.diff.to}
+          {:else}
+            {answer.title}{#if answer.ref !== answer.source}
+              · {answer.ref}{/if}
+          {/if}
         </div>
+        {#if answer.diff}
+          <pre
+            class="mb-2 max-h-40 overflow-auto rounded-md bg-(--surface-subtle) py-1 font-mono text-xs leading-5 whitespace-pre-wrap">{#each answer.diff.patch.split(/(?<=\n)/) as line, i (i)}<span
+                class="block px-2"
+                class:added={line.startsWith('+')}
+                class:removed={line.startsWith('-')}
+                class:text-muted-foreground={i === 0}>{line}</span
+              >{/each}</pre>
+        {/if}
         {#if onchange}
           <textarea
             class="text-foreground block max-h-40 w-full resize-y rounded-md bg-(--surface-subtle) px-2 py-1.5 text-base md:text-sm"
-            aria-label="Edit answer for {answer.title}"
+            aria-label={answer.diff ? `Edit comment for ${answer.title}` : `Edit answer for ${answer.title}`}
             rows="2"
             maxlength="8192"
             value={answer.body}
             oninput={(event) => onchange?.(chips.with(index, { ...answer, body: event.currentTarget.value }))}></textarea>
           <div class="mt-1 flex flex-wrap justify-end gap-1 text-(--link)">
-            {#if question(answer.source)}
+            {#if !answer.diff && question(answer.source)}
               <button type="button" class="me-auto min-h-8 rounded px-2 hover:bg-(--link)/10" onclick={showQuestion}>Show question ↑</button>
             {/if}
-            {#if onPlainText}
+            {#if !answer.diff && onPlainText}
               <button
                 type="button"
                 class="min-h-8 rounded px-2 hover:bg-(--link)/10"
@@ -190,6 +222,17 @@
 {/if}
 
 <style>
+  .diff-editor {
+    max-height: 40dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .added {
+    background: color-mix(in srgb, var(--status-connected) 12%, transparent);
+  }
+  .removed {
+    background: color-mix(in srgb, var(--status-error) 12%, transparent);
+  }
   .replies button {
     cursor: pointer;
   }
