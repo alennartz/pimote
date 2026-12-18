@@ -278,7 +278,7 @@
         <ExtensionEditorWorkspaces flow />
       </div>
     {/if}
-    <div class="queue-space flex min-h-0 flex-1 flex-col max-md:contents">
+    <div class:queue-space={!draft} class="flex min-h-0 flex-1 flex-col max-md:contents">
       <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
       <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
         {#if !draft}
@@ -304,7 +304,7 @@
           </button>
         {/if}
         <PendingSteeringMessages />
-        <ActiveSessionBar hideDesktopQueue={draft} />
+        <ActiveSessionBar desktopQueue={draft ? 'draft' : 'auto'} />
         <InputBar bind:this={composer} {draft}>
           {#snippet beforeComposer()}
             <InlineSelect />
@@ -344,8 +344,15 @@
       font-weight: 500;
     }
 
+    .draft-composer :global([data-desktop-queue]) {
+      position: absolute;
+      bottom: 8px;
+      left: 12px;
+    }
+
     .draft-space {
       flex: 1.4;
+      min-height: 44px;
     }
   }
 </style>

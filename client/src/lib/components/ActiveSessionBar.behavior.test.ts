@@ -32,9 +32,9 @@ function add(sessionId: string, phase: RotationRow['phase'], minutes: number, op
   rotation.snapshot.rows.push({ sessionId, workspacePath, phase, revision: 'observed', since: Date.now() - minutes * 60_000, ...options });
 }
 
-async function render(component: Component = ActiveSessionBar) {
+async function render(component: Component = ActiveSessionBar, target: HTMLElement = document.body) {
   rotation.snapshot.rows.sort((a, b) => a.since - b.since);
-  mounted.push(mount(component, { target: document.body }));
+  mounted.push(mount(component, { target }));
   await tick();
 }
 
@@ -777,13 +777,19 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it('keeps the Manager draft clear of the desktop queue even with open sessions', async () => {
+  it('opens the work queue from the Manager draft without switching sessions', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 1);
     sessionRegistry.goHome();
-    await render((await import('../../routes/+page.svelte')).default);
-    expect(document.querySelector('[aria-label="Message Manager"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="Work queue"]')).toBeNull();
+    const main = document.createElement('main');
+    document.body.append(main);
+    await render((await import('../../routes/+page.svelte')).default, main);
+    expect(button('Work queue').getAttribute('aria-expanded')).toBe('false');
+    await click('Work queue');
+    expect(document.activeElement).toBe(button('Review'));
+    expect(rotation.select).not.toHaveBeenCalled();
+    await click('Review');
+    expect(rotation.select).toHaveBeenCalledWith('Review');
   });
 
   it.each(['bottom', 'top'] as const)('orders the desktop queue with priority at the %s', async (position) => {

@@ -6,4 +6,4 @@
 <div class="relative flex min-h-0 flex-1 flex-col">
   <RotationIdle />
 </div>
-<ActiveSessionBar hideDesktopQueue />
+<ActiveSessionBar desktopQueue="hidden" />

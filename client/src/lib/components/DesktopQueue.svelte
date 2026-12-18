@@ -5,7 +5,7 @@
   import RotationPanel from './RotationPanel.svelte';
   import { queuePhases, type Panel, type View } from './rotation-view.js';
 
-  let { view }: { view: View } = $props();
+  let { view, draft }: { view: View; draft: boolean } = $props();
   let host: HTMLDivElement;
   let list: HTMLElement;
   let trigger = $state<HTMLButtonElement>();
@@ -17,7 +17,7 @@
   function positionQueue() {
     const main = host.closest('main');
     if (!main) return;
-    const anchor = main.querySelector<HTMLElement>('[data-queue-anchor]');
+    const anchor = draft ? null : main.querySelector<HTMLElement>('[data-queue-anchor]');
     const measure = () => {
       const bounds = main.getBoundingClientRect();
       const box = anchor?.getBoundingClientRect();

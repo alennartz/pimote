@@ -133,23 +133,38 @@ it('keeps the desktop composer mounted as a draft becomes a conversation', async
     externalProcessCount: 0,
   });
   sessionRegistry.switchTo('root');
-  const page = mount(SessionPage, { target: document.body });
+  const main = document.createElement('main');
+  document.body.append(main);
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return domRect({ x: this.hasAttribute('data-queue-anchor') ? 400 : 0 });
+  });
+  const page = mount(SessionPage, { target: main });
   try {
     await tick();
     const composer = document.querySelector('textarea[aria-label="Message"]');
     expect(composer).toBeTruthy();
     expect(document.body.textContent).toContain('What are we working on?');
-    expect(document.querySelector('nav[aria-label="Work queue"]')).toBeNull();
+    const queue = () => main.querySelector<HTMLElement>('nav[aria-label="Work queue"]');
+    const toggle = () => [...main.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Work queue');
+    expect(queue()?.hidden).toBe(true);
+    toggle()!.click();
+    await tick();
+    expect(queue()?.hidden).toBe(false);
+    toggle()!.click();
+    await tick();
     expect(document.body.textContent).not.toContain('No messages yet');
     const session = sessionRegistry.viewed!;
     session.messages.push({ role: 'user', content: [{ type: 'text', text: 'Review the changes' }] });
     await tick();
     expect(document.body.textContent).not.toContain('What are we working on?');
-    expect(document.querySelector('nav[aria-label="Work queue"]')).not.toBeNull();
+    expect(toggle()).toBeUndefined();
+    expect(queue()?.hidden).toBe(false);
     expect(document.querySelector('[aria-label="Conversation transcript"]')?.textContent).toContain('Review the changes');
     expect(document.querySelector('textarea[aria-label="Message"]')).toBe(composer);
   } finally {
     await unmount(page);
+    bounds.mockRestore();
+    main.remove();
     sessionRegistry.sessions = {};
     sessionRegistry.viewedSessionId = null;
   }

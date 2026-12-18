@@ -21,4 +21,4 @@
 {:else}
   <ManagerDraft />
 {/if}
-<div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar hideDesktopQueue /></div>
+<div class="pb-[env(safe-area-inset-bottom)] md:px-3 md:pb-2"><ActiveSessionBar desktopQueue="draft" /></div>
