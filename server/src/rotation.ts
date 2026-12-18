@@ -211,6 +211,7 @@ export class Rotation {
       autoAdvance: this.users.autoAdvance(user),
       delaySeconds: this.users.advanceDelay(user),
       parkMinutes: this.users.parkMinutes(user),
+      queuePriorityPosition: this.users.queuePriorityPosition(user),
       costBands: this.users.costBands(user),
     };
   }
@@ -242,6 +243,7 @@ export class Rotation {
         autoAdvance: action.enabled,
         delaySeconds: action.delaySeconds,
         parkMinutes: action.op === 'preferences' ? action.parkMinutes : undefined,
+        queuePriorityPosition: action.op === 'preferences' ? action.queuePriorityPosition : undefined,
         costBands: action.op === 'preferences' ? action.costBands : undefined,
       });
       this.invalidate(user);

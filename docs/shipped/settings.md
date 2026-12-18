@@ -10,7 +10,9 @@ Choose a model or type an ID if it isn’t listed. The reset arrow removes an ex
 
 **Save** writes the edited files on the current page. If one write fails, correct the error and save again. Files already saved aren’t rewritten. **Revert** restores the last saved versions on that page. Other pages keep their drafts, marked with a dot.
 
-To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the [session queue](sessions.md#session-rotation) instead. To change what agents consider finished across the installation, edit **Settings → Configuration → Sessions → Completion criteria** (`sessionDoneCriteria`). For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
+The [work queue](sessions.md#session-rotation) shows the highest-priority sessions at the bottom by default. To reverse the display for your profile, turn on **Settings → User → Work queue → Highest priority at top** and save. This doesn’t change which session comes next.
+
+To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what agents consider finished across the installation, edit **Settings → Configuration → Sessions → Completion criteria** (`sessionDoneCriteria`). For example, you can ask agents to stop at a reviewable change rather than wait for a merge.
 
 Set **Settings → User → Default park duration** to change how long the clock parks a session for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change sessions you've already parked.
 

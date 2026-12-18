@@ -314,6 +314,21 @@ describe('Settings dialog rendering', () => {
     expect(rotation.act).toHaveBeenCalledWith({ op: 'auto', enabled: true, delaySeconds: 6 });
   });
 
+  it('saves the work queue display order independently of Auto-advance', async () => {
+    const store = await render();
+    await store.loadManifest();
+    await choosePane('User');
+    const position = button('Highest priority at top');
+    expect(position.getAttribute('aria-checked')).toBe('false');
+    position.click();
+    await tick();
+    expect(position.getAttribute('aria-checked')).toBe('true');
+    expect(control('User name').disabled).toBe(true);
+    button('Save').click();
+    await tick();
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'preferences', queuePriorityPosition: 'top' });
+  });
+
   it('guards an unsaved profile edit even after navigating to another pane', async () => {
     const store = await render();
     await store.loadManifest();

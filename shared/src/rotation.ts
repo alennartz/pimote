@@ -55,6 +55,12 @@ export function isParkMinutes(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 365 * 1440;
 }
 
+export type QueuePriorityPosition = 'bottom' | 'top';
+export const defaultQueuePriorityPosition: QueuePriorityPosition = 'bottom';
+export function isQueuePriorityPosition(value: unknown): value is QueuePriorityPosition {
+  return value === 'bottom' || value === 'top';
+}
+
 export type CostBands = readonly [number, number, number, number];
 export const defaultCostBands: CostBands = [1, 3, 10, 30];
 
@@ -76,6 +82,7 @@ export interface RotationSnapshot {
   costBands?: CostBands;
   delaySeconds?: number;
   parkMinutes?: number;
+  queuePriorityPosition?: QueuePriorityPosition;
   autoAdvance: boolean;
   rows: Array<RotationRow>;
   archives: Array<RotationArchive>;
@@ -83,7 +90,7 @@ export interface RotationSnapshot {
 }
 export type RotationAction =
   | { op: 'auto'; enabled: boolean; delaySeconds?: number }
-  | { op: 'preferences'; parkMinutes?: number; costBands?: CostBands; enabled?: boolean; delaySeconds?: number }
+  | { op: 'preferences'; parkMinutes?: number; queuePriorityPosition?: QueuePriorityPosition; costBands?: CostBands; enabled?: boolean; delaySeconds?: number }
   | { op: 'lock'; sessionId: string; locked: boolean; leaving?: true }
   | { op: 'follow_up'; sessionId: string; message: string }
   | { op: 'park'; sessionId: string; park: RotationPark | null }
@@ -104,6 +111,7 @@ interface RotationFields {
   enabled?: unknown;
   delaySeconds?: unknown;
   parkMinutes?: unknown;
+  queuePriorityPosition?: unknown;
   costBands?: unknown;
   locked?: unknown;
   leaving?: unknown;
@@ -149,7 +157,8 @@ export function isRotationAction(value: unknown): value is RotationAction {
   switch (value.op) {
     case 'preferences':
       return (
-        (value.parkMinutes !== undefined || value.costBands !== undefined) &&
+        (value.parkMinutes !== undefined || value.queuePriorityPosition !== undefined || value.costBands !== undefined) &&
+        (value.queuePriorityPosition === undefined || isQueuePriorityPosition(value.queuePriorityPosition)) &&
         (value.parkMinutes === undefined || isParkMinutes(value.parkMinutes)) &&
         (value.costBands === undefined || isCostBands(value.costBands)) &&
         (value.enabled === undefined || typeof value.enabled === 'boolean') &&

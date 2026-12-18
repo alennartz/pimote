@@ -102,6 +102,20 @@ describe('session rotation', () => {
     expect((await after.snapshot('Alice')).delaySeconds).toBe(5);
     expect((await after.snapshot('Bob')).delaySeconds).toBe(0);
   });
+  it('persists the work queue display order per profile without changing rotation order', async () => {
+    const { rotation } = await fixture();
+    const before = await rotation.snapshot('Alice');
+    expect(before.queuePriorityPosition).toBe('bottom');
+    const action = { op: 'preferences', queuePriorityPosition: 'top' } as const;
+    expect(isPimoteCommandEnvelope({ type: 'rotation_action', action })).toBe(true);
+    await rotation.action('Alice', action);
+    await rotation.action('Alice', { op: 'auto', enabled: false });
+    const { rotation: after } = await fixture();
+    expect(await after.snapshot('Alice')).toMatchObject({ queuePriorityPosition: 'top', rows: before.rows, autoAdvance: false });
+    expect((await after.snapshot('Bob')).queuePriorityPosition).toBe('bottom');
+    await after.action('Alice', { op: 'preferences', queuePriorityPosition: 'bottom' });
+    expect(await after.snapshot('Alice')).toMatchObject({ queuePriorityPosition: 'bottom', autoAdvance: false });
+  });
   it('remembers the quick park duration per user without overwriting other preferences', async () => {
     const { rotation } = await fixture();
     const costBands = [1, 2, 3, 4] as const;
@@ -288,6 +302,7 @@ describe('session rotation', () => {
       { op: 'archive', scope: 'task', sessionId: 'a', revision: 'a1' },
       { op: 'auto', enabled: 'false' },
       { op: 'auto', enabled: true, delaySeconds: -1 },
+      { op: 'preferences', parkMinutes: 45, queuePriorityPosition: 'middle' },
       { op: 'preferences', parkMinutes: 0 },
       { op: 'preferences', parkMinutes: 1.5 },
       { op: 'preferences', parkMinutes: '60' },

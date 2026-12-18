@@ -1,6 +1,16 @@
 <script lang="ts">
   import { durationLabel, parseMinutes } from '#lib/components/parking-duration.js';
-  import { defaultAdvanceDelay, defaultCostBands, defaultParkMinutes, isAdvanceDelay, isCostBands, isParkMinutes, type RotationAction } from '@pimote/shared';
+  import {
+    defaultAdvanceDelay,
+    defaultCostBands,
+    defaultParkMinutes,
+    defaultQueuePriorityPosition,
+    isAdvanceDelay,
+    isCostBands,
+    isParkMinutes,
+    type QueuePriorityPosition,
+    type RotationAction,
+  } from '@pimote/shared';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
   import { connection } from '../stores/connection.svelte.js';
   import { getUser } from '../stores/persistence.js';
@@ -35,11 +45,15 @@
   let parkDraft = $state<string | null>(null);
   const parkMinutes = $derived(parkDraft === null ? savedParkMinutes : parseMinutes(parkDraft));
   const parkDirty = $derived(parkMinutes !== savedParkMinutes);
+  const savedPosition = $derived(rotation.snapshot.queuePriorityPosition ?? defaultQueuePriorityPosition);
+  let positionDraft = $state<QueuePriorityPosition | null>(null);
+  const queuePriorityPosition = $derived(positionDraft ?? savedPosition);
+  const positionDirty = $derived(queuePriorityPosition !== savedPosition);
   const savedBands = $derived(rotation.snapshot.costBands ?? defaultCostBands);
   let bandDraft = $state.raw<readonly number[] | null>(null);
   const bands = $derived(bandDraft ?? savedBands);
   const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
-  const preferencesDirty = $derived(autoDirty || bandsDirty || parkDirty);
+  const preferencesDirty = $derived(autoDirty || bandsDirty || parkDirty || positionDirty);
   const profileLocked = $derived(preferencesDirty || previewing || savingUser);
   const validDurationSettings = $derived(isAdvanceDelay(delay) && isParkMinutes(parkMinutes));
   const bandLabels = [
@@ -67,6 +81,7 @@
     if (autoDraft === rotation.snapshot.autoAdvance) autoDraft = null;
     if (delayDraft === savedDelay) delayDraft = null;
     if (!bandsDirty) bandDraft = null;
+    if (!positionDirty) positionDraft = null;
   });
 
   $effect(() => {
@@ -100,7 +115,14 @@
     if (savingUser || !status().canSave || !isCostBands(bands)) return;
     if (switchingProfile) return switchProfile(trimmedName);
     const action: RotationAction =
-      bandsDirty || parkDirty ? { op: 'preferences', ...(bandsDirty && { costBands: bands }), ...(parkDirty && { parkMinutes }) } : { op: 'auto', enabled: autoAdvance };
+      bandsDirty || parkDirty || positionDirty
+        ? {
+            op: 'preferences',
+            ...(bandsDirty && { costBands: bands }),
+            ...(parkDirty && { parkMinutes }),
+            ...(positionDirty && { queuePriorityPosition }),
+          }
+        : { op: 'auto', enabled: autoAdvance };
     if (autoDirty) {
       action.enabled = autoAdvance;
       action.delaySeconds = delay;
@@ -119,6 +141,7 @@
       if (!preferencesDirty || (await rotation.act(action))) {
         bandDraft = null;
         parkDraft = null;
+        positionDraft = null;
         delayDraft = null;
         autoDraft = null;
         if (active) oncomplete();
@@ -228,7 +251,20 @@
       </SettingsGroup>
     {/if}
 
-    <SettingsGroup title="Session queue" icon={ListChecks}>
+    <SettingsGroup title="Work queue" icon={ListChecks}>
+      <div class="py-3">
+        <div class="font-medium">
+          <SwitchRow
+            label="Highest priority at top"
+            checked={queuePriorityPosition === 'top'}
+            disabled={switchingProfile || savingUser}
+            toggle={() => (positionDraft = queuePriorityPosition === 'top' ? 'bottom' : 'top')}
+          />
+        </div>
+        <p class="text-xs leading-normal text-(--settings-quiet)">
+          By default, the highest-priority sessions appear at the bottom. This setting doesn’t change which session comes next.
+        </p>
+      </div>
       <div class="py-3">
         <div class="font-medium"><SwitchRow label="Auto-advance" checked={autoAdvance} disabled={switchingProfile || savingUser} toggle={() => (autoDraft = !autoAdvance)} /></div>
         <p class="text-xs leading-normal text-(--settings-quiet)">

@@ -1,8 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { archivePark, defaultAdvanceDelay, defaultCostBands, defaultParkMinutes, isAdvanceDelay, isCostBands, isParkMinutes, isRotationPark } from '../../shared/dist/index.js';
-import type { CostBands, NotificationStateEvent, PendingNotification, RotationPark } from '../../shared/dist/index.js';
+import {
+  archivePark,
+  defaultAdvanceDelay,
+  defaultCostBands,
+  defaultParkMinutes,
+  defaultQueuePriorityPosition,
+  isAdvanceDelay,
+  isCostBands,
+  isParkMinutes,
+  isQueuePriorityPosition,
+  isRotationPark,
+} from '../../shared/dist/index.js';
+import type { CostBands, NotificationStateEvent, PendingNotification, QueuePriorityPosition, RotationPark } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 
 /** One open session in a user's profile. */
@@ -120,6 +131,7 @@ interface UserProfile {
   autoAdvance?: boolean;
   delaySeconds?: number;
   parkMinutes?: number;
+  queuePriorityPosition?: QueuePriorityPosition;
   costBands?: CostBands;
   schedule?: Array<SessionSchedule>;
   participation?: Record<string, string>;
@@ -259,6 +271,7 @@ function parseDocument(raw: string): ProfileDocument {
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
       const parkMinutes = profileProperty(candidate, 'parkMinutes');
+      const queuePriorityPosition = profileProperty(candidate, 'queuePriorityPosition');
       const pending = parseIdleNotifications(profileProperty(candidate, 'pending'), rawSessions);
       for (const item of pending) {
         document.notificationClock = Math.max(document.notificationClock, item.notificationId);
@@ -268,6 +281,7 @@ function parseDocument(raw: string): ProfileDocument {
         pending,
         delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
         parkMinutes: isParkMinutes(parkMinutes) ? parkMinutes : defaultParkMinutes,
+        queuePriorityPosition: isQueuePriorityPosition(queuePriorityPosition) ? queuePriorityPosition : defaultQueuePriorityPosition,
         costBands: parseCostBands(profileProperty(candidate, 'costBands')),
         autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
         schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
@@ -564,22 +578,39 @@ export class UserProfiles {
     return this.document.users[user]?.parkMinutes ?? defaultParkMinutes;
   }
 
+  queuePriorityPosition(user: string): QueuePriorityPosition {
+    return this.document.users[user]?.queuePriorityPosition ?? defaultQueuePriorityPosition;
+  }
+
   costBands(user: string): CostBands | undefined {
     return this.document.users[user]?.costBands;
   }
 
-  async setRotationPreferences(user: string, changes: Pick<UserProfile, 'autoAdvance' | 'delaySeconds' | 'parkMinutes' | 'costBands'>): Promise<void> {
+  async setRotationPreferences(user: string, changes: Pick<UserProfile, 'autoAdvance' | 'delaySeconds' | 'parkMinutes' | 'queuePriorityPosition' | 'costBands'>): Promise<void> {
     const profile = this.ensureProfile(user);
-    const previous = { autoAdvance: profile.autoAdvance, delaySeconds: profile.delaySeconds, parkMinutes: profile.parkMinutes, costBands: profile.costBands };
+    const previous = {
+      autoAdvance: profile.autoAdvance,
+      delaySeconds: profile.delaySeconds,
+      parkMinutes: profile.parkMinutes,
+      queuePriorityPosition: profile.queuePriorityPosition,
+      costBands: profile.costBands,
+    };
     const autoAdvance = changes.autoAdvance ?? profile.autoAdvance;
     const delaySeconds = changes.delaySeconds ?? profile.delaySeconds;
     const parkMinutes = changes.parkMinutes ?? profile.parkMinutes;
+    const queuePriorityPosition = changes.queuePriorityPosition ?? profile.queuePriorityPosition;
     const costBands = changes.costBands ?? profile.costBands;
-    Object.assign(profile, { autoAdvance, delaySeconds, parkMinutes, costBands });
+    Object.assign(profile, { autoAdvance, delaySeconds, parkMinutes, queuePriorityPosition, costBands });
     try {
       await this.persist();
     } catch (error) {
-      if (profile.autoAdvance === autoAdvance && profile.delaySeconds === delaySeconds && profile.parkMinutes === parkMinutes && profile.costBands === costBands) {
+      if (
+        profile.autoAdvance === autoAdvance &&
+        profile.delaySeconds === delaySeconds &&
+        profile.parkMinutes === parkMinutes &&
+        profile.queuePriorityPosition === queuePriorityPosition &&
+        profile.costBands === costBands
+      ) {
         Object.assign(profile, previous);
       }
       throw error;
