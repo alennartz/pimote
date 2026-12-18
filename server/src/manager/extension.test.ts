@@ -557,7 +557,16 @@ describe('pimote_find_sessions', () => {
 
 describe('managed task workspaces', () => {
   const primary = '/w/alpha';
-  const task: TaskWorkspace = { id: 't1', path: '/tasks/1/alpha', name: 'Feature', state: 'active', primary, checkouts: [], createdAt: 1 };
+  const task: TaskWorkspace = {
+    id: 't1',
+    path: '/tasks/1/alpha',
+    name: 'Feature',
+    goal: 'Ship search.\nPreserve bookmarks.',
+    state: 'active',
+    primary,
+    checkouts: [],
+    createdAt: 1,
+  };
   const archived = '/tasks/2/alpha';
 
   function setup() {
@@ -595,7 +604,9 @@ describe('managed task workspaces', () => {
     const choices = toolNamed(tools, 'pimote_task_choices');
     const create = toolNamed(tools, 'pimote_create_task');
     request.mockResolvedValueOnce({ tasks: [{ ...task, sessions: [] }] });
-    expect((await list.execute('list', { primary })).structuredContent.tasks).toMatchObject([{ id: task.id, sessions: [] }]);
+    const found = await list.execute('list', { primary });
+    expect(found.structuredContent.tasks).toMatchObject([{ id: task.id, goal: task.goal, sessions: [] }]);
+    expect(Value.Check(list.outputSchema, found.structuredContent)).toBe(true);
     request.mockResolvedValueOnce({ choices: [] });
     await choices.execute('choices', { primary, basedOn: task.id, rootBranch: 'release' });
     expect(request).toHaveBeenCalledWith({ op: 'choices', primary, basedOn: task.id, rootBranch: 'release' });
@@ -604,7 +615,8 @@ describe('managed task workspaces', () => {
       { name: 'web', mode: 'shared' },
       { name: 'api', mode: 'worktree', branch: 'release' },
     ];
-    const params = { primary, name: task.name, basedOn: 'parent', overrides };
+    const params = { primary, name: task.name, goal: task.goal, basedOn: 'parent', overrides };
+    expect(Value.Check(create.parameters, params)).toBe(true);
     const created = await create.execute('new', { ...params, firstMessage: 'Implement' });
     expect(request).toHaveBeenCalledWith({ op: 'create', ...params });
     expect(ports.sessions.openSession).toHaveBeenCalledWith(task.path, 'Implement');

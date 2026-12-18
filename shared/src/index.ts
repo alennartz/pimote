@@ -3,7 +3,7 @@ export * from './inline-visual.js';
 export * from './assistant-row-usage.js';
 export * from './rotation.js';
 export * from './task-workspaces.js';
-export { isTaskResult, isTaskWorkspace } from './task-workspace-validation.js';
+export { isTaskGoal, isTaskResult, isTaskWorkspace } from './task-workspace-validation.js';
 export * from './protocol-validation.js';
 export * from './themes.js';
 export * from './design-tokens.js';

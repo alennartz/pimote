@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import type { RotationAction, RotationFact, RotationRow, TaskWorkspace } from '../../shared/dist/index.js';
-import type { RotationFacts } from './rotation-facts.js';
+import type { RotationAction, RotationRow, TaskWorkspace } from '../../shared/dist/index.js';
+import type { RotationFacts, WorkFact } from './rotation-facts.js';
 import { readableTranscriptPath } from './session-archive.js';
 import { runSlotLifecycle } from './session-manager.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
@@ -26,10 +26,22 @@ interface Member {
   id: string;
   file: string;
   archived: boolean;
-  fact?: RotationFact;
+  fact?: WorkFact;
 }
 
 const stale = () => new Error('The session or task has changed. Review the archive options again.');
+
+/** An archived session may be the one that finished the goal. Later sessions
+ * can revise that assessment explicitly, or leave it alone. */
+function goalComplete(members: Array<Member>, updatedAt = 0) {
+  let latest: WorkFact | undefined;
+  for (const { fact } of members) {
+    if (fact?.phase === 'done' && fact.taskGoalComplete !== undefined && fact.since > updatedAt && (!latest || fact.since > latest.since)) {
+      latest = fact;
+    }
+  }
+  return latest?.taskGoalComplete ?? false;
+}
 
 function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<RotationRow['task']> {
   const remaining = members.filter((member) => !member.archived);
@@ -38,6 +50,7 @@ function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<
     id: task.id,
     name: task.name,
     remaining: remaining.length,
+    taskGoalComplete: task.goal ? goalComplete(members, task.goalUpdatedAt) : undefined,
     allDone: remaining.length > 0 && remaining.every((member) => member.fact?.phase === 'done'),
     token: createHash('sha256')
       .update(JSON.stringify([task, membership]))

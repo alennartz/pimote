@@ -19,6 +19,7 @@
 <script lang="ts">
   import { getAbortSignal, onMount, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
+  import { MAX_TASK_GOAL_LENGTH } from '@pimote/shared';
   import type { SessionInfo, TaskIndex, TaskIndexRequest, TaskRequest, TaskResult, TaskWorkspace } from '@pimote/shared';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import X from '@lucide/svelte/icons/x';
@@ -56,6 +57,7 @@
   type Details = NonNullable<TaskResult['tasks']>[number];
   type Dialog =
     | { view: 'cleanup'; primary: string; ids: string[] }
+    | { view: 'goal'; task: TaskIndexRow }
     | { view: 'checkout'; task: TaskWorkspace; member?: string; openUsers?: string[] }
     | { view: 'preview'; task: TaskWorkspace; sessionId: string };
 
@@ -69,6 +71,7 @@
   let error = $state('');
   let report = $state<string[]>([]);
   let dialog = $state.raw<Dialog>();
+  let goalDraft = $state('');
   const connected = $derived(connection.status === 'connected');
   const query = $derived(search.trim());
   const request = $derived<TaskIndexRequest>({
@@ -240,14 +243,14 @@
     }
   }
 
-  function update(request: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'restore' | 'isolate' }>) {
+  function update(request: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'restore' | 'isolate' | 'set_goal' }>) {
     void perform(async () => {
       const { task } = await taskWorkspace(request);
       if (!task) throw new Error('The updated task was not returned.');
       closeDialog();
       if (request.op === 'restore' || request.op === 'isolate') {
         showWorkspaces({ kind: 'task', primary: task.primary, id: task.id });
-      } else {
+      } else if (request.op !== 'set_goal') {
         report = [request.op === 'ready' ? 'Ready for cleanup. No files removed.' : 'Ready mark removed.'];
       }
       revision++;
@@ -291,6 +294,11 @@
     disabled={!connected || busy}
     onReady={() => update({ op: task.state === 'ready' ? 'reopen' : 'ready', id: task.id })}
     onCleanup={() => cleanupTasks(task.primary, [task.id])}
+    onGoal={() => {
+      error = '';
+      goalDraft = task.goal ?? '';
+      dialog = { view: 'goal', task };
+    }}
     onCheckout={(member) => {
       error = '';
       dialog = { view: 'checkout', task, member, openUsers: task.openUsers };
@@ -326,6 +334,31 @@
       revision++;
     }}
   />
+{:else if dialog?.view === 'goal'}
+  {@const task = dialog.task}
+  <TaskDialog title={task.goal ? 'Edit task goal' : 'Add task goal'} {busy} {error} onClose={closeDialog}>
+    <label class="grid gap-2 text-sm">
+      {task.name}
+      <textarea
+        class="border-input bg-background focus-visible:ring-ring min-h-32 w-full resize-y rounded-md border p-3 text-base focus-visible:ring-1 md:text-sm"
+        aria-label="Task goal"
+        maxlength={MAX_TASK_GOAL_LENGTH}
+        bind:value={goalDraft}
+        placeholder="What should all sessions work toward?"></textarea>
+    </label>
+    {#if task.openUsers.length}
+      <p class="text-status-reconnecting mt-2 text-sm">Open: {openUsersLabel(task.openUsers)}. Close active sessions before changing the goal.</p>
+    {/if}
+    <div class="mt-4 flex justify-end gap-2">
+      <Button variant="outline" onclick={closeDialog}>Cancel</Button>
+      <Button
+        disabled={goalDraft.trim() === (task.goal ?? '')}
+        onclick={() => update({ op: 'set_goal', id: task.id, goal: goalDraft.trim() || null, expectedUpdatedAt: task.goalUpdatedAt })}
+      >
+        {task.goal && !goalDraft.trim() ? 'Remove goal' : 'Save goal'}
+      </Button>
+    </div>
+  </TaskDialog>
 {:else if dialog?.view === 'checkout'}
   <TaskDialog title={dialog.member ? `Isolate ${dialog.member}` : 'Restore task'} {busy} {error} onClose={closeDialog}>
     {#if dialog.member && dialog.openUsers?.length}

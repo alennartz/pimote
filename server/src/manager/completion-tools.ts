@@ -14,7 +14,7 @@ const inspection = obj({
   workspacePath: str(),
   phase: oneOf(['draft', 'working', 'waiting', 'done']),
   since: int(),
-  task: opt(obj({ id: str(), name: str(), remaining: int(), allDone: bool() })),
+  task: opt(obj({ id: str(), name: str(), remaining: int(), allDone: bool(), taskGoalComplete: opt(bool()) })),
   options: arr(union([obj({ scope, reviewToken: str() }), obj({ scope, blocked: str() })])),
 });
 const accepted = obj({ sessionId: str(), scope, archivedCount: int(), taskId: opt(str()) });

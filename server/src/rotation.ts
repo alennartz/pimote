@@ -352,7 +352,7 @@ export class Rotation {
       workspacePath: path,
       phase: fact?.phase ?? 'draft',
       since: fact?.since ?? 0,
-      task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone },
+      task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone, taskGoalComplete: task.taskGoalComplete },
       options,
     };
   }

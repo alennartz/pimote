@@ -10,8 +10,12 @@ const SAVE_RETRY_MS = [100, 500, 2000, 5000, 15_000];
 
 type Landed = Readonly<Record<string, string>>;
 
+export interface WorkFact extends RotationFact {
+  taskGoalComplete?: boolean;
+}
+
 interface SavedWork {
-  fact: RotationFact;
+  fact: WorkFact;
   file?: string;
   anchor: string;
   landed?: Landed;
@@ -27,7 +31,7 @@ interface LiveWork {
   awaitingInput: boolean;
   pending: boolean;
   hasPendingChildren: () => boolean;
-  declaration?: Landed;
+  declaration?: { landed: Landed; taskGoalComplete?: boolean };
 }
 
 function phase(work: LiveWork): RotationPhase {
@@ -81,6 +85,7 @@ function savedWork(value: unknown): value is SavedWork {
     typeof fact.revision === 'string' &&
     'since' in fact &&
     Number.isSafeInteger(fact.since) &&
+    (!('taskGoalComplete' in fact) || typeof fact.taskGoalComplete === 'boolean') &&
     (!('landed' in value) || (object(value.landed) && Object.values(value.landed).every((sha: unknown) => typeof sha === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))))
   );
 }
@@ -138,7 +143,7 @@ export class RotationFacts {
     await this.flush();
   }
 
-  get(id: string): RotationFact | undefined {
+  get(id: string): WorkFact | undefined {
     return this.saved.get(id)?.fact;
   }
 
@@ -155,7 +160,7 @@ export class RotationFacts {
     }
   }
 
-  declare(manager: SessionManager, landed: Landed): void {
+  declare(manager: SessionManager, landed: Landed, taskGoalComplete?: boolean): void {
     const id = manager.getSessionId();
     const work = this.live.get(id);
     if (!work || work.session.sessionManager !== manager || !work.running) {
@@ -167,7 +172,7 @@ export class RotationFacts {
     if (work.hasPendingChildren()) {
       throw new Error('Wait for all child agents and resolve held results before declaring completion.');
     }
-    work.declaration = landed;
+    work.declaration = { landed, taskGoalComplete };
     this.publish(work, true);
   }
 
@@ -187,7 +192,8 @@ export class RotationFacts {
       awaitingInput: false,
       pending,
       hasPendingChildren,
-      declaration: same && saved.fact.phase === 'done' && !pending && !session.isStreaming ? (saved.landed ?? {}) : undefined,
+      declaration:
+        same && saved.fact.phase === 'done' && !pending && !session.isStreaming ? { landed: saved.landed ?? {}, taskGoalComplete: saved.fact.taskGoalComplete } : undefined,
     };
     this.live.set(id, work);
     this.publish(work, !same, same ? undefined : branch.since);
@@ -290,11 +296,12 @@ export class RotationFacts {
       return;
     }
     const since = initialSince ?? (previous?.phase === next ? previous.since : Date.now());
+    const done = next === 'done' ? work.declaration : undefined;
     this.saved.set(id, {
-      fact: { phase: next, revision: randomUUID(), since },
+      fact: { phase: next, revision: randomUUID(), since, taskGoalComplete: done?.taskGoalComplete },
       anchor: work.anchor,
       file: session.sessionFile,
-      landed: next === 'done' ? work.declaration : undefined,
+      landed: done?.landed,
     });
     this.invalidate(id, session.sessionManager.getCwd());
   }

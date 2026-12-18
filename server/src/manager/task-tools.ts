@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
+import { MAX_TASK_GOAL_LENGTH } from '../../../shared/dist/index.js';
 import { omitBlank } from './arguments.js';
 import { raceSignal } from '../concurrency.js';
 import { toolObject } from '../tool-parameters.js';
@@ -28,6 +29,8 @@ export const taskFields = {
   primary: str(),
   path: str(),
   name: str(),
+  goal: opt(str()),
+  goalUpdatedAt: opt(int()),
   state: oneOf(['active', 'ready', 'archived']),
   createdAt: int(),
   basedOn: opt(str()),
@@ -153,7 +156,7 @@ export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sess
     promptSnippet: 'List tasks and their conversations under one primary workspace.',
     promptGuidelines: ['For a new conversation in an existing task, get its path from pimote_find_tasks and use pimote_start_session.'],
     description:
-      'Returns tasks with checkout revisions, state and sessions, newest task first, with a JSONL spill or warning for oversized lists. Archived tasks retain their session history but cannot be opened until restored.',
+      'Returns tasks with goals, checkout revisions, state and sessions, newest task first, with a JSONL spill or warning for oversized lists. Archived tasks retain their session history but cannot be opened until restored.',
     parameters: toolObject({ primary, taskId: opt(str({ description: 'Exact task ID, default all tasks under the primary.' })) }),
     annotations: { readOnlyHint: true },
     outputSchema: obj({ tasks: arr(obj({ ...taskFields, sessions: arr(obj(sessionFields)) })) }),
@@ -222,15 +225,17 @@ export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sess
       primary,
       basedOn,
       name: str({ minLength: 1, maxLength: 160, description: 'Display name for the task.' }),
+      goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all sessions in the task, default no goal.' })),
       overrides: opt(arr(override, { description: 'One choice per changed checkout, default isolated code and shared personas; only hub members may be shared.' })),
       firstMessage: opt(str({ description: 'Initial user message dispatched in the background, default no message.' })),
     }),
+    prepareArguments: omitBlank('goal'),
     outputSchema: obj({ task: obj(taskFields), sessionId: opt(str()), firstMessageSent: opt(bool()), error: opt(str()) }),
     execute: async (_id, params, signal): Promise<JsonToolResult> => {
       signal?.throwIfAborted();
-      const { primary, name, basedOn, overrides, firstMessage } = params;
+      const { primary, name, goal, basedOn, overrides, firstMessage } = params;
       try {
-        const { task } = await tasks.request({ op: 'create', primary, name, basedOn: basedOn?.trim() || undefined, overrides: overrides ?? [] });
+        const { task } = await tasks.request({ op: 'create', primary, name, goal, basedOn: basedOn?.trim() || undefined, overrides: overrides ?? [] });
         if (!task || task.primary !== primary || tasks.primaryFor(task.path) !== primary) {
           return errorToolResult('The created task is unavailable.');
         }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getAbortSignal, tick, untrack } from 'svelte';
+  import { MAX_TASK_GOAL_LENGTH } from '@pimote/shared';
   import type { TaskChoice, TaskOverride, TaskRequest, TaskWorkspace } from '@pimote/shared';
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
   import Check from '@lucide/svelte/icons/check';
@@ -23,6 +24,7 @@
   } = $props();
 
   let name = $state('');
+  let goalDraft = $state('');
   let basedOn = $state(untrack(() => stack ?? ''));
   let expanded = $state(false);
   let choices = $state.raw<TaskChoice[]>([]);
@@ -111,7 +113,8 @@
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (canCreate) create({ op: 'create', primary, name: name.trim(), ...(basedOn && { basedOn }), overrides });
+    const goal = goalDraft.trim();
+    if (canCreate) create({ op: 'create', primary, name: name.trim(), ...(goal && { goal }), ...(basedOn && { basedOn }), overrides });
   }
 </script>
 
@@ -183,6 +186,10 @@
       <p>Each repository gets its own worktree.</p>
     {/if}
   {/if}
+  <label class="mt-3 block text-[13px] leading-[18px] font-medium">
+    Task goal <span class="text-muted-foreground font-normal">(optional)</span>
+    <textarea name="goal" bind:value={goalDraft} maxlength={MAX_TASK_GOAL_LENGTH} rows={3} class="resize-y" placeholder="What should all sessions work toward?"></textarea>
+  </label>
   <div class="mt-[18px] flex justify-end max-md:mt-5">
     <button type="submit" disabled={!canCreate}>Create & start session <ArrowRight /></button>
   </div>
@@ -198,7 +205,8 @@
     font-weight: 500;
     line-height: 18px;
   }
-  input {
+  input,
+  textarea {
     display: block;
     width: 100%;
     margin-top: 5px;
@@ -210,7 +218,8 @@
     font-size: 14px;
     font-weight: 400;
   }
-  input:focus-visible {
+  input:focus-visible,
+  textarea:focus-visible {
     outline: none;
     border-color: var(--muted-foreground);
   }
@@ -249,6 +258,7 @@
   }
   .customize :global(svg),
   input::placeholder,
+  textarea::placeholder,
   p,
   small,
   details,
@@ -331,7 +341,8 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 6px;
     }
-    input {
+    input,
+    textarea {
       font-size: 16px;
       min-height: 39px;
       padding: 7px 10px;

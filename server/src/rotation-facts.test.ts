@@ -19,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openRoot(sessionDoneCriteria?: string) {
+async function openRoot(sessionDoneCriteria?: string, goal?: string) {
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-rotation-'));
   const agentDir = join(cwd, 'agent');
   await mkdir(agentDir);
@@ -43,7 +43,27 @@ async function openRoot(sessionDoneCriteria?: string) {
     const facts = new RotationFacts(store, changed);
     await facts.load();
     const push = { notify: async () => {} } as unknown as PushNotificationService;
-    const manager = await PimoteSessionManager.create(config, push, { rotationFacts: facts, rotationDispatch: dispatch });
+    const manager = await PimoteSessionManager.create(config, push, {
+      rotationFacts: facts,
+      rotationDispatch: dispatch,
+      taskWorkspaces: goal
+        ? {
+            primaryFor: () => join(cwd, 'project'),
+            beginOpen: () => () => {},
+            verify: async () => {},
+            getByPath: () => ({
+              id: 'task',
+              primary: join(cwd, 'project'),
+              path: cwd,
+              name: 'Migration',
+              state: 'active',
+              createdAt: 1,
+              goal,
+              checkouts: [{ name: 'project', mode: 'worktree', source: join(cwd, 'project') }],
+            }),
+          }
+        : undefined,
+    });
     managers.add(manager);
     return { facts, manager };
   }
@@ -179,19 +199,53 @@ it('keeps an empty root out of the queue, waits for all dialogs during work, and
   expect(facts.get(id)).toEqual(waiting);
 });
 
+it('shares a task goal across sessions without making it a condition of session completion', async () => {
+  const goal = 'Migrate the database.\nKeep the service online.';
+  const { cwd, facts, manager, slot, faux, id, start } = await openRoot('Finish the requested step.', goal);
+  const second = await manager.openSession(cwd);
+  const other = manager.getSlot(second)!.session;
+  await other.setModel(faux.getModel());
+  const prompts: Array<string | undefined> = [];
+  for (const [session, args] of [
+    [slot.session, {}],
+    [other, { taskGoalComplete: true }],
+  ] as const) {
+    expect(session.getToolDefinition('pimote_session_done')?.parameters).toHaveProperty('properties.taskGoalComplete.type', 'boolean');
+    faux.setResponses([
+      (context) => {
+        const sections = getCurrentSystemMessage(context.messages)?.sections;
+        prompts.push(sections?.['task-goal']);
+        return fauxAssistantMessage(fauxToolCall('pimote_session_done', args));
+      },
+      fauxAssistantMessage('Finished.'),
+    ]);
+    await session.prompt('Finish this step.');
+    await session.waitForIdle();
+  }
+  expect(prompts).toEqual([expect.stringContaining(goal), expect.stringContaining(goal)]);
+  expect(facts.get(id)?.phase).toBe('done');
+  expect(facts.get(id)?.taskGoalComplete).toBeUndefined();
+  await manager.dispose();
+  const restarted = await start();
+  expect(restarted.facts.get(second)).toMatchObject({ phase: 'done', taskGoalComplete: true });
+});
+
 it('settles an explicit root declaration, preserving the exact Done clock and evidence while detached and across a restart', async () => {
   const { facts, manager, start, slot, faux, id, cwd } = await openRoot('Finish the acceptance run.');
   const session = slot.session;
   const tool = session.getToolDefinition('pimote_session_done');
   expect([tool?.description, tool?.promptSnippet, ...(tool?.promptGuidelines ?? [])].join(' ')).not.toContain('Finish the acceptance run.');
+  expect(tool?.parameters).not.toHaveProperty('properties.taskGoalComplete');
   expect(session.getToolDefinition('pimote_task_ready')).toBeUndefined();
   const phases: Array<string | undefined> = [];
   let criteria: string | undefined;
+  let taskGoal: string | undefined;
   let rules: string | undefined;
   faux.setResponses([
     (context) => {
       const sections = getCurrentSystemMessage(context.messages)?.sections;
       criteria = sections?.['session-completion-criteria'];
+      taskGoal = sections?.['task-goal'];
       rules = sections?.rules;
       return declareDone();
     },
@@ -203,6 +257,7 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   await session.prompt('Finish.');
   await session.waitForIdle();
   expect(criteria).toContain('Finish the acceptance run.');
+  expect(taskGoal).toBeUndefined();
   expect(rules).toContain('pimote_session_done');
   expect(phases).toEqual(['working']);
   const done = facts.get(id);

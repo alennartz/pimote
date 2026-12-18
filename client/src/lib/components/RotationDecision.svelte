@@ -1,17 +1,26 @@
 <script lang="ts">
   import Archive from '@lucide/svelte/icons/archive';
   import Check from '@lucide/svelte/icons/check';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import Plus from '@lucide/svelte/icons/plus';
+  import ActionMenu from '#lib/home/ActionMenu.svelte';
+  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { newSessionInWorkspace, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { rotationGesture } from './rotation-gesture.js';
   import { compactSession, doneRevision, type Entry, type View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
   const done = $derived(view.current?.archives.length && !sessionRegistry.viewedSubagentAttachment && doneRevision(view.current.session) ? view.current : null);
+  const archiveOption = $derived(done?.archives.find((choice) => choice.menuOnly));
+  const archiveHint = $props.id();
+  let archiveMenu = $state<ActionMenu>();
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
       const id = archive.sessionIds.find((id) => view.entries.has(id));
@@ -19,6 +28,15 @@
       return affected ? [{ archive, affected }] : [];
     }),
   );
+
+  async function startNewSession(id: string) {
+    rotation.error = null;
+    const response = await newSessionInWorkspace(id);
+    if (response && !response.success && !isSessionOpenCancelledResponse(response)) {
+      rotation.error = response.error ?? 'Could not start a session.';
+    }
+  }
+
   async function compactAndContinue(entry: Entry) {
     rotation.error = null;
     if (!isMobileViewport()) document.getElementById('session-composer')?.focus({ preventScroll: true });
@@ -103,15 +121,46 @@
 
             <div class="flex w-full flex-wrap gap-1.5 md:order-last md:w-auto md:gap-2">
               {#each done.archives as choice (JSON.stringify(choice.action))}
-                {@const primary = choice.action.scope === 'session'}
-                <Button
-                  id={primary ? `archive-session-${done.id}` : undefined}
-                  variant={primary ? 'default' : 'outline'}
-                  class="h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px]"
-                  onclick={() => void rotation.act(choice.action)}
-                >
-                  {#if primary}<Archive />{/if}{choice.label}
-                </Button>
+                {#if choice.action.scope === 'session'}
+                  {@const swipe = archiveOption && isMobileViewport()}
+                  <div class="flex max-md:flex-auto">
+                    <Button
+                      id={`archive-session-${done.id}`}
+                      class="h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px] {archiveOption ? 'touch-none rounded-r-none [-webkit-touch-callout:none]' : ''}"
+                      aria-describedby={swipe ? archiveHint : undefined}
+                      onclick={() => void rotation.act(choice.action)}
+                      {@attach swipe ? rotationGesture('action', () => archiveMenu?.open()) : undefined}
+                    >
+                      <Archive />{choice.label}
+                    </Button>
+                    {#if archiveOption}
+                      {#if swipe}<span id={archiveHint} class="sr-only">Swipe up or press Arrow Up for archive options</span>{/if}
+                      <ActionMenu
+                        bind:this={archiveMenu}
+                        label="Archive options"
+                        class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 size-10 rounded-l-none rounded-r-lg border-l md:size-[30px]"
+                        items={[{ label: archiveOption.label, icon: Archive, run: () => void rotation.act(archiveOption.action) }]}
+                      >
+                        {#snippet trigger()}
+                          {#if swipe}<ChevronUp class="size-4" />{:else}<ChevronDown class="size-4" />{/if}
+                        {/snippet}
+                      </ActionMenu>
+                    {/if}
+                  </div>
+                {:else if choice.menuOnly}
+                  <Button
+                    variant="outline"
+                    class="h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px]"
+                    disabled={!connection.ready}
+                    onclick={() => void startNewSession(done.id)}
+                  >
+                    <Plus />Start new session
+                  </Button>
+                {:else}
+                  <Button variant="outline" class="h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px]" onclick={() => void rotation.act(choice.action)}>
+                    {choice.label}
+                  </Button>
+                {/if}
               {/each}
               <Button
                 variant="outline"

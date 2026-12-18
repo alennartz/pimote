@@ -27,7 +27,15 @@ export interface RotationRow extends RotationFact {
   park?: RotationPark;
   followUp?: string;
   locked?: boolean;
-  task?: { id: string; name: string; remaining: number; allDone: boolean; token: string };
+  task?: {
+    id: string;
+    name: string;
+    remaining: number;
+    allDone: boolean;
+    /** Absent when the task has no goal. */
+    taskGoalComplete?: boolean;
+    token: string;
+  };
 }
 export interface RotationArchive {
   id: string;

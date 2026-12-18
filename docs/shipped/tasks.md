@@ -10,13 +10,19 @@ Each task belongs to one primary, never to its members. Personas, teams, and leg
 
 From any view, press **Mod+K** and search by name. The first match is selected. Press **↓** for the next match. **Enter** starts a session in that workspace. Choose **Actions** or press **→** for **New task** on a primary or **Stack task** on an existing task. Use **←** to return to the matches. The **New…** shortcut on the session rail or phone shows workspace results only, with the same **Actions** menu.
 
-Name the task, choose **Start from**, then **Create & start session**. Pimote creates a detached Git worktree for the root, even if every hub member is shared. Task records and worktrees live under `tasks/` in the Pimote state directory, outside discovery.
+Name the task, choose **Start from**, optionally enter a **Task goal**, then choose **Create & start session**. Pimote creates a detached Git worktree for the root, even if every hub member is shared. Task records and worktrees live under `tasks/` in the Pimote state directory, outside discovery.
 
 - **Default branches** follows `origin/HEAD` when known, otherwise `main`, `master`, or the current branch in each repository. Pimote does not fetch.
 - **Stack task** uses the committed `HEAD` of each dedicated checkout in another active task under this primary, even if detached. New or previously shared members use their defaults. **Based on** records the relationship; later changes do not sync.
 - **Choose branch** or **Customize members** overrides individual starting points. For a managed hub, the chosen root commit determines its instructions and member list.
 
 Pimote does not copy uncommitted edits, stash, create or delete branches, merge, or open pull requests. Standalone Pi’s `/worktree` is separate.
+
+## Task goal
+
+Describe the outcome you want across sessions. For example, the goal might be “Migrate the database without downtime” while the first request is just “Compare cutover strategies.” Every session in the task sees the goal as context. The agent still completes only what you ask for in that session.
+
+Expand a task in the workspace tree to read its goal. To add, revise or remove it, close active sessions and use **… → Add task goal** or **Edit task goal**. Clear the text to remove it. Changing the goal resets the agent’s assessment, not the sessions’ Done status. Stacked tasks start with their own goal.
 
 ## Shared or isolated members
 
@@ -28,7 +34,7 @@ Start or resume sessions without choosing branches again. Pi reads global instru
 
 ```text
 pimote_task_choices { primary: "/srv/repos/platform" }
-pimote_create_task { primary: "/srv/repos/platform", name: "Saved searches", overrides: [{ name: "web", mode: "shared" }] }
+pimote_create_task { primary: "/srv/repos/platform", name: "Saved searches", goal: "Save and reopen search filters", overrides: [{ name: "web", mode: "shared" }] }
 pimote_find_tasks { primary: "/srv/repos/platform" }
 ```
 
@@ -40,9 +46,13 @@ For checkout details and session IDs, pass `primary` and an optional `taskId` to
 
 ## Ready, archive, and restore
 
-In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. Even for the last Done session, **Archive session** leaves the task and its checkouts intact. A swipe reveals the task button but never activates it. Closed, unarchived sessions still count.
+In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. Even for the last Done session, **Archive session** leaves the task and its checkouts intact. Closed, unarchived sessions still count.
 
-Each root agent declares only its own completion with `pimote_session_done`. For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
+With one unarchived Done session and an unfinished goal, **Start new session** opens another conversation in this task without archiving the current one. To archive the task instead, use the arrow beside **Archive session** or swipe up on **Archive session** on mobile. The gesture opens a menu; it never archives the task itself.
+
+Each root agent declares its own completion with `pimote_session_done`. Only tasks with a goal offer the optional `taskGoalComplete` flag. The latest explicit assessment from a Done session, including an archived one, determines the suggestion. For the last session, only `true` promotes **Archive entire task**; omitting the flag leaves any earlier assessment unchanged. This never overrides archive safety checks.
+
+For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
 
 For manual cleanup in the workspace tree, choose **… → Mark ready for cleanup** on a task. The task remains active and appears under **Cleanup**. **Undo ready** clears the mark.
 

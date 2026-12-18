@@ -25,11 +25,14 @@ describe('Pimote protocol envelopes', () => {
         op: 'create',
         primary,
         name: 'Change',
+        goal: 'Add filters.\nKeep search fast.',
         overrides: [
           { name: 'api', mode: 'worktree', branch: 'main' },
           { name: 'web', mode: 'shared' },
         ],
       },
+      { op: 'set_goal', id, goal: 'Ship the filters.' },
+      { op: 'set_goal', id, goal: null, expectedUpdatedAt: 123 },
       { op: 'isolate', id, name: 'web', branch: 'release/test' },
       { op: 'ready', id, landed: { api: 'a'.repeat(40) } },
       { op: 'reopen', id },
@@ -39,6 +42,15 @@ describe('Pimote protocol envelopes', () => {
     ]) {
       expect(isPimoteCommandEnvelope({ type: 'task_workspace', id: 'request', request }), request.op).toBe(true);
     }
+  });
+
+  it('allows task creation without a goal and rejects malformed or misplaced goals', () => {
+    const request = { op: 'create', primary: '/source', name: 'Change', overrides: [] };
+    expect(isPimoteCommandEnvelope({ type: 'task_workspace', request })).toBe(true);
+    for (const goal of [42, '  ', 'a\0b', 'a'.repeat(8001)]) {
+      expect(isPimoteCommandEnvelope({ type: 'task_workspace', request: { ...request, goal } })).toBe(false);
+    }
+    expect(isPimoteCommandEnvelope({ type: 'task_workspace', request: { op: 'reopen', id: 'task', goal: 'New goal' } })).toBe(false);
   });
 
   it('rejects malformed task filters before dispatch', () => {

@@ -143,7 +143,7 @@
       </h3>
     {/if}
     {#each entries as entry (entry.id)}
-      {@const swipe = entry.row?.task?.remaining === 1 ? entry.archives.at(-1) : entry.archives[0]}
+      {@const swipe = entry.row?.task?.remaining === 1 ? entry.archives.findLast((choice) => !choice.menuOnly) : entry.archives[0]}
       {@const task = swipe?.action.scope === 'task'}
       {#if isMobileViewport()}
         {#key JSON.stringify(swipe?.action)}

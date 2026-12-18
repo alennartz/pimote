@@ -3,7 +3,8 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { RotationAction, RotationEvent, RotationFact } from '../../shared/dist/index.js';
+import type { RotationAction, RotationEvent } from '../../shared/dist/index.js';
+import type { WorkFact } from './rotation-facts.js';
 import { RotationCleanup } from './rotation-cleanup.js';
 import { Rotation } from './rotation.js';
 import { UserProfiles } from './user-profiles.js';
@@ -19,7 +20,7 @@ type Archive = Extract<RotationAction, { op: 'archive' }>;
 
 describe('archiving from session rotation', () => {
   let root: string, primary: string, tasks: TaskWorkspaces, metadata: FileSessionMetadataStore, cleanup: RotationCleanup;
-  const facts = new Map<string, RotationFact>();
+  const facts = new Map<string, WorkFact>();
   const landed = new Map<string, Record<string, string>>();
   const live = new Map<string, ManagedSlot>();
   const busy = new Set<string>();
@@ -92,7 +93,7 @@ describe('archiving from session rotation', () => {
   });
 
   const create = async () => (await tasks.request({ op: 'create', primary, name: 'Ticket', overrides: [] })).task!;
-  async function record(cwd: string, id: string, phase?: RotationFact['phase'], open = false) {
+  async function record(cwd: string, id: string, phase?: WorkFact['phase'], open = false) {
     const dir = sessionDirFor(cwd, root);
     await mkdir(dir, { recursive: true });
     const file = join(dir, `${id}.jsonl`);
@@ -120,6 +121,34 @@ describe('archiving from session rotation', () => {
     scope,
     revision: 'first',
     token: (await cleanup.summary(path))?.token,
+  });
+
+  it('keeps the latest explicit task assessment when archiving a session, without restricting manual archive', async () => {
+    const { path } = (await tasks.request({ op: 'create', primary, name: 'Ticket', goal: 'Ship it', overrides: [] })).task!;
+    const earlier = await record(path, 'earlier', 'done');
+    await record(path, 'one', 'done');
+    await metadata.setArchivedMany([earlier], true);
+    expect(await cleanup.summary(path)).toMatchObject({ remaining: 1, allDone: true, taskGoalComplete: false });
+    facts.set('earlier', { phase: 'done', since: 2, revision: 'second', taskGoalComplete: true });
+    expect((await cleanup.summary(path))?.taskGoalComplete).toBe(true);
+    facts.set('one', { phase: 'done', since: 3, revision: 'third', taskGoalComplete: false });
+    expect((await cleanup.summary(path))?.taskGoalComplete).toBe(false);
+    await cleanup.commit(path, { ...(await action(path)), revision: 'third' });
+    expect(tasks.isArchived(path)).toBe(true);
+  });
+
+  it('discards old recommendations when the user revises or clears a task goal', async () => {
+    const { path, id } = (await tasks.request({ op: 'create', primary, name: 'Ticket', goal: 'Plan the migration', overrides: [] })).task!;
+    await record(path, 'one', 'done');
+    facts.set('one', { phase: 'done', since: 1, revision: 'first', taskGoalComplete: true });
+    expect((await cleanup.summary(path))?.taskGoalComplete).toBe(true);
+    const old = await action(path);
+    const { task } = await tasks.request({ op: 'set_goal', id, goal: 'Ship the migration' });
+    expect(await cleanup.summary(path)).toMatchObject({ allDone: true, taskGoalComplete: false });
+    await expect(cleanup.commit(path, old)).rejects.toThrow(/changed/);
+    await expect(tasks.request({ op: 'set_goal', id, goal: null })).rejects.toThrow(/changed/);
+    await tasks.request({ op: 'set_goal', id, goal: null, expectedUpdatedAt: task!.goalUpdatedAt });
+    expect((await cleanup.summary(path))?.taskGoalComplete).toBeUndefined();
   });
 
   it('archives a final reply after disconnect without retiring the task or its other sessions', async () => {

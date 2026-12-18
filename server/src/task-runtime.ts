@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises';
 import { contentText } from '@earendil-works/pi-ai';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
-import { arr, obj, opt, str } from '@earendil-works/pi-schema';
+import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
 import type { TaskResult } from '../../shared/dist/index.js';
 import { checkedBranch } from './session-change-history/transcript.js';
 import { projectChatEntries } from './session-chat-posts.js';
@@ -12,11 +12,23 @@ import { errorToolResult, jsonToolResult } from './tool-result.js';
 
 const DEFAULT_DONE_CRITERIA = 'All requested work is finished, all pull requests (if any) are merged, and nothing remains to do.';
 
-export function createSessionDoneExtension(root: SessionManager, declare: (landed: Readonly<Record<string, string>>) => void, criteria = DEFAULT_DONE_CRITERIA): ExtensionFactory {
+export function createSessionDoneExtension(
+  root: SessionManager,
+  declare: (landed: Readonly<Record<string, string>>, taskGoalComplete?: boolean) => void,
+  criteria = DEFAULT_DONE_CRITERIA,
+  goal?: string,
+): ExtensionFactory {
   return (pi) => {
     pi.on('before_agent_start', (event, ctx) => {
       if (ctx.sessionManager === root) {
-        event.systemPromptOptions.sections['session-completion-criteria'] = criteria;
+        const { sections } = event.systemPromptOptions;
+        if (goal) {
+          sections['task-goal'] = [
+            'This goal is context shared across sessions, not an assignment to finish it in this session. Follow the user’s request, even if it covers only part of the goal.',
+            goal,
+          ].join('\n\n');
+        }
+        sections['session-completion-criteria'] = criteria;
       }
     });
 
@@ -27,8 +39,13 @@ export function createSessionDoneExtension(root: SessionManager, declare: (lande
       executionMode: 'sequential',
       promptSnippet: 'Declare the current assignment complete.',
       promptGuidelines: ['When the session completion criteria are met, you must call pimote_session_done before your final response.'],
-      description: 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.',
+      description: goal
+        ? 'Marks this session Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
+        : 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.',
       parameters: toolObject({
+        ...(goal && {
+          taskGoalComplete: opt(bool({ description: 'True if the entire task goal has been achieved, false if work remains. Omit if unsure.' })),
+        }),
         landed: opt(
           arr(
             obj({
@@ -52,7 +69,7 @@ export function createSessionDoneExtension(root: SessionManager, declare: (lande
           landed.set(name, commit.toLowerCase());
         }
         try {
-          declare(Object.fromEntries(landed));
+          declare(Object.fromEntries(landed), goal && typeof params.taskGoalComplete === 'boolean' ? params.taskGoalComplete : undefined);
           return jsonToolResult({ declared: true });
         } catch (error) {
           return errorToolResult(error instanceof Error ? error.message : String(error));

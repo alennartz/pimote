@@ -12,6 +12,7 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import Target from '@lucide/svelte/icons/target';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import { rotationGesture } from '#lib/components/rotation-gesture.js';
@@ -31,6 +32,7 @@
     detailError,
     toggle,
     onCleanup,
+    onGoal,
     onCheckout,
     onReady,
     onOpen,
@@ -44,6 +46,7 @@
     detailError?: string;
     toggle: () => void;
     onCleanup: () => void;
+    onGoal: () => void;
     onCheckout: (member?: string) => void;
     onReady: () => void;
     onOpen: () => void;
@@ -63,6 +66,7 @@
       ? [details]
       : [
           details,
+          { label: task.goal ? 'Edit task goal…' : 'Add task goal…', icon: Target, run: onGoal },
           { label: 'Stack task…', icon: GitFork, run: () => launchWorkspace({ view: 'create', primary: task.primary, stack: task.id }) },
           ...shared.map(({ name }) => ({ label: `Isolate ${name}…`, icon: GitBranch, run: () => onCheckout(name) })),
           { label: ready ? 'Undo ready' : 'Mark ready for cleanup', icon: ready ? Undo2 : Check, separator: true, run: onReady },
@@ -119,6 +123,9 @@
     <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Task actions for {task.name}" {items} />
   </fieldset>
 </div>
+{#if expanded && task.goal}
+  <p class="text-muted-foreground ml-7 max-h-40 overflow-y-auto py-1 pr-2 text-[13px] wrap-anywhere whitespace-pre-wrap"><span class="font-medium">Goal:</span> {task.goal}</p>
+{/if}
 {#if expanded && detailError}
   <p class="text-destructive px-2 py-2 text-[13px] wrap-anywhere" role="alert">{detailError}</p>
 {:else if expanded && loading}

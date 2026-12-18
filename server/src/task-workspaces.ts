@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import type { WorkspaceInfo, TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from '../../shared/dist/index.js';
-import { isTaskWorkspace } from '../../shared/dist/index.js';
+import { isTaskGoal, isTaskWorkspace, MAX_TASK_GOAL_LENGTH } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { readHubMembers } from './hub-manifest.js';
 import { addWorktree, checkRemoval, inspectRepo, preserveCommits, readHead, removeWorktree, resolveBranch, resolveCommit, UnprotectedCommitsError } from './task-git.js';
@@ -57,6 +57,13 @@ function childName(name: string) {
   if (!name.trim() || name !== basename(name) || name === '.' || name === '..' || /^\.git$/i.test(name) || /[\\/\0]/.test(name)) {
     throw new Error('Invalid workspace member name');
   }
+}
+function normalizeGoal(input?: string | null) {
+  const goal = input?.trim();
+  if (goal && !isTaskGoal(goal)) {
+    throw new Error(`Choose a task goal up to ${MAX_TASK_GOAL_LENGTH} characters without null characters`);
+  }
+  return goal || undefined;
 }
 function verifyRecord(t: TaskWorkspace, root: string, id: string) {
   if (
@@ -412,7 +419,7 @@ export class TaskWorkspaces {
     this.env.changed?.(task.primary);
     return { task };
   }
-  private async update(t: TaskWorkspace, r: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'isolate' | 'restore' }>) {
+  private async update(t: TaskWorkspace, r: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'isolate' | 'restore' | 'set_goal' }>) {
     if (r.op === 'restore') {
       if (t.state !== 'archived') {
         throw new Error('Task already active');
@@ -421,6 +428,20 @@ export class TaskWorkspaces {
     }
     if (t.state === 'archived') {
       throw new Error('Restore this task first');
+    }
+    if (r.op === 'set_goal') {
+      const goal = normalizeGoal(r.goal);
+      if (r.expectedUpdatedAt !== t.goalUpdatedAt) {
+        throw new Error('The task goal changed. Reopen the editor to review it.');
+      }
+      if (goal === t.goal) {
+        return t;
+      }
+      return this.exclusive(t, async () => {
+        const next = { ...t, goal, goalUpdatedAt: Date.now() };
+        await this.save(next);
+        return next;
+      });
     }
     if (r.op === 'isolate') {
       return this.exclusive(t, () => this.isolate(t, r.name, r.branch));
@@ -471,6 +492,7 @@ export class TaskWorkspaces {
     if (!name || name.length > 160) {
       throw new Error('Choose a task name up to 160 characters');
     }
+    const goal = normalizeGoal(r.goal);
     const root = r.overrides.find((o) => o.name === basename(r.primary));
     const { choices, commits } = await this.plan(r.primary, r.basedOn, root?.mode === 'worktree' ? root.branch : undefined);
     const overrides = new Map(r.overrides.map((o) => [o.name, o]));
@@ -498,7 +520,17 @@ export class TaskWorkspaces {
       throw new Error('Unknown checkout override');
     }
     const id = randomUUID();
-    const t: TaskWorkspace = { id, primary: r.primary, path: join(this.root, id), name, createdAt: Date.now(), state: 'active', basedOn: r.basedOn, checkouts };
+    const t: TaskWorkspace = {
+      id,
+      primary: r.primary,
+      path: join(this.root, id),
+      name,
+      ...(goal && { goal }),
+      createdAt: Date.now(),
+      state: 'active',
+      basedOn: r.basedOn,
+      checkouts,
+    };
     return this.materialize(t);
   }
   private async materialize(t: TaskWorkspace) {

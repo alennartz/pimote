@@ -21,6 +21,7 @@ vi.mock('#lib/launcher/rotation-launcher.js', () => ({ openRotationLauncher: lau
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: mobile }));
 
 const task = { id: 'export', name: 'History export', token: 'all-unarchived', allDone: true, remaining: 2 };
+const incompleteTask = { ...task, remaining: 1, taskGoalComplete: false };
 const mounted: Array<ReturnType<typeof mount>> = [];
 
 function add(sessionId: string, phase: RotationRow['phase'], minutes: number, options: Partial<RotationRow> = {}) {
@@ -414,14 +415,17 @@ describe('session rotation', () => {
     add('Detach', 'done', 3);
     add('Archive one', 'done', 2);
     add('Last', 'done', 1, { task: { ...task, remaining: 1 } });
+    add('Unfinished', 'done', 4, { task: incompleteTask });
     await render();
     await swipe('Next done session', 0, -50);
     await swipe('Detach', -130);
     expect(rotation.close).toHaveBeenCalledWith('Detach');
     await swipe('Archive one', 130);
     expect(rotation.act).toHaveBeenCalledWith({ op: 'archive', sessionId: 'Archive one', scope: 'session', revision: 'observed' });
+    await swipe('Unfinished', 130);
+    expect(rotation.act).toHaveBeenLastCalledWith({ op: 'archive', sessionId: 'Unfinished', scope: 'session', revision: 'observed', token: task.token });
     await swipe('Last', 130);
-    expect(rotation.act).toHaveBeenCalledOnce();
+    expect(rotation.act).toHaveBeenCalledTimes(2);
     await click('Archive task');
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'archive', sessionId: 'Last', scope: 'task', revision: 'observed', token: task.token });
     expect(rotation.select).not.toHaveBeenCalled();
@@ -442,6 +446,64 @@ describe('session rotation', () => {
     expect(choices).toEqual(expected);
     await click(expected.at(-1)!);
     expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', sessionId: 'Finished', scope: allDone ? 'task' : 'session', token: task.token }));
+  });
+
+  it.each([
+    { ...incompleteTask, taskGoalComplete: true },
+    { ...incompleteTask, remaining: 2 },
+  ])('keeps task archive visible when a goal is complete or has siblings: %o', async (task) => {
+    add('Finished', 'done', 4, { task });
+    sessionRegistry.switchTo('Finished');
+    await render();
+    expect(document.body.textContent).toContain('Archive entire task');
+    expect(document.body.textContent).not.toContain('Start new session');
+  });
+
+  it('opens a new session in the unfinished task without closing or archiving the last Done session', async ({ onTestFinished }) => {
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4, { task: incompleteTask });
+    sessionRegistry.switchTo('Finished');
+    await render();
+    expect(document.body.textContent).not.toContain('Archive entire task');
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: 'open', success: true, data: { sessionId: 'Next' } });
+    await click('Start new session');
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Finished' });
+    expect(sessionRegistry.viewedSessionId).toBe('Next');
+    expect(sessionRegistry.isActiveSession('Finished')).toBe(true);
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
+  it.each(['desktop', 'mobile swipe', 'mobile button'])('keeps whole-task archive behind a deliberate choice on %s for unfinished goals', async (method) => {
+    mobile.mockReturnValue(method !== 'desktop');
+    add('Finished', 'done', 4, { task: incompleteTask });
+    sessionRegistry.switchTo('Finished');
+    await render();
+    expect(document.body.textContent).not.toContain('Archive entire task');
+    expect(button('Start new session')).toBeTruthy();
+    if (method === 'mobile swipe') {
+      const archive = button('Archive session');
+      await swipe('Archive session', 0, -50);
+      archive.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    } else if (method === 'desktop') {
+      button('Archive options').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      await tick();
+    } else {
+      await click('Archive options');
+    }
+    expect(rotation.act).not.toHaveBeenCalled();
+    await click('Archive entire task');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Finished', scope: 'task', revision: 'observed', token: task.token });
+  });
+
+  it('still archives just the session on a tap for an unfinished task', async () => {
+    add('Finished', 'done', 4, { task: incompleteTask });
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await click('Archive session');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Finished', scope: 'session', revision: 'observed', token: task.token });
   });
 
   it.each([false, true])('shows and controls a shared task countdown from a sibling, held=%s', async (held) => {

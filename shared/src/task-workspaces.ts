@@ -1,3 +1,5 @@
+export const MAX_TASK_GOAL_LENGTH = 8000;
+
 export type TaskState = 'active' | 'ready' | 'archived';
 export interface TaskCheckout {
   name: string;
@@ -14,6 +16,8 @@ export interface TaskWorkspace {
   primary: string;
   path: string;
   name: string;
+  goal?: string;
+  goalUpdatedAt?: number;
   state: TaskState;
   createdAt: number;
   basedOn?: string;
@@ -73,7 +77,8 @@ export type TaskRequest =
   | TaskIndexRequest
   | { op: 'list'; primary: string; id?: string }
   | { op: 'choices'; primary: string; basedOn?: string; rootBranch?: string }
-  | { op: 'create'; primary: string; name: string; basedOn?: string; overrides: Array<TaskOverride> }
+  | { op: 'create'; primary: string; name: string; goal?: string; basedOn?: string; overrides: Array<TaskOverride> }
+  | { op: 'set_goal'; id: string; goal: string | null; expectedUpdatedAt?: number }
   | { op: 'isolate'; id: string; name: string; branch: string }
   | { op: 'ready'; id: string; landed?: Record<string, string> }
   | { op: 'reopen'; id: string }

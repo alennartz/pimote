@@ -51,7 +51,7 @@ async function press(name: RegExp) {
 }
 
 async function type(selector: string, text: string) {
-  const input = document.querySelector<HTMLInputElement>(selector)!;
+  const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
   input.value = text;
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await tick();
@@ -97,6 +97,7 @@ describe('task setup', () => {
     await render();
     expect(button(/^Create & start session/)?.disabled).toBe(true);
     await type('input[name=name]', ' Polish ');
+    await type('textarea[name=goal]', '   \n ');
     await press(/^Start from: Default branches/);
     expect(button(/^Stack on Unrelated/)).toBeUndefined();
     await press(/^Stack on Search filters/);
@@ -176,6 +177,8 @@ describe('task setup', () => {
   it('preserves the form on creation error and retries only the session after cancellation or failure', async () => {
     await render();
     await type('input[name=name]', 'Polish');
+    const goal = 'Improve keyboard navigation.\nKeep mobile shortcuts working.';
+    await type('textarea[name=goal]', `  ${goal}  `);
     vi.mocked(taskWorkspace).mockRejectedValueOnce(new Error('Branch no longer exists'));
     await press(/^Create & start session/);
     expect(document.querySelector('[role=alert]')?.textContent).toBe('Branch no longer exists');
@@ -183,6 +186,7 @@ describe('task setup', () => {
       .mockResolvedValueOnce({ id: '', success: false, error: 'session_open_cancelled' })
       .mockResolvedValueOnce({ id: '', success: false, error: 'Session limit reached' });
     await press(/^Create & start session/);
+    expect(taskWorkspace).toHaveBeenLastCalledWith({ op: 'create', primary, name: 'Polish', goal, overrides: [] });
     await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toMatch(/cancelled/i));
     expect(document.body.textContent).toContain(created.name);
     expect(button(/^Create & start session/)).toBeUndefined();

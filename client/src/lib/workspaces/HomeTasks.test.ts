@@ -198,17 +198,21 @@ describe('Home tasks', () => {
   });
 
   it('keeps independently expanded tasks open and loads sessions only for newly expanded tasks', async () => {
+    const goal = 'Find results by tag.\nAllow multiple filters.';
+    tasks[0] = { ...task, goal };
     tasks[1] = { ...ready, sessions: [{ ...task.sessions[0], id: 'reconnect', name: 'Try again' }] };
     render();
     await press(/^stack/);
     await press(/^Search filters/);
     await vi.waitFor(() => control(/^Rank results/));
+    expect(document.body.textContent).toContain(goal);
     await press(/^Voice reconnect/);
     await vi.waitFor(() => control(/^Try again/));
     expect(control(/^Rank results/)).toBeTruthy();
     expect(requested.mock.calls.filter(([request]) => request.op === 'list')).toHaveLength(2);
     await press(/^Search filters/);
     expect(document.body.textContent).not.toContain('Rank results');
+    expect(document.body.textContent).not.toContain(goal);
     expect(control(/^Try again/)).toBeTruthy();
   });
 
@@ -319,6 +323,22 @@ describe('Home tasks', () => {
     await press(/^Task actions for Search filters/);
     await press(/^Checkout details/);
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('main'));
+  });
+
+  it('edits the shared goal from the task menu without starting a session', async () => {
+    tasks[0] = { ...task, goal: 'Add filters' };
+    render();
+    await press(/^stack/);
+    await press(/^Task actions for Search filters/);
+    await press(/^Edit task goal/);
+    const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Task goal"]')!;
+    expect(field.value).toBe('Add filters');
+    field.value = '  Filter by tag  ';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    await press(/^Save goal$/);
+    expect(requested).toHaveBeenCalledWith(expect.objectContaining({ op: 'set_goal', id: task.id, goal: 'Filter by tag' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
   });
 
   it('creates a worktree for just the chosen shared member', async () => {

@@ -22,7 +22,7 @@ export interface Entry {
   subtitle: string;
   session: PerSessionState;
   row?: RotationRow;
-  archives: Array<{ label: string; action: Extract<RotationAction, { op: 'archive' }> }>;
+  archives: Array<{ label: string; menuOnly?: boolean; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
 
 export function doneRevision(session: PerSessionState | null) {
@@ -66,7 +66,11 @@ function archiveChoices(row: RotationRow): Entry['archives'] {
   const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
   const choices: Entry['archives'] = [{ label: 'Archive session', action: { ...base, scope: 'session' } }];
   if (row.phase === 'done' && task?.allDone) {
-    choices.push({ label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`, action: { ...base, scope: 'task' } });
+    choices.push({
+      label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`,
+      action: { ...base, scope: 'task' },
+      menuOnly: task.remaining === 1 && task.taskGoalComplete === false,
+    });
   }
   return choices;
 }

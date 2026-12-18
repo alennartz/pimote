@@ -242,6 +242,9 @@ _Avoid_: home, template
 A workspace for one unit of work, belonging to exactly one primary workspace. Its active root is a managed Git worktree of that primary workspace, whether a repository or a hub.
 _Avoid_: worktree hub (excludes single repositories)
 
+**Task goal**:
+The optional outcome a **Task workspace** is meant to achieve across sessions. A session can be **Done** without achieving the task goal.
+
 **Shared member**:
 A member linked to its source workspace, so changes there are visible through the link.
 

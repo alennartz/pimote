@@ -1,3 +1,4 @@
+import { MAX_TASK_GOAL_LENGTH } from './task-workspaces.js';
 import type { TaskCheckout, TaskChoice, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from './task-workspaces.js';
 
 type Check = (value: unknown) => boolean;
@@ -21,6 +22,10 @@ function listOf(check: Check): Check {
 
 function text(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && !value.includes('\0');
+}
+
+export function isTaskGoal(value: unknown): value is string {
+  return text(value) && value.length <= MAX_TASK_GOAL_LENGTH;
 }
 
 const optionalText: Check = (value) => value === undefined || text(value);
@@ -61,7 +66,9 @@ function isTaskRequest(value: unknown): value is TaskRequest {
     case 'choices':
       return matches(params, { primary: text, basedOn: optionalText, rootBranch: optionalText });
     case 'create':
-      return matches(params, { primary: text, name: text, basedOn: optionalText, overrides: listOf(override) });
+      return matches(params, { primary: text, name: text, goal: optional(isTaskGoal), basedOn: optionalText, overrides: listOf(override) });
+    case 'set_goal':
+      return matches(params, { id: text, goal: (goal) => goal === null || isTaskGoal(goal), expectedUpdatedAt: optional(count) });
     case 'isolate':
       return matches(params, { id: text, name: text, branch: text });
     case 'ready':
@@ -99,6 +106,8 @@ const workspace: Fields<TaskWorkspace> = {
   primary: text,
   path: text,
   name: text,
+  goal: optional(isTaskGoal),
+  goalUpdatedAt: optional(count),
   state: taskState,
   createdAt: Number.isFinite,
   basedOn: optionalText,

@@ -61,6 +61,18 @@ describe('task workspace lifecycle', () => {
     await expect(service.request({ op: 'create', primary: other, name: 'Cross', basedOn: a.id, overrides: [] })).rejects.toThrow();
     await expect(create('outside', join(root, 'unknown'))).rejects.toThrow();
   });
+  it('keeps a multiline goal across restarts without copying it to a stacked task', async () => {
+    const goal = 'Add saved searches.\nRetain existing bookmarks.';
+    const task = (await service.request({ op: 'create', primary, name: 'Search', goal: `  ${goal}\n`, overrides: [] })).task!;
+    expect(task.goal).toBe(goal);
+    service = await start();
+    expect((await service.request({ op: 'list', primary, id: task.id })).tasks).toMatchObject([{ goal }]);
+    const child = await service.request({ op: 'create', primary, name: 'Polish', basedOn: task.id, overrides: [] });
+    expect(child.task).not.toHaveProperty('goal');
+    occupied = true;
+    await expect(service.request({ op: 'set_goal', id: task.id, goal: null })).rejects.toThrow(/Close active sessions/);
+    expect(service.getByPath(task.path)?.goal).toBe(goal);
+  });
   it('rejects unsafe cleanup independently and restores the same session location after restart', async () => {
     const good = await create('Done'),
       dirty = await create('Still working');

@@ -30,7 +30,7 @@ const row = obj({
   park: opt(park),
   locked: bool(),
   followUp: opt(str()),
-  task: opt(obj({ id: str(), name: str(), remaining: int(), allDone: bool() })),
+  task: opt(obj({ id: str(), name: str(), remaining: int(), allDone: bool(), taskGoalComplete: opt(bool()) })),
   archive: opt(obj({ id: str(), scope: oneOf(['task', 'session']), by: str(), deadline: int(), held: bool() })),
 });
 const mutation = { exposure: 'direct', executionMode: 'sequential', annotations: { destructiveHint: false } } as const;
@@ -113,7 +113,7 @@ async function getRotation(queue: Queue, sessions: SessionManagerPort, user: str
         park,
         locked: !!locked,
         followUp,
-        task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone },
+        task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone, taskGoalComplete: task.taskGoalComplete },
         archive: archive && { id: archive.id, scope: archive.scope, by: archive.by, deadline: archive.deadline, held: archive.held },
       };
     });
