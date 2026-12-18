@@ -23,6 +23,7 @@ interface LiveWork {
   anchor: string;
   started: boolean;
   running: boolean;
+  compacting: boolean;
   awaitingInput: boolean;
   pending: boolean;
   hasPendingChildren: () => boolean;
@@ -33,7 +34,7 @@ function phase(work: LiveWork): RotationPhase {
   if (work.awaitingInput) {
     return 'waiting';
   }
-  if (work.running) {
+  if (work.running || work.compacting) {
     return 'working';
   }
   if (work.pending) {
@@ -180,6 +181,7 @@ export class RotationFacts {
       id,
       session,
       running: session.isStreaming,
+      compacting: false,
       started: branch.started || session.isStreaming,
       anchor: branch.anchor,
       awaitingInput: false,
@@ -209,6 +211,15 @@ export class RotationFacts {
           if (message.role === 'user' || (message.role === 'custom' && message.customType === SESSION_MESSAGE_TYPE)) {
             newWork();
           }
+        } else if (event.type === 'compaction_start' && event.reason === 'manual') {
+          work.compacting = true;
+          this.publish(work);
+        } else if (event.type === 'compaction_end' && event.reason === 'manual') {
+          work.compacting = false;
+          if (event.result) {
+            work.declaration = undefined;
+          }
+          this.publish(work);
         } else if (event.type === 'agent_settled') {
           work.running = false;
           work.anchor = branchWork(session.sessionManager).anchor;
@@ -260,7 +271,8 @@ export class RotationFacts {
         if (!current()) {
           return;
         }
-        if (work.running || work.awaitingInput) {
+        if (work.running || work.compacting || work.awaitingInput) {
+          work.compacting = false;
           work.running = false;
           work.declaration = undefined;
           this.publish(work);

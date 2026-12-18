@@ -2303,7 +2303,7 @@ export class WsHandler {
       });
     }
     const result = await surface.dispatch(surfaceCommand, caller);
-    if (['submit_chat_message', 'prompt', 'steer', 'follow_up'].includes(surfaceCommand.type)) {
+    if (['submit_chat_message', 'prompt', 'steer', 'follow_up', 'compact'].includes(surfaceCommand.type)) {
       this.unparkAfterSubmission(slot.sessionState.id);
     }
     if (['set_model', 'cycle_model', 'set_thinking_level', 'cycle_thinking_level', 'set_auto_compaction'].includes(surfaceCommand.type)) {

@@ -355,13 +355,12 @@ describe('compact dispatch outcome', () => {
 
   it('restores the draft when the compact response is rejected', async () => {
     const session = setupSession(false);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: false, error: 'rejected' });
     const textarea = await submit('/compact old instructions');
 
     expect(textarea.value).toBe('/compact old instructions');
     expect(session.draftText).toBe('/compact old instructions');
-    expect(error).toHaveBeenCalledWith('Compact rejected:', 'rejected');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('rejected');
   });
 
   it('restores the draft when compact dispatch throws', async () => {

@@ -25,6 +25,34 @@ export interface Entry {
   archives: Array<{ label: string; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
 
+export function doneRevision(session: PerSessionState | null) {
+  if (!session || session.isStreaming || session.isCompacting) {
+    return undefined;
+  }
+  const row = rotation.snapshot.rows.find((row) => row.sessionId === session.sessionId);
+  return row?.phase === 'done' && row.revision !== session.submittedDoneRevision ? row.revision : undefined;
+}
+
+export async function compactSession(session: PerSessionState, customInstructions?: string) {
+  const { sessionId } = session;
+  const revision = doneRevision(session);
+  if (revision) {
+    session.submittedDoneRevision = revision;
+  }
+  try {
+    const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'compact', customInstructions });
+    if (!response.success) {
+      throw new Error(response.error ?? 'Could not compact session.');
+    }
+  } catch (error) {
+    const current = sessionRegistry.getSessionState(sessionId);
+    if (revision && current?.submittedDoneRevision === revision) {
+      delete current.submittedDoneRevision;
+    }
+    throw error;
+  }
+}
+
 export function toggleParking(row: RotationRow, anchor?: MenuAnchor): Panel | null {
   if (!row.park) {
     return { kind: 'park', id: row.sessionId, anchor };

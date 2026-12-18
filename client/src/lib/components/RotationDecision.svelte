@@ -2,21 +2,16 @@
   import Archive from '@lucide/svelte/icons/archive';
   import Check from '@lucide/svelte/icons/check';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import type { View } from './rotation-view.js';
+  import { compactSession, doneRevision, type Entry, type View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
-  const done = $derived(
-    view.current?.row?.phase === 'done' &&
-      view.current.row.revision !== view.current.session.submittedDoneRevision &&
-      !sessionRegistry.viewedSubagentAttachment &&
-      view.current.archives.length
-      ? view.current
-      : null,
-  );
+  const done = $derived(view.current?.archives.length && !sessionRegistry.viewedSubagentAttachment && doneRevision(view.current.session) ? view.current : null);
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
       const id = archive.sessionIds.find((id) => view.entries.has(id));
@@ -24,6 +19,16 @@
       return affected ? [{ archive, affected }] : [];
     }),
   );
+  async function compactAndContinue(entry: Entry) {
+    rotation.error = null;
+    if (!isMobileViewport()) document.getElementById('session-composer')?.focus({ preventScroll: true });
+    try {
+      await compactSession(entry.session);
+    } catch (error) {
+      rotation.error = error instanceof Error ? error.message : 'Could not compact session.';
+    }
+  }
+
   function tabToComposer(event: KeyboardEvent) {
     if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || isMobileViewport()) return;
     const composer = document.getElementById('session-composer');
@@ -96,18 +101,27 @@
               <CircleCheck class="size-4" /> Marked done
             </p>
 
-            <div class="flex flex-wrap gap-1.5 md:order-last md:gap-2">
+            <div class="flex w-full flex-wrap gap-1.5 md:order-last md:w-auto md:gap-2">
               {#each done.archives as choice (JSON.stringify(choice.action))}
                 {@const primary = choice.action.scope === 'session'}
                 <Button
                   id={primary ? `archive-session-${done.id}` : undefined}
                   variant={primary ? 'default' : 'outline'}
-                  class="h-10 max-md:flex-auto md:h-[30px] md:text-[13px]"
+                  class="h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px]"
                   onclick={() => void rotation.act(choice.action)}
                 >
                   {#if primary}<Archive />{/if}{choice.label}
                 </Button>
               {/each}
+              <Button
+                variant="outline"
+                class="h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px]"
+                disabled={!connection.ready || done.session.isNavigatingTree}
+                onclick={() => void compactAndContinue(done)}
+              >
+                Compact and continue
+              </Button>
+              <SessionChangesButton labeled />
             </div>
           {/if}
           <label

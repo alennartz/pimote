@@ -521,6 +521,61 @@ describe('session rotation', () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it('links to the completed workspace review and compacts without sending a message', async ({ onTestFinished }) => {
+    mobile.mockReturnValue(false);
+    connection.status = 'connected';
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+      connection.status = 'disconnected';
+    });
+    add('Finished', 'done', 4);
+    sessionRegistry.switchTo('Finished');
+    vi.mocked(connection.send).mockImplementation(async (command) => ({
+      id: 'ok',
+      success: true,
+      data: command.type === 'get_change_history_preview' ? { preview: { historyId: 'root', repositories: [{ label: '.', counts: null }] } } : {},
+    }));
+    await render((await import('../change-history/SessionChangesButton.svelte')).default);
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    expect(composer.placeholder).toBe('Type to continue…');
+    const review = document.querySelector('[aria-label="Session completion"] a');
+    expect(review?.textContent).toContain('Review changes');
+    expect(review?.getAttribute('href')).toBe('/change-history/Finished/root');
+    expect(vi.mocked(connection.send).mock.calls.filter(([command]) => command.type === 'get_change_history_preview')).toHaveLength(1);
+    await click('Compact and continue');
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'compact', sessionId: 'Finished' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
+    expect(document.querySelector('[aria-label="Session completion"]')).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(composer.placeholder).toBe('Message the agent…');
+  });
+
+  it('restores mobile Done actions when compaction is rejected', async ({ onTestFinished }) => {
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4);
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    expect(composer.placeholder).toBe('Type to continue…');
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(connection.send).mockImplementationOnce(async () => {
+      await pending.promise;
+      return { id: 'failed', success: false, error: 'Already compacted' };
+    });
+    await click('Compact and continue');
+    expect(document.body.textContent).not.toContain('Marked done');
+    pending.resolve();
+    await vi.waitFor(() => expect(button('Archive session')).toBeTruthy());
+    expect(composer.placeholder).toBe('Type to continue…');
+  });
+
   it('keeps archive after reply checked while drafting and sends it only with that follow-up', async ({ onTestFinished }) => {
     connection.ready = true;
     onTestFinished(() => {

@@ -225,6 +225,30 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   expect(restarted.facts.landed(id)).toBeUndefined();
 });
 
+it('returns a Done session to rotation after manual compaction without starting another turn', async () => {
+  const { facts, slot, faux, id } = await openRoot();
+  const { session } = slot;
+  faux.setResponses([fauxAssistantMessage('First step.'), declareDone(), fauxAssistantMessage('Finished.')]);
+  await session.prompt('Start.');
+  await session.prompt('Finish.');
+  await session.waitForIdle();
+  expect(facts.get(id)?.phase).toBe('done');
+
+  vi.spyOn(session.settingsManager, 'getCompactionSettings').mockReturnValue({ enabled: false, reserveTokens: 1024, keepRecentTokens: 1 });
+  const phases: Array<string | undefined> = [];
+  faux.setResponses([
+    () => {
+      phases.push(facts.get(id)?.phase);
+      return fauxAssistantMessage('Summary of the work.');
+    },
+    fauxAssistantMessage('Summary of the turn.'),
+  ]);
+  await slot.sessionSurface!.dispatch({ type: 'compact' });
+  expect(phases).toEqual(['working']);
+  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.landed(id)).toBeUndefined();
+});
+
 it('revokes a declaration on a continuation and invalidates stale approvals as soon as more chat is pending', async () => {
   const { facts, slot, faux, id, changed, dispatch } = await openRoot();
   const phases: Array<string | undefined> = [];

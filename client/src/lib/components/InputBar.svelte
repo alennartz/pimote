@@ -11,6 +11,7 @@
   import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { compactSession, doneRevision } from './rotation-view.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
   import { extractFileRefPrefix, resolveFileRefSelection } from '#lib/file-ref-prefix.js';
@@ -541,8 +542,8 @@
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
     const followUp = !originatingChild && !text.startsWith('/') && !isBangCommand && requestedDelivery !== 'nextTurn';
-    const archiveAfterReplyRevision = followUp ? origin.archiveAfterReplyRevision : undefined;
-    const completion = followUp ? rotation.snapshot.rows.find((row) => row.sessionId === sessionId && row.phase === 'done') : undefined;
+    const completion = followUp ? doneRevision(origin) : undefined;
+    const archiveAfterReplyRevision = completion === origin.archiveAfterReplyRevision ? completion : undefined;
     const submit = (images: string[], clientMessageId?: string) =>
       send({
         type: 'submit_chat_message',
@@ -558,7 +559,7 @@
       clearTyping(sessionId);
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
       const state = sessionRegistry.getSessionState(sessionId);
-      if (state && completion) state.submittedDoneRevision = completion.revision;
+      if (state && completion) state.submittedDoneRevision = completion;
       if (state && !preserveImages) delete state.chatDraftImages;
       if (state && archiveAfterReplyRevision) delete state.archiveAfterReplyRevision;
       if (!isCurrent()) return;
@@ -574,7 +575,7 @@
 
     function restoreSubmittedComposer(draft: string, images: string[], clientMessageId?: string, preserveImages = false): void {
       const session = sessionRegistry.getSessionState(sessionId);
-      if (session && completion && session.submittedDoneRevision === completion.revision) delete session.submittedDoneRevision;
+      if (session && completion && session.submittedDoneRevision === completion) delete session.submittedDoneRevision;
       if (!session || session.draftText !== '') return;
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
@@ -641,14 +642,11 @@
       const submittedImages = [...draftImages];
       const customInstructions = text.slice('/compact'.length).trim() || undefined;
       clearSubmittedComposer(true);
+      chatFailure = undefined;
       try {
-        const response = await send({ type: 'compact', customInstructions });
-        if (!response.success) {
-          console.error('Compact rejected:', response.error);
-          restoreSubmittedComposer(submittedDraft, submittedImages, undefined, true);
-        }
+        await compactSession(origin, customInstructions);
       } catch (error) {
-        console.error('Failed to compact:', error);
+        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not compact session.' };
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, true);
       }
       return;
@@ -1023,6 +1021,7 @@
   const placeholder = $derived.by(() => {
     if (noSession) return 'Open a session to start…';
     if (isPending) return 'Starting session…';
+    if (!activeChild && doneRevision(conversation)) return 'Type to continue…';
     if (isMobileViewport()) return surfaceStreaming() ? 'Steer the conversation…' : 'Send a message…';
     if (surfaceStreaming()) return 'Steer the agent…';
     return draft ? 'Describe a task…' : 'Message the agent…';
