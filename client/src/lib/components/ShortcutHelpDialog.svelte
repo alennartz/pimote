@@ -35,11 +35,20 @@
     {
       title: 'Work queue (desktop)',
       rows: [
-        { keys: 'ArrowLeft', label: 'From the start of the composer, focus the queue' },
+        { keys: 'ArrowLeft', label: 'From the start of the composer, focus the browser preview or queue' },
+        { keys: 'ArrowUp', label: 'From the browser preview, focus the bottom queue row' },
         { keys: 'ArrowUp', label: 'Focus the row above, wrapping at the top' },
         { keys: 'ArrowDown', label: 'Focus the row below, wrapping at the bottom' },
         { keys: 'Enter', label: 'Open the focused session' },
-        { keys: 'ArrowRight', label: 'Return to the composer' },
+        { keys: 'ArrowRight', label: 'Open options for the focused session' },
+        { keys: 'Tab', label: 'Return to the composer' },
+      ],
+    },
+    {
+      title: 'Done actions',
+      rows: [
+        { keys: 'Tab', label: 'Move through the actions to the composer' },
+        { keys: 'ArrowDown', label: 'Jump to the composer' },
       ],
     },
     {

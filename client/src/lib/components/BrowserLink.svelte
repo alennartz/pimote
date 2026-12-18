@@ -21,6 +21,7 @@
     rel={mobile ? undefined : 'noopener noreferrer'}
     title={preview ? undefined : label}
     aria-label={label}
+    data-browser-preview={preview || undefined}
     class={preview
       ? 'border-border bg-secondary absolute right-[calc(100%+10px)] bottom-0 z-20 flex size-[126px] flex-col rounded-[15px] border shadow-md hover:border-emerald-500 focus-visible:border-emerald-500'
       : 'text-foreground hover:bg-accent inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs max-md:size-10 md:border md:border-emerald-500/25 md:bg-emerald-500/10'}

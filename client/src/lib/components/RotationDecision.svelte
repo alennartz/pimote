@@ -40,6 +40,20 @@
     }
   }
 
+  function navigateCompletion(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'Tab' && event.key !== 'ArrowDown') return;
+    const actions = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, a[href]'));
+    const index = actions.findIndex((action) => action === event.target);
+    if (index < 0) return;
+    const next = event.key === 'Tab' ? actions[index + 1] : null;
+    const target = next ?? document.getElementById('session-composer');
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    target.focus({ preventScroll: !next });
+  }
+
   async function compactAndContinue(entry: Entry) {
     rotation.error = null;
     if (!isMobileViewport()) document.getElementById('session-composer')?.focus({ preventScroll: true });
@@ -106,7 +120,7 @@
       {/each}
       {#if done}
         {@const hasTaskAction = done.archives.length > 1}
-        <section aria-label="Session completion" class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
+        <section aria-label="Session completion" onkeydowncapture={navigateCompletion} class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
           <p class="text-status-connected mr-auto flex items-center gap-1.5 font-semibold">
             <CircleCheck class="size-4" />
             <span class={hasTaskAction ? 'max-md:@max-[28rem]:sr-only' : '@max-[21rem]:sr-only'}>Marked done</span>

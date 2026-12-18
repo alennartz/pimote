@@ -52,9 +52,16 @@
     return document.querySelector<HTMLTextAreaElement>('#session-composer');
   }
 
-  function focusQueue() {
+  function queueRows() {
+    return Array.from(list.querySelectorAll<HTMLButtonElement>('[data-rotation-row]'));
+  }
+
+  function currentRow() {
     const rows = list.querySelectorAll<HTMLButtonElement>('[data-rotation-session]');
-    const target = list.querySelector<HTMLButtonElement>('[data-rotation-row][aria-current]') ?? rows[highestAtTop ? 0 : rows.length - 1];
+    return list.querySelector<HTMLButtonElement>('[data-rotation-row][aria-current]') ?? rows[highestAtTop ? 0 : rows.length - 1];
+  }
+
+  function focusQueue(target = currentRow()) {
     if (compact && !open) {
       open = true;
       void tick().then(() => target?.focus());
@@ -67,18 +74,35 @@
     if (key === 'ArrowLeft' && !event.repeat && target instanceof HTMLTextAreaElement && target.selectionEnd === 0 && target === composer()) {
       if (document.querySelector(':is([role="dialog"], [role="alertdialog"], dialog[open]):not([hidden], [data-state="closed"])')) return;
       event.preventDefault();
-      focusQueue();
+      const preview = document.querySelector<HTMLAnchorElement>('[data-browser-preview]');
+      if (preview) preview.focus({ preventScroll: true });
+      else focusQueue();
+      return;
+    }
+    if (target instanceof HTMLAnchorElement && target.hasAttribute('data-browser-preview')) {
+      if (key === 'ArrowUp') {
+        event.preventDefault();
+        focusQueue(queueRows().at(-1));
+      } else if (key === 'ArrowRight') {
+        event.preventDefault();
+        composer()?.focus({ preventScroll: true });
+      }
       return;
     }
     if (!(target instanceof HTMLButtonElement) || !list.contains(target)) return;
-    if (key === 'ArrowRight' || key === 'Escape') {
+    if (key === 'ArrowRight' && target.dataset.rotationSession) {
+      event.preventDefault();
+      panel = { kind: 'actions', id: target.dataset.rotationSession, anchor: target };
+      return;
+    }
+    if (key === 'Tab' || key === 'Escape') {
       event.preventDefault();
       open = false;
       (composer() ?? trigger)?.focus({ preventScroll: true });
       return;
     }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
-    const rows = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-rotation-row]'));
+    const rows = queueRows();
     const row = target.parentElement?.querySelector<HTMLButtonElement>('[data-rotation-row]');
     if (!row) return;
     event.preventDefault();

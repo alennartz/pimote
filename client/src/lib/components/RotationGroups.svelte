@@ -72,13 +72,13 @@
   <button
     type="button"
     data-rotation-row
-    data-rotation-session
+    data-rotation-session={entry.id}
     class="flex min-h-12 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-sm select-none [-webkit-touch-callout:none] {desktop
       ? desktopRow
       : `hover:bg-accent active:bg-accent ${current ? 'bg-secondary' : 'bg-popover'}`}"
     aria-label={entry.name}
     aria-current={current ? 'true' : undefined}
-    aria-keyshortcuts="Shift+F10"
+    aria-keyshortcuts={desktop ? 'ArrowRight Shift+F10' : 'Shift+F10'}
     title={`${desktop ? `${status.title} · ` : ''}${entry.name} · ${entry.subtitle}`}
     onclick={() => select(entry.id)}
     onauxclick={(event) => {

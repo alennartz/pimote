@@ -80,6 +80,7 @@ it('shows a read-only browser preview only while the desktop gutter and visibili
     return domRect({ x: this.classList.contains('session-composer') ? 48 + gutter : 48 });
   });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  sessionRegistry.addSession('other', '/work/other', 'other');
   sessionRegistry.addSession('root', '/work/app', 'app');
   sessionRegistry.switchTo('root');
   sessionBrowsers.current = { sessionId: 'root', key: 'session-key', names: ['work'] };
@@ -90,6 +91,17 @@ it('shows a read-only browser preview only while the desktop gutter and visibili
     expect(link()?.querySelector('canvas')).toBeTruthy();
     expect(link()?.target).toBe('_blank');
     expect(new URL(sockets[0].url).searchParams.get('mode')).toBe('preview');
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    const press = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    composer.focus();
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(link());
+    press('ArrowUp');
+    await tick();
+    expect(document.activeElement).toBe(document.querySelector('nav[aria-label="Work queue"] button[aria-label="other"]'));
+    press('Tab');
+    expect(document.activeElement).toBe(composer);
+
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event('visibilitychange'));
     await tick();
@@ -105,6 +117,9 @@ it('shows a read-only browser preview only while the desktop gutter and visibili
     expect(sockets[1].close).toHaveBeenCalledOnce();
     expect(link()?.closest('[data-session-navigation]')).toBeTruthy();
     expect(link()?.querySelector('canvas')).toBeNull();
+    press('ArrowLeft');
+    await tick();
+    expect(document.activeElement).toBe(document.querySelector('nav[aria-label="Work queue"] button[aria-current]'));
     sessionBrowsers.current = undefined;
     await tick();
     expect(link()).toBeNull();

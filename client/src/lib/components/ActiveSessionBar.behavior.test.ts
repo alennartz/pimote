@@ -53,6 +53,10 @@ async function click(name: string) {
   await tick();
 }
 
+function press(key: string, options?: KeyboardEventInit) {
+  return document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+}
+
 function pointer(el: HTMLElement, type: string, x = 150, y = 100) {
   el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'touch', clientX: x, clientY: y }));
 }
@@ -508,7 +512,8 @@ describe('session rotation', () => {
       await swipe('Archive session', 0, -50);
       archive.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     } else if (method === 'desktop') {
-      button('Archive options').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      button('Archive options').focus();
+      press('Enter');
       await tick();
     } else {
       await click('Archive options');
@@ -595,6 +600,34 @@ describe('session rotation', () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it('tabs through Done actions to the composer and jumps there with Down from any action', async ({ onTestFinished }) => {
+    mobile.mockReturnValue(false);
+    connection.ready = true;
+    onTestFinished(() => {
+      connection.ready = false;
+    });
+    add('Finished', 'done', 4, { task: incompleteTask });
+    sessionRegistry.switchTo('Finished');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    const composer = document.getElementById('session-composer');
+    const actions = ['Archive session', 'Archive options', 'Start new session', 'Compact and continue'].map((name) => button(name));
+    actions[0].focus();
+    for (const action of actions) {
+      expect(document.activeElement).toBe(action);
+      press('Tab');
+    }
+    expect(document.activeElement).toBe(composer);
+
+    for (const action of actions) {
+      action.focus();
+      press('ArrowDown');
+      await tick();
+      expect(document.activeElement).toBe(composer);
+    }
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
   it('links to the completed workspace review and compacts without sending a message', async ({ onTestFinished }) => {
     mobile.mockReturnValue(false);
     connection.status = 'connected';
@@ -619,6 +652,11 @@ describe('session rotation', () => {
     expect(review?.textContent).toContain('Review changes');
     expect(review?.getAttribute('href')).toBe('/change-history/Finished/root');
     expect(vi.mocked(connection.send).mock.calls.filter(([command]) => command.type === 'get_change_history_preview')).toHaveLength(1);
+    button('Compact and continue').focus();
+    press('Tab');
+    expect(document.activeElement).toBe(review);
+    press('Tab');
+    expect(document.activeElement).toBe(composer);
     await click('Compact and continue');
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'compact', sessionId: 'Finished' }));
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
@@ -753,8 +791,6 @@ describe('session rotation', () => {
     await render();
     await render((await import('./InputBar.svelte')).default);
     const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
-    const press = (key: string, options?: KeyboardEventInit) =>
-      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
     composer.focus();
     composer.value = 'Draft';
     composer.dispatchEvent(new Event('input', { bubbles: true }));
@@ -772,6 +808,13 @@ describe('session rotation', () => {
     press('ArrowDown');
     expect(document.activeElement).toBe(button('Recent'));
     press('ArrowRight');
+    await tick();
+    const menu = document.querySelector('[role="dialog"][aria-label="Recent"]')!;
+    button('Park session…', menu).focus();
+    press('Escape');
+    await vi.waitFor(() => expect(menu.isConnected).toBe(false));
+    expect(document.activeElement).toBe(button('Recent'));
+    press('Tab');
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toBe('Draft');
     expect(rotation.select).not.toHaveBeenCalled();
@@ -866,7 +909,6 @@ describe('session rotation', () => {
     expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);
     expect(document.body.textContent).not.toMatch(/Working|Parked|Drafts/);
     button('Root').focus();
-    const press = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     press('ArrowDown');
     expect(document.activeElement).toBe(button('scout'));
     press('End');
