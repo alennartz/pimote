@@ -56,9 +56,7 @@
   );
 </script>
 
-{#if !mobile}
-  <header class="flex min-h-14 shrink-0 items-center gap-2 border-b px-3 text-sm font-medium">Live overview</header>
-{:else if !count}
+{#if mobile && !count}
   <header data-session-navigation data-mobile-session-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
     <BackToWorkspaces />
   </header>
