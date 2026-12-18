@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import { createHotkey, formatForDisplay } from '@tanstack/svelte-hotkeys';
   import MobileSessionActions from './MobileSessionActions.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Clock from '@lucide/svelte/icons/clock';
@@ -19,6 +20,16 @@
   function toggleLock() {
     if (row) void rotation.act({ op: 'lock', sessionId: row.sessionId, locked: !row.locked });
   }
+
+  createHotkey(
+    'Mod+L',
+    (event) => {
+      if (!row || (event.target instanceof Element && event.target.closest('[role="dialog"], [aria-modal="true"]'))) return;
+      event.preventDefault();
+      if (!event.repeat) toggleLock();
+    },
+    { ignoreInputs: false, ignoreDefaultPrevented: true, preventDefault: false },
+  );
 
   function toggleQuickPark() {
     if (row) void rotation.act({ op: 'park', sessionId: row.sessionId, park: row.park ? null : shortcut.park() });
@@ -45,7 +56,7 @@
       type="button"
       class={icon}
       aria-label={label}
-      title={row.locked ? 'Unlock session' : 'Lock session to stay here after sending'}
+      title="{row.locked ? 'Unlock session' : 'Lock session to stay here after sending'} ({formatForDisplay('Mod+L')})"
       aria-pressed={!!row.locked}
       onclick={toggleLock}
     >

@@ -180,6 +180,22 @@ describe('session rotation', () => {
     }
   }
 
+  it.each([false, true])('Mod+L toggles the current session lock while typing (locked: %s)', async (locked) => {
+    mobile.mockReturnValue(false);
+    add('Other', 'waiting', 5);
+    add('Review', 'waiting', 1, { locked });
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    const composer = document.createElement('textarea');
+    document.body.append(composer);
+    composer.focus();
+    const press = new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, cancelable: true });
+    composer.dispatchEvent(press);
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, repeat: true }));
+    expect(press.defaultPrevented).toBe(true);
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'lock', sessionId: 'Review', locked: !locked });
+  });
+
   it('reveals Lock and Park above Abort without aborting, and collapses after an action', async () => {
     add('Busy', 'working', 1);
     sessionRegistry.switchTo('Busy');
