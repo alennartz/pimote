@@ -810,7 +810,11 @@ describe('session rotation', () => {
     press('ArrowRight');
     await tick();
     const menu = document.querySelector('[role="dialog"][aria-label="Recent"]')!;
-    button('Park session…', menu).focus();
+    button('Schedule follow-up', menu).focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(button('Park session…', menu));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(button('Schedule follow-up', menu));
     press('Escape');
     await vi.waitFor(() => expect(menu.isConnected).toBe(false));
     expect(document.activeElement).toBe(button('Recent'));

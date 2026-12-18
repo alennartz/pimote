@@ -37,6 +37,16 @@
     panel = { kind: 'actions', id: entry.id };
   }
 
+  function navigateActions(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+    const index = buttons.findIndex((button) => button === event.target);
+    const next = event.key === 'ArrowDown' ? (buttons[index + 1] ?? buttons[0]) : (buttons[index - 1] ?? buttons.at(-1));
+    event.preventDefault();
+    next?.focus();
+  }
+
   async function deleteSession(entry: Entry) {
     busy = true;
     try {
@@ -176,6 +186,7 @@
         data-rotation-menu
         role="dialog"
         aria-label={title}
+        onkeydown={parking ? undefined : navigateActions}
         customAnchor={panel.anchor}
         side={besideRow ? 'right' : 'bottom'}
         align={besideRow || parking ? 'center' : 'start'}
