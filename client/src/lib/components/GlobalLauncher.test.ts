@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { groupColor } from './rotation-view.js';
 import { appsStore } from '#lib/stores/apps-store.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import type { WorkspaceInfo, LauncherSessionHit } from '@pimote/shared';
@@ -243,6 +244,28 @@ describe('GlobalLauncher contract', () => {
     expect(iconFor('/w/stack')).toBe('hub');
     expect(iconFor('/w/ada')).toBe('persona');
     expect(iconFor('/w/team')).toBe('team');
+  });
+
+  it('shows workspace icons, open state and other users even when a session search has no workspace results', async () => {
+    const sessions: Array<LauncherSessionHit> = [
+      { ...makeSession('a', 'Review'), workspace: { nature: 'persona', shortcutCount: 1 }, open: { phase: 'waiting', otherUsers: ['Lee', 'Sam'] } },
+      { ...makeSession('b', 'Build'), taskId: 't', open: { phase: 'working', otherUsers: [] } },
+      { ...makeSession('c', 'History'), workspace: { nature: 'code', shortcutCount: 0, hub: { representation: 'worktree' } } },
+    ];
+    renderLauncher({ transport: { search: async () => ({ workspaces: [], sessions }) } });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const input = findLauncherInput()!;
+    input.value = '@pimote';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+
+    const [team, task, history] = document.querySelectorAll('[role="option"]');
+    expect(team.querySelector('[data-workspace-icon="team"]')?.classList.contains(groupColor.waiting)).toBe(true);
+    expect(team.textContent).toContain('Lee, Sam');
+    expect(task.querySelector('svg')?.classList.contains(groupColor.working)).toBe(true);
+    expect(task.textContent).not.toContain('Open by');
+    expect(history.querySelector('[data-workspace-icon="hub"]')?.classList.contains('text-muted-foreground')).toBe(true);
   });
 
   it('activates workspaces, sessions, and commands through the injected actions and resets query on reopen', async () => {

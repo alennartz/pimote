@@ -6,7 +6,6 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Grid from '@lucide/svelte/icons/layout-grid';
   import Layers from '@lucide/svelte/icons/layers';
-  import MessageSquare from '@lucide/svelte/icons/message-square';
   import Search from '@lucide/svelte/icons/search';
   import Terminal from '@lucide/svelte/icons/terminal';
   import X from '@lucide/svelte/icons/x';
@@ -15,7 +14,8 @@
   import TaskSetupDialog from '#lib/workspaces/TaskSetupDialog.svelte';
   import TaskCleanup from '#lib/workspaces/TaskCleanup.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
-  import type { LauncherContextRow } from '@pimote/shared';
+  import type { LauncherContextRow, LauncherSessionHit } from '@pimote/shared';
+  import { groupColor } from './rotation-view.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
@@ -89,6 +89,12 @@
       context.push({ sessionId, workspacePath, phase: park || retiring.has(sessionId) ? 'parked' : phase, since });
     }
     return context;
+  }
+
+  function sessionColor(session: LauncherSessionHit) {
+    const row = rotation.snapshot.rows.find((entry) => entry.sessionId === session.sessionId);
+    const phase = row?.park ? 'parked' : (row?.phase ?? session.open?.phase ?? session.phase);
+    return !session.archived && !session.taskArchived && phase && phase !== 'current' ? groupColor[phase] : 'text-muted-foreground';
   }
 
   function launch(target: RotationLaunch) {
@@ -341,21 +347,35 @@
               role="option"
               aria-selected={active}
               tabindex="-1"
-              class="[&_svg]:text-muted-foreground flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm max-md:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0"
+              class="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm max-md:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0"
               onclick={() => activate(hit, i)}
             >
-              {#if hit.kind === 'primary'}<WorkspaceNatureIcon kind={workspaceIconKind(hit.workspace)} />
-              {:else if hit.kind === 'task'}<Layers />
-              {:else if hit.kind === 'session'}<MessageSquare />
-              {:else if hit.kind === 'archived'}<Archive />
-              {:else if hit.kind === 'app'}<Grid />
-              {:else}<Terminal />{/if}
+              {#if hit.kind === 'session'}
+                {@const color = sessionColor(hit.session)}
+                {#if hit.session.taskId}
+                  <Layers class={color} />
+                {:else}
+                  <WorkspaceNatureIcon kind={hit.session.workspace ? workspaceIconKind(hit.session.workspace) : 'repository'} class={color} />
+                {/if}
+              {:else if hit.kind === 'primary'}<WorkspaceNatureIcon kind={workspaceIconKind(hit.workspace)} class="text-muted-foreground" />
+              {:else if hit.kind === 'task'}<Layers class="text-muted-foreground" />
+              {:else if hit.kind === 'archived'}<Archive class="text-muted-foreground" />
+              {:else if hit.kind === 'app'}<Grid class="text-muted-foreground" />
+              {:else}<Terminal class="text-muted-foreground" />{/if}
               <span class="min-w-0 flex-1">
                 <span class="flex items-baseline gap-2">
                   <span class="truncate">{hit.title}</span>
                   {#if hit.hint}<span class="text-muted-foreground ml-auto shrink-0 text-xs">{hit.hint}</span>{/if}
                 </span>
-                {#if hit.detail}<span class="text-muted-foreground block truncate text-xs" title={hit.kind === 'task' ? hit.task.primary : hit.detail}>{hit.detail}</span>{/if}
+                {#if hit.detail}
+                  <span class="text-muted-foreground flex items-baseline gap-2 text-xs">
+                    <span class="truncate" title={hit.kind === 'task' ? hit.task.primary : hit.detail}>{hit.detail}</span>
+                    {#if hit.kind === 'session' && hit.session.open?.otherUsers.length}
+                      {@const names = hit.session.open.otherUsers.join(', ')}
+                      <span class="ml-auto max-w-1/2 shrink-0 truncate" title="Open by {names}"><span class="sr-only">Open by </span>{names}</span>
+                    {/if}
+                  </span>
+                {/if}
               </span>
               {#if hit.kind === 'command' && hit.command.shortcut}<span class="text-muted-foreground text-xs">
                   {formatForDisplay(hit.command.shortcut as RegisterableHotkey)}

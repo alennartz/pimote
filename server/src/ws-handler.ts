@@ -753,7 +753,7 @@ export class WsHandler {
     if (!workspaceListing) {
       throw new Error('Workspace listing is unavailable');
     }
-    return readCatalog(workspaceListing, this.workspaceConnectionId, repoIndex.roots, this.managerRoot, read);
+    return readCatalog(workspaceListing, this.workspaceConnectionId, repoIndex.roots, this.managerRoot, read, this.user);
   }
 
   async viewSession(command: Extract<PimoteCommand, { type: 'view_session' }>) {
@@ -895,6 +895,7 @@ export class WsHandler {
             throw new Error('Workspace management is not available on this connection');
           }
           const result = await workspaceListing.searchLauncher({
+            viewer: this.user,
             query: typeof command.query === 'string' ? command.query : '',
             scope: command.scope,
             taskCapableOnly: command.taskCapableOnly,

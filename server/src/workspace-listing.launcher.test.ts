@@ -460,6 +460,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
         sessionId: 's-name',
         workspacePath: '/w/personas/ada',
         workspaceName: 'Architect',
+        workspace: { nature: 'persona', shortcutCount: 0 },
         name: 'Webhook Retry Spec',
         firstMessage: 'hello',
         modified: new Date('2026-02-01T10:00:00Z').getTime(),
@@ -470,6 +471,29 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const byFirstMessage = await service.searchLauncher({ query: 'FLAKY CI', scope: 'sessions' });
     expect(byFirstMessage.sessions.map((s) => s.sessionId)).toEqual(['s-msg']);
     expect(byFirstMessage.sessions[0].firstMessage).toBe('Investigate flaky CI timeout');
+  });
+
+  it('includes workspace identity and only other open users in session-only searches, without coloring closed history', async () => {
+    const path = '/w/team';
+    const service = new WorkspaceListing({
+      ...fakeDeps({
+        rows: [row(path, { nature: 'persona', shortcutCount: 1 })],
+        summaries: { [path]: [summary('shared', '2026-03-02'), summary('closed', '2026-03-01')] },
+      }),
+      openSessions: () => ({
+        users: (workspace, id) => (workspace === path && id === 'shared' ? ['Alex', 'Lee', 'Sam'] : []),
+        summary: () => ({ openSessionCount: 1, openUsers: ['Alex', 'Lee', 'Sam'] }),
+      }),
+      sessionPhase: () => 'done',
+    });
+    const search = (viewer: string) => service.searchLauncher({ query: 'team', scope: 'sessions', viewer });
+    const { sessions } = await search('Lee');
+    expect(sessions).toMatchObject([
+      { sessionId: 'shared', workspace: { nature: 'persona', shortcutCount: 1 }, open: { phase: 'done', otherUsers: ['Alex', 'Sam'] } },
+      { sessionId: 'closed', workspace: { nature: 'persona', shortcutCount: 1 } },
+    ]);
+    expect(sessions[1].open).toBeUndefined();
+    expect((await search('Pat')).sessions[0].open?.otherUsers).toEqual(['Alex', 'Lee', 'Sam']);
   });
 
   it('balances favorites and history on opening but gives explicit name matches priority when typing', async () => {

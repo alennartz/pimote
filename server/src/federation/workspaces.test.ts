@@ -70,7 +70,7 @@ function browser(
       if (!isCatalogRead(query)) {
         throw new Error('Invalid catalog read');
       }
-      return { success: true, data: await readCatalog(origin ? remote : local, 'client', ['/work'], '/manager', query) };
+      return { success: true, data: await readCatalog(origin ? remote : local, 'client', ['/work'], '/manager', query, 'alice') };
     }),
   );
   return { service, origins, events };

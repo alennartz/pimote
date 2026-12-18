@@ -51,8 +51,8 @@ export function catalogReader(read: (origin: Origin, query: CatalogRead) => Prom
   };
 }
 
-export async function readCatalog(listing: WorkspaceListingService, connectionId: string, roots: ReadonlyArray<string>, managerRoot: string, query: CatalogRead) {
-  const result = await listing.readCatalog(connectionId, query);
+export async function readCatalog(listing: WorkspaceListingService, connectionId: string, roots: ReadonlyArray<string>, managerRoot: string, query: CatalogRead, viewer: string) {
+  const result = await listing.readCatalog(connectionId, query, viewer);
   return result.type === 'list_workspaces' ? { ...result, roots, managerRoot } : result;
 }
 

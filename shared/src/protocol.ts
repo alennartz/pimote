@@ -978,9 +978,14 @@ export interface LauncherSessionHit {
   taskArchived?: boolean;
   workspacePath: string;
   workspaceName: string;
+  /** Primary workspace identity; task hits carry taskId instead. */
+  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub'>;
   name?: string;
   firstMessage: string;
+  /** Ranking context for empty searches, including the viewer's current or parked session. */
   phase?: LauncherContextRow['phase'];
+  /** Open in at least one profile on the owning server. */
+  open?: { phase: RotationPhase; otherUsers: Array<string> };
   /** Epoch ms from session summary modification time. */
   modified: number;
   archived: boolean;

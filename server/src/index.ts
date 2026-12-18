@@ -349,6 +349,7 @@ export async function main(options: StartOptions = {}) {
   const workspaceListing = new WorkspaceListing({
     listTasks: () => taskWorkspaces.listTasks(),
     openSessions: () => userProfiles.openSessions(),
+    sessionPhase: (id) => rotationFacts.get(id)?.phase,
     listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
       {

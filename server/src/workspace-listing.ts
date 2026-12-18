@@ -18,6 +18,7 @@ import type {
   TaskWorkspace,
   WorkspaceInfo,
   WorkspacesChangedEvent,
+  RotationPhase,
   LauncherSearchScope,
   SearchLauncherCommand,
   LauncherSessionHit,
@@ -49,6 +50,7 @@ export interface WorkspaceListingDeps {
   launcherOnlyRows?: ReadonlyArray<WorkspaceInfo>;
   listTasks?(): ReadonlyArray<TaskWorkspace>;
   openSessions?: UserProfiles['openSessions'];
+  sessionPhase?(id: string): RotationPhase | undefined;
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
   enrichRows(rows: Array<WorkspaceInfo>): Promise<void>;
@@ -104,7 +106,7 @@ export interface WorkspaceQueryResult {
   epoch: number;
 }
 
-export type SearchLauncherRequest = Omit<SearchLauncherCommand, 'type' | 'id' | 'sessionId'>;
+export type SearchLauncherRequest = Omit<SearchLauncherCommand, 'type' | 'id' | 'sessionId'> & { viewer?: string };
 
 export type SearchLauncherResult = SearchLauncherResponseData;
 
@@ -117,7 +119,7 @@ export type CatalogPage =
 
 export interface WorkspaceListingService {
   /** Return native ordering facts and the prefix needed for a global window, which may exceed the public page-size cap. */
-  readCatalog(connectionId: string, read: CatalogRead): Promise<CatalogPage>;
+  readCatalog(connectionId: string, read: CatalogRead, viewer: string): Promise<CatalogPage>;
 
   /** Metadata scans are background-only. Cold calls use empty activity; refresh
    * failures retain the last good snapshot and never fail pin/query. Completion
@@ -355,13 +357,13 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
   }
 
-  async readCatalog(connectionId: string, read: CatalogRead): Promise<CatalogPage> {
+  async readCatalog(connectionId: string, read: CatalogRead, viewer: string): Promise<CatalogPage> {
     const { type } = read;
     switch (type) {
       case 'list_workspaces':
         return { type, ...(await this.rankedQuery({ ...read, connectionId }, normalizeWindow(read, Number.MAX_SAFE_INTEGER))) };
       case 'search_launcher':
-        return { type, ...(await this.rankedLauncher(read)) };
+        return { type, ...(await this.rankedLauncher({ ...read, viewer })) };
       case 'task_workspace':
         return { type, ...(await this.rankedTasks(read.request, normalizeWindow(read.request, Number.MAX_SAFE_INTEGER))) };
     }
@@ -531,9 +533,8 @@ export class WorkspaceListing implements WorkspaceListingService {
     return this.pinWithRows(req.connectionId);
   }
 
-  private enrichCounts(rows: Array<WorkspaceInfo>, live = this.deps.listLiveSessions()): void {
+  private enrichCounts(rows: Array<WorkspaceInfo>, live = this.deps.listLiveSessions(), open = this.deps.openSessions?.()): void {
     enrichActiveSessionCounts(rows, live);
-    const open = this.deps.openSessions?.();
     if (open) {
       for (const row of rows) {
         Object.assign(row, open.summary(row.path));
@@ -572,6 +573,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
     const metadata = this.metadata;
     const live = this.deps.listLiveSessions();
+    const open = this.deps.openSessions?.();
     const rowsByPath = new Map(this.deps.launcherOnlyRows?.map((row) => [row.path, row]));
     for (const row of currentRows) {
       rowsByPath.set(row.path, row);
@@ -621,7 +623,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       });
       if (workspaces.length > 0) {
         const hits = workspaces.map(({ row }) => row);
-        this.enrichCounts(hits, live);
+        this.enrichCounts(hits, live, open);
         // Browsing the whole catalog must not trigger a Git probe for every checkout.
         const refresh = hits.slice(0, limit);
         if (this.deps.requestStatusRefresh) {
@@ -669,6 +671,17 @@ export class WorkspaceListing implements WorkspaceListingService {
         }
       }
       sessions = candidates.sort(compareMatches).slice(0, limit);
+      for (const { row: hit } of sessions) {
+        const workspace = rowsByPath.get(hit.workspacePath);
+        if (workspace && !hit.taskId) {
+          const { nature, shortcutCount, hub } = workspace;
+          hit.workspace = { nature, shortcutCount, hub };
+        }
+        const users = open?.users(hit.workspacePath, hit.sessionId);
+        if (users?.length) {
+          hit.open = { phase: this.deps.sessionPhase?.(hit.sessionId) ?? 'draft', otherUsers: users.filter((user) => user !== req.viewer) };
+        }
+      }
     }
 
     return { workspaces, tasks, sessions, ...(archivedTasks && { archivedTasks }) };
