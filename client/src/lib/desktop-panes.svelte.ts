@@ -53,7 +53,7 @@ class DesktopPanes {
   }
 
   private get leftContext() {
-    return sessionRegistry.viewedSessionId === null ? 'home' : 'session';
+    return sessionRegistry.onHomeRoute ? 'home' : 'session';
   }
 
   get leftOpen() {

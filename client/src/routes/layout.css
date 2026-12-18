@@ -9,10 +9,10 @@
   container: queue-layout / inline-size;
 }
 
-@container queue-layout (min-width: 736px) {
-  /* Keep the 852px conversation centered until its left margin is too small for the queue. */
+/* Leave 310px for the queue, 852px for the conversation and 16px on the right. */
+@container queue-layout (min-width: 1178px) {
   .queue-layout:has([data-desktop-queue]) .queue-space {
-    margin-left: clamp(0px, 1428px - 100%, 272px);
+    margin-left: max(0px, 852px + 2 * 310px - 100%);
   }
 }
 

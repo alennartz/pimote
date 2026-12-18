@@ -304,7 +304,7 @@
           </button>
         {/if}
         <PendingSteeringMessages />
-        <ActiveSessionBar />
+        <ActiveSessionBar {draft} />
         <InputBar bind:this={composer} {draft}>
           {#snippet beforeComposer()}
             <InlineSelect />

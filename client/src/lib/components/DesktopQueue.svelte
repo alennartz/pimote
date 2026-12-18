@@ -21,10 +21,11 @@
     const measure = () => {
       const bounds = main.getBoundingClientRect();
       const box = anchor?.getBoundingClientRect();
-      const beside = box && box.left - bounds.left >= 288;
+      const gap = 32;
+      const beside = box && box.left - bounds.left >= 268 + gap + 10;
       compact = !beside;
-      const bottom = beside ? box.top : host.getBoundingClientRect().top - 6;
-      list.style.right = beside ? `${innerWidth - box.left + 10}px` : 'auto';
+      const bottom = beside ? box.top - 16 : host.getBoundingClientRect().top - 6;
+      list.style.right = beside ? `${innerWidth - box.left + gap}px` : 'auto';
       list.style.left = beside ? 'auto' : `${bounds.left + 12}px`;
       list.style.bottom = `${innerHeight - bottom}px`;
       list.style.maxHeight = `${Math.max(100, bottom - bounds.top - 68)}px`;
@@ -48,7 +49,7 @@
   $effect(positionQueue);
 
   function composer() {
-    return document.querySelector<HTMLTextAreaElement>('#session-composer, #manager-composer');
+    return document.querySelector<HTMLTextAreaElement>('#session-composer');
   }
 
   function focusQueue() {

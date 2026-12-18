@@ -136,6 +136,10 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       await browser(['focus', '[data-rotation-queue]']);
       await browser(['press', 'ArrowUp']);
       await browser(['click', '[data-rotation-menu] [aria-label="Current session actions"]']);
+    } else if (row === CURRENT_SESSION && await evalBrowser("Boolean(document.querySelector('.draft-composer'))")) {
+      await browser(['focus', '#session-composer']);
+      await browser(['press', 'Escape']);
+      return;
     } else {
       await browser(WORK_QUEUE);
       await browser(['focus', row]);

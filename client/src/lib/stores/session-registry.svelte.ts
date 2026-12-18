@@ -906,6 +906,7 @@ interface ViewNavigator {
   toViewed(sessionId: string | null, opts: { replace: boolean }): void;
   followsSelection?(): boolean;
   toIdle?(): void;
+  isHome?(): boolean;
   isIdle?(): boolean;
   canYield?(parking: boolean): boolean;
 }
@@ -987,6 +988,10 @@ export class SessionRegistry {
     if (previous && previous !== id) {
       this.onSessionLeave?.(previous);
     }
+  }
+
+  get onHomeRoute(): boolean {
+    return this.viewNavigator?.isHome?.() ?? this.viewedId === null;
   }
 
   get idle(): boolean {

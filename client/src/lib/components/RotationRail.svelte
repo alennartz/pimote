@@ -14,7 +14,7 @@
   let preview = $state(false);
   const hidden = $derived(!pinned && !preview);
   $effect(() => {
-    if (pinned) preview = false;
+    if (pinned || rotation.idle) preview = false;
   });
 </script>
 
@@ -33,7 +33,7 @@
       ? 'border-border mb-2 flex min-h-14 shrink-0 items-center gap-0.5 border-b px-1'
       : 'bg-sidebar relative z-10 flex min-h-0 flex-1 [scrollbar-width:none] flex-col items-center gap-1 overflow-y-auto pt-2'}
   >
-    <PaneToggle />
+    {#if pinned}<PaneToggle />{/if}
     <Button
       variant="ghost"
       class={pinned ? 'mr-auto h-10 min-w-0 shrink gap-2 px-2 text-[21px] font-[680] tracking-[-0.05em]' : 'size-10 p-0'}
@@ -44,6 +44,7 @@
       <img src="/pwa/icon-192.png" alt="" width="30" height="30" class="shrink-0 rounded-[9px]" />
       {#if pinned}<span class="truncate">{appName}</span>{/if}
     </Button>
+    {#if !pinned}<PaneToggle />{/if}
     {#if !rotation.idle}
       <Button variant="ghost" size="icon" class="text-muted-foreground size-10" aria-label="Live overview" title="Live overview" onclick={() => rotation.openOverview()}>
         <LayoutGrid />

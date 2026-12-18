@@ -6,6 +6,7 @@ import { EditorView } from '@codemirror/view';
 import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
 import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
 import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
+import { domRect } from '../../../test/dom-fixtures.js';
 import SessionPage from './+page.svelte';
 
 Element.prototype.scrollTo ??= () => {};
@@ -74,9 +75,9 @@ it('shows a read-only browser preview only while the desktop gutter and visibili
     }
   }
   vi.stubGlobal('WebSocket', Socket);
-  let width = 1180;
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
-    return this.classList.contains('session-column') ? width : 852;
+  let gutter = 288;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return domRect({ x: this.classList.contains('session-composer') ? 48 + gutter : 48 });
   });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   sessionRegistry.addSession('root', '/work/app', 'app');
@@ -98,7 +99,7 @@ it('shows a read-only browser preview only while the desktop gutter and visibili
     await tick();
     expect(sockets).toHaveLength(2);
 
-    width = 960;
+    gutter = 16;
     window.dispatchEvent(new Event('resize'));
     await tick();
     expect(sockets[1].close).toHaveBeenCalledOnce();
@@ -138,11 +139,13 @@ it('keeps the desktop composer mounted as a draft becomes a conversation', async
     const composer = document.querySelector('textarea[aria-label="Message"]');
     expect(composer).toBeTruthy();
     expect(document.body.textContent).toContain('What are we working on?');
+    expect(document.querySelector('nav[aria-label="Work queue"]')).toBeNull();
     expect(document.body.textContent).not.toContain('No messages yet');
     const session = sessionRegistry.viewed!;
     session.messages.push({ role: 'user', content: [{ type: 'text', text: 'Review the changes' }] });
     await tick();
     expect(document.body.textContent).not.toContain('What are we working on?');
+    expect(document.querySelector('nav[aria-label="Work queue"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Conversation transcript"]')?.textContent).toContain('Review the changes');
     expect(document.querySelector('textarea[aria-label="Message"]')).toBe(composer);
   } finally {

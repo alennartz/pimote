@@ -777,22 +777,25 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it.each(['bottom', 'top'] as const)('focuses the highest-priority row from Manager with priority at the %s', async (position) => {
+  it('keeps the Manager draft clear of the desktop queue even with open sessions', async () => {
+    mobile.mockReturnValue(false);
+    add('Review', 'waiting', 1);
+    sessionRegistry.goHome();
+    await render((await import('../../routes/+page.svelte')).default);
+    expect(document.querySelector('[aria-label="Message Manager"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Work queue"]')).toBeNull();
+  });
+
+  it.each(['bottom', 'top'] as const)('orders the desktop queue with priority at the %s', async (position) => {
     mobile.mockReturnValue(false);
     rotation.snapshot.queuePriorityPosition = position;
     add('Recent', 'done', 2);
     add('First', 'done', 6);
     add('Reading', 'waiting', 12);
-    sessionRegistry.goHome();
-    await render((await import('../../routes/+page.svelte')).default);
-    const composer = document.querySelector<HTMLTextAreaElement>('[aria-label="Message Manager"]')!;
-    composer.focus();
-    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    expect(document.activeElement).toBe(button('First'));
+    sessionRegistry.switchTo('Reading');
+    await render();
     const queue = document.querySelector('nav[aria-label="Work queue"]')!;
     expect(queue.textContent).toMatch(position === 'top' ? /First.*Recent.*Reading/ : /Reading.*Recent.*First/);
-    button('First').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(document.activeElement).toBe(composer);
   });
 
   it.each(['bottom', 'top'] as const)('orders both mobile sheets with priority at the %s without changing Next', async (position) => {
@@ -961,10 +964,8 @@ describe('session rotation', () => {
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
     await render(RotationRail);
-    await render();
     await click('Ask Manager');
     expect(sessionRegistry.viewedSessionId).toBeNull();
-    expect(button('Review').hasAttribute('aria-current')).toBe(false);
     await click('New');
     await vi.waitFor(() => expect(button('Create workspace')).toBeDefined());
     expect(button('New task…')).toBeDefined();

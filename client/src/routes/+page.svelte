@@ -21,4 +21,4 @@
 {:else}
   <ManagerDraft />
 {/if}
-<div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar /></div>
+<div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar draft /></div>

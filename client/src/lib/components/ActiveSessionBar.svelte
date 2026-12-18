@@ -10,6 +10,7 @@
   import DesktopQueue from './DesktopQueue.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
+  let { draft = false }: { draft?: boolean } = $props();
   const id = $props.id();
   const view = $derived(rotationView());
   const queue = $derived.by(() => {
@@ -85,7 +86,7 @@
     </button>
   </nav>
   <RotationPanel {view} bind:panel onBar />
-{:else if view.entries.size}
+{:else if !draft && view.entries.size}
   <DesktopQueue {view} />
 {/if}
 

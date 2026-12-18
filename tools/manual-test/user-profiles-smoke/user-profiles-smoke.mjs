@@ -74,6 +74,10 @@ async function snapshotRefs(browser) {
 
 /** Home also lists chats held by other users. The queue is the current profile's set. */
 async function inRotation(browser, title, expected = true) {
+  if (await browser.evalBrowser("location.pathname === '/'")) {
+    await browser.browser(['click', '[data-rotation-rail] button[aria-label="Live overview"]']);
+    await browser.browser(['wait', '--fn', "location.pathname === '/sessions'"]);
+  }
   return waitFor(
     () =>
       browser.evalBrowser(`(() => {
@@ -248,7 +252,7 @@ async function main() {
 
     await openSharedChat(browserA, workspaceDir);
     assert(await inRotation(browserA, T_SHARED), 'the first device opens the shared session from Home');
-    assert(await inRotation(browserB, T_SHARED), 'the session appears in the second device’s rotation on Home');
+    assert(await inRotation(browserB, T_SHARED), 'the session appears in the second device’s rotation');
     const midBurst = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 1 && e.sessions[0].sessionId === sharedId, 8000);
     assert(midBurst.sessions[0].sessionId === sharedId, 'the browser open reached the profile store (probe sees the new set)');
 
@@ -329,7 +333,6 @@ async function main() {
     })()`);
     const switchedToBob = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'bob', 10_000, 300);
     assert(switchedToBob, 'save persists the adopted user and reconnects');
-    assert(await inRotation(browserA, T_SHARED), "the reconnect loads the adopted profile's set (bob's session appears)");
     const bobChipCurrent = await waitFor(
       async () => {
         return (
@@ -344,6 +347,11 @@ async function main() {
       400,
     );
     assert(bobChipCurrent === true, 'the chips refresh and mark the adopted profile current');
+    await browserA.browser(['press', 'Escape']);
+    assert(await inRotation(browserA, T_SHARED), "the reconnect loads the adopted profile's set (bob's session appears)");
+    await browserA.browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
+    await browserA.browser(['wait', MANAGER_INPUT]);
+    await openSettings(browserA);
 
     // ============================================================
     section('S — rename to a brand-new user starts empty');
@@ -362,7 +370,8 @@ async function main() {
     })()`);
     const carolConnected = await waitFor(async () => (await browserA.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'carol', 10_000, 300);
     assert(carolConnected === true, 'the deliberate switch reconnects as the new user');
-    const emptyList = await waitFor(() => browserA.evalBrowser(`!document.querySelector('[data-desktop-queue] [data-rotation-row]')`), 12_000, 400);
+    await browserA.browser(['press', 'Escape']);
+    const emptyList = await inRotation(browserA, T_SHARED, false);
     assert(emptyList === true, "the fresh profile starts empty — bob's session did not follow the device");
     users = await summaries(defaultProbe);
     assert(!users.some((u) => u.name === 'carol'), 'a switched-to profile with no opens creates no server key');
@@ -465,6 +474,8 @@ async function main() {
       10_000,
     );
     assert(Boolean(joined), 'New… adds a session without replacing the shared one');
+    await browserN.browser(['click', '[data-rotation-rail] button[aria-label="Live overview"]']);
+    await browserN.browser(['wait', '--fn', "location.pathname === '/sessions'"]);
     await browserN.closeRotationSession(`[data-desktop-queue] [data-rotation-row][aria-label="${T_SHARED}"]`);
     const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
     assert(Boolean(niaMove), "nia's other device keeps only the fresh session");

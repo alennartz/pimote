@@ -137,6 +137,28 @@ describe('DesktopSidePane', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('keeps the rail collapsed when moving from a session to Live overview', async () => {
+    const route = { home: false };
+    sessionRegistry.setViewNavigator({
+      toViewed(id) {
+        route.home = id === null;
+      },
+      isHome: () => route.home,
+    });
+    sessionRegistry.addSession('panes', '/w', 'test');
+    sessionRegistry.switchTo('panes');
+    mounted.add(mount(PaneToggle, { target: document.body }));
+    const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    sessionRegistry.goIdle();
+    await tick();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    sessionRegistry.goHome();
+    expect(desktopPanes.leftOpen).toBe(true);
+    sessionRegistry.clearViewNavigation();
+    sessionRegistry.setViewNavigator({ toViewed: () => undefined });
+  });
+
   it('exposes a focusable vertical separator that widens and narrows the pane', async () => {
     const { separator } = setupPane().open();
     expect(separator.tabIndex).toBe(0);
