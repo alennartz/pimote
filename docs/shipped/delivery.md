@@ -68,15 +68,15 @@ For metrics, `source.delta` can name a change column. Pimote snapshots just the 
 
 ## Write equations in chat
 
-Pimote renders LaTeX math with KaTeX. For inline math, write `$f(x) = x^2$` or `\(f(x) = x^2\)`. For a display equation, put `$$` on its own line before and after the expression, or use `\[` and `\]`:
+Pimote renders LaTeX math with KaTeX. For inline math, write `$f(x) = x^2$` or `\(f(x) = x^2\)`. For a display equation, put the expression in a `latex` fence without dollar signs:
 
-```markdown
-$$
+````markdown
+```latex
 f(x) = \frac{1}{1 + e^{-x}}
-$$
 ```
+````
 
-Write the equation directly in Markdown. Use a code fence only to show the source.
+Display math also accepts `$$f(x) = x^2$$` or separate lines for the opening and closing delimiters (`$$` and `$$`, or `\[` and `\]`). Use a `text` fence to show the source without rendering it.
 
 ## Other assistant Markdown blocks
 

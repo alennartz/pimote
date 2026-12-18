@@ -7,6 +7,7 @@ import Diff from './Diff.svelte';
 import VisualReference from './VisualReference.svelte';
 import { mountMap, mountTimeline } from './cards.js';
 import { mountMermaid } from './mermaid.js';
+import { mountLatex } from '../math-renderer.js';
 import { interactiveRenderer } from './interactive/mount.js';
 import type { InteractionContext } from './interactive/mount.js';
 import { liveView, parseObject } from './live-view.svelte.js';
@@ -96,10 +97,15 @@ function previewRecord(source: string): string | undefined {
 }
 
 export function richBlocks(resolve?: ResolveVisual, interaction: InteractionContext = {}) {
-  const mountInteractive = interactiveRenderer(interaction);
+  const onClose = new Map([
+    ['mermaid', mountMermaid],
+    ['interactive', interactiveRenderer(interaction)],
+    ['latex', mountLatex],
+  ]);
   return (language: string, wrapper: HTMLElement) => {
     const block = blocks.get(language);
-    if (!block && language !== 'mermaid' && language !== 'interactive') {
+    const mountClosed = onClose.get(language);
+    if (!block && !mountClosed) {
       return;
     }
     if (language === 'mermaid') {
@@ -176,8 +182,8 @@ export function richBlocks(resolve?: ResolveVisual, interaction: InteractionCont
       },
       finish(source: string) {
         clearTimeout(pending);
-        if (language === 'mermaid' || language === 'interactive') {
-          const dispose = language === 'mermaid' ? mountMermaid(host, source) : mountInteractive(host, source);
+        if (mountClosed) {
+          const dispose = mountClosed(host, source);
           if (dispose) {
             wrapper.before(host);
             return dispose;

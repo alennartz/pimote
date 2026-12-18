@@ -24,6 +24,20 @@ function ensureKatex(): Promise<KatexModule> {
   return katexLoading;
 }
 
+export function mountLatex(host: HTMLElement, source: string): (() => void) | undefined {
+  const expression = source.trim();
+  if (!expression) {
+    return;
+  }
+  const node = host.ownerDocument.createElement('equation-block');
+  node.className = 'pan-x';
+  node.textContent = expression;
+  host.append(node);
+  const renderer = createMathRenderer();
+  renderer.render(node, true);
+  return () => renderer.dispose();
+}
+
 export interface MathRenderer {
   render(node: HTMLElement, displayMode: boolean): void;
   dispose(): void;
@@ -48,13 +62,14 @@ export function createMathRenderer(): MathRenderer {
           try {
             katex.render(source, node, {
               displayMode,
-              throwOnError: false,
+              throwOnError: true,
               trust: false,
               maxExpand: 1000,
               maxSize: 1000,
             });
           } catch {
-            // Keep the source text readable if KaTeX itself fails unexpectedly.
+            // KaTeX clears the node before parsing, even when parsing fails.
+            node.textContent = source;
           }
         })
         .catch(() => {

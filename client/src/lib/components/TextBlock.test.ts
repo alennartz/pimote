@@ -50,6 +50,17 @@ describe('TextBlock', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
+  it('renders a latex fence as one display equation only after it closes', async () => {
+    const { target, text, streaming } = render('```latex\nR = \\frac{1}{1 + \\text{daysAgo}/3}\n', true, true);
+    expect(target.querySelector('.katex')).toBeNull();
+    text.current += '```\n\n### Frequency';
+    streaming.current = false;
+    flushSync();
+    await expect.poll(() => target.querySelector('.katex-display mfrac')).not.toBeNull();
+    expect(target.querySelector('pre')).toBeNull();
+    expect(target.querySelector('h3')?.textContent).toBe('Frequency');
+  });
+
   const metrics = '```metrics\n{"title":"Checks","items":[{"label":"Build","value":"Passed"}]}\n```';
 
   it('weaves visuals between paragraphs without resetting them as the answer streams', () => {

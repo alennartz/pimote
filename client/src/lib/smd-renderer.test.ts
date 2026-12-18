@@ -369,6 +369,29 @@ describe('createRenderer', () => {
       renderer.dispose();
     });
 
+    it('keeps a table and heading between streamed same-line display equations', async () => {
+      const container = renderStreamed(
+        '$$R = \\frac{1}{1 + \\text{daysAgo}/3}$$\n\n| Last activity | Recency |\n|---|---:|\n| Now | 100% |\n\n### Frequency\n\n$$F = \\frac{W}{2+W}$$\n\n**After**',
+      );
+      expect(container.querySelector('td')?.textContent?.trim()).toBe('Now');
+      expect(container.querySelector('h3')?.textContent).toBe('Frequency');
+      expect(container.querySelector('strong')?.textContent).toBe('After');
+      await vi.waitFor(() => expect(container.querySelectorAll('.katex-display mfrac')).toHaveLength(2));
+    });
+
+    it('keeps unmatched same-line dollars literal without consuming the next paragraph', () => {
+      const container = renderStreamed('Cost: $$ per person\n\n**Next**');
+      expect(container.textContent).toContain('Cost: $$ per person');
+      expect(container.querySelector('strong')?.textContent).toBe('Next');
+    });
+
+    it('leaves invalid math readable instead of rendering a KaTeX error', async () => {
+      const container = renderComplete('$x^{2$ and $y^2$');
+      await vi.waitFor(() => expect(container.querySelector('.katex')).not.toBeNull());
+      expect(container.querySelector('.katex-error')).toBeNull();
+      expect(container.textContent).toContain('x^{2');
+    });
+
     it('does not parse dollar delimiters inside fenced code', () => {
       const container = renderComplete('```text\n$x^2$\n```');
       expect(container.querySelector('equation-inline')).toBeNull();
