@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
 import type { RotationRow, RotationSnapshot } from '@pimote/shared';
+import { desktopPanes } from '#lib/desktop-panes.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
@@ -69,6 +70,7 @@ beforeEach(() => {
   homeNavigation.view = undefined;
   homeNavigation.target = undefined;
   homeNavigation.focusManager = false;
+  desktopPanes.leftCollapsed = false;
   mobile.mockReturnValue(true);
   vi.stubGlobal('matchMedia', () => ({ matches: mobile(), addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {} }));
@@ -705,6 +707,38 @@ describe('session rotation', () => {
     expect(button('Archive session')).toBeTruthy();
   });
 
+  it('previews the queue without taking chat space and pins it only on expand', async () => {
+    mobile.mockReturnValue(false);
+    add('Review', 'waiting', 1);
+    await render(RotationRail);
+    const navigation = document.querySelector<HTMLElement>('aside[aria-label="Navigation"]')!;
+    const review = button('Review', navigation);
+    const queueHidden = () => !!review.closest('[aria-hidden=true]');
+    const hover = async (inside: boolean) => {
+      navigation.dispatchEvent(new PointerEvent(inside ? 'pointerenter' : 'pointerleave', { pointerType: 'mouse' }));
+      await tick();
+    };
+
+    const fullWidth = desktopPanes.widths.left;
+    button('Collapse navigation', navigation).click();
+    await tick();
+    const railWidth = desktopPanes.widths.left;
+    expect(railWidth).toBeLessThan(fullWidth);
+    expect(railWidth).toBeGreaterThan(0);
+    expect(queueHidden()).toBe(true);
+    await hover(true);
+    expect(queueHidden()).toBe(false);
+    expect(desktopPanes.widths.left).toBe(railWidth);
+    await hover(false);
+    expect(queueHidden()).toBe(true);
+
+    await hover(true);
+    await click('Expand navigation');
+    await hover(false);
+    expect(queueHidden()).toBe(false);
+    expect(desktopPanes.widths.left).toBe(fullWidth);
+  });
+
   it('closes a draft directly from the desktop rail without switching sessions', async () => {
     mobile.mockReturnValue(false);
     add('Current', 'waiting', 1);
@@ -868,7 +902,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 2);
     await render((await import('../../routes/+page.svelte')).default);
     expect(document.querySelector('[aria-label="Search workspaces"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="Navigation view"], [aria-label="Show navigation"], [aria-label="Message Manager"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Navigation view"], [aria-label="Expand navigation"], [aria-label="Message Manager"]')).toBeNull();
     expect(button('Next: Review')).toBeDefined();
     await click('Ask Manager');
     await vi.waitFor(() => expect(document.querySelector('[aria-label="Message Manager"]')).not.toBeNull());

@@ -4,7 +4,7 @@
 
   const expanded = $derived(desktopPanes.leftOpen);
   const Icon = $derived(expanded ? PanelLeftClose : PanelLeftOpen);
-  const label = $derived(expanded ? 'Hide navigation' : 'Show navigation');
+  const label = $derived(expanded ? 'Collapse navigation' : 'Expand navigation');
 
   function toggle() {
     if (expanded) desktopPanes.leftCollapsed = true;
@@ -14,11 +14,11 @@
 
 <button
   type="button"
-  class="text-muted-foreground hover:bg-accent hover:text-foreground relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors max-md:size-11"
+  class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-10 shrink-0 cursor-pointer place-items-center rounded-md transition-colors"
   title={label}
   aria-label={label}
   aria-expanded={expanded}
   onclick={toggle}
 >
-  <Icon class="size-[18px] max-md:size-5" aria-hidden="true" />
+  <Icon class="size-[18px]" aria-hidden="true" />
 </button>

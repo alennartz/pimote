@@ -3,6 +3,7 @@ import { sessionRegistry } from './stores/session-registry.svelte.js';
 export const MIN_PANE_WIDTH = 288;
 export const MIN_CHAT_WIDTH = 448;
 const MAX_PANE_WIDTH = 640;
+const RAIL_WIDTH = 48;
 
 function width(preferred: number, available: number) {
   return Math.max(MIN_PANE_WIDTH, Math.min(preferred, MAX_PANE_WIDTH, available));
@@ -65,9 +66,9 @@ class DesktopPanes {
   // Constrain the rendered widths without overwriting either desktop preference.
   get widths() {
     const space = Math.floor(this.containerWidth) - MIN_CHAT_WIDTH;
-    const left = this.leftOpen ? width(this.leftWidth, space - (this.rightOpen ? MIN_PANE_WIDTH : 0)) : 0;
+    const left = this.leftOpen ? width(this.leftWidth, space - (this.rightOpen ? MIN_PANE_WIDTH : 0)) : RAIL_WIDTH;
     const right = this.rightOpen ? width(this.rightWidth, space - left) : 0;
-    return { left, right, leftMax: width(MAX_PANE_WIDTH, space - right), rightMax: width(MAX_PANE_WIDTH, space - left) };
+    return { left, right, preview: width(this.leftWidth, space), leftMax: width(MAX_PANE_WIDTH, space - right), rightMax: width(MAX_PANE_WIDTH, space - left) };
   }
 }
 

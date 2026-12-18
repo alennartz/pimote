@@ -86,7 +86,7 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ### Workspaces and the Manager
 
-On mobile, Home shows the workspace tree. On desktop, switch the left pane between **Work queue** and **Workspaces**. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. On desktop, toggle either pane from the conversation header and drag its inner edge to resize it.
+On mobile, Home shows the workspace tree. On desktop, switch the left pane between **Work queue** and **Workspaces**. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. Collapse the left pane to an icon rail, hover to preview it, or click **Expand navigation** to keep it open. Drag either pane’s inner edge to resize it.
 
 On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Nothing is created on the server until you send.
 

@@ -174,16 +174,20 @@ describe('DesktopSidePane', () => {
     expect(paneWidth(separator)).toBe(chosenWidth);
     desktopPanes.containerWidth = 768;
     await tick();
+    expect(768 - desktopPanes.widths.left - paneWidth(separator)).toBeGreaterThanOrEqual(400);
+
+    desktopPanes.containerWidth = 832;
+    await tick();
     const narrowMaximum = paneWidth(separator);
     expect(narrowMaximum).toBeLessThan(chosenWidth);
-    expect(768 - narrowMaximum).toBeGreaterThanOrEqual(400);
+    expect(832 - desktopPanes.widths.left - narrowMaximum).toBeGreaterThanOrEqual(448);
     expect(narrowMaximum).toBe(Number(separator.getAttribute('aria-valuemax')));
 
     desktopPanes.containerWidth = 1280;
     await tick();
     expect(paneWidth(separator)).toBe(chosenWidth);
 
-    desktopPanes.containerWidth = 768;
+    desktopPanes.containerWidth = 832;
     await tick();
     await press(separator, 'Home');
     const minimum = paneWidth(separator);

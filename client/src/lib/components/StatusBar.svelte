@@ -2,7 +2,6 @@
   import { ArrowLeft } from '@lucide/svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import SessionControls from './SessionControls.svelte';
-  import PaneToggle from './PaneToggle.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
   import { sessionPrice } from '#lib/session-price.js';
@@ -48,7 +47,6 @@
 
 <div data-session-navigation class="text-muted-foreground @container relative z-30 shrink-0 text-[13px]">
   <div class="flex min-h-14 items-center gap-0.5 px-2 @max-[440px]:flex-wrap @max-[440px]:py-1 @2xl:gap-1 @2xl:px-[18px]">
-    <PaneToggle />
     {#if activeChild}
       <button type="button" class={icon} title="Close child view" aria-label="Close child view" onclick={() => void closeChildSurface()}>
         <ArrowLeft class="size-4" />

@@ -11,7 +11,8 @@
     onresize,
     children,
     expanded = false,
-  }: { expanded?: boolean; side: 'left' | 'right'; width: number; maxWidth: number; onresize: (width: number) => void; children: Snippet } = $props();
+    collapsed = false,
+  }: { collapsed?: boolean; expanded?: boolean; side: 'left' | 'right'; width: number; maxWidth: number; onresize: (width: number) => void; children: Snippet } = $props();
   const paneId = $props.id();
 
   const direction = $derived(side === 'left' ? 1 : -1);
@@ -83,7 +84,7 @@
     class="group absolute inset-y-0 z-40 flex w-2 cursor-col-resize touch-none justify-center outline-none select-none {side === 'left'
       ? '-right-px translate-x-1/2'
       : '-left-px -translate-x-1/2'}"
-    hidden={expanded}
+    hidden={expanded || collapsed}
     role="separator"
     tabindex="0"
     aria-label={side === 'left' ? 'Resize navigation' : 'Resize team pane'}

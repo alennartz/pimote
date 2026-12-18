@@ -436,11 +436,9 @@
 
         <div class="flex min-h-0 flex-1">
           {#if !mobile && rotationRoute}
-            <div class={desktopPanes.leftOpen ? 'flex shrink-0' : 'hidden'}>
-              <DesktopSidePane side="left" width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
-                <RotationRail />
-              </DesktopSidePane>
-            </div>
+            <DesktopSidePane side="left" collapsed={!desktopPanes.leftOpen} width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
+              <RotationRail />
+            </DesktopSidePane>
           {/if}
           <main class={rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
             {@render children()}

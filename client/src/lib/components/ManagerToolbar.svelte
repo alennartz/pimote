@@ -17,7 +17,6 @@
   import AppTiles from './AppTiles.svelte';
   import ManagerDraft from './ManagerDraft.svelte';
   import NewMenu from './NewMenu.svelte';
-  import PaneToggle from './PaneToggle.svelte';
 
   const mobile = $derived(isMobileViewport());
   let managerOpen = $state(false);
@@ -51,7 +50,6 @@
 
 <header class="border-border flex min-h-12 shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] md:min-h-14 md:px-3 md:pt-0">
   {#if !mobile}
-    <PaneToggle />
     <span class="min-w-0 flex-1 truncate px-1 text-sm font-semibold">{appName} Manager</span>
   {/if}
   <button type="button" class="{button} md:order-last" title="Open Settings" aria-label="Open Settings" onclick={() => void globalSettingsStore.loadManifest()}>

@@ -16,7 +16,7 @@ If you're waiting to review a migration until its implementation task is archive
 
 On a phone, tap the back arrow in a conversation or Live overview to return to the workspace tree on Home. Use the queue bar at the bottom of Home or above the conversation composer to switch sessions.
 
-On desktop, choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. The left header button toggles navigation. The right pane is for the [team board](#team-boards) and its subagents. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening one hides the other.
+On desktop, choose **Work queue** in the left pane to see your sessions. Switch to **Workspaces** to browse the tree without leaving a conversation. Choose **Collapse navigation** at the top of the pane to leave just the main buttons. Hover over the rail to slide the pane out over the conversation. Move away to close it, or click **Expand navigation** to keep it open. The right pane is for the [team board](#team-boards) and its subagents. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening the team pane collapses navigation to the rail, and expanding navigation closes the team pane.
 
 The Manager draft stays put when work arrives. **Waiting** comes first, then **Done**, then **Drafts**, oldest first in each. Choose **Until I unpark** to save a draft without returning to it automatically. Reading a question does not resolve it.
 
