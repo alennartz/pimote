@@ -39,7 +39,7 @@
   {@const label = `Review session changes · ${summary}`}
   <a
     class={labeled
-      ? buttonVariants({ variant: 'outline', class: 'h-10 text-[13px] max-md:flex-auto max-md:px-2 md:h-[30px]' })
+      ? buttonVariants({ variant: 'ghost', class: 'h-10 px-2 text-[13px] md:h-8' })
       : 'text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs tabular-nums outline-none focus-visible:ring-2 max-md:h-[42px] max-md:min-w-10'}
     aria-label={labeled ? undefined : label}
     title={label}

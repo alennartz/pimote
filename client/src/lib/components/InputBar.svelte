@@ -543,7 +543,6 @@
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
     const followUp = !originatingChild && !text.startsWith('/') && !isBangCommand && requestedDelivery !== 'nextTurn';
     const completion = followUp ? doneRevision(origin) : undefined;
-    const archiveAfterReplyRevision = completion === origin.archiveAfterReplyRevision ? completion : undefined;
     const submit = (images: string[], clientMessageId?: string) =>
       send({
         type: 'submit_chat_message',
@@ -551,7 +550,6 @@
         delivery: requestedDelivery,
         ...(images.length ? { images } : {}),
         ...(clientMessageId ? { clientMessageId } : {}),
-        ...(archiveAfterReplyRevision ? { archiveAfterReplyRevision } : {}),
       });
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
@@ -561,7 +559,6 @@
       const state = sessionRegistry.getSessionState(sessionId);
       if (state && completion) state.submittedDoneRevision = completion;
       if (state && !preserveImages) delete state.chatDraftImages;
-      if (state && archiveAfterReplyRevision) delete state.archiveAfterReplyRevision;
       if (!isCurrent()) return;
       loadDraft('');
       autocompleteVisible = false;
@@ -580,7 +577,6 @@
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
       if (isCurrent() && (draftMessage !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
-      if (archiveAfterReplyRevision) session.archiveAfterReplyRevision = archiveAfterReplyRevision;
       if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
       if (!isCurrent()) return;

@@ -538,14 +538,13 @@ describe('session rotation', () => {
     const completion = document.querySelector('[aria-label="Session completion"]')!;
     expect(completion.textContent).toContain('Marked done');
     expect(completion.textContent).not.toContain(task.name);
-    expect(completion.querySelector('label')?.textContent).toContain('Archive this session after next reply');
     await click('Archive entire task (2 sessions)');
     expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', scope: 'task', sessionId: 'Current', token: task.token }));
     await click('Resume');
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'control', id: 'other', action: 'resume' });
   });
 
-  it.each([true, false])('focuses Archive session and tabs to the composer on desktop (automatic: %s)', async (automatic) => {
+  it.each([true, false])('focuses Archive session on desktop without stealing focus when a draft is cleared (automatic: %s)', async (automatic) => {
     mobile.mockReturnValue(false);
     add('Reading', 'waiting', 1);
     add('Finished', 'done', 4, { task });
@@ -560,13 +559,6 @@ describe('session rotation', () => {
     await tick();
     await tick();
     expect(document.activeElement).toBe(button('Archive session'));
-    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    button('Archive session').dispatchEvent(tab);
-    expect(tab.defaultPrevented).toBe(false);
-    const afterReply = document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')!;
-    afterReply.focus();
-    afterReply.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(document.querySelector('#session-composer'));
 
     sessionRegistry.switchTo('Last', { automatic });
     await tick();
@@ -640,7 +632,7 @@ describe('session rotation', () => {
     expect(composer.placeholder).toBe('Type to continue…');
   });
 
-  it('keeps archive after reply checked while drafting and sends it only with that follow-up', async ({ onTestFinished }) => {
+  it('hides Done actions during a follow-up until the session is marked done again', async ({ onTestFinished }) => {
     connection.ready = true;
     onTestFinished(() => {
       connection.ready = false;
@@ -649,20 +641,17 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Finished');
     await render();
     await render((await import('./InputBar.svelte')).default);
-    const checkbox = document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')!;
-    checkbox.click();
     const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
     composer.value = 'One last edit';
     composer.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    expect(checkbox.isConnected && checkbox.checked).toBe(true);
+    expect(document.querySelector('[aria-label="Session completion"]')).toBeNull();
     composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await tick();
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit', archiveAfterReplyRevision: 'observed' }));
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit' }));
     expect(composer.value).toBe('');
     expect(document.body.textContent).not.toContain('Marked done');
     expect(document.body.textContent).not.toContain('Archive session');
-    expect(checkbox.isConnected).toBe(false);
     add('Other', 'waiting', 1);
     sessionRegistry.switchTo('Other');
     await tick();
@@ -670,7 +659,6 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Finished');
     await tick();
     expect(button('Archive session')).toBeTruthy();
-    expect(document.querySelector<HTMLInputElement>('[aria-label="Session completion"] input[type=checkbox]')?.checked).toBe(false);
   });
 
   it('restores Done actions when a rejected follow-up is cleared', async ({ onTestFinished }) => {
