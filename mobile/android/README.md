@@ -41,12 +41,15 @@ make android-clean                    # gradle clean
 
 ## Use Pimote on the phone
 
-Install the phone APK with the same signing key as Pimote Calls to keep its saved server. **Servers** is the native screen. The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies, storage, sign-in and downloads.
+Install the phone APK with the same signing key as Pimote Calls to keep its saved server. The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies, storage, sign-in and downloads.
 
-1. Add the HTTPS origin (no path) and your Pimote profile for calls and alerts. Your first server is automatically selected. **Select** changes the active server for all three devices without opening the browser. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
-2. Tap **Open** to browse. A cold launch opens the selected server. Use Android Back through the page history to return to **Servers**. If verification fails, stay on the native screen or explicitly choose **Open in browser**. Removing a server does not sign you out of the browser or delete drafts there.
-3. Tap **Calls** on a server to choose a session or workspace for a native Telecom call. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. The call button inside a web session uses browser voice instead. **Open** and **Calls** select that server for all devices. An active call stays on the original server until it ends. If you remove the selected server, explicitly select another before using the car or watch.
-4. Enable **Notifications** per server, grant Android notification access and check the status. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server and session without changing the selection for the car or watch. Open Pimote on the watch and allow notifications. If you get duplicates, turn off notifications for this site in Chrome on the phone. Leave notifications enabled for the native app. The native app cannot see which browser page you are reading. Resolved alerts may remain until the next native sync.
+1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
+2. Launch Pimote to open the selected site. Use Android Back through the page history to reach the phone menu. Choose **Return to Pimote** to reopen the site, or use Back again to exit. If site verification fails, choose **Menu** or **Open in browser**.
+3. Choose **Server** to switch the phone, watch and Android Auto together. Use **Settings** to add, edit or remove servers. Removing a server does not sign you out of the browser or delete drafts there. If you remove the selected server, choose another before using the car or watch.
+4. Choose **Calls** to search for a session or workspace and start a native Telecom call. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. An active call stays on the original server until it ends. The call button inside a web session uses browser voice instead.
+5. In the phone menu, choose **Settings** and enable **Notifications** per server. Grant Android notification access and check the status. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server and session without changing the selection for the car or watch. Open Pimote on the watch and allow notifications. If you get duplicates, turn off notifications for this site in Chrome on the phone. Leave notifications enabled for the native app. The native app cannot see which browser page you are reading. Resolved alerts may remain until the next native sync.
+
+**Appearance:** Save a [theme](../../docs/shipped/themes.md) in the web client under **Settings → User → Appearance**. The phone and watch follow the selected server and profile, including custom themes. Each keeps its last palette offline. The watch adjusts contrast against a black background.
 
 **Browser verification:** The browser must support Trusted Web Activities. Each site must serve `https://<host>/.well-known/assetlinks.json` as JSON over HTTPS without login or redirects. Allow that exact path through the proxy. Only the APK's matching signing certificate and package are trusted. An external sign-in page may show a toolbar; returning to the verified origin hides it.
 
@@ -80,7 +83,7 @@ make android-gradle ARGS=":wear:assembleDebug"
 adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
 ```
 
-Open **Pimote** on the watch. The phone supplies the server and profile. If needed, tap **Sync watch** on the selected server on the phone. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
+Open **Pimote** on the watch. The phone supplies the server and profile. If needed, choose **Settings → Sync watch** in the phone menu. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
 - The selected server’s questions and completions get a local notification on each device once the watch is signed in and allowed to post notifications. The phone sends a short preview and session reference over the Wear Data Layer and suppresses Android’s mirrored copy. No browser or OAuth credentials are sent. If you declined the watch prompt, enable notifications for Pimote in watch settings and reopen the app.
@@ -163,11 +166,11 @@ without rewriting your configuration.
 
 ## Android Auto
 
-**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, select the server in **Servers**. Grant Microphone and Nearby devices access.
+**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, use Back to reach the menu and choose **Server**. Grant Microphone and Nearby devices access.
 
 ### Start on the phone
 
-Open **Servers → Drive**. Choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
+Open **Drive** from the phone menu. Choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
 
 The optional **Pimote Drive** launcher shortcut opens the same picker. Enable it under **Drive**. If your assistant supports launching phone apps, “Hey Google, open Pimote Drive” opens the picker without placing a call. Separate Assistant call App Actions are unchanged; Pimote doesn't sync or require access to system Contacts.
 

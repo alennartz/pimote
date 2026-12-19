@@ -79,6 +79,8 @@ Set the native `defaultTheme` field in `config.json`. It defaults to `pimote/dar
 
 The PWA requests the catalog over `get_theme_catalog`. Under **Settings → User → Appearance**, previews stay local until **Save** sends `set_theme`. **Cancel preview** or going back to the Settings list restores the saved selection. A saved choice applies to every connection using the same username.
 
+The native Android phone and Wear OS apps request the active UI palette with `get_ui_theme`. They follow saved changes, not previews. Each caches the last palette per server and profile. Before the first sync the phone follows Android’s light or dark appearance; the watch uses a black background and adjusts text and accent colors for contrast.
+
 ## Extension registration
 
 See the [extension theme guide](../../packages/sdk/docs/themes.md) to register a read-only theme file.

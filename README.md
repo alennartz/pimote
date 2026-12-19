@@ -68,7 +68,7 @@ Pimote is published as the app package `@pimote/pimote` at the repo root, backed
 
 The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host and file-download extensions deliver content to the browser. Open global Settings from the left pane on desktop or the Home toolbar on mobile.
 
-The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed sessions from your watch. It connects directly to Pimote, without the native phone app.
+The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed sessions from your watch. It inherits the server and profile from the Android phone app, then connects directly to Pimote.
 
 [Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
 
