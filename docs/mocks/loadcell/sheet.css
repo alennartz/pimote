@@ -87,14 +87,25 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #next { margin-right: auto; }
 .bar a + a { margin-left: 20px; }
 footer { display: none; }
-.shortlist footer {
+.shortlist footer, .family footer {
   display: flex;
   justify-content: space-between;
   padding: 18px 0;
   font: 12px ui-monospace, monospace;
 }
-.shortlist .sets a:not([aria-current]) { display: none; }
-.shortlist .sets a[aria-current] { text-decoration: none; }
+:is(.family, .shortlist) .sets a:nth-child(n+5),
+body:not(.family, .shortlist) .sets a:nth-child(-n+3) { display: none; }
+.family main button { height: clamp(195px, 27svh, 330px); padding-bottom: 40px; }
+.family .mark { width: clamp(84px, 15svh, 12cqw); }
+.family .favicons { position: absolute; right: 16px; bottom: 12px; }
+.family .favicons img { padding: 7px 10px; }
+.family main .caption { bottom: 20px; }
+.family.mobile main button { height: clamp(172px, 25svh, 230px); padding-bottom: 70px; }
+.family.mobile .mark { width: 21cqw; }
+.family.mobile .favicons { right: auto; bottom: 13px; }
+.family.mobile .caption { bottom: 54px; }
+.family.mobile .number { display: inline; margin: 0; }
+.family.mobile .favicons img { padding: 7px 9px; }
 .shortlist main { grid-template-columns: repeat(5, 1fr); }
 .shortlist main button {
   border: none;
@@ -127,15 +138,20 @@ footer { display: none; }
 @media (max-width: 1000px) {
   header { flex-wrap: wrap; height: auto; padding-top: 12px; }
   .sets { order: 1; width: 100%; justify-content: space-between; gap: 0; font-size: clamp(10px, 2.9vw, 13px); margin-block: 4px 8px; }
-  .shortlist .sets { justify-content: center; font-size: 13px; }
+  :is(.shortlist, .family) .sets { justify-content: space-evenly; font-size: clamp(11px, 3.2vw, 13px); }
+  .family.desktop main .caption { left: 0; bottom: 54px; font-size: min(2.6cqw, 12px); width: 100%; }
+  .family.desktop main .favicons { right: auto; }
+  .family.desktop main button { padding-bottom: 72px; height: clamp(160px, 29cqw, 255px); }
+  .family.desktop .mark { width: 16cqw; }
+  .family main button:hover::after { content: none; }
   .desktop.shortlist main .caption { font-size: min(1.9cqw, 12px); }
   .desktop.shortlist main button { gap: 2cqw; height: max(160px, 33cqw); padding-bottom: 3cqw; }
   .desktop .favicons img { padding: min(1.6cqw, 12px); }
   .shortlist.desktop main button:hover::after { content: none; }
 }
 @media (max-width: 640px) {
-  body:not(.shortlist) .sets { flex-wrap: wrap; gap: 0 6px; }
-  body:not(.shortlist) .sets a:first-child { text-align: center; width: 100%; }
+  body:not(.shortlist, .family) .sets { flex-wrap: wrap; gap: 0 6px; }
+  body:not(.shortlist, .family) .sets a[href="#shortlist"] { text-align: center; width: 100%; }
   nav button { min-width: 33px; font-size: 13px; }
   [role=group] { margin-left: 4px; padding-left: 4px; }
   #mode { padding: 0 4px; }

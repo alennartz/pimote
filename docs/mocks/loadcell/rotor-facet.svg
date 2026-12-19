@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path id="wing" d="M8 39 39 8h81L92 36H54L36 54v18L8 100Z"/>
+  <use href="#wing" transform="rotate(180 64 64)"/>
+  <path d="m64 45 19 19-19 19-19-19Z"/>
+</svg>

@@ -7,6 +7,11 @@ const sets = {
   '#46': ['platen', 'axle', 'saddle', 'forge', 'prism', 'channel', 'yoke', 'stow', 'vector'],
   '#55': ['tare', 'notch', 'shift', 'clamp', 'pivot', 'weight', 'beam', 'offset', 'rest'],
 };
+const families = {
+  '#rotor': ['rotor', 'rotor-bearing', 'rotor-facet', 'rotor-jet', 'rotor-orbit', 'rotor-shutter', 'rotor-iris', 'rotor-relay', 'rotor-sweep'],
+  '#forge': ['forge', 'forge-billet', 'forge-socket', 'forge-press', 'forge-bridge', 'forge-split', 'forge-pier', 'forge-crown', 'forge-keel'],
+  '#prism': ['prism', 'prism-summit', 'prism-sail', 'prism-spur', 'prism-fold', 'prism-rift', 'prism-arrow', 'prism-shard', 'prism-vector'],
+};
 const pages = Object.keys(sets);
 const navigation = document.querySelector('.sets');
 for (const key of pages) {
@@ -20,7 +25,9 @@ for (const key of pages) {
 
 const studies = Object.values(sets).flat();
 const shortlist = [5, 28, 23, 31, 36, 48, 49, 50, 51, 52].map((number) => studies[number - 1]);
+const faviconNames = new Set([...shortlist, ...Object.values(families).flat()]);
 let names;
+let family;
 const sheet = document.querySelector('main');
 const dialog = document.querySelector('dialog');
 const mode = document.querySelector('#mode');
@@ -30,9 +37,11 @@ const mobile = document.querySelector('#mobile');
 let current = 0;
 
 function caption(index) {
-  const name = names[index];
-  const number = String(studies.indexOf(name) + 1).padStart(2, '0');
-  return `<span class="number">${number}</span> ${name[0].toUpperCase()}${name.slice(1)}`;
+  const [base, variant] = names[index].split('-');
+  const number = String(studies.indexOf(base) + 1).padStart(2, '0');
+  const suffix = variant ? 'ABCDEFGH'[index - 1] : '';
+  const name = variant ?? (family ? 'original' : base);
+  return `<span class="number">${number}${suffix}</span> ${name[0].toUpperCase()}${name.slice(1)}`;
 }
 
 function show(index) {
@@ -44,7 +53,7 @@ function show(index) {
   svg.href = file;
   svg.download = 'loadcell-' + file;
   const png = dialog.querySelector('#png');
-  png.hidden = !shortlist.includes(names[current]);
+  png.hidden = !faviconNames.has(names[current]);
   if (!png.hidden) {
     png.href = 'favicon/' + names[current] + '.png';
     png.download = 'loadcell-' + names[current] + '-16.png';
@@ -59,7 +68,7 @@ function tileFor(name, index) {
     <img class="mark" src="${name}.svg" alt="">
     <span class="lockup"><img src="${name}.svg" alt=""><img src="wordmark.svg" alt=""></span>
     <span class="caption">${caption(index)}</span>`;
-  if (names === shortlist) {
+  if (names === shortlist || family) {
     tile.insertAdjacentHTML('beforeend', `
       <span class="favicons" aria-label="16 pixel favicons on white and black">
         <img width="16" height="16" src="favicon/${name}.png" alt="">
@@ -71,8 +80,10 @@ function tileFor(name, index) {
 }
 
 function selectSet() {
-  const key = sets[location.hash] ? location.hash : '#shortlist';
-  names = sets[key] ?? shortlist;
+  const key = sets[location.hash] || families[location.hash] || location.hash === '#shortlist' ? location.hash : '#rotor';
+  family = families[key];
+  names = sets[key] ?? family ?? shortlist;
+  document.body.classList.toggle('family', Boolean(family));
   document.body.classList.toggle('shortlist', names === shortlist);
   dialog.close();
   sheet.replaceChildren(...names.map(tileFor));
@@ -86,8 +97,9 @@ window.addEventListener('keydown', (event) => {
   if (names === shortlist || dialog.open || event.altKey || event.metaKey || event.ctrlKey) return;
   const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
   if (!step) return;
-  const page = pages.indexOf(navigation.querySelector('[aria-current]').hash);
-  location.hash = pages[(page + step + pages.length) % pages.length];
+  const group = family ? Object.keys(families) : pages;
+  const page = group.indexOf(navigation.querySelector('[aria-current]').hash);
+  location.hash = group[(page + step + group.length) % group.length];
 });
 window.addEventListener('hashchange', selectSet);
 selectSet();
