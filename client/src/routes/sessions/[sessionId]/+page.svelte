@@ -112,7 +112,9 @@
     }
   });
 
-  let inCall = $derived(!sessionRegistry.viewedSubagentAttachment && voiceCallStore.state.phase !== 'idle' && voiceCallStore.state.sessionId === sessionRegistry.viewedSessionId);
+  const mobileCallActive = $derived(
+    isMobileViewport() && !sessionRegistry.viewedSubagentAttachment && voiceCallStore.state.phase !== 'idle' && voiceCallStore.state.sessionId === sessionRegistry.viewedSessionId,
+  );
 
   const editorHost = getExtensionEditorHost();
   let editorWorkspaces = $state<readonly EditorWorkspaceRecord[]>([...editorHost.workspaces]);
@@ -250,8 +252,8 @@
   }
 </script>
 
-<CatchMeUp hidden={inCall || mobileEditorActive} />
-{#if inCall}
+<CatchMeUp hidden={mobileCallActive || mobileEditorActive} />
+{#if mobileCallActive}
   <CallingMode />
 {:else}
   <!-- Active session view -->

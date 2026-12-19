@@ -6,6 +6,8 @@ import { EditorView } from '@codemirror/view';
 import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
 import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
 import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+import { voiceCallStore } from '#lib/stores/voice-call-store.js';
 import { domRect } from '../../../test/dom-fixtures.js';
 import SessionPage from './+page.svelte';
 
@@ -63,6 +65,42 @@ it.each(['desktop', 'mobile'])('minimizes the %s editor to read the conversation
     sessionRegistry.viewedSessionId = null;
     viewport.mobile = false;
     sendResponse.mockClear();
+  }
+});
+
+it('keeps the desktop conversation in place while the composer mic starts and ends a call', async () => {
+  vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
+  const idle = voiceCallStore.state;
+  const start = vi.spyOn(voiceCallStore, 'startCall').mockImplementation(async (sessionId) => {
+    voiceCallStore.state = { ...idle, sessionId, phase: 'connected' };
+  });
+  const end = vi.spyOn(voiceCallStore, 'endCall').mockImplementation(async () => {
+    voiceCallStore.state = idle;
+  });
+  sessionRegistry.addSession('root', '/work/app', 'app');
+  sessionRegistry.switchTo('root');
+  const page = mount(SessionPage, { target: document.body });
+  try {
+    await tick();
+    const composer = document.querySelector('textarea[aria-label="Message"]');
+    const transcript = document.querySelector('[aria-label="Conversation transcript"]');
+    const mic = document.querySelector<HTMLButtonElement>('[aria-label="Start voice call"]')!;
+    mic.click();
+    await tick();
+    expect(start).toHaveBeenCalledWith('root');
+    expect(composer?.isConnected).toBe(true);
+    expect(transcript?.isConnected).toBe(true);
+    expect(mic.getAttribute('aria-label')).toBe('End voice call');
+    mic.click();
+    await tick();
+    expect(end).toHaveBeenCalledOnce();
+    expect(mic.getAttribute('aria-label')).toBe('Start voice call');
+  } finally {
+    await unmount(page);
+    voiceCallStore.state = idle;
+    sessionRegistry.sessions = {};
+    sessionRegistry.viewedSessionId = null;
+    vi.restoreAllMocks();
   }
 });
 
