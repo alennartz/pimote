@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path id="beam" d="M38 19 64 4l52 30v20L64 24l-8.67 5v30L38 49Z"/>
+  <use href="#beam" transform="rotate(120 64 64)"/>
+  <use href="#beam" transform="rotate(240 64 64)"/>
+</svg>

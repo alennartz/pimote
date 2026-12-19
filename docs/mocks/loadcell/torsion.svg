@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <circle cx="14" cy="64" r="11"/>
+  <path id="rib" d="M44.88 61.3 118.6 54.85A105 105 0 0 1 118.6 73.15L44.88 66.7A31 31 0 0 0 44.88 61.3Z"/>
+  <use href="#rib" transform="rotate(-28 14 64)"/>
+  <use href="#rib" transform="rotate(-14 14 64)"/>
+  <use href="#rib" transform="rotate(14 14 64)"/>
+  <use href="#rib" transform="rotate(28 14 64)"/>
+</svg>

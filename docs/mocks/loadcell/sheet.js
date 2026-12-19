@@ -1,4 +1,9 @@
-const names = ['cradle', 'flexure', 'gantry', 'strain', 'rotor', 'compaction', 'laminate', 'deflection', 'socket'];
+const sets = {
+  '#01': ['cradle', 'flexure', 'gantry', 'strain', 'rotor', 'compaction', 'laminate', 'deflection', 'socket'],
+  '#10': ['keystone', 'eclipse', 'scarf', 'torsion', 'pinch', 'fault', 'fulcrum', 'bond', 'mortise'],
+};
+let names;
+let start;
 const sheet = document.querySelector('main');
 const dialog = document.querySelector('dialog');
 const mode = document.querySelector('#mode');
@@ -9,7 +14,8 @@ let current = 0;
 
 function caption(index) {
   const name = names[index];
-  return '<span class="number">0' + (index + 1) + '</span> ' + name[0].toUpperCase() + name.slice(1);
+  const number = String(start + index).padStart(2, '0');
+  return `<span class="number">${number}</span> ${name[0].toUpperCase()}${name.slice(1)}`;
 }
 
 function show(index) {
@@ -22,15 +28,30 @@ function show(index) {
   if (!dialog.open) dialog.showModal();
 }
 
-names.forEach((name, index) => {
+function tileFor(name, index) {
   const tile = document.createElement('button');
   tile.innerHTML = `
     <img class="mark" src="${name}.svg" alt="">
     <span class="lockup"><img src="${name}.svg" alt=""><img src="wordmark.svg" alt=""></span>
     <span class="caption">${caption(index)}</span>`;
   tile.onclick = () => show(index);
-  sheet.append(tile);
-});
+  return tile;
+}
+
+function selectSet() {
+  const key = sets[location.hash] ? location.hash : '#10';
+  names = sets[key];
+  start = Number(key.slice(1));
+  dialog.close();
+  sheet.replaceChildren(...names.map(tileFor));
+  for (const link of document.querySelectorAll('.sets a')) {
+    if (link.hash === key) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+
+window.addEventListener('hashchange', selectSet);
+selectSet();
 
 function layout(narrow) {
   document.body.classList.toggle('mobile', narrow);

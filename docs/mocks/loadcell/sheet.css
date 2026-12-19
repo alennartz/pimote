@@ -25,6 +25,9 @@ header, nav, [role=group], .bar, .lockup, .sizes { display: flex; align-items: c
 header, .bar { justify-content: space-between; }
 header { height: clamp(82px, 12svh, 124px); }
 h1 { margin: 0; }
+.sets { gap: 24px; font: 13px ui-monospace, monospace; }
+.sets a { padding-block: 10px; text-decoration: none; opacity: .55; }
+.sets a[aria-current], .sets a:hover { opacity: 1; text-decoration: underline; text-underline-offset: 5px; }
 h1 img { display: block; width: clamp(112px, 15vw, 180px); }
 nav button, .bar button { display: grid; place-items: center; height: 40px; min-width: 38px; }
 button svg { height: 20px; stroke: currentColor; stroke-width: 1.5; fill: none; }
@@ -88,6 +91,8 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   .caption { bottom: 10px; }
 }
 @media (max-width: 640px) {
+  header { flex-wrap: wrap; height: auto; padding-top: 12px; }
+  .sets { order: 1; width: 100%; justify-content: center; margin-block: 4px 8px; }
   nav button { min-width: 33px; font-size: 13px; }
   [role=group] { margin-left: 4px; padding-left: 4px; }
   #mode { padding: 0 4px; }
