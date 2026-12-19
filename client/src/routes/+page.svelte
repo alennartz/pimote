@@ -1,12 +1,10 @@
 <script lang="ts">
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
-  import ListTodo from '@lucide/svelte/icons/list-todo';
   import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
-  import DesktopQueueList from '#lib/components/DesktopQueueList.svelte';
-  import HomeDrawer from '#lib/components/HomeDrawer.svelte';
   import ManagerApps from '#lib/components/ManagerApps.svelte';
   import ManagerDraft from '#lib/components/ManagerDraft.svelte';
   import ManagerToolbar from '#lib/components/ManagerToolbar.svelte';
+  import QueueDrawer from '#lib/components/QueueDrawer.svelte';
   import RotationDecision from '#lib/components/RotationDecision.svelte';
   import { rotationView } from '#lib/components/rotation-view.js';
   import WorkspacePane from '#lib/components/WorkspacePane.svelte';
@@ -14,7 +12,6 @@
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 
-  let queue = $state<DesktopQueueList>();
   const mobile = $derived(isMobileViewport());
 </script>
 
@@ -31,11 +28,7 @@
 {:else}
   {@const view = rotationView()}
   <ManagerDraft>
-    {#if view.entries.size}
-      <HomeDrawer title="Work queue" icon={ListTodo} width="w-[268px]" onopen={() => queue?.focus()}>
-        <DesktopQueueList bind:this={queue} {view} />
-      </HomeDrawer>
-    {/if}
+    <QueueDrawer {view} />
     <ManagerApps />
   </ManagerDraft>
   <div class="px-3"><RotationDecision {view} /></div>

@@ -5,11 +5,12 @@
   let {
     title,
     icon: IconComponent,
+    iconClass = '',
     class: className = '',
     width,
     onopen,
     children,
-  }: { title: string; icon: Component<{ class: string }>; class?: string; width: string; onopen?: () => void; children: Snippet } = $props();
+  }: { title: string; icon: Component<{ class: string }>; iconClass?: string; class?: string; width: string; onopen?: () => void; children: Snippet } = $props();
 
   let expanded = $state(false);
   let trigger = $state<HTMLButtonElement>();
@@ -47,7 +48,7 @@
     class="text-muted-foreground hover:bg-accent hover:text-foreground flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm {className}"
     onclick={open}
   >
-    <IconComponent class="size-4" />{title}
+    <IconComponent class="size-4 {iconClass}" />{title}
   </button>
 {/if}
 

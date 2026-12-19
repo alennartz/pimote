@@ -10,7 +10,7 @@
   import DesktopQueue from './DesktopQueue.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
-  let { desktopQueue = 'auto' }: { desktopQueue?: 'auto' | 'draft' | 'hidden' } = $props();
+  let { desktopQueue = 'auto' }: { desktopQueue?: 'auto' | 'draft' } = $props();
   const id = $props.id();
   const view = $derived(rotationView());
   const queue = $derived.by(() => {
@@ -86,7 +86,7 @@
     </button>
   </nav>
   <RotationPanel {view} bind:panel onBar />
-{:else if desktopQueue !== 'hidden' && view.entries.size}
+{:else if view.entries.size}
   <DesktopQueue {view} draft={desktopQueue === 'draft'} />
 {/if}
 
