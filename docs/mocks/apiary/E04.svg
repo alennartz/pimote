@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="rotate(0 50 50)">
+    <path d="M50 63 27 36C14 19 29 5 50 5S86 19 73 36ZM50 46 64 30C72 20 61 15 50 15S28 20 36 30Z" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(120 50 50)">
+    <path d="M50 63 27 36C14 19 29 5 50 5S86 19 73 36ZM50 46 64 30C72 20 61 15 50 15S28 20 36 30Z" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(240 50 50)">
+    <path d="M50 63 27 36C14 19 29 5 50 5S86 19 73 36ZM50 46 64 30C72 20 61 15 50 15S28 20 36 30Z" fill-rule="evenodd"/>
+  </g>
+</svg>
