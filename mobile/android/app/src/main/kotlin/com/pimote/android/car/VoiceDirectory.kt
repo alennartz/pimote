@@ -2,6 +2,7 @@ package com.pimote.android.car
 
 import com.pimote.android.protocol.RotationRow
 import com.pimote.android.session.CallDirectory
+import com.pimote.android.session.callQueue
 import com.pimote.android.session.SessionMeta
 import com.pimote.android.session.formatRelativeTime
 import com.pimote.android.session.formatRelativeTimeMillis
@@ -54,23 +55,11 @@ internal class VoiceDirectory(
         if (sessions.isEmpty()) quick + workspaceChoices else (quick + byId.values).distinct()
     }
 
-    fun queue(rows: List<RotationRow>): List<CarTarget> {
-        val open = sessions.associateBy { it.sessionId }
-        return rows.mapNotNull { row ->
-            if (row.park != null) return@mapNotNull null
-            val phase = when (row.phase) {
-                "waiting" -> "Waiting"
-                "done" -> "Done"
-                "draft" -> "Draft"
-                else -> return@mapNotNull null
-            }
-            val session = open[row.sessionId] ?: return@mapNotNull null
-            if (session.workspacePath != row.workspacePath || session.archived) return@mapNotNull null
+    fun queue(rows: List<RotationRow>): List<CarTarget> =
+        book.callQueue(rows).map { row ->
             val target = byId.getValue(row.sessionId).target
-            if (target.busy) return@mapNotNull null
-            target.copy(detail = "$phase · ${target.detail}", queued = true)
+            target.copy(detail = "${row.phase} · ${target.detail}", queued = true)
         }
-    }
 
     fun find(uri: String): CarTarget? = when {
         manager?.target?.uri == uri -> manager.target

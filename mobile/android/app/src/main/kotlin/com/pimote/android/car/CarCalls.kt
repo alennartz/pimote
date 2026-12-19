@@ -9,20 +9,13 @@ import androidx.core.content.edit
 import com.pimote.android.app.pimoteContainer
 import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
-import com.pimote.android.protocol.GetRotationCommand
-import com.pimote.android.protocol.RotationChangedEvent
 import com.pimote.android.protocol.RotationSnapshot
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.NativeAccount
+import com.pimote.android.session.callRotation
 import kotlinx.coroutines.flow.flatMapLatest
-import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -75,29 +68,11 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
     private val settings = container.settings
     private val accounts = container.directory(settings.current).stateIn(scope, SharingStarted.Eagerly, null)
 
-    private data class Rotation(val snapshot: RotationSnapshot?)
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun profile(account: NativeAccount): kotlinx.coroutines.flow.Flow<CarStatus> {
         val ws = account.ws
-        val rotation = ws.state.transformLatest { socket ->
-            emit(null)
-            if (socket != WsState.Connected) return@transformLatest
-            ws.events.filterIsInstance<RotationChangedEvent>().map { Unit }.onStart { emit(Unit) }
-                .conflate().collect {
-                    val snapshot = try {
-                        ws.request(GetRotationCommand(UUID.randomUUID().toString()), RotationSnapshot.serializer()).data
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        null
-                    }
-                    emit(Rotation(snapshot))
-                }
-        }
-        return combine(ws.state, account.repository.directory, rotation) { socket, book, result ->
+        return combine(ws.state, account.repository.directory, ws.callRotation()) { socket, book, result ->
             CarStatus(account = account.config.id, loaded = true, connection = socket, directory = book,
-                rotation = result?.snapshot, rotationFailed = result != null && result.snapshot == null)
+                rotation = result.snapshot, rotationFailed = result.failed)
         }
     }
 
