@@ -311,6 +311,8 @@ describe('session rotation', () => {
   it('rejects unsupported or ambiguous operations on the wire', () => {
     for (const action of [
       { op: 'archive', scope: 'task', sessionId: 'a', revision: 'a1' },
+      { ...archive, scope: 'task', token: 'task', abort: true },
+      { ...archive, abort: 'true' },
       { op: 'auto', enabled: 'false' },
       { op: 'auto', enabled: true, delaySeconds: -1 },
       { op: 'preferences', parkMinutes: 45, queuePriorityPosition: 'middle' },

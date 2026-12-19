@@ -3538,6 +3538,28 @@ describe('WsHandler', () => {
       expect(findResponse(sent, 'req-archived-all')!.data).toMatchObject({ sessions: [expect.objectContaining({ id: 'archived', archived: true })] });
     });
 
+    it('only stops background work on an explicit single-session archive', async () => {
+      const slot = createMockSlot({ status: 'working' });
+      const abort = vi.fn(async () => {});
+      const file = '/tmp/background.jsonl';
+      Object.assign(mockSessionFixture(slot), { sessionFile: file, abort });
+      const sessions = new Map([[slot.sessionState.id, slot]]);
+      const sessionMetadataStore = createMockSessionMetadataStore();
+      const { handler, sent, sessionManager } = createTestHandler('client-1', { sessions, sessionMetadataStore });
+      sessionManager.canArchive = () => false;
+      const command = { type: 'archive_session', workspacePath: slot.workspacePath, sessionIds: [slot.sessionState.id], archived: true };
+      await handler.handleMessage(JSON.stringify({ ...command, id: 'ordinary' }));
+      await handler.handleMessage(JSON.stringify({ ...command, abort: true, sessionIds: [...command.sessionIds, 'other'], id: 'batch' }));
+      expect(findResponse(sent, 'ordinary')?.success).toBe(false);
+      expect(findResponse(sent, 'batch')?.success).toBe(false);
+      expect(abort).not.toHaveBeenCalled();
+      await handler.handleMessage(JSON.stringify({ ...command, abort: true, id: 'stop' }));
+      expect(findResponse(sent, 'stop')).toMatchObject({ success: true });
+      expect(abort).toHaveBeenCalledOnce();
+      expect(sessions.size).toBe(0);
+      expect(sessionMetadataStore.isArchived(file)).toBe(true);
+    });
+
     it('archives a session and broadcasts session_archived', async () => {
       const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async () => '/tmp/archive-me.jsonl',

@@ -439,6 +439,28 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
+  it('offers abort and archive for a session waiting on a tool dialog', async () => {
+    add('Question', 'waiting', 2);
+    sessionRegistry.sessions.Question.isStreaming = true;
+    sessionRegistry.switchTo('Question');
+    await render();
+    await swipe('New session', 0, -50);
+    await click('Current session actions');
+    await click('Abort and archive');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Question', scope: 'session', abort: true, revision: 'observed' });
+  });
+
+  it('requires a tap to abort a parked run from the queue, never its entire task', async () => {
+    add('Busy', 'working', 2, { park: { kind: 'manual' }, task: { ...task, remaining: 1, allDone: false } });
+    sessionRegistry.switchTo('Busy');
+    await render();
+    await swipe('New session', 0, -50);
+    await swipe('Busy', 130);
+    expect(rotation.act).not.toHaveBeenCalled();
+    await click('Abort and archive');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Busy', scope: 'session', abort: true, revision: 'observed', token: task.token });
+  });
+
   it('detaches on left swipes; archives a single session on right swipes but requires a tap for an entire task', async () => {
     add('Detach', 'done', 3);
     add('Archive one', 'done', 2);

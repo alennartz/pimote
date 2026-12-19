@@ -156,6 +156,60 @@ describe('archiving from session rotation', () => {
     expect((await cleanup.summary(path))?.taskGoalComplete).toBeUndefined();
   });
 
+  it('stops a busy session only after shared approval, and keeps the task and sibling running', async () => {
+    const { path } = await create();
+    const one = await record(path, 'one', 'working', true);
+    const two = await record(path, 'two', 'working', true);
+    const profiles = new UserProfiles(join(root, 'profiles.json'));
+    await profiles.load();
+    for (const user of ['Alice', 'Bob']) {
+      await profiles.link(user, { sessionId: 'one', workspacePath: path });
+    }
+    const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: () => {}, participants: () => ['Alice', 'Bob'], cleanup });
+    const stops: Array<string> = [];
+    const slot = live.get('one')!;
+    slot.sessionSurface = {
+      async dispatch(command: { type: string }) {
+        stops.push(command.type);
+        facts.set('one', { phase: 'waiting', since: 2, revision: 'stopped' });
+        rotation.changed('one', path);
+      },
+    } as ManagedSlot['sessionSurface'];
+    const request = await action(path, 'session');
+    await expect(rotation.action('Alice', request)).rejects.toThrow(/active/);
+    const start = async () => {
+      await rotation.action('Alice', { ...request, abort: true });
+      const [pending] = (await rotation.snapshot('Bob')).archives;
+      expect(pending.abort).toBe(true);
+      return pending.id;
+    };
+    await rotation.action('Bob', { op: 'control', id: await start(), action: 'cancel' });
+    const id = await start();
+    expect(stops).toEqual([]);
+    expect(metadata.isArchived(one)).toBe(false);
+    await rotation.action('Bob', { op: 'control', id, action: 'now' });
+    expect(stops).toEqual(['abort']);
+    expect(archived).toEqual(new Map([['one', one]]));
+    expect(metadata.isArchived(one)).toBe(true);
+    expect(metadata.isArchived(two)).toBe(false);
+    expect([...live.keys()]).toEqual(['two']);
+    await tasks.verify(path);
+  });
+
+  it('leaves the session open and unarchived when stopping fails', async () => {
+    const file = await record(primary, 'one', 'working', true);
+    live.get('one')!.sessionSurface = {
+      async dispatch() {
+        throw new Error('abort_timeout');
+      },
+    } as ManagedSlot['sessionSurface'];
+    const request = { ...(await action(primary, 'session')), abort: true as const };
+    await expect(cleanup.commit(primary, request)).rejects.toThrow('abort_timeout');
+    expect(metadata.isArchived(file)).toBe(false);
+    expect(live.has('one')).toBe(true);
+    expect(archived.size).toBe(0);
+  });
+
   it('archives a final reply after disconnect without retiring the task or its other sessions', async () => {
     const { path } = await create();
     const reply = await record(path, 'one', 'waiting', true);

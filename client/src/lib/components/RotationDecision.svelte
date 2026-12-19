@@ -18,7 +18,13 @@
 
   let { view }: { view: View } = $props();
   const done = $derived(
-    view.current?.archives.length && !view.current.session.draftText && !sessionRegistry.viewedSubagentAttachment && doneRevision(view.current.session) ? view.current : null,
+    view.current?.archives.length &&
+      !view.current.archives[0].action.abort &&
+      !view.current.session.draftText &&
+      !sessionRegistry.viewedSubagentAttachment &&
+      doneRevision(view.current.session)
+      ? view.current
+      : null,
   );
   const actionClass = 'h-9 px-2 text-xs md:h-auto md:min-h-8 md:min-w-0 md:flex-auto md:px-2.5 md:py-1 md:text-[13px] md:leading-tight md:text-balance md:whitespace-normal';
   const archiveOption = $derived(done?.archives.find((choice) => choice.menuOnly));
@@ -85,7 +91,8 @@
             <Archive class="text-warning size-6 shrink-0" aria-hidden="true" />
             <div class="min-w-0 wrap-anywhere">
               <strong class="font-semibold">
-                {archive.by} wants to archive {wholeTask ? `the entire task “${target}”` : affected.id === view.current?.id ? 'this session' : `the session “${target}”`}
+                {archive.by} wants to {archive.abort ? 'abort and archive' : 'archive'}
+                {wholeTask ? `the entire task “${target}”` : affected.id === view.current?.id ? 'this session' : `the session “${target}”`}
               </strong>
               <p class="text-foreground/80 mt-0.5 text-xs">
                 <span class="tabular-nums">{archive.held ? 'Paused' : `Archiving in ${seconds}s`}</span> ·
@@ -113,7 +120,7 @@
               class="text-warning order-first h-10 max-md:flex-auto md:h-8 md:px-2.5 md:text-[13px]"
               onclick={() => void rotation.act({ op: 'control', id: archive.id, action: 'now' })}
             >
-              Archive now
+              {archive.abort ? 'Abort and archive now' : 'Archive now'}
             </Button>
           </div>
         </section>

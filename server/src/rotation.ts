@@ -20,6 +20,7 @@ interface RotationPorts {
   };
   participants(ids: Array<string>): Array<string>;
   emit(user: string, event: RotationEvent): void;
+  requiresAbort?(id: string): boolean;
   hasPeer?(user: string): boolean;
 }
 interface Pending {
@@ -197,6 +198,7 @@ export class Rotation {
         phase: fact && this.archivingReplies.get(sessionId) === fact.revision ? 'working' : (fact?.phase ?? 'draft'),
         since: fact?.since ?? 0,
         revision: fact?.revision ?? '',
+        requiresAbort: this.ports.requiresAbort?.(sessionId),
         park: pref?.park,
         followUp: pref?.followUp,
         locked: pref?.locked,
@@ -425,7 +427,7 @@ export class Rotation {
         throw new Error('Archive already in progress');
       }
     }
-    const state = { id: randomUUID(), sessionIds, scope: request.scope, by, deadline: Date.now() + grace, held: false };
+    const state = { id: randomUUID(), sessionIds, scope: request.scope, abort: request.abort, by, deadline: Date.now() + grace, held: false };
     const item: Pending = { state, request, path, committing: false, admitted: false };
     this.pending.set(state.id, item);
     if (!this.ports.participants(sessionIds).some((user) => user !== by)) {

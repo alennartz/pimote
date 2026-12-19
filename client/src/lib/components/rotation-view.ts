@@ -62,9 +62,24 @@ export function toggleParking(row: RotationRow, anchor?: MenuAnchor): Panel | nu
   return null;
 }
 
-function archiveChoices(row: RotationRow): Entry['archives'] {
+function needsAbort(row: RotationRow, session: PerSessionState) {
+  return (
+    row.requiresAbort ||
+    row.phase === 'working' ||
+    session.isStreaming ||
+    session.isCompacting ||
+    !!session.chat?.kickoff ||
+    Object.values(session.bashExecutions).some((execution) => execution.status === 'running') ||
+    !!sessionRegistry.getSubagentRoot(row.sessionId)?.nodes.some((child) => child.state === 'running' || child.state === 'waiting' || child.held)
+  );
+}
+
+export function archiveChoices(row: RotationRow, session: PerSessionState): Entry['archives'] {
   const { sessionId, revision, task } = row;
   const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
+  if (needsAbort(row, session)) {
+    return [{ label: 'Abort and archive', action: { ...base, scope: 'session', abort: true } }];
+  }
   const choices: Entry['archives'] = [{ label: 'Archive session', action: { ...base, scope: 'session' } }];
   if (row.phase === 'done' && task?.allDone) {
     choices.push({
@@ -110,7 +125,7 @@ export function rotationView() {
       name: row?.followUp ?? getSessionDisplayName(session) ?? session.workspaceName,
       subtitle,
       row,
-      archives: row && !pending.has(id) ? archiveChoices(row) : [],
+      archives: row && !pending.has(id) ? archiveChoices(row, session) : [],
     };
     groups[park ? 'parked' : (row?.phase ?? 'draft')].push(entry);
     entries.set(id, entry);

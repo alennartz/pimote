@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { RotationAction, RotationRow, TaskWorkspace } from '../../shared/dist/index.js';
 import type { RotationFacts, WorkFact } from './rotation-facts.js';
-import { readableTranscriptPath } from './session-archive.js';
+import { abortForArchive, readableTranscriptPath } from './session-archive.js';
 import { runSlotLifecycle } from './session-manager.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
@@ -105,7 +105,10 @@ export class RotationCleanup {
           admit?.();
           await metadata.setArchivedMany(files, true);
           recorded = true;
-          this.requireIdle(selected);
+          this.requireArchivable(selected, action);
+          if (action.abort) {
+            await abortForArchive(this.deps.manager.getSession(action.sessionId));
+          }
           await close();
           if (selected.some(({ id }) => this.deps.manager.getSession(id))) {
             throw stale();
@@ -179,18 +182,21 @@ export class RotationCleanup {
       throw new Error('Every remaining session must be Done to archive the task.');
     }
     const selected = action.scope === 'task' ? remaining : [current];
-    this.requireIdle(selected);
+    this.requireArchivable(selected, action);
     return { task, members, selected };
   }
 
-  private requireIdle(selected: Array<Member>) {
+  private requireArchivable(selected: Array<Member>, action: Archive) {
     const { manager, facts } = this.deps;
     for (const member of selected) {
       const slot = manager.getSession(member.id);
       if (facts.get(member.id)?.revision !== member.fact?.revision) {
         throw stale();
       }
-      if (member.fact?.phase === 'working' || (slot && !manager.canArchive(slot))) {
+      if (action.abort && (action.scope !== 'session' || !slot)) {
+        throw stale();
+      }
+      if (!action.abort && (member.fact?.phase === 'working' || (slot && !manager.canArchive(slot)))) {
         throw new Error('Session is still active. Try again once it is idle.');
       }
     }

@@ -413,6 +413,10 @@ export async function main(options: StartOptions = {}) {
     },
     facts: rotationFacts,
     tasks: activeTasks,
+    requiresAbort: (id) => {
+      const slot = sessionManager.getSession(id);
+      return !!slot && sessionManager.requiresAbort(slot);
+    },
     participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
     hasPeer: (user) => WsHandler.hasPeer(managerClientRegistryRef.current, user),
     emit: (user, event) => WsHandler.sendToUser(managerClientRegistryRef.current, user, event),

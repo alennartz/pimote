@@ -5,7 +5,7 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { groupColor, rotationView } from './rotation-view.js';
+  import { archiveChoices, groupColor, rotationView } from './rotation-view.js';
   import RotationParking from './RotationParking.svelte';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -46,6 +46,11 @@
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
   const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.sessionId === session.id) : undefined);
   const phase = $derived(queueRow?.park ? 'parked' : queueRow?.phase);
+  const queueArchive = $derived.by(() => {
+    const open = sessionRegistry.getSessionState(session.id);
+    return queueRow && open ? archiveChoices(queueRow, open)[0] : undefined;
+  });
+  const abort = $derived(!session.archived && (queueArchive ? !!queueArchive.action.abort : session.liveStatus === 'working'));
   const openUsers = $derived.by(() => {
     const users = session.openUsers ?? [];
     const me = userIdentity.connectionName;
@@ -102,7 +107,7 @@
       items.push({ label: 'Close session', icon: X, run: () => closeSession(session.id) });
     }
     items.push({
-      label: session.archived ? 'Unarchive session' : 'Archive session',
+      label: session.archived ? 'Unarchive session' : abort ? 'Abort and archive' : 'Archive session',
       icon: session.archived ? Undo2 : Archive,
       run: () => void setArchived(!session.archived),
     });
@@ -162,13 +167,17 @@
     }
   }
 
-  /** Send archive_session. Returns whether the server accepted it. Archiving
-   *  a session open on this client also closes it. */
   async function setArchived(archived: boolean): Promise<boolean> {
     actionError = '';
+    if (archived && queueArchive) {
+      const accepted = await rotation.act(queueArchive.action);
+      if (!accepted) actionError = rotation.error ?? 'Could not archive session.';
+      return accepted;
+    }
     try {
       const response = await connection.send({
         type: 'archive_session',
+        ...(abort && { abort: true }),
         workspacePath,
         sessionIds: [session.id],
         archived,
@@ -224,7 +233,8 @@
       contextMenu={false}
       actionLeft={!readOnly && isActive ? { label: 'Close', icon: X, onAction: swipeClose } : undefined}
       actionRight={{
-        label: session.archived ? 'Unarchive' : 'Archive',
+        label: session.archived ? 'Unarchive' : abort ? 'Abort and archive' : 'Archive',
+        requireTap: abort,
         icon: session.archived ? Undo2 : Archive,
         onAction: swipeArchive,
       }}

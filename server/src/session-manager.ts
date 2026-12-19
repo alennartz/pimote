@@ -2290,9 +2290,13 @@ export class PimoteSessionManager {
     return slot.observers.size > 0 || this.hasActiveWork(slot, isCallActive);
   }
 
-  /** An agreed archive can detach observers but never interrupt active work. */
+  /** Queue snapshots must not poll extension reap guards. */
+  requiresAbort(slot: ManagedSlot): boolean {
+    return hasPendingChildren(slot) || this.hasActiveWork(slot, this.callActiveCheck?.(slot.sessionState.id) === true);
+  }
+
   canArchive(slot: ManagedSlot): boolean {
-    return !hasPendingChildren(slot) && !this.hasActiveWork(slot, this.callActiveCheck?.(slot.sessionState.id) === true) && !this.slotReportsActivity(slot);
+    return !this.requiresAbort(slot) && !this.slotReportsActivity(slot);
   }
 
   private hasActiveWork(slot: ManagedSlot, isCallActive: boolean): boolean {

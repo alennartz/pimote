@@ -1249,6 +1249,7 @@ export interface ArchiveSessionCommand extends CommandBase {
   workspacePath: string;
   sessionIds: Array<string>;
   archived: boolean;
+  abort?: true;
 }
 
 export interface TakeoverWorkspaceCommand extends CommandBase {

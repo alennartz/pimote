@@ -9,6 +9,8 @@ import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import { ConfigRuntime } from './config-runtime.js';
 import { CHAT_POST, stagedChatPosts } from './session-chat-posts.js';
+import { archiveSessionRecord } from './session-archive.js';
+import { FileSessionMetadataStore } from './session-metadata.js';
 import { SESSION_IDLE_MARKER } from './session-resume.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import type { PushNotificationService } from './push-notification.js';
@@ -234,6 +236,37 @@ describe('managed task sessions with the real SDK', () => {
       await expect(slot.runtime.switchSession(slot.session.sessionFile!, { cwdOverride: task })).rejects.toThrow();
       expect(manager.getAllSessions().some((live) => live.workspacePath === task)).toBe(false);
       expect(access.openings).toBe(0);
+    } finally {
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('archives a running shell command with its cancellation recorded in the saved session', async () => {
+    const { root, task, createManager } = await setup();
+    const manager = await createManager();
+    try {
+      const id = await manager.openSession(task);
+      const slot = manager.getSlot(id)!;
+      const file = slot.session.sessionFile!;
+      const metadata = new FileSessionMetadataStore(join(root, 'metadata.json'));
+      const command = slot.sessionSurface!.dispatch({ type: 'bash', command: 'sleep 20' });
+      await vi.waitFor(() => expect(slot.session.isBashRunning).toBe(true));
+      expect(manager.canArchive(slot)).toBe(false);
+      await manager.withSessionOperation(id, () =>
+        archiveSessionRecord(file, metadata, {
+          slot,
+          abort: true,
+          close: () => manager.closeSession(id),
+        }),
+      );
+      expect(manager.getSlot(id)).toBeNull();
+      expect(metadata.isArchived(file)).toBe(true);
+      await expect(command).resolves.toMatchObject({ result: { cancelled: true } });
+      expect(PiSessionManager.open(file).getBranch()).toContainEqual(
+        expect.objectContaining({ type: 'message', message: expect.objectContaining({ role: 'bashExecution', cancelled: true }) }),
+      );
     } finally {
       await manager.dispose();
       vi.unstubAllEnvs();

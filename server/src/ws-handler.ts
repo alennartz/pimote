@@ -1331,6 +1331,9 @@ export class WsHandler {
             break;
           }
 
+          if (command.abort !== undefined && (command.abort !== true || command.archived !== true || archiveSessionIds.length !== 1)) {
+            throw new Error('Abort and archive requires a single session.');
+          }
           let archivedCount = 0;
           for (const archiveSessionId of archiveSessionIds) {
             await this.sessionManager.withSessionOperation(archiveSessionId, async () => {
@@ -1342,7 +1345,10 @@ export class WsHandler {
 
               if (command.archived) {
                 this.globalSettings?.rotation?.assertManualArchive?.(archiveSessionId, this.user);
-                if (archiveSlot && this.sessionManager.canArchive?.(archiveSlot) === false) {
+                if (command.abort && archiveSlot?.workspacePath !== archiveWorkspacePath) {
+                  throw new Error('Session changed. Refresh and try again.');
+                }
+                if (!command.abort && archiveSlot && this.sessionManager.canArchive?.(archiveSlot) === false) {
                   throw new Error('Session is busy; wait for idle before archiving.');
                 }
               }
@@ -1350,7 +1356,7 @@ export class WsHandler {
                 ? await archiveSessionRecord(
                     archiveSessionPath,
                     this.sessionMetadataStore,
-                    archiveSlot && { slot: archiveSlot, close: () => this.closeSessionForObservers(archiveSessionId, archiveSlot, 'archived') },
+                    archiveSlot && { slot: archiveSlot, abort: command.abort, close: () => this.closeSessionForObservers(archiveSessionId, archiveSlot, 'archived') },
                   )
                 : undefined;
               if (!command.archived) {

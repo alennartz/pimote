@@ -145,9 +145,9 @@
             contextMenu={false}
             actionLeft={{ label: 'Close', icon: X, onAction: () => close(entry.id) }}
             actionRight={swipe && {
-              label: task ? 'Archive task' : 'Archive',
+              label: task ? 'Archive task' : swipe.action.abort ? swipe.label : 'Archive',
               icon: Archive,
-              requireTap: task,
+              requireTap: task || swipe.action.abort,
               onAction: () => archive(entry, swipe.action),
             }}
           >

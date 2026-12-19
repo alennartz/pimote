@@ -143,13 +143,14 @@ export interface SessionSurfaceCallerContext {
   username?: string;
   isAttached?: () => boolean;
   promptWireBytes?: number;
+  archiving?: boolean;
   recap?: RecapAccess;
 }
 
 export interface SessionInteractionState {
   readonly queueOwnership: QueueOwnership;
   readonly promptAdmission: PromptAdmission;
-  bashAdmission?: AbortController;
+  bashAdmission?: { controller: AbortController; execution: Promise<BashResult> };
   manualCompaction?: { username?: string };
 }
 
@@ -1133,6 +1134,17 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
     };
 
+    const abortBash = async () => {
+      ensure('abort_bash');
+      const bash = interaction.bashAdmission;
+      bash?.controller.abort();
+      await (capabilities.nativeBash?.abort ? capabilities.nativeBash.abort() : session.abortBash());
+      if (caller?.archiving) {
+        // The original dispatch reports the result. Wait for its transcript write before closing.
+        await bash?.execution.catch(() => undefined);
+      }
+    };
+
     const compact = async (instructions?: string) => {
       ensure('compact');
       if (interaction.manualCompaction) {
@@ -1321,10 +1333,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         const drafts = drainQueues(caller?.clientId ?? '', true);
         let watchdog: ReturnType<typeof setTimeout> | undefined;
         try {
+          const stop = options.stop
+            ? options.stop({ path: options.path ?? [], incarnation: options.incarnation ?? '', expectedSessionId: session.sessionId })
+            : (native.abort?.() ?? Promise.reject(new Error('Stop is not available on this surface')));
+          const stopShell = caller?.archiving && (interaction.bashAdmission || session.isBashRunning);
           await Promise.race([
-            options.stop
-              ? options.stop({ path: options.path ?? [], incarnation: options.incarnation ?? '', expectedSessionId: session.sessionId })
-              : (native.abort?.() ?? Promise.reject(new Error('Stop is not available on this surface'))),
+            stopShell ? Promise.all([stop, abortBash()]) : stop,
             new Promise<never>((_, reject) => {
               watchdog = setTimeout(() => reject(new Error('abort_timeout')), 30_000);
             }),
@@ -1346,26 +1360,24 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         if (session.isBashRunning || interaction.bashAdmission) {
           throw new Error('bash_already_running');
         }
+        const nativeBash = capabilities.nativeBash;
+        const execute = nativeBash?.execute?.bind(nativeBash) ?? capabilities.executeBash?.bind(undefined);
+        if (!execute) {
+          throw new Error('Bash execution is unavailable');
+        }
         const controller = new AbortController();
-        interaction.bashAdmission = controller;
+        const execution = execute(command.command, { id: command.id, excludeFromContext: command.excludeFromContext, signal: controller.signal });
+        interaction.bashAdmission = { controller, execution };
         try {
-          const nativeBash = capabilities.nativeBash;
-          const execute = nativeBash?.execute?.bind(nativeBash) ?? capabilities.executeBash?.bind(undefined);
-          if (!execute) {
-            throw new Error('Bash execution is unavailable');
-          }
-          const result = await execute(command.command, { id: command.id, excludeFromContext: command.excludeFromContext, signal: controller.signal });
-          return { result };
+          return { result: await execution };
         } finally {
-          if (interaction.bashAdmission === controller) {
+          if (interaction.bashAdmission?.controller === controller) {
             interaction.bashAdmission = undefined;
           }
         }
       }
       case 'abort_bash':
-        ensure('abort_bash');
-        interaction.bashAdmission?.abort();
-        await (capabilities.nativeBash?.abort ? capabilities.nativeBash.abort() : session.abortBash());
+        await abortBash();
         return undefined;
       case 'set_model': {
         ensure('set_model');
