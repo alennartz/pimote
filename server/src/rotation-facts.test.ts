@@ -5,7 +5,7 @@ import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurre
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
-import type { PimoteAgentMessage } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, TaskWorkspace } from '../../shared/dist/index.js';
 import { parseConfig } from './config.js';
 import type { PushNotificationService } from './push-notification.js';
 import { RotationFacts } from './rotation-facts.js';
@@ -24,6 +24,7 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
   const agentDir = join(cwd, 'agent');
   await mkdir(agentDir);
   vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
+  const taskGoal: Pick<TaskWorkspace, 'goal' | 'goalUpdatedAt'> = { goal };
   const config = parseConfig(JSON.stringify({ roots: [cwd], sessionDoneCriteria }));
   const faux = fauxProvider();
   const runtime = await ModelRuntime.create({ authPath: join(cwd, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
@@ -46,23 +47,24 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
     const manager = await PimoteSessionManager.create(config, push, {
       rotationFacts: facts,
       rotationDispatch: dispatch,
-      taskWorkspaces: goal
-        ? {
-            primaryFor: () => join(cwd, 'project'),
-            beginOpen: () => () => {},
-            verify: async () => {},
-            getByPath: () => ({
-              id: 'task',
-              primary: join(cwd, 'project'),
-              path: cwd,
-              name: 'Migration',
-              state: 'active',
-              createdAt: 1,
-              goal,
-              checkouts: [{ name: 'project', mode: 'worktree', source: join(cwd, 'project') }],
-            }),
-          }
-        : undefined,
+      taskWorkspaces:
+        goal !== undefined
+          ? {
+              primaryFor: () => join(cwd, 'project'),
+              beginOpen: () => () => {},
+              verify: async () => {},
+              getByPath: () => ({
+                id: 'task',
+                primary: join(cwd, 'project'),
+                path: cwd,
+                name: 'Migration',
+                state: 'active',
+                createdAt: 1,
+                ...taskGoal,
+                checkouts: [{ name: 'project', mode: 'worktree', source: join(cwd, 'project') }],
+              }),
+            }
+          : undefined,
     });
     managers.add(manager);
     return { facts, manager };
@@ -71,7 +73,7 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
   const id = await manager.openSession(cwd);
   const slot = manager.getSlot(id)!;
   await slot.session.setModel(faux.getModel());
-  return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store };
+  return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store, taskGoal };
 }
 
 it('starts a Done root, steers its next model request, and never reopens a closed recipient', async () => {
@@ -227,7 +229,43 @@ it('shares a task goal across sessions without making it a condition of session 
   expect(facts.get(id)?.taskGoalComplete).toBeUndefined();
   await manager.dispose();
   const restarted = await start();
-  expect(restarted.facts.get(second)).toMatchObject({ phase: 'done', taskGoalComplete: true });
+  expect(restarted.facts.get(second)).toMatchObject({ phase: 'done', taskGoalComplete: true, assessedGoalVersion: 0 });
+});
+
+it('refreshes the goal and completion tool between runs and ties assessments to the goal shown', async () => {
+  const { slot, faux, facts, id, taskGoal } = await openRoot(undefined, '');
+  const { session } = slot;
+  const prompts: Array<string | undefined> = [];
+  async function finish(revise?: () => void) {
+    faux.setResponses([
+      (context) => {
+        prompts.push(getCurrentSystemMessage(context.messages)?.sections?.['task-goal']);
+        revise?.();
+        return fauxAssistantMessage(fauxToolCall('pimote_session_done', prompts.at(-1) ? { taskGoalComplete: true } : {}));
+      },
+      fauxAssistantMessage('Finished.'),
+    ]);
+    await session.prompt('Finish this step.');
+    await session.waitForIdle();
+    expect(facts.get(id)?.phase).toBe('done');
+  }
+  const tool = () => session.getToolDefinition('pimote_session_done')?.parameters;
+  expect(tool()).not.toHaveProperty('properties.taskGoalComplete');
+  taskGoal.goal = 'Plan the migration';
+  taskGoal.goalUpdatedAt = 1;
+  await finish(() => {
+    taskGoal.goal = 'Ship the migration';
+    taskGoal.goalUpdatedAt = 2;
+  });
+  expect(tool()).toHaveProperty('properties.taskGoalComplete');
+  expect(facts.get(id)).toMatchObject({ taskGoalComplete: true, assessedGoalVersion: 1 });
+  await finish();
+  expect(facts.get(id)).toMatchObject({ taskGoalComplete: true, assessedGoalVersion: 2 });
+  taskGoal.goal = undefined;
+  taskGoal.goalUpdatedAt = 3;
+  await finish();
+  expect(tool()).not.toHaveProperty('properties.taskGoalComplete');
+  expect(prompts).toEqual([expect.stringContaining('Plan the migration'), expect.stringContaining('Ship the migration'), undefined]);
 });
 
 it('settles an explicit root declaration, preserving the exact Done clock and evidence while detached and across a restart', async () => {

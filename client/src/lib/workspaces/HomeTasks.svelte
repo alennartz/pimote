@@ -347,7 +347,7 @@
         placeholder="What should all sessions work toward?"></textarea>
     </label>
     {#if task.openUsers.length}
-      <p class="text-status-reconnecting mt-2 text-sm">Open: {openUsersLabel(task.openUsers)}. Close active sessions before changing the goal.</p>
+      <p class="text-muted-foreground mt-2 text-sm">Open sessions will pick up the change on their next turn.</p>
     {/if}
     <div class="mt-4 flex justify-end gap-2">
       <Button variant="outline" onclick={closeDialog}>Cancel</Button>

@@ -36,7 +36,12 @@ const stale = () => new Error('The session or task has changed. Review the archi
 function goalComplete(members: Array<Member>, updatedAt = 0) {
   let latest: WorkFact | undefined;
   for (const { fact } of members) {
-    if (fact?.phase === 'done' && fact.taskGoalComplete !== undefined && fact.since > updatedAt && (!latest || fact.since > latest.since)) {
+    if (fact?.phase !== 'done' || fact.taskGoalComplete === undefined) {
+      continue;
+    }
+    // Before live edits, sessions had to close before the goal could change.
+    const current = fact.assessedGoalVersion === undefined ? fact.since > updatedAt : fact.assessedGoalVersion === updatedAt;
+    if (current && (!latest || fact.since > latest.since)) {
       latest = fact;
     }
   }

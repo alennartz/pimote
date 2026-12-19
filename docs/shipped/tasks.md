@@ -22,7 +22,7 @@ Pimote does not copy uncommitted edits, stash, create or delete branches, merge,
 
 Describe the outcome you want across sessions. For example, the goal might be “Migrate the database without downtime” while the first request is just “Compare cutover strategies.” Every session in the task sees the goal as context. The agent still completes only what you ask for in that session.
 
-Expand a task in the workspace tree to read its goal. To add, revise or remove it, close active sessions and use **… → Add task goal** or **Edit task goal**. Clear the text to remove it. Changing the goal resets the agent’s assessment, not the sessions’ Done status. Stacked tasks start with their own goal.
+Expand a task in the workspace tree to read its goal. Use **… → Add task goal** or **Edit task goal** at any time. Clear the text to remove it. Open sessions see the change on their next turn. Changing the goal resets the assessment, not the sessions’ Done status. Assessments of a previous goal don’t count, even if the agent finishes after the edit. Stacked tasks start with their own goal.
 
 ## Shared or isolated members
 

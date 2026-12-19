@@ -69,9 +69,16 @@ describe('task workspace lifecycle', () => {
     expect((await service.request({ op: 'list', primary, id: task.id })).tasks).toMatchObject([{ goal }]);
     const child = await service.request({ op: 'create', primary, name: 'Polish', basedOn: task.id, overrides: [] });
     expect(child.task).not.toHaveProperty('goal');
+  });
+  it('allows goal edits with active sessions but rejects stale editors', async () => {
+    const { id, path } = await create('Search');
     occupied = true;
-    await expect(service.request({ op: 'set_goal', id: task.id, goal: null })).rejects.toThrow(/Close active sessions/);
-    expect(service.getByPath(task.path)?.goal).toBe(goal);
+    const added = await service.request({ op: 'set_goal', id, goal: 'Search' });
+    const edited = await service.request({ op: 'set_goal', id, goal: 'Search by tag', expectedUpdatedAt: added.task!.goalUpdatedAt });
+    await expect(service.request({ op: 'set_goal', id, goal: null, expectedUpdatedAt: added.task!.goalUpdatedAt })).rejects.toThrow(/goal changed/);
+    expect(service.getByPath(path)?.goal).toBe('Search by tag');
+    await service.request({ op: 'set_goal', id, goal: null, expectedUpdatedAt: edited.task!.goalUpdatedAt });
+    expect(service.getByPath(path)?.goal).toBeUndefined();
   });
   it('rejects unsafe cleanup independently and restores the same session location after restart', async () => {
     const good = await create('Done'),

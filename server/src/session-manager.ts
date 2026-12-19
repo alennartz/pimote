@@ -1570,7 +1570,7 @@ export class PimoteSessionManager {
         const completion = facts
           ? createSessionDoneExtension(
               sessionManager,
-              (landed, taskGoalComplete) => {
+              (landed, assessment) => {
                 const task = this.taskWorkspaces?.getByPath?.(cwd);
                 if (task) {
                   for (const name of Object.keys(landed)) {
@@ -1579,10 +1579,10 @@ export class PimoteSessionManager {
                     }
                   }
                 }
-                facts.declare(sessionManager, landed, taskGoalComplete);
+                facts.declare(sessionManager, landed, assessment);
               },
+              () => this.taskWorkspaces?.getByPath?.(cwd),
               this.currentConfig().sessionDoneCriteria,
-              this.taskWorkspaces?.getByPath?.(cwd)?.goal,
             )
           : undefined;
         const appsFactory = this.appsFactorySupplier();

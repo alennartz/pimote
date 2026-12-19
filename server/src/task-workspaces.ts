@@ -437,11 +437,10 @@ export class TaskWorkspaces {
       if (goal === t.goal) {
         return t;
       }
-      return this.exclusive(t, async () => {
-        const next = { ...t, goal, goalUpdatedAt: Date.now() };
-        await this.save(next);
-        return next;
-      });
+      const goalUpdatedAt = Math.max(Date.now(), (t.goalUpdatedAt ?? 0) + 1);
+      const next = { ...t, goal, goalUpdatedAt };
+      await this.save(next);
+      return next;
     }
     if (r.op === 'isolate') {
       return this.exclusive(t, () => this.isolate(t, r.name, r.branch));

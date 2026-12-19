@@ -325,8 +325,8 @@ describe('Home tasks', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('main'));
   });
 
-  it('edits the shared goal from the task menu without starting a session', async () => {
-    tasks[0] = { ...task, goal: 'Add filters' };
+  it('edits the shared goal while a session is open without starting another', async () => {
+    tasks[0] = { ...task, goal: 'Add filters', sessions: [{ ...task.sessions[0], openUsers: ['Sam'] }] };
     render();
     await press(/^stack/);
     await press(/^Task actions for Search filters/);

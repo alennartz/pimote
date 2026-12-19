@@ -146,6 +146,11 @@ describe('archiving from session rotation', () => {
     const { task } = await tasks.request({ op: 'set_goal', id, goal: 'Ship the migration' });
     expect(await cleanup.summary(path)).toMatchObject({ allDone: true, taskGoalComplete: false });
     await expect(cleanup.commit(path, old)).rejects.toThrow(/changed/);
+    const late = { phase: 'done', since: task!.goalUpdatedAt! + 1, revision: 'late', taskGoalComplete: true } as const;
+    facts.set('one', { ...late, assessedGoalVersion: 0 });
+    expect(await cleanup.summary(path)).toMatchObject({ allDone: true, taskGoalComplete: false });
+    facts.set('one', { ...late, assessedGoalVersion: task!.goalUpdatedAt });
+    expect((await cleanup.summary(path))?.taskGoalComplete).toBe(true);
     await expect(tasks.request({ op: 'set_goal', id, goal: null })).rejects.toThrow(/changed/);
     await tasks.request({ op: 'set_goal', id, goal: null, expectedUpdatedAt: task!.goalUpdatedAt });
     expect((await cleanup.summary(path))?.taskGoalComplete).toBeUndefined();

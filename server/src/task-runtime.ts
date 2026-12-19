@@ -4,7 +4,8 @@ import { contentText } from '@earendil-works/pi-ai';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
-import type { TaskResult } from '../../shared/dist/index.js';
+import type { TaskResult, TaskWorkspace } from '../../shared/dist/index.js';
+import type { GoalAssessment } from './rotation-facts.js';
 import { checkedBranch } from './session-change-history/transcript.js';
 import { projectChatEntries } from './session-chat-posts.js';
 import { toolObject } from './tool-parameters.js';
@@ -16,70 +17,89 @@ const DEFAULT_DONE_CRITERIA = [
   'If you were done and the user asks for clarification, you’re still done after answering.',
 ].join(' ');
 
+function goalVersion(task?: TaskWorkspace) {
+  return task?.goal ? (task.goalUpdatedAt ?? 0) : undefined;
+}
+
 export function createSessionDoneExtension(
   root: SessionManager,
-  declare: (landed: Readonly<Record<string, string>>, taskGoalComplete?: boolean) => void,
+  declare: (landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void,
+  getTask: () => TaskWorkspace | undefined,
   criteria = DEFAULT_DONE_CRITERIA,
-  goal?: string,
 ): ExtensionFactory {
   return (pi) => {
+    const registered = { version: goalVersion(getTask()) };
+    registerDone(registered.version);
     pi.on('before_agent_start', (event, ctx) => {
       if (ctx.sessionManager === root) {
+        const task = getTask();
+        const version = goalVersion(task);
+        if (version !== registered.version) {
+          registerDone(version);
+          registered.version = version;
+        }
         const { sections } = event.systemPromptOptions;
-        if (goal) {
+        if (task?.goal) {
           sections['task-goal'] = [
             'This goal is context shared across sessions, not an assignment to finish it in this session. Follow the user’s request, even if it covers only part of the goal.',
-            goal,
+            task.goal,
           ].join('\n\n');
+        } else {
+          delete sections['task-goal'];
         }
         sections['session-completion-criteria'] = criteria;
       }
     });
 
-    pi.registerTool({
-      name: 'pimote_session_done',
-      label: 'Declare session complete',
-      exposure: 'model-only',
-      executionMode: 'sequential',
-      promptSnippet: 'Declare the current assignment complete.',
-      promptGuidelines: ['When the session completion criteria are met, you must call pimote_session_done before your final response.'],
-      description: goal
-        ? 'Marks this session Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
-        : 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.',
-      parameters: toolObject({
-        ...(goal && {
-          taskGoalComplete: opt(bool({ description: 'True if the entire task goal has been achieved, false if work remains. Omit if unsure.' })),
-        }),
-        landed: opt(
-          arr(
-            obj({
-              name: str({ minLength: 1, maxLength: 255, description: 'Checkout basename, or the primary repository name for the root.' }),
-              commit: str({ pattern: '^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$', description: 'Full commit ID on the target branch.' }),
-            }),
-            { maxItems: 128, description: 'Resulting commits for merged checkouts, especially squash merges.' },
+    function registerDone(assessedGoalVersion: number | undefined) {
+      pi.registerTool({
+        name: 'pimote_session_done',
+        label: 'Declare session complete',
+        exposure: 'model-only',
+        executionMode: 'sequential',
+        promptSnippet: 'Declare the current assignment complete.',
+        promptGuidelines: ['When the session completion criteria are met, you must call pimote_session_done before your final response.'],
+        description:
+          assessedGoalVersion !== undefined
+            ? 'Marks this session Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
+            : 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.',
+        parameters: toolObject({
+          ...(assessedGoalVersion !== undefined && {
+            taskGoalComplete: opt(bool({ description: 'True if the entire task goal has been achieved, false if work remains. Omit if unsure.' })),
+          }),
+          landed: opt(
+            arr(
+              obj({
+                name: str({ minLength: 1, maxLength: 255, description: 'Checkout basename, or the primary repository name for the root.' }),
+                commit: str({ pattern: '^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$', description: 'Full commit ID on the target branch.' }),
+              }),
+              { maxItems: 128, description: 'Resulting commits for merged checkouts, especially squash merges.' },
+            ),
           ),
-        ),
-      }),
-      execute: async (_id, params, signal, _onUpdate, ctx) => {
-        signal?.throwIfAborted();
-        if (ctx.sessionManager !== root) {
-          return errorToolResult('Only the root agent can declare session completion.');
-        }
-        const landed = new Map<string, string>();
-        for (const { name, commit } of params.landed ?? []) {
-          if (!name.trim() || landed.has(name)) {
-            return errorToolResult('Supply a unique checkout name for each landed commit.');
+        }),
+        execute: async (_id, params, signal, _onUpdate, ctx) => {
+          signal?.throwIfAborted();
+          if (ctx.sessionManager !== root) {
+            return errorToolResult('Only the root agent can declare session completion.');
           }
-          landed.set(name, commit.toLowerCase());
-        }
-        try {
-          declare(Object.fromEntries(landed), goal && typeof params.taskGoalComplete === 'boolean' ? params.taskGoalComplete : undefined);
-          return jsonToolResult({ declared: true });
-        } catch (error) {
-          return errorToolResult(error instanceof Error ? error.message : String(error));
-        }
-      },
-    });
+          const landed = new Map<string, string>();
+          for (const { name, commit } of params.landed ?? []) {
+            if (!name.trim() || landed.has(name)) {
+              return errorToolResult('Supply a unique checkout name for each landed commit.');
+            }
+            landed.set(name, commit.toLowerCase());
+          }
+          try {
+            const assessment =
+              assessedGoalVersion !== undefined && typeof params.taskGoalComplete === 'boolean' ? { taskGoalComplete: params.taskGoalComplete, assessedGoalVersion } : undefined;
+            declare(Object.fromEntries(landed), assessment);
+            return jsonToolResult({ declared: true });
+          } catch (error) {
+            return errorToolResult(error instanceof Error ? error.message : String(error));
+          }
+        },
+      });
+    }
   };
 }
 
