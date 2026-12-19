@@ -61,7 +61,9 @@ In the **Cleanup** filter, use the trash icon for one task or **Clean up all** f
 - Close active sessions and observers. Replaced links or checkouts, uncommitted changes, and non-ignored untracked files block removal. Archiving deletes Git-ignored files in dedicated checkouts. Back up any you need first.
 - A dedicated checkout’s tip is safe if any local or remote-tracking branch contains it. For a squash merge, supply the **squash commit itself**, not the latest branch tip. Pimote checks that a branch contains it and uses Git to simulate merging the task into that commit’s parent. The merge must be conflict-free and reproduce the squash commit’s tree exactly. Unrelated branch changes before or after the squash are fine.
 
-If Pimote can’t verify a squash, or a checkout has commits reachable only through its private reflog, review the warning in **Cleanup** or **Archive entire task**. Cancel to keep working, or choose **Archive and preserve commits** for that task. This keeps the affected checkout’s final commit and otherwise unpublished reflog tips under `refs/pimote/archived/<task-id>/` in the local repository, even after Git garbage collection. It does not create a branch, push or merge anything. Other safety checks still apply. Manager tools cannot confirm this option.
+If Pimote asks you to preserve commits in **Cleanup** or **Archive entire task**, check whether the warning concerns the final commit, earlier commits, or both. Even after a successful merge, a rebase or reset can leave earlier commits in the worktree’s private reflog but on no branch.
+
+Cancel to keep working, or choose **Archive and preserve commits** for that task. This keeps the affected checkout’s final commit and otherwise unpublished reflog tips under `refs/pimote/archived/<task-id>/` in the local repository, even after Git garbage collection. It does not create a branch, push or merge anything. Other safety checks still apply. Manager tools cannot confirm this option.
 
 Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Manual cleanup in the tree does not change session archive flags.
 

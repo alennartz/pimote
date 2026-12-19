@@ -269,15 +269,26 @@ async function removalRisk(source: string, path: string, head: string, landed?: 
       excluded.push(tip);
     }
   }
-  if (unverified || abandoned.size) {
-    const reason = abandoned.size
-      ? 'Unpublished commits would lose their worktree reflog.'
-      : landed
-        ? 'HEAD is not protected by a branch and the reported squash could not be verified.'
-        : 'HEAD is not protected by a local or remote branch.';
-    return new UnprotectedCommitsError(head, [head, ...abandoned], reason);
+  if (!unverified && !abandoned.size) {
+    return undefined;
   }
-  return undefined;
+
+  const reasons: Array<string> = [];
+  if (unverified) {
+    reasons.push('The final commit is not on any local or remote-tracking branch.');
+    if (landed) {
+      reasons.push('Pimote could not verify the reported squash merge.');
+    }
+  } else if (unpublished) {
+    reasons.push('Pimote verified the squash merge.');
+  } else {
+    const branch = await git(source, 'for-each-ref', '--contains', head, '--sort=-HEAD', '--count=1', '--format=%(refname:short)', 'refs/heads/', 'refs/remotes/');
+    reasons.push(branch ? `The final commit is already on ${branch}.` : 'The final commit is already protected.');
+  }
+  if (abandoned.size) {
+    reasons.push('Some earlier commits are not on any branch. This can happen after a rebase or reset.');
+  }
+  return new UnprotectedCommitsError(head, [head, ...abandoned], reasons.join(' '));
 }
 
 export async function checkRemoval(source: string, path: string, landed?: string, memberNames: Array<string> = [], expectedId?: string, preservedTask?: string): Promise<string> {

@@ -500,7 +500,7 @@ describe('archiving from session rotation', () => {
     await metadata.setArchived(file, true);
     await writeFile(join(path, 'file'), 'change');
     git(path, 'commit', '-qam', 'detached work');
-    await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/protected/i);
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/final commit.*not on.*branch/i);
     await writeFile(join(primary, 'file'), 'change');
     git(primary, 'commit', '-qam', 'squashed');
     landed.set('merged', { repo: git(primary, 'rev-parse', 'HEAD') });

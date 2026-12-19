@@ -196,10 +196,24 @@ describe('safe task retirement', () => {
     await removeWorktree(source, task, head);
   });
 
-  it('protects unpublished commits left only in the worktree HEAD reflog', async () => {
-    await git(task, 'commit', '--allow-empty', '-qm', 'unpublished');
-    await git(task, 'switch', '--detach', 'main');
-    await expect(removeWorktree(source, task)).rejects.toThrow(/reflog/);
+  it('identifies earlier history separately after a rebase and fast-forward merge', async () => {
+    await writeFile(join(task, 'file'), 'finished');
+    await git(task, 'commit', '-qam', 'work');
+    await git(source, 'commit', '--allow-empty', '-qm', 'concurrent work');
+    await git(task, 'rebase', 'main');
+    await git(source, 'merge', '--ff-only', await git(task, 'rev-parse', 'HEAD'));
+    await expect(removeWorktree(source, task)).rejects.toThrow(/final commit.*on main\..*earlier commits/i);
+  });
+
+  it('acknowledges a verified squash when earlier history still needs preserving', async () => {
+    await writeFile(join(task, 'file'), 'draft');
+    await git(task, 'commit', '-qam', 'draft');
+    await writeFile(join(task, 'file'), 'finished');
+    await git(task, 'commit', '--amend', '-qam', 'finished');
+    await git(source, 'merge', '--squash', await git(task, 'rev-parse', 'HEAD'));
+    await git(source, 'commit', '-qm', 'squashed');
+    const landed = await git(source, 'rev-parse', 'HEAD');
+    await expect(checkRemoval(source, task, landed)).rejects.toThrow(/verified.*squash.*earlier commits/i);
   });
 
   it('rejects partial squashes and conflict resolutions even when the resolved tree matches HEAD', async () => {
@@ -211,7 +225,7 @@ describe('safe task retirement', () => {
     const partial = await git(source, 'rev-parse', 'HEAD');
     await writeFile(join(task, 'file'), 'finished');
     await git(task, 'commit', '-qam', 'more work');
-    await expect(checkRemoval(source, task, partial)).rejects.toThrow();
+    await expect(checkRemoval(source, task, partial)).rejects.toThrow(/could not verify.*squash/i);
     await writeFile(join(source, 'file'), 'finished');
     await git(source, 'commit', '-qam', 'manual resolution');
     await expect(checkRemoval(source, task, await git(source, 'rev-parse', 'HEAD'))).rejects.toThrow();

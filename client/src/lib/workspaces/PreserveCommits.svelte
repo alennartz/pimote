@@ -7,7 +7,7 @@
 <div class="space-y-2">
   <p><strong>{taskName}</strong> — {reason}</p>
   <p class="text-muted-foreground text-sm">
-    Keep the commits locally in Git without creating a branch. This removes the task’s worktrees and their ignored files. It does not merge the work.
+    Archiving keeps these commits locally without creating a branch or merging anything. It removes the task’s worktrees and their ignored files.
   </p>
   <Button class="h-11" onclick={onConfirm}>Archive and preserve commits</Button>
 </div>

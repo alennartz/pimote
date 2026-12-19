@@ -143,7 +143,9 @@ describe('task workspace lifecycle', () => {
     await writeFile(join(t.path, 'file'), 'unpublished');
     git(t.path, 'commit', '-qam', 'final');
     const final = git(t.path, 'rev-parse', 'HEAD');
-    const updated = (await archive(initial)).skipped?.[0].preserveToken;
+    const review = (await archive(initial)).skipped?.[0];
+    expect(review?.reason).toMatch(/final commit is not on.*branch.*earlier commits/i);
+    const updated = review?.preserveToken;
     expect(updated).toBeTruthy();
     expect(updated).not.toBe(initial);
     await writeFile(join(t.path, 'extra'), 'not committed');

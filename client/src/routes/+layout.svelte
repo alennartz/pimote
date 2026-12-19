@@ -467,7 +467,7 @@
       {#if rotation.preservation?.retry}
         {@const retry = rotation.preservation.retry}
         {@const cancel = () => (rotation.preservation = undefined)}
-        <TaskDialog title="Unpublished commits" busy={false} error="" onClose={cancel}>
+        <TaskDialog title="Preserve commits before archiving?" busy={false} error="" onClose={cancel}>
           <PreserveCommits
             taskName={retry.taskName}
             reason={rotation.preservation.message}
