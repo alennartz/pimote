@@ -80,6 +80,7 @@ const commandTypeList = [
   'get_global_settings',
   'get_integrations',
   'get_theme_catalog',
+  'get_ui_theme',
   'set_theme',
   'list_apps',
   'register_app',

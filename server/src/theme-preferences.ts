@@ -1,4 +1,5 @@
-import type { ResolvedTheme, ThemeCatalogSnapshot } from '../../shared/dist/index.js';
+import Color from 'colorjs.io';
+import type { GetUiThemeResponseData, ResolvedTheme, ThemeCatalogSnapshot } from '../../shared/dist/index.js';
 
 /** Persisted selection plus the resolved theme rendered by a connection. */
 export interface ThemeSelection {
@@ -22,6 +23,14 @@ export interface ThemePreferencesOptions {
   catalog: ThemeCatalogPort;
   profiles: ThemePreferencePort;
   lightFallbackId?: string;
+}
+
+export function uiTheme(theme: ResolvedTheme): GetUiThemeResponseData {
+  const ui: Record<string, string> = {};
+  for (const [token, value] of Object.entries(theme.ui)) {
+    ui[token] = new Color(value).to('srgb').toString({ format: 'hex', collapse: false, alpha: true }).toUpperCase();
+  }
+  return { id: theme.id, colorScheme: theme.colorScheme, ui };
 }
 
 /** Server command boundary for catalog reads and per-user theme selection. */

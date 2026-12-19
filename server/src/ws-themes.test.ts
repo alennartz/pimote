@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import type { ThemeCatalogSnapshot } from '../../shared/dist/index.js';
-import { resolvedTheme } from '../../shared/test/theme-fixtures.js';
+import { UI_COLOR_TOKENS } from '../../shared/dist/index.js';
+import { anchorThemeDefinition, resolvedTheme } from '../../shared/test/theme-fixtures.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
+import { resolveThemeDefinitions } from './theme-catalog.js';
 import type { ThemeCatalogListener } from './theme-catalog.js';
 import { UserProfiles } from './user-profiles.js';
 
@@ -146,6 +148,39 @@ describe('theme WebSocket protocol', () => {
     const response = await alice.command({ type: 'get_theme_catalog', id: 'catalog-1' });
     expect(response).toMatchObject({ id: 'catalog-1', success: true });
     expect(response.data).toMatchObject(themes.snapshot());
+  });
+
+  it('returns only the active UI palette for the calling profile, with aliases and fallbacks resolved to sRGB', async () => {
+    const custom = anchorThemeDefinition('alice/night');
+    custom.palette = { ink: 'oklch(50% 0 0 / 0.5)' };
+    custom.ui.primary = { palette: 'ink' };
+    custom.ui.background = '#abc';
+    custom.ui['shadow-color'] = 'transparent';
+    const resolved = resolveThemeDefinitions([{ definition: custom, source: 'user', path: 'themes.json' }]);
+    const snapshot = themes.snapshot();
+    themes.change({ ...snapshot, revision: 2, themes: [...snapshot.themes, ...resolved.themes] });
+
+    const alice = await connect('alice-a', 'alice');
+    const bob = await connect('bob-a', 'bob');
+    expect(await alice.command({ type: 'set_theme', id: 'select', themeId: custom.id })).toMatchObject({ success: true });
+    const palette = await alice.command({ type: 'get_ui_theme', id: 'palette' });
+    expect(palette.data).toEqual({
+      id: custom.id,
+      colorScheme: 'dark',
+      ui: Object.fromEntries(UI_COLOR_TOKENS.map((token) => [token, expect.stringMatching(/^#[0-9A-F]{8}$/)])),
+    });
+    expect(palette.data).toMatchObject({ ui: { background: '#AABBCCFF', primary: '#63636380', 'link-hover': '#63636380', 'shadow-color': '#00000000' } });
+    expect(await bob.command({ type: 'get_ui_theme', id: 'default', user: 'alice' })).toMatchObject({ success: true, data: { id: 'pimote/light', colorScheme: 'light' } });
+  });
+
+  it('uses the current default while a saved theme is missing without clearing the selection', async () => {
+    const alice = await connect('alice-a', 'alice');
+    expect(await alice.command({ type: 'set_theme', id: 'select', themeId: 'alice/custom' })).toMatchObject({ success: true });
+    const snapshot = themes.snapshot();
+    themes.change({ ...snapshot, revision: 2, defaultThemeId: 'pimote/dark', themes: snapshot.themes.filter((theme) => theme.id !== 'alice/custom') });
+    expect(await alice.command({ type: 'get_ui_theme', id: 'missing' })).toMatchObject({ success: true, data: { id: 'pimote/dark' } });
+    themes.change({ ...snapshot, revision: 3 });
+    expect(await alice.command({ type: 'get_ui_theme', id: 'restored' })).toMatchObject({ success: true, data: { id: 'alice/custom' } });
   });
 
   it('broadcasts a revision-only event and serves the updated catalog on request', async () => {

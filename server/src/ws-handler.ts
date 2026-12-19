@@ -84,6 +84,7 @@ import type { WorkspaceListingService } from './workspace-listing.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
 import { taskHistoryWorkspace, withWorkspaceOpen } from './task-sessions.js';
 import type { UserProfiles } from './user-profiles.js';
+import { uiTheme } from './theme-preferences.js';
 import type { ThemePreferences } from './theme-preferences.js';
 import type { AppService } from './apps/index.js';
 import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
@@ -1602,13 +1603,14 @@ export class WsHandler {
           break;
         }
 
-        // ---- File editing commands ----
+        case 'get_ui_theme':
         case 'get_theme_catalog': {
           if (!this.themePreferences) {
             this.sendResponse(id, false, undefined, 'theme catalog unavailable');
             break;
           }
-          this.sendResponse(id, true, this.themePreferences.getCatalog());
+          const data = command.type === 'get_ui_theme' ? uiTheme(this.themePreferences.resolve(this.user).theme) : this.themePreferences.getCatalog();
+          this.sendResponse(id, true, data);
           break;
         }
 

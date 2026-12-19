@@ -1319,6 +1319,17 @@ export interface GetThemeCatalogCommand extends CommandBase {
 
 export type GetThemeCatalogResponseData = ThemeCatalogSnapshot;
 
+export interface GetUiThemeCommand extends CommandBase {
+  type: 'get_ui_theme';
+}
+
+export interface GetUiThemeResponseData {
+  id: string;
+  colorScheme: 'light' | 'dark';
+  /** The calling profile's resolved UI tokens as sRGB #RRGGBBAA. */
+  ui: Record<string, string>;
+}
+
 /** Persist the user's theme override, or null to follow the server default. */
 export interface SetThemeCommand extends CommandBase {
   type: 'set_theme';
@@ -1811,6 +1822,7 @@ export type PimoteCommand =
   | GetGlobalSettingsCommand
   | GetIntegrationsCommand
   | GetThemeCatalogCommand
+  | GetUiThemeCommand
   | SetThemeCommand
   | ListAppsCommand
   | RegisterAppCommand
