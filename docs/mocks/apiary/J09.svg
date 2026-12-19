@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="rotate(0 50 50)">
+    <path d="M47 5 87 28 75 35 47 19Z"/>
+    <path d="M50 27 68 37.39 50 47.78 32 37.39Z"/>
+  </g>
+  <g transform="rotate(120 50 50)">
+    <path d="M47 5 87 28 75 35 47 19Z"/>
+    <path d="M50 27 68 37.39 50 47.78 32 37.39Z"/>
+  </g>
+  <g transform="rotate(240 50 50)">
+    <path d="M47 5 87 28 75 35 47 19Z"/>
+    <path d="M50 27 68 37.39 50 47.78 32 37.39Z"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="rotate(0 50 50)">
+    <circle cx="50" cy="12" r="7" fill="black"/>
+    <circle cx="41" cy="27.59" r="7" fill="black"/>
+    <circle cx="59" cy="27.59" r="7" fill="black"/>
+  </g>
+  <g transform="rotate(120 50 50)">
+    <circle cx="50" cy="12" r="7" fill="black"/>
+    <circle cx="41" cy="27.59" r="7" fill="black"/>
+    <circle cx="59" cy="27.59" r="7" fill="black"/>
+  </g>
+  <g transform="rotate(240 50 50)">
+    <circle cx="50" cy="12" r="7" fill="black"/>
+    <circle cx="41" cy="27.59" r="7" fill="black"/>
+    <circle cx="59" cy="27.59" r="7" fill="black"/>
+  </g>
+  <path d="M58.66 55L50 60L41.34 55L41.34 45L50 40L58.66 45Z"/>
+</svg>

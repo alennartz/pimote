@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M50 87Q45 51 10 49Q48 44 50 7Q52 44 90 49Q55 51 50 87Z"/>
+  <g transform="rotate(0 50 50)">
+    <path d="M25 15l10 10 -10 10 -10 -10Z"/>
+  </g>
+  <g transform="rotate(90 50 50)">
+    <path d="M25 15l10 10 -10 10 -10 -10Z"/>
+  </g>
+  <g transform="rotate(180 50 50)">
+    <path d="M25 15l10 10 -10 10 -10 -10Z"/>
+  </g>
+  <g transform="rotate(270 50 50)">
+    <path d="M25 15l10 10 -10 10 -10 -10Z"/>
+  </g>
+</svg>

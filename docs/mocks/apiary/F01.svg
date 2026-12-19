@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="translate(50 20) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7Z"/>
+  </g>
+  <g transform="translate(36 45) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7Z"/>
+  </g>
+  <g transform="translate(64 45) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7Z"/>
+  </g>
+  <g transform="translate(22 70) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7Z"/>
+  </g>
+  <g transform="translate(78 70) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7Z"/>
+  </g>
+</svg>

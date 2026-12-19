@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="translate(50 19) rotate(0) scale(1)">
+    <path d="M-13 10 0 -12 13 10 0 4Z"/>
+  </g>
+  <g transform="translate(33 45) rotate(0) scale(1)">
+    <path d="M-13 10 0 -12 13 10 0 4Z"/>
+  </g>
+  <g transform="translate(67 45) rotate(0) scale(1)">
+    <path d="M-13 10 0 -12 13 10 0 4Z"/>
+  </g>
+  <g transform="translate(16 71) rotate(0) scale(1)">
+    <path d="M-13 10 0 -12 13 10 0 4Z"/>
+  </g>
+  <g transform="translate(50 71) rotate(0) scale(1)">
+    <path d="M-13 10 0 -12 13 10 0 4Z"/>
+  </g>
+  <g transform="translate(84 71) rotate(0) scale(1)">
+    <path d="M-13 10 0 -12 13 10 0 4Z"/>
+  </g>
+</svg>
