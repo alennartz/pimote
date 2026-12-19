@@ -6,8 +6,8 @@ import type {
   ExternalHarnessSession,
   ExternalImage,
   ExternalModel,
-  ExternalPermissionRequest,
   ExternalPromptContext,
+  ExternalQuestion,
   ExternalTurnOutcome,
 } from '@pimote/sdk/pimote';
 import type {
@@ -74,10 +74,10 @@ export interface ExternalSlot {
   isAttached(observer: ExternalObserver): boolean;
   sync(after?: number, replayId?: string): SessionSurfaceSync;
   meta(): SessionMeta;
-  pendingPermissions(): Iterable<ExtensionUiRequestEvent>;
+  pendingDialogs(): Iterable<ExtensionUiRequestEvent>;
   deliverySnapshot(): Array<PimoteEvent>;
   markViewed(): void;
-  answer(id: string, value: ExtensionUiResponseValue): void;
+  answer(id: string, value: ExtensionUiResponseValue): boolean;
   prompt(prompt: ExternalPrompt): Promise<void>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
@@ -132,6 +132,11 @@ interface PromptAdmissionOptions {
 interface ExternalAttachment {
   send(this: void, event: PimoteEvent): boolean;
   username: string;
+}
+
+interface PendingDialog {
+  event: ExtensionUiRequestEvent & { options: ReadonlyArray<string> };
+  resolve(value: string | undefined): void;
 }
 
 interface ActiveTurn {
@@ -234,7 +239,7 @@ class LiveExternalSlot implements ExternalSlot {
     changed: () => this.publishChat(),
   });
   private lastPublishedChat?: string;
-  private readonly permissions = new Map<string, { event: ExtensionUiRequestEvent; resolve: (allowed: boolean) => void }>();
+  private readonly dialogs = new Map<string, PendingDialog>();
   private record: ExternalSessionRecord | undefined;
   private runtime: ExternalHarnessSession | undefined;
   private mcp?: PimoteMcpBinding;
@@ -321,7 +326,8 @@ class LiveExternalSlot implements ExternalSlot {
       signal,
       mcpServers: [this.mcp.server],
       emit: (event) => this.receive(event),
-      requestPermission: (request) => this.requestPermission(request),
+      requestPermission: async ({ title, details, signal }) => (await this.select({ title, options: [ALLOW, DENY], signal }, details)) === ALLOW,
+      askQuestion: (question) => this.select(question),
       onExit: (message) => this.fail(message || 'The external harness exited.'),
     });
     this.runtime = runtime;
@@ -387,7 +393,7 @@ class LiveExternalSlot implements ExternalSlot {
     this.scope.abort(new Error(CLOSED));
     this.kickoff.close();
     this.recoverFollowUps();
-    this.denyPermissions();
+    this.dismissDialogs();
     await this.turn?.done;
     await this.writes;
     try {
@@ -439,43 +445,77 @@ class LiveExternalSlot implements ExternalSlot {
     this.buffer.publish(this.id, event, (stamped) => this.broadcast(stamped));
   }
 
-  pendingPermissions(): Iterable<ExtensionUiRequestEvent> {
-    return Array.from(this.permissions.values(), ({ event }) => event);
+  pendingDialogs(): Iterable<ExtensionUiRequestEvent> {
+    return Array.from(this.dialogs.values(), ({ event }) => event);
   }
 
   deliverySnapshot(): Array<PimoteEvent> {
     return this.mcp?.snapshot?.() ?? [];
   }
 
-  answer(id: string, value: ExtensionUiResponseValue): void {
-    if (value === undefined || value === ALLOW || value === DENY) {
-      this.resolvePermission(id, value === ALLOW);
+  answer(id: string, value: ExtensionUiResponseValue): boolean {
+    const dialog = this.dialogs.get(id);
+    if (!dialog) {
+      return true; // Another observer may have already answered.
+    }
+    const { event } = dialog;
+    if (value !== undefined && (typeof value !== 'string' || !value.trim() || (!event.allowCustomAnswer && !event.options.includes(value)))) {
+      return false;
+    }
+    this.dialogs.delete(id);
+    dialog.resolve(value);
+    this.broadcast({ type: 'extension_ui_resolved', sessionId: this.id, requestId: id });
+    this.statusChanged(this);
+    return true;
+  }
+
+  private dismissDialogs(): void {
+    for (const id of this.dialogs.keys()) {
+      this.answer(id, undefined);
     }
   }
 
-  private requestPermission(request: ExternalPermissionRequest): Promise<boolean> {
+  private select(question: ExternalQuestion, message?: string): Promise<string | undefined> {
     const turn = this.turn;
-    if (!this.isOpen || turn?.phase !== 'running' || turn.cancelRequested) {
-      return Promise.resolve(false);
+    if (!this.isOpen || turn?.phase !== 'running' || !turn.dispatched || turn.cancelRequested || question.signal?.aborted) {
+      return Promise.resolve(undefined);
+    }
+    const { title, allowCustomAnswer, signal } = question;
+    const options = Array.isArray(question.options) ? Array.from<string>(question.options) : [];
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      (message !== undefined && typeof message !== 'string') ||
+      (allowCustomAnswer !== undefined && typeof allowCustomAnswer !== 'boolean') ||
+      !options.length ||
+      options.some((option) => typeof option !== 'string' || !option.trim()) ||
+      new Set(options).size !== options.length
+    ) {
+      return Promise.resolve(undefined);
     }
     const requestId = randomUUID();
-    const event: ExtensionUiRequestEvent = {
+    const interaction = { method: 'select', title, options };
+    const event: PendingDialog['event'] = {
       type: 'extension_ui_request',
       sessionId: this.id,
       requestId,
-      method: 'select',
-      title: request.title,
-      message: request.details,
-      options: [ALLOW, DENY],
+      ...interaction,
+      message,
+      ...(allowCustomAnswer && { allowCustomAnswer }),
     };
     return new Promise((resolve) => {
-      this.permissions.set(requestId, { event, resolve });
+      const dismiss = () => this.answer(requestId, undefined);
+      signal?.addEventListener('abort', dismiss, { once: true });
+      this.dialogs.set(requestId, {
+        event,
+        resolve: (value) => {
+          signal?.removeEventListener('abort', dismiss);
+          resolve(value);
+        },
+      });
       this.broadcast(event);
       this.statusChanged(this);
-      void this.push({
-        reason: 'interaction',
-        interaction: { method: 'select', title: request.title, options: [ALLOW, DENY], message: request.details },
-      });
+      void this.push({ reason: 'interaction', interaction });
     });
   }
 
@@ -498,29 +538,12 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private resolvePermission(id: string, allowed: boolean): void {
-    const permission = this.permissions.get(id);
-    if (!permission) {
-      return;
-    }
-    this.permissions.delete(id);
-    permission.resolve(allowed);
-    this.broadcast({ type: 'extension_ui_resolved', sessionId: this.id, requestId: id });
-    this.statusChanged(this);
-  }
-
-  private denyPermissions(): void {
-    for (const id of this.permissions.keys()) {
-      this.resolvePermission(id, false);
-    }
-  }
-
   private fail(message: string): void {
     if (this.scope.signal.aborted) {
       return;
     }
     this.scope.abort(new Error(message));
-    this.denyPermissions();
+    this.dismissDialogs();
     this.retire();
   }
 
@@ -843,7 +866,7 @@ class LiveExternalSlot implements ExternalSlot {
     }
     const result = await this.executeTurn(turn, runtime, text, admitted);
     turn.phase = 'settling';
-    this.denyPermissions();
+    this.dismissDialogs();
     turn.transcript.finish(result, turn.tokenUsage);
     let error = 'message' in result ? result.message : undefined;
     const previousUsage = this.record?.tokenUsage;
@@ -952,7 +975,7 @@ class LiveExternalSlot implements ExternalSlot {
         this.scope.signal,
       );
     }
-    this.denyPermissions();
+    this.dismissDialogs();
     try {
       await turn.cancel;
       return { drafts };

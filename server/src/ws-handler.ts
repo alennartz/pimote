@@ -1761,9 +1761,23 @@ export class WsHandler {
           if (uiSessionId && this.externalSessions?.has(uiSessionId)) {
             const external = this.externalSessions.getLive(uiSessionId);
             if (!external?.isAttached(this)) {
-              throw new Error('Open the external session before answering its permissions');
+              throw new Error('Open the external session before answering its dialogs');
             }
-            external.answer(command.requestId, command.cancelled ? undefined : command.value);
+            const { requestId, value, cancelled = false } = command;
+            if (
+              typeof requestId !== 'string' ||
+              !requestId ||
+              typeof cancelled !== 'boolean' ||
+              (cancelled ? value !== undefined : typeof value !== 'string') ||
+              command.confirmed !== undefined ||
+              command.vote !== undefined ||
+              command.questionControl !== undefined
+            ) {
+              throw new Error('Expected a selection or cancellation');
+            }
+            if (!external.answer(requestId, value)) {
+              throw new Error('Invalid selection');
+            }
             this.sendResponse(id, true);
             break;
           }

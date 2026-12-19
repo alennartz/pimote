@@ -647,6 +647,10 @@
   }
 
   .panel-description {
+    max-height: 30dvh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
     font-size: 0.8rem;
     color: var(--muted-foreground);
     margin-bottom: 8px;

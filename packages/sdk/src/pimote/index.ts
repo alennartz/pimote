@@ -15,6 +15,8 @@ export interface ExternalHarnessOpenOptions {
   /** Emit live updates only. Pimote stores and replays the display history. */
   emit(event: ExternalHarnessEvent): void;
   requestPermission(request: ExternalPermissionRequest): Promise<boolean>;
+  /** Ask the attached observers to select one answer. An absent result means dismissed. */
+  askQuestion?(question: ExternalQuestion): Promise<string | undefined>;
   onExit(message: string): void;
 }
 
@@ -97,9 +99,17 @@ export interface ExternalMcpServer {
   headers: ReadonlyArray<{ name: string; value: string }>;
 }
 
+export interface ExternalQuestion {
+  title: string;
+  options: ReadonlyArray<string>;
+  allowCustomAnswer?: boolean;
+  signal?: AbortSignal;
+}
+
 export interface ExternalPermissionRequest {
   title: string;
   details?: string;
+  signal?: AbortSignal;
 }
 
 export type ExternalHarnessEvent =
@@ -141,8 +151,8 @@ export type PimoteExtension = (context: PimoteExtensionContext) => void | Promis
  * Context exposed to server-global Pimote extensions.
  *
  * This is intentionally separate from pi's session-scoped ExtensionAPI. Pimote
- * extensions contribute workspace discovery, global settings files, and read-only
- * theme files and can subscribe to session archive notifications.
+ * extensions contribute workspace discovery, global settings files, read-only
+ * theme files, and external harnesses, and can subscribe to session archives.
  */
 export interface PimoteExtensionContext {
   readonly workspaces: {

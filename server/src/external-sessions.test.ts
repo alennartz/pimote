@@ -599,13 +599,13 @@ describe('external sessions', () => {
     }
   });
 
-  it('uses the existing interaction notification to summon a user for an approval', async () => {
+  it('keeps approval details in the dialog and out of the interaction notification', async () => {
     const pushes: Array<PushNotificationPayload> = [];
     const service = await load(
       harness(async ({ requestPermission }) =>
         session({
           async prompt() {
-            await requestPermission({ title: 'Read a test file', details: 'README.md' });
+            await requestPermission({ title: 'Read a test file', details: 'cd docs\ncat  README.md' });
             return 'completed';
           },
         }),
@@ -619,11 +619,12 @@ describe('external sessions', () => {
     await slot.prompt({ text: 'Read the fixture' });
     const request = await awaiting;
     try {
+      expect(request.message).toBe('cd docs\ncat  README.md');
       expect(pushes).toEqual([
         expect.objectContaining({
           reason: 'interaction',
           sessionId: slot.id,
-          interaction: { method: 'select', title: 'Read a test file', options: ['Allow once', 'Deny'], message: 'README.md' },
+          interaction: { method: 'select', title: 'Read a test file', options: ['Allow once', 'Deny'] },
         }),
       ]);
     } finally {
@@ -829,7 +830,7 @@ describe('external sessions', () => {
     expect(slot.isAttached(a.observer)).toBe(false);
     const reattached = await service.reopen(slot.id);
     expect(reattached).toBe(slot);
-    expect([...reattached.pendingPermissions()]).toEqual([request]);
+    expect([...reattached.pendingDialogs()]).toEqual([request]);
     const snapshot = reattached.sync().snapshot;
     expect(snapshot?.streamingMessage?.content).toEqual([expect.objectContaining({ text: 'Waiting for approval' })]);
     const toolCall = snapshot?.messages.flatMap(({ content }) => content).find((block) => block.type === 'tool_call');
@@ -838,13 +839,102 @@ describe('external sessions', () => {
     const c = collect(slot);
     const settled = expectEvent(slot, 'agent_settled');
     slot.answer(request.requestId, true);
-    expect([...slot.pendingPermissions()]).toEqual([request]);
+    expect([...slot.pendingDialogs()]).toEqual([request]);
     slot.answer(request.requestId, 'Allow once');
     slot.answer(request.requestId, 'Deny');
     expect(await decision.promise).toBe(true);
     await settled;
     expect(c.events.filter((event) => event.type === 'extension_ui_resolved')).toEqual([{ type: 'extension_ui_resolved', sessionId: slot.id, requestId: request.requestId }]);
-    expect([...slot.pendingPermissions()]).toEqual([]);
+    expect([...slot.pendingDialogs()]).toEqual([]);
+  });
+
+  it('dismisses only the aborted requests, rejects unlisted choices, and clears outstanding dialogs on turn settlement', async () => {
+    const permission = new AbortController();
+    const question = new AbortController();
+    const options = ['Blue', 'Green'];
+    const answers: Array<Promise<string | boolean | undefined>> = [];
+    const ready = Promise.withResolvers<void>();
+    const pushes: Array<PushNotificationPayload> = [];
+    const service = await load(
+      harness(async ({ askQuestion, requestPermission }) =>
+        session({
+          async prompt() {
+            if (!askQuestion) {
+              throw new Error('Questions unavailable');
+            }
+            answers.push(
+              requestPermission({ title: 'Edit file?', signal: permission.signal }),
+              askQuestion({ title: 'Which file?', options: ['README.md', 'LICENSE'], signal: question.signal }),
+              askQuestion({ title: 'Colour?', options }),
+              askQuestion({ title: 'Size?', options: ['S', 'M', 'L'] }),
+            );
+            ready.resolve();
+            await answers[2];
+            return 'completed';
+          },
+        }),
+      ),
+      directory,
+      pushes,
+    );
+    const slot = await service.create(folder, harnessId);
+    const { events } = collect(slot);
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Configure the project' });
+    await ready.promise;
+    const [edit, file, colour, size] = [...slot.pendingDialogs()];
+    expect(pushes).toContainEqual(expect.objectContaining({ reason: 'interaction', interaction: { method: 'select', title: 'Colour?', options: ['Blue', 'Green'] } }));
+    permission.abort();
+    slot.answer(edit.requestId, 'Allow once');
+    expect([...slot.pendingDialogs()]).toEqual([file, colour, size]);
+    question.abort();
+    slot.answer(file.requestId, 'README.md');
+    options.push('Orange');
+    slot.answer(colour.requestId, 'Orange');
+    expect([...slot.pendingDialogs()]).toEqual([colour, size]);
+    slot.answer(colour.requestId, 'Green');
+    await settled;
+    slot.answer(size.requestId, 'L');
+    expect(await Promise.all(answers)).toEqual([false, undefined, 'Green', undefined]);
+    expect([...slot.pendingDialogs()]).toEqual([]);
+    const resolved = events.filter((event) => event.type === 'extension_ui_resolved');
+    expect(resolved.map((event) => event.requestId)).toEqual([edit.requestId, file.requestId, colour.requestId, size.requestId]);
+  });
+
+  it('does not publish or push pre-aborted or malformed dialog requests', async () => {
+    const answers: Array<Promise<string | boolean | undefined>> = [];
+    const pushes: Array<PushNotificationPayload> = [];
+    const service = await load(
+      harness(async ({ askQuestion, requestPermission }) =>
+        session({
+          async prompt() {
+            if (!askQuestion) {
+              throw new Error('Questions unavailable');
+            }
+            const signal = AbortSignal.abort();
+            answers.push(
+              requestPermission({ title: 'Edit file?', signal }),
+              askQuestion({ title: 'Which file?', options: ['README.md'], signal }),
+              requestPermission({ title: '  ' }),
+              askQuestion({ title: 'Which file?', options: [] }),
+              askQuestion({ title: 'Which file?', options: ['README.md', '  '] }),
+              askQuestion({ title: 'Which file?', options: ['README.md', 'README.md'] }),
+            );
+            return 'completed';
+          },
+        }),
+      ),
+      directory,
+      pushes,
+    );
+    const slot = await service.create(folder, harnessId);
+    const { events } = collect(slot);
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Configure the project' });
+    await settled;
+    expect(await Promise.all(answers)).toEqual([false, undefined, false, undefined, undefined, undefined]);
+    expect(events.some((event) => event.type === 'extension_ui_request')).toBe(false);
+    expect(pushes.some((push) => push.reason === 'interaction')).toBe(false);
   });
 
   it('holds one opener per ID and makes concurrent archive and reopen respect archive', async () => {
