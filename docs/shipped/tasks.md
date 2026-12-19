@@ -63,9 +63,9 @@ In the **Cleanup** filter, use the trash icon for one task or **Clean up all** f
 
 If Pimote can’t verify a squash, or a checkout has commits reachable only through its private reflog, review the warning in **Cleanup** or **Archive entire task**. Cancel to keep working, or choose **Archive and preserve commits** for that task. This keeps the affected checkout’s final commit and otherwise unpublished reflog tips under `refs/pimote/archived/<task-id>/` in the local repository, even after Git garbage collection. It does not create a branch, push or merge anything. Other safety checks still apply. Manager tools cannot confirm this option.
 
-Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Choose **… → Archived tasks** beside **Collapse all** to read conversation text without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Manual cleanup in the tree does not change session archive flags.
+Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Manual cleanup in the tree does not change session archive flags.
 
-**Restore task** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. Restore before resuming a session.
+**Restore task** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. To resume a session in an archived task, choose **… → Archived tasks** beside **Collapse all**, expand the task and select the session. Confirm **Restore task** to recreate the checkouts and open the session.
 
 ### Manager actions
 

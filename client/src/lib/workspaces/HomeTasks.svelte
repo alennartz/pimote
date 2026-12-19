@@ -21,7 +21,6 @@
   import { SvelteMap } from 'svelte/reactivity';
   import { MAX_TASK_GOAL_LENGTH } from '@pimote/shared';
   import type { SessionInfo, TaskIndex, TaskIndexRequest, TaskRequest, TaskResult, TaskWorkspace } from '@pimote/shared';
-  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import X from '@lucide/svelte/icons/x';
   import SessionItem from '#lib/components/SessionItem.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -59,7 +58,7 @@
     | { view: 'cleanup'; primary: string; ids: string[] }
     | { view: 'goal'; task: TaskIndexRow }
     | { view: 'checkout'; task: TaskWorkspace; member?: string; openUsers?: string[] }
-    | { view: 'preview'; task: TaskWorkspace; sessionId: string };
+    | { view: 'resume'; task: TaskWorkspace; sessionId: string };
 
   let tab = $state<HomeTaskState['tab']>('all');
   let index = $state.raw<TaskIndex>();
@@ -128,7 +127,7 @@
     }
     const expanded = new Set(expandedIds);
     const selected: Pick<TaskWorkspace, 'primary' | 'id'>[] = rows.filter((task) => expanded.has(task.id) && !task.matchedSessions);
-    if (dialog?.view === 'preview') selected.push(dialog.task);
+    if (dialog?.view === 'resume') selected.push(dialog.task);
     if (destination) selected.push(destination);
     const version = revision;
     untrack(() => {
@@ -243,7 +242,7 @@
     }
   }
 
-  function update(request: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'restore' | 'isolate' | 'set_goal' }>) {
+  function update(request: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'restore' | 'isolate' | 'set_goal' }>, resume?: TaskSession) {
     void perform(async () => {
       const { task } = await taskWorkspace(request);
       if (!task) throw new Error('The updated task was not returned.');
@@ -254,24 +253,29 @@
         report = [request.op === 'ready' ? 'Ready for cleanup. No files removed.' : 'Ready mark removed.'];
       }
       revision++;
+      if (resume) await resumeSession(task, resume);
     });
   }
 
-  function start(task: TaskWorkspace, session?: TaskSession, resume = false) {
-    if (session && !resume && (task.state === 'archived' || session.archived)) {
+  async function resumeSession(task: TaskWorkspace, session: TaskSession) {
+    if (session.archived) {
+      const response = await connection.send({ type: 'archive_session', workspacePath: task.path, sessionIds: [session.id], archived: false });
+      if (!response.success) throw new Error(response.error ?? 'Could not unarchive this session.');
+      revision++;
+    }
+    if (sessionRegistry.isActiveSession(session.id)) switchToSession(session.id);
+    else if (!(await openExistingSession(session.id, task.path, { switchTo: true }))) throw new Error('Could not resume this session.');
+  }
+
+  function start(task: TaskWorkspace, session?: TaskSession) {
+    if (session && task.state === 'archived') {
       error = '';
-      dialog = { view: 'preview', task, sessionId: session.id };
+      dialog = { view: 'resume', task, sessionId: session.id };
       return;
     }
     void perform(async () => {
       if (session) {
-        if (session.archived) {
-          const response = await connection.send({ type: 'archive_session', workspacePath: task.path, sessionIds: [session.id], archived: false });
-          if (!response.success) throw new Error(response.error ?? 'Could not unarchive this session.');
-          revision++;
-        }
-        if (sessionRegistry.isActiveSession(session.id)) switchToSession(session.id);
-        else if (!(await openExistingSession(session.id, task.path, { switchTo: true }))) throw new Error('Could not resume this session.');
+        await resumeSession(task, session);
       } else {
         const response = await openNewSession(task.path);
         if (isSessionOpenCancelledResponse(response)) return;
@@ -366,31 +370,21 @@
     {/if}
     <CheckoutForm task={dialog.task} member={dialog.member} submit={update} cancel={closeDialog} />
   </TaskDialog>
-{:else if dialog?.view === 'preview'}
+{:else if dialog?.view === 'resume'}
   {@const id = dialog.sessionId}
   {@const detail = details.get(dialog.task.id)}
   {@const task = detail?.task}
   {@const session = task?.sessions.find((item) => item.id === id)}
-  <TaskDialog title="Conversation preview" {busy} {error} onClose={closeDialog}>
+  <TaskDialog title={task?.state === 'archived' ? 'Restore task and resume session' : 'Resume session'} {busy} {error} onClose={closeDialog}>
     {#if detail?.error}<p role="alert">{detail.error}</p>
     {:else if !task}<p role="status">Loading conversation…</p>
     {:else if !session}<p>This conversation is unavailable.</p>
     {:else}
       <h3 class="font-semibold">{session.name || session.id}</h3>
-      <p class="text-muted-foreground">{task.name} · {task.state === 'archived' ? 'Archived workspace' : session.archived ? 'Archived session' : 'Conversation'} · Read only</p>
-      {#await taskWorkspace({ op: 'transcript', id: task.id, sessionId: id })}
-        <p class="my-4" role="status">Loading conversation…</p>
-      {:then result}
-        {#each result.transcript ?? [] as message, i (i)}
-          <div class="my-3 rounded-xl p-3 whitespace-pre-wrap {message.role === 'user' ? 'bg-primary/10 ml-6' : 'bg-muted/50'}">
-            <span class="text-muted-foreground mb-1 block text-xs font-medium">{message.role === 'user' ? 'User' : 'Assistant'}</span>{message.text}
-          </div>
-        {:else}<p class="my-4">No messages yet.</p>{/each}
-      {:catch reason}<p class="text-destructive my-4" role="alert">{reason instanceof Error ? reason.message : 'Cannot read this conversation.'}</p>{/await}
       {#if task.state === 'archived'}
-        <Button class="h-11" onclick={() => (dialog = { view: 'checkout', task })}><RotateCcw />Restore to continue</Button>
+        <CheckoutForm {task} submit={(request) => update(request, session)} cancel={closeDialog} />
       {:else}
-        <Button class="h-11" onclick={() => start(task, session, true)}>{session.archived ? 'Unarchive & resume' : 'Resume session'}</Button>
+        <Button class="h-11" onclick={() => start(task, session)}>{session.archived ? 'Unarchive & resume' : 'Resume session'}</Button>
       {/if}
     {/if}
   </TaskDialog>

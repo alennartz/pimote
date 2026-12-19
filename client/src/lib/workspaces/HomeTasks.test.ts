@@ -102,10 +102,10 @@ function respond(request: TaskRequest): TaskResult {
           { id: 'blocked', reason: 'Close active sessions and observers first' },
         ],
       };
-    case 'transcript':
-      return { transcript: [{ role: 'assistant', text: 'Keyboard shortcuts shipped.' }] };
-    default:
-      return { task: { id: task.id, name: task.name, path: task.path, primary, state: 'active', createdAt: 1, checkouts: task.checkouts } };
+    default: {
+      const { id, name, path, checkouts } = request.op === 'restore' ? archived : task;
+      return { task: { id, name, path, primary, state: 'active', createdAt: 1, checkouts } };
+    }
   }
 }
 
@@ -145,6 +145,7 @@ async function press(name: RegExp) {
 }
 
 beforeEach(() => {
+  workspaceStore.showArchived = false;
   workspaceStore.workspaces = [primary, other.primary].map((path) => ({
     path,
     name: path.split('/').at(-1)!,
@@ -289,7 +290,7 @@ describe('Home tasks', () => {
     expect(onHandled).toHaveBeenCalledOnce();
   });
 
-  it('reveals an archived task on request and keeps history read only', async () => {
+  it('reveals an archived task and allows unarchiving from the menu without restoring it', async () => {
     const onHandled = vi.fn();
     render({ target: { kind: 'task', primary, id: archived.id }, onHandled });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Switch commands'));
@@ -426,13 +427,26 @@ describe('Home tasks', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Second opinion'));
   });
 
+  it('unarchives and opens a session in an active task with one click', async () => {
+    workspaceStore.showArchived = true;
+    tasks = [{ ...task, sessions: archived.sessions }];
+    render();
+    await press(/^stack/);
+    await press(/^Search filters/);
+    await press(/^Switch commands/);
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: 'old-chat' }));
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: task.path, sessionIds: ['old-chat'], archived: false });
+    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'transcript' }));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it('resumes without changing the session flag after another client restores the task and conversation', async () => {
     render();
     await press(/^More workspace actions$/);
     await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));
+    await vi.waitFor(() => control(/^Restore task$/));
     tasks = [{ ...archived, state: 'active', sessions: archived.sessions.map((session) => ({ ...session, archived: false })) }];
     const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
     listener?.({ type: 'workspaces_changed', epoch: 2, changed: [{ path: primary } as WorkspaceInfo], removedPaths: [] });
@@ -441,20 +455,21 @@ describe('Home tasks', () => {
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
   });
 
-  it('reads archived conversations without opening or restoring, then explicitly chooses a landed commit', async () => {
+  it('goes straight to checkout selection for an archived task and resumes the session after restore', async () => {
     render();
     await press(/^More workspace actions$/);
     await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));
-    expect(requested).toHaveBeenCalledWith({ op: 'transcript', id: archived.id, sessionId: 'old-chat' });
+    await press(/^stack replacement:/);
+    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'transcript' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
-    await press(/^Restore to continue$/);
-    await press(/^stack replacement:/);
     await press(/^Landed commit/);
     await press(/^Restore task$/);
     expect(requested).toHaveBeenCalledWith({ op: 'restore', id: archived.id, replacements: { stack: landed } });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: archived.path, sessionId: 'old-chat' }));
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
   });
 });
