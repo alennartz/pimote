@@ -18,8 +18,9 @@ for (const key of pages) {
   navigation.append(link);
 }
 
+const studies = Object.values(sets).flat();
+const shortlist = [5, 28, 23, 31, 36, 48, 49, 50, 51, 52].map((number) => studies[number - 1]);
 let names;
-let start;
 const sheet = document.querySelector('main');
 const dialog = document.querySelector('dialog');
 const mode = document.querySelector('#mode');
@@ -30,7 +31,7 @@ let current = 0;
 
 function caption(index) {
   const name = names[index];
-  const number = String(start + index).padStart(2, '0');
+  const number = String(studies.indexOf(name) + 1).padStart(2, '0');
   return `<span class="number">${number}</span> ${name[0].toUpperCase()}${name.slice(1)}`;
 }
 
@@ -39,8 +40,16 @@ function show(index) {
   const file = names[current] + '.svg';
   dialog.querySelector('h2').innerHTML = caption(current);
   for (const mark of dialog.querySelectorAll('.large, .lockup img:first-child, .sizes img')) mark.src = file;
-  dialog.querySelector('a').href = file;
-  dialog.querySelector('a').download = 'loadcell-' + file;
+  const svg = dialog.querySelector('#svg');
+  svg.href = file;
+  svg.download = 'loadcell-' + file;
+  const png = dialog.querySelector('#png');
+  png.hidden = !shortlist.includes(names[current]);
+  if (!png.hidden) {
+    png.href = 'favicon/' + names[current] + '.png';
+    png.download = 'loadcell-' + names[current] + '-16.png';
+    dialog.querySelector('.sizes img').src = png.href;
+  }
   if (!dialog.open) dialog.showModal();
 }
 
@@ -50,14 +59,21 @@ function tileFor(name, index) {
     <img class="mark" src="${name}.svg" alt="">
     <span class="lockup"><img src="${name}.svg" alt=""><img src="wordmark.svg" alt=""></span>
     <span class="caption">${caption(index)}</span>`;
+  if (names === shortlist) {
+    tile.insertAdjacentHTML('beforeend', `
+      <span class="favicons" aria-label="16 pixel favicons on white and black">
+        <img width="16" height="16" src="favicon/${name}.png" alt="">
+        <img width="16" height="16" src="favicon/${name}.png" alt="">
+      </span>`);
+  }
   tile.onclick = () => show(index);
   return tile;
 }
 
 function selectSet() {
-  const key = sets[location.hash] ? location.hash : '#19';
-  names = sets[key];
-  start = Number(key.slice(1));
+  const key = sets[location.hash] ? location.hash : '#shortlist';
+  names = sets[key] ?? shortlist;
+  document.body.classList.toggle('shortlist', names === shortlist);
   dialog.close();
   sheet.replaceChildren(...names.map(tileFor));
   for (const link of document.querySelectorAll('.sets a')) {
@@ -67,7 +83,7 @@ function selectSet() {
 }
 
 window.addEventListener('keydown', (event) => {
-  if (dialog.open || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (names === shortlist || dialog.open || event.altKey || event.metaKey || event.ctrlKey) return;
   const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
   if (!step) return;
   const page = pages.indexOf(navigation.querySelector('[aria-current]').hash);

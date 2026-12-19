@@ -10,7 +10,9 @@
   <body>
     <header>
       <h1><img src="wordmark.svg" alt="loadcell"></h1>
-      <nav class="sets" aria-label="Studies"></nav>
+      <nav class="sets" aria-label="Studies">
+        <a href="#shortlist">Shortlist</a>
+      </nav>
       <nav aria-label="Presentation">
         <button id="mode" aria-pressed="false">Lockups</button>
         <button id="invert" aria-label="Invert" title="Invert" aria-pressed="false">
@@ -27,6 +29,7 @@
       </nav>
     </header>
     <main aria-label="Form studies"></main>
+    <footer>Favicons · 16 × 16 px <a href="#01">All studies →</a></footer>
     <dialog aria-labelledby="name">
       <div class="bar">
         <h2 id="name"></h2>
@@ -42,7 +45,8 @@
       <div class="bar">
         <button id="prev" aria-label="Previous mark">←</button>
         <button id="next" aria-label="Next mark">→</button>
-        <a download>Download SVG ↓</a>
+        <a id="png" download>16px PNG ↓</a>
+        <a id="svg" download>SVG ↓</a>
       </div>
     </dialog>
   </body>
