@@ -1,18 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { bool, opt, str } from '@earendil-works/pi-schema';
-import type { Static } from '@earendil-works/pi-schema';
-import { toolObject } from '../tool-parameters.js';
 import type { AppService } from './service.js';
 import {
-  APP_LIST_TOOL_DESCRIPTION,
-  APP_LIST_TOOL_SNIPPET,
-  APP_REGISTER_TOOL_DESCRIPTION,
-  APP_REGISTER_TOOL_GUIDELINES,
-  APP_REGISTER_TOOL_SNIPPET,
-  APP_REMOVE_TOOL_DESCRIPTION,
-  APP_REMOVE_TOOL_SNIPPET,
-} from './prompt.js';
-import {
+  appTools,
   executeListAppsTool,
   executeRegisterAppTool,
   executeRemoveAppTool,
@@ -21,55 +10,7 @@ import {
   RegisterAppOutputSchema,
   RemoveAppOutputSchema,
 } from './tools.js';
-import type { AppToolContext } from './tools.js';
-import { APP_SLUG_RE, MAX_APP_DESCRIPTION_LENGTH, MAX_APP_ICON_LENGTH, MAX_APP_SLUG_LENGTH, MAX_APP_TITLE_LENGTH } from './validation.js';
-
-const RegisterAppParametersSchema = toolObject({
-  slug: str({
-    minLength: 1,
-    maxLength: MAX_APP_SLUG_LENGTH,
-    pattern: APP_SLUG_RE.source,
-    description: 'Unique DNS-label slug of 1 to 63 lowercase letters, digits, and single separating hyphens.',
-  }),
-  title: str({
-    minLength: 1,
-    maxLength: MAX_APP_TITLE_LENGTH,
-    description: 'Display title shown in Pimote Apps, up to 100 characters.',
-  }),
-  target: str({
-    minLength: 1,
-    description: 'Upstream http:// or https:// origin reachable from the Pimote host, without credentials, path, query, or hash.',
-  }),
-  description: opt(
-    str({
-      maxLength: MAX_APP_DESCRIPTION_LENGTH,
-      description: 'Short summary shown on the App card, up to 280 characters.',
-    }),
-  ),
-  icon: opt(
-    str({
-      maxLength: MAX_APP_ICON_LENGTH,
-      description: 'Optional icon image URL (http:// or https://, or data:image URI). Pimote serves it same-origin for the App tile.',
-    }),
-  ),
-  overwrite: opt(
-    bool({
-      default: false,
-      description: 'Replace an existing App with the same slug when true, default false.',
-    }),
-  ),
-});
-
-const ListAppsParametersSchema = toolObject({});
-
-const RemoveAppParametersSchema = toolObject({
-  slug: str({
-    minLength: 1,
-    maxLength: MAX_APP_SLUG_LENGTH,
-    pattern: APP_SLUG_RE.source,
-    description: 'Slug of the registered App to remove.',
-  }),
-});
+import type { AppToolContext, RegisterAppToolInput, RemoveAppToolInput } from './tools.js';
 
 export { AppService, type AppServiceOptions, type AppsChangeListener } from './service.js';
 export { FileAppGatewayStore, FileAppStore, type AppGatewayStore, type AppStore } from './store.js';
@@ -130,32 +71,19 @@ export function createAppsExtension(options: CreateAppsExtensionOptions): Extens
 
   return (pi: ExtensionAPI) => {
     pi.registerTool({
-      name: 'pimote_app_register',
-      label: 'Register durable app',
-      description: APP_REGISTER_TOOL_DESCRIPTION,
-      promptSnippet: APP_REGISTER_TOOL_SNIPPET,
-      promptGuidelines: APP_REGISTER_TOOL_GUIDELINES,
+      ...appTools.register,
       exposure: 'direct',
       executionMode: 'sequential',
-      annotations: { openWorldHint: true },
-      parameters: RegisterAppParametersSchema,
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi coerces and validates the unknown result after preparation.
-      prepareArguments: prepareRegisterAppArguments as (args: unknown) => Static<typeof RegisterAppParametersSchema>,
+      prepareArguments: prepareRegisterAppArguments,
       outputSchema: RegisterAppOutputSchema,
-      execute: async (_callId, input, signal, _onUpdate, ctx) => {
+      execute: async (_callId, input: RegisterAppToolInput, signal, _onUpdate, ctx) => {
         return executeRegisterAppTool(input, toolContext(ctx), signal);
       },
     });
 
     pi.registerTool({
-      name: 'pimote_app_list',
-      label: 'List durable apps',
-      description: APP_LIST_TOOL_DESCRIPTION,
-      promptSnippet: APP_LIST_TOOL_SNIPPET,
-      promptGuidelines: [],
+      ...appTools.list,
       exposure: 'direct',
-      annotations: { readOnlyHint: true },
-      parameters: ListAppsParametersSchema,
       outputSchema: ListAppsOutputSchema,
       execute: async (_callId, _input, signal, _onUpdate, ctx) => {
         return executeListAppsTool(toolContext(ctx), signal);
@@ -163,17 +91,11 @@ export function createAppsExtension(options: CreateAppsExtensionOptions): Extens
     });
 
     pi.registerTool({
-      name: 'pimote_app_remove',
-      label: 'Remove durable app',
-      description: APP_REMOVE_TOOL_DESCRIPTION,
-      promptSnippet: APP_REMOVE_TOOL_SNIPPET,
-      promptGuidelines: [],
+      ...appTools.remove,
       exposure: 'direct',
       executionMode: 'sequential',
-      annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      parameters: RemoveAppParametersSchema,
       outputSchema: RemoveAppOutputSchema,
-      execute: async (_callId, input, signal, _onUpdate, ctx) => {
+      execute: async (_callId, input: RemoveAppToolInput, signal, _onUpdate, ctx) => {
         return executeRemoveAppTool(input, toolContext(ctx), signal);
       },
     });

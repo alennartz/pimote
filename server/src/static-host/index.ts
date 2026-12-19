@@ -1,19 +1,12 @@
 import type { ExtensionFactory, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { oneOf, opt, str } from '@earendil-works/pi-schema';
 import { jsonToolResult } from '../tool-result.js';
-import { toolObject } from '../tool-parameters.js';
+import { PI_READ_IMAGE_GUIDELINE } from './prompt.js';
 import type { StaticHostRegistry } from './registry.js';
 import { createStaticHostSession } from './session.js';
 import type { StaticHostSession } from './session.js';
 import type { StaticHostStore } from './store.js';
-import { RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
-import {
-  STATIC_HOST_TOOL_DESCRIPTION,
-  STATIC_HOST_TOOL_GUIDELINES,
-  STATIC_HOST_TOOL_SNIPPET,
-  STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
-  STATIC_HOST_REMOVE_TOOL_SNIPPET,
-} from './prompt.js';
+import { reportTools, RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
+import type { RegisterToolInput, RemoveToolInput } from './tools.js';
 
 export { InMemoryStaticHostRegistry } from './registry.js';
 export type { StaticHostRegistry, StaticHostRegistration, StaticHostCardMetadata } from './registry.js';
@@ -59,27 +52,11 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
     }
 
     pi.registerTool({
-      name: 'pimote_static_host',
-      label: 'Host static bundle',
-      description: STATIC_HOST_TOOL_DESCRIPTION,
-      promptSnippet: STATIC_HOST_TOOL_SNIPPET,
-      promptGuidelines: STATIC_HOST_TOOL_GUIDELINES,
+      ...reportTools.host,
+      promptGuidelines: [PI_READ_IMAGE_GUIDELINE, ...reportTools.host.promptGuidelines],
       exposure: 'direct',
-      annotations: { idempotentHint: true },
-      parameters: toolObject({
-        slug: str({ description: 'Requested URL identifier of 1–64 characters, using lowercase letters, digits, and single separating hyphens.' }),
-        folder: str({ description: 'Absolute path to a bundle directory containing index.html.' }),
-        title: str({ description: 'Title displayed on the panel card.' }),
-        tag: opt(str({ description: 'Short tag beside the title, with no tag displayed when omitted or empty.' })),
-        color: opt(
-          oneOf(['accent', 'active', 'success', 'warning', 'error', 'muted'], {
-            description:
-              'Semantic card accent: active while work is in flight, success when settled without an error, warning for caution, error for failure, muted for low priority, or accent for general emphasis. Omit for an ordinary border.',
-          }),
-        ),
-      }),
       outputSchema: RegisterToolOutputSchema,
-      execute: async (_callId, input, _abort, _meta, ctx) => {
+      execute: async (_callId, input: RegisterToolInput, _abort, _meta, ctx) => {
         const session = staticHostSession(ctx);
         const folder = opts.prepareFolder ? await opts.prepareFolder(input.folder) : input.folder;
         return jsonToolResult(await session.register({ ...input, folder }));
@@ -87,18 +64,10 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
     });
 
     pi.registerTool({
-      name: 'pimote_static_host_remove',
-      label: 'Remove hosted bundle',
-      description: STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
-      promptSnippet: STATIC_HOST_REMOVE_TOOL_SNIPPET,
-      promptGuidelines: [],
+      ...reportTools.remove,
       exposure: 'direct',
-      parameters: toolObject({
-        slug: str({ description: 'Resolved slug returned by pimote_static_host.' }),
-      }),
-      annotations: { destructiveHint: true },
       outputSchema: RemoveToolOutputSchema,
-      execute: async (_callId, input, _abort, _meta, ctx) => {
+      execute: async (_callId, input: RemoveToolInput, _abort, _meta, ctx) => {
         return jsonToolResult(await staticHostSession(ctx).remove(input));
       },
     });

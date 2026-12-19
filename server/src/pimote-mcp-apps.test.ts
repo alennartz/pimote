@@ -1,7 +1,10 @@
+import type { ExtensionAPI, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test } from 'vitest';
+import { createAppsExtension } from './apps/index.js';
 import { AppService } from './apps/service.js';
 import type { AppStoreFile, CaddyGatewayConfig } from './apps/types.js';
 import { registerAppTools } from './pimote-mcp-apps.js';
@@ -64,7 +67,7 @@ const it = test.extend('apps', async ({ onTestFinished }): Promise<AppFixture> =
       registerAppTools(server, {
         getService: () => service,
         sessionId: 'external-session',
-        folderPath: '/srv/project',
+        workspacePath: '/srv/project',
         signal: new AbortController().signal,
         acceptsToolCalls: () => true,
         ...overrides,
@@ -96,9 +99,26 @@ it('lists the three Apps tools only when the gateway is configured', async ({ ap
   expect(await discover(await apps.connect())).toEqual([]);
 });
 
+it('publishes the Pi App contracts with the MCP guide lookup', async ({ apps }) => {
+  const piTools: Array<ToolDefinition> = [];
+  const pi = { registerTool: (tool: ToolDefinition) => piTools.push(tool) } as unknown as ExtensionAPI;
+  await createAppsExtension({ service: apps.service })(pi);
+  const client = await apps.connect();
+  const { tools } = await client.listTools();
+  for (const definition of piTools) {
+    const tool = tools.find(({ name }) => name === definition.name);
+    expect(tool?.description).toContain(definition.description);
+    expect(tool?.inputSchema).toMatchObject(definition.parameters);
+    expect(tool?.annotations).toEqual(definition.annotations);
+  }
+  const register = tools.find(({ name }) => name === 'pimote_app_register');
+  expect(register?.description).toContain('pimote_docs');
+  expect(register?.description).not.toContain('<pimote-docs>');
+});
+
 it('uses the shared catalog and returns the app with trusted session attribution', async ({ apps }) => {
   await apps.service.register({ ...appInput, slug: 'notes', title: 'Notes', createdBySessionId: 'other-session' });
-  const client = await apps.connect();
+  const client = await apps.connect({ serverId: 'home' });
   const registered = await client.callTool({ name: 'pimote_app_register', arguments: { ...appInput, description: ' ', icon: '' } });
   expect(registered.isError).not.toBe(true);
   expect(registered.structuredContent).toMatchObject({
@@ -107,18 +127,25 @@ it('uses the shared catalog and returns the app with trusted session attribution
       title: 'Planner',
       target: 'http://127.0.0.1:5173',
       url: 'https://planner.apps.example.com',
-      createdBySessionId: 'external-session',
-      folderPath: '/srv/project',
+      createdBySessionId: 'home~external-session',
+      workspacePath: '/srv/project',
     },
     sync: { status: 'synced' },
   });
   expect(registered.structuredContent).not.toHaveProperty('app.description');
   expect(registered.structuredContent).not.toHaveProperty('app.icon');
-  const text = registered.content.find((block) => block.type === 'text');
+  const text = CallToolResultSchema.parse(registered).content.find((block) => block.type === 'text');
   expect(JSON.parse(text?.text ?? 'null')).toEqual(registered.structuredContent);
 
   const listed = await client.callTool({ name: 'pimote_app_list' });
-  expect(listed.structuredContent).toMatchObject({ apps: [{ slug: 'notes' }, { slug: 'planner' }], sync: { status: 'synced' } });
+  expect(listed.structuredContent).toMatchObject({
+    apps: [
+      { slug: 'notes', createdBySessionId: 'home~other-session' },
+      { slug: 'planner', createdBySessionId: 'home~external-session' },
+    ],
+    sync: { status: 'synced' },
+  });
+  expect(apps.service.get('planner')?.createdBySessionId).toBe('external-session');
 
   const removed = await client.callTool({ name: 'pimote_app_remove', arguments: { slug: 'notes' } });
   expect(removed.structuredContent).toMatchObject({ removed: true, sync: { status: 'synced' } });
@@ -133,7 +160,7 @@ it('rejects blocked targets and untrusted attribution without changing the catal
   expect(blocked.isError).toBe(true);
   expect(blocked.structuredContent).toMatchObject({ error: expect.stringContaining('Pimote server port') });
 
-  const forged = await client.callTool({ name: 'pimote_app_register', arguments: { ...appInput, createdBySessionId: 'forged', folderPath: '/forged' } });
+  const forged = await client.callTool({ name: 'pimote_app_register', arguments: { ...appInput, createdBySessionId: 'forged', workspacePath: '/forged' } });
   expect(forged.isError).toBe(true);
   expect(apps.service.list()).toEqual([]);
 });
@@ -142,6 +169,8 @@ it('requires explicit overwrite and returns gateway outages as sync errors', asy
   await apps.service.register(appInput);
   const client = await apps.connect();
   const changed = { ...appInput, title: 'New Planner' };
+  const mistyped = await client.callTool({ name: 'pimote_app_register', arguments: { ...changed, overwrite: 'true' } });
+  expect(mistyped.isError).toBe(true);
   const duplicate = await client.callTool({ name: 'pimote_app_register', arguments: changed });
   expect(duplicate.isError).toBe(true);
   expect(duplicate.structuredContent).toMatchObject({ error: expect.stringContaining('already registered') });

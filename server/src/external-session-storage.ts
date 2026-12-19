@@ -21,7 +21,7 @@ export interface ExternalSessionPreferences {
 export interface ExternalSessionRecord {
   version: 1;
   id: string;
-  folderPath: string;
+  workspacePath: string;
   harnessId: string;
   harnessLabel: string;
   externalId: string;
@@ -74,6 +74,9 @@ function isPreferences(value: unknown): value is ExternalSessionPreferences {
 }
 
 function isRecord(value: unknown): value is ExternalSessionRecord {
+  if (typeof value === 'object' && value !== null && 'folderPath' in value && !('workspacePath' in value)) {
+    Object.assign(value, { workspacePath: value.folderPath });
+  }
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -81,8 +84,8 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     value.version === 1 &&
     'id' in value &&
     typeof value.id === 'string' &&
-    'folderPath' in value &&
-    typeof value.folderPath === 'string' &&
+    'workspacePath' in value &&
+    typeof value.workspacePath === 'string' &&
     'harnessId' in value &&
     typeof value.harnessId === 'string' &&
     'harnessLabel' in value &&

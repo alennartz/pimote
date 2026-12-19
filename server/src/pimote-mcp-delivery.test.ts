@@ -40,6 +40,7 @@ async function connectClient(): Promise<Client> {
 function expectPayload(result: Awaited<ReturnType<Client['callTool']>>, expected: JsonValue): void {
   const { content, isError } = CallToolResultSchema.parse(result);
   expect(isError).not.toBe(true);
+  expect(result.structuredContent).toBeUndefined();
   const block = content.find((block) => block.type === 'text');
   expect(JSON.parse(block?.text ?? 'null')).toEqual(expected);
 }
@@ -48,6 +49,10 @@ it('advertises the four delivery tools', async () => {
   const client = await connectClient();
   const { tools } = await client.listTools();
   expect(tools.map(({ name }) => name)).toEqual(expect.arrayContaining(['pimote_send_file', 'pimote_cancel_file_send', 'pimote_static_host', 'pimote_static_host_remove']));
+  const host = tools.find(({ name }) => name === 'pimote_static_host');
+  expect(host?.description).toContain('pimote_docs');
+  expect(host?.description).not.toContain('<pimote-docs>');
+  expect(host?.inputSchema.properties).toMatchObject({ color: { enum: expect.arrayContaining(['active', 'success']) } });
 });
 
 it('returns download offer metadata and the cancellation outcome', async () => {

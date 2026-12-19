@@ -1,21 +1,53 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { obj, oneOf, opt, str } from '@earendil-works/pi-schema';
+import type { Static } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
-import type { CardColor } from '../../../shared/dist/index.js';
+import {
+  STATIC_HOST_TOOL_DESCRIPTION,
+  STATIC_HOST_TOOL_GUIDELINES,
+  STATIC_HOST_TOOL_SNIPPET,
+  STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
+  STATIC_HOST_REMOVE_TOOL_SNIPPET,
+} from './prompt.js';
 import type { StaticHostRegistry } from './registry.js';
 import type { StaticHostStore, StaticHostStoreEntry, StaticHostStoreFile } from './store.js';
 
-/** Input to the `pimote_static_host` tool. */
-export interface RegisterToolInput {
-  /** Required; `[a-z0-9-]+` with no leading/trailing dash; reasonable length cap (validated). */
-  slug: string;
-  /** Absolute path; must exist; must be a directory; must contain index.html. */
-  folder: string;
-  /** Panel card title. */
-  title: string;
-  tag?: string;
-  color?: CardColor;
-}
+export const reportTools = {
+  host: {
+    name: 'pimote_static_host',
+    label: 'Host static bundle',
+    description: STATIC_HOST_TOOL_DESCRIPTION,
+    promptSnippet: STATIC_HOST_TOOL_SNIPPET,
+    promptGuidelines: STATIC_HOST_TOOL_GUIDELINES,
+    annotations: { idempotentHint: true },
+    parameters: obj({
+      slug: str({ description: 'Requested URL identifier of 1–64 characters, using lowercase letters, digits, and single separating hyphens.' }),
+      folder: str({ description: 'Absolute path to a bundle directory containing index.html.' }),
+      title: str({ description: 'Title displayed on the panel card.' }),
+      tag: opt(str({ description: 'Short tag beside the title, with no tag displayed when omitted or empty.' })),
+      color: opt(
+        oneOf(['accent', 'active', 'success', 'warning', 'error', 'muted'], {
+          description:
+            'Semantic card accent: active while work is in flight, success when settled without an error, warning for caution, error for failure, muted for low priority, or accent for general emphasis. Omit for an ordinary border.',
+        }),
+      ),
+    }),
+  },
+  remove: {
+    name: 'pimote_static_host_remove',
+    label: 'Remove hosted bundle',
+    description: STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
+    promptSnippet: STATIC_HOST_REMOVE_TOOL_SNIPPET,
+    promptGuidelines: [],
+    parameters: obj({
+      slug: str({ description: 'Resolved slug returned by pimote_static_host.' }),
+    }),
+    annotations: { destructiveHint: true },
+  },
+};
+
+export type RegisterToolInput = Static<typeof reportTools.host.parameters>;
 
 /** Successful output from the `pimote_static_host` tool. */
 export interface RegisterToolOutput {
@@ -37,10 +69,7 @@ export const RegisterToolOutputSchema = Type.Object({
   message: Type.Optional(Type.String({ description: 'Explains the existing slug and that live source updates need no rehosting.' })),
 });
 
-/** Input to the `pimote_static_host_remove` tool. */
-export interface RemoveToolInput {
-  slug: string;
-}
+export type RemoveToolInput = Static<typeof reportTools.remove.parameters>;
 
 /** Output from the `pimote_static_host_remove` tool. */
 export interface RemoveToolOutput {
