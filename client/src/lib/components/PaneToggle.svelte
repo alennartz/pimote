@@ -2,6 +2,8 @@
   import { PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
 
+  let { onpointerenter }: { onpointerenter?: (event: PointerEvent) => void } = $props();
+
   const expanded = $derived(desktopPanes.leftOpen);
   const Icon = $derived(expanded ? PanelLeftClose : PanelLeftOpen);
   const label = $derived(expanded ? 'Collapse navigation' : 'Expand navigation');
@@ -13,6 +15,7 @@
   title={label}
   aria-label={label}
   aria-expanded={expanded}
+  {onpointerenter}
   onclick={() => desktopPanes.toggleLeft()}
 >
   <Icon class="size-[18px]" aria-hidden="true" />

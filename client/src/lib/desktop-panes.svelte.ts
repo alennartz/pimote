@@ -74,9 +74,10 @@ class DesktopPanes {
   // Constrain the rendered widths without overwriting either desktop preference.
   get widths() {
     const space = Math.floor(this.containerWidth) - MIN_CHAT_WIDTH;
-    const left = this.leftOpen ? width(this.leftWidth, space - (this.rightOpen ? MIN_PANE_WIDTH : 0)) : RAIL_WIDTH;
+    const preview = width(this.leftWidth, space - (this.rightOpen && this.fitsBoth ? MIN_PANE_WIDTH : 0));
+    const left = this.leftOpen ? preview : RAIL_WIDTH;
     const right = this.rightOpen ? width(this.rightWidth, space - left) : 0;
-    return { left, right, preview: width(this.leftWidth, space), leftMax: width(MAX_PANE_WIDTH, space - right), rightMax: width(MAX_PANE_WIDTH, space - left) };
+    return { left, right, preview, leftMax: width(MAX_PANE_WIDTH, space - right), rightMax: width(MAX_PANE_WIDTH, space - left) };
   }
 }
 

@@ -173,7 +173,11 @@ describe('DesktopSidePane', () => {
 
     desktopPanes.toggleRight();
     desktopPanes.containerWidth = 1050;
+    desktopPanes.toggleLeft();
+    const preview = desktopPanes.widths.preview;
+    desktopPanes.showLeft();
     await tick();
+    expect(paneWidth(separator)).toBe(preview);
     await press(separator, 'End');
     expect(1050 - paneWidth(separator) - desktopPanes.widths.right).toBeGreaterThanOrEqual(448);
     desktopPanes.containerWidth = 900;

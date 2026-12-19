@@ -790,11 +790,13 @@ describe('session rotation', () => {
     const search = navigation.querySelector('[aria-label="Search workspaces"]')!;
     const treeHidden = () => !!search.closest('[aria-hidden=true]');
     const hover = async (inside: boolean) => {
-      navigation.dispatchEvent(new PointerEvent(inside ? 'pointerenter' : 'pointerleave', { pointerType: 'mouse' }));
+      const target = inside ? button('Expand navigation') : navigation;
+      target.dispatchEvent(new PointerEvent(inside ? 'pointerenter' : 'pointerleave', { pointerType: 'mouse' }));
       await tick();
     };
 
     const railWidth = desktopPanes.widths.left;
+    expect(navigation.querySelector('[aria-label="Work queue"]')).toBeNull();
     expect(railWidth).toBeGreaterThan(0);
     expect(treeHidden()).toBe(true);
     await hover(true);
@@ -804,7 +806,10 @@ describe('session rotation', () => {
     expect(treeHidden()).toBe(true);
 
     await hover(true);
+    const toggle = button('Expand navigation');
+    toggle.focus();
     await click('Expand navigation');
+    expect(document.activeElement).toBe(button('Collapse navigation'));
     await hover(false);
     expect(treeHidden()).toBe(false);
     expect(desktopPanes.widths.left).toBeGreaterThan(railWidth);
@@ -1164,7 +1169,11 @@ describe('session rotation', () => {
   it('opens and minimizes the work queue without leaving desktop Live', async () => {
     mobile.mockReturnValue(false);
     add('Ready', 'waiting', 2);
+    rotation.idle = true;
+    await render(RotationRail);
     await render((await import('../../routes/sessions/+page.svelte')).default);
+    const navigation = document.querySelector('aside[aria-label="Navigation"]')!;
+    expect(button('Work queue', navigation).textContent?.trim()).toBe('');
     await click('Work queue');
     expect(document.activeElement).toBe(button('Ready'));
     await click('Minimize work queue');
