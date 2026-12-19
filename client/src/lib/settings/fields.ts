@@ -93,7 +93,7 @@ const pimote: Array<Section> = [
         key: 'sessionDoneCriteria',
         label: 'Completion criteria',
         hint: 'Tell root agents when to mark a session done. Applies to new sessions.',
-        placeholder: 'Finish all work and merge any pull requests.',
+        placeholder: 'When requested work is complete with no plausible follow-ups, or the user says you’re done.',
       },
       amount('idleTimeout', 'Idle timeout', 'Time before Pimote closes an idle session.', 1_800_000, 'ms'),
       amount('bufferSize', 'Replay buffer', 'Events kept for reconnecting clients in each new session.', 1000, 'events', 1),

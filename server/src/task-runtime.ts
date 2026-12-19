@@ -10,7 +10,11 @@ import { projectChatEntries } from './session-chat-posts.js';
 import { toolObject } from './tool-parameters.js';
 import { errorToolResult, jsonToolResult } from './tool-result.js';
 
-const DEFAULT_DONE_CRITERIA = 'All requested work is finished, all pull requests (if any) are merged, and nothing remains to do.';
+const DEFAULT_DONE_CRITERIA = [
+  'You’re done when all the work the user asked for is complete and you have no plausible follow-ups to offer, or when the user says you’re done.',
+  'If there’s no clear goal and the user is chatting, exploring ideas, or asking questions, you’re not done.',
+  'If you were done and the user asks for clarification, you’re still done after answering.',
+].join(' ');
 
 export function createSessionDoneExtension(
   root: SessionManager,
