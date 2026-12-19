@@ -113,7 +113,12 @@ export type ExternalHarnessEvent =
   /** The session has updated its title snapshot. */
   | { type: 'title_changed' }
   | { type: 'context_usage'; used: number; size: number }
-  | { type: 'turn_usage'; tokens: ExternalTurnUsage }
+  | {
+      type: 'turn_usage';
+      tokens: ExternalTurnUsage;
+      /** Latest cumulative USD estimate for this conversation, not the price of just this turn. */
+      lifetimeCostUsd?: number;
+    }
   | {
       type: 'tool';
       id: string;

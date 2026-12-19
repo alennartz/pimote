@@ -141,6 +141,7 @@ interface ActiveTurn {
   cancelRequested: boolean;
   dispatched: boolean;
   tokenUsage?: PimoteTokenTotals;
+  lifetimeCostUsd?: number;
   cancel?: Promise<void>;
 }
 
@@ -542,6 +543,9 @@ class LiveExternalSlot implements ExternalSlot {
       if (event.type === 'turn_usage') {
         if (isPimoteTokenTotals(event.tokens)) {
           this.turn.tokenUsage = event.tokens;
+          if (event.lifetimeCostUsd !== undefined && Number.isFinite(event.lifetimeCostUsd) && event.lifetimeCostUsd >= 0) {
+            this.turn.lifetimeCostUsd = event.lifetimeCostUsd;
+          }
         }
       } else {
         this.turn.transcript.emit(event);
@@ -848,6 +852,7 @@ class LiveExternalSlot implements ExternalSlot {
         ...record,
         messages: [...record.messages, ...turn.transcript.messages],
         tokenUsage: accumulateTokenUsage(record.tokenUsage, turn.tokenUsage),
+        lifetimeCostUsd: turn.lifetimeCostUsd ?? record.lifetimeCostUsd,
         turnPending: false,
         modified: new Date().toISOString(),
       }));
@@ -1005,7 +1010,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   meta(): SessionMeta {
-    return { gitBranch: null, ...this.git, contextUsage: this.contextUsage, tokenUsage: this.record?.tokenUsage };
+    return { gitBranch: null, ...this.git, contextUsage: this.contextUsage, tokenUsage: this.record?.tokenUsage, lifetimeCostUsd: this.record?.lifetimeCostUsd };
   }
 
   private modelInfo({ id, name }: ExternalModel): NonNullable<SessionState['model']> {

@@ -28,6 +28,7 @@ export interface ExternalSessionRecord {
   name?: string;
   harnessTitle?: string;
   tokenUsage?: PimoteTokenTotals;
+  lifetimeCostUsd?: number;
   preferences?: ExternalSessionPreferences;
   archived: boolean;
   created: string;
@@ -94,6 +95,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     (!('name' in value) || typeof value.name === 'string') &&
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
     (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
+    (!('lifetimeCostUsd' in value) || (typeof value.lifetimeCostUsd === 'number' && Number.isFinite(value.lifetimeCostUsd) && value.lifetimeCostUsd >= 0)) &&
     (!('preferences' in value) || isPreferences(value.preferences)) &&
     (!('stagedContext' in value) || (Array.isArray(value.stagedContext) && value.stagedContext.every(isStagedPost))) &&
     (!('kickoff' in value) || isKickoffRecord(value.kickoff)) &&

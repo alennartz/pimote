@@ -42,7 +42,7 @@ Expose `session.title` when the harness supplies a conversation title. Use `unde
 
 Emit `context_usage` when the harness reports context occupancy. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session.
 
-Emit `turn_usage` before `session.prompt` returns when the harness reports counts for that turn. Provide the reported input, output, and total tokens. Include cache and reasoning counts only when reported. Pimote adds the recorded turns and keeps those totals across reopen. An absent measurement does not count as zero. Pimote does not infer a cost.
+Emit `turn_usage` before `session.prompt` returns when the harness reports counts for that turn. Provide the reported input, output, and total tokens. Include cache and reasoning counts only when reported. Pimote adds the recorded turns and keeps those totals across reopen. An absent measurement does not count as zero. If the harness reports a cumulative cost estimate for the conversation, pass it as `lifetimeCostUsd` on the event. Pimote replaces the previous estimate rather than adding it. Omit it when unknown; Pimote does not infer a cost.
 
 ## Fork a conversation
 

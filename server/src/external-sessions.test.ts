@@ -347,6 +347,28 @@ describe('external sessions', () => {
     ]);
   });
 
+  it('replaces cumulative session cost estimates across turns and restores them without adding them again', async () => {
+    const adapter = harness(async ({ emit }) =>
+      session({
+        async prompt(text) {
+          emit({ type: 'turn_usage', tokens: { input: 6, output: 1, total: 7 }, lifetimeCostUsd: Number(text) });
+          emit({ type: 'text', text: 'Done' });
+          return 'completed';
+        },
+      }),
+    );
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    for (const cost of [0.02, 0.05, Number.NaN, -1]) {
+      const settled = expectEvent(slot, 'agent_settled');
+      await slot.prompt({ text: String(cost) });
+      expect((await settled).meta?.lifetimeCostUsd).toBe(cost === 0.02 ? cost : 0.05);
+    }
+    await service.shutdown();
+    const restored = await (await load(adapter)).reopen(slot.id);
+    expect(restored.meta()).toMatchObject({ lifetimeCostUsd: 0.05, tokenUsage: { total: 28 } });
+  });
+
   it('shows a reported refusal in the normal transcript without inventing an answer', async () => {
     const service = await load(harness(async () => session({ prompt: async () => ({ failure: 'refused' }) })));
     const slot = await service.create(folder, harnessId);
