@@ -137,24 +137,27 @@
                 <div class="flex md:min-w-0 md:flex-auto" class:col-span-full={hasTaskAction}>
                   <Button
                     id={`archive-session-${done.id}`}
-                    class="{actionClass} {archiveOption ? 'touch-none rounded-r-none [-webkit-touch-callout:none]' : ''}"
+                    class="{actionClass} {swipe ? 'relative touch-none pt-1.5 [-webkit-touch-callout:none]' : archiveOption ? 'rounded-r-none bg-clip-border' : ''}"
                     aria-label={choice.label}
+                    aria-haspopup={swipe ? 'dialog' : undefined}
                     aria-describedby={swipe ? archiveHint : undefined}
                     onclick={() => void rotation.act(choice.action)}
                     {@attach swipe ? rotationGesture('action', () => archiveMenu?.open()) : undefined}
                   >
+                    {#if swipe}<ChevronUp class="absolute top-0.5 size-3" />{/if}
                     <Archive class={hasTaskAction ? 'max-md:hidden' : ''} />{isMobileViewport() ? 'Archive' : choice.label}
                   </Button>
                   {#if archiveOption}
-                    {#if swipe}<span id={archiveHint} class="sr-only">Swipe up or press Arrow Up for archive options</span>{/if}
+                    {#if swipe}<span id={archiveHint} class="sr-only">Swipe up, hold or press Arrow Up for archive options</span>{/if}
                     <ActionMenu
                       bind:this={archiveMenu}
+                      showMobileTrigger={false}
                       label="Archive options"
-                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 size-9 rounded-l-none rounded-r-lg border-l md:size-8"
+                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 w-8 rounded-l-none rounded-r-lg border-l"
                       items={[{ label: archiveOption.label, icon: Archive, run: () => void rotation.act(archiveOption.action) }]}
                     >
                       {#snippet trigger()}
-                        {#if swipe}<ChevronUp class="size-4" />{:else}<ChevronDown class="size-4" />{/if}
+                        <ChevronDown class="size-4" />
                       {/snippet}
                     </ActionMenu>
                   {/if}

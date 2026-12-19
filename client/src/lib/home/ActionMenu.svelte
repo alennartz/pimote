@@ -26,6 +26,7 @@
     label,
     items,
     vertical = false,
+    showMobileTrigger = true,
     trigger,
     class: className,
     visible = $bindable(false),
@@ -33,6 +34,7 @@
     label: string;
     items: ActionItem[];
     vertical?: boolean;
+    showMobileTrigger?: boolean;
     trigger?: Snippet;
     class?: string;
     visible?: boolean;
@@ -70,7 +72,9 @@
 
 {#if isMobileViewport()}
   <Dialog.Root bind:open={visible}>
-    <Dialog.Trigger class={style} aria-label={label} title={label}>{@render face()}</Dialog.Trigger>
+    {#if showMobileTrigger}
+      <Dialog.Trigger class={style} aria-label={label} title={label}>{@render face()}</Dialog.Trigger>
+    {/if}
     <Dialog.Content class="top-auto bottom-0 w-full max-w-full translate-y-0 gap-2 rounded-t-2xl rounded-b-none p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-full">
       <Dialog.Title class="truncate py-1 pr-10 pl-2">{label}</Dialog.Title>
       <div>

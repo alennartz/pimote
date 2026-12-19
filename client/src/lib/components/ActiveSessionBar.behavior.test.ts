@@ -504,23 +504,28 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
-  it.each(['desktop', 'mobile swipe', 'mobile button'])('keeps whole-task archive behind a deliberate choice on %s for unfinished goals', async (method) => {
+  it.each(['desktop', 'mobile swipe', 'mobile keyboard'])('keeps whole-task archive behind a deliberate choice on %s for unfinished goals', async (method) => {
     mobile.mockReturnValue(method !== 'desktop');
     add('Finished', 'done', 4, { task: incompleteTask });
     sessionRegistry.switchTo('Finished');
     await render();
     expect(document.querySelector('[aria-label="Archive entire task"]')).toBeNull();
     expect(button('Start new session')).toBeTruthy();
-    if (method === 'mobile swipe') {
-      const archive = button('Archive session');
-      await swipe('Archive session', 0, -50);
-      archive.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-    } else if (method === 'desktop') {
+    if (method === 'desktop') {
       button('Archive options').focus();
       press('Enter');
       await tick();
     } else {
-      await click('Archive options');
+      expect(document.querySelector('button[aria-label="Archive options"]')).toBeNull();
+      const archive = button('Archive session');
+      if (method === 'mobile swipe') {
+        await swipe('Archive session', 0, -50);
+        archive.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      } else {
+        archive.focus();
+        press('ArrowUp');
+        await tick();
+      }
     }
     expect(rotation.act).not.toHaveBeenCalled();
     await click('Archive entire task');
