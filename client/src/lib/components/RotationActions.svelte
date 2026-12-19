@@ -49,6 +49,18 @@
   </Button>
 {/snippet}
 
+{#each entry.archives as choice (JSON.stringify(choice.action))}
+  <Button
+    variant="ghost"
+    class={itemClass}
+    onclick={() => {
+      void rotation.act(choice.action);
+      dismiss();
+    }}
+  >
+    <Archive />{choice.label}
+  </Button>
+{/each}
 {#await listSessionInvitees(id).catch(() => []) then users}
   {#if users.length}
     <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
@@ -71,18 +83,6 @@
 >
   <X /> Close session
 </Button>
-{#each entry.archives as choice (JSON.stringify(choice.action))}
-  <Button
-    variant="ghost"
-    class={itemClass}
-    onclick={() => {
-      void rotation.act(choice.action);
-      dismiss();
-    }}
-  >
-    <Archive />{choice.label}
-  </Button>
-{/each}
 <div class="border-border my-1 border-t"></div>
 {@render copyField('ID', entry.id)}
 {#if entry.session.sessionFile}{@render copyField('file', entry.session.sessionFile)}{/if}

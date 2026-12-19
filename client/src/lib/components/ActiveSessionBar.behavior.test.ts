@@ -567,7 +567,7 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Sibling');
     rotation.snapshot.archives.push({ id: 'countdown', sessionIds: ['Other', 'Sibling'], by: 'Sam', scope: 'task', held, deadline: Date.now() + 12_000 });
     await render();
-    expect(document.body.textContent).toContain('Sam wants to archive the entire task “History export”');
+    expect(document.body.textContent?.replaceAll(/\s+/g, ' ')).toContain('Sam wants to archive the entire task “History export”');
     expect(document.body.textContent).not.toContain('Archive session');
     await click(held ? 'Resume' : 'Hold');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: held ? 'resume' : 'hold' });
@@ -585,7 +585,7 @@ describe('session rotation', () => {
     rotation.snapshot.archives.push({ id: 'other', sessionIds: ['Draft labels'], by: 'Maya', scope: 'session', held: true, deadline: Date.now() + 10_000 });
     await render();
     const pending = document.querySelector('[aria-label="Pending archive"]')!;
-    expect(pending.textContent).toContain('Maya wants to archive the session “Draft labels”');
+    expect(pending.textContent?.replaceAll(/\s+/g, ' ')).toContain('Maya wants to archive the session “Draft labels”');
     expect(pending.textContent).toContain('Paused');
     await click('Keep open');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'other', action: 'cancel' });
@@ -834,14 +834,18 @@ describe('session rotation', () => {
     expect(document.activeElement).toBe(button('Review'));
     press('ArrowDown');
     expect(document.activeElement).toBe(button('Recent'));
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    // jsdom has no layout, so the popover would treat every button as hidden.
+    vi.spyOn(HTMLButtonElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 100, 40)] as unknown as DOMRectList);
     press('ArrowRight');
     await tick();
     const menu = document.querySelector('[role="dialog"][aria-label="Recent"]')!;
-    button('Schedule follow-up', menu).focus();
+    const invite = await vi.waitFor(() => button('Invite to chat', menu));
+    expect(document.activeElement).toBe(button('Archive session', menu));
     press('ArrowDown');
-    expect(document.activeElement).toBe(button('Park session…', menu));
+    expect(document.activeElement).toBe(invite);
     press('ArrowUp');
-    expect(document.activeElement).toBe(button('Schedule follow-up', menu));
+    expect(document.activeElement).toBe(button('Archive session', menu));
     press(back);
     await vi.waitFor(() => expect(menu.isConnected).toBe(false));
     expect(document.activeElement).toBe(button('Recent'));
