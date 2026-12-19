@@ -1,0 +1,309 @@
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { TransformStream } from 'node:stream/web';
+import { forkSession, getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
+import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import { ClaudeTurn } from './events.js';
+import { createQueryOptions } from './options.js';
+import type { ClaudeConfig } from './options.js';
+import { userMessage } from './prompt.js';
+import { reserveConversation } from './reservation.js';
+import { createSettings } from './settings.js';
+import type { ClaudeSettings } from './settings.js';
+
+interface SessionState {
+  settings?: ClaudeSettings;
+  title?: string | null;
+  closing?: Promise<void>;
+  turn?: ActiveTurn;
+  forking?: boolean;
+}
+
+interface ActiveTurn {
+  uuid: string;
+  events: ClaudeTurn;
+  result: PromiseWithResolvers<ExternalTurnOutcome>;
+  ready: boolean;
+  finished: boolean;
+  cancellation?: NodeJS.Timeout;
+  interrupt?: Promise<void>;
+}
+
+async function bounded<T>(operation: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  const expiry = Promise.withResolvers<never>();
+  const stop = () => expiry.reject(new Error('Claude operation stopped'));
+  const timer = setTimeout(stop, ms);
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) {
+    stop();
+  }
+  try {
+    return await Promise.race([operation, expiry.promise]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+const native = { query, forkSession, getSessionInfo, createQueryOptions };
+
+export async function openClaudeSession(open: ExternalHarnessOpenOptions, config: ClaudeConfig, sdk = native): Promise<ExternalHarnessSession> {
+  try {
+    open.signal.throwIfAborted();
+    return await connect({ ...open, cwd: realpathSync(open.cwd) }, config, sdk);
+  } catch {
+    throw new Error(open.externalId === undefined ? 'Could not start Claude' : 'Could not reopen Claude conversation');
+  }
+}
+
+async function connect(open: ExternalHarnessOpenOptions, config: ClaudeConfig, sdk: typeof native): Promise<ExternalHarnessSession> {
+  const { cwd } = open;
+  const options = sdk.createQueryOptions(open, config);
+  const home = options.env?.HOME;
+  if (!home) {
+    throw new Error('Missing private Claude home');
+  }
+  const conversation = reserveConversation(home, cwd, open.externalId);
+  const { readable, writable } = new TransformStream<SDKUserMessage, SDKUserMessage>();
+  const input = writable.getWriter();
+  const session = sdk.query({
+    prompt: readable,
+    options: {
+      ...options,
+      cwd,
+      persistSession: true,
+      ...(conversation.empty ? { sessionId: conversation.id } : { resume: conversation.id }),
+    },
+  });
+  const { id } = conversation;
+  const lifetime = new AbortController();
+  const state: SessionState = {};
+  const closeQuery = async () => session.close();
+  const endOutput = async () => session.return();
+
+  function abort(): void {
+    void dispose();
+  }
+
+  function dispose(): Promise<void> {
+    return (state.closing ??= close());
+  }
+
+  async function close(): Promise<void> {
+    open.signal.removeEventListener('abort', abort);
+    lifetime.abort();
+    state.turn?.result.resolve('failed');
+    void input.close().catch(() => {});
+    await bounded(Promise.allSettled([closeQuery(), endOutput(), pump]), 3000).catch(() => {});
+  }
+
+  function fail(): void {
+    if (!lifetime.signal.aborted) {
+      void dispose();
+      if (state.settings) {
+        open.onExit('Claude exited unexpectedly');
+      }
+    }
+  }
+
+  async function sendInterrupt(): Promise<void> {
+    await bounded(session.interrupt(), 10_000, lifetime.signal);
+  }
+
+  function interrupt(turn: ActiveTurn): void {
+    if (turn.ready && turn.cancellation && !turn.interrupt) {
+      turn.interrupt = sendInterrupt().catch(fail);
+    }
+  }
+
+  function receive(message: SDKMessage): void {
+    if (
+      lifetime.signal.aborted ||
+      ('isReplay' in message && message.isReplay) ||
+      ('parent_tool_use_id' in message && message.parent_tool_use_id) ||
+      ('agent_id' in message && message.agent_id) ||
+      ('resume_reason' in message && message.resume_reason)
+    ) {
+      return;
+    }
+    const initializing = message.type === 'system' && message.subtype === 'init';
+    if (message.type === 'conversation_reset' || (message.session_id && message.session_id !== id) || (initializing && message.apiKeySource !== 'ANTHROPIC_API_KEY')) {
+      fail();
+      return;
+    }
+    if (message.type === 'system' && message.subtype === 'commands_changed') {
+      state.settings?.receive(message);
+      return;
+    }
+    const turn = state.turn;
+    if (!turn || turn.finished) {
+      return;
+    }
+    const matches =
+      ('user_message_uuids' in message ? message.user_message_uuids?.includes(turn.uuid) : undefined) ??
+      ('user_message_uuid' in message && message.user_message_uuid ? message.user_message_uuid === turn.uuid : undefined);
+    if (matches === false) {
+      return;
+    }
+    if (message.type === 'result') {
+      if (!matches || message.session_id !== id) {
+        fail();
+        return;
+      }
+      turn.finished = true;
+      clearTimeout(turn.cancellation);
+      const outcome = turn.events.finish(message);
+      turn.result.resolve(turn.cancellation ? 'cancelled' : outcome);
+      return;
+    }
+    // The CLI can acknowledge an interrupt before it has consumed stdin.
+    // Wait for this turn's init or stamped reply, not merely a successful write.
+    if (matches || initializing) {
+      turn.ready = true;
+      interrupt(turn);
+    }
+    if (turn.ready) {
+      state.settings?.receive(message);
+      turn.events.receive(message);
+    }
+  }
+
+  async function consume(): Promise<void> {
+    for await (const message of session) {
+      receive(message);
+    }
+  }
+
+  async function title(): Promise<string | null | undefined> {
+    const info = await sdk.getSessionInfo(id, { dir: cwd });
+    return info ? (info.customTitle ?? null) : undefined;
+  }
+
+  const pump = consume().then(fail, fail);
+  open.signal.addEventListener('abort', abort, { once: true });
+  async function initialize() {
+    const init = await session.initializationResult();
+    lifetime.signal.throwIfAborted();
+    // The per-turn system/init arrives only after the CLI has accepted the prompt.
+    const { account } = init;
+    if (
+      account?.apiProvider !== 'firstParty' ||
+      account.apiKeySource !== 'ANTHROPIC_API_KEY' ||
+      account.tokenSource !== 'none' ||
+      account.subscriptionType !== undefined ||
+      account.email !== undefined ||
+      account.organization !== undefined
+    ) {
+      throw new Error('Claude did not confirm API-key-only access');
+    }
+    if (!conversation.empty) {
+      state.title = await title().catch(() => undefined);
+    }
+    return createSettings(session, init, (event) => {
+      if (!lifetime.signal.aborted) {
+        open.emit(event);
+      }
+    });
+  }
+  try {
+    open.signal.throwIfAborted();
+    state.settings = await bounded(initialize(), 30_000, lifetime.signal);
+    lifetime.signal.throwIfAborted();
+  } catch {
+    await dispose();
+    throw new Error('Claude initialization failed');
+  }
+  const settings = state.settings;
+
+  async function refresh(): Promise<void> {
+    const [, nextTitle] = await bounded(Promise.all([settings.refresh(), title().catch(() => undefined)]), 5000, lifetime.signal);
+    if (!lifetime.signal.aborted && nextTitle !== undefined && nextTitle !== state.title) {
+      state.title = nextTitle;
+      open.emit({ type: 'title_changed' });
+    }
+  }
+
+  function requireIdle(): void {
+    if (lifetime.signal.aborted || state.turn || state.forking) {
+      throw new Error('Claude conversation is not available');
+    }
+  }
+
+  return {
+    externalId: id,
+    acceptsImages: true,
+    acceptsPromptContext: true,
+    readsFolderInstructions: true,
+    acceptsFileReferences: true,
+    get title() {
+      return state.title;
+    },
+    get models() {
+      return settings.models;
+    },
+    get thinking() {
+      return settings.thinking;
+    },
+    get promptCommands() {
+      return settings.promptCommands;
+    },
+    async prompt(text, images, context) {
+      requireIdle();
+      const uuid = randomUUID();
+      const message = userMessage(id, uuid, text, images, context);
+      const command = /^\s*\/(\S*)/.exec(text)?.[1];
+      if (!context?.length && command !== undefined) {
+        if (/^(clear|reset|new)$/i.test(command)) {
+          throw new Error('Cannot reset a Claude conversation');
+        }
+        if (!settings.promptCommands?.some(({ name }) => name === command)) {
+          // Absolute paths and unknown commands are ordinary text, not CLI input.
+          message.client_composed = true;
+        }
+      }
+      const turn: ActiveTurn = { uuid, events: new ClaudeTurn((event) => open.emit(event)), result: Promise.withResolvers(), ready: false, finished: false };
+      state.turn = turn;
+      try {
+        conversation.start();
+        void input.write(message).catch(fail);
+        const outcome = await turn.result.promise;
+        await turn.interrupt;
+        if (!lifetime.signal.aborted) {
+          await refresh().catch(() => {});
+        }
+        return outcome;
+      } catch {
+        fail();
+        return 'failed';
+      } finally {
+        clearTimeout(turn.cancellation);
+        state.turn = undefined;
+      }
+    },
+    async cancel() {
+      const turn = state.turn;
+      if (turn && !turn.finished && !turn.cancellation && !lifetime.signal.aborted) {
+        turn.cancellation = setTimeout(fail, 10_000);
+        interrupt(turn);
+      }
+    },
+    async forkConversation() {
+      requireIdle();
+      if (conversation.empty) {
+        throw new Error('Cannot fork an empty Claude conversation');
+      }
+      state.forking = true;
+      try {
+        const fork = await bounded(sdk.forkSession(id, { dir: cwd }), 15_000, lifetime.signal);
+        conversation.bindFork(fork.sessionId);
+        return fork.sessionId;
+      } catch {
+        throw new Error('Could not fork Claude conversation');
+      } finally {
+        state.forking = false;
+      }
+    },
+    dispose,
+  };
+}

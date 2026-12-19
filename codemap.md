@@ -206,12 +206,17 @@ Provides the SvelteKit client for browsers, installed PWAs and Trusted Web Activ
 
 ### External Harness Adapters
 
-Register through `@pimote/sdk/pimote`. The adapter owns launch and authentication. The harness owns conversation context. Pimote owns display history, observation, and MCP grants.
+Connect external runtimes to Pimote sessions. The harness owns conversation context; Pimote owns display history, observation and MCP grants.
+
+**Responsibilities:** launch and authentication, external conversation IDs and resume, prompt and event translation, settings discovery, tool permissions and questions
+
+**Dependencies:** SDK (`@pimote/sdk/pimote`) for registration and session contracts, ACP for Antigravity, Anthropic’s native Agent SDK and bundled CLI for Claude Agent
 
 **Files:**
 
 - `adapters/acp/**` (ACP v1 transport, prompt capabilities, slash-command discovery, model and thinking settings, context usage, and tool events)
 - `adapters/antigravity/**` (Antigravity executable selection and sign-in policy)
+- `adapters/claude/**` (Claude Agent extension, private SDK worker, conversation reservations, permissions, events, model and effort controls, offline CLI tests)
 
 ### Android Client
 

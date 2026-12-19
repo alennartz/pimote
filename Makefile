@@ -1,4 +1,4 @@
-.PHONY: all install install-antigravity build patch-dependencies build-shared build-sdk build-server build-client package version \
+.PHONY: all install install-antigravity install-claude build patch-dependencies build-shared build-sdk build-server build-client package version \
         dev dev-server dev-client \
         start test clean help \
         format format-check lint check \
@@ -23,6 +23,16 @@ all: build
 
 install: ## Install workspace dependencies
 	npm install
+
+install-antigravity: build-sdk ## Install or update the Antigravity adapter without restarting Pimote
+	npm ci --prefix adapters
+	npm run build --prefix adapters
+	node ./scripts/install-antigravity.mjs
+
+install-claude: build-sdk ## Install or update the opt-in Claude Agent adapter without restarting Pimote
+	npm ci --prefix adapters/claude --ignore-scripts
+	npm run build --prefix adapters/claude
+	node ./scripts/install-claude.mjs
 
 # ── Build
 

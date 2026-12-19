@@ -16,23 +16,23 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'packages/sdk/docs/themes.md',
-    purpose: 'Extension theme-file registration and the versioned paired palette format.',
+    purpose: 'Register extension themes and define paired palettes.',
   },
   {
     path: 'packages/sdk/docs/panels.md',
-    purpose: 'Card data for the session panel: handle lifetime, colors, links, validation, and repaint on client claim.',
+    purpose: 'Session panel cards: handle lifetime, colors, links, validation and repaint on claim.',
   },
   {
     path: 'packages/sdk/docs/activity.md',
-    purpose: 'The reap-guard veto: when Pimote closes an idle session and how a responder holds it open.',
+    purpose: 'Idle session cleanup and the reap-guard veto.',
   },
   {
     path: 'packages/sdk/docs/workspaces.md',
-    purpose: 'Workspace source contract: entry shapes, which facts Pimote owns, open hooks, and promised hubs.',
+    purpose: 'Workspace sources: entries, Pimote-owned facts, open hooks and promised hubs.',
   },
   {
     path: 'packages/sdk/docs/subagents.md',
-    purpose: 'The interactive subagent provider: registration, operations, placement, leases, and replay.',
+    purpose: 'Interactive subagent providers: registration, operations, placement, leases and replay.',
   },
   {
     path: 'docs/shipped/workspaces.md',
@@ -53,6 +53,10 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   {
     path: 'docs/shipped/sessions.md',
     purpose: 'Session lifecycle, queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
+  },
+  {
+    path: 'docs/shipped/claude.md',
+    purpose: 'Claude Agent: setup, session controls, permissions and resume limits.',
   },
   {
     path: 'docs/shipped/recipes.md',

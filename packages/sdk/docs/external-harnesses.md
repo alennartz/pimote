@@ -1,6 +1,6 @@
 # External coding harnesses
 
-An external harness runs its own conversations. Pimote opens them in the same interface as Pi sessions. The adapter starts and talks to the harness. Pimote owns the display history, tool cards, and permission dialogs.
+An external harness runs its own conversations. Pimote opens them in the same interface as Pi sessions. The adapter starts and talks to the harness. Pimote owns the display history, tool cards, questions and permission dialogs.
 
 ## Register a harness
 
@@ -36,7 +36,7 @@ Set `session.acceptsImages` only when the harness negotiates image prompts. Set 
 
 Expose `session.promptCommands` for slash commands the harness accepts through `session.prompt`. Supply names without the leading slash, descriptions, and optional argument hints. The server sends the live list to clients for composer suggestions. Replace the list before emitting `commands_changed`. An empty list removes the suggestions. Pimote passes the submitted text to `session.prompt` without intercepting it as a native command.
 
-Set `session.readsFolderInstructions` when the harness reads the workspace’s `AGENTS.md` as instructions. Pimote then offers its existing folder editor. Set `session.acceptsFileReferences` for harnesses that can use literal `@path` references. Pimote provides path suggestions and submits the prompt text unchanged. The harness reads the file.
+Set `session.readsFolderInstructions` when the harness reads the workspace’s `AGENTS.md` as instructions. Pimote then offers its workspace instructions editor. Set `session.acceptsFileReferences` for harnesses that can use literal `@path` references. Pimote provides path suggestions and submits the prompt text unchanged. The harness reads the file.
 
 Expose `session.title` when the harness supplies a conversation title. Use `undefined` when no title is available and `null` to clear an earlier title. Update the property before emitting `title_changed`. Pimote keeps a name chosen by the user ahead of any harness title.
 
@@ -52,8 +52,17 @@ Expose `session.forkConversation()` only if the harness can copy the whole conve
 
 `session.prompt(text, images, context)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Set `session.acceptsPromptContext` when the adapter can send staged posts in the same turn. The optional `context` contains posts in submission order with their usernames, text, and images. Give the current message last. Do not send each post as a separate turn. Return `completed`, `cancelled`, or `failed` to report its outcome. For a reported refusal, token limit, or request limit, the adapter can return the corresponding `failure` value. Pimote displays the reason without exposing the harness’s raw error. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
-Call `options.requestPermission({ title, details })` and wait for its boolean result. Continue the requested operation only on `true`.
-
 `session.cancel()` requests a stop for the active turn without closing the conversation. `session.dispose()` releases live resources without deleting harness history. Call `options.onExit(message)` if the live harness exits unexpectedly. Do not report normal disposal as an unexpected exit.
 
 A live session must keep working if Pimote reloads the extension registry. Pimote disposes that session separately. Release session-owned resources in `session.dispose()`, not in the extension shutdown handler.
+
+## Ask a question or request permission
+
+During `session.prompt`, use the callback that matches the decision:
+
+- `await options.requestPermission({ title, details, signal })` asks **Allow once** or **Deny**. Include enough information in the optional `details` to judge that operation. Proceed only on `true`, once. Denial or dismissal returns `false`.
+- `await options.askQuestion?.({ title, options: choices, allowCustomAnswer, signal })` asks for one answer. Supply a nonblank title and a nonempty array of distinct, nonblank strings. The result is a selected string, or a nonblank free-text answer if `allowCustomAnswer` is true. Treat `undefined` as no answer, including when the host lacks this optional callback. A question is not an authorization mechanism.
+
+Both `ExternalQuestion` and `ExternalPermissionRequest` accept an optional `signal: AbortSignal`. Abort the request’s controller when the harness withdraws that request; this does not cancel the turn. Pimote dismisses the pending dialog for all observers. Cancelling or finishing the turn, or closing the session, also dismisses outstanding dialogs. Do not act on a late approval after cancellation.
+
+Any attached observer can respond. The first valid answer or dismissal wins; observers who reconnect while the decision is pending see the same request. Keep secrets out of all dialog fields. Titles and options can appear in push notifications; permission details are shown in the session.

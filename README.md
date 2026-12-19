@@ -85,7 +85,7 @@ The Manager Agent can help manage workspaces, hubs, sessions, and themes. See th
 
 ### Sessions
 
-In a Pi coding session tied to a workspace, you can:
+Each **session** is tied to a workspace and a fixed harness. Available controls depend on the harness. With Pi, you can:
 
 - **[Work through open sessions](docs/shipped/sessions.md#session-rotation)** across workspaces — review completed work, unblock waiting agents, then return to drafts
 - **Resume existing sessions** — the session list shows all past conversations with creation date, message count, and a preview of the first message
@@ -106,7 +106,7 @@ Unarchived session state persists across browser restarts — reopening Pimote r
 
 ### Conversation
 
-In a Pi coding chat, you can:
+In a Pi session, you can:
 
 - **Send prompts** with text and pasted/attached images
 - **Run shell commands directly** with a leading `!` (for example, `!git status`); use `!!` to show the result without adding it to the agent's context. Commands stream output in their own conversation item and can be cancelled independently of an agent turn.
@@ -137,7 +137,7 @@ Custom UI components are not supported, and several terminal-specific methods ar
 
 The Pimote SDK also supports structured cards in **Session actions** → **Outputs**. See the [panels guide](packages/sdk/docs/panels.md).
 
-Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in Pi coding sessions. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pi session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
+Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every Pi session. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pi session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
 
 Agents can [use Markdown in chat](docs/shipped/markdown.md) to show data, diagrams and patches or let readers explore scenarios and send structured replies.
 

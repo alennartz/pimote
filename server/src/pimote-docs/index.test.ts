@@ -31,6 +31,7 @@ describe('pimote-docs prompt section', () => {
     ['output', 'docs/shipped/markdown.md'],
     [PIMOTE_DOCS_SECTION, 'docs/shipped/themes.md'],
     [PIMOTE_DOCS_SECTION, 'packages/sdk/docs/themes.md'],
+    [PIMOTE_DOCS_SECTION, 'docs/shipped/claude.md'],
   ])('routes %s to %s in every session', (name, guide) => {
     const { handlers } = setup();
     const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
