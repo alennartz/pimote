@@ -95,9 +95,12 @@ function distanceFromStart(): number {
   return container.scrollHeight - VIEWPORT_HEIGHT + container.scrollTop;
 }
 
-function scrollTo(top: number): void {
+function scrollTo(top: number, settled = true): void {
   container.scrollTop = top - (container.scrollHeight - VIEWPORT_HEIGHT);
   container.dispatchEvent(new Event('scroll'));
+  if (settled) {
+    container.dispatchEvent(new Event('scrollend'));
+  }
 }
 
 /** Record the visible offset before older rows join the mounted window. */
@@ -213,6 +216,28 @@ describe('MessageList rendered window', () => {
     // The rows above push the offset down by exactly the height they add, so
     // the line the reader was on does not move.
     expect(distanceFromStart() - before.top).toBe(container.scrollHeight - before.height);
+  });
+
+  it('keeps the range fixed across native scroll frames, then pages at the final position', async () => {
+    seedSession('s1', 200);
+    sessionRegistry.switchTo('s1');
+    mountList();
+    flushSync();
+    const height = container.scrollHeight;
+
+    scrollTo(INSIDE_BUFFER_PX, false);
+    await settle(40);
+    paint();
+    expect(container.scrollHeight).toBe(height);
+    scrollTo(NEAR_TOP_PX, false);
+    paint();
+    expect(container.scrollHeight).toBe(height);
+
+    const readingOffset = container.scrollTop;
+    container.dispatchEvent(new Event('scrollend'));
+    paint();
+    expect(container.scrollHeight).toBeGreaterThan(height);
+    expect(container.scrollTop).toBe(readingOffset);
   });
 
   it('keeps the scroll range fixed during a scrollbar drag and prepares older rows on release', async () => {

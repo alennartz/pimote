@@ -473,9 +473,23 @@
     return !!scrollContainer && !showJumpToLatest && scrollContainer.scrollTop >= -1 && scrollContainer.clientHeight > 0 && savedDisplayEntries.length > 0;
   }
 
+  // Native smooth scrolling can keep targeting the old distance from the top.
+  // Prepending mid-animation then skips the entire new page on the next frame.
+  let scrolling = false;
+  let scrollEndTimer: ReturnType<typeof setTimeout> | undefined;
+
   function onScroll() {
     showJumpToLatest = (scrollContainer?.scrollTop ?? 0) < -1;
     updateStickyTargets();
+    scrolling = true;
+    if (scrollContainer && !('onscrollend' in scrollContainer)) {
+      clearTimeout(scrollEndTimer);
+      scrollEndTimer = setTimeout(resumePaging, 120);
+    }
+  }
+
+  function resumePaging() {
+    scrolling = false;
     scheduleEdgeCheck();
     schedulePreparation();
   }
@@ -542,7 +556,7 @@
   const TRANSCRIPT_PREPARE_ROWS = 40;
   /** Mounted content kept above the reader, about two prepared pages. */
   const TRANSCRIPT_PREPARE_BUFFER_PX = 2400;
-  /** Depth at which the reader has outrun the prepared pages. */
+  /** Depth at which to refill on the next frame rather than waiting for idle. */
   const TRANSCRIPT_EDGE_PX = 600;
   /** Pages mounted at once when a gesture outruns the buffer anyway. One page
    *  clears the edge by far, and stays under a frame's long-task budget. */
@@ -603,7 +617,7 @@
   // In a bottom-origin scroller, scrollTop is zero at the tail and negative above it.
   function nearWindowStart(limit: number): boolean {
     const sc = scrollContainer;
-    return scrollbarPointer === null && !!sc && sc.clientHeight > 0 && windowStart > 0 && sc.scrollHeight - sc.clientHeight + sc.scrollTop <= limit;
+    return !scrolling && scrollbarPointer === null && !!sc && sc.clientHeight > 0 && windowStart > 0 && sc.scrollHeight - sc.clientHeight + sc.scrollTop <= limit;
   }
 
   let prepareScheduled = false;
@@ -670,6 +684,8 @@
   });
 
   function scrollToBottom() {
+    clearTimeout(scrollEndTimer);
+    scrolling = false;
     cancelPreparation();
     windowAnchor = null;
     if (scrollContainer) scrollContainer.scrollTop = 0;
@@ -717,6 +733,7 @@
   }, 15_000);
   onDestroy(() => {
     clearInterval(activityInterval);
+    clearTimeout(scrollEndTimer);
     if (stickyFrame !== null) cancelAnimationFrame(stickyFrame);
     if (edgeFrame !== null) cancelAnimationFrame(edgeFrame);
     cancelPreparation();
@@ -740,7 +757,16 @@
 
 <div class="message-list-wrapper">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus and scroll the transcript.) -->
-  <div class="message-list" role="region" aria-label="Conversation transcript" tabindex="0" bind:this={scrollContainer} onpointerdown={onPointerDown} onscroll={onScroll}>
+  <div
+    class="message-list"
+    role="region"
+    aria-label="Conversation transcript"
+    tabindex="0"
+    bind:this={scrollContainer}
+    onpointerdown={onPointerDown}
+    onscroll={onScroll}
+    onscrollend={resumePaging}
+  >
     <div class="message-list-inner" class:pointer-events-none={readOnly && !source}>
       {#if displayEntries.length === 0 && !session?.isStreaming}
         <div class="empty-state">
