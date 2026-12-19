@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { EffortLevel, ModelInfo, Query, SDKControlInitializeResponse, SDKMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalModelSelection, ExternalPromptCommand } from '@pimote/sdk/pimote';
+import type { SessionConfig } from './options.js';
 
 export interface ClaudeSettings extends Readonly<Pick<ExternalHarnessSession, 'models' | 'thinking' | 'promptCommands'>> {
   receive(message: SDKMessage): void;
@@ -55,18 +56,28 @@ function effortSelection(model: ModelInfo | undefined, effort?: string | null): 
   return current ? { current, available } : undefined;
 }
 
-function promptCommands(commands: Array<SlashCommand>, terminal: Array<string>, advertised?: Array<string>): Array<ExternalPromptCommand> {
+export function changesConversation(command: string): boolean {
+  return /^(clear|reset|new|resume|fork|branch|rewind|continue)$/i.test(command);
+}
+
+function promptCommands(commands: Array<SlashCommand>, terminal: Array<string>, mode: SessionConfig['mode'], advertised?: Array<string>): Array<ExternalPromptCommand> {
   return commands.flatMap(({ name, description, argumentHint, builtin }) => {
-    if (!builtin || !['usage', 'context', 'compact'].includes(name) || terminal.includes(name) || (advertised && !advertised.includes(name))) {
+    const supported = builtin ? ['usage', 'context', 'compact'].includes(name) : mode === 'ambient' && /^[\p{L}\p{N}\p{M}_.:-]+$/u.test(name) && !changesConversation(name);
+    if (!supported || terminal.includes(name) || (advertised && !advertised.includes(name))) {
       return [];
     }
     return [argumentHint ? { name, description, argumentHint } : { name, description }];
   });
 }
 
-export async function createSettings(query: Query, init: SDKControlInitializeResponse, emit: ExternalHarnessOpenOptions['emit']): Promise<ClaudeSettings> {
+export async function createSettings(
+  query: Query,
+  init: SDKControlInitializeResponse,
+  emit: ExternalHarnessOpenOptions['emit'],
+  mode: SessionConfig['mode'],
+): Promise<ClaudeSettings> {
   const available = init.models.map(({ value, displayName }) => ({ id: value, name: displayName }));
-  const state: SettingsState = { commands: init.commands, terminal: [], promptCommands: promptCommands(init.commands, []) };
+  const state: SettingsState = { commands: init.commands, terminal: [], promptCommands: promptCommands(init.commands, [], mode) };
 
   function updateSelection(model: ModelInfo | undefined, thinking: ExternalModelSelection | undefined, notify: boolean) {
     const changed = state.model !== model || state.thinking?.current.id !== thinking?.current.id;
@@ -161,7 +172,7 @@ export async function createSettings(query: Query, init: SDKControlInitializeRes
       } else {
         state.commands = message.commands;
       }
-      const commands = promptCommands(state.commands, state.terminal, message.subtype === 'init' ? message.slash_commands : undefined);
+      const commands = promptCommands(state.commands, state.terminal, mode, message.subtype === 'init' ? message.slash_commands : undefined);
       if (!isDeepStrictEqual(commands, state.promptCommands)) {
         state.promptCommands = commands;
         emit({ type: 'commands_changed' });

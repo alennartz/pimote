@@ -10,7 +10,7 @@ const models = [
 
 async function session(query, commands = []) {
   const events = [];
-  const settings = await createSettings(query, { models, commands }, (event) => events.push(event));
+  const settings = await createSettings(query, { models, commands }, (event) => events.push(event), 'isolated');
   return { settings, events };
 }
 

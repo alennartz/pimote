@@ -9,6 +9,10 @@ import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import { createQueryOptions } from '../dist/options.js';
 import { userMessage } from '../dist/prompt.js';
 
+function isolatedOptions(open, config = {}) {
+  return createQueryOptions(open, { mode: 'isolated', ...config });
+}
+
 const grant = { name: 'pimote', url: 'http://127.0.0.1:1/mcp', headers: [{ name: 'Authorization', value: 'Bearer fake-grant-secret' }] };
 const info = { signal: new AbortController().signal };
 const mcp = { ...info, mcpServer: { name: 'pimote', source: 'dynamic' } };
@@ -41,7 +45,7 @@ function workerTest(name, check, overrides = {}) {
 await workerTest('isolates project settings and grants, reads only bounded workspace instructions', async (open) => {
   const instructions = join(open.cwd, 'AGENTS.md');
   await writeFile(instructions, 'Use strict types.');
-  const options = createQueryOptions(open, { model: 'test-model', maxBudgetUsd: 1.5 });
+  const options = isolatedOptions(open, { model: 'test-model', maxBudgetUsd: 1.5 });
   assert.equal(options.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
   assert.equal(options.env.CLAUDE_CONFIG_DIR, process.env.CLAUDE_CONFIG_DIR);
   assert.equal(options.env.HOME, process.env.HOME);
@@ -62,21 +66,44 @@ await workerTest('isolates project settings and grants, reads only bounded works
   assert.equal(options.persistSession, true);
   assert.equal(options.includePartialMessages, true);
   await writeFile(instructions, 'x'.repeat(100_000));
-  assert.equal(createQueryOptions(open, {}).systemPrompt.append, undefined);
+  assert.equal(isolatedOptions(open).systemPrompt.append, undefined);
   await rm(instructions);
   const outside = join(open.cwd, '..', 'outside');
   await writeFile(outside, 'Not instructions');
   await symlink(outside, instructions);
-  assert.equal(createQueryOptions(open, {}).systemPrompt.append, undefined);
+  assert.equal(isolatedOptions(open).systemPrompt.append, undefined);
 });
 
 await workerTest(
-  'refuses missing API key rather than falling back to login',
+  'explicit key mode refuses missing API key rather than falling back to login',
   (open) => {
-    assert.throws(() => createQueryOptions(open, {}), /API key/);
+    assert.throws(() => isolatedOptions(open), /API key/);
   },
   { ANTHROPIC_API_KEY: '' },
 );
+
+await workerTest('ambient permissions ask once for CLI and third-party tools, and still enforce grant provenance and redaction', async (open) => {
+  const prompts = [];
+  open.requestPermission = async (request) => {
+    prompts.push(request);
+    return prompts.length === 1;
+  };
+  const { canUseTool } = createQueryOptions(open, { mode: 'ambient' });
+  const invoke = (input) => canUseTool('mcp__example__show', input, { ...info, mcpServer: { name: 'example', source: 'plugin' } });
+  assert.deepEqual(await invoke({ id: 12 }), { behavior: 'allow' });
+  assert.equal((await invoke({ id: 12 })).behavior, 'deny');
+  assert.equal((await canUseTool('Skill', { skill: 'sample' }, info)).behavior, 'deny');
+  assert.equal(prompts.length, 3);
+  for (const input of [{ password: 'hidden' }, { data: 'fake-grant-secret' }, { data: 'sk-ant-test' }]) {
+    assert.equal((await invoke(input)).behavior, 'deny');
+  }
+  const fake = { ...info, mcpServer: { name: 'pimote', source: 'project' } };
+  assert.equal((await canUseTool('mcp__pimote__pimote_docs', {}, fake)).behavior, 'deny');
+  assert.equal((await canUseTool('mcp__pimote__unknown', {}, mcp)).behavior, 'deny');
+  const disabled = createQueryOptions(open, { mode: 'ambient', allowBash: false });
+  assert.equal((await disabled.canUseTool('Bash', { command: 'pwd' }, info)).behavior, 'deny');
+  assert.equal(prompts.length, 3);
+});
 
 await workerTest('writes require one fresh, affirmative decision and never display raw tool input', async (open) => {
   const prompts = [];
@@ -85,7 +112,7 @@ await workerTest('writes require one fresh, affirmative decision and never displ
     prompts.push(request);
     return approvals.shift();
   };
-  const { canUseTool, tools } = createQueryOptions(open, {});
+  const { canUseTool, tools } = isolatedOptions(open);
   assert.ok(!tools.includes('Bash'));
   const call = () => canUseTool('Write', { file_path: 'notes.md', content: 'sk-ant-test Bearer fake-grant-secret' }, { ...info, title: 'Authorization: bad' });
   assert.deepEqual(await call(), { behavior: 'allow' });
@@ -106,7 +133,7 @@ await workerTest('writes require one fresh, affirmative decision and never displ
 });
 
 await workerTest('only trusted MCP actions can ask, and delivery cannot follow paths out of the workspace', async (open) => {
-  const { canUseTool } = createQueryOptions(open, {});
+  const { canUseTool } = isolatedOptions(open);
   const send = (path, provenance = mcp) => canUseTool('mcp__pimote__pimote_send_file', { path }, provenance);
   const outside = join(open.cwd, '..', 'outside');
   await writeFile(outside, 'private');
@@ -125,6 +152,10 @@ await workerTest('only trusted MCP actions can ask, and delivery cannot follow p
   assert.equal((await send('notes.md')).behavior, 'allow');
   assert.equal(prompts.length, 1);
   assert.match(prompts[0].details, /notes.md/);
+  const reply = {sessionId: 'target-session', message: 'Two\nlines'};
+  assert.equal((await canUseTool('mcp__pimote__pimote_send_message',reply,mcp)).behavior, 'allow');
+  assert.match(prompts[1].details,/target-session/);
+  assert.ok(prompts[1].details.includes(JSON.stringify(reply.message)));
   const folder = join(open.cwd, 'report');
   await mkdir(folder);
   await symlink(outside, join(folder, 'index.html'));
@@ -143,7 +174,7 @@ await workerTest('opt-in Bash approves exactly one displayed command and refuses
     prompts.push(request);
     return prompts.length === 1;
   };
-  const options = createQueryOptions(open, { allowBash: true });
+  const options = isolatedOptions(open, { allowBash: true });
   const bash = (command, extra = {}) => options.canUseTool('Bash', { command, ...extra }, info);
   assert.ok(options.settings.permissions.ask.includes('Bash'));
   assert.equal(options.sandbox.enabled, true);
@@ -175,7 +206,7 @@ await workerTest('question choices remain ordered, with cancellation and custom 
     assert.ok(options.length > 0);
     return replies.shift();
   };
-  const { canUseTool } = createQueryOptions(open, {});
+  const { canUseTool } = isolatedOptions(open);
   const ask = () => canUseTool('AskUserQuestion', { questions }, info);
   assert.deepEqual((await ask()).updatedInput.answers, { 'Which colors?': 'Red, Blue', 'Which size?': 'Medium' });
   assert.equal((await ask()).behavior, 'deny');

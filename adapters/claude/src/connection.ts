@@ -1,4 +1,5 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, delimiter, isAbsolute, join, relative, sep } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession } from '@pimote/sdk/pimote';
@@ -13,7 +14,7 @@ interface ConnectionState {
 
 interface ConnectionConfig extends ClaudeConfig {
   home: string;
-  apiKey: string;
+  apiKey?: string;
   testBaseUrl?: string;
 }
 
@@ -31,13 +32,57 @@ async function privateDirectory(path: string) {
   return realpath(path);
 }
 
-async function environment(cwd: string, { home, apiKey, testBaseUrl }: ConnectionConfig) {
+// Pass Claude's normal configuration and OS helper context, not Pimote's
+// environment or login tokens. The CLI owns credential lookup.
+function ambientEnvironment() {
+  const names = new Set([
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'PATH',
+    'SHELL',
+    'TMPDIR',
+    'LANG',
+    'TZ',
+    'XDG_CONFIG_HOME',
+    'XDG_DATA_HOME',
+    'XDG_STATE_HOME',
+    'XDG_CACHE_HOME',
+    'XDG_RUNTIME_DIR',
+    'DBUS_SESSION_BUS_ADDRESS',
+    'SSH_AUTH_SOCK',
+    'GPG_TTY',
+    'GNUPGHOME',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'NODE_EXTRA_CA_CERTS',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+    'CLAUDE_CONFIG_DIR',
+    'CLAUDE_SECURESTORAGE_CONFIG_DIR',
+    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+    'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB',
+    'DISABLE_AUTOUPDATER',
+    'DISABLE_TELEMETRY',
+  ]);
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of Object.keys(process.env)) {
+    if (names.has(name.toUpperCase()) || /^(LC_|CLAUDE_CODE_USE_|ANTHROPIC_(?!.*OAUTH))/.test(name)) {
+      env[name] = process.env[name];
+    }
+  }
+  env.HOME ||= homedir();
+  return env;
+}
+
+async function environment(root: string, { apiKey, testBaseUrl }: ConnectionConfig) {
   if (testBaseUrl !== undefined && (apiKey !== 'sk-ant-test' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(testBaseUrl))) {
     throw new Error('Invalid offline endpoint.');
   }
-  const root = await privateDirectory(home);
-  if (contains(cwd, root) || contains(root, cwd)) {
-    throw new Error('Claude Agent state must be outside the workspace.');
+  if (apiKey === undefined) {
+    return ambientEnvironment();
   }
   return {
     HOME: root,
@@ -54,15 +99,23 @@ async function environment(cwd: string, { home, apiKey, testBaseUrl }: Connectio
   };
 }
 
-// Standalone SDK helpers and the CLI must see the same private config directory.
+// Standalone SDK helpers and the CLI must see the same Claude configuration.
 // Never change process.env in the Pimote server or inherit its other credentials.
 export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config: ConnectionConfig): Promise<ExternalHarnessSession> {
   const { externalId, mcpServers, signal } = open;
   signal.throwIfAborted();
   const cwd = await realpath(open.cwd);
-  const env = await environment(cwd, config);
+  const stateDirectory = await privateDirectory(config.home);
+  if (contains(cwd, stateDirectory) || contains(stateDirectory, cwd)) {
+    throw new Error('Claude Agent state must be outside the workspace.');
+  }
+  const env = await environment(stateDirectory, config);
   signal.throwIfAborted();
-  const workerData: Startup = { open: { cwd, externalId, mcpServers }, config: { model: config.model, maxBudgetUsd: config.maxBudgetUsd, allowBash: config.allowBash } };
+  const mode = config.apiKey === undefined ? 'ambient' : 'isolated';
+  const workerData: Startup = {
+    open: { cwd, externalId, mcpServers },
+    config: { stateDirectory, mode, model: config.model, maxBudgetUsd: config.maxBudgetUsd, allowBash: config.allowBash },
+  };
   const worker = new Worker(new URL('./worker.js', import.meta.url), { env, execArgv: [], stdout: true, stderr: true });
   worker.postMessage(workerData);
   worker.stdout.resume();
@@ -118,7 +171,8 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
       : externalId
         ? 'Claude Agent could not reopen this conversation.'
         : 'Claude Agent could not start. Check the adapter configuration and API access.';
-    const hint = !state.opened && config.allowBash ? ' Bash requires a working Claude sandbox. Check its dependencies or disable PIMOTE_CLAUDE_ALLOW_BASH.' : '';
+    const hint =
+      !state.opened && mode === 'isolated' && config.allowBash ? ' Bash requires a working Claude sandbox. Check its dependencies or disable PIMOTE_CLAUDE_ALLOW_BASH.' : '';
     stop(new Error(reason + hint));
     if (state.opened) {
       open.onExit(reason);

@@ -216,7 +216,7 @@ Connect external runtimes to Pimote sessions. The harness owns conversation cont
 
 - `adapters/acp/**` (ACP v1 transport, prompt capabilities, slash-command discovery, model and thinking settings, context usage, and tool events)
 - `adapters/antigravity/**` (Antigravity executable selection and sign-in policy)
-- `adapters/claude/**` (Claude Agent extension, private SDK worker, conversation reservations, permissions, events, model and effort controls, offline CLI tests)
+- `adapters/claude/**` (Claude Agent extension, SDK worker using service-account Claude Code authentication and configuration by default or an isolated API key file and private home, conversation reservations, permissions, commands and skills, events, model and effort controls, offline CLI tests)
 
 ### Android Client
 

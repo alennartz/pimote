@@ -22,11 +22,12 @@ async function isolated(t) {
   return { dir, apiKeyFile, home, options };
 }
 
-await test('registration is opt-in and ignores unrelated provider credentials', () => {
+await test('registers by default and validates explicit overrides without requiring credentials at registration', () => {
   delete process.env.PIMOTE_CLAUDE_API_KEY_FILE;
-  process.env.ANTHROPIC_API_KEY = 'ignored';
-  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'ignored';
-  assert.deepEqual(register(extension), []);
+  assert.equal(register(extension)[0].id, 'claude');
+  assert.equal(register(createClaudeExtension())[0].label, 'Claude Agent');
+  process.env.PIMOTE_CLAUDE_API_KEY_FILE = '';
+  assert.throws(() => register(extension), /absolute/);
   process.env.PIMOTE_CLAUDE_API_KEY_FILE = '/var/lib/demo/api-key';
   process.env.PIMOTE_CLAUDE_ALLOW_BASH = '0';
   process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD = '1';

@@ -20,13 +20,13 @@ function syncDirectory(directory: string): void {
 
 // Claude creates no transcript until the first prompt. Only an unconsumed
 // reservation may use sessionId; a lost transcript must never become a new chat.
-export function reserveConversation(home: string, cwd: string, externalId?: string) {
-  const directory = join(home, '.pimote-sessions');
+export function reserveConversation(stateDirectory: string, binding: string, externalId?: string) {
+  const directory = join(stateDirectory, '.pimote-sessions');
   const id = externalId ?? randomUUID();
   const path = pathFor(directory, id);
   const empty = `${path}.empty`;
   function bind(file: string): void {
-    writeFileSync(file, cwd, { flag: 'wx', mode: 0o600, flush: true });
+    writeFileSync(file, binding, { flag: 'wx', mode: 0o600, flush: true });
     syncDirectory(directory);
   }
   if (externalId === undefined) {
@@ -34,8 +34,8 @@ export function reserveConversation(home: string, cwd: string, externalId?: stri
     bind(empty);
   }
   const isEmpty = existsSync(empty);
-  if (readFileSync(isEmpty ? empty : path, 'utf8') !== cwd) {
-    throw new Error('Claude conversation belongs to another workspace');
+  if (readFileSync(isEmpty ? empty : path, 'utf8') !== binding) {
+    throw new Error('Claude conversation belongs to another workspace or configuration');
   }
   return {
     id,

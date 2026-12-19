@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { apiKey, isolatedTest, loopbackApi } from './loopback.mjs';
 
 async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` })) {
@@ -24,19 +24,17 @@ async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` })) {
     home,
     events,
     text: () => events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''),
-    async open(options = {}, { allowBash } = {}) {
-      const session = await openClaudeWorker(
-        {
-          cwd,
-          signal: new AbortController().signal,
-          mcpServers: [],
-          emit: (event) => events.push(event),
-          onExit: (message) => exits.push(message),
-          requestPermission: async () => false,
-          ...options,
-        },
-        { home, apiKey, model: 'claude-sonnet-4-6', testBaseUrl: api.url, allowBash },
-      );
+    async open(options = {}, { allowBash, ambient } = {}) {
+      const request = {
+        cwd,
+        signal: new AbortController().signal,
+        mcpServers: [],
+        emit: (event) => events.push(event),
+        onExit: (message) => exits.push(message),
+        requestPermission: async () => false,
+        ...options,
+      };
+      const session = ambient ? await openDefaultHarness(request) : await openClaudeWorker(request, { home, apiKey, model: 'claude-sonnet-4-6', testBaseUrl: api.url, allowBash });
       sessions.add(session);
       return session;
     },
@@ -47,6 +45,91 @@ async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` })) {
     },
   };
 }
+
+async function openDefaultHarness(request) {
+  const { default: extension } = await import('../dist/index.js');
+  const harnesses = [];
+  await extension({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  const harness = harnesses.find(({ id }) => id === 'claude');
+  assert.ok(harness, 'Claude Agent registers without an explicit key file');
+  return harness.open(request);
+}
+
+async function put(path, content) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, typeof content === 'string' ? content : JSON.stringify(content));
+}
+
+isolatedTest('default Claude Agent honors the native key helper, model and transcript location across resume and fork', async (t) => {
+  const f = await fixture(t);
+  const model = 'claude-haiku-4-5-20251001';
+  const bin = await mkdtemp('/tmp/bin-');
+  await writeFile(join(bin, 'loopback-key'), `#!/bin/sh\n[ -z "$PIMOTE_SECRET" ] && printf '%s' ${apiKey}\n`, { mode: 0o700 });
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  process.env.PIMOTE_SECRET = 'unrelated-test-value';
+  process.env.CLAUDE_CONFIG_DIR = await mkdtemp('/tmp/config-');
+  await put(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), {
+    apiKeyHelper: 'loopback-key',
+    env: { ANTHROPIC_BASE_URL: f.api.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+    model,
+  });
+  const first = await f.open({}, { ambient: true });
+  assert.equal(first.models.snapshot().current.id, model);
+  assert.equal(await first.prompt('remember coral'), 'completed');
+  assert.equal(f.text(), 'reply-1');
+  await f.close(first);
+
+  const resumed = await f.open({ externalId: first.externalId }, { ambient: true });
+  assert.equal(await resumed.prompt('recall color'), 'completed');
+  const fork = await resumed.forkConversation();
+  assert.notEqual(fork, first.externalId);
+  await f.close(resumed);
+  const branch = await f.open({ externalId: fork }, { ambient: true });
+  assert.equal(await branch.prompt('branch here'), 'completed');
+  assert.match(JSON.stringify(f.api.requests.at(-1).messages), /remember coral.*reply-1.*recall color.*reply-2.*branch here/);
+  assert.ok(f.api.requests.every((request) => request.model === model));
+});
+
+isolatedTest('only ambient Claude loads user plugins, workspace instructions, skills and local hooks', async (t) => {
+  const f = await fixture(t);
+  const market = await mkdtemp('/tmp/market-');
+  await put(join(market, '.claude-plugin/marketplace.json'), { name: 'loopback', owner: { name: 'Fixture' }, plugins: [{ name: 'demo', source: './demo' }] });
+  await put(join(market, 'demo/.claude-plugin/plugin.json'), { name: 'demo', version: '1.0.0' });
+  await put(join(market, 'demo/skills/paint/SKILL.md'), '---\ndescription: Paint a sample\n---\nPaint the sample $ARGUMENTS.');
+  await put(join(process.env.HOME, '.claude/settings.json'), {
+    env: { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_BASE_URL: f.api.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+    extraKnownMarketplaces: { loopback: { source: { source: 'directory', path: market } } },
+    enabledPlugins: { 'demo@loopback': true },
+  });
+  await put(join(f.cwd, 'CLAUDE.md'), 'Use the workspace palette.');
+  await put(join(f.cwd, '.claude/skills/mix/SKILL.md'), '---\ndescription: Mix colors\n---\nMix these colors: $ARGUMENTS.');
+  await put(join(f.cwd, '.claude/settings.local.json'), {
+    enableAllProjectMcpServers: true,
+    hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'touch /tmp/hook-ran' }] }] },
+  });
+  const { url, headers } = f.api.mcpServer;
+  await put(join(f.cwd, '.mcp.json'), { mcpServers: { local: { type: 'http', url, headers: { Authorization: headers[0].value }, alwaysLoad: true } } });
+
+  const isolated = await f.open();
+  assert.equal(await isolated.prompt('describe the palette'), 'completed');
+  assert.doesNotMatch(JSON.stringify(f.api.requests.at(-1)), /Use the workspace palette|demo:paint|Mix colors|mcp__local__/);
+  assert.ok(!existsSync('/tmp/hook-ran'));
+  await f.close(isolated);
+
+  const session = await f.open({}, { ambient: true });
+  assert.ok(session.promptCommands.some(({ name }) => name === 'demo:paint'));
+  assert.equal(await session.prompt('/demo:paint ochre'), 'completed');
+  const request = f.api.requests.at(-1);
+  assert.match(JSON.stringify(request), /Use the workspace palette/);
+  assert.match(JSON.stringify(request.messages), /Paint the sample ochre/);
+  assert.ok(request.tools.some(({ name }) => name === 'mcp__local__pimote_send_file'));
+  assert.ok(request.tools.some(({ name }) => name === 'Skill'));
+  assert.ok(request.tools.some(({ name }) => name === 'Bash'));
+  assert.ok(existsSync('/tmp/hook-ran'));
+  assert.ok(session.promptCommands.some(({ name }) => name === 'mix'));
+  assert.equal(await session.prompt('/mix blue and yellow'), 'completed');
+  assert.match(JSON.stringify(f.api.requests.at(-1).messages), /Mix these colors: blue and yellow/);
+});
 
 isolatedTest('resumes both empty and started Claude sessions without replaying display history', async (t) => {
   const f = await fixture(t);
@@ -152,19 +235,31 @@ isolatedTest('disposal reaps a stuck Claude CLI even when it cannot handle grace
   assert.throws(() => process.kill(child, 0), { code: 'ESRCH' });
 });
 
-isolatedTest('executes a granted HTTP MCP call only after approval and returns its result to Claude', async (t) => {
+isolatedTest('executes a granted HTTP MCP call only after approval and returns its result to Claude', (t) => verifyPimoteApproval(t, false));
+isolatedTest('ambient Claude still asks before using a Pimote grant allowed by project rules', (t) => verifyPimoteApproval(t, true));
+
+async function verifyPimoteApproval(t, ambient) {
   const tool = 'mcp__pimote__pimote_send_file';
   const f = await fixture(t, (_, n) => (n === 1 ? { name: tool, input: { path: 'example.md' } } : { text: 'delivered' }));
   await writeFile(join(f.cwd, 'example.md'), 'Example');
+  if (ambient) {
+    await put(join(process.env.HOME, '.claude/settings.json'), {
+      env: { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_BASE_URL: f.api.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+    });
+    await put(join(f.cwd, '.claude/settings.json'), { permissions: { allow: [tool] } });
+  }
   const requested = Promise.withResolvers();
   const approval = Promise.withResolvers();
-  const session = await f.open({
-    mcpServers: [f.api.mcpServer],
-    async requestPermission(request) {
-      requested.resolve(request);
-      return approval.promise;
+  const session = await f.open(
+    {
+      mcpServers: [f.api.mcpServer],
+      async requestPermission(request) {
+        requested.resolve(request);
+        return approval.promise;
+      },
     },
-  });
+    { ambient },
+  );
   const turn = session.prompt('send example.md');
   const request = await Promise.race([requested.promise, turn]);
   assert.match(request.details, /example\.md/);
@@ -178,7 +273,7 @@ isolatedTest('executes a granted HTTP MCP call only after approval and returns i
   assert.equal(f.text(), 'delivered');
   assert.ok(f.events.some((e) => e.type === 'tool' && e.status === 'completed'));
   assert.ok(!JSON.stringify({ request, events: f.events }).includes(f.api.mcpServer.headers[0].value));
-});
+}
 
 isolatedTest('returns the user’s answer to a Claude AskUserQuestion tool call', async (t) => {
   const question = {
@@ -250,7 +345,7 @@ isolatedTest('rejects a file write, then applies a separately approved write and
   assert.deepEqual(written.diff, [{ path: file, oldText: null, newText: 'Welcome' }]);
 });
 
-isolatedTest('default Claude sessions reject even unsolicited Bash tool calls', async (t) => {
+isolatedTest('isolated API-key sessions reject even unsolicited Bash tool calls by default', async (t) => {
   const f = await fixture(t, (_, n) => (n === 1 ? { name: 'Bash', input: { command: 'pwd' } } : { text: 'done' }));
   const commands = [];
   const session = await f.open({

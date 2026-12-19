@@ -4,6 +4,7 @@ import type { CanUseTool, Options, PermissionResult } from '@anthropic-ai/claude
 import type { ExternalHarnessOpenOptions, ExternalPermissionRequest } from '@pimote/sdk/pimote';
 
 export type ClaudeConfig = { model?: string; maxBudgetUsd?: number; allowBash?: boolean };
+export type SessionConfig = ClaudeConfig & { mode: 'ambient' | 'isolated'; stateDirectory: string };
 
 function workspaceInstructions(cwd: string): string | undefined {
   let fd: number;
@@ -31,6 +32,7 @@ type ToolInput = Parameters<CanUseTool>[1];
 
 const denied: PermissionResult = { behavior: 'deny', message: 'Permission not granted.' };
 const actions = new Map([
+  ['mcp__pimote__pimote_send_message', ['sessionId', 'message']],
   ['mcp__pimote__pimote_send_file', ['path']],
   ['mcp__pimote__pimote_cancel_file_send', ['id']],
   ['mcp__pimote__pimote_static_host', ['slug', 'folder']],
@@ -69,7 +71,7 @@ function deliverable(cwd: string, tool: string, input: ToolInput): boolean {
   return stat.isFile() && stat.nlink === 1;
 }
 
-function permissionRequest(cwd: string, tool: string, input: ToolInput): ExternalPermissionRequest | undefined {
+function permissionRequest(cwd: string, tool: string, input: ToolInput, ambient: boolean): ExternalPermissionRequest | undefined {
   if (tool === 'Bash') {
     const command = input.command;
     if (typeof command !== 'string' || !command.trim() || command.length > 2048 || /[\p{Cc}\p{Cf}]/u.test(command.replaceAll('\n', ''))) {
@@ -94,7 +96,10 @@ function permissionRequest(cwd: string, tool: string, input: ToolInput): Externa
   }
   const fields = actions.get(tool);
   if (!fields) {
-    return;
+    if (!ambient || tool.startsWith('mcp__pimote__') || !/^[\w.:-]{1,200}$/.test(tool)) {
+      return;
+    }
+    return { title: `Claude: ${tool}`, details: JSON.stringify(input, null, 2) };
   }
   const details: Array<string> = [];
   for (const field of fields) {
@@ -107,6 +112,10 @@ function permissionRequest(cwd: string, tool: string, input: ToolInput): Externa
     }
     if (field === 'target' && new URL(String(value)).origin !== String(value).replace(/\/$/, '')) {
       return;
+    }
+    if (field === 'message' && typeof value === 'string') {
+      details.push(`message: ${JSON.stringify(value)}`);
+      continue;
     }
     if (typeof value === 'string' && /[\p{Cc}\p{Cf}]/u.test(value)) {
       return;
@@ -175,10 +184,11 @@ async function askQuestions(open: ExternalHarnessOpenOptions, { questions }: Too
   return { behavior: 'allow', updatedInput: { questions, answers: Object.fromEntries(answers) } };
 }
 
-function permissionHandler(open: ExternalHarnessOpenOptions, apiKey: string, allowBash: boolean): CanUseTool {
-  const secrets = [apiKey, ...open.mcpServers.flatMap((server) => server.headers.map(({ value }) => value.replace(/^Bearer\s+/i, '')))];
+function permissionHandler(open: ExternalHarnessOpenOptions, ambient: boolean, allowBash: boolean): CanUseTool {
+  const secrets = [process.env.ANTHROPIC_API_KEY, ...open.mcpServers.flatMap((server) => server.headers.map(({ value }) => value.replace(/^Bearer\s+/i, '')))];
   const sensitive = (text: string) =>
-    /authorization\s*:|\bbearer\s+|\bsk-ant-|:\/\/[^/\s]+@|(?:token|password|api[_-]?key|secret)\s*[:=]/i.test(text) || secrets.some((secret) => secret && text.includes(secret));
+    /authorization["']?\s*:|\bbearer\s+|\bsk-ant-|:\/\/[^/\s]+@|(?:token|password|api[_-]?key|secret)["']?\s*[:=]|\p{Cf}/iu.test(text) ||
+    secrets.some((secret) => secret && text.includes(secret));
   return async (tool, input, { signal, mcpServer, matchedAskRule }) => {
     try {
       signal.throwIfAborted();
@@ -191,7 +201,7 @@ function permissionHandler(open: ExternalHarnessOpenOptions, apiKey: string, all
         }
         return await askQuestions(open, input, signal);
       }
-      if (tool.startsWith('mcp__')) {
+      if (tool.startsWith('mcp__pimote__') || mcpServer?.name === 'pimote') {
         if (mcpServer?.source !== 'dynamic' || mcpServer.name !== 'pimote' || !open.mcpServers.some(({ name }) => name === mcpServer.name)) {
           return denied;
         }
@@ -199,7 +209,7 @@ function permissionHandler(open: ExternalHarnessOpenOptions, apiKey: string, all
           return { behavior: 'allow' };
         }
       }
-      const request = permissionRequest(open.cwd, tool, input);
+      const request = permissionRequest(open.cwd, tool, input, ambient);
       if (!request || (request.details && (request.details.length > 4096 || sensitive(request.details))) || !deliverable(open.cwd, tool, input)) {
         return denied;
       }
@@ -211,16 +221,12 @@ function permissionHandler(open: ExternalHarnessOpenOptions, apiKey: string, all
   };
 }
 
-export function createQueryOptions(open: ExternalHarnessOpenOptions, config: ClaudeConfig): Options {
+function isolatedOptions(open: ExternalHarnessOpenOptions, allowBash: boolean): Options {
   const { HOME, CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, PATH, TMPDIR, LANG } = process.env;
   if (!HOME || !CLAUDE_CONFIG_DIR || !ANTHROPIC_API_KEY?.trim()) {
     throw new Error('Claude requires a private home, configuration directory and API key');
   }
-  const allowBash = config.allowBash === true;
   return {
-    cwd: open.cwd,
-    model: config.model,
-    maxBudgetUsd: config.maxBudgetUsd,
     env: {
       HOME,
       CLAUDE_CONFIG_DIR,
@@ -239,14 +245,8 @@ export function createQueryOptions(open: ExternalHarnessOpenOptions, config: Cla
       DISABLE_LOGIN_COMMAND: '1',
       DISABLE_LOGOUT_COMMAND: '1',
     },
-    systemPrompt: { type: 'preset', preset: 'claude_code', append: workspaceInstructions(open.cwd), snapshot: false },
-    persistSession: true,
-    includePartialMessages: true,
-    promptSuggestions: false,
-    agentProgressSummaries: false,
     settingSources: [],
     skills: [],
-    settingsDelivery: 'initialize',
     sandbox: allowBash
       ? {
           enabled: true,
@@ -276,6 +276,33 @@ export function createQueryOptions(open: ExternalHarnessOpenOptions, config: Cla
       },
     },
     strictMcpConfig: true,
+    tools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', ...(open.askQuestion ? ['AskUserQuestion'] : []), ...(allowBash ? ['Bash'] : [])],
+    disallowedTools: ['PowerShell', 'Agent', 'Skill', 'Workflow', ...(allowBash ? [] : ['Bash'])],
+  };
+}
+
+export function createQueryOptions(open: ExternalHarnessOpenOptions, config: SessionConfig): Options {
+  const ambient = config.mode === 'ambient';
+  const allowBash = config.allowBash ?? ambient;
+  // In ambient mode let the bundled CLI discover settings, plugins, skills and
+  // MCP servers through its normal loaders. Only Pimote grants need extra rules.
+  const profile: Options = ambient
+    ? {
+        settings: { permissions: { ask: [...actions.keys()] } },
+        disallowedTools: allowBash ? undefined : ['Bash'],
+      }
+    : isolatedOptions(open, allowBash);
+  return {
+    ...profile,
+    cwd: open.cwd,
+    model: config.model,
+    maxBudgetUsd: config.maxBudgetUsd,
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: workspaceInstructions(open.cwd), snapshot: false },
+    persistSession: true,
+    includePartialMessages: true,
+    promptSuggestions: false,
+    agentProgressSummaries: false,
+    settingsDelivery: 'initialize',
     mcpServersDelivery: 'initialize',
     mcpServers: Object.fromEntries(
       open.mcpServers.map(({ name, url, headers }) => [
@@ -288,10 +315,8 @@ export function createQueryOptions(open: ExternalHarnessOpenOptions, config: Cla
         },
       ]),
     ),
-    tools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', ...(open.askQuestion ? ['AskUserQuestion'] : []), ...(allowBash ? ['Bash'] : [])],
-    disallowedTools: ['PowerShell', 'Agent', 'Skill', 'Workflow', ...(allowBash ? [] : ['Bash'])],
     permissionMode: 'default',
     allowDangerouslySkipPermissions: false,
-    canUseTool: permissionHandler(open, ANTHROPIC_API_KEY, allowBash),
+    canUseTool: permissionHandler(open, ambient, allowBash),
   };
 }

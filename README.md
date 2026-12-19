@@ -63,6 +63,11 @@ The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, r
 
 [Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto.
 
+Pi is the default harness. Install an [external harness adapter](packages/sdk/docs/external-harnesses.md) to add another choice to the normal session picker. This repository includes two optional adapters for the web client:
+
+- [Antigravity](docs/shipped/antigravity.md) uses ACP.
+- [Claude Agent](docs/shipped/claude.md) uses Anthropic’s Agent SDK. Once installed, it defaults to the Pimote service account’s Claude Code authentication, settings, plugins and skills, not Pi’s `/login`. Use only trusted workspaces: hooks can run as that account. Set `PIMOTE_CLAUDE_API_KEY_FILE` for isolated Console API key mode instead. See the [adapter setup guide](adapters/claude/README.md) for installation, credential use and permissions.
+
 ## Pi documentation
 
 Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instructions, skills, extensions, and tools, see the [Pi documentation](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs) or [Pi source repository](https://github.com/earendil-works/pi). This README covers Pimote-specific setup, configuration, workspace behavior, and UI workflows.

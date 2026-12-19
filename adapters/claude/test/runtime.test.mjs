@@ -70,7 +70,7 @@ function harness(t) {
       };
     },
   };
-  function open(overrides = {}) {
+  function open(overrides = {}, mode = 'isolated') {
     const options = {
       cwd,
       signal: new AbortController().signal,
@@ -79,7 +79,7 @@ function harness(t) {
       onExit: (reason) => exits.push(reason),
       ...overrides,
     };
-    return openClaudeSession(options, {}, sdk);
+    return openClaudeSession(options, { stateDirectory: home, mode }, sdk);
   }
   return { open, sdk, cwd, home, queries, events, exits, forks };
 }
@@ -103,6 +103,32 @@ void test('refuses to open before sending any input if the CLI cannot confirm fi
   }
   assert.deepEqual(events, []);
   assert.deepEqual(exits, []);
+});
+
+void test('ambient sessions leave auth to the CLI, never reopening an isolated conversation or dispatching identity changes', async (t) => {
+  const { open, sdk, queries } = harness(t);
+  const isolated = await open();
+  await isolated.dispose();
+  await assert.rejects(open({ externalId: isolated.externalId }, 'ambient'));
+  sdk.initialize = async () => ({
+    ...init,
+    account: { apiKeySource: 'apiKeyHelper' },
+    commands: ['plugin:review', 'clear', 'resume'].map((name) => ({ name, description: 'A local command' })),
+  });
+  const session = await open({}, 'ambient');
+  assert.deepEqual(
+    session.promptCommands.map(({ name }) => name),
+    ['plugin:review'],
+  );
+  await assert.rejects(session.prompt('/resume'));
+  const pending = session.prompt('/plugin:review xyz');
+  const stream = queries.at(-1);
+  const message = await stream.next();
+  assert.ok(!message.client_composed);
+  stream.send({ type: 'system', subtype: 'init', apiKeySource: 'apiKeyHelper', slash_commands: ['plugin:review'] });
+  stream.finish(message.uuid);
+  assert.equal(await pending, 'completed');
+  await session.dispose();
 });
 
 void test('a different credential source at turn start closes the session without publishing output', async (t) => {

@@ -7,11 +7,11 @@ import type {
   ExternalQuestion,
   ExternalTurnOutcome,
 } from '@pimote/sdk/pimote';
-import type { ClaudeConfig } from './options.js';
+import type { SessionConfig } from './options.js';
 
 export interface Startup {
   open: Pick<ExternalHarnessOpenOptions, 'cwd' | 'externalId' | 'mcpServers'>;
-  config: ClaudeConfig;
+  config: SessionConfig;
 }
 
 export type Action =

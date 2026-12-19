@@ -6,10 +6,10 @@ import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { ClaudeTurn } from './events.js';
 import { createQueryOptions } from './options.js';
-import type { ClaudeConfig } from './options.js';
+import type { SessionConfig } from './options.js';
 import { userMessage } from './prompt.js';
 import { reserveConversation } from './reservation.js';
-import { createSettings } from './settings.js';
+import { changesConversation, createSettings } from './settings.js';
 import type { ClaudeSettings } from './settings.js';
 
 interface SessionState {
@@ -48,7 +48,7 @@ async function bounded<T>(operation: Promise<T>, ms: number, signal?: AbortSigna
 
 const native = { query, forkSession, getSessionInfo, createQueryOptions };
 
-export async function openClaudeSession(open: ExternalHarnessOpenOptions, config: ClaudeConfig, sdk = native): Promise<ExternalHarnessSession> {
+export async function openClaudeSession(open: ExternalHarnessOpenOptions, config: SessionConfig, sdk = native): Promise<ExternalHarnessSession> {
   try {
     open.signal.throwIfAborted();
     return await connect({ ...open, cwd: realpathSync(open.cwd) }, config, sdk);
@@ -57,14 +57,12 @@ export async function openClaudeSession(open: ExternalHarnessOpenOptions, config
   }
 }
 
-async function connect(open: ExternalHarnessOpenOptions, config: ClaudeConfig, sdk: typeof native): Promise<ExternalHarnessSession> {
+async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, sdk: typeof native): Promise<ExternalHarnessSession> {
   const { cwd } = open;
   const options = sdk.createQueryOptions(open, config);
-  const home = options.env?.HOME;
-  if (!home) {
-    throw new Error('Missing private Claude home');
-  }
-  const conversation = reserveConversation(home, cwd, open.externalId);
+  const ambient = config.mode === 'ambient';
+  const binding = ambient ? JSON.stringify([cwd, process.env.HOME, process.env.CLAUDE_CONFIG_DIR]) : cwd;
+  const conversation = reserveConversation(config.stateDirectory, binding, open.externalId);
   const { readable, writable } = new TransformStream<SDKUserMessage, SDKUserMessage>();
   const input = writable.getWriter();
   const session = sdk.query({
@@ -128,7 +126,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: ClaudeConfig, s
       return;
     }
     const initializing = message.type === 'system' && message.subtype === 'init';
-    if (message.type === 'conversation_reset' || (message.session_id && message.session_id !== id) || (initializing && message.apiKeySource !== 'ANTHROPIC_API_KEY')) {
+    if (message.type === 'conversation_reset' || (message.session_id && message.session_id !== id) || (!ambient && initializing && message.apiKeySource !== 'ANTHROPIC_API_KEY')) {
       fail();
       return;
     }
@@ -188,23 +186,29 @@ async function connect(open: ExternalHarnessOpenOptions, config: ClaudeConfig, s
     // The per-turn system/init arrives only after the CLI has accepted the prompt.
     const { account } = init;
     if (
-      account?.apiProvider !== 'firstParty' ||
-      account.apiKeySource !== 'ANTHROPIC_API_KEY' ||
-      account.tokenSource !== 'none' ||
-      account.subscriptionType !== undefined ||
-      account.email !== undefined ||
-      account.organization !== undefined
+      !ambient &&
+      (account?.apiProvider !== 'firstParty' ||
+        account.apiKeySource !== 'ANTHROPIC_API_KEY' ||
+        account.tokenSource !== 'none' ||
+        account.subscriptionType !== undefined ||
+        account.email !== undefined ||
+        account.organization !== undefined)
     ) {
       throw new Error('Claude did not confirm API-key-only access');
     }
     if (!conversation.empty) {
       state.title = await title().catch(() => undefined);
     }
-    return createSettings(session, init, (event) => {
-      if (!lifetime.signal.aborted) {
-        open.emit(event);
-      }
-    });
+    return createSettings(
+      session,
+      init,
+      (event) => {
+        if (!lifetime.signal.aborted) {
+          open.emit(event);
+        }
+      },
+      config.mode,
+    );
   }
   try {
     open.signal.throwIfAborted();
@@ -254,7 +258,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: ClaudeConfig, s
       const message = userMessage(id, uuid, text, images, context);
       const command = /^\s*\/(\S*)/.exec(text)?.[1];
       if (!context?.length && command !== undefined) {
-        if (/^(clear|reset|new)$/i.test(command)) {
+        if (changesConversation(command)) {
           throw new Error('Cannot reset a Claude conversation');
         }
         if (!settings.promptCommands?.some(({ name }) => name === command)) {
