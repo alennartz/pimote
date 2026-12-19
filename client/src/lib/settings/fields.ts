@@ -1,5 +1,4 @@
 import AudioLines from '@lucide/svelte/icons/audio-lines';
-import Bell from '@lucide/svelte/icons/bell';
 import Boxes from '@lucide/svelte/icons/boxes';
 import Brain from '@lucide/svelte/icons/brain';
 import Cable from '@lucide/svelte/icons/cable';
@@ -9,9 +8,7 @@ import Globe from '@lucide/svelte/icons/globe';
 import Image from '@lucide/svelte/icons/image';
 import Keyboard from '@lucide/svelte/icons/keyboard';
 import MessagesSquare from '@lucide/svelte/icons/messages-square';
-import Monitor from '@lucide/svelte/icons/monitor';
 import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
-import RotateCw from '@lucide/svelte/icons/rotate-cw';
 import Server from '@lucide/svelte/icons/server';
 import Terminal from '@lucide/svelte/icons/terminal';
 import Wrench from '@lucide/svelte/icons/wrench';
@@ -146,11 +143,6 @@ const delivery: Array<[string, string]> = [
   ['one-at-a-time', 'One at a time'],
   ['all', 'All at once'],
 ];
-const detection: Array<[Scalar, string]> = [
-  ['auto', 'Automatic'],
-  [true, 'On'],
-  [false, 'Off'],
-];
 
 const pi: Array<Section> = [
   {
@@ -173,8 +165,6 @@ const pi: Array<Section> = [
         ['streaming', 'During runs'],
         ['idle', 'During and between runs'],
       ]),
-      toggle('hideThinkingBlock', 'Hide thinking blocks', 'Hide reasoning in the Pi transcript.', false),
-      list('enabledModels', 'Enabled models', 'Patterns for startup and model cycling. By default all available models are included.', 'pattern', 'provider/model-*'),
     ],
   },
   {
@@ -183,24 +173,6 @@ const pi: Array<Section> = [
     fields: [
       choice('steeringMode', 'Steering messages', 'Delivery of queued messages during a turn.', 'one-at-a-time', delivery),
       choice('followUpMode', 'Follow-up messages', 'Delivery of queued messages after a turn.', 'one-at-a-time', delivery),
-      choice('defaultProjectTrust', 'Project trust', 'Whether to load project resources when no decision has been saved.', 'ask', [
-        ['ask', 'Ask first'],
-        ['always', 'Always trust'],
-        ['never', 'Never trust'],
-      ]),
-      choice('doubleEscapeAction', 'Double Escape', 'Action in an empty Pi editor.', 'tree', [
-        ['tree', 'Open tree'],
-        ['fork', 'Fork'],
-        ['none', 'Do nothing'],
-      ]),
-      choice('treeFilterMode', 'Tree filter', 'Initial view when opening /tree.', 'default', [
-        ['default', 'Default'],
-        ['no-tools', 'Hide tools'],
-        ['user-only', 'User messages'],
-        ['labeled-only', 'Labeled only'],
-        ['all', 'Everything'],
-      ]),
-      text('externalEditor', 'External editor', 'Command for the external editor shortcut.', '$VISUAL or $EDITOR'),
     ],
   },
   {
@@ -211,20 +183,12 @@ const pi: Array<Section> = [
       amount('compaction.reserveTokens', 'Context reserve', 'Compact when fewer tokens remain.', 16_384, 'tokens'),
       amount('compaction.keepRecentTokens', 'Recent context', 'Keep this much recent history unsummarized.', 20_000, 'tokens'),
       amount('branchSummary.reserveTokens', 'Branch summary reserve', 'Space for the prompt and response when summarizing a branch.', 16_384, 'tokens'),
-      toggle('branchSummary.skipPrompt', 'Skip branch prompt', 'Switch branches without asking for a summary.', false),
-      choice('sessionShareDestination', 'Share destination', 'Where Pi sends transcripts shared with /share.', 'auto', [
-        ['auto', 'Automatic'],
-        ['gist', 'GitHub Gist'],
-        ['radius', 'Radius'],
-      ]),
-      text('sessionDir', 'Session directory', 'Where Pi stores session history.', 'Agent session directory'),
     ],
   },
   {
     title: 'Tools & resources',
     icon: Wrench,
     fields: [
-      toggle('enableSkillCommands', 'Skill commands', 'Make skills available as /skill:name commands.', true),
       choice('codemode.mode', 'Codemode', 'How tools are presented to the model.', 'on', [
         ['on', 'Alongside tools'],
         ['only', 'Codemode only'],
@@ -235,7 +199,6 @@ const pi: Array<Section> = [
       list('extensions', 'Extensions', 'Trusted files and directories to load.', 'extension', '~/pi-tools/notes.ts'),
       list('skills', 'Skills', 'Additional skill paths and patterns.', 'path', 'skills/*'),
       list('prompts', 'Prompt templates', 'Additional template paths and patterns.', 'path', 'prompts/*'),
-      list('themes', 'Theme files', 'Additional Pi terminal themes.', 'path', 'themes/*'),
     ],
   },
   {
@@ -248,7 +211,6 @@ const pi: Array<Section> = [
         ['websocket', 'WebSocket'],
         ['websocket-cached', 'Cached WebSocket'],
       ]),
-      text('httpProxy', 'HTTP proxy', 'Proxy for Pi HTTP and HTTPS requests.', 'http://…'),
       amount('httpIdleTimeoutMs', 'HTTP idle timeout', 'Time to wait for response data. Zero disables the timeout.', 300_000, 'ms'),
       amount('websocketConnectTimeoutMs', 'WebSocket timeout', 'Time to connect. Zero disables the timeout.', 15_000, 'ms'),
       toggle('retry.enabled', 'Automatic retries', 'Retry transient failures at the agent level.', true),
@@ -268,67 +230,11 @@ const pi: Array<Section> = [
     ),
   },
   {
-    title: 'Terminal',
-    icon: Monitor,
-    fields: [
-      text('theme', 'Terminal theme', 'Built-in or custom Pi theme. Does not change Pimote.', 'system'),
-      choice('tuiMode', 'Terminal mode', 'Layout of the Pi terminal interface.', 'fullscreen', [
-        ['fullscreen', 'Fullscreen'],
-        ['regular', 'Regular'],
-      ]),
-      choice('quietStartup', 'Startup output', 'What to show when Pi launches.', false, [
-        [false, 'Full'],
-        ['header', 'Header only'],
-        [true, 'Quiet'],
-      ]),
-      choice('fullscreenExitOutput', 'Exit output', 'What remains after leaving fullscreen.', 'transcript', [
-        ['transcript', 'Transcript'],
-        ['resume-hint', 'Resume hint'],
-      ]),
-      choice('fullscreenScrollbar', 'Scrollbar', 'Show the fullscreen transcript scrollbar.', 'auto', [
-        ['auto', 'Automatic'],
-        ['always', 'Always'],
-        ['hidden', 'Hidden'],
-      ]),
-      toggle('fullscreenCopyOnSelect', 'Copy on select', 'Copy selected text in fullscreen.', true),
-      amount('fullscreenWheelScrollLines', 'Wheel scroll', 'Lines per scroll event in fullscreen.', 'Automatic', 'lines', 1, 100),
-      choice('editorPaddingX', 'Editor padding', 'Horizontal spacing in terminal cells.', 0, [
-        [0, 'None'],
-        [1, '1 cell'],
-        [2, '2 cells'],
-        [3, '3 cells'],
-      ]),
-      choice('outputPad', 'Transcript padding', 'Horizontal spacing around messages and tool results.', 1, [
-        [0, 'None'],
-        [1, '1 cell'],
-      ]),
-      amount('autocompleteMaxVisible', 'Autocomplete results', 'Maximum number of visible suggestions.', 5, undefined, 3, 20),
-      toggle('showHardwareCursor', 'Hardware cursor', 'Use the terminal cursor instead of drawing one.', false),
-      toggle('terminal.clearOnShrink', 'Clear empty rows', 'Clear unused rows when the display shrinks.', false),
-      toggle('terminal.showTerminalProgress', 'Terminal progress', 'Show progress in the terminal tab.', false),
-      choice('terminal.hyperlinks', 'Hyperlinks', 'Override terminal link detection.', 'auto', detection),
-      choice('terminal.trueColor', 'True color', 'Override 24-bit color detection.', 'auto', detection),
-      choice('markdown.mermaid', 'Mermaid diagrams', 'When to render diagrams in Markdown.', 'streaming', [
-        ['off', 'Off'],
-        ['final', 'When complete'],
-        ['streaming', 'While streaming'],
-      ]),
-    ],
-  },
-  {
     title: 'Images',
     icon: Image,
     fields: [
       toggle('images.autoResize', 'Resize images', 'Limit images to 2000 × 2000 pixels before sending.', true),
       toggle('images.blockImages', 'Block images', 'Prevent sending images to models.', false),
-      toggle('terminal.showImages', 'Show inline images', 'Display images in supported terminals.', true),
-      choice('terminal.images', 'Image protocol', 'Override terminal image detection.', 'auto', [
-        ['auto', 'Automatic'],
-        ['kitty', 'Kitty'],
-        ['iterm2', 'iTerm2'],
-        [false, 'Off'],
-      ]),
-      amount('terminal.imageWidthCells', 'Image width', 'Preferred terminal image width.', 60, 'cells', 1),
     ],
   },
   {
@@ -338,26 +244,6 @@ const pi: Array<Section> = [
       text('shellPath', 'Shell path', 'Executable for shell commands.', 'Platform default'),
       text('shellCommandPrefix', 'Command prefix', 'Prepend this text to each shell command.'),
       list('npmCommand', 'Package command', 'Executable followed by one argument per entry.', 'entry', 'npm'),
-      list('selfUpdateCommand', 'Update command', 'Executable and arguments for pi update.', 'entry', 'Command or argument'),
-    ],
-  },
-  {
-    title: 'Notices',
-    icon: Bell,
-    fields: [
-      toggle('notices.cacheMisses', 'Cache misses', 'Notify when a large part of a prompt is billed again.', false),
-      toggle('notices.cacheWarming', 'Cache warming costs', 'Show the cost of keeping prompt caches warm.', false),
-      toggle('notices.compactionCosts', 'Compaction costs', 'Show costs of compactions and branch summaries.', false),
-      toggle('notices.reasoningDrops', 'Dropped reasoning', 'Notify when a provider drops reasoning from a request.', false),
-      toggle('warnings.anthropicExtraUsage', 'Anthropic extra usage', 'Warn when a subscription may incur additional charges.', true),
-    ],
-  },
-  {
-    title: 'Updates & privacy',
-    icon: RotateCw,
-    fields: [
-      toggle('collapseChangelog', 'Condensed changelog', 'Show shorter release notes after updating Pi.', false),
-      toggle('enableAnalytics', 'Share analytics', 'Opt in to Pi analytics during first-run setup.', false),
     ],
   },
 ];

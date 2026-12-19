@@ -197,8 +197,7 @@ describe('Settings dialog rendering', () => {
     await tick();
     expect(control('Default provider').value).toBe('local');
     await choose('Thinking level', 'Extra high');
-    await choose('Startup output', 'Quiet');
-    await choose('Transcript padding', 'None');
+    await choose('Steering messages', 'All at once');
     control('Automatic compaction').click();
     await fill('Context reserve', '32000');
     button('Save').click();
@@ -207,10 +206,25 @@ describe('Settings dialog rendering', () => {
       defaultProvider: 'local',
       defaultModel: 'v1',
       defaultThinkingLevel: 'xhigh',
-      quietStartup: true,
-      outputPad: 0,
+      steeringMode: 'all',
       compaction: { enabled: false, reserveTokens: 32_000 },
     });
+  });
+
+  it('keeps Pi terminal preferences out of Configuration and preserves them on save', async () => {
+    const preferences = { tuiMode: 'regular', hideThinkingBlock: true, terminal: { showImages: false } };
+    const disk = new Map([['/agent/settings.json', JSON.stringify(preferences)]]);
+    const store = await render('desktop', null, builtIns, disk);
+    await store.loadManifest();
+    await tick();
+    expect(document.body.textContent).not.toContain('Terminal mode');
+    expect(document.body.textContent).not.toContain('Hide thinking blocks');
+    expect(document.body.textContent).not.toContain('Show inline images');
+    control('Resize images').click();
+    await tick();
+    button('Save').click();
+    await tick();
+    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ ...preferences, images: { autoResize: false } });
   });
 
   it('keeps a malformed file in JSON and leaves custom Pi values alone when the form is used', async () => {
