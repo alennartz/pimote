@@ -39,7 +39,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pimote.android.car.DriveSheet
 import com.pimote.android.car.driveLauncher
 import com.pimote.android.settings.Settings
-import com.pimote.android.ui.contacts.ContactsScreen
 import com.pimote.android.ui.setup.PhoneMenu
 import com.pimote.android.ui.theme.PhoneTheme
 import com.pimote.android.ui.theme.PimoteTheme
@@ -213,12 +212,11 @@ class MainActivity : ComponentActivity() {
                     if (slow && launch != WebLaunch.Launched) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     return@Box
                 }
-                if (contacts && current?.hasRequiredGrant(grants) == true) {
-                    ContactsScreen(app, onOpenDrive = { drive = true }, onBack = { contacts = false })
-                    BackHandler { contacts = false }
-                } else if (loaded && !coldDrive) {
+                if (loaded && !coldDrive) {
                     PhoneMenu(
                         app = app,
+                        callsOpen = contacts && current?.hasRequiredGrant(grants) == true,
+                        closeCalls = { contacts = false },
                         signIn = signIn,
                         onOpen = { server -> openWeb(server.home()) },
                         onDrive = { drive = true; requestCallPermissions() },

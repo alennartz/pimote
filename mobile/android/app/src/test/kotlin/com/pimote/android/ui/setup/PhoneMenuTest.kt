@@ -3,6 +3,7 @@ package com.pimote.android.ui.setup
 import android.content.Intent
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.pimote.android.app.MainActivity
@@ -49,7 +50,12 @@ class PhoneMenuTest {
             compose.onNodeWithText("Notifications").assertExists()
             back()
 
-            compose.onNodeWithText("Server").performClick()
+            compose.onNodeWithContentDescription("Settings").performClick()
+            compose.onNodeWithText("Profile").performClick()
+            compose.onNodeWithText("Open in browser").assertExists()
+            back()
+            back()
+            compose.onNodeWithText("Default profile").performClick()
             compose.onNodeWithText("Work").performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Return to Pimote").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(work.id, settings.current.value?.id)

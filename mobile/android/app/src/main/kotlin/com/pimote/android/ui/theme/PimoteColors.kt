@@ -8,6 +8,8 @@ import com.pimote.android.theme.UiTheme
 
 @Immutable
 class PimoteColors(theme: UiTheme) {
+    val dark = theme.dark
+    val themeName = theme.id.substringAfter('/').split('-').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
     val void = Color(theme.color("background"))
     val surface = Color(theme.color("card-surface"))
     val surfacePlus = Color(theme.color("secondary-surface"))
@@ -27,6 +29,4 @@ class PimoteColors(theme: UiTheme) {
     val destructive = Color(theme.color("destructive"))
     val onDestructive = if (destructive.luminance() > 0.179f) Color.Black else Color.White
     val idle = inkSecondary
-    val avatar = Color(theme.color("avatar-bg"))
-    val avatarInk = Color(theme.color("avatar-fg"))
 }

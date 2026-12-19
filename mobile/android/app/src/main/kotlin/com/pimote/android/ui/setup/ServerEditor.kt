@@ -141,11 +141,8 @@ internal fun ServerEditor(
     }
     MenuGroup("Calls and alerts") {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
-                FilterChip(selected = !draft.oauth, enabled = enabled, label = { Text("Network") },
-                    onClick = { changeCredentials(draft.copy(oauth = false)) })
-                FilterChip(selected = draft.oauth, enabled = enabled, label = { Text("Browser sign-in") },
-                    onClick = { changeCredentials(draft.copy(oauth = true)) })
+            ChoiceBar("Network", "Browser sign-in", draft.oauth, enabled) {
+                changeCredentials(draft.copy(oauth = it))
             }
             Hint(if (draft.oauth) "Sign in through your browser with a proxy that supports OAuth."
                 else "Use Network for a VPN or trusted network. Other servers may require sign-in.")

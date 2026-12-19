@@ -14,6 +14,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import com.pimote.android.R
 
 private val LocalPimoteColors = staticCompositionLocalOf<PimoteColors> {
@@ -36,7 +38,12 @@ object PimoteTheme {
         @Composable get() = LocalPimoteSpacing.current
 }
 
-private val InterFamily = FontFamily(Font(R.font.inter_variable))
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val InterFamily = FontFamily(
+    Font(R.font.inter_variable),
+    Font(R.font.inter_variable, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.inter_variable, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+)
 private val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrainsmono_variable))
 
 private val PimoteTypographyInstance = defaultPimoteTypography(

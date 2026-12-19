@@ -45,7 +45,7 @@ Install the phone APK with the same signing key as Pimote Calls to keep its save
 
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Launch Pimote to open the selected site. Use Android Back through the page history to reach the phone menu. Choose **Return to Pimote** to reopen the site, or use Back again to exit. If site verification fails, choose **Menu** or **Open in browser**.
-3. Choose **Server** to switch the phone, watch and Android Auto together. Use **Settings** to add, edit or remove servers. Removing a server does not sign you out of the browser or delete drafts there. If you remove the selected server, choose another before using the car or watch.
+3. Tap the current name under **Server** to switch the phone, watch and Android Auto together. Tap the gear for **Settings**. Choose **Server** there to edit or remove the current server, or **Add server** for a new connection. Removing a server does not sign you out of the browser or delete drafts there. If you remove the selected server, choose another before using the car or watch.
 4. Choose **Calls** to search for a session or workspace and start a native Telecom call. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. An active call stays on the original server until it ends. The call button inside a web session uses browser voice instead.
 5. In the phone menu, choose **Settings** and enable **Notifications** per server. Grant Android notification access and check the status. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server and session without changing the selection for the car or watch. Open Pimote on the watch and allow notifications. If you get duplicates, turn off notifications for this site in Chrome on the phone. Leave notifications enabled for the native app. The native app cannot see which browser page you are reading. Resolved alerts may remain until the next native sync.
 
@@ -58,7 +58,7 @@ For local testing only, run `mobile/android/tools/android-debug-assetlinks` afte
 ### Sign in for calls, alerts and Wear OS
 
 - **Network**: if the network admits the clients already, no additional login is required. The watch needs network access too.
-- **Browser sign-in**: choose this when adding a server, or tap **Sign in** on a saved server. Authorize Pimote in the system browser. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
+- **Browser sign-in**: choose this when adding a server, or tap **Sign in** in Settings. Choose **Profile** for browser and sign-out options. Authorize Pimote in the system browser. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
 - **Voice settings**: if signaling uses another hostname, enter its trusted HTTPS origin here. Only approve a destination in the same authentication application: it receives your credentials.
 
 For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted Access application. Allow both exact callback URLs in addition to any existing clients:
@@ -83,7 +83,7 @@ make android-gradle ARGS=":wear:assembleDebug"
 adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
 ```
 
-Open **Pimote** on the watch. The phone supplies the server and profile. If needed, choose **Settings → Sync watch** in the phone menu. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
+Open **Pimote** on the watch. The phone supplies the server and profile. If needed, choose **Settings → Watch → Sync again** in the phone menu. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
 - The selected server’s questions and completions get a local notification on each device once the watch is signed in and allowed to post notifications. The phone sends a short preview and session reference over the Wear Data Layer and suppresses Android’s mirrored copy. No browser or OAuth credentials are sent. If you declined the watch prompt, enable notifications for Pimote in watch settings and reopen the app.
@@ -166,7 +166,7 @@ without rewriting your configuration.
 
 ## Android Auto
 
-**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, use Back to reach the menu and choose **Server**. Grant Microphone and Nearby devices access.
+**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, use Back to reach the menu and tap the name under **Server**. Grant Microphone and Nearby devices access.
 
 ### Start on the phone
 

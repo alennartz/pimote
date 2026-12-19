@@ -16,17 +16,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import com.pimote.android.ui.components.InsetRow
+import com.pimote.android.ui.setup.MenuGroup
+import com.pimote.android.ui.setup.SettingRow
+import com.pimote.android.ui.setup.Hint
+import com.pimote.android.ui.setup.ChoiceBar
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -42,7 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -101,7 +104,7 @@ internal fun DriveSheet(container: AppContainer, onClose: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = PimoteTheme.colors.surface,
+        containerColor = PimoteTheme.colors.sunken,
         contentColor = PimoteTheme.colors.ink,
     ) {
         DrivePicker(
@@ -216,18 +219,19 @@ internal fun DrivePicker(
 
     key(review != null) {
         LazyColumn(
-            Modifier.fillMaxWidth().padding(horizontal = space.ml),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = space.l),
-            verticalArrangement = Arrangement.spacedBy(space.m),
+            verticalArrangement = Arrangement.Top,
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.sm)) {
-                    Icon(painterResource(R.drawable.ic_car_voice), null, Modifier.size(40.dp), tint = colors.active)
+                    Icon(painterResource(R.drawable.lu_car), null, Modifier.size(24.dp), tint = colors.accent)
                     Column {
-                        Text(status.label?.let { "Drive · $it" } ?: "Drive", style = fonts.titleLarge)
-                        Text(projection, style = fonts.bodyMedium, color = colors.inkSecondary)
+                        Text(status.label?.let { "Drive · $it" } ?: "Drive", style = fonts.titleMedium)
+                        Hint(projection)
                     }
                 }
+                Spacer(Modifier.height(20.dp))
             }
             if (review != null) {
                 item {
@@ -249,6 +253,7 @@ internal fun DrivePicker(
                         Button(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = blocker == null && !placing,
+                            shape = RoundedCornerShape(10.dp),
                             onClick = {
                                 if (!placing) {
                                     placing = true
@@ -277,16 +282,14 @@ internal fun DrivePicker(
                     }
                 }
             } else {
-                item { Text("Choose a destination", style = fonts.titleMedium) }
+                item { Text("Choose a destination", Modifier.padding(bottom = 8.dp), style = fonts.bodyMedium) }
                 val blocker = status.directoryBlocker
                 if (blocker != null || account == null) {
                     item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
                     item {
-                        PrimaryTabRow(selectedTabIndex = if (newSession) 1 else 0) {
-                            Tab(selected = !newSession, onClick = { newSession = false }, text = { Text("Open sessions") })
-                            Tab(selected = newSession, onClick = { newSession = true }, text = { Text("New session") })
-                        }
+                        ChoiceBar("Open sessions", "New session", newSession) { newSession = it }
+                        Spacer(Modifier.height(14.dp))
                     }
                     when {
                         newSession && (book.workspaceLoadFailed || refreshing) -> item {
@@ -297,38 +300,32 @@ internal fun DrivePicker(
                         options.isEmpty() -> item {
                             Text(if (newSession) "No workspaces available." else "No open sessions. Choose New session to call a workspace.", style = fonts.bodyMedium)
                         }
-                        else -> items(options, key = { it.destination.dialUri }) { option ->
+                        else -> itemsIndexed(options, key = { _, item -> item.destination.dialUri }) { index, option ->
                             val destination = option.destination
                             val duplicate = duplicateNames.getValue(destination.title) > 1
-                            ListItem(
-                                headlineContent = { Text(destination.title) },
-                                supportingContent = {
-                                    Column {
-                                        Text(destination.workspacePath)
-                                        if (duplicate && destination.sessionId != null) Text("Session ID: ${destination.sessionId}")
-                                        option.blocker?.let { Text(it, color = colors.warning) }
-                                    }
-                                },
-                                modifier = Modifier.clickable(enabled = option.blocker == null, role = Role.Button) {
-                                    selection = DriveSelection(account, destination)
-                                },
-                                colors = ListItemDefaults.colors(containerColor = colors.surfacePlus),
-                            )
+                            val detail = buildList {
+                                add(destination.workspacePath)
+                                if (duplicate && destination.sessionId != null) add("Session ID: ${destination.sessionId}")
+                                option.blocker?.let { add(it) }
+                            }.joinToString("\n")
+                            InsetRow(index, options.size) {
+                                SettingRow(destination.title, if (newSession) R.drawable.lu_folder else R.drawable.lu_message_square,
+                                    detail, Modifier.clickable(enabled = option.blocker == null, role = Role.Button) {
+                                        selection = DriveSelection(account, destination)
+                                    }, enabled = option.blocker == null) {
+                                    Icon(painterResource(R.drawable.lu_chevron_right), null, Modifier.size(16.dp), tint = colors.inkSecondary)
+                                }
+                            }
                         }
                     }
                 }
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(value = shortcut, role = Role.Switch, onValueChange = changeShortcut),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(space.sm),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(space.xs)) {
-                            Text("Pimote Drive shortcut", style = fonts.bodyLarge)
-                            Text("Open this picker from your phone’s launcher. Opening it doesn’t start a call.",
-                                style = fonts.bodyMedium, color = colors.inkSecondary)
+                    Spacer(Modifier.height(20.dp))
+                    MenuGroup {
+                        SettingRow("Pimote Drive shortcut", R.drawable.lu_car, "Open Drive from your launcher without starting a call.",
+                            Modifier.toggleable(value = shortcut, role = Role.Switch, onValueChange = changeShortcut)) {
+                            Hint(if (shortcut) "On" else "Off")
                         }
-                        Switch(checked = shortcut, onCheckedChange = null)
                     }
                 }
             }

@@ -1,29 +1,30 @@
 package com.pimote.android.ui.contacts
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.res.painterResource
-import com.pimote.android.R
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pimote.android.R
 import com.pimote.android.session.CallRow
+import com.pimote.android.ui.setup.GroupLabel
 import com.pimote.android.ui.setup.MenuHeader
+import com.pimote.android.ui.setup.MenuGroup
 import com.pimote.android.ui.setup.Rule
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
+import com.pimote.android.ui.components.InsetRow
+import com.pimote.android.ui.components.SearchField
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -48,8 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import com.pimote.android.net.WsState
 import com.pimote.android.session.newCallRows
 import com.pimote.android.session.openSessionRows
-import com.pimote.android.ui.components.ContactKind
-import com.pimote.android.ui.components.ContactRow
+import com.pimote.android.ui.setup.SettingRow
 import com.pimote.android.ui.components.PimoteSnackbarHost
 import com.pimote.android.ui.components.PimoteSnackbarVariant
 import com.pimote.android.ui.components.StatusPill
@@ -68,13 +68,15 @@ internal fun rememberDirectory(container: AppContainer, selection: StateFlow<Set
 }
 
 @Composable
-fun ContactsScreen(container: AppContainer, onOpenDrive: () -> Unit, onBack: () -> Unit) {
-    val account = rememberDirectory(container, container.settings.current) ?: return
-    key(account) { Contacts(container, account, onOpenDrive, onBack) }
+internal fun ContactsScreen(container: AppContainer, onOpenDrive: () -> Unit, onBack: () -> Unit, switchServer: () -> Unit) {
+    val selected by container.settings.current.collectAsState()
+    val account = rememberDirectory(container, container.settings.current)?.takeIf { it.config == selected } ?: return
+    key(account) { Contacts(container, account, onOpenDrive, onBack, switchServer) }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDrive: () -> Unit, onBack: () -> Unit) {
+private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDrive: () -> Unit, onBack: () -> Unit, switchServer: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val directory by account.repository.directory.collectAsState()
     val wsState by account.ws.state.collectAsState()
@@ -110,35 +112,35 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
             if (!placed) snackbar.showSnackbar("Couldn’t place call")
         }
     }
-    val placeCall: (String) -> Unit = { uri -> dial(uri, false) }
+    val colors = PimoteTheme.colors
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = PimoteTheme.colors.sunken,
         topBar = {
             MenuHeader("Calls", onBack) {
-                Row {
-                    IconButton(onClick = onOpenDrive) {
-                        Icon(painterResource(R.drawable.ic_car_voice), contentDescription = "Drive")
-                    }
-                    IconButton(
-                        enabled = connected && !refreshing,
-                        onClick = {
-                            scope.launch {
-                                refreshing = true
-                                try {
-                                    account.repository.refresh()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    snackbar.showSnackbar("Refresh failed: ${e.message ?: "unknown error"}")
-                                } finally {
-                                    refreshing = false
-                                }
-                            }
-                        },
+                Row(
+                    Modifier.widthIn(max = 190.dp).clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = switchServer).heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(account.config.label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = PimoteTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Icon(painterResource(R.drawable.lu_chevron_down), null)
+                }
+            }
+        },
+        bottomBar = {
+            Surface(color = colors.void, contentColor = colors.ink) {
+                Column {
+                    Rule()
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenDrive).heightIn(min = 52.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        Icon(painterResource(R.drawable.lu_car), null)
+                        Text("Drive", style = PimoteTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -160,26 +162,33 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
                 !connected -> Unit
                 directory.voiceSupported == false -> ListLabel("Voice calls are not enabled on this server")
                 else -> {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                        placeholder = { Text("Search sessions and workspaces", style = PimoteTheme.typography.bodyMedium) },
-                        trailingIcon = if (query.isEmpty()) null else ({
-                            IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search") }
-                        }),
-                    )
-                    val term = query.trim()
-                    fun CallRow.matches() = title.contains(term, true) || subtitle.contains(term, true)
-                    key(term) {
-                        LazyColumn {
-                            callGroup("Open sessions", ContactKind.Session, sessions.filter { it.matches() },
-                                directory.profileLoaded, "No open sessions", placeCall)
-                            callGroup("New call in workspace", ContactKind.Workspace, workspaces.filter { it.matches() },
-                                directory.workspacesLoaded, "No workspaces", placeCall)
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        SearchField(query, { query = it }, "Search sessions and workspaces", Modifier.padding(top = 16.dp))
+                        val term = query.trim()
+                        fun refresh() {
+                            if (refreshing) return
+                            refreshing = true
+                            scope.launch {
+                                try {
+                                    account.repository.refresh()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    snackbar.showSnackbar("Couldn’t refresh calls")
+                                } finally {
+                                    refreshing = false
+                                }
+                            }
+                        }
+                        if (directory.workspaceLoadFailed) TextButton(onClick = ::refresh, enabled = !refreshing) {
+                            Text("Couldn’t load workspaces. Retry")
+                        }
+                        PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh) {
+                            key(term) {
+                                CallList(sessions, workspaces, directory.profileLoaded, directory.workspacesLoaded, term) {
+                                    dial(it, false)
+                                }
+                            }
                         }
                     }
                 }
@@ -188,31 +197,57 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
     }
 }
 
-private fun LazyListScope.callGroup(
-    label: String,
-    kind: ContactKind,
-    rows: List<CallRow>,
-    loaded: Boolean,
-    empty: String,
+@Composable
+internal fun CallList(
+    sessions: List<CallRow>,
+    workspaces: List<CallRow>,
+    sessionsLoaded: Boolean,
+    workspacesLoaded: Boolean,
+    query: String,
     dial: (String) -> Unit,
 ) {
-    item { ListLabel(label) }
+    fun CallRow.matches() = title.contains(query, true) || subtitle.contains(query, true)
+    val open = sessions.filter { it.matches() }
+    val destinations = workspaces.filter { it.matches() }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 18.dp)) {
+        if (query.isNotEmpty() && open.isEmpty() && destinations.isEmpty() && sessionsLoaded && workspacesLoaded) {
+            item { ListLabel("No matching sessions or workspaces") }
+        } else {
+            if (query.isEmpty() || open.isNotEmpty() || !sessionsLoaded) {
+                callGroup("Open sessions", open, sessionsLoaded, true, dial)
+            }
+            if (query.isEmpty() || destinations.isNotEmpty() || !workspacesLoaded) {
+                callGroup("New call in workspace", destinations, workspacesLoaded, false, dial)
+            }
+        }
+    }
+}
+
+private fun LazyListScope.callGroup(
+    label: String,
+    rows: List<CallRow>,
+    loaded: Boolean,
+    session: Boolean,
+    dial: (String) -> Unit,
+) {
+    item { Spacer(Modifier.height(23.dp)); GroupLabel(label) }
     when {
-        !loaded -> item { ListLabel("Loading…") }
-        rows.isEmpty() -> item { ListLabel(empty) }
-        else -> items(rows, key = { it.dialUri }) { row ->
-            ContactRow(row.title, row.subtitle, kind, onTap = { dial(row.dialUri) })
-            Rule()
+        !loaded -> item { MenuGroup { ListLabel("Loading…") } }
+        rows.isEmpty() -> item { MenuGroup { ListLabel(if (session) "No open sessions" else "No workspaces") } }
+        else -> itemsIndexed(rows, key = { _, row -> row.dialUri }) { index, row ->
+            InsetRow(index, rows.size) {
+                SettingRow(row.title, if (session) R.drawable.lu_message_square else R.drawable.lu_folder,
+                    if (session) row.subtitle else null,
+                    Modifier.clickable(role = Role.Button, onClickLabel = "Call") { dial(row.dialUri) }) {
+                    Icon(painterResource(R.drawable.lu_phone), null, Modifier.size(16.dp), tint = PimoteTheme.colors.inkSecondary)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun ListLabel(text: String) {
-    Text(
-        text,
-        style = PimoteTheme.typography.labelMedium,
-        color = PimoteTheme.colors.inkSecondary,
-        modifier = Modifier.padding(horizontal = PimoteTheme.spacing.ml, vertical = PimoteTheme.spacing.m),
-    )
+    Text(text, style = PimoteTheme.typography.bodyMedium, color = PimoteTheme.colors.inkSecondary,
+        modifier = Modifier.padding(16.dp))
 }

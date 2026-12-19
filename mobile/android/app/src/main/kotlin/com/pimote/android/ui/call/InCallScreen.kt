@@ -7,21 +7,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +24,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.pimote.android.ui.theme.PhoneTheme
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -52,7 +48,8 @@ import com.pimote.android.call.AudioRoute
 import com.pimote.android.call.AudioRouteSnapshot
 import com.pimote.android.call.CallState
 import com.pimote.android.call.callDisplayName
-import com.pimote.android.ui.components.AvatarRing
+import com.pimote.android.ui.setup.MenuHeader
+import com.pimote.android.ui.setup.Rule
 import com.pimote.android.ui.theme.PimoteTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -74,6 +71,7 @@ class CallViewModel internal constructor(private val container: AppContainer, pr
     val isMicMuted: StateFlow<Boolean> = container.callController.isMicMuted
     val isHeld: StateFlow<Boolean> = container.callController.isHeld
     val handsFree: Boolean get() = call.handsFree
+    val server: String? get() = container.settings.servers.value.find { it.id == call.serverId }?.label
     val audioRoute: StateFlow<AudioRouteSnapshot?> = container.callController.audioRoute
     val isSpeakerphoneOn: StateFlow<Boolean> = container.callController.isSpeakerphoneOn
 
@@ -107,162 +105,98 @@ fun InCallScreen(
     val held by viewModel.isHeld.collectAsState()
     val route by viewModel.audioRoute.collectAsState()
     val speakerOnState by viewModel.isSpeakerphoneOn.collectAsState()
-    val isEnded = state is CallState.Ended
+    CallPanel(
+        state, sessionName ?: "Pimote", viewModel.server, muted, held, viewModel.handsFree,
+        systemMuted = route?.isMuted == true,
+        speaker = speakerOnState.takeIf { route?.supportedRoutes?.contains(AudioRoute.SPEAKER) == true },
+        toggleMute = { viewModel.setMicMuted(!muted) }, toggleSpeaker = viewModel::toggleSpeaker,
+        hangUp = viewModel::endCall, close = onClose,
+    )
+}
 
-    val avatarRingState = deriveAvatarRingState(state)
-    val monogram = sessionName?.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+@Composable
+internal fun CallPanel(
+    state: CallState, name: String, server: String?,
+    muted: Boolean, held: Boolean, handsFree: Boolean, systemMuted: Boolean, speaker: Boolean?,
+    toggleMute: () -> Unit, toggleSpeaker: () -> Unit, hangUp: () -> Unit, close: () -> Unit,
+) {
     val colors = PimoteTheme.colors
-    val spacing = PimoteTheme.spacing
-    val typography = PimoteTheme.typography
+    val ended = state is CallState.Ended
+    val status = when (state) {
+        CallState.Idle, is CallState.Dialing -> "Dialing…"
+        is CallState.Binding, is CallState.Negotiating -> "Connecting…"
+        is CallState.Ended -> describeEndReason(state.reason)
+        is CallState.Active -> when {
+            held -> "On hold"
+            systemMuted -> "Muted by the system"
+            muted -> "Muted"
+            else -> "Connected"
+        }
+    }
+    Surface(color = colors.void, contentColor = colors.ink) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            MenuHeader(if (ended) "Call ended" else "Call")
+            Column(
+                Modifier.weight(1f).fillMaxWidth().background(colors.sunken)
+                    .verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 110.dp, bottom = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(painterResource(if (ended) R.drawable.lu_phone_off else R.drawable.lu_phone_call),
+                    null, Modifier.size(50.dp), tint = if (ended) colors.inkSecondary else colors.accent)
+                Spacer(Modifier.height(16.dp))
+                Text(name, textAlign = TextAlign.Center, style = PimoteTheme.typography.titleLarge,
+                    fontSize = 21.sp, letterSpacing = (-0.5).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text(listOfNotNull(server, status).joinToString(" · "), textAlign = TextAlign.Center,
+                    color = colors.inkSecondary, style = PimoteTheme.typography.bodyMedium)
+                if (state is CallState.Active) {
+                    Spacer(Modifier.height(8.dp))
+                    ActiveCallDurationLabel()
+                    if (handsFree) Text("Say “Pimote, hang up” to end", Modifier.padding(top = 12.dp),
+                        color = colors.inkSecondary, style = PimoteTheme.typography.bodyMedium)
+                }
+            }
+            Rule()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ended) {
+                    CallAction("Close", R.drawable.lu_x, close)
+                } else {
+                    CallAction(if (muted) "Unmute" else "Mute", if (muted) R.drawable.lu_mic else R.drawable.lu_mic_off,
+                        toggleMute, selected = muted, enabled = !systemMuted)
+                    if (speaker != null) CallAction("Speaker", R.drawable.lu_volume_2, toggleSpeaker, selected = speaker)
+                    CallAction("End", R.drawable.lu_phone_off, hangUp, destructive = true)
+                }
+            }
+        }
+    }
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.void)
-            .systemBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+@Composable
+private fun RowScope.CallAction(
+    label: String, icon: Int, invoke: () -> Unit,
+    selected: Boolean? = null, enabled: Boolean = true, destructive: Boolean = false,
+) {
+    val colors = PimoteTheme.colors
+    val background = when {
+        destructive -> colors.destructive
+        selected == true -> colors.surfacePlus
+        else -> Color.Transparent
+    }
+    val ink = when {
+        destructive -> colors.onDestructive
+        !enabled -> colors.inkDisabled
+        else -> colors.ink
+    }
+    Row(
+        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(background)
+            .semantics { if (selected != null) toggleableState = ToggleableState(selected) }
+            .clickable(enabled, role = Role.Button, onClick = invoke).heightIn(min = 48.dp).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Header zone
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = spacing.xl, bottom = spacing.m),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (isEnded) {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close",
-                        tint = colors.ink,
-                    )
-                }
-            }
-            Text(
-                text = sessionName ?: "Pimote",
-                style = typography.titleLarge,
-                color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = when {
-                    isEnded -> "Call ended"
-                    held -> "On hold"
-                    route?.isMuted == true -> "Muted by the system"
-                    viewModel.handsFree && state is CallState.Active -> "Say “Pimote, hang up” to end"
-                    else -> "Voice call"
-                },
-                style = typography.bodyMedium,
-                color = colors.inkSecondary,
-            )
-        }
-
-        // Avatar zone (vertically centered, takes remaining space)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center,
-        ) {
-            AvatarRing(
-                monogram = monogram,
-                state = avatarRingState,
-                isMuted = muted,
-                activeDurationLabel = { ActiveCallDurationLabel() },
-            )
-        }
-
-        // Action zone
-        Surface(
-            color = colors.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = spacing.l, bottom = spacing.xxl),
-        ) {
-            if (isEnded) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = spacing.l),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    com.pimote.android.ui.components.PimoteButton(
-                        label = "Close",
-                        onClick = onClose,
-                        variant = com.pimote.android.ui.components.PimoteButtonVariant.Secondary,
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = spacing.l),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Speaker button — 64dp circular. Shown only when the framework
-                    // reports SPEAKER in the supported route set (i.e. always on a
-                    // phone, but may be absent on tablets / when a wired or BT
-                    // headset has captured the route).
-                    val speakerSupported = route?.supportedRoutes?.contains(AudioRoute.SPEAKER) == true
-                    val speakerOn = speakerOnState
-                    if (speakerSupported) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(if (speakerOn) colors.primary else colors.surfacePlus)
-                                .clickable { viewModel.toggleSpeaker() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_volume_up),
-                                contentDescription = if (speakerOn) "Disable speakerphone" else "Enable speakerphone",
-                                tint = if (speakerOn) colors.onPrimary else colors.cardInk,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(spacing.l))
-                    }
-                    // Mute button — 64dp circular
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(if (muted) colors.warning else colors.surfacePlus)
-                            .clickable(enabled = route?.isMuted != true) { viewModel.setMicMuted(!muted) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic_outlined,
-                            ),
-                            contentDescription = if (muted) "Unmute" else "Mute",
-                            tint = if (muted) colors.onWarning else colors.cardInk,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(spacing.l))
-                    // Hang up button — 72dp circular
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(colors.destructive)
-                            .clickable(enabled = !isEnded) { viewModel.endCall() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_call_end),
-                            contentDescription = "Hang up",
-                            tint = colors.onDestructive,
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
-                }
-            }
-        }
+        Icon(painterResource(icon), null, tint = ink)
+        Text(label, style = PimoteTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = ink)
     }
 }
 
@@ -275,12 +209,7 @@ private fun ActiveCallDurationLabel() {
             durationSeconds++
         }
     }
-    Text(
-        text = formatCallDuration(durationSeconds),
-        style = PimoteTheme.typography.mono14,
-        color = PimoteTheme.colors.active,
-        textAlign = TextAlign.Center,
-    )
+    Text(formatCallDuration(durationSeconds), style = PimoteTheme.typography.mono14, color = PimoteTheme.colors.active)
 }
 
 class InCallActivity : ComponentActivity() {
