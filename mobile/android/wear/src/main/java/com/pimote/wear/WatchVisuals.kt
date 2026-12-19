@@ -52,7 +52,7 @@ internal fun TransformingLazyColumnScope.visual(language: String, source: String
 }
 
 private fun TransformingLazyColumnScope.visualNotice(label: String) = item {
-    Text(label, color = WatchColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
 }
 
 private fun JsonObject.text(key: String, limit: Int = Int.MAX_VALUE): String {
@@ -86,7 +86,7 @@ private fun Double.display(unit: String? = null) = toString().removeSuffix(".0")
 private fun VisualCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
-            .background(WatchColors.surfaceContainer, RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
         content = content,
@@ -95,14 +95,14 @@ private fun VisualCard(modifier: Modifier = Modifier, content: @Composable Colum
 
 @Composable
 private fun Caption(text: String) {
-    Text(text, color = WatchColors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
 private fun Reading(label: String, value: String) {
     Caption(label)
-    Text(value, color = WatchColors.primary, style = MaterialTheme.typography.titleMedium,
+    Text(value, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
@@ -146,13 +146,14 @@ private fun TransformingLazyColumnScope.chart(data: JsonObject, title: String, u
     items(points.size) { index ->
         val point = points[index]
         VisualCard {
+            val colors = LocalWatchPalette.current
             Reading(point.label, point.value.display(unit))
             Canvas(Modifier.fillMaxWidth().height(10.dp)) {
                 val start = Offset(size.width * zero, center.y)
                 val end = Offset(size.width * scale.position(point.value), center.y)
-                drawLine(WatchColors.onSurface.copy(alpha = 0.14f), Offset(0f, center.y), Offset(size.width, center.y), 5.dp.toPx())
-                drawLine(WatchColors.primary, start, end, 5.dp.toPx())
-                if (zero > 0 && zero < 1) drawLine(WatchColors.onSurfaceVariant,
+                drawLine(colors.onSurface.copy(alpha = 0.14f), Offset(0f, center.y), Offset(size.width, center.y), 5.dp.toPx())
+                drawLine(colors.chart, start, end, 5.dp.toPx())
+                if (zero > 0 && zero < 1) drawLine(colors.onSurfaceVariant,
                     Offset(start.x, 0f), Offset(start.x, size.height), 1.dp.toPx())
             }
         }
@@ -173,6 +174,7 @@ private fun LineChart(points: List<Point>, scale: Scale, unit: String?) {
             true
         }
     }) {
+        val colors = LocalWatchPalette.current
         Reading(point.label, value)
         Canvas(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp).pointerInput(points) {
             detectTapGestures { selected = (it.x / size.width * last).roundToInt().coerceIn(0, last) }
@@ -181,14 +183,14 @@ private fun LineChart(points: List<Point>, scale: Scale, unit: String?) {
             fun x(i: Int) = size.width * i / last
             fun y(i: Int) = inset + (size.height - 2 * inset) * (1 - scale.position(points[i].value))
             for (row in listOf(inset, center.y, size.height - inset)) {
-                drawLine(WatchColors.onSurface.copy(alpha = 0.14f), Offset(0f, row), Offset(size.width, row))
+                drawLine(colors.onSurface.copy(alpha = 0.14f), Offset(0f, row), Offset(size.width, row))
             }
             val path = Path().apply {
                 moveTo(x(0), y(0))
                 for (i in 1..last) lineTo(x(i), y(i))
             }
-            drawPath(path, WatchColors.primary, style = Stroke(width = 2.dp.toPx()))
-            drawCircle(WatchColors.onSurface, 3.5.dp.toPx(), Offset(x(selected), y(selected)))
+            drawPath(path, colors.chart, style = Stroke(width = 2.dp.toPx()))
+            drawCircle(colors.onSurface, 3.5.dp.toPx(), Offset(x(selected), y(selected)))
         }
         if (scale.min != scale.max) Caption("${scale.min.display(unit)} – ${scale.max.display(unit)}")
     }
@@ -200,16 +202,17 @@ private fun TransformingLazyColumnScope.timeline(data: JsonObject) {
     val events = data.records("events") { Event(it.text("date"), it.text("title"), it.optionalText("description")) }
     heading(data.optionalText("title") ?: "Timeline")
     items(events.size) { index ->
+        val colors = LocalWatchPalette.current
         val event = events[index]
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.drawBehind {
             val dot = Offset(8.dp.toPx(), 9.dp.toPx())
-            if (index < events.lastIndex) drawLine(WatchColors.primaryContainer, dot, Offset(dot.x, size.height), 2.dp.toPx())
-            drawCircle(WatchColors.primary, 3.dp.toPx(), dot)
+            if (index < events.lastIndex) drawLine(colors.primaryContainer, dot, Offset(dot.x, size.height), 2.dp.toPx())
+            drawCircle(colors.primary, 3.dp.toPx(), dot)
         }.padding(start = 19.dp, end = 6.dp, bottom = 4.dp)) {
             Caption(event.date)
             Text(event.title, style = MaterialTheme.typography.labelMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             event.description?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = WatchColors.onSurfaceVariant,
+                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 5, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -229,7 +232,7 @@ private fun TransformingLazyColumnScope.places(data: JsonObject) {
         val place = markers[index]
         VisualCard {
             Text("${index + 1}. ${place.label}", style = MaterialTheme.typography.labelMedium,
-                color = WatchColors.primary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                color = MaterialTheme.colorScheme.primary, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Caption("${place.lat.display()}°, ${place.lon.display()}°")
         }
     }

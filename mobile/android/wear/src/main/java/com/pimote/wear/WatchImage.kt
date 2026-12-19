@@ -51,7 +51,7 @@ internal fun WatchImage(source: String, alt: String) = key(source) {
         onClickLabel = if (expanded) "Collapse image" else "Expand image",
     ) { expanded = !expanded }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(WatchColors.surfaceContainer)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
             .then(toggle).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -68,7 +68,7 @@ internal fun WatchImage(source: String, alt: String) = key(source) {
             }
         }
         if (alt.isNotBlank()) Text(
-            alt, modifier = Modifier.padding(horizontal = 8.dp), color = WatchColors.onSurfaceVariant,
+            alt, modifier = Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
             maxLines = if (expanded || failed) 3 else 1, overflow = TextOverflow.Ellipsis,
         )

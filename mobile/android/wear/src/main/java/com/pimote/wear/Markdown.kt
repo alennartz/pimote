@@ -41,29 +41,32 @@ internal sealed interface ReadingBlock {
 
 private fun Node.children() = generateSequence(firstChild) { it.next }
 
-private val accent = SpanStyle(color = WatchColors.primary, fontWeight = FontWeight.SemiBold)
-private val inlineCode = SpanStyle(
-    fontFamily = FontFamily.Monospace, fontSize = 0.92.em,
-    color = WatchColors.onPrimaryContainer, background = WatchColors.primaryContainer,
-)
+private class InlineStyles(colors: WatchPalette) {
+    val accent = SpanStyle(color = colors.primary, fontWeight = FontWeight.SemiBold)
+    val link = SpanStyle(color = colors.link, textDecoration = TextDecoration.Underline)
+    val code = SpanStyle(
+        fontFamily = FontFamily.Monospace, fontSize = 0.92.em,
+        color = colors.onPrimaryContainer, background = colors.primaryContainer,
+    )
+}
 
-private fun AnnotatedString.Builder.inlines(parent: Node) {
+private fun AnnotatedString.Builder.inlines(parent: Node, styles: InlineStyles) {
     for (node in parent.children()) when (node) {
         is Text -> append(node.literal)
-        is Code -> withStyle(inlineCode) { append(node.literal) }
+        is Code -> withStyle(styles.code) { append(node.literal) }
         is SoftLineBreak -> append(' ')
         is HardLineBreak -> append('\n')
-        is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { inlines(node) }
-        is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { inlines(node) }
-        is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { inlines(node) }
-        is Link -> withStyle(SpanStyle(color = WatchColors.primary, textDecoration = TextDecoration.Underline)) {
-            if (node.firstChild == null) append(node.destination.substringAfterLast('/')) else inlines(node)
+        is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { inlines(node, styles) }
+        is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { inlines(node, styles) }
+        is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { inlines(node, styles) }
+        is Link -> withStyle(styles.link) {
+            if (node.firstChild == null) append(node.destination.substringAfterLast('/')) else inlines(node, styles)
         }
         is Image -> withAnnotation("image", node.destination) {
-            if (node.firstChild == null) append("Image") else inlines(node)
+            if (node.firstChild == null) append("Image") else inlines(node, styles)
         }
         is HtmlInline -> if (node.literal.matches(Regex("(?i)<br\\s*/?>"))) append('\n') else append(node.literal)
-        else -> inlines(node)
+        else -> inlines(node, styles)
     }
 }
 
@@ -99,9 +102,9 @@ private fun MutableList<ReadingBlock>.paragraph(text: AnnotatedString, heading: 
     prose(start, text.length)
 }
 
-private fun MutableList<ReadingBlock>.table(table: TableBlock) {
+private fun MutableList<ReadingBlock>.table(table: TableBlock, styles: InlineStyles) {
     val head = table.firstChild
-    val labels = head.firstChild.children().map { buildAnnotatedString { inlines(it) } }.toList()
+    val labels = head.firstChild.children().map { buildAnnotatedString { inlines(it, styles) } }.toList()
     val body = head.next
     if (body == null) {
         add(ReadingBlock.Paragraph(AnnotatedString(labels.joinToString(" · ")), tableRow = true))
@@ -112,8 +115,8 @@ private fun MutableList<ReadingBlock>.table(table: TableBlock) {
             row.children().forEachIndexed { index, cell ->
                 if (index > 0) append('\n')
                 val label = labels[index]
-                if (label.isNotBlank()) withStyle(accent) { append(label); append("  ") }
-                if (cell.firstChild == null) append("—") else inlines(cell)
+                if (label.isNotBlank()) withStyle(styles.accent) { append(label); append("  ") }
+                if (cell.firstChild == null) append("—") else inlines(cell, styles)
             }
         }
         for (range in readingRanges(fields)) {
@@ -122,12 +125,12 @@ private fun MutableList<ReadingBlock>.table(table: TableBlock) {
     }
 }
 
-private fun MutableList<ReadingBlock>.blocks(parent: Node, quote: Boolean = false, depth: Int = 0, marker: String = "") {
+private fun MutableList<ReadingBlock>.blocks(parent: Node, styles: InlineStyles, quote: Boolean = false, depth: Int = 0, marker: String = "") {
     for (node in parent.children()) when (node) {
         is Heading, is Paragraph -> {
             val text = buildAnnotatedString {
-                if (marker.isNotEmpty() && (node.previous == null || node.previous is TaskListItemMarker)) withStyle(accent) { append(marker) }
-                inlines(node)
+                if (marker.isNotEmpty() && (node.previous == null || node.previous is TaskListItemMarker)) withStyle(styles.accent) { append(marker) }
+                inlines(node, styles)
             }
             paragraph(text, (node as? Heading)?.level ?: 0, quote, depth)
         }
@@ -138,10 +141,10 @@ private fun MutableList<ReadingBlock>.blocks(parent: Node, quote: Boolean = fals
                 node is OrderedList -> "${(node.markerStartNumber ?: 1) + index}.  "
                 else -> "•  "
             }
-            blocks(item, quote, depth + 1, bullet)
+            blocks(item, styles, quote, depth + 1, bullet)
         }
-        is BlockQuote -> blocks(node, quote = true, depth = depth)
-        is TableBlock -> table(node)
+        is BlockQuote -> blocks(node, styles, quote = true, depth = depth)
+        is TableBlock -> table(node, styles)
         is ThematicBreak -> add(ReadingBlock.Rule)
         is FencedCodeBlock -> add(ReadingBlock.Fence(node.info.orEmpty().takeWhile { !it.isWhitespace() }.lowercase(), node.literal.removeSuffix("\n")))
         is IndentedCodeBlock -> add(ReadingBlock.Fence("", node.literal.removeSuffix("\n")))
@@ -149,4 +152,5 @@ private fun MutableList<ReadingBlock>.blocks(parent: Node, quote: Boolean = fals
     }
 }
 
-internal fun parseMessage(text: String): List<ReadingBlock> = buildList { blocks(parser.parse(text)) }
+internal fun parseMessage(text: String, colors: WatchPalette): List<ReadingBlock> =
+    buildList { blocks(parser.parse(text), InlineStyles(colors)) }

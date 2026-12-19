@@ -1,6 +1,7 @@
 package com.pimote.wear.tile
 
 import android.content.ComponentName
+import androidx.compose.ui.graphics.toArgb
 import androidx.wear.protolayout.ActionBuilders.launchAction
 import androidx.wear.protolayout.DimensionBuilders.dp
 import androidx.wear.protolayout.DimensionBuilders.expand
@@ -35,6 +36,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.pimote.wear.MainActivity
 import com.pimote.wear.R
 import com.pimote.wear.Summary
+import com.pimote.wear.WatchPalette
 import com.pimote.wear.WearApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +46,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.withTimeout
-
-private val mint = 0xFF80F5CB.argb
-private val white = 0xFFF2F8F6.argb
 
 class QueueTileService : TileService() {
     private val requests = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,22 +79,26 @@ class QueueTileService : TileService() {
     }
 
     private fun render(request: TileRequest, summary: Summary?, caption: String): Tile {
+        val colors = WatchPalette((application as WearApp).cachedTheme())
+        val primary = colors.primary.toArgb().argb
+        val foreground = colors.onSurface.toArgb().argb
+        val muted = colors.onSurfaceVariant.toArgb().argb
         val width = request.deviceConfiguration.screenWidthDp.takeIf { it > 0 } ?: 192
         val icon = request.scope.basicImage(
-            imageResource(androidImageResource(R.drawable.ic_pimote)), dp(24f), dp(24f),
+            imageResource(androidImageResource(R.drawable.ic_pimote)), dp(24f), dp(24f), tintColor = primary,
         )
         val counts = if (summary == null) {
-            text(getString(R.string.app_name), 24f, white)
+            text(getString(R.string.app_name), 24f, foreground)
         } else {
             row(
-                count("Waiting", summary.waiting, mint, width),
-                count("Done", summary.done, white, width),
+                count("Waiting", summary.waiting, primary, muted, width),
+                count("Done", summary.done, foreground, muted, width),
             )
         }
         val chip = box(
-            text(caption, 14f, 0xFF002D22.argb),
+            text(caption, 14f, colors.onPrimary.toArgb().argb),
             width = dp(width * 0.7f), height = dp(34f),
-            modifier = LayoutModifier.background(mint).clip(17f).padding(10f, 0f),
+            modifier = LayoutModifier.background(primary).clip(17f).padding(10f, 0f),
         )
         val description = when (summary) {
             null -> caption
@@ -104,7 +107,7 @@ class QueueTileService : TileService() {
         val layout = box(
             column(icon, spacer(height = dp(4f)), counts, spacer(height = dp(10f)), chip),
             width = expand(), height = expand(),
-            modifier = LayoutModifier.background(0xFF000000.argb)
+            modifier = LayoutModifier.background(colors.scheme.background.toArgb().argb)
                 .clickable(launchAction(ComponentName(this, MainActivity::class.java)), "queue")
                 .semanticsRole(SEMANTICS_ROLE_BUTTON)
                 .contentDescription("${getString(R.string.open_queue)}. $description"),
@@ -113,9 +116,9 @@ class QueueTileService : TileService() {
     }
 }
 
-private fun count(label: String, value: Int, color: LayoutColor, width: Int) = column(
+private fun count(label: String, value: Int, color: LayoutColor, muted: LayoutColor, width: Int) = column(
     text(if (value > 99) "99+" else value.toString(), 32f, color),
-    text(label, 14f, 0xFFB4C6C0.argb),
+    text(label, 14f, muted),
     width = dp(width * 0.4f),
 )
 

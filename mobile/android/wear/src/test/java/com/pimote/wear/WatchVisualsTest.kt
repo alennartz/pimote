@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
-import androidx.wear.compose.material3.MaterialTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,7 +22,7 @@ class WatchVisualsTest {
     private fun show(content: TransformingLazyColumnScope.() -> Unit) {
         screen.runOnUiThread {
             screen.activity.setContent {
-                MaterialTheme(colorScheme = WatchColors) { TransformingLazyColumn(content = content) }
+                WatchTheme { TransformingLazyColumn(content = content) }
             }
         }
     }

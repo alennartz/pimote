@@ -24,6 +24,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.tiles.TileService
 import com.pimote.android.net.OkHttpWsTransport
 import com.pimote.android.net.WsTransport
+import com.pimote.android.theme.ThemeCache
+import com.pimote.android.theme.UiTheme
+import com.pimote.android.theme.fallback
 import com.pimote.wear.auth.Credentials
 import com.pimote.wear.auth.WearAuth
 import com.pimote.wear.tile.QueueTileService
@@ -65,7 +68,8 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
             val account = (state.page as? Page.Queue)?.item?.key?.connectionId
             val images = remember(account) { app.images(account) }
             CompositionLocalProvider(LocalWatchImages provides if (displayOn) images else null) {
-                WatchScreen(watch)
+                val theme by watch.theme.collectAsStateWithLifecycle()
+                WatchScreen(watch, theme)
             }
         }
     }
@@ -110,6 +114,11 @@ class WearApp : Application() {
     private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
         .pingInterval(30, TimeUnit.SECONDS).build()
 
+    internal val themes by lazy { ThemeCache(this) }
+
+    internal fun cachedTheme(profile: PhoneSelection? = selection.connection.value?.selection): UiTheme =
+        profile?.let { themes.read(it.origin, it.profile) } ?: fallback(dark = true)
+
     internal val alerts by lazy { WatchAlerts(this) }
     internal val phone by lazy { PhoneLink(this) }
     internal val selection by lazy {
@@ -135,7 +144,12 @@ class WearApp : Application() {
         return WatchImages({ selected.credentials { auth(selected).credentials() } }, { authorized(account, it) })
     }
 
-    internal fun sessionsFor(scope: CoroutineScope, account: WatchConnection, credentials: Credentials): QueueSource {
+    internal fun sessionsFor(
+        scope: CoroutineScope,
+        account: WatchConnection,
+        credentials: Credentials,
+        onTheme: (suspend (UiTheme) -> Unit)? = null,
+    ): QueueSource {
         val transport = OkHttpWsTransport(authorized(account, credentials))
         val pinned = object : WsTransport {
             override fun open(url: String): WsTransport.Connection {
@@ -145,7 +159,7 @@ class WearApp : Application() {
                 }
             }
         }
-        return sessions(scope, pinned, "https://${credentials.host}", credentials.profile, account.id) { version, pending ->
+        return sessions(scope, pinned, "https://${credentials.host}", credentials.profile, account.id, onTheme) { version, pending ->
             if (selection.connection.value === account) alerts.reconcile(credentials, version, pending)
         }
     }

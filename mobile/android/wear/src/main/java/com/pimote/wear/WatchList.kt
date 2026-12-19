@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -38,22 +37,10 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 
-internal val WatchColors = ColorScheme(
-    background = Color.Black,
-    primary = Color(0xFF80F5CB),
-    onPrimary = Color(0xFF002D22),
-    primaryContainer = Color(0xFF114538),
-    onPrimaryContainer = Color(0xFFCCFFEB),
-    onBackground = Color(0xFFF2F8F6),
-    surfaceContainer = Color(0xFF192622),
-    onSurface = Color(0xFFF2F8F6),
-    onSurfaceVariant = Color(0xFFB4C6C0),
-)
 internal val LocalBusy = compositionLocalOf { false }
 
 @Composable
@@ -101,7 +88,7 @@ internal fun WatchList(
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) {
             if (notice != null) item {
-                Text(notice, color = WatchColors.error, textAlign = TextAlign.Center)
+                Text(notice, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
             }
             content()
         }
@@ -115,8 +102,8 @@ internal fun WatchList(
 }
 
 internal fun TransformingLazyColumnScope.counts(summary: Summary, done: Boolean) = item {
-    val active = SpanStyle(color = WatchColors.primary)
-    val muted = SpanStyle(color = WatchColors.onSurfaceVariant)
+    val active = SpanStyle(color = MaterialTheme.colorScheme.primary)
+    val muted = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(
         buildAnnotatedString {
             withStyle(if (done) muted else active) { append("${summary.waiting} Waiting") }
@@ -135,7 +122,7 @@ internal fun TransformingLazyColumnScope.heading(title: String, eyebrow: String?
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (eyebrow != null) Text(
-            eyebrow, color = WatchColors.primary,
+            eyebrow, color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
         )
         Text(
@@ -175,15 +162,15 @@ internal fun CommandButton(
         contentPadding = padding,
         colors = when (tone) {
             Tone.Choice -> ButtonDefaults.buttonColors(
-                containerColor = WatchColors.primaryContainer,
-                contentColor = WatchColors.onPrimaryContainer,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Tone.Secondary -> ButtonDefaults.filledTonalButtonColors()
-            Tone.Quiet -> ButtonDefaults.childButtonColors(contentColor = WatchColors.onSurfaceVariant)
+            Tone.Quiet -> ButtonDefaults.childButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
         },
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (detail != null) Text(label, style = MaterialTheme.typography.labelSmall, color = WatchColors.primary)
+            if (detail != null) Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             Text(
                 detail ?: label, maxLines = Int.MAX_VALUE,
                 textAlign = if (tone == Tone.Choice && label.length > 35) TextAlign.Start else TextAlign.Center,

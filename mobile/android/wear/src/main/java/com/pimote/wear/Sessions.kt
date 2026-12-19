@@ -2,6 +2,7 @@ package com.pimote.wear
 
 import com.pimote.android.net.WsTransport
 import com.pimote.android.protocol.normalizeUserName
+import com.pimote.android.theme.UiTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -19,9 +20,10 @@ fun sessions(
     origin: String,
     profile: String,
     connectionId: String? = null,
+    onTheme: (suspend (UiTheme) -> Unit)? = null,
     onNotifications: (Long, Set<Long>) -> Unit = { _, _ -> },
 ): QueueSource = Sessions(SessionNotifications(normalizeUserName(profile), onNotifications), connectionId) { events ->
-    Wire(scope, transport, origin, profile, events)
+    Wire(scope, transport, origin, profile, onTheme, events)
 }
 
 private fun previousQuery(role: String) = JSONObject()

@@ -13,9 +13,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.material3.*
+import com.pimote.android.theme.UiTheme
+import com.pimote.android.theme.fallback
 
 @Composable
-fun WatchScreen(watch: Watch) {
+fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
     val state by watch.state.collectAsStateWithLifecycle()
     var destination by rememberSaveable(stateSaver = DecisionSaver) { mutableStateOf(null) }
     val send: (String) -> Unit = { answer ->
@@ -27,7 +29,7 @@ fun WatchScreen(watch: Watch) {
     val dictate = rememberDictation(type, send)
     var signingOut by remember((state.page as? Page.Queue)?.item?.key?.connectionId) { mutableStateOf(false) }
 
-    MaterialTheme(colorScheme = WatchColors) {
+    WatchTheme(theme) {
         AppScaffold {
             CompositionLocalProvider(LocalBusy provides (state.busy || state.refreshing)) {
                 val page = state.page

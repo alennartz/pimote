@@ -2,6 +2,8 @@ package com.pimote.wear
 
 import com.pimote.android.net.WsTransport
 import com.pimote.android.net.WsTransport.Event
+import com.pimote.android.theme.UiTheme
+import com.pimote.android.theme.fallback
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.runTest
@@ -13,6 +15,41 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class SessionTest {
+    @Test fun `a slow or outdated theme never blocks the queue or replaces a newer selection`() = runTest {
+        val server = Server()
+        val seen = mutableListOf<UiTheme>()
+        val remote = sessions(backgroundScope, server, "https://example.org", "alex", onTheme = { seen.add(it) })
+        val row = remote.rotation().first()
+        val dark = fallback(dark = true)
+        val light = fallback(dark = false)
+        server.respondTheme(dark)
+        testScheduler.runCurrent()
+        assertEquals(listOf(dark), seen)
+
+        val profile = """{"type":"user_sessions_changed","selectedThemeId":"${light.id}"}"""
+        server.push(profile)
+        testScheduler.runCurrent()
+        server.push(profile)
+        server.push("""{"type":"user_sessions_changed","selectedThemeId":null}""")
+        server.push("""{"type":"theme_catalog_changed","revision":3}""")
+        server.respondTheme(light)
+        testScheduler.runCurrent()
+        assertEquals(listOf(dark), seen)
+        server.respondTheme(null)
+        testScheduler.runCurrent()
+        assertEquals(listOf(dark), seen)
+
+        server.push("""{"type":"user_sessions_changed","selectedThemeId":null}""")
+        testScheduler.runCurrent()
+        assertEquals(3, server.themeReads)
+        server.push("""{"type":"theme_catalog_changed","revision":4}""")
+        testScheduler.runCurrent()
+        server.respondTheme(light)
+        assertEquals("Where?", remote.open(row).text)
+        testScheduler.runCurrent()
+        assertEquals(listOf(dark, light), seen)
+    }
+
     @Test fun `manual Park uses the profile rotation and never responds to a pending question`() = runTest {
         val server = Server()
         val remote = sessions(backgroundScope, server, "https://example.org", "alex")
@@ -100,7 +137,7 @@ class SessionTest {
         val rows = remote.rotation()
         val item = remote.open(rows.last())
         assertEquals("Builds", JSONObject(item.visuals.getValue("123456abcdef")).getString("title"))
-        val image = parseMessage(item.text).filterIsInstance<ReadingBlock.Picture>().single()
+        val image = parseMessage(item.text, WatchPalette(fallback(dark = true))).filterIsInstance<ReadingBlock.Picture>().single()
         assertEquals("/i/" + "a".repeat(64), image.source)
         assertTrue(remote.open(rows.first()).visuals.isEmpty())
     }
@@ -275,6 +312,8 @@ class SessionTest {
     }
 
     private class Server : WsTransport {
+        var themeReads = 0
+        lateinit var respondTheme: (UiTheme?) -> Unit
         var notifications: String? = null
         var secondQuestion = false
         var afterPrompt: String? = null
@@ -298,6 +337,13 @@ class SessionTest {
             override fun send(text: String): Boolean {
                 val command = JSONObject(text)
                 val data = when (command.getString("type")) {
+                    "get_ui_theme" -> {
+                        themeReads++
+                        respondTheme = { theme ->
+                            emit("""{"id":"${command.getString("id")}","success":${theme != null},"data":${theme?.toJson()}}""")
+                        }
+                        return true
+                    }
                     "get_rotation" -> JSONObject("""{"rows":[
                         {"sessionId":"skip","phase":"waiting","park":{"kind":"manual"}},
                         {"sessionId":"busy","phase":"working"},{"sessionId":"new","phase":"draft"},

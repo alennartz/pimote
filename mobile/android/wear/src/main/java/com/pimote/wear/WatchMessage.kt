@@ -7,7 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -23,7 +22,8 @@ import androidx.wear.compose.material3.Text
 
 @Composable
 internal fun rememberMessage(text: String, visuals: Map<String, String> = emptyMap()): TransformingLazyColumnScope.() -> Unit {
-    val blocks = remember(text) { parseMessage(text) }
+    val colors = LocalWatchPalette.current
+    val blocks = remember(text, colors) { parseMessage(text, colors) }
     val expanded = remember(text) { mutableStateMapOf<Int, Boolean>() }
     return {
         blocks.forEachIndexed { index, block ->
@@ -31,7 +31,7 @@ internal fun rememberMessage(text: String, visuals: Map<String, String> = emptyM
                 is ReadingBlock.Paragraph -> item { Prose(block, text.length < 60) }
                 is ReadingBlock.Picture -> item { WatchImage(block.source, block.alt) }
                 ReadingBlock.Rule -> item {
-                    Spacer(Modifier.fillMaxWidth(0.68f).height(1.dp).background(WatchColors.primaryContainer))
+                    Spacer(Modifier.fillMaxWidth(0.68f).height(1.dp).background(colors.primaryContainer))
                 }
                 is ReadingBlock.Fence -> when (block.language) {
                     "chart", "metrics", "timeline", "map", "mermaid" -> {
@@ -50,13 +50,14 @@ internal fun rememberMessage(text: String, visuals: Map<String, String> = emptyM
 
 @Composable
 private fun Prose(block: ReadingBlock.Paragraph, short: Boolean) {
+    val colors = LocalWatchPalette.current
     val style = MaterialTheme.typography
     val heading = block.heading > 0
     val layout = Modifier.fillMaxWidth().padding(start = ((block.listDepth - 1).coerceIn(0, 2) * 8).dp)
     val modifier = when {
-        block.tableRow -> layout.background(WatchColors.surfaceContainer, RoundedCornerShape(14.dp)).padding(10.dp)
+        block.tableRow -> layout.background(colors.surfaceContainer, RoundedCornerShape(14.dp)).padding(10.dp)
         block.quote -> layout.drawBehind {
-            drawLine(WatchColors.primary, Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
+            drawLine(colors.primary, Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
         }.padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
         heading -> layout.padding(horizontal = 5.dp, vertical = 4.dp).semantics { heading() }
         else -> layout.padding(horizontal = 6.dp, vertical = 3.dp)
@@ -64,9 +65,9 @@ private fun Prose(block: ReadingBlock.Paragraph, short: Boolean) {
     Text(
         block.text, modifier = modifier,
         color = when {
-            heading -> WatchColors.primary
-            block.quote -> WatchColors.onSurfaceVariant
-            else -> WatchColors.onSurface
+            heading -> colors.primary
+            block.quote -> colors.onSurfaceVariant
+            else -> colors.onSurface
         },
         style = when {
             block.heading in 1..2 -> style.titleLarge
@@ -90,9 +91,10 @@ private fun TransformingLazyColumnScope.code(block: ReadingBlock.Fence, expanded
     val ranges = readingRanges(code)
     items(ranges.size) { index ->
         val range = ranges[index]
-        val snippet = remember(block, index) { highlight(code.substring(range), block.language) }
+        val colors = LocalWatchPalette.current
+        val snippet = remember(block, index, colors) { highlight(code.substring(range), block.language, colors) }
         Text(
-            snippet, modifier = Modifier.fillMaxWidth().background(WatchColors.surfaceContainer, RoundedCornerShape(12.dp)).padding(8.dp),
+            snippet, modifier = Modifier.fillMaxWidth().background(colors.surfaceContainer, RoundedCornerShape(12.dp)).padding(8.dp),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 16.sp),
         )
     }
@@ -100,15 +102,15 @@ private fun TransformingLazyColumnScope.code(block: ReadingBlock.Fence, expanded
 
 private val tokens = Regex("""//.*|#.*|"[^"\n]*"|'[^'\n]*'|\b(?:fun|function|def|class|val|var|let|const|if|else|for|while|return|import|from|export|true|false|null|[0-9]+)\b""")
 
-private fun highlight(code: String, language: String) = buildAnnotatedString {
+private fun highlight(code: String, language: String, colors: WatchPalette) = buildAnnotatedString {
     if (language == "diff" || language == "patch") {
         code.lineSequence().forEachIndexed { index, line ->
             if (index > 0) append('\n')
             val color = when {
-                line.startsWith('+') -> WatchColors.primary
-                line.startsWith('-') -> WatchColors.error
-                line.startsWith("@@") -> Color(0xFFA9CEFF)
-                else -> WatchColors.onSurfaceVariant
+                line.startsWith('+') -> colors.success
+                line.startsWith('-') -> colors.error
+                line.startsWith("@@") -> colors.link
+                else -> colors.onSurfaceVariant
             }
             withStyle(SpanStyle(color = color)) { append(line) }
         }
@@ -116,9 +118,9 @@ private fun highlight(code: String, language: String) = buildAnnotatedString {
         append(code)
         for (match in tokens.findAll(code)) {
             val color = when (match.value.first()) {
-                '#', '/' -> WatchColors.onSurfaceVariant
-                '"', '\'' -> Color(0xFFFFCF93)
-                else -> WatchColors.primary
+                '#', '/' -> colors.onSurfaceVariant
+                '"', '\'' -> colors.warning
+                else -> colors.primary
             }
             addStyle(SpanStyle(color = color), match.range.first, match.range.last + 1)
         }

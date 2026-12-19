@@ -4,7 +4,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.MaterialTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +18,7 @@ class WatchMessageTest {
     private fun show(text: String, visuals: Map<String, String> = emptyMap()) {
         screen.runOnUiThread {
             screen.activity.setContent {
-                MaterialTheme(colorScheme = WatchColors) {
+                WatchTheme {
                     AppScaffold { WatchList(content = rememberMessage(text.trimIndent(), visuals)) }
                 }
             }

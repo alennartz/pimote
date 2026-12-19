@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.pimote.android.net.computeReconnectDelayMs
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class WatchModel(application: android.app.Application, private val saved: SavedStateHandle) : AndroidViewModel(application), Watch {
     private val app = application as WearApp
@@ -17,12 +18,14 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
     private var live: Job? = null
     private var checking: Job? = null
     private var account = app.selection.connection.value
+    val theme = MutableStateFlow(app.cachedTheme(account?.selection))
 
     init {
         viewModelScope.launch {
             app.selection.connection.collect { next ->
                 if (account === next) return@collect
                 account = next
+                theme.value = app.cachedTheme(next?.selection)
                 if (state.value.page is Page.Queue) saved.remove<String>("alert")
                 live?.cancel()
                 access?.cancel()
@@ -151,7 +154,16 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
                     coroutineScope {
                         val scope = CoroutineScope(coroutineContext + worker)
                         val selected = (state.value.page as? Page.Queue)?.item?.key
-                        val controller = startQueue(scope, app.sessionsFor(scope, current, credentials), selected, alert)
+                        val sessions = app.sessionsFor(scope, current, credentials) { update ->
+                            withContext(Dispatchers.Main.immediate) {
+                                if (current === app.selection.connection.value && theme.value != update) {
+                                    app.themes.save(selection.origin, selection.profile, update)
+                                    theme.value = update
+                                    app.refreshTile()
+                                }
+                            }
+                        }
+                        val controller = startQueue(scope, sessions, selected, alert)
                         controller.state.collect {
                             if (current !== app.selection.connection.value) return@collect
                             if (it.page is Page.Unavailable) {
