@@ -9,18 +9,18 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.viewModels
-import androidx.browser.auth.AuthTabIntent
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.browser.auth.AuthTabIntent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,20 +31,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.pimote.android.car.DriveSheet
 import com.pimote.android.car.driveLauncher
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.contacts.ContactsScreen
-import com.pimote.android.ui.setup.ServerPicker
+import com.pimote.android.ui.setup.PhoneMenu
+import com.pimote.android.ui.theme.PhoneTheme
 import com.pimote.android.ui.theme.PimoteTheme
-import java.io.IOException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+private sealed interface WebLaunch {
+    data object Resolving : WebLaunch
+    data class Verifying(val target: PhoneTarget) : WebLaunch
+    data object Launched : WebLaunch
+    data class Failed(val target: PhoneTarget) : WebLaunch
+}
 
 class MainActivity : ComponentActivity() {
     private val app get() = pimoteContainer
@@ -56,8 +65,8 @@ class MainActivity : ComponentActivity() {
     private var contacts by mutableStateOf(false)
     private var drive by mutableStateOf(false)
     private var coldDrive = false
-    private var target by mutableStateOf<PhoneTarget?>(null)
-    private var selection: Job? = null
+    private var web by mutableStateOf<WebLaunch?>(null)
+    private var opening: Job? = null
     private val callPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.any { !it }) notice("Allow microphone and nearby device access to call.")
     }
@@ -67,14 +76,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             coldDrive = intent.opensDrive()
-            receiveIntent(intent, initial = true)
+            receiveIntent(intent)
         } else {
             coldDrive = savedInstanceState.getBoolean("coldDrive")
             drive = savedInstanceState.getBoolean("drive")
             contacts = savedInstanceState.getBoolean("contacts")
             val server = savedInstanceState.getString("server")
             val url = savedInstanceState.getString("url")
-            if (server != null && url != null) target = PhoneTarget(server, Uri.parse(url))
+            if (server != null && url != null) {
+                val target = PhoneTarget(server, Uri.parse(url))
+                if (savedInstanceState.getBoolean("failed")) web = WebLaunch.Failed(target)
+                else openWeb(target)
+            } else if (savedInstanceState.getBoolean("resolving")) receiveIntent(intent)
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -91,11 +104,13 @@ class MainActivity : ComponentActivity() {
                 launch { for (message in signIn.notices) notice(message) }
             }
         }
-        setContent { PimoteTheme { Phone() } }
+        setContent { PhoneTheme(app, directoryOpen = contacts || drive) { Phone() } }
     }
 
     override fun onResume() {
         super.onResume()
+        // Keep the menu out of the browser's entrance transition. Only returning reveals it.
+        if (web == WebLaunch.Launched) web = null
         app.nativePush.refresh()
     }
 
@@ -103,6 +118,9 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("coldDrive", coldDrive)
         outState.putBoolean("drive", drive)
         outState.putBoolean("contacts", contacts)
+        outState.putBoolean("resolving", web == WebLaunch.Resolving)
+        outState.putBoolean("failed", web is WebLaunch.Failed)
+        val target = (web as? WebLaunch.Verifying)?.target ?: (web as? WebLaunch.Failed)?.target
         target?.let {
             outState.putString("server", it.serverId)
             outState.putString("url", it.url.toString())
@@ -113,68 +131,52 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        receiveIntent(intent, initial = false)
+        receiveIntent(intent)
     }
 
     private fun Intent.opensDrive() = component == driveLauncher() && action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
 
-    private fun receiveIntent(intent: Intent, initial: Boolean) = navigate {
+    private fun receiveIntent(intent: Intent) {
         if (intent.opensDrive()) {
+            cancelOpening()
             drive = true
-            return@navigate
+            return
         }
-        settings.loaded.first { it }
-        val tap = app.tray.consume(intent, settings.servers.value)
-        if (tap != null) {
-            // Reading another server's alert must not redirect the watch or the car.
+        openWeb()
+    }
+
+    private fun resolve(intent: Intent): PhoneTarget? {
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            return settings.current.value?.takeIf { it.pimoteOrigin.startsWith("https://") }?.home()
+        }
+        // Reading another server's alert must not redirect the watch or the car.
+        return app.tray.consume(intent, settings.servers.value)
+    }
+
+    private fun Settings.Config.home() = PhoneTarget(id, Uri.parse(pimoteOrigin))
+
+    private fun cancelOpening() {
+        opening?.cancel()
+        web = null
+    }
+
+    private fun openWeb(destination: PhoneTarget? = null) {
+        opening?.cancel()
+        val request = intent
+        web = if (destination == null) WebLaunch.Resolving else WebLaunch.Verifying(destination)
+        opening = lifecycleScope.launch {
+            settings.loaded.first { it }
+            val target = destination ?: resolve(request)
+            if (target == null || settings.servers.value.none { it.id == target.serverId }) {
+                web = null
+                return@launch
+            }
             drive = false
             coldDrive = false
             contacts = false
-            target = tap
-        } else if (initial && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            settings.current.value?.takeIf { it.pimoteOrigin.startsWith("https://") }?.let {
-                target = PhoneTarget(it.id, Uri.parse(it.pimoteOrigin))
-            }
+            web = WebLaunch.Verifying(target)
+            web = if (openVerified(target.url)) WebLaunch.Launched else WebLaunch.Failed(target)
         }
-    }
-
-    private fun navigate(action: suspend () -> Unit) {
-        selection?.cancel()
-        target = null
-        selection = lifecycleScope.launch {
-            try {
-                action()
-            } catch (_: IOException) {
-                notice("Couldn’t load the selected server.")
-            }
-        }
-    }
-
-    private suspend fun select(id: String): Boolean {
-        val selected = settings.select(id)
-        currentCoroutineContext().ensureActive()
-        if (!selected) {
-            notice("Server not available.")
-            return false
-        }
-        contacts = false
-        drive = false
-        coldDrive = false
-        return true
-    }
-
-    private fun open(server: Settings.Config) = navigate {
-        if (select(server.id)) target = PhoneTarget(server.id, Uri.parse(server.pimoteOrigin))
-    }
-
-    private fun calls(server: Settings.Config) = navigate {
-        if (!select(server.id)) return@navigate
-        if (server.oauth && app.access.signedIn.value[server.id] != true) {
-            signIn.start(server)
-            return@navigate
-        }
-        contacts = true
-        requestCallPermissions()
     }
 
     private fun requestCallPermissions() {
@@ -197,72 +199,68 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Phone() {
-        val status by app.nativePush.status.collectAsState()
         val loaded by settings.loaded.collectAsState()
         val current by settings.current.collectAsState()
-        val servers by settings.servers.collectAsState()
         val grants by app.access.signedIn.collectAsState()
-        val pending by signIn.active.collectAsState()
         val problem by signIn.error.collectAsState()
-        val watch by app.watchSync.status.collectAsState()
-        val selected = current
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = PimoteTheme.colors.void) {
             Box(Modifier.systemBarsPadding().imePadding()) {
-                if (contacts && selected != null && (!selected.oauth || grants[selected.id] == true)) {
-                    ContactsScreen(app, onOpenDrive = { drive = true }, onEditSettings = { contacts = false })
+                val launch = web
+                if (launch != null && launch !is WebLaunch.Failed) {
+                    BackHandler(onBack = ::cancelOpening)
+                    var slow by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { delay(700); slow = true }
+                    if (slow && launch != WebLaunch.Launched) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    return@Box
+                }
+                if (contacts && current?.hasRequiredGrant(grants) == true) {
+                    ContactsScreen(app, onOpenDrive = { drive = true }, onBack = { contacts = false })
                     BackHandler { contacts = false }
-                } else if (!coldDrive) {
-                    ServerPicker(
-                        settings = settings,
-                        access = app.access,
-                        grants = grants,
-                        signingIn = pending,
-                        signIn = signIn::start,
-                        watchStatus = watch,
-                        syncWatch = app.watchSync::publish,
-                        onOpen = ::open,
+                } else if (loaded && !coldDrive) {
+                    PhoneMenu(
+                        app = app,
+                        signIn = signIn,
+                        onOpen = { server -> openWeb(server.home()) },
                         onDrive = { drive = true; requestCallPermissions() },
-                        onCalls = ::calls,
-                        onBrowser = { server -> navigate { if (select(server.id)) browser(Uri.parse(server.pimoteOrigin)) } },
-                        notificationStatus = { status[it.id].orEmpty() }, blockedId = app.callServerId,
+                        onCalls = { contacts = true; requestCallPermissions() },
+                        onBrowser = { server -> browser(Uri.parse(server.pimoteOrigin)) },
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= 33) alertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             else app.nativePush.refresh()
-                        })
+                        },
+                        onExit = ::finish,
+                    )
                 }
                 if (drive) DriveSheet(app, onClose = { drive = false; if (coldDrive) finish() })
-                problem?.let { message ->
+                if (launch is WebLaunch.Failed) {
+                    val servers by settings.servers.collectAsState()
+                    servers.find { it.id == launch.target.serverId }?.let { VerificationError(it, launch.target) }
+                } else problem?.let { message ->
                     AlertDialog(
                         onDismissRequest = signIn::dismissError,
                         title = { Text("Native sign-in unavailable") },
-                        text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(message) } },
+                        text = { SelectionContainer { Text(message) } },
                         confirmButton = { TextButton(onClick = signIn::dismissError) { Text("OK") } },
                     )
-                }
-                if (loaded) target?.let { destination ->
-                    servers.find { it.id == destination.serverId }?.let { OpenPage(it, destination) }
                 }
             }
         }
     }
 
     @Composable
-    private fun OpenPage(server: Settings.Config, destination: PhoneTarget) {
-        var failed by remember(destination) { mutableStateOf(false) }
-        LaunchedEffect(destination) {
-            if (openVerified(destination.url)) target = null else failed = true
-        }
+    private fun VerificationError(server: Settings.Config, destination: PhoneTarget) {
         AlertDialog(
-            onDismissRequest = { target = null },
-            title = { Text(if (failed) "Couldn’t verify ${server.label}" else "Opening ${server.label}…") },
+            onDismissRequest = { web = null },
+            title = { Text("Couldn’t verify ${server.label}") },
             text = {
-                Text(if (failed) "Your browser couldn’t verify this app at ${server.pimoteOrigin}/.well-known/assetlinks.json. The file must match this app and be accessible without sign-in. Calls and alerts use a separate sign-in."
-                    else server.pimoteOrigin)
+                SelectionContainer {
+                    Text("Your browser couldn’t verify this app at ${server.pimoteOrigin}/.well-known/assetlinks.json. The file must match this app and be accessible without sign-in. Calls and alerts use a separate sign-in.")
+                }
             },
             confirmButton = {
-                if (failed) TextButton(onClick = { target = null; browser(destination.url) }) { Text("Open in browser") }
+                TextButton(onClick = { web = null; browser(destination.url) }) { Text("Open in browser") }
             },
-            dismissButton = { TextButton(onClick = { target = null }) { Text(if (failed) "Servers" else "Cancel") } },
+            dismissButton = { TextButton(onClick = { web = null }) { Text("Menu") } },
         )
     }
 }

@@ -6,23 +6,22 @@ import android.provider.Settings.EXTRA_APP_PACKAGE
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,17 +31,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import com.pimote.android.R
+import com.pimote.android.app.AppContainer
+import com.pimote.android.app.PhoneSignIn
 import com.pimote.android.settings.Settings
-import com.pimote.android.net.PhoneAccess
 import com.pimote.android.settings.SettingsError
-import com.pimote.android.ui.components.PimoteButton
-import com.pimote.android.ui.components.PimoteButtonVariant
 import com.pimote.android.ui.components.PimoteSnackbarHost
 import com.pimote.android.ui.components.PimoteSnackbarVariant
 import com.pimote.android.ui.theme.PimoteTheme
@@ -51,32 +51,40 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class Page(val title: String) {
+    Menu("Pimote"), Switch("Switch server"), Settings("Settings"), Add("Add server"), Edit("Edit server"),
+}
+
+private val Settings.Config.secure get() = pimoteOrigin.startsWith("https://")
+private val Settings.Config.identity get() = "$pimoteOrigin · $user"
+
 @Composable
-internal fun ServerPicker(
-    settings: Settings,
-    access: PhoneAccess,
-    grants: Map<String, Boolean>,
-    signingIn: String?,
-    signIn: (Settings.Config) -> Unit,
-    watchStatus: String?,
-    syncWatch: () -> Unit,
+internal fun PhoneMenu(
+    app: AppContainer,
+    signIn: PhoneSignIn,
     onOpen: (Settings.Config) -> Unit,
     onDrive: () -> Unit,
-    onCalls: (Settings.Config) -> Unit,
+    onCalls: () -> Unit,
     onBrowser: (Settings.Config) -> Unit,
-    notificationStatus: (Settings.Config) -> String,
     onRequestNotifications: () -> Unit,
-    blockedId: String? = null,
+    onExit: () -> Unit,
 ) {
-    val loaded by settings.loaded.collectAsState()
+    val settings = app.settings
     val failed by settings.loadFailed.collectAsState()
     val servers by settings.servers.collectAsState()
     val current by settings.current.collectAsState()
-    var editor by rememberSaveable { mutableStateOf<String?>(null) }
-    val editing = servers.firstOrNull { it.id == editor }
-    val adding = servers.isEmpty() || editor == ""
-    val showEditor = !failed && loaded && (adding || editing != null)
+    val grants by app.access.signedIn.collectAsState()
+    val signingIn by signIn.active.collectAsState()
+    var page by rememberSaveable { mutableStateOf(Page.Menu) }
+    var otherId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected = current
+    val managed = if (otherId == null) selected else servers.find { it.id == otherId }
+    val firstSetup = servers.isEmpty() && !failed
+    val screen = when {
+        firstSetup -> Page.Add
+        page == Page.Edit && managed == null -> Page.Settings
+        else -> page
+    }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
@@ -99,96 +107,143 @@ internal fun ServerPicker(
         }
     }
 
-    val close: (() -> Unit)? = if (showEditor && servers.isNotEmpty()) ({ editor = null }) else null
-    BackHandler(enabled = close != null || saving) { if (!busy) close?.invoke() }
+    fun back() {
+        if (saving) return
+        when {
+            firstSetup || screen == Page.Menu -> onExit()
+            screen == Page.Add || screen == Page.Edit -> page = Page.Settings
+            otherId != null -> otherId = null
+            else -> page = Page.Menu
+        }
+    }
+
+    BackHandler { back() }
     Scaffold(
+        containerColor = PimoteTheme.colors.sunken,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = { Text(if (!showEditor) "Servers" else if (adding) "Add server" else "Edit server") },
-                actions = {
-                    if (close != null) TextButton(onClick = close, enabled = !busy) {
-                        Text("Cancel")
-                    }
-                },
-            )
+            val navigateBack = if (firstSetup || screen == Page.Menu) null else ::back
+            MenuHeader(screen.title, navigateBack, enabled = !saving)
         },
         snackbarHost = { PimoteSnackbarHost(snackbar, variant = PimoteSnackbarVariant.Error) },
     ) { padding ->
-        key(editor, showEditor) {
+        key(screen, otherId) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(padding).imePadding()
-                    .verticalScroll(rememberScrollState()).padding(PimoteTheme.spacing.ml),
-                verticalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.m),
+                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 when {
-                    !loaded -> Text("Loading saved servers…")
                     failed -> Text("Couldn’t read saved servers. Reopen Pimote and try again.")
-                    showEditor -> ServerEditor(
-                        saved = editing,
-                        busy = busy,
-                        blocked = editing != null && editing.id == blockedId,
-                        onSave = { draft ->
-                            change {
-                                val saved = settings.save(draft)
-                                if (editing?.oauth == true && !saved.oauth) access.clear(saved.id)
-                                editor = null
-                                if (saved.oauth && !saved.hasRequiredGrant(grants)) signIn(saved)
-                            }
-                        },
-                        onRemove = { id ->
-                            change {
-                                withContext(NonCancellable) {
-                                    settings.remove(id)
-                                    access.clear(id)
+                    screen == Page.Menu -> {
+                        if (selected != null && selected.secure) {
+                            val ready = selected.hasRequiredGrant(grants)
+                            MenuGroup {
+                                MenuRow("Return to Pimote", painterResource(R.drawable.ic_chat_bubble_outlined), enabled = !busy) {
+                                    onOpen(selected)
                                 }
-                                editor = null
-                            }
-                        },
-                    )
-                    else -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PimoteButton("Add server", onClick = { editor = "" }, enabled = !busy)
-                            TextButton(onClick = onDrive, enabled = !busy && current?.hasRequiredGrant(grants) == true) {
-                                Text("Drive")
+                                Rule()
+                                MenuRow("Calls", painterResource(R.drawable.ic_call_outlined), enabled = !busy) {
+                                    if (ready) onCalls() else page = Page.Settings
+                                }
+                                Rule()
+                                MenuRow("Drive", painterResource(R.drawable.ic_car_voice), enabled = !busy) {
+                                    if (ready) onDrive() else page = Page.Settings
+                                }
                             }
                         }
-                        Hint("The server you choose here also applies to Android Auto and your watch.")
-                        for (server in servers.sortedByDescending { it.id == current?.id }) {
-                            val selected = current?.id == server.id
-                            val signedIn = grants[server.id] == true
-                            ServerCard(
-                                server = server,
-                                selected = selected,
-                                busy = busy,
-                                status = if (server.notifications) notificationStatus(server) else "",
-                                open = { onOpen(server) },
-                                calls = { onCalls(server) },
-                                browser = { onBrowser(server) },
-                                edit = { editor = server.id },
-                                select = { change { settings.select(server.id) } },
-                                signedIn = signedIn,
-                                signingIn = signingIn == server.id,
-                                canChangeAccess = server.id != blockedId,
-                                signIn = { signIn(server) },
-                                signOut = {
+                        MenuGroup {
+                            MenuRow("Server", painterResource(R.drawable.ic_dashboard_outlined),
+                                selected?.takeIf { it.secure }?.let { "${it.label} · ${it.user}" } ?: "Choose an HTTPS server",
+                                enabled = !busy) { page = Page.Switch }
+                            Rule()
+                            MenuRow("Settings", rememberVectorPainter(Icons.Outlined.Settings)) { page = Page.Settings }
+                        }
+                    }
+                    screen == Page.Switch -> {
+                        MenuGroup("Saved servers") {
+                            servers.forEachIndexed { index, server ->
+                                if (index != 0) Rule()
+                                MenuRow(server.label, painterResource(R.drawable.ic_dashboard_outlined), server.identity,
+                                    enabled = !busy && server.secure, selected = server.id == selected?.id) {
                                     change {
-                                        if (server.notifications) settings.setNotifications(server.id, false)
-                                        access.clear(server.id)
+                                        if (!settings.select(server.id)) throw SettingsError("Server not available.")
+                                        page = Page.Menu
+                                    }
+                                }
+                            }
+                        }
+                        Hint("Your watch and Android Auto use the same server and profile. Add or edit servers in Settings.")
+                    }
+                    screen == Page.Settings -> {
+                        if (managed != null) {
+                            ServerSettings(
+                                server = managed,
+                                app = app,
+                                selected = managed.id == selected?.id,
+                                signedIn = grants[managed.id] == true,
+                                signingIn = signingIn == managed.id,
+                                busy = busy,
+                                edit = { page = Page.Edit },
+                                browser = {
+                                    change {
+                                        if (!settings.select(managed.id)) throw SettingsError("Server not available.")
+                                        otherId = null
+                                        onBrowser(managed)
                                     }
                                 },
-                                watchStatus = watchStatus,
-                                syncWatch = syncWatch,
+                                signIn = { signIn.start(managed) },
+                                signOut = {
+                                    change {
+                                        if (managed.notifications) settings.setNotifications(managed.id, false)
+                                        app.access.clear(managed.id)
+                                    }
+                                },
                                 setAlerts = { enabled ->
                                     change {
-                                        settings.setNotifications(server.id, enabled)
+                                        settings.setNotifications(managed.id, enabled)
                                         if (enabled) onRequestNotifications()
                                     }
                                 },
                             )
                         }
-                        if (servers.any { it.notifications }) {
-                            Hint("Allow notifications in Pimote on your watch. If you get duplicates, turn off notifications for this site in Chrome on this phone.")
+                        if (otherId == null) {
+                            MenuGroup(if (selected == null) "Servers" else "Other servers") {
+                                for (server in servers.filter { it.id != selected?.id }) {
+                                    MenuRow(server.label, painterResource(R.drawable.ic_dashboard_outlined), server.identity,
+                                        enabled = !busy) { otherId = server.id }
+                                    Rule()
+                                }
+                                MenuRow("Add server", rememberVectorPainter(Icons.Outlined.Add), enabled = !busy) { page = Page.Add }
+                            }
                         }
+                    }
+                    else -> {
+                        val editing = managed.takeIf { screen == Page.Edit }
+                        ServerEditor(
+                            saved = editing,
+                            busy = busy,
+                            blocked = editing != null && editing.id == app.callServerId,
+                            onSave = { draft ->
+                                change {
+                                    val saved = settings.save(draft)
+                                    if (editing?.oauth == true && !saved.oauth) app.access.clear(saved.id)
+                                    page = if (firstSetup) Page.Menu else Page.Settings
+                                    if (saved.oauth && !saved.hasRequiredGrant(grants)) signIn.start(saved)
+                                    else if (firstSetup) onOpen(saved)
+                                }
+                            },
+                            onRemove = { id ->
+                                change {
+                                    withContext(NonCancellable) {
+                                        settings.remove(id)
+                                        app.access.clear(id)
+                                    }
+                                    otherId = null
+                                    page = if (settings.servers.value.isEmpty()) Page.Menu else Page.Settings
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -197,88 +252,65 @@ internal fun ServerPicker(
 }
 
 @Composable
-private fun ServerCard(
+private fun ServerSettings(
     server: Settings.Config,
+    app: AppContainer,
     selected: Boolean,
-    busy: Boolean,
-    status: String,
-    open: () -> Unit,
-    calls: () -> Unit,
-    browser: () -> Unit,
-    edit: () -> Unit,
-    select: () -> Unit,
     signedIn: Boolean,
     signingIn: Boolean,
-    canChangeAccess: Boolean,
+    busy: Boolean,
+    edit: () -> Unit,
+    browser: () -> Unit,
     signIn: () -> Unit,
     signOut: () -> Unit,
-    watchStatus: String?,
-    syncWatch: () -> Unit,
     setAlerts: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val secure = server.pimoteOrigin.startsWith("https://")
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(PimoteTheme.spacing.m), verticalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.xs)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(server.label, Modifier.weight(1f), style = PimoteTheme.typography.titleMedium)
-                TextButton(onClick = edit, enabled = !busy) { Text("Edit") }
-            }
-            Hint("${server.pimoteOrigin} · ${server.user}")
-            if (!secure) Hint("Add the HTTPS address to use this server in Pimote.")
-            val nativeReady = !server.oauth || signedIn
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s)) {
-                FilterChip(selected, onClick = select, enabled = !busy && secure,
-                    label = { Text(if (selected) "Selected" else "Select") })
-                TextButton(onClick = open, enabled = !busy && secure) { Text("Open") }
-                TextButton(onClick = calls, enabled = !busy && secure && nativeReady) { Text("Calls") }
-                TextButton(onClick = browser, enabled = !busy) { Text("Open in browser") }
-            }
-            if (secure) {
-                val account = when {
-                    signingIn -> "Signing in…"
-                    server.oauth && signedIn -> "Signed in for calls and alerts"
-                    server.oauth -> "Sign in for calls, alerts and watch access"
-                    else -> "Network access"
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(account, Modifier.weight(1f), style = PimoteTheme.typography.bodyMedium)
-                    if (server.oauth && signedIn) {
-                        TextButton(onClick = signOut, enabled = !busy && canChangeAccess) { Text("Sign out") }
-                    } else {
-                        TextButton(onClick = signIn, enabled = !busy && canChangeAccess) { Text("Sign in") }
-                    }
-                }
-                if (selected && nativeReady) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(watchStatus ?: "Open Pimote on your watch to connect", Modifier.weight(1f),
-                            style = PimoteTheme.typography.bodyMedium)
-                        TextButton(onClick = syncWatch, enabled = !busy) { Text("Sync watch") }
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Notifications")
-                    if (status.isNotBlank()) Hint(status)
-                }
-                Switch(
-                    checked = server.notifications,
-                    onCheckedChange = setAlerts,
-                    enabled = !busy && secure && (nativeReady || server.notifications),
-                    modifier = Modifier.semantics { contentDescription = "Notifications for ${server.label}, ${server.user}" },
-                )
-            }
-            if (server.notifications && !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                TextButton(onClick = {
-                    context.startActivity(Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, context.packageName))
-                }) { Text("Allow notifications in Android settings") }
+    val nativeReady = !server.oauth || signedIn
+    val status by app.nativePush.status.collectAsState()
+    MenuGroup(server.label) {
+        MenuRow("Edit server", rememberVectorPainter(Icons.Outlined.Edit), server.identity, enabled = !busy, onClick = edit)
+        Rule()
+        MenuRow("Open in browser", painterResource(R.drawable.ic_chat_bubble_outlined),
+            detail = if (selected) null else "Switch to this server and open it", enabled = !busy, onClick = browser)
+    }
+    if (!server.secure) {
+        Hint("Add the HTTPS address to use this server in Pimote.")
+        return
+    }
+    MenuGroup("Calls and alerts") {
+        val connected = server.oauth && signedIn
+        val account = when {
+            signingIn -> "Signing in…"
+            connected -> "Signed in for calls and alerts"
+            server.oauth -> "Sign in to use Calls, Drive, notifications and your watch."
+            else -> "Using network access. Sign in if your server requires it."
+        }
+        MenuRow(if (connected) "Sign out" else "Sign in", rememberVectorPainter(Icons.Outlined.AccountCircle),
+            account, enabled = !busy && server.id != app.callServerId, onClick = if (connected) signOut else signIn)
+        Rule()
+        val enabled = !busy && (nativeReady || server.notifications)
+        SettingRow(
+            "Notifications", rememberVectorPainter(Icons.Outlined.Notifications),
+            detail = if (server.notifications) status[server.id] else null,
+            modifier = Modifier.toggleable(server.notifications, enabled, Role.Switch, onValueChange = setAlerts),
+            enabled = enabled,
+        ) { Switch(checked = server.notifications, onCheckedChange = null, enabled = enabled) }
+        if (server.notifications && !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            Rule()
+            MenuRow("Android notification settings", rememberVectorPainter(Icons.Outlined.Settings)) {
+                context.startActivity(Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, context.packageName))
             }
         }
     }
-}
-
-@Composable
-internal fun Hint(text: String) {
-    Text(text, style = PimoteTheme.typography.bodyMedium, color = PimoteTheme.colors.inkSecondary)
+    if (server.notifications) {
+        Hint("Allow notifications in Pimote on your watch. To avoid duplicates, turn off notifications for this site in Chrome on your phone.")
+    }
+    if (selected && nativeReady) {
+        val watch by app.watchSync.status.collectAsState()
+        MenuGroup("Watch") {
+            MenuRow("Sync watch", painterResource(R.drawable.ic_sync), watch ?: "Open Pimote on your watch to connect",
+                enabled = !busy, onClick = app.watchSync::publish)
+        }
+    }
 }
