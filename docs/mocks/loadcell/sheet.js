@@ -7,7 +7,12 @@ const sets = {
   '#46': ['platen', 'axle', 'saddle', 'forge', 'prism', 'channel', 'yoke', 'stow', 'vector'],
   '#55': ['tare', 'notch', 'shift', 'clamp', 'pivot', 'weight', 'beam', 'offset', 'rest'],
 };
+const piStudies = {
+  '#pi': ['rotor', 'rotor-span', 'rotor-loop', 'forge', 'forge-truss', 'forge-transom', 'prism', 'prism-lintel', 'prism-apex'],
+  '#pi2': ['rotor-jet', 'jet-glide', 'jet-draft', 'prism-rift', 'rift-ridge', 'rift-load', 'prism-fold', 'fold-crease', 'fold-peak'],
+};
 const families = {
+  ...piStudies,
   '#rotor': ['rotor', 'rotor-bearing', 'rotor-facet', 'rotor-jet', 'rotor-orbit', 'rotor-shutter', 'rotor-iris', 'rotor-relay', 'rotor-sweep'],
   '#forge': ['forge', 'forge-billet', 'forge-socket', 'forge-press', 'forge-bridge', 'forge-split', 'forge-pier', 'forge-crown', 'forge-keel'],
   '#prism': ['prism', 'prism-summit', 'prism-sail', 'prism-spur', 'prism-fold', 'prism-rift', 'prism-arrow', 'prism-shard', 'prism-vector'],
@@ -16,6 +21,7 @@ const pages = Object.keys(sets);
 const navigation = document.querySelector('.sets');
 for (const key of pages) {
   const link = document.createElement('a');
+  link.className = 'study-page';
   link.href = key;
   const first = key.slice(1);
   const last = Number(first) + sets[key].length - 1;
@@ -28,6 +34,7 @@ const shortlist = [5, 28, 23, 31, 36, 48, 49, 50, 51, 52].map((number) => studie
 const faviconNames = new Set([...shortlist, ...Object.values(families).flat()]);
 let names;
 let family;
+let piPage;
 const sheet = document.querySelector('main');
 const dialog = document.querySelector('dialog');
 const mode = document.querySelector('#mode');
@@ -37,11 +44,13 @@ const mobile = document.querySelector('#mobile');
 let current = 0;
 
 function caption(index) {
-  const [base, variant] = names[index].split('-');
+  const source = piPage ? names[index - (index % 3)] : names[index];
+  const [base, variant] = source.split('-');
   const number = String(studies.indexOf(base) + 1).padStart(2, '0');
-  const suffix = variant ? 'ABCDEFGH'[index - 1] : '';
-  const name = variant ?? (family ? 'original' : base);
-  return `<span class="number">${number}${suffix}</span> ${name[0].toUpperCase()}${name.slice(1)}`;
+  const suffix = variant ? 'ABCDEFGH'[families['#' + base].indexOf(source) - 1] : '';
+  const version = piPage && index % 3 ? '.' + (index % 3) : '';
+  const name = names[index].split('-')[1] ?? (family && !piPage ? 'original' : base);
+  return `<span class="number">${number}${suffix}${version}</span> ${name[0].toUpperCase()}${name.slice(1)}`;
 }
 
 function show(index) {
@@ -80,7 +89,8 @@ function tileFor(name, index) {
 }
 
 function selectSet() {
-  const key = sets[location.hash] || families[location.hash] || location.hash === '#shortlist' ? location.hash : '#rotor';
+  const key = sets[location.hash] || families[location.hash] || location.hash === '#shortlist' ? location.hash : '#pi';
+  piPage = piStudies[key];
   family = families[key];
   names = sets[key] ?? family ?? shortlist;
   document.body.classList.toggle('family', Boolean(family));

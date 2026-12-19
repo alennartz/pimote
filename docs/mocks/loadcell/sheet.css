@@ -93,8 +93,8 @@ footer { display: none; }
   padding: 18px 0;
   font: 12px ui-monospace, monospace;
 }
-:is(.family, .shortlist) .sets a:nth-child(n+5),
-body:not(.family, .shortlist) .sets a:nth-child(-n+3) { display: none; }
+:is(.family, .shortlist) .sets .study-page,
+body:not(.family, .shortlist) .sets a:not(.study-page, [href="#shortlist"]) { display: none; }
 .family main button { height: clamp(195px, 27svh, 330px); padding-bottom: 40px; }
 .family .mark { width: clamp(84px, 15svh, 12cqw); }
 .family .favicons { position: absolute; right: 16px; bottom: 12px; }
@@ -151,6 +151,9 @@ body:not(.family, .shortlist) .sets a:nth-child(-n+3) { display: none; }
 }
 @media (max-width: 640px) {
   body:not(.shortlist, .family) .sets { flex-wrap: wrap; gap: 0 6px; }
+  :is(.family, .shortlist) .sets { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; font-size: 12px; }
+  :is(.family, .shortlist) .sets a { padding-block: 8px; }
+  .sets a[href="#shortlist"] { grid-area: 1 / 3; }
   body:not(.shortlist, .family) .sets a[href="#shortlist"] { text-align: center; width: 100%; }
   nav button { min-width: 33px; font-size: 13px; }
   [role=group] { margin-left: 4px; padding-left: 4px; }
