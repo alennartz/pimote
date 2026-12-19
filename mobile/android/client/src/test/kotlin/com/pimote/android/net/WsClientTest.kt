@@ -5,6 +5,11 @@ import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallReadyEvent
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.UserSessionsChangedEvent
+import com.pimote.android.theme.UiTheme
+import com.pimote.android.theme.fallback
+import com.pimote.android.theme.uiThemes
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -115,6 +120,42 @@ class WsClientTest {
         val resp = deferred.await()
         assertEquals(true, resp.success)
         assertEquals("S", resp.data?.sessionId)
+    }
+
+    @Test
+    fun `themes follow saved selection and catalog changes without resetting on failed refresh`() = runTest {
+        val transport = FakeWsTransport()
+        val conn = transport.nextConnection()
+        val client = WsClientImpl(transport, FakeNetworkMonitor().apply { emit(true) }, backgroundScope)
+        val seen = mutableListOf<UiTheme>()
+        backgroundScope.launch { client.uiThemes().collect { seen.add(it) } }
+        client.connect("https://example.org", "alice")
+        runCurrent()
+        suspend fun receive(json: String) {
+            conn.emit(WsTransport.Event.TextMessage(json))
+            runCurrent()
+        }
+        suspend fun respond(data: String) {
+            val command = Json.parseToJsonElement(conn.sent.removeAt(0)).jsonObject
+            assertEquals("get_ui_theme", command["type"]?.jsonPrimitive?.content)
+            receive("""{"id":${command["id"]},"success":true,"data":$data}""")
+        }
+        conn.emit(WsTransport.Event.Open)
+        runCurrent()
+        respond(fallback(false).toJson().toString())
+        val profile = """{"type":"user_sessions_changed","sessions":[],"selectedThemeId":"alice/sky"}"""
+        receive(profile)
+        respond("""{"id":"alice/sky","colorScheme":"dark","ui":{"background":"#aabbcc88","foreground":"#ffffffff","primary":"#405060ff"}}""")
+        assertEquals(0x88aabbcc.toInt(), seen.last().color("background"))
+        receive(profile)
+        assertTrue(conn.sent.isEmpty())
+        receive("""{"type":"theme_catalog_changed","revision":2}""")
+        respond("{}")
+        assertEquals("alice/sky", seen.last().id)
+        receive("""{"type":"theme_catalog_changed","revision":3}""")
+        respond(fallback(true).toJson().toString())
+        assertEquals(listOf("pimote/light", "alice/sky", "pimote/dark"), seen.map { it.id })
+        client.disconnect()
     }
 
     @Test

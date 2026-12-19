@@ -91,6 +91,12 @@ data class ListWorkspacesCommand(
 ) : PimoteCommand
 
 @Serializable
+data class GetUiThemeCommand(
+    override val id: String,
+    override val type: String = "get_ui_theme",
+) : PimoteCommand
+
+@Serializable
 data class GetRotationCommand(
     override val id: String,
     override val type: String = "get_rotation",
@@ -294,6 +300,12 @@ data class UserSessionsChangedEvent(
     val order: List<String> = emptyList(),
     val selectedSessionId: String? = null,
     override val type: String = "user_sessions_changed",
+    val selectedThemeId: String? = null,
+) : PimoteEvent
+
+@Serializable
+data class ThemeCatalogChangedEvent(
+    override val type: String = "theme_catalog_changed",
 ) : PimoteEvent
 
 /** Server capabilities sent in the connect burst. */
@@ -388,6 +400,7 @@ object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(Pim
             "session_state_changed" -> SessionStateChangedEvent.serializer()
             "rotation_changed" -> RotationChangedEvent.serializer()
             "user_sessions_changed" -> UserSessionsChangedEvent.serializer()
+            "theme_catalog_changed" -> ThemeCatalogChangedEvent.serializer()
             "server_capabilities" -> ServerCapabilitiesEvent.serializer()
             "workspaces_changed" -> WorkspacesChangedEvent.serializer()
             "call_bind_response" -> CallBindResponseEvent.serializer()
