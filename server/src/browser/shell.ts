@@ -2,13 +2,23 @@ import { createBashToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { AgentSessionServices, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { browserCapability, browserEnv, browserNamespace, browserSessionName } from './runtime.js';
 
+const AGENT_BROWSER_SECTION = `Pimote sets the AGENT_BROWSER_SESSION environment variable to a distinct browser name for each agent. This is the default for --session. Run agent-browser without --session rather than generating a worktree session name.
+The root and its subagents share a browser namespace. Use agent-browser session list to see open browsers. To share a browser deliberately, pass its name with --session.
+The user can watch and interact with your browser and send annotated feedback. After addressing feedback, verify the change in the same browser. Prefer hot reload and refresh only when safe to preserve user state.`;
+
 /** Keep the SDK shell and session environment. An extension-provided shell may
  * execute on another machine, so never replace it with local Bash. */
-export async function browserShell(services: AgentSessionServices, rootId: string, path: ReadonlyArray<string>): Promise<ToolDefinition | undefined> {
+export async function browserShell(
+  services: AgentSessionServices,
+  rootId: string,
+  path: ReadonlyArray<string>,
+  sections: Record<string, string> = {},
+): Promise<ToolDefinition | undefined> {
   const { cwd, settingsManager, resourceLoader } = services;
   if (resourceLoader.getExtensions().extensions.some((entry) => entry.tools.has('bash')) || (await browserCapability()).status !== 'available') {
     return undefined;
   }
+  sections['agent-browser'] = AGENT_BROWSER_SECTION;
   const name = browserSessionName(path);
   const namespace = browserNamespace(rootId);
   const bash = createBashToolDefinition(cwd, {
@@ -20,11 +30,5 @@ export async function browserShell(services: AgentSessionServices, rootId: strin
     ...bash,
     renderCall: undefined,
     renderResult: undefined,
-    promptGuidelines: [
-      ...(bash.promptGuidelines ?? []),
-      `Pimote already sets AGENT_BROWSER_SESSION=${name} for you. Use agent-browser without --session instead of generating a worktree session. Use --session only to deliberately share a teammate's browser or launch an additional browser. Keep AGENT_BROWSER_NAMESPACE unchanged.`,
-      'When using agent-browser through bash, the user can watch and interact concurrently in Pimote and send annotated feedback.',
-      'After addressing browser feedback, verify the change in the shared browser using agent-browser through bash; prefer hot reload and refresh the relevant tab only when safe to preserve user state.',
-    ],
   };
 }

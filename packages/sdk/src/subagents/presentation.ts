@@ -223,7 +223,7 @@ export interface SubagentPresenters {
 export interface SubagentPresentationProvider extends SubagentProviderControls {
   readonly boards?: SubagentBoards;
   /** Installed before restore. Apply only to the built-in local Bash tool, with the child's own tool policy. */
-  setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath) => Promise<ToolDefinition | undefined>): void;
+  setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath, sections?: Record<string, string>) => Promise<ToolDefinition | undefined>): void;
   snapshot(): SubagentTopologySnapshot;
   /** Subscribe before reading the snapshot, then drop events at or below its sequence. */
   subscribe(listener: (event: SubagentTopologyEvent) => void): () => void;

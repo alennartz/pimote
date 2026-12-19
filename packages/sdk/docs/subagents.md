@@ -38,7 +38,7 @@ Discovery installs its listener before it asks. A provider registered earlier is
 ```ts
 interface SubagentPresentationProvider extends SubagentProviderControls {
   readonly boards?: SubagentBoards;
-  setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath) => Promise<ToolDefinition | undefined>): void;
+  setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath, sections?: Record<string, string>) => Promise<ToolDefinition | undefined>): void;
   snapshot(): SubagentTopologySnapshot;
   subscribe(listener: (event: SubagentTopologyEvent) => void): () => void;
   subscribeTurnStart?(listener: (source: SubagentTurnStartSource) => Promise<void>): () => void;
@@ -76,7 +76,7 @@ Pimote sends a `subagent_boards` directory on root attach, reconnect and members
 
 ### Child Bash factory
 
-Pimote calls `setChildBashFactory` on registration, before the provider restores children. For every child runtime, including nested, restored and replacement runtimes, await the factory with that child’s Pi services and root-relative path before calling `createAgentSessionFromServices`. Include the returned Bash definition, if any, in `customTools`. Keep the child’s normal tool restrictions. Without a factory or a returned definition, leave the shell unchanged.
+Pimote calls `setChildBashFactory` on registration, before the provider restores children. For every child runtime, including nested, restored and replacement runtimes, await the factory with that child’s Pi services, root-relative path and an empty section map for this runtime before calling `createAgentSessionFromServices`. Include the returned Bash definition, if any, in `customTools`. On `before_agent_start`, merge the contributed sections into `event.systemPromptOptions.sections` only if Bash is active. Keep the child’s normal tool restrictions. Without a factory or a returned definition, leave the shell unchanged.
 
 This lets Pimote set the tree’s shared browser namespace and the agent’s default browser in local Bash. The factory skips extension-provided shells. No open child view is required.
 

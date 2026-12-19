@@ -1471,7 +1471,7 @@ export class PimoteSessionManager {
       const shell = this.browserShell;
       if (shell && provider?.setChildBashFactory) {
         const rootId = slot.session.sessionId;
-        provider.setChildBashFactory((services, path) => shell(services, rootId, path));
+        provider.setChildBashFactory((services, path, sections) => shell(services, rootId, path, sections));
       }
       changeHistoryRuntime?.replaceProvider(provider);
       const previous = slot.subagentTransition ?? Promise.resolve();
@@ -1607,8 +1607,17 @@ export class PimoteSessionManager {
             managerTools.push(this.askManagerFactory);
           }
         }
+        const shellSections: Record<string, string> = {};
+        const shellPrompt: ExtensionFactory = (pi) => {
+          pi.on('before_agent_start', (event) => {
+            if (pi.getActiveTools().includes('bash')) {
+              Object.assign(event.systemPromptOptions.sections, shellSections);
+            }
+          });
+        };
         const extensionFactories = [
           inlineVisualExtension,
+          ...(this.browserShell ? [shellPrompt] : []),
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
           ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),
           ...(pimoteDocsFactory ? [pimoteDocsFactory] : []),
@@ -1648,7 +1657,7 @@ export class PimoteSessionManager {
           resourceLoaderOptions,
         });
 
-        const bash = await this.browserShell?.(services, sessionManager.getSessionId(), []);
+        const bash = await this.browserShell?.(services, sessionManager.getSessionId(), [], shellSections);
         const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, customTools: bash ? [bash] : undefined });
         createdSession = result.session;
         voiceSessionRef.current = result.session;
