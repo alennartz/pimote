@@ -1,7 +1,23 @@
 const sets = {
   '#01': ['cradle', 'flexure', 'gantry', 'strain', 'rotor', 'compaction', 'laminate', 'deflection', 'socket'],
   '#10': ['keystone', 'eclipse', 'scarf', 'torsion', 'pinch', 'fault', 'fulcrum', 'bond', 'mortise'],
+  '#19': ['inset', 'stair', 'joint', 'cantilever', 'gate', 'die', 'switch', 'weave', 'cast'],
+  '#28': ['meniscus', 'sway', 'merge', 'cove', 'tendon', 'bloom', 'wave', 'twist', 'lobe'],
+  '#37': ['shear', 'lens', 'phase', 'axial', 'depth', 'raster', 'coil', 'drift', 'field'],
+  '#46': ['platen', 'axle', 'saddle', 'forge', 'prism', 'channel', 'yoke', 'stow', 'vector'],
+  '#55': ['tare', 'notch', 'shift', 'clamp', 'pivot', 'weight', 'beam', 'offset', 'rest'],
 };
+const pages = Object.keys(sets);
+const navigation = document.querySelector('.sets');
+for (const key of pages) {
+  const link = document.createElement('a');
+  link.href = key;
+  const first = key.slice(1);
+  const last = Number(first) + sets[key].length - 1;
+  link.textContent = first + '–' + String(last).padStart(2, '0');
+  navigation.append(link);
+}
+
 let names;
 let start;
 const sheet = document.querySelector('main');
@@ -39,7 +55,7 @@ function tileFor(name, index) {
 }
 
 function selectSet() {
-  const key = sets[location.hash] ? location.hash : '#10';
+  const key = sets[location.hash] ? location.hash : '#19';
   names = sets[key];
   start = Number(key.slice(1));
   dialog.close();
@@ -50,6 +66,13 @@ function selectSet() {
   }
 }
 
+window.addEventListener('keydown', (event) => {
+  if (dialog.open || event.altKey || event.metaKey || event.ctrlKey) return;
+  const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+  if (!step) return;
+  const page = pages.indexOf(navigation.querySelector('[aria-current]').hash);
+  location.hash = pages[(page + step + pages.length) % pages.length];
+});
 window.addEventListener('hashchange', selectSet);
 selectSet();
 

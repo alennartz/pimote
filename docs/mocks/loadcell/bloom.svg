@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path id="bud" d="M64 50C51 39 35 8 64 8S77 39 64 50Z"/>
+  <use href="#bud" transform="rotate(72 64 64)"/>
+  <use href="#bud" transform="rotate(144 64 64)"/>
+  <use href="#bud" transform="rotate(216 64 64)"/>
+  <use href="#bud" transform="rotate(288 64 64)"/>
+</svg>

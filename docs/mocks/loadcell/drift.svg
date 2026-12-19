@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path id="blade" d="M9 11h62q-3 18-26 18H9Z"/>
+  <use href="#blade" x="24" y="22"/><use href="#blade" x="48" y="44"/>
+  <use href="#blade" x="24" y="66"/><use href="#blade" y="88"/>
+</svg>

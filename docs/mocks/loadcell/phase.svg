@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <g fill="none" stroke="black" stroke-width="10">
+    <path id="trace" d="M10 35Q37-5 64 35T118 35"/>
+    <use href="#trace" y="19"/><use href="#trace" y="38"/><use href="#trace" y="57"/>
+  </g>
+</svg>

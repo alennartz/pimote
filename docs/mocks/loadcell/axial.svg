@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path id="arm" d="M59 6h10l6 38H53Z"/>
+  <use href="#arm" transform="rotate(36 64 64)"/>
+  <use href="#arm" transform="rotate(72 64 64)"/>
+  <use href="#arm" transform="rotate(108 64 64)"/>
+  <use href="#arm" transform="rotate(144 64 64)"/>
+  <use href="#arm" transform="rotate(180 64 64)"/>
+  <use href="#arm" transform="rotate(216 64 64)"/>
+  <use href="#arm" transform="rotate(252 64 64)"/>
+  <use href="#arm" transform="rotate(288 64 64)"/>
+  <use href="#arm" transform="rotate(324 64 64)"/>
+</svg>

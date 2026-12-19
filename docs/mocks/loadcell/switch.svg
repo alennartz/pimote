@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path id="lug" d="M9 10h42a24 24 0 0 1 0 48H35v60H9Zm26 16v16h13a8 8 0 0 0 0-16Z" fill-rule="evenodd"/>
+  <use href="#lug" transform="rotate(180 64 64)"/>
+</svg>
