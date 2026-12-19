@@ -5,18 +5,25 @@
   import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import BrowserPreview from '#lib/browser/BrowserPreview.svelte';
+  import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
   import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
 
   let { preview = false }: { preview?: boolean } = $props();
   const mobile = $derived(isMobileViewport());
   const label = $derived(mobile ? 'Open live browser' : 'Open live browser in a new tab');
   const directory = $derived(sessionBrowsers.current);
+  const child = $derived(sessionRegistry.viewedSubagentAttachment);
+  const name = $derived.by(() => {
+    if (!directory || directory.sessionId !== sessionRegistry.viewedSessionId) return;
+    if (child) return directory.children?.[subagentPathKey(child.path)];
+    return directory.names.includes('root') ? 'root' : directory.names[0];
+  });
   let expanded = $state(false);
 </script>
 
-{#if directory?.names.length}
+{#if directory && name}
   <a
-    href={resolve(mobile ? '/browser/[sessionId]' : `/browser/[sessionId]#from=${rotation.feedbackTab}`, { sessionId: directory.sessionId })}
+    href={resolve(`/browser/[sessionId]#name=${encodeURIComponent(name)}${mobile ? '' : '&from=' + rotation.feedbackTab}`, { sessionId: directory.sessionId })}
     target={mobile ? undefined : '_blank'}
     rel={mobile ? undefined : 'noopener noreferrer'}
     title={preview ? undefined : label}
@@ -34,7 +41,7 @@
     }}
   >
     {#if preview}
-      <BrowserPreview {directory} {expanded} />
+      <BrowserPreview {directory} {name} {expanded} />
     {:else}
       <PanelsTopLeft class="size-4" />
       <span class="hidden md:inline @max-2xl:md:hidden">Browser</span>

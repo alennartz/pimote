@@ -38,6 +38,28 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+it('starts on the linked browser and allows switching to another agent in the same tree', async () => {
+  vi.stubGlobal('ResizeObserver', StubResizeObserver);
+  vi.stubGlobal('WebSocket', Socket);
+  const connect = vi.fn((_name: string) => new WebSocket('ws://test'));
+  const instance = mount(BrowserViewer, {
+    target: document.body,
+    props: { sessionId: 'root', names: ['alice', 'bob', 'root'], preferred: 'bob', connect, deliver: vi.fn() },
+  });
+  try {
+    await tick();
+    expect(connect).toHaveBeenCalledWith('bob');
+    const menu = document.querySelector<HTMLSelectElement>('select[aria-label="Browser session"]')!;
+    expect(menu.value).toBe('bob');
+    menu.value = 'alice';
+    menu.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick();
+    expect(connect).toHaveBeenLastCalledWith('alice');
+  } finally {
+    await unmount(instance);
+  }
+});
+
 it('fits the first frame to the viewer, picks a parent and an area from different live frames and retries the original annotated captures', async () => {
   vi.stubGlobal('ResizeObserver', StubResizeObserver);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(400);

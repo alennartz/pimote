@@ -38,6 +38,7 @@ Discovery installs its listener before it asks. A provider registered earlier is
 ```ts
 interface SubagentPresentationProvider extends SubagentProviderControls {
   readonly boards?: SubagentBoards;
+  setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath) => Promise<ToolDefinition | undefined>): void;
   snapshot(): SubagentTopologySnapshot;
   subscribe(listener: (event: SubagentTopologyEvent) => void): () => void;
   subscribeTurnStart?(listener: (source: SubagentTurnStartSource) => Promise<void>): () => void;
@@ -72,6 +73,12 @@ A `SubagentBoardPost` has a sequence starting at 1 on its board, a millisecond U
 Use a new board ID for a replacement team, even at the same path. Reject unknown IDs on read and recheck the ID in the owner's mutation queue before posting. Announce directory changes before sending posts for a new board. Older providers can omit `boards`; the legacy `channels` fields do not determine board membership.
 
 Pimote sends a `subagent_boards` directory on root attach, reconnect and membership changes. Individual `subagent_board_post` events use the root replay cursor. Merge history, live posts and command results by board ID and sequence, not by that cursor. Pimote requests history separately with `subagent_board_read`.
+
+### Child Bash factory
+
+Pimote calls `setChildBashFactory` on registration, before the provider restores children. For every child runtime, including nested, restored and replacement runtimes, await the factory with that child’s Pi services and root-relative path before calling `createAgentSessionFromServices`. Include the returned Bash definition, if any, in `customTools`. Keep the child’s normal tool restrictions. Without a factory or a returned definition, leave the shell unchanged.
+
+This lets Pimote set the tree’s shared browser namespace and the agent’s default browser in local Bash. The factory skips extension-provided shells. No open child view is required.
 
 ### Turn boundaries
 

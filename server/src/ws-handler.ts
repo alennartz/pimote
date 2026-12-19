@@ -96,7 +96,7 @@ import { listInstructionVariants, readEditableFile, writeEditableFile } from './
 import type { BindCallArgs, EndCallArgs, VoiceOrchestrator } from './voice-orchestrator.js';
 import { CallBindError } from './voice-orchestrator.js';
 import type { ConfigRuntime } from './config-runtime.js';
-import { browserCapability, browserNamespace, listBrowsers } from './browser/runtime.js';
+import { browserCapability, browserNamespace, browserSessionName, listBrowsers } from './browser/runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext } from './session-surface.js';
@@ -1562,7 +1562,16 @@ export class WsHandler {
             throw new Error('Open the session before viewing its browsers');
           }
           const names = await listBrowsers(browserNamespace(command.sessionId));
-          this.sendResponse(id, true, { names, key: this.browserKey });
+          const children: Record<string, string> = {};
+          if (names.length) {
+            for (const { path } of slot.subagentHost?.snapshot().nodes ?? []) {
+              const name = browserSessionName(path);
+              if (names.includes(name)) {
+                children[JSON.stringify(path)] = name;
+              }
+            }
+          }
+          this.sendResponse(id, true, { names, children, key: this.browserKey });
           break;
         }
 

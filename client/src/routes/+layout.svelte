@@ -418,7 +418,7 @@
               <BackToWorkspaces />
             {/if}
             <MobileSessionHeading />
-            {#if !mobileChild}<BrowserLink />{/if}
+            <BrowserLink />
 
             {#if sessionRegistry.viewedSessionId}
               <MobileUsageChip />

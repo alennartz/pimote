@@ -321,7 +321,7 @@
             <InlineSelect />
           {/snippet}
         </InputBar>
-        {#if browserPreview && !isMobileViewport() && !sessionRegistry.viewedSubagentAttachment}
+        {#if browserPreview && !isMobileViewport()}
           <div class="relative"><BrowserLink preview /></div>
         {/if}
       </div>

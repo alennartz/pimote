@@ -30,11 +30,13 @@
   let {
     sessionId,
     names,
+    preferred = '',
     connect,
     deliver,
   }: {
     sessionId: string;
     names: string[];
+    preferred?: string;
     connect: (name: string) => WebSocket;
     deliver: (text: string, images: string[]) => Promise<void>;
   } = $props();
@@ -45,7 +47,8 @@
     { icon: Monitor, label: 'Desktop', width: 1440, height: 900 },
   ];
   let chosen = $state('');
-  let name = $derived(names.includes(chosen) ? chosen : (names[0] ?? ''));
+  const requested = $derived(chosen || preferred);
+  const name = $derived(requested ? (names.includes(requested) ? requested : '') : (names[0] ?? ''));
   let editingUrl = $state<string>();
   let mode = $state<'browse' | 'element' | 'area'>('browse');
   let sizing = $state(false);
@@ -145,6 +148,7 @@
       <label class="switch" title={name || 'Browser'}>
         <i class:live={!!stream.frame}></i><span>{name || 'Browser'}</span><ChevronDown size={14} />
         <select aria-label="Browser session" value={name} onchange={(e) => (chosen = e.currentTarget.value)}>
+          {#if !name && requested}<option value="" disabled>{requested} (closed)</option>{/if}
           {#each names as item (item)}<option value={item}>{item}</option>{/each}
         </select>
       </label>

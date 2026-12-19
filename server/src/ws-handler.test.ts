@@ -1399,9 +1399,14 @@ describe('subagent hold and view lifecycle', () => {
 describe('session browser discovery', () => {
   it('limits discovery and live access to the attached observer for the lifetime of its socket', async () => {
     const runtime = await import('./browser/runtime.js');
-    const list = vi.spyOn(runtime, 'listBrowsers').mockResolvedValue(['review']);
+    const nested = runtime.browserSessionName(['team', 'review']);
+    const names = ['review', 'root', nested, 'other'];
+    const list = vi.spyOn(runtime, 'listBrowsers').mockResolvedValue(names);
     const sessionId = 'browser-owner';
     const slot = createMockSlot({ id: sessionId });
+    slot.subagentHost = createMockSubagentHost({
+      snapshot: () => ({ sequence: 1, ready: true, nodes: [{ path: ['review'] }, { path: ['team'] }, { path: ['team', 'review'] }] }) as ReturnType<MockSubagentHost['snapshot']>,
+    });
     const sessions = new Map([[sessionId, slot]]);
     const tab = createTestHandler('viewer', { sessions });
     const other = createTestHandler('other', { sessions, clientRegistry: tab.clientRegistry });
@@ -1413,7 +1418,8 @@ describe('session browser discovery', () => {
       await tab.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId }));
       await tab.handler.handleMessage(query);
       const result = findResponse(tab.sent, 'query');
-      expect(result).toMatchObject({ success: true, data: { names: ['review'] } });
+      expect(nested).not.toBe('review');
+      expect(result).toMatchObject({ success: true, data: { names, children: { '["review"]': 'review', '["team","review"]': nested } } });
       expect(list).toHaveBeenCalledWith(runtime.browserNamespace(sessionId));
       const data = result?.data;
       if (!data || typeof data !== 'object' || !('key' in data) || typeof data.key !== 'string') {

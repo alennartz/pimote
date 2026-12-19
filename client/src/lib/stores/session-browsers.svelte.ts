@@ -1,8 +1,10 @@
+import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
 
 export interface Directory {
   sessionId: string;
   names: Array<string>;
+  children?: Record<string, string>;
   key: string;
 }
 
@@ -38,8 +40,16 @@ class SessionBrowsers {
           return;
         }
         const names = data.names.filter((name): name is string => typeof name === 'string');
-        if (this.current?.key !== data.key || this.current.names.join('\0') !== names.join('\0')) {
-          this.current = { sessionId, names, key: data.key };
+        const children: Record<string, string> = {};
+        if ('children' in data && isObject(data.children)) {
+          for (const [path, name] of Object.entries(data.children)) {
+            if (typeof name === 'string' && names.includes(name)) {
+              children[path] = name;
+            }
+          }
+        }
+        if (this.current?.key !== data.key || this.current.names.join('\0') !== names.join('\0') || JSON.stringify(this.current.children) !== JSON.stringify(children)) {
+          this.current = { sessionId, names, children, key: data.key };
         }
       } catch {
         if (active) {

@@ -8,6 +8,7 @@
   import { openBrowserSocket, sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
 
   const sessionId = $derived(page.params.sessionId ?? '');
+  const params = $derived(new URLSearchParams(page.url.hash.slice(1)));
   const directory = $derived(sessionBrowsers.current?.sessionId === sessionId ? sessionBrowsers.current : undefined);
 
   function connect(name: string) {
@@ -16,7 +17,7 @@
 
   async function deliver(text: string, images: string[]) {
     const owner = sessionId;
-    const from = new URLSearchParams(page.url.hash.slice(1)).get('from');
+    const from = params.get('from');
     const refs = await uploadImages(images);
     await rotation.submitFeedback(from, owner, async (id) => {
       const response = await connection.send({ type: 'submit_chat_message', sessionId: owner, message: text, delivery: 'steer', images: refs, clientMessageId: id });
@@ -30,5 +31,5 @@
     <a class="underline" href={resolve('/sessions/[sessionId]', { sessionId })} data-sveltekit-replacestate>Return to conversation</a>
   </div>
 {:else}
-  <BrowserViewer {sessionId} names={directory?.names ?? []} {connect} {deliver} />
+  <BrowserViewer {sessionId} preferred={params.get('name') ?? ''} names={directory?.names ?? []} {connect} {deliver} />
 {/if}

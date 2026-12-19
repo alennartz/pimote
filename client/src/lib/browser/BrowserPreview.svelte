@@ -3,7 +3,7 @@
   import { openBrowserSocket, type Directory } from '#lib/stores/session-browsers.svelte.js';
   import { BrowserStream } from './browser-stream.svelte';
 
-  let { directory, expanded }: { directory: Directory; expanded: boolean } = $props();
+  let { directory, name, expanded }: { directory: Directory; name: string; expanded: boolean } = $props();
   const stream = new BrowserStream();
   const live = $derived(!!stream.frame);
   let visible = $state(typeof document !== 'undefined' && !document.hidden);
@@ -13,7 +13,7 @@
   $effect(() => {
     if (!visible) return;
     const source = directory;
-    return stream.open(canvas, source.names[0], (name) => openBrowserSocket(source, name, 'preview'));
+    return stream.open(canvas, name, (browser) => openBrowserSocket(source, browser, 'preview'));
   });
 
   $effect(() => {
@@ -40,13 +40,13 @@
   </span>
 {/snippet}
 
-{@render heading('Browser')}
+{@render heading(directory.names.length > 1 || (directory.children && Object.values(directory.children).includes(name)) ? name : 'Browser')}
 <canvas bind:this={canvas} class="min-h-0 w-full flex-1 rounded-b-[14px] object-cover" class:hidden={!live}></canvas>
 {#if !live}
   <span class="text-muted-foreground grid flex-1 place-items-center px-2 text-center text-xs">{stream.error || stream.status}</span>
 {:else if expanded}
   <span class="bg-popover border-border pointer-events-none absolute bottom-[calc(100%+10px)] -left-px w-[422px] overflow-hidden rounded-[15px] border shadow-xl">
-    {@render heading(stream.active?.title || directory.names[0])}
+    {@render heading(stream.active?.title || name)}
     <canvas bind:this={enlarged} class="block max-h-[min(50dvh,440px)] w-full object-contain"></canvas>
   </span>
 {/if}

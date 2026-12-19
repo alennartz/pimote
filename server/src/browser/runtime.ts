@@ -33,6 +33,25 @@ export function browserNamespace(sessionId: string): string {
   return `pi-${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`;
 }
 
+/** Keep ordinary handles readable. Reserve __ for disambiguating nested,
+ * long, and non-CLI-safe paths within the Unix socket path budget. */
+export function browserSessionName(path: ReadonlyArray<string>): string {
+  if (!path.length) {
+    return 'root';
+  }
+  const [id] = path;
+  if (path.length === 1 && id !== 'root' && !id.includes('__') && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,29}$/.test(id)) {
+    return id;
+  }
+  const suffix = createHash('sha256').update(JSON.stringify(path)).digest('hex').slice(0, 12);
+  const label = path
+    .join('-')
+    .replaceAll(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(-16)
+    .replace(/^-/, '_');
+  return `${label}__${suffix}`;
+}
+
 export function browserEnv(namespace: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return { ...base, AGENT_BROWSER_NAMESPACE: namespace };
 }

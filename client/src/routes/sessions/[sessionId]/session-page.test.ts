@@ -171,6 +171,72 @@ it('shows a read-only browser preview only while the desktop gutter and visibili
   }
 });
 
+it('opens the browser shown in the current conversation and never substitutes a sibling for a missing child browser', async () => {
+  const sockets: Array<URL> = [];
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      constructor(url: string) {
+        sockets.push(new URL(url));
+      }
+      close() {}
+    },
+  );
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return domRect({ x: this.classList.contains('session-composer') ? 320 : 48 });
+  });
+  sessionRegistry.addSession('root', '/work/app', 'app');
+  sessionRegistry.switchTo('root');
+  const path = ['team', 'bob'];
+  sessionRegistry.handleEvent({
+    type: 'subagent_view_snapshot',
+    sessionId: 'root',
+    path,
+    childSessionId: 'child',
+    incarnation: 'inc-1',
+    viewCursor: 1,
+    state: {
+      sessionId: 'child',
+      sessionFile: undefined,
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      autoCompactionEnabled: true,
+      messageCount: 0,
+    },
+    messages: [],
+  });
+  sessionBrowsers.current = { sessionId: 'root', key: 'key', names: ['alice', 'root', 'team-bob'], children: { '["team","bob"]': 'team-bob' } };
+  const page = mount(SessionPage, { target: document.body });
+  const preview = () => document.querySelector<HTMLAnchorElement>('a[data-browser-preview]');
+  async function expectBrowser(name: string) {
+    await tick();
+    expect(sockets.at(-1)?.searchParams.get('sessionId')).toBe('root');
+    expect(sockets.at(-1)?.searchParams.get('name')).toBe(name);
+    expect(new URLSearchParams(preview()?.hash.slice(1)).get('name')).toBe(name);
+  }
+  try {
+    await expectBrowser('root');
+    sessionRegistry.selectSubagentView('root', path);
+    await expectBrowser('team-bob');
+    sessionBrowsers.current = { sessionId: 'root', key: 'key', names: ['alice', 'root'] };
+    await tick();
+    expect(preview()).toBeNull();
+    sessionRegistry.selectSubagentView('root', null);
+    await expectBrowser('root');
+  } finally {
+    await unmount(page);
+    sessionBrowsers.current = undefined;
+    sessionRegistry.clearSubagentRoot('root');
+    sessionRegistry.sessions = {};
+    sessionRegistry.viewedSessionId = null;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the desktop composer mounted as a draft becomes a conversation', async () => {
   sessionRegistry.addSession('root', '/work/app', 'app');
   sessionRegistry.bindSessionWorkspace('root', {

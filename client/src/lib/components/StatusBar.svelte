@@ -113,7 +113,7 @@
       </span>
     {/if}
     <SessionChangesButton />
-    {#if !activeChild && !browserPreview}<BrowserLink />{/if}
+    {#if !browserPreview}<BrowserLink />{/if}
     {#key rootId}<SessionControls />{/key}
   </div>
 </div>

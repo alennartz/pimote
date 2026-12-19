@@ -1468,6 +1468,11 @@ export class PimoteSessionManager {
       if (slot.subagentClosed) {
         return;
       }
+      const shell = this.browserShell;
+      if (shell && provider?.setChildBashFactory) {
+        const rootId = slot.session.sessionId;
+        provider.setChildBashFactory((services, path) => shell(services, rootId, path));
+      }
       changeHistoryRuntime?.replaceProvider(provider);
       const previous = slot.subagentTransition ?? Promise.resolve();
       const transition = previous.catch(() => undefined).then(() => this.applySubagentProvider(slot, provider));
@@ -1643,8 +1648,8 @@ export class PimoteSessionManager {
           resourceLoaderOptions,
         });
 
-        const customTools = await this.browserShell?.(services);
-        const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, customTools });
+        const bash = await this.browserShell?.(services, sessionManager.getSessionId(), []);
+        const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, customTools: bash ? [bash] : undefined });
         createdSession = result.session;
         voiceSessionRef.current = result.session;
         return {
