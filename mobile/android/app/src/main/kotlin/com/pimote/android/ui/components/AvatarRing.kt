@@ -73,7 +73,7 @@ fun AvatarRing(
 
     val ringColor: Color = when (state) {
         is AvatarRingState.Connecting -> colors.active
-        is AvatarRingState.Active -> colors.indigo
+        is AvatarRingState.Active -> colors.accent
         AvatarRingState.EndedOk -> colors.idle
         is AvatarRingState.EndedError -> colors.danger
     }
@@ -88,7 +88,7 @@ fun AvatarRing(
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(120.dp)) {
-                drawCircle(color = colors.surfacePlus)
+                drawCircle(color = colors.avatar)
             }
 
             when (state) {
@@ -162,7 +162,7 @@ fun AvatarRing(
             Text(
                 text = letter,
                 style = typography.callDisplay,
-                color = colors.inkSecondary,
+                color = colors.avatarInk,
             )
         }
 
@@ -171,7 +171,7 @@ fun AvatarRing(
                 Text(
                     text = state.phaseLabel,
                     style = typography.labelMedium,
-                    color = colors.indigo,
+                    color = colors.accent,
                     textAlign = TextAlign.Center,
                 )
             }

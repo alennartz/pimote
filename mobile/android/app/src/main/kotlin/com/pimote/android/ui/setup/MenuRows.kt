@@ -91,7 +91,7 @@ internal fun MenuRow(
     val action = if (selected == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
         else Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onClick)
     SettingRow(label, icon, detail, action, enabled) {
-        if (selected == true) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = colors.indigo)
+        if (selected == true) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = colors.accent)
         if (selected == null) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.inkSecondary)
         }
@@ -113,7 +113,7 @@ internal fun SettingRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = colors.indigo)
+        Icon(icon, null, Modifier.size(20.dp), tint = colors.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.bodyMedium, fontSize = 15.sp,
                 fontWeight = FontWeight.Medium, color = colors.cardInk)

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -59,8 +58,8 @@ fun PimoteButton(
 
     val palette = when (variant) {
         PimoteButtonVariant.Primary -> PimoteButtonPalette(
-            container = colors.indigo,
-            content = Color(0xFF000000),
+            container = colors.primary,
+            content = colors.onPrimary,
             border = null,
         )
         PimoteButtonVariant.Secondary -> PimoteButtonPalette(
@@ -69,13 +68,13 @@ fun PimoteButton(
             border = colors.line,
         )
         PimoteButtonVariant.Destructive -> PimoteButtonPalette(
-            container = colors.danger,
-            content = Color.White,
+            container = colors.destructive,
+            content = colors.onDestructive,
             border = null,
         )
         PimoteButtonVariant.Ghost -> PimoteButtonPalette(
             container = Color.Transparent,
-            content = colors.indigo,
+            content = colors.accent,
             border = null,
         )
     }
@@ -115,7 +114,7 @@ fun PimoteButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s),
         ) {
-            Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+            if (isLoading || leadingIcon != null) Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.fillMaxSize(),
@@ -129,11 +128,9 @@ fun PimoteButton(
                         tint = palette.content,
                         modifier = Modifier.fillMaxSize(),
                     )
-                } else {
-                    Spacer(modifier = Modifier.fillMaxSize())
                 }
             }
-            Text(text = label, style = typography.labelMedium)
+            Text(text = label, style = typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
         }
     }
 }

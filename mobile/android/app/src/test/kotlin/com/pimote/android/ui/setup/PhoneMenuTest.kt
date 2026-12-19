@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import com.pimote.android.app.MainActivity
 import com.pimote.android.app.PimoteApp
 import com.pimote.android.settings.Settings
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -29,10 +30,9 @@ class PhoneMenuTest {
     fun `launcher verifies the selected server, recovers to the menu and follows the new selection`() {
         val app = RuntimeEnvironment.getApplication() as PimoteApp
         val settings = app.container.settings
-        val work = runBlocking {
-            settings.save(Settings.Config("https://home.example", label = "Home", oauth = true))
-            settings.save(Settings.Config("https://work.example", label = "Work", oauth = true))
-        }
+        val home = runBlocking { settings.save(Settings.Config("https://home.example", label = "Home", oauth = true)) }
+        val work = runBlocking { settings.save(Settings.Config("https://work.example", label = "Work", oauth = true)) }
+        runBlocking { settings.select(home.id) }
         val launch = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val activity = Robolectric.buildActivity(MainActivity::class.java, launch).setup()
         fun back() = compose.runOnIdle { activity.get().onBackPressedDispatcher.onBackPressed() }
@@ -61,6 +61,7 @@ class PhoneMenuTest {
             assertTrue(activity.get().isFinishing)
         } finally {
             activity.pause().stop().destroy()
+            app.container.applicationScope.cancel()
         }
     }
 }

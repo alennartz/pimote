@@ -1,22 +1,33 @@
 package com.pimote.android.ui.contacts
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.res.painterResource
+import com.pimote.android.R
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.unit.dp
+import com.pimote.android.session.CallRow
+import com.pimote.android.ui.setup.MenuHeader
+import com.pimote.android.ui.setup.Rule
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.key
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.flowWithLifecycle
 import com.pimote.android.app.AppContainer
 import com.pimote.android.call.CallEndReason
@@ -42,7 +53,6 @@ import com.pimote.android.ui.components.ContactRow
 import com.pimote.android.ui.components.PimoteSnackbarHost
 import com.pimote.android.ui.components.PimoteSnackbarVariant
 import com.pimote.android.ui.components.StatusPill
-import com.pimote.android.ui.components.StatusPillState
 import com.pimote.android.ui.theme.PimoteTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -58,14 +68,14 @@ internal fun rememberDirectory(container: AppContainer, selection: StateFlow<Set
 }
 
 @Composable
-fun ContactsScreen(container: AppContainer, onOpenDrive: () -> Unit, onEditSettings: () -> Unit) {
+fun ContactsScreen(container: AppContainer, onOpenDrive: () -> Unit, onBack: () -> Unit) {
     val account = rememberDirectory(container, container.settings.current) ?: return
-    key(account) { Contacts(container, account, onOpenDrive, onEditSettings) }
+    key(account) { Contacts(container, account, onOpenDrive, onBack) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDrive: () -> Unit, onEditSettings: () -> Unit) {
+private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDrive: () -> Unit, onBack: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
     val directory by account.repository.directory.collectAsState()
     val wsState by account.ws.state.collectAsState()
     val callState by container.callController.state.collectAsState()
@@ -103,12 +113,14 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
     val placeCall: (String) -> Unit = { uri -> dial(uri, false) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = PimoteTheme.colors.sunken,
         topBar = {
-            TopAppBar(
-                title = { Text(account.config.label) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PimoteTheme.colors.surfacePlus),
-                actions = {
-                    TextButton(onClick = onOpenDrive) { Text("Drive", color = PimoteTheme.colors.indigo) }
+            MenuHeader("Calls", onBack) {
+                Row {
+                    IconButton(onClick = onOpenDrive) {
+                        Icon(painterResource(R.drawable.ic_car_voice), contentDescription = "Drive")
+                    }
                     IconButton(
                         enabled = connected && !refreshing,
                         onClick = {
@@ -128,25 +140,13 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
-                    IconButton(onClick = onEditSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                },
-            )
+                }
+            }
         },
         snackbarHost = { PimoteSnackbarHost(snackbar, variant = PimoteSnackbarVariant.Error) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            StatusPill(
-                state = when (val state = wsState) {
-                    WsState.Disconnected -> StatusPillState.Disconnected
-                    WsState.Connecting -> StatusPillState.Connecting
-                    WsState.Connected -> StatusPillState.Connected
-                    is WsState.Reconnecting -> StatusPillState.Reconnecting(state.attempt)
-                    is WsState.Failed -> StatusPillState.Failed(state.reason)
-                },
-                modifier = Modifier.padding(horizontal = PimoteTheme.spacing.ml, vertical = PimoteTheme.spacing.s),
-            )
+            StatusPill(wsState, Modifier.padding(horizontal = PimoteTheme.spacing.ml, vertical = PimoteTheme.spacing.s))
             val occupied = (callState as? CallState.Ended)?.takeIf {
                 it.serverId == account.config.id && it.reason == CallEndReason.IN_USE
             }
@@ -159,27 +159,50 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
             when {
                 !connected -> Unit
                 directory.voiceSupported == false -> ListLabel("Voice calls are not enabled on this server")
-                else -> LazyColumn {
-                    item { ListLabel("Open sessions") }
-                    when {
-                        !directory.profileLoaded -> item { ListLabel("Loading open sessions…") }
-                        sessions.isEmpty() -> item { ListLabel("No open sessions. Choose a workspace to start a call.") }
-                        else -> items(sessions, key = { it.dialUri }) { row ->
-                            val onTap = remember(row.dialUri, placeCall) { { placeCall(row.dialUri) } }
-                            ContactRow(row.title, row.subtitle, ContactKind.Session, onTap = onTap)
-                        }
-                    }
-                    item { ListLabel("New call") }
-                    when {
-                        !directory.workspacesLoaded -> item { ListLabel("Loading workspaces…") }
-                        workspaces.isEmpty() -> item { ListLabel("No workspaces") }
-                        else -> items(workspaces, key = { it.dialUri }) { row ->
-                            val onTap = remember(row.dialUri, placeCall) { { placeCall(row.dialUri) } }
-                            ContactRow(row.title, row.subtitle, ContactKind.Workspace, onTap = onTap)
+                else -> {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        placeholder = { Text("Search sessions and workspaces", style = PimoteTheme.typography.bodyMedium) },
+                        trailingIcon = if (query.isEmpty()) null else ({
+                            IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search") }
+                        }),
+                    )
+                    val term = query.trim()
+                    fun CallRow.matches() = title.contains(term, true) || subtitle.contains(term, true)
+                    key(term) {
+                        LazyColumn {
+                            callGroup("Open sessions", ContactKind.Session, sessions.filter { it.matches() },
+                                directory.profileLoaded, "No open sessions", placeCall)
+                            callGroup("New call in workspace", ContactKind.Workspace, workspaces.filter { it.matches() },
+                                directory.workspacesLoaded, "No workspaces", placeCall)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+private fun LazyListScope.callGroup(
+    label: String,
+    kind: ContactKind,
+    rows: List<CallRow>,
+    loaded: Boolean,
+    empty: String,
+    dial: (String) -> Unit,
+) {
+    item { ListLabel(label) }
+    when {
+        !loaded -> item { ListLabel("Loading…") }
+        rows.isEmpty() -> item { ListLabel(empty) }
+        else -> items(rows, key = { it.dialUri }) { row ->
+            ContactRow(row.title, row.subtitle, kind, onTap = { dial(row.dialUri) })
+            Rule()
         }
     }
 }

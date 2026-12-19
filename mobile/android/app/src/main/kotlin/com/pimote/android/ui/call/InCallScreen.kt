@@ -34,7 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.systemBarsPadding
+import com.pimote.android.ui.theme.PhoneTheme
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,7 +118,8 @@ fun InCallScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.void),
+            .background(colors.void)
+            .systemBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Header zone
@@ -210,14 +212,14 @@ fun InCallScreen(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(CircleShape)
-                                .background(if (speakerOn) colors.indigo else colors.surfacePlus)
+                                .background(if (speakerOn) colors.primary else colors.surfacePlus)
                                 .clickable { viewModel.toggleSpeaker() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_volume_up),
                                 contentDescription = if (speakerOn) "Disable speakerphone" else "Enable speakerphone",
-                                tint = colors.ink,
+                                tint = if (speakerOn) colors.onPrimary else colors.cardInk,
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -237,7 +239,7 @@ fun InCallScreen(
                                 if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic_outlined,
                             ),
                             contentDescription = if (muted) "Unmute" else "Mute",
-                            tint = colors.ink,
+                            tint = if (muted) colors.onWarning else colors.cardInk,
                             modifier = Modifier.size(28.dp),
                         )
                     }
@@ -247,14 +249,14 @@ fun InCallScreen(
                         modifier = Modifier
                             .size(72.dp)
                             .clip(CircleShape)
-                            .background(colors.danger)
+                            .background(colors.destructive)
                             .clickable(enabled = !isEnded) { viewModel.endCall() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_call_end),
                             contentDescription = "Hang up",
-                            tint = Color.White,
+                            tint = colors.onDestructive,
                             modifier = Modifier.size(32.dp),
                         )
                     }
@@ -290,7 +292,9 @@ class InCallActivity : ComponentActivity() {
         setContent {
             presentation?.let { call ->
                 val vm = viewModel<CallViewModel>(key = call.id, factory = CallViewModel.factory(pimoteContainer, call))
-                PimoteTheme { InCallScreen(vm, onClose = { finish() }) }
+                PhoneTheme(pimoteContainer, directoryOpen = true, callServerId = call.serverId) {
+                    InCallScreen(vm, onClose = { finish() })
+                }
             }
         }
         lifecycleScope.launch {

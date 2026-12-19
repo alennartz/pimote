@@ -9,6 +9,8 @@ import com.pimote.android.settings.Settings
 import com.pimote.android.shortcuts.ShortcutsRunner
 import com.pimote.android.telephony.CallAccount
 import com.pimote.android.telephony.PinnedController
+import com.pimote.android.theme.ThemeCache
+import com.pimote.android.theme.uiThemes
 import java.io.Closeable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -39,6 +41,10 @@ internal class NativeAccount(
         repository.start()
         ws.connect(config.pimoteOrigin, config.user)
         scope.launch { shortcuts.follow(config, repository) }
+        scope.launch {
+            val cache = ThemeCache(context)
+            ws.uiThemes().collect { cache.save(config.pimoteOrigin, config.user, it) }
+        }
     }
 
     @Synchronized
