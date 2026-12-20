@@ -16,6 +16,8 @@ import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallBindErrorCodes
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.OpenSessionCommand
+import com.pimote.android.protocol.OpenVoiceInterpreterCommand
+import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
@@ -75,7 +77,10 @@ class CallDialerTest {
     private class Calls(scope: CoroutineScope) : TelecomFacade {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
-        val controller = CallControllerImpl(ws, { peer }, scope)
+        val opened = mutableListOf<String>()
+        val driveHistory = mutableListOf<String>()
+        val controller = CallControllerImpl(ws, { peer }, scope,
+            onSessionOpened = { id, _, _ -> opened += id }, onDriveActive = { driveHistory += it })
         val ready = CompletableDeferred<Unit>()
         val directory = MutableStateFlow(CallDirectory(
             workspaces = listOf(WorkspaceMeta("/work/persona", "persona", personaName = "Coach")),
@@ -106,6 +111,49 @@ class CallDialerTest {
             val cmd = ws.sent.filterIsInstance<CallBindCommand>().last()
             ws.respondNext(TypedResponse(cmd.id, true, CallBindResponseData(cmd.sessionId, "wss://test"), null))
         }
+    }
+
+    @Test
+    fun `interpreter calls bind only the private destination and keep it out of sessions and redial`() = runTest {
+        for (car in listOf(false, true)) {
+            val calls = Calls(backgroundScope)
+            calls.directory.value = CallDirectory(voiceSupported = true)
+            calls.ready.complete(Unit)
+            assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI, fromCar = car))
+            runCurrent()
+            assertEquals(listOf("Voice Interpreter"), calls.names)
+            val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
+            calls.ws.respondNext(TypedResponse(open.id, true, OpenVoiceInterpreterResponseData("private"), null))
+            runCurrent()
+            val binding = calls.ws.sent.last() as CallBindCommand
+            assertEquals("private", binding.sessionId)
+            assertEquals(car, binding.car == true)
+            assertFalse(binding.force == true)
+            calls.bind()
+            runCurrent()
+            assertEquals(CallState.Active("private"), calls.controller.state.value)
+            assertTrue(calls.opened.isEmpty())
+            assertTrue(calls.driveHistory.isEmpty())
+            calls.controller.endCurrentCall()
+            runCurrent()
+            val end = calls.ws.sent.last() as CallEndCommand
+            assertEquals("private", end.sessionId)
+            if (car) assertEquals(binding.id, end.bindId)
+        }
+    }
+
+    @Test
+    fun `interpreter failure never falls back to an open session`() = runTest {
+        val calls = Calls(backgroundScope)
+        calls.ready.complete(Unit)
+        assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI))
+        runCurrent()
+        val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
+        calls.ws.respondNext(TypedResponse<OpenVoiceInterpreterResponseData>(open.id, false, null, "not available"))
+        runCurrent()
+        assertTrue(calls.controller.state.value is CallState.Ended)
+        assertEquals(listOf(open), calls.ws.sent)
+        assertEquals(1, calls.controls.disconnects)
     }
 
     @Test

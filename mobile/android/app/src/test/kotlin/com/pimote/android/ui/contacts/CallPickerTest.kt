@@ -37,6 +37,24 @@ import org.robolectric.annotation.Config
 class CallPickerTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun `the interpreter is callable without a session list or work queue`() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val calls = mutableListOf<String>()
+        try {
+            activity.get().setContent {
+                PimoteTheme {
+                    CallPicker(CallDirectory(voiceSupported = true), CallRotation(failed = true), false, {},
+                        callInterpreter = { calls.add("interpreter") }, callQueued = { error("Unexpected session call") },
+                        callResult = { error("Unexpected search result") })
+                }
+            }
+            compose.onNodeWithText("Call Voice Interpreter").performClick()
+            assertEquals(listOf("interpreter"), calls)
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
     @Test fun `Calls follows the work queue and search can resume other sessions or start a new call`() {
         val path = "/repos/mobile"
         val directory = CallDirectory(
@@ -56,7 +74,7 @@ class CallPickerTest {
             activity.get().setContent {
                 val state by rotation.collectAsState(CallRotation())
                 PimoteTheme {
-                    CallPicker(directory, state, false, {}, { calls.add(it.dialUri) }, { calls.add(it.dialUri) })
+                    CallPicker(directory, state, false, {}, {}, { calls.add(it.dialUri) }, { calls.add(it.dialUri) })
                 }
             }
             compose.runOnIdle {

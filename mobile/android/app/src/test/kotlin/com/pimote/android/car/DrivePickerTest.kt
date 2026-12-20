@@ -82,19 +82,30 @@ class DrivePickerTest {
         }
     }
 
-    private fun assertNoCallAction() {
-        compose.onAllNodes(hasText("Call ", substring = true) and hasClickAction()).assertCountEquals(0)
+    private fun assertNoDirectCallAction() {
+        compose.onAllNodes(hasText("Call ", substring = true) and hasClickAction() and
+            !hasText("Call Voice Interpreter")).assertCountEquals(0)
         assertTrue(placed.isEmpty())
+    }
+
+    @Test
+    fun `Drive can call the interpreter before sessions load without picking a workspace`() {
+        status = status.copy(book = CallDirectory(voiceSupported = true), permission = "Microphone")
+        openPicker()
+        compose.onNodeWithText("Call Voice Interpreter").assertIsNotEnabled()
+        compose.runOnIdle { status = status.copy(permission = null) }
+        compose.onNodeWithText("Call Voice Interpreter").performClick()
+        assertEquals(SessionTarget.VoiceInterpreter, placed.single().destination.target)
     }
 
     @Test
     fun `opening Drive and connecting a car never call the current session or Manager`() {
         openPicker()
         compose.onNodeWithText("Android Auto connection unavailable", substring = true).assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
         compose.runOnIdle { status = status.copy(projection = CarConnection.CONNECTION_TYPE_PROJECTION) }
         compose.onNodeWithText("Android Auto connected").assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
 
         compose.onNodeWithText("Review login").performClick()
         compose.onNodeWithText("Resume session").assertExists()
@@ -111,7 +122,7 @@ class DrivePickerTest {
     fun `a new call uses the exact chosen workspace even when two workspaces have the same name`() {
         openPicker()
         compose.onNodeWithText("New session").performClick()
-        assertNoCallAction()
+        assertNoDirectCallAction()
         compose.onNode(hasText("api") and hasText("/work/api") and hasClickAction()).performClick()
         compose.onNodeWithText("Start a new session in").assertExists()
         compose.onNodeWithText("/work/api").assertExists()
@@ -185,7 +196,7 @@ class DrivePickerTest {
         compose.onNodeWithText("Call Review login").assertIsNotEnabled()
         compose.onNodeWithText("Choose another destination").performClick()
         compose.onNodeWithText("Current work").assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
     }
 
     @Test
@@ -193,11 +204,11 @@ class DrivePickerTest {
         status = status.copy(book = CallDirectory(), ws = WsState.Connecting)
         openPicker()
         compose.onNodeWithText("Connecting to Pimote…").assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
 
         compose.runOnIdle { status = status.copy(ws = WsState.Failed("offline")) }
         compose.onNodeWithText("Couldn’t reach Pimote", substring = true).assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
 
         compose.runOnIdle {
             status = status.copy(ws = WsState.Connected, book = ready.copy(openSessions = emptyList(), workspacesLoaded = false))
@@ -205,16 +216,16 @@ class DrivePickerTest {
         compose.onNodeWithText("No open sessions", substring = true).assertExists()
         compose.onNodeWithText("New session").performClick()
         compose.onNodeWithText("Loading workspaces…").assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
 
         compose.runOnIdle { status = status.copy(book = ready.copy(workspaceLoadFailed = true)) }
         compose.onNodeWithText("Couldn’t load workspaces.").assertExists()
         compose.onNodeWithText("/work/api").assertDoesNotExist()
-        assertNoCallAction()
+        assertNoDirectCallAction()
 
         compose.runOnIdle { status = status.copy(book = ready.copy(workspaces = emptyList(), managerRoot = null)) }
         compose.onNodeWithText("No workspaces available.").assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
     }
 
     @Test
@@ -231,7 +242,7 @@ class DrivePickerTest {
 
         activity = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
         compose.onNodeWithText("Choose a destination").assertExists()
-        assertNoCallAction()
+        assertNoDirectCallAction()
         assertEquals(CallState.Idle, app.container.callController.state.value)
     }
 }

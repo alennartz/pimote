@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import com.pimote.android.ui.components.InsetRow
+import com.pimote.android.ui.components.PimoteButton
 import com.pimote.android.ui.setup.MenuGroup
 import com.pimote.android.ui.setup.SettingRow
 import com.pimote.android.ui.setup.Hint
@@ -53,10 +54,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.pimote.android.R
 import com.pimote.android.call.CallState
+import com.pimote.android.call.SessionTarget
 import com.pimote.android.net.WsState
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.DriveDestination
 import com.pimote.android.session.driveBlocker
+import com.pimote.android.session.driveInterpreter
 import com.pimote.android.session.driveWorkspaces
 import com.pimote.android.session.driveSessions
 import com.pimote.android.app.AppContainer
@@ -148,7 +151,7 @@ internal data class DriveStatus(
     val label: String? = null,
     val signInRequired: Boolean = false,
 ) {
-    val directoryBlocker get() = when {
+    val voiceBlocker get() = when {
         !settingsLoaded -> "Loading Pimote…"
         account == null -> "Choose a server in Pimote before you can call."
         signInRequired -> "Sign in to Pimote before you can call."
@@ -157,13 +160,13 @@ internal data class DriveStatus(
         ws == WsState.Disconnected -> "Disconnected from Pimote. Check your server settings."
         ws == WsState.Connecting -> "Connecting to Pimote…"
         book.voiceSupported == false -> "Voice calls aren’t enabled on this server."
-        book.voiceSupported == null || !book.profileLoaded -> "Loading open sessions…"
+        book.voiceSupported == null -> "Checking voice support…"
         else -> null
     }
 
     fun callBlocker(selection: DriveSelection): String? = when {
         account != selection.account -> "Your Pimote profile changed. Choose a destination again."
-        directoryBlocker != null -> directoryBlocker
+        voiceBlocker != null -> voiceBlocker
         call !is CallState.Idle && call !is CallState.Ended -> "Already on a call."
         permission != null -> "Allow $permission access to call."
         else -> book.driveBlocker(selection.destination)
@@ -217,6 +220,28 @@ internal fun DrivePicker(
         Unit
     }
 
+    fun dial(destination: DriveSelection) {
+        if (placing || status.callBlocker(destination) != null) return
+        selection = destination
+        placing = true
+        callFailed = false
+        val attempt = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (placeCall(destination)) {
+                    trackCall(null)
+                    close()
+                } else {
+                    callFailed = true
+                }
+            } finally {
+                trackCall(null)
+                placing = false
+            }
+        }
+        trackCall(attempt)
+        attempt.start()
+    }
+
     key(review != null) {
         LazyColumn(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -238,9 +263,13 @@ internal fun DrivePicker(
                     val destination = review.destination
                     val blocker = status.callBlocker(review)
                     Column(verticalArrangement = Arrangement.spacedBy(space.s)) {
-                        Text(if (destination.sessionId == null) "Start a new session in" else "Resume session", style = fonts.labelMedium)
+                        if (destination == driveInterpreter) {
+                            Text("Manage your work queue by voice", style = fonts.labelMedium)
+                        } else {
+                            Text(if (destination.sessionId == null) "Start a new session in" else "Resume session", style = fonts.labelMedium)
+                        }
                         Text(destination.title, style = fonts.titleMedium)
-                        Text(destination.workspacePath, style = fonts.bodyMedium, color = colors.inkSecondary)
+                        destination.workspacePath?.let { Text(it, style = fonts.bodyMedium, color = colors.inkSecondary) }
                         destination.sessionId?.let { Text("Session ID: $it", style = fonts.bodyMedium, color = colors.inkSecondary) }
                         Text("Voice requests can edit files or interrupt running work.", style = fonts.bodyMedium)
                         if (placing) {
@@ -254,27 +283,7 @@ internal fun DrivePicker(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = blocker == null && !placing,
                             shape = RoundedCornerShape(10.dp),
-                            onClick = {
-                                if (!placing) {
-                                    placing = true
-                                    callFailed = false
-                                    val attempt = scope.launch(start = CoroutineStart.LAZY) {
-                                        try {
-                                            if (placeCall(review)) {
-                                                trackCall(null)
-                                                close()
-                                            } else {
-                                                callFailed = true
-                                            }
-                                        } finally {
-                                            trackCall(null)
-                                            placing = false
-                                        }
-                                    }
-                                    trackCall(attempt)
-                                    attempt.start()
-                                }
-                            },
+                            onClick = { dial(review) },
                         ) { Text(destination.callActionLabel(options)) }
                         TextButton(enabled = !placing, onClick = { selection = null; callFailed = false }) {
                             Text("Choose another destination")
@@ -282,8 +291,17 @@ internal fun DrivePicker(
                     }
                 }
             } else {
+                if (account != null && status.voiceBlocker == null) item {
+                    val choice = DriveSelection(account, driveInterpreter)
+                    val blocker = status.callBlocker(choice)
+                    PimoteButton(SessionTarget.VoiceInterpreter.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
+                        enabled = blocker == null, leadingIcon = painterResource(R.drawable.lu_phone_call))
+                    if (blocker != null) Hint(blocker)
+                    if (status.permission != null) TextButton(onClick = openPermissions) { Text("Open app permissions") }
+                    Spacer(Modifier.height(20.dp))
+                }
                 item { Text("Choose a destination", Modifier.padding(bottom = 8.dp), style = fonts.bodyMedium) }
-                val blocker = status.directoryBlocker
+                val blocker = status.voiceBlocker ?: "Loading open sessions…".takeUnless { book.profileLoaded }
                 if (blocker != null || account == null) {
                     item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
@@ -304,7 +322,7 @@ internal fun DrivePicker(
                             val destination = option.destination
                             val duplicate = duplicateNames.getValue(destination.title) > 1
                             val detail = buildList {
-                                add(destination.workspacePath)
+                                destination.workspacePath?.let { add(it) }
                                 if (duplicate && destination.sessionId != null) add("Session ID: ${destination.sessionId}")
                                 option.blocker?.let { add(it) }
                             }.joinToString("\n")

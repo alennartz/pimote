@@ -138,6 +138,13 @@ data class OpenSessionCommand(
 ) : PimoteCommand
 
 @Serializable
+@SerialName("open_voice_interpreter")
+data class OpenVoiceInterpreterCommand(
+    override val id: String,
+    override val type: String = "open_voice_interpreter",
+) : PimoteCommand
+
+@Serializable
 @SerialName("call_bind")
 data class CallBindCommand(
     override val id: String,
@@ -176,6 +183,9 @@ data class OpenSessionResponseData(
     val restoreMode: String? = null,
     val workspace: WorkspaceInfo? = null,
 )
+
+@Serializable
+data class OpenVoiceInterpreterResponseData(val sessionId: String)
 
 @Serializable
 data class CallBindResponseData(

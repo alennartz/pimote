@@ -99,14 +99,36 @@ class CarLaunchTest {
         ScreenController(it).moveToState(Lifecycle.State.RESUMED)
     }
 
+    private fun SearchTemplate.destination(name: String) = itemList!!.items.filterIsInstance<Row>()
+        .single { it.title.toString() == name }
+
+    @Test
+    fun `the first row and spoken interpreter command work without a directory or queue`() {
+        calls.status.value = ready.copy(directory = CallDirectory(voiceSupported = true), rotation = null)
+        val screen = launch()
+        val home = screen.onGetTemplate()
+        val primary = home.itemList!!.items.first() as Row
+        assertEquals("Call Voice Interpreter", primary.title.toString())
+        primary.onClickDelegate!!.sendClick(callback)
+        assertEquals(listOf(PhoneAccountRules.INTERPRETER_URI), calls.placed)
+        calls.status.value = ready.copy(rotation = null, rotationFailed = true)
+        val speech = screen.onGetTemplate().searchCallbackDelegate
+        speech.sendSearchTextChanged("Call Voice Interpreter", callback)
+        assertEquals(1, calls.placed.size)
+        speech.sendSearchSubmitted("Call Voice Interpreter", callback)
+        assertEquals(List(2) { PhoneAccountRules.INTERPRETER_URI }, calls.placed)
+        calls.status.value = ready.copy(account = "other")
+        primary.onClickDelegate!!.sendClick(callback)
+        assertEquals(2, calls.placed.size)
+    }
+
     @Test
     fun `cold launch accepts a spoken new session only on submission and ignores a stale row after disconnect`() {
         val screen = launch()
         assertTrue(screen.onGetTemplate().isLoading)
         calls.status.value = ready
         val home = screen.onGetTemplate()
-        val resume = home.itemList!!.items.first() as Row
-        assertEquals("Wake word", resume.title.toString())
+        val resume = home.destination("Wake word")
         val search = home.searchCallbackDelegate
         search.sendSearchTextChanged("new in mobile", callback)
         assertTrue(calls.placed.isEmpty())
@@ -137,13 +159,13 @@ class CarLaunchTest {
         )
         val screen = launch()
         val rows = screen.onGetTemplate().itemList!!.items.map { it as Row }
-        assertEquals(listOf("Audio route", "Wake word"), rows.map { it.title.toString() })
+        assertEquals(listOf("Call Voice Interpreter", "Audio route", "Wake word"), rows.map { it.title.toString() })
         calls.status.value = calls.status.value.copy(rotation = RotationSnapshot(emptyList()))
-        assertTrue(screen.onGetTemplate().itemList!!.items.isEmpty())
-        rows.first().onClickDelegate!!.sendClick(callback)
+        assertEquals("Call Voice Interpreter", (screen.onGetTemplate().itemList!!.items.single() as Row).title.toString())
+        rows.single { it.title.toString() == "Audio route" }.onClickDelegate!!.sendClick(callback)
         assertTrue(calls.placed.isEmpty())
         calls.status.value = ready
-        val next = screen.onGetTemplate().itemList!!.items.single() as Row
+        val next = screen.onGetTemplate().destination("Wake word")
         next.onClickDelegate!!.sendClick(callback)
         assertEquals(listOf("pimote:session:id"), calls.placed)
     }
@@ -171,7 +193,7 @@ class CarLaunchTest {
         calls.status.value = ready
         val screen = launch()
         val old = screen.onGetTemplate()
-        val oldRow = old.itemList!!.items.single() as Row
+        val oldRow = old.destination("Wake word")
         calls.status.value = ready.copy(account = "second")
         old.searchCallbackDelegate.sendSearchSubmitted("resume", callback)
         oldRow.onClickDelegate!!.sendClick(callback)
@@ -184,7 +206,7 @@ class CarLaunchTest {
     fun `signing out blocks stale projected destinations and directs the user to the phone`() {
         calls.status.value = ready
         val screen = launch()
-        val row = screen.onGetTemplate().itemList!!.items.single() as Row
+        val row = screen.onGetTemplate().destination("Wake word")
         calls.status.value = ready.copy(signInRequired = true)
         row.onClickDelegate!!.sendClick(callback)
         assertTrue(calls.placed.isEmpty())

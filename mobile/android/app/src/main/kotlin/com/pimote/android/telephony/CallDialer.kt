@@ -59,6 +59,7 @@ internal class CallDialer(
         isReady: () -> Boolean = { true },
     ): Boolean {
         val target = when (val dial = PhoneAccountRules.parseDialUri(dialUri)) {
+            PhoneAccountRules.ParsedDial.VoiceInterpreter -> SessionTarget.VoiceInterpreter
             is PhoneAccountRules.ParsedDial.Workspace -> SessionTarget.NewSessionInWorkspace(dial.workspacePath)
             is PhoneAccountRules.ParsedDial.Session -> SessionTarget.ExistingSession(dial.sessionId)
             null -> return false
@@ -66,7 +67,7 @@ internal class CallDialer(
         val snapshot = account.directory.value
         if (snapshot.voiceSupported != true) return false
         return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false,
-            allowTakeover = allowTakeover && !fromCar, canStart = isReady)
+            allowTakeover = allowTakeover && !fromCar && target is SessionTarget.ExistingSession, canStart = isReady)
     }
 
     suspend fun placeDriveCall(account: CallAccount, destination: DriveDestination, isReady: () -> Boolean): Boolean {
@@ -130,6 +131,7 @@ internal class CallDialer(
 
 private fun CallDirectory.callerName(target: SessionTarget): String {
     val label = when (target) {
+        SessionTarget.VoiceInterpreter -> SessionTarget.VoiceInterpreter.NAME
         is SessionTarget.NewSessionInWorkspace -> workspaceLabel(target.workspacePath)
         is SessionTarget.ExistingSession -> {
             val session = openSessions.firstOrNull { it.sessionId == target.sessionId } ?: return "Pimote"

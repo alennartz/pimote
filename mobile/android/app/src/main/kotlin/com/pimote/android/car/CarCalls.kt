@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 internal data class CarStatus(
     val account: String? = null,
     val callId: String? = null,
+    val callName: String? = null,
     val otherServerBusy: Boolean = false,
     val loaded: Boolean = false,
     val signInRequired: Boolean = false,
@@ -38,8 +39,9 @@ internal data class CarStatus(
     val rotationFailed: Boolean = false,
 ) {
     val inCall get() = call !is CallState.Idle && call !is CallState.Ended
-    val ready get() = loaded && !signInRequired && account != null && connection == WsState.Connected &&
-        directory.voiceSupported == true && directory.profileLoaded
+    val voiceReady get() = loaded && !signInRequired && account != null && connection == WsState.Connected &&
+        directory.voiceSupported == true
+    val ready get() = voiceReady && directory.profileLoaded
     val contacts by lazy { VoiceDirectory(directory, redial) }
     val queue by lazy { contacts.queue(rotation?.rows.orEmpty()) }
 }
@@ -96,6 +98,7 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
         state.copy(
             call = if (sameServer || (call is CallState.Ended && call.serverId == state.account)) call else CallState.Idle,
             callId = presentation?.id?.takeIf { sameServer },
+            callName = presentation?.displayName?.takeIf { sameServer },
             otherServerBusy = !sameServer && call !is CallState.Ended && call !is CallState.Idle,
             redial = state.account?.let(container.driveHistory::last),
             muted = muted, held = held, systemMuted = route?.isMuted == true,
@@ -112,6 +115,7 @@ internal class ProjectedCalls(context: Context, scope: CoroutineScope) : CarCall
                 else VoiceDirectory(source.repository.directory.value).find(target.uri)
             settings.current.value == source.config && source.config.hasRequiredGrant(container.access.signedIn.value) &&
                 source.ws.state.value == WsState.Connected && missingPermission() == null &&
+                source.repository.directory.value.voiceSupported == true &&
                 latest.account == account && current != null && !current.loading && (!current.busy || confirmed)
         }
     }

@@ -60,7 +60,7 @@ The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Launch Pimote to open the selected site. Use Android Back through the page history to reach the phone menu. Choose **Return to Pimote** to reopen the site, or use Back again to exit. If site verification fails, choose **Menu** or **Open in browser**.
 3. Tap the current name under **Server** to switch the phone, watch and Android Auto together. Tap the gear for **Settings**. Choose **Server** there to edit or remove the current server, or **Add server** for a new connection. Removing a server does not sign you out of the browser or delete drafts there. If you remove the selected server, choose another before using the car or watch.
-4. Choose **Calls** and tap a Done, Waiting or Draft session in your work queue to call it. Tap **Search sessions and workspaces** to find any open session, including working and parked sessions, or start a new call in a workspace. Tap **@ Sessions** or **# Workspaces** to browse the full list or narrow a search. You can also type `@` or `#` before your search, just like Mod+K. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. An active call stays on the original server until it ends. The call button inside a web session uses browser voice instead.
+4. Choose **Calls** and tap **Call Voice Interpreter** to manage your work queue by voice. You don’t need to select a session. The interpreter stays out of your open sessions and work queue. To call a session directly, tap a Done, Waiting or Draft session in your work queue. Tap **Search sessions and workspaces** to find any open session, including working and parked sessions, or start a new call in a workspace. Tap **@ Sessions** or **# Workspaces** to browse the full list or narrow a search. You can also type `@` or `#` before your search, just like Mod+K. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. An active call stays on the original server until it ends. The call button inside a web session uses browser voice instead.
 5. In the phone menu, choose **Settings** and enable **Notifications** per server. Grant Android notification access and check the status. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server and session without changing the selection for the car or watch. Open Pimote on the watch and allow notifications. If you get duplicates, turn off notifications for this site in Chrome on the phone. Leave notifications enabled for the native app. The native app cannot see which browser page you are reading. Resolved alerts may remain until the next native sync.
 
 **Appearance:** Save a [theme](../../docs/shipped/themes.md) in the web client under **Settings → User → Appearance**. The phone and watch follow the selected server and profile, including custom themes. Each keeps its last palette offline. The watch adjusts contrast against a black background.
@@ -188,23 +188,24 @@ without rewriting your configuration.
 
 ### Start on the phone
 
-Open **Drive** from the phone menu. Choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
+Open **Drive** from the phone menu. Tap **Call Voice Interpreter** for a hands-free call about your work queue. For a direct call, choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
 
 The optional **Pimote Drive** launcher shortcut opens the same picker. Enable it under **Drive**. If your assistant supports launching phone apps, “Hey Google, open Pimote Drive” opens the picker without placing a call. Separate Assistant call App Actions are unchanged; Pimote doesn't sync or require access to system Contacts.
 
-Expect a short spoken greeting naming the workspace. Try “Give me a quick recap”, then “Run the tests and tell me what failed.” Voice requests can edit files or interrupt running work. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the session. Older servers don't understand spoken hangup; the end-call control still works.
+Ask the interpreter “What needs my attention?” or “Which sessions are waiting for me?” In a direct call, try “Give me a quick recap”, then “Run the tests and tell me what failed.” Voice requests can edit files or interrupt running work. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the session. Older servers don't understand spoken hangup; the end-call control still works.
 
 ### Start by voice in the car
 
-**Pimote** opens to your work queue in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
+Tap **Call Voice Interpreter** at the top of **Pimote** to manage your work queue. Below it, sessions appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
 
-| Say in car search  | Result                                                                                         |
-| ------------------ | ---------------------------------------------------------------------------------------------- |
-| “Resume”           | Call the selected session.                                                                     |
-| “Resume login fix” | Call the matching open conversation by name or workspace.                                      |
-| “New in song bird” | Start a new session in `song-bird`. Use **New session** to browse workspaces, favorites first. |
-| “Call Manager”     | Resume an open Manager session or start one.                                                   |
-| “Redial”           | Return to the last connected drive session on this server and profile.                         |
+| Say in car search        | Result                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| “Call Voice Interpreter” | Manage the work queue without choosing a session.                                              |
+| “Resume”                 | Call the selected session.                                                                     |
+| “Resume login fix”       | Call the matching open conversation by name or workspace.                                      |
+| “New in song bird”       | Start a new session in `song-bird`. Use **New session** to browse workspaces, favorites first. |
+| “Call Manager”           | Resume an open Manager session or start one.                                                   |
+| “Redial”                 | Return to the last direct drive call on this server and profile.                               |
 
 Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate workspace names include the parent (“new in work cloud”). Tapping a row also calls it. A working session requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
 

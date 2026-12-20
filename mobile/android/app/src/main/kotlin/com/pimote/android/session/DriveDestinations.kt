@@ -3,14 +3,18 @@ package com.pimote.android.session
 import com.pimote.android.call.SessionTarget
 import com.pimote.android.telephony.PhoneAccountRules
 
-internal data class DriveDestination(val target: SessionTarget, val title: String, val workspacePath: String) {
+internal val driveInterpreter = DriveDestination(SessionTarget.VoiceInterpreter, SessionTarget.VoiceInterpreter.NAME, null)
+
+internal data class DriveDestination(val target: SessionTarget, val title: String, val workspacePath: String?) {
     val sessionId get() = (target as? SessionTarget.ExistingSession)?.sessionId
-    val dialUri get() = "pimote:" + when (val target = target) {
-        is SessionTarget.ExistingSession -> PhoneAccountRules.sessionHandleId(target.sessionId)
-        is SessionTarget.NewSessionInWorkspace -> PhoneAccountRules.workspaceHandleId(target.workspacePath)
+    val dialUri get() = when (val target = target) {
+        SessionTarget.VoiceInterpreter -> PhoneAccountRules.INTERPRETER_URI
+        is SessionTarget.ExistingSession -> "pimote:" + PhoneAccountRules.sessionHandleId(target.sessionId)
+        is SessionTarget.NewSessionInWorkspace -> "pimote:" + PhoneAccountRules.workspaceHandleId(target.workspacePath)
     }
 
     fun callActionLabel(options: List<DriveOption>): String {
+        if (target == SessionTarget.VoiceInterpreter) return SessionTarget.VoiceInterpreter.ACTION
         val sameName = options.map { it.destination }.filter { it.title == title }
         if (sameName.size < 2) return "Call $title"
         val sameWorkspace = sameName.count { it.workspacePath == workspacePath } > 1
@@ -39,8 +43,11 @@ internal fun CallDirectory.driveWorkspaces(): List<DriveOption> {
 
 /** Revalidate the exact destination shown to the user, not the selected session on the server. */
 internal fun CallDirectory.driveBlocker(destination: DriveDestination): String? {
-    if (!profileLoaded || voiceSupported != true) return "The call directory isn't ready."
+    if (voiceSupported != true || (!profileLoaded && destination.target != SessionTarget.VoiceInterpreter)) {
+        return "The call directory isn't ready."
+    }
     return when (val target = destination.target) {
+        SessionTarget.VoiceInterpreter -> null
         is SessionTarget.ExistingSession -> {
             val session = openSessions.firstOrNull { it.sessionId == target.sessionId && !it.archived }
             when {

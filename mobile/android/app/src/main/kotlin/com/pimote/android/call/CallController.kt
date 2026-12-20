@@ -12,6 +12,8 @@ import com.pimote.android.protocol.CallEndedEvent
 import com.pimote.android.protocol.WorkspaceInfo
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.protocol.OpenSessionResponseData
+import com.pimote.android.protocol.OpenVoiceInterpreterCommand
+import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.telephony.CallConnection
 import com.pimote.android.util.L
 import com.pimote.android.voice.PeerState
@@ -33,6 +35,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface SessionTarget {
+    data object VoiceInterpreter : SessionTarget {
+        const val NAME = "Voice Interpreter"
+        const val ACTION = "Call $NAME"
+    }
     data class ExistingSession(val sessionId: String) : SessionTarget
     data class NewSessionInWorkspace(val workspacePath: String) : SessionTarget
 }
@@ -115,7 +121,7 @@ class CallControllerImpl(
 
     // Identity, not session id, distinguishes two successive attempts on the same workspace.
     // All transitions synchronize on the controller. Network and ICE waits never hold it.
-    private class Call(val connection: CallConnection, val car: Boolean) {
+    private class Call(val connection: CallConnection, val car: Boolean, val target: SessionTarget) {
         lateinit var job: Job
         var sessionId: String? = null
         var binding: CallBindCommand? = null
@@ -128,10 +134,10 @@ class CallControllerImpl(
     @Synchronized
     override fun startOutgoing(target: SessionTarget, connection: CallConnection, fromCar: Boolean) {
         endCurrentCall()
-        val call = Call(connection, fromCar)
+        val call = Call(connection, fromCar, target)
         call.job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                connect(call, target)
+                connect(call)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -153,6 +159,10 @@ class CallControllerImpl(
     }
 
     private suspend fun resolve(target: SessionTarget): String? = when (target) {
+        SessionTarget.VoiceInterpreter -> {
+            val result = wsClient.request(OpenVoiceInterpreterCommand(newId()), OpenVoiceInterpreterResponseData.serializer())
+            result.data?.sessionId?.takeIf { result.success && it.isNotBlank() }
+        }
         is SessionTarget.ExistingSession -> target.sessionId
         is SessionTarget.NewSessionInWorkspace -> {
             val result = wsClient.request(
@@ -164,8 +174,8 @@ class CallControllerImpl(
         }
     }
 
-    private suspend fun connect(call: Call, target: SessionTarget) = coroutineScope {
-        val id = resolve(target) ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
+    private suspend fun connect(call: Call) = coroutineScope {
+        val id = resolve(call.target) ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
             call.sessionId = id
@@ -197,7 +207,7 @@ class CallControllerImpl(
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
             call.connection.reportActive()
-            if (call.car) onDriveActive(id)
+            if (call.car && call.target != SessionTarget.VoiceInterpreter) onDriveActive(id)
             _state.value = CallState.Active(id)
         }
         when (peer.state.first { it is PeerState.Failed || it is PeerState.Closed }) {
@@ -273,7 +283,7 @@ class CallControllerImpl(
                 else -> call.connection.disconnectWithError(reason.name.lowercase())
             }
         }.onFailure { L.w("Call", "Could not disconnect Telecom", it) }
-        if (reason == CallEndReason.SESSION_GONE) call.sessionId?.let(onSessionGone)
+        if (reason == CallEndReason.SESSION_GONE && call.target != SessionTarget.VoiceInterpreter) call.sessionId?.let(onSessionGone)
         _state.value = CallState.Ended(call.sessionId, reason, serverId)
     }
 

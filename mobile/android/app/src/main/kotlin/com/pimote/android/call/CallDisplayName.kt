@@ -6,6 +6,7 @@ import com.pimote.android.session.sessionDisplayName
 internal fun callDisplayName(state: CallState, directory: CallDirectory): String? {
     val id = when (state) {
         is CallState.Dialing -> when (val target = state.target) {
+            SessionTarget.VoiceInterpreter -> return SessionTarget.VoiceInterpreter.NAME
             is SessionTarget.ExistingSession -> target.sessionId
             is SessionTarget.NewSessionInWorkspace -> return directory.workspaceLabel(target.workspacePath)
         }

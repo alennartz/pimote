@@ -30,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pimote.android.R
+import com.pimote.android.call.SessionTarget
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.CallQuery
 import com.pimote.android.session.CallRotation
@@ -38,6 +39,7 @@ import com.pimote.android.session.callQueue
 import com.pimote.android.session.newCallRows
 import com.pimote.android.session.openSessionRows
 import com.pimote.android.ui.components.InsetRow
+import com.pimote.android.ui.components.PimoteButton
 import com.pimote.android.ui.components.SearchField
 import com.pimote.android.ui.setup.GroupLabel
 import com.pimote.android.ui.setup.MenuGroup
@@ -54,6 +56,7 @@ internal fun CallPicker(
     rotation: CallRotation,
     refreshing: Boolean,
     refresh: () -> Unit,
+    callInterpreter: () -> Unit,
     callQueued: (CallRow) -> Unit,
     callResult: (CallRow) -> Unit,
 ) {
@@ -68,6 +71,9 @@ internal fun CallPicker(
     }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
+        PimoteButton(SessionTarget.VoiceInterpreter.ACTION, callInterpreter, Modifier.fillMaxWidth(),
+            enabled = directory.voiceSupported == true, leadingIcon = painterResource(R.drawable.lu_phone_call))
+        Spacer(Modifier.height(12.dp))
         MenuGroup { MenuRow(SEARCH, R.drawable.lu_search) { searching = true } }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = refresh) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 18.dp)) {
