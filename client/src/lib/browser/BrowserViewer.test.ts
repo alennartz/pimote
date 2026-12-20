@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount } from 'svelte';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { domRect, queryHtml, StubResizeObserver } from '../../test/dom-fixtures';
 import BrowserViewer from './BrowserViewer.svelte';
 
@@ -10,6 +10,7 @@ class Socket {
   close = vi.fn();
   send = vi.fn<(data: string) => void>();
   onmessage?: (event: MessageEvent) => void;
+  onclose?: () => void;
   get inputs() {
     return this.send.mock.calls.map(([data]) => {
       const input: unknown = JSON.parse(data);
@@ -32,16 +33,28 @@ class Socket {
   }
 }
 
+function openSocket() {
+  const socket = new WebSocket('ws://test');
+  if (!(socket instanceof Socket)) {
+    throw new Error('Missing socket fixture');
+  }
+  return socket;
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', StubResizeObserver);
+  vi.stubGlobal('WebSocket', Socket);
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
 it('starts on the linked browser and allows switching to another agent in the same tree', async () => {
-  vi.stubGlobal('ResizeObserver', StubResizeObserver);
-  vi.stubGlobal('WebSocket', Socket);
-  const connect = vi.fn((_name: string) => new WebSocket('ws://test'));
+  const connect = vi.fn((_name: string) => openSocket());
   const instance = mount(BrowserViewer, {
     target: document.body,
     props: { sessionId: 'root', names: ['alice', 'bob', 'root'], preferred: 'bob', connect, deliver: vi.fn() },
@@ -49,19 +62,85 @@ it('starts on the linked browser and allows switching to another agent in the sa
   try {
     await tick();
     expect(connect).toHaveBeenCalledWith('bob');
+    const bob = connect.mock.results[0].value;
+    await bob.receive({ type: 'security_key', state: 'ready' });
+    expect(document.body.textContent).toContain('Security key ready');
     const menu = document.querySelector<HTMLSelectElement>('select[aria-label="Browser session"]')!;
     expect(menu.value).toBe('bob');
     menu.value = 'alice';
     menu.dispatchEvent(new Event('change', { bubbles: true }));
     await tick();
     expect(connect).toHaveBeenLastCalledWith('alice');
+    await bob.receive({ type: 'security_key', state: 'available' });
+    expect(document.body.textContent).not.toMatch(/security key/i);
+  } finally {
+    await unmount(instance);
+  }
+});
+
+it('forwards a security key for one sign-in and leaves approval to the user', async () => {
+  const socket = openSocket();
+  const open = vi.spyOn(window, 'open');
+  const instance = mount(BrowserViewer, { target: document.body, props: { sessionId: 's', names: ['demo'], connect: () => socket, deliver: vi.fn() } });
+  try {
+    await tick();
+    expect(document.body.textContent).not.toMatch(/security key/i);
+    await socket.receive({ type: 'security_key', state: 'available' });
+    expect(socket.inputs).toEqual([]);
+    queryHtml(document, 'button[title*="security key"]').click();
+    expect(socket.lastInput).toEqual({ type: 'security_key', enabled: true });
+    await socket.receive({ type: 'security_key', state: 'starting' });
+    expect(document.body.textContent).toContain('Connecting security key');
+    await socket.receive({ type: 'security_key', state: 'ready' });
+    expect(document.body.textContent).toContain('Security key ready');
+    expect(document.querySelector('a')).toBeNull();
+
+    const origin = 'https://login.example.org:8443';
+    const url = 'https://approval.example.org/#request';
+    await socket.receive({ type: 'security_key', state: 'pending', origin, url });
+    expect(open).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(origin);
+    const link = queryHtml(document, 'a[target="_blank"][rel~="noopener"][rel~="noreferrer"]');
+    expect(link.getAttribute('href')).toBe(url);
+    queryHtml(document, 'button[aria-label="Cancel security key forwarding"]').click();
+    expect(socket.lastInput).toEqual({ type: 'security_key', enabled: false });
+    await socket.receive({ type: 'security_key', state: 'available' });
+    expect(document.querySelector('a')).toBeNull();
+    expect(document.body.textContent).not.toContain(origin);
+    expect(document.body.textContent).toContain('Use security key');
+  } finally {
+    await unmount(instance);
+  }
+});
+
+it('rejects unsafe approval links and origins and drops pending requests on disconnect', async () => {
+  vi.useFakeTimers();
+  const connect = vi.fn(openSocket);
+  const instance = mount(BrowserViewer, { target: document.body, props: { sessionId: 's', names: ['demo'], connect, deliver: vi.fn() } });
+  try {
+    await tick();
+    const socket = connect.mock.results[0].value;
+    const pending = { type: 'security_key', state: 'pending', url: 'https://approval.example.org/#request', origin: 'https://login.example.org' };
+    for (const unsafe of ['http://example.org', 'https://user:pass@example.org', 'javascript:alert(1)', '/relative']) {
+      await socket.receive({ ...pending, url: unsafe });
+      expect(document.querySelector('a')).toBeNull();
+      await socket.receive({ ...pending, origin: unsafe });
+      expect(document.querySelector('a')).toBeNull();
+    }
+    await socket.receive(pending);
+    expect(document.querySelector('a')).not.toBeNull();
+    socket.onclose?.();
+    await tick();
+    expect(document.querySelector('a')).toBeNull();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toMatch(/security key/i);
   } finally {
     await unmount(instance);
   }
 });
 
 it('fits the first frame to the viewer, picks a parent and an area from different live frames and retries the original annotated captures', async () => {
-  vi.stubGlobal('ResizeObserver', StubResizeObserver);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(400);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300);
   vi.stubGlobal(
@@ -73,11 +152,7 @@ it('fits the first frame to the viewer, picks a parent and an area from differen
       decode = () => Promise.resolve();
     },
   );
-  vi.stubGlobal('WebSocket', Socket);
-  const socket = new WebSocket('ws://test');
-  if (!(socket instanceof Socket)) {
-    throw new Error('Missing socket fixture');
-  }
+  const socket = openSocket();
   const pixels = new WeakMap<HTMLCanvasElement, string>();
   const proto = HTMLCanvasElement.prototype;
   const previous = Object.getOwnPropertyDescriptor(proto, 'getContext');

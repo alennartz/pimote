@@ -8,6 +8,7 @@ type Frame = {
   seq: number;
   metadata?: { deviceWidth: number; deviceHeight: number; pageScaleFactor: number; scrollOffsetX: number; scrollOffsetY: number };
 };
+type SecurityKey = { state: 'available' | 'starting' | 'ready' | 'pending'; url?: string; origin?: string };
 type Message =
   | Frame
   | Inspection
@@ -15,7 +16,18 @@ type Message =
   | { type: 'status'; connected: boolean; viewportWidth: number; viewportHeight: number }
   | { type: 'tabs'; tabs: Array<Tab> }
   | { type: 'url'; url: string }
+  | ({ type: 'security_key' } & SecurityKey)
   | { type: 'error'; message: string; id?: number };
+
+function httpsUrl(value?: string) {
+  if (typeof value !== 'string') {
+    return;
+  }
+  const url = URL.parse(value);
+  if (url?.protocol === 'https:' && !url.username && !url.password) {
+    return url;
+  }
+}
 
 // The bridge validates and strips daemon fields before sending these events.
 function isStreamEvent(value: unknown): value is Message {
@@ -31,6 +43,7 @@ export class BrowserStream {
   url = $state('');
   error = $state('');
   status = $state('');
+  securityKey = $state.raw<SecurityKey>();
   #socket?: WebSocket;
   #revision = 0;
   #viewport = { width: 0, height: 0 };
@@ -105,6 +118,8 @@ export class BrowserStream {
         if (this.#socket !== socket) {
           return;
         }
+        this.#socket = undefined;
+        this.securityKey = undefined;
         this.#clear();
         this.status = 'Reconnecting…';
         retry = setTimeout(start, delay);
@@ -144,6 +159,9 @@ export class BrowserStream {
           case 'url':
             this.url = message.url;
             break;
+          case 'security_key':
+            this.securityKey = { state: message.state, origin: httpsUrl(message.origin)?.origin, url: httpsUrl(message.url)?.href };
+            break;
           case 'inspection':
             inspect?.(message);
             break;
@@ -164,6 +182,7 @@ export class BrowserStream {
       this.#socket = undefined;
       socket?.close();
       this.#clear();
+      this.securityKey = undefined;
       this.tabs = [];
       this.url = '';
     };

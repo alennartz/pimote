@@ -17,6 +17,7 @@ import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
 import { WsHandler, takeOverClientSlot } from './ws-handler.js';
 import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
+import { securityKeys } from './browser/security-key/index.js';
 import { browserSockets } from './browser/sockets.js';
 import { startWebSocketHeartbeat } from './ws-heartbeat.js';
 import type { RepoIndex } from './repo-index.js';
@@ -442,7 +443,12 @@ export async function createServer(
     }
     return false;
   }
+  const keys = securityKeys();
   const httpServer = http.createServer((req, res) => {
+    if (keys && req.headers.host?.toLowerCase() === keys.host) {
+      res.writeHead(421).end();
+      return;
+    }
     void (async () => {
       if (federation?.http(req, res)) {
         return;
@@ -563,7 +569,7 @@ export async function createServer(
       serverNoContextTakeover: true,
     },
   });
-  const browsers = browserSockets(clientRegistry);
+  const browsers = browserSockets(clientRegistry, keys);
   const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
     const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
     WsHandler.broadcastEvent(clientRegistry, event);
@@ -625,6 +631,10 @@ export async function createServer(
   const heartbeat = startWebSocketHeartbeat(wss, 20_000);
 
   httpServer.on('upgrade', (req, socket, head) => {
+    if (keys && req.headers.host?.toLowerCase() === keys.host) {
+      socket.destroy();
+      return;
+    }
     // Only pathname/searchParams are read, so a fixed base is sufficient — and
     // avoids an uncaught `new URL` throw when a malformed Host header arrives.
     let url: URL;
@@ -761,11 +771,16 @@ export async function createServer(
     httpServer,
     wss,
     clientRegistry,
-    start(port: number, host?: '127.0.0.1'): Promise<number> {
+    async start(port: number, host?: '127.0.0.1'): Promise<number> {
+      await keys?.start();
       return new Promise((resolve, reject) => {
-        httpServer.once('error', reject);
+        const fail = (error: Error) => {
+          keys?.close();
+          reject(error);
+        };
+        httpServer.once('error', fail);
         httpServer.listen({ port, host }, () => {
-          httpServer.off('error', reject);
+          httpServer.off('error', fail);
           const address = httpServer.address();
           if (!address || typeof address === 'string') {
             reject(new Error('Expected a TCP listener'));
@@ -786,6 +801,7 @@ export async function createServer(
         stopChangeHistorySubscription?.();
         federation?.close();
         browsers.close();
+        keys?.close();
         heartbeat.stop();
 
         // Force-close all active WebSocket connections

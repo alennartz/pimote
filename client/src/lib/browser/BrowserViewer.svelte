@@ -9,6 +9,7 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import Crosshair from '@lucide/svelte/icons/crosshair';
   import Globe from '@lucide/svelte/icons/globe';
+  import KeyRound from '@lucide/svelte/icons/key-round';
   import Keyboard from '@lucide/svelte/icons/keyboard';
   import Maximize from '@lucide/svelte/icons/maximize';
   import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
@@ -345,6 +346,31 @@
     {:else}
       <button class="secondary" disabled={!text.trim()} onclick={save}>{editing ? 'Save' : 'Add comment'}</button>
     {/if}
+    {#if stream.securityKey && !isMobileViewport()}
+      {@const key = stream.securityKey}
+      <div class="security-key">
+        {#if key.state === 'available'}
+          <button title="Forward a security key for one sign-in" onclick={() => stream.send({ type: 'security_key', enabled: true })}>
+            <KeyRound size={16} />Use security key
+          </button>
+        {:else}
+          <KeyRound size={16} />
+          <span role="status">
+            {#if key.state === 'starting'}
+              Connecting security key…
+            {:else if key.state === 'ready'}
+              Security key ready. Start signing in.
+            {:else if key.state === 'pending' && key.origin && key.url}
+              Security key requested by <strong>{key.origin}</strong>
+              <a href={key.url} target="_blank" rel="noopener noreferrer external">Review sign-in</a>
+            {:else}
+              Invalid security key request.
+            {/if}
+          </span>
+          <button aria-label="Cancel security key forwarding" onclick={() => stream.send({ type: 'security_key', enabled: false })}>Cancel</button>
+        {/if}
+      </div>
+    {/if}
     {#if notes.length || comment}
       <button class="primary send" disabled={sending || (!!comment && !text.trim())} onclick={send}>
         {sending ? 'Sending…' : `Send ${notes.length + (draft ? 1 : 0)}`}<ArrowUp size={16} />
@@ -372,6 +398,7 @@
   .switchers,
   .switch,
   .modes,
+  .security-key,
   form,
   button,
   .sizes,
@@ -521,6 +548,21 @@
   footer {
     gap: 10px;
     color: var(--muted-foreground);
+  }
+  footer:has(.security-key) {
+    flex-wrap: wrap;
+  }
+  .security-key {
+    margin-left: auto;
+    overflow-wrap: anywhere;
+    color: var(--foreground);
+  }
+  .security-key a {
+    margin-left: 5px;
+    white-space: nowrap;
+    color: var(--link);
+    font-weight: 600;
+    text-decoration: underline;
   }
   .modes {
     background: var(--surface-sunken);

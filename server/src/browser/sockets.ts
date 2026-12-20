@@ -4,6 +4,7 @@ import { WebSocketServer } from 'ws';
 import { startWebSocketHeartbeat } from '../ws-heartbeat.js';
 import type { ClientRegistry } from '../ws-handler.js';
 import { attachBrowser } from './bridge.js';
+import type { SecurityKeys } from './security-key/index.js';
 import { browserNamespace, isBrowserName } from './runtime.js';
 
 export function sameOrigin(request: IncomingMessage): boolean {
@@ -17,7 +18,7 @@ export function sameOrigin(request: IncomingMessage): boolean {
 
 /** The normal Pimote socket owns the session attachment. Keep pixel traffic on
  * a second socket so a slow frame cannot hold up chat or control messages. */
-export function browserSockets(clients: ClientRegistry) {
+export function browserSockets(clients: ClientRegistry, keys?: SecurityKeys) {
   const server = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
   const heartbeat = startWebSocketHeartbeat(server, 20_000);
   return {
@@ -39,7 +40,7 @@ export function browserSockets(clients: ClientRegistry) {
         };
         const timer = setInterval(check, 2000);
         ws.once('close', () => clearInterval(timer));
-        attachBrowser(ws, browserNamespace(sessionId), name, query.get('mode') === 'preview');
+        attachBrowser(ws, browserNamespace(sessionId), name, query.get('mode') === 'preview', query.get('mode') === 'viewer' ? keys : undefined);
       });
     },
     close() {

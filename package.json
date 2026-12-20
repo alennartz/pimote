@@ -30,6 +30,7 @@
     "client/build/**",
     "client/src/lib/highlight-theme.css",
     "server/dist/**/*.js",
+    "server/browser-extension/**",
     "shared/src/**",
     "shared/dist/**/*.js",
     "shared/dist/**/*.d.ts",

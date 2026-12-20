@@ -85,6 +85,7 @@ it('keeps the preview read-only and lets it change only between thumbnail and ho
     expect(await next(stream)).toEqual(request);
   }
   for (const request of [
+    { type: 'security_key', enabled: true },
     { type: 'config', maxFps: 0 },
     { type: 'input_mouse', eventType: 'mousePressed', x: 20, y: 40 },
     { type: 'viewport', width: 126, height: 126 },
@@ -118,6 +119,7 @@ it('bridges paced frames and input, not dashboard data, arbitrary commands or re
   stream.send(JSON.stringify({ type: 'tabs', tabs: [{ ...tab, targetId: 'ABCD' }] }));
   expect(await next(client)).toEqual({ type: 'tabs', tabs: [tab] });
   for (const request of [
+    { type: 'security_key', enabled: true },
     { type: 'cdp', method: 'Runtime.evaluate' },
     { type: 'navigate', url: 'file:///tmp' },
     { type: 'switch_tab', tabId: 't2' },

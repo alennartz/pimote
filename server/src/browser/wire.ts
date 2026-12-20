@@ -52,6 +52,7 @@ export const PreviewMessage = T.Union([ack, T.Object({ type: T.Literal('config')
 
 export const ViewerMessage = T.Union([
   ack,
+  T.Object({ type: T.Literal('security_key'), enabled: T.Boolean() }),
   T.Object({
     type: T.Literal('input_mouse'),
     ...point,

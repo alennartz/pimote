@@ -111,6 +111,33 @@ A root conversation and its subagents share the browser menu. Each agent has its
 
 Settings → Integrations checks the CLI and interactive subagent provider. Install via Manager opens a draft request for review. Start a new conversation after installing. Each root conversation has a separate browser namespace. The built-in local Bash tool, including calls from codemode, sets `AGENT_BROWSER_SESSION` to `root` or the subagent’s assigned name. Use `agent-browser session list` to see the names and `--session <name>` to work in another agent’s browser. Subagents require a provider that supports the [child Bash factory](../../packages/sdk/docs/subagents.md#child-bash-factory). Remote shells, custom Bash tools, and processes that replace the namespace are not automatically attached.
 
+### Use a local security key in the remote browser
+
+Security key forwarding is experimental and off by default. It lets you use an **already registered** external FIDO2 key for one HTTPS sign-in in a shared Chromium browser. It does not register new keys, forward USB devices, or send your PIN to Pimote.
+
+1. On desktop, open the full viewer and go to the website's actual sign-in page. If you use a separate identity provider, wait until you reach that provider.
+2. Choose **Use security key**. When the key is ready, start the website's security key sign-in. If a prompt was already open, dismiss it and retry.
+3. Select **Review sign-in**. Check the approval tab's address, website origin, relying party ID and remote browser name. Approve only a request you started. Use Chrome's local prompt to select and touch your key.
+4. Check the website in the viewer for the result. Approval sends the assertion to the remote browser; the site decides whether sign-in succeeds.
+
+**Trust everyone who controls the remote browser.** Your private key stays on the authenticator, but the agent and other viewers can use the signed-in session. Chrome intercepts requests across that browser, not just one tab. Close unrelated tabs first: two tabs on the same origin cannot be distinguished. Sign out when finished. Don't share the approval link.
+
+Only one viewer at a time can forward for a named browser. **Cancel**, closing the viewer, switching browsers, changing the active tab or origin, or waiting two minutes ends forwarding. Previews never handle approvals. Use a top-level HTTPS sign-in; cross-origin frames, platform credentials and optional WebAuthn extensions are not supported.
+
+#### Set up forwarding
+
+- On the server running the browser, set `PIMOTE_SECURITY_KEY_ORIGIN=https://keys.example.net` to a **dedicated** origin. Pimote serves only the approval page and its socket on `127.0.0.1:7511` (override with `PIMOTE_SECURITY_KEY_PORT`). Restart Pimote and start a fresh browser using the built-in local Bash integration with a Chromium build that supports unpacked extensions.
+- Route the entire dedicated HTTPS host to that loopback port, preserving the Host, Origin and WebSocket subprotocol headers. Protect it with the same access controls as Pimote. It must be directly reachable from your desktop, including when the session belongs to a federated server. Don't log WebSocket subprotocols. Never fall back to the PWA, Apps or other content on this host.
+- On your desktop, configure Chrome's [WebAuthenticationRemoteDesktopAllowedOrigins](https://chromeenterprise.google/policies/web-authentication-remote-desktop-allowed-origins/) policy with **only the dedicated approval origin** for Pimote. This gives that origin permission to request authentication for other sites. Never grant it to the main Pimote origin, which can serve agent-written scripts. Remove the permission before retiring or reusing the hostname.
+
+For example, a Chrome machine policy for the host above is:
+
+```json
+{ "WebAuthenticationRemoteDesktopAllowedOrigins": ["https://keys.example.net"] }
+```
+
+Check the policy at `chrome://policy`. Machine policy worked with Chrome for Testing 161.0.8219.4 on Linux. Some builds, including 160.0.8195.19, additionally require an enterprise-affiliated profile even when the policy is loaded. A normal unconfigured browser cannot forward a key.
+
 ## Team boards
 
 When a session has subagents, choose **Team board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.

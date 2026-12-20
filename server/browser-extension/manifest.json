@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Pimote security key forwarding",
+  "version": "1.0.0",
+  "minimum_chrome_version": "136",
+  "permissions": ["webAuthenticationProxy"],
+  "background": { "service_worker": "proxy.js" },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuL019AoHy1ji8cJt44DIbUbvc551ey73q37a1itRVhbYtl4jDNG0plhHSVdlZX5mRXrZ3B/vLtzK3ZqsjB+an6S3+13dhVU3pPcRzuTMfWKVJM4FfEk2xefeySCkHBQWmtMOJP9ujEa8HKZ30taqUzFRbpL4me5j0gIbS2uiWqxMf7g8TV3oDe3lLpf6tnFJxou6ykIphOKthHoC76k3bEDcb84oHudFilcixKRtCYu5x+MBjbXHVq5xgdl/QHcGSZe2LYckQiSys6MLuALjZ0Rh1lHFPy/axr6UXeXvrD7+fUlVg4amSCd8CtazztD4vUCfdp8KOhEEyOYVnHJPuwIDAQAB"
+}

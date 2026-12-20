@@ -4,12 +4,13 @@ import type { Static } from 'typebox';
 import { WebSocket } from 'ws';
 import { inspect, pageEndpoint } from './inspection.js';
 import { browserEnv, listBrowsers } from './runtime.js';
+import type { SecurityKeys } from './security-key/index.js';
 import { CliResponse, decode, PreviewMessage, StreamMessage, ViewerMessage } from './wire.js';
 
 const run = promisify(execFile);
 type PickRequest = Extract<Static<typeof ViewerMessage>, { type: 'inspect' }>;
 
-export function attachBrowser(ws: WebSocket, namespace: string, name: string, preview = false): void {
+export function attachBrowser(ws: WebSocket, namespace: string, name: string, preview = false, keys?: SecurityKeys): void {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   ws.once('error', () => ws.terminate());
@@ -56,6 +57,19 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string, pr
       ws.send(JSON.stringify(message));
     }
 
+    async function getCdpUrl() {
+      if (!state.cdpUrl) {
+        const { cdpUrl } = await cli('get', 'cdp-url');
+        if (!cdpUrl) {
+          throw new Error('No local browser');
+        }
+        state.cdpUrl = cdpUrl;
+      }
+      return state.cdpUrl;
+    }
+
+    const forwarding = preview ? undefined : keys?.viewer({ namespace, name, signal, send, getCdpUrl });
+
     stream.on('message', (data) => {
       try {
         const message = decode(StreamMessage, data.toString());
@@ -66,10 +80,15 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string, pr
           return ws.close(1013);
         }
         if (message.type === 'tabs') {
-          state.target = message.tabs.find((tab) => tab.active)?.targetId ?? '';
+          const active = message.tabs.find((tab) => tab.active);
+          state.target = active?.targetId ?? '';
+          forwarding?.page(state.target, active?.url ?? '');
           state.tabs = new Set(message.tabs.map((tab) => tab.tabId));
           const tabs = message.tabs.map(({ tabId, active, title, url }) => ({ tabId, active, title, url }));
           return send({ type: 'tabs', tabs });
+        }
+        if (message.type === 'url') {
+          forwarding?.page(undefined, message.url);
         }
         send(message);
       } catch {
@@ -89,15 +108,9 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string, pr
       }
       state.picking = true;
       try {
-        if (!state.cdpUrl) {
-          const { cdpUrl } = await cli('get', 'cdp-url');
-          if (!cdpUrl) {
-            throw new Error('No local browser');
-          }
-          state.cdpUrl = cdpUrl;
-        }
+        const cdpUrl = await getCdpUrl();
         signal.throwIfAborted();
-        const result = await inspect(pageEndpoint(state.cdpUrl, target), x, y, signal);
+        const result = await inspect(pageEndpoint(cdpUrl, target), x, y, signal);
         if (target === state.target) {
           send({ type: 'inspection', id, ...result });
         }
@@ -136,6 +149,11 @@ export function attachBrowser(ws: WebSocket, namespace: string, name: string, pr
         const request = decode(preview ? PreviewMessage : ViewerMessage, data.toString());
         if (request) {
           switch (request.type) {
+            case 'security_key':
+              if (forwarding) {
+                return forwarding.enable(request.enabled);
+              }
+              break;
             case 'inspect':
               return void pick(request);
             case 'back':

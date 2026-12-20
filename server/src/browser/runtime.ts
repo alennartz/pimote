@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gte, valid } from 'semver';
 
@@ -53,7 +54,12 @@ export function browserSessionName(path: ReadonlyArray<string>): string {
 }
 
 export function browserEnv(namespace: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...base, AGENT_BROWSER_NAMESPACE: namespace };
+  const env: NodeJS.ProcessEnv = { ...base, AGENT_BROWSER_NAMESPACE: namespace };
+  if (process.env.PIMOTE_SECURITY_KEY_ORIGIN) {
+    const extension = fileURLToPath(new URL('../../browser-extension', import.meta.url));
+    env.AGENT_BROWSER_EXTENSIONS = [base.AGENT_BROWSER_EXTENSIONS, extension].filter(Boolean).join(',');
+  }
+  return env;
 }
 
 export function isBrowserName(value: unknown): value is string {
