@@ -429,7 +429,22 @@ describe('composer recap', () => {
   });
 });
 
-describe('composer focus on session navigation', () => {
+describe('composer on session navigation', () => {
+  it('leaves the composer blank between sessions', async () => {
+    setupSession();
+    const target = await render();
+    await enter(target, '!pwd');
+
+    sessionRegistry.goHome();
+    await settle();
+    expect(composer(target).value).toBe('');
+    expect(target.querySelector('textarea:placeholder-shown')).toBeNull();
+
+    sessionRegistry.switchTo('s1');
+    await settle();
+    expect(composer(target).value).toBe('!pwd');
+  });
+
   it('focuses the composer when a session view opens', async () => {
     setupSession();
     const target = await render();
