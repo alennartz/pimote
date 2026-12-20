@@ -500,8 +500,8 @@ describe('session rotation', () => {
 
   it.each([
     { ...incompleteTask, taskGoalComplete: true },
-    { ...incompleteTask, remaining: 2 },
-  ])('keeps task archive visible when a goal is complete or has siblings: %o', async (task) => {
+    { ...task, taskGoalComplete: true },
+  ])('keeps task archive visible when the goal is complete: %o', async (task) => {
     add('Finished', 'done', 4, { task });
     sessionRegistry.switchTo('Finished');
     await render();
@@ -526,12 +526,17 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
-  it.each(['desktop', 'mobile swipe', 'mobile keyboard'])('keeps whole-task archive behind a deliberate choice on %s for unfinished goals', async (method) => {
+  it.each([
+    ['desktop', 1],
+    ['desktop', 2],
+    ['mobile swipe', 2],
+    ['mobile keyboard', 1],
+  ] as const)('keeps unfinished task archive in the menu on %s with %s sessions remaining', async (method, remaining) => {
     mobile.mockReturnValue(method !== 'desktop');
-    add('Finished', 'done', 4, { task: incompleteTask });
+    add('Finished', 'done', 4, { task: { ...incompleteTask, remaining } });
     sessionRegistry.switchTo('Finished');
     await render();
-    expect(document.querySelector('[aria-label="Archive entire task"]')).toBeNull();
+    expect(document.querySelector('[aria-label^="Archive entire task"]')).toBeNull();
     expect(button('Start new session')).toBeTruthy();
     if (method === 'desktop') {
       button('Archive options').focus();
@@ -550,7 +555,7 @@ describe('session rotation', () => {
       }
     }
     expect(rotation.act).not.toHaveBeenCalled();
-    await click('Archive entire task');
+    await click(remaining === 1 ? 'Archive entire task' : 'Archive entire task (2 sessions)');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Finished', scope: 'task', revision: 'observed', token: task.token });
   });
 

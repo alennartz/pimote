@@ -85,7 +85,7 @@ export function archiveChoices(row: RotationRow, session: PerSessionState): Entr
     choices.push({
       label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`,
       action: { ...base, scope: 'task' },
-      menuOnly: task.remaining === 1 && task.taskGoalComplete === false,
+      menuOnly: task.taskGoalComplete === false,
     });
   }
   return choices;

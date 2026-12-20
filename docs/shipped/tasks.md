@@ -48,9 +48,9 @@ For checkout details and session IDs, pass `primary` and an optional `taskId` to
 
 In the [session rotation](sessions.md#session-rotation), **Archive session** accepts one result. If every unarchived session in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. Even for the last Done session, **Archive session** leaves the task and its checkouts intact. Closed, unarchived sessions still count.
 
-With one unarchived Done session and an unfinished goal, **Start new session** opens another conversation in this task without archiving the current one. To reveal **Archive entire task**, use the arrow beside **Archive session** on desktop. On mobile, swipe up on **Archive** or hold it to open the menu. A tap archives only the session.
+When all unarchived sessions are Done but the task goal hasn’t been marked complete, **Start new session** replaces the **Archive entire task** button. It opens another conversation in this task without archiving the current one. To reveal **Archive entire task**, use the arrow beside **Archive session** on desktop. On mobile, swipe up on **Archive** or hold it to open the menu. A tap archives only the session.
 
-Each root agent declares its own completion with `pimote_session_done`. Only tasks with a goal offer the optional `taskGoalComplete` flag. The latest explicit assessment from a Done session, including an archived one, determines the suggestion. For the last session, only `true` promotes **Archive entire task**; omitting the flag leaves any earlier assessment unchanged. This never overrides archive safety checks.
+Each root agent declares its own completion with `pimote_session_done`. Only tasks with a goal offer the optional `taskGoalComplete` flag. The latest explicit assessment from a Done session, including an archived one, determines the suggestion. Only `true` promotes **Archive entire task** to a button; omitting the flag leaves any earlier assessment unchanged. This never overrides archive safety checks.
 
 For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
 
