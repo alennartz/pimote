@@ -1082,7 +1082,7 @@ export class PimoteSessionManager {
     this.managerExtensionFactory = options.managerExtensionFactory;
     this.askManagerFactory = options.askManagerFactory;
     this.topology = options.topology;
-    this.delivery = options.delivery ?? new SessionDelivery('', (id) => this.messageRecipient(id));
+    this.delivery = options.delivery ?? new SessionDelivery('', () => this);
     this.taskWorkspaces = options.taskWorkspaces;
     this.rotationFacts = options.rotationFacts;
     this.rotationDispatch = options.rotationDispatch;

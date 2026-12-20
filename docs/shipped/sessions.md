@@ -216,15 +216,15 @@ After a session reopens from its file, the call summaries remain. The individual
 
 ## Message another session
 
-Give your agent the full ID of another open session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. Any root session, including the Manager, can use `pimote_send_message { sessionId, message }`. Only the Manager can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
+Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. Any root session, including the Manager, can use `pimote_send_message { sessionId, message }`. Only the Manager can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its session if it is shared with you. The icon uses the session’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy session ID**.
 
-A message starts a turn if the recipient is idle. During a run, it steers the agent at the next opportunity without waiting for the run to finish. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to a closed session fails.
+If a saved session was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a run, it steers the agent at the next opportunity without waiting for the run to finish. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived session fails. A discarded draft with no saved record cannot be resumed.
 
 ## Ask the Manager
 
-Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` while that session is open. Replies are not automatic. The Manager session follows the usual rotation and archive rules.
+Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` even after the original session has closed. Replies are not automatic. The Manager session follows the usual rotation and archive rules.
 
 A Manager can also delegate to a [shared remote Manager](federation.md#share-manager-access). `pimote_list_managers` lists available deployments; `pimote_ask_manager { serverId, message }` starts a new conversation on the selected deployment. Use `pimote_send_message` with the returned session ID for follow-ups.
 

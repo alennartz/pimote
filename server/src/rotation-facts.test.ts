@@ -10,6 +10,9 @@ import { parseConfig } from './config.js';
 import type { PushNotificationService } from './push-notification.js';
 import { RotationFacts } from './rotation-facts.js';
 import { PimoteSessionManager } from './session-manager.js';
+import { SessionDelivery } from './session-message.js';
+import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
+import { FileSessionMetadataStore } from './session-metadata.js';
 import { dismissSlotUi, waitForSlotUiResponse } from './session-slot.js';
 import { SESSION_IDLE_MARKER } from './session-resume.js';
 import type { SubagentHost } from './subagent-host.js';
@@ -40,11 +43,18 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
     }
     await rm(cwd, { recursive: true, force: true });
   });
+  const records = new SessionRecords();
+  const metadata = new FileSessionMetadataStore(join(cwd, 'metadata.json'));
   async function start() {
     const facts = new RotationFacts(store, changed);
     await facts.load();
     const push = { notify: async () => {} } as unknown as PushNotificationService;
+    const delivery: SessionDelivery = new SessionDelivery('', () => manager, {
+      find: (id) => resolveSessionAcrossWorkspaces(records, [cwd], config.managerRoot, id),
+      isArchived: (path) => metadata.isArchived(path),
+    });
     const manager = await PimoteSessionManager.create(config, push, {
+      delivery,
       rotationFacts: facts,
       rotationDispatch: dispatch,
       taskWorkspaces:
@@ -73,11 +83,11 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
   const id = await manager.openSession(cwd);
   const slot = manager.getSlot(id)!;
   await slot.session.setModel(faux.getModel());
-  return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store, taskGoal };
+  return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store, taskGoal, metadata };
 }
 
-it('starts a Done root, steers its next model request, and never reopens a closed recipient', async () => {
-  const { cwd, facts, manager, slot, faux, id } = await openRoot();
+it('starts and steers the original conversation, resuming it after close but never after archive', async () => {
+  const { cwd, facts, manager, slot, faux, id, metadata } = await openRoot();
   const senderId = await manager.openSession(cwd);
   const sender = manager.getSlot(senderId)!.session;
   sender.setSessionName('Review');
@@ -144,9 +154,21 @@ it('starts a Done root, steers its next model request, and never reopens a close
   const users = (await surface.getMessages()).filter((message) => message.role === 'user');
   expect(users.map((message) => contentText(message.content))).toEqual(['Finish.']);
   await expect(send(senderId, 'Loop')).rejects.toThrow(/own session/);
+  const path = slot.session.sessionFile!;
   await manager.closeSession(id);
-  await expect(send(id, 'One more thing.')).rejects.toThrow(/not open/);
+  faux.setResponses([fauxAssistantMessage('Resumed.')]);
+  await expect(send(id, 'One more thing.')).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
+  const resumed = manager.getSlot(id)!;
+  await resumed.session.waitForIdle();
+  expect(resumed.session.sessionFile).toBe(path);
+  expect(resumed.observers.size).toBe(0);
+  expect(resumed.session.messages.filter((message) => message.role === 'custom' && message.customType === SESSION_MESSAGE_TYPE)).toHaveLength(3);
+  await manager.closeSession(id);
+  await metadata.setArchived(path, true);
+  await expect(send(id, 'Do not wake.')).rejects.toThrow(/archived/);
   expect(manager.getSlot(id)).toBeNull();
+  expect(metadata.isArchived(path)).toBe(true);
+  await expect(send('missing', 'Unknown.')).rejects.toThrow(/not found/);
 });
 
 it('archives only the requested follow-up on a clean idle, even without another Done declaration', async () => {

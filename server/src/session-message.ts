@@ -2,7 +2,9 @@ import type { ExtensionContext, ExtensionFactory } from '@earendil-works/pi-codi
 import { obj, oneOf, str } from '@earendil-works/pi-schema';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import type { Dispatch, Reply } from './federation/wire.js';
-import type { SessionSurface } from './session-surface.js';
+import { matchesSessionFile } from './session-file.js';
+import type { PimoteSessionManager } from './session-manager.js';
+import type { SessionRecordLocation } from './session-records.js';
 import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
 
@@ -11,7 +13,11 @@ export function sessionMessageHeader(sessionId: string, name?: string): string {
 }
 
 type Root = ExtensionContext['sessionManager'];
-type Recipient = Pick<SessionSurface, 'receiveSessionMessage'>;
+interface SavedRecipients {
+  find(id: string): Promise<SessionRecordLocation | undefined>;
+  isArchived(path: string): boolean;
+  prepareWorkspace?(path: string): Promise<void>;
+}
 type Remote = (origin: string, request: Dispatch) => Promise<Reply>;
 
 export class SessionDelivery {
@@ -19,7 +25,8 @@ export class SessionDelivery {
 
   constructor(
     private readonly serverId: string,
-    private readonly findOpenRoot: (id: string) => Recipient | undefined,
+    private readonly sessions: () => PimoteSessionManager,
+    private readonly records?: SavedRecipients,
     private readonly startManager?: (message: string) => Promise<string>,
   ) {}
 
@@ -70,12 +77,34 @@ export class SessionDelivery {
       const id = await this.startManager(sessionMessageHeader(sender.sessionId, sender.sessionName) + message);
       return { success: true, data: { sessionId: qualifyId(this.serverId, id) } };
     }
-    const recipient = this.findOpenRoot(localSessionId(this.serverId, request.sessionId));
-    if (!recipient) {
-      return { success: false, error: `Session is not open: ${request.sessionId}` };
-    }
-    const outcome = await recipient.receiveSessionMessage(sender, message);
-    return { success: true, data: { outcome } };
+    const id = localSessionId(this.serverId, request.sessionId);
+    const sessions = this.sessions();
+    // Keep the archive check, any reopen, and turn admission together with respect to idle reaping and archiving.
+    return sessions.withSessionOperation(id, async () => {
+      const live = sessions.getSession(id);
+      const saved = live ? undefined : await this.records?.find(id);
+      const path = live?.session.sessionFile ?? saved?.sessionFilePath;
+      if (path && this.records?.isArchived(path)) {
+        return { success: false, error: `Session is archived: ${request.sessionId}` };
+      }
+      if (!live) {
+        if (!saved || !(await matchesSessionFile(saved.sessionFilePath, id))) {
+          return { success: false, error: `Session not found: ${request.sessionId}` };
+        }
+        await this.records?.prepareWorkspace?.(saved.workspacePath);
+        const opened = await sessions.openSession(saved.workspacePath, saved.sessionFilePath);
+        if (opened !== id) {
+          await sessions.closeSession(opened);
+          return { success: false, error: 'Session identity changed during reopen' };
+        }
+      }
+      const recipient = sessions.messageRecipient(id);
+      if (!recipient) {
+        return { success: false, error: `Session unavailable: ${request.sessionId}` };
+      }
+      const outcome = await recipient.receiveSessionMessage(sender, message);
+      return { success: true, data: { outcome } };
+    });
   }
 }
 
@@ -86,12 +115,12 @@ export function createSessionMessageExtension(root: Root, workspacePath: string,
       label: 'Send session message',
       exposure: 'direct',
       executionMode: 'sequential',
-      promptSnippet: 'Message another open root session by its known ID.',
+      promptSnippet: 'Message another root session by its known ID.',
       promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
       description:
-        'Sends text with your session name and ID. Returns sessionId and dispatch outcome: started a turn or queued a steering message for the active run. Does not reopen sessions or wait for a reply.',
+        'Sends text with your session name and ID, resuming a closed session unless archived. Returns sessionId and outcome: started a turn or queued a steering message for the active run. Does not wait for a reply.',
       parameters: toolObject({
-        sessionId: str({ minLength: 1, description: 'ID of another open root session, local or federated.' }),
+        sessionId: str({ minLength: 1, description: 'ID of another root session, local or federated.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
       }),
       outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued']) }),

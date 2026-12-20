@@ -14,7 +14,7 @@ Use the persistent origin server UUID and Pi session ID together as the public P
 
 Keep a Manager at each deployment as in [DR-059](DR-059-manager-as-persona-workspace-with-persisted-sessions.md). A single elected Manager would have the wrong harness, files and environment for administering other machines. Each origin opts into sharing its Manager with a peer, subject to onward sharing. This permits direct conversations and delegation by another Manager. There is no need to reconcile persona files or memory: deployments can choose a common external memory independently of federation.
 
-Allow paired peers to message known open root sessions by default, separately from discovery and opening. This includes existing Manager sessions. A receiver can disable messages per peer. We rejected temporary reply grants because they require tracking conversations across reconnects and relays, and don't cover a session ID handed to an agent by the user.
+Allow paired peers to message known root sessions by default, separately from discovery and interactive access. This includes existing Manager sessions. Delivery resumes a saved conversation without changing anyone’s queue: otherwise idle reaping could silently cut off a delegated task’s reply. Archiving, not closing, ends its availability for messages. A receiver can disable messages per peer. We rejected temporary reply grants because they require tracking conversations across reconnects and relays, and don't cover a session ID handed to an agent by the user.
 
 ## Consequences
 

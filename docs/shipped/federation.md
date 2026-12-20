@@ -52,7 +52,7 @@ To share **both ways**, also set `"import": true` on the laptop’s VPS entry an
 
 ## Choose what can travel over each link
 
-Each `peers` entry describes a direct neighbour. Its `id` and `token` are required. `name` is a local display label. With just an ID and token, neither machine can browse or open the other’s work. Both can **send messages to known open session IDs** by default. Add `"allowMessages": false` to refuse incoming agent messages from a peer.
+Each `peers` entry describes a direct neighbour. Its `id` and `token` are required. `name` is a local display label. With just an ID and token, neither machine can browse or open the other’s work. Both can **send messages to known session IDs** by default. Add `"allowMessages": false` to refuse incoming agent messages from a peer.
 
 | Setting         | Effect on this server                                                                                                                         |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -61,7 +61,7 @@ Each `peers` entry describes a direct neighbour. Its `id` and `token` are requir
 | `share`         | `"none"` (default) offers nothing. `"local"` offers this server only. `"everything"` also offers imported origins that permit onward sharing. |
 | `allowReshare`  | Allow this peer to pass on what you offer. Defaults to `false`, even with `"share": "everything"`.                                            |
 | `shareManager`  | Include Manager conversations and delegation in what you share. Requires `share` set to `"local"` or `"everything"`. Defaults to `false`.     |
-| `allowMessages` | Accept messages to known open root sessions, including Manager sessions. Defaults to `true`, even without sharing.                            |
+| `allowMessages` | Accept messages to known root sessions, including closed Manager sessions. Defaults to `true`, even without sharing.                          |
 | `headers`       | Optional reverse-proxy credentials for the server opening the connection. They are not passed on to other peers.                              |
 
 For a **chain** where Home should use Laptop through VPS:
@@ -86,7 +86,7 @@ Without Manager sharing, Pimote omits that Manager from remote search, rotation 
 
 A root agent can use `pimote_send_message` with a known session ID without being able to list, read or open the target. A message **starts a turn or steers an active agent**. This applies to existing Manager sessions too, even when `shareManager` is off. If you don't want this, set `allowMessages` to `false` on the receiving server for that peer. This does not disable direct interaction with sessions you've explicitly shared.
 
-For example, a laptop Manager can reply to a VPS Manager while the VPS shares no workspaces. Disabling incoming messages on the VPS blocks the reply, not the original delegation. For a relayed reply, the destination must allow onward sharing (`allowReshare`), the relay must offer `everything` to the sender, and each hop must allow messages. An origin may allow onward messaging even with `share: "none"`. No message opens a closed session.
+For example, a laptop Manager can reply to a VPS Manager while the VPS shares no workspaces. Disabling incoming messages on the VPS blocks the reply, not the original delegation. For a relayed reply, the destination must allow onward sharing (`allowReshare`), the relay must offer `everything` to the sender, and each hop must allow messages. An origin may allow onward messaging even with `share: "none"`. If the recipient was closed or reaped, its origin resumes the saved conversation in the background. Messages never unarchive a session.
 
 ## Users and sessions
 

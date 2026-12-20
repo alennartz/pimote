@@ -311,9 +311,22 @@ export async function main(options: StartOptions = {}) {
   if (validSessionIds) {
     await rotationFacts.gc(validSessionIds);
   }
-  const delivery = new SessionDelivery(
+  async function findSavedSession(id: string, signal?: AbortSignal) {
+    const paths = [...(await workspaceRegistry.listLazy(signal)).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
+    return resolveSessionAcrossWorkspaces(sessionRecords, paths, config.managerRoot, id);
+  }
+  const delivery: SessionDelivery = new SessionDelivery(
     localId,
-    (id) => sessionManagerRef.current?.messageRecipient(id),
+    () => sessionManager,
+    {
+      find: findSavedSession,
+      isArchived: (path) => sessionMetadataStore.isArchived(path),
+      prepareWorkspace: async (path) => {
+        if (!taskWorkspaces.getByPath(path)) {
+          await repoIndex.runOpenHooks(path);
+        }
+      },
+    },
     (message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message),
   );
   const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
@@ -453,8 +466,7 @@ export async function main(options: StartOptions = {}) {
     if (slot?.session.sessionFile) {
       return { workspacePath: slot.workspacePath, sessionFilePath: slot.session.sessionFile };
     }
-    const paths = [...(await workspaceRegistry.listLazy(signal)).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
-    const record = await resolveSessionAcrossWorkspaces(sessionRecords, paths, config.managerRoot, sessionId);
+    const record = await findSavedSession(sessionId, signal);
     if (!record) {
       throw new Error('Session record not found.');
     }
@@ -606,7 +618,6 @@ export async function main(options: StartOptions = {}) {
        *  live; a failure therefore leaves the record archived and closed. */
       resumeSession: async (sessionId: string): Promise<SessionResumeOutcome> =>
         runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
-          const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
           const existing = sessionManager.getSession(sessionId);
           if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
             throw new Error('Task workspace is busy');
@@ -625,7 +636,7 @@ export async function main(options: StartOptions = {}) {
           }
           const resolved = existing?.session.sessionFile
             ? { workspacePath: existing.workspacePath, sessionFilePath: existing.session.sessionFile }
-            : await resolveSessionAcrossWorkspaces(sessionRecords, knownWorkspacePaths, config.managerRoot, sessionId);
+            : await findSavedSession(sessionId);
           if (!resolved) {
             return { sessionId, outcome: 'not_found' };
           }

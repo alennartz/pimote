@@ -13,6 +13,8 @@ import { createAskManagerExtension } from '../manager/ask-manager.js';
 import type { PushNotificationService } from '../push-notification.js';
 import { PimoteSessionManager } from '../session-manager.js';
 import { SessionDelivery } from '../session-message.js';
+import { SessionRecords, resolveSessionAcrossWorkspaces } from '../session-records.js';
+import { FileSessionMetadataStore } from '../session-metadata.js';
 import { serverId } from './config.js';
 import type { FederationConfig } from './config.js';
 import { Control } from './control.js';
@@ -49,9 +51,15 @@ async function pair(allowReplies: boolean) {
     await mkdir(managerRoot);
     const topology = new Topology({ peers }, state);
     const requests: Array<string> = [];
+    const records = new SessionRecords();
+    const metadata = new FileSessionMetadataStore(join(state, 'metadata.json'));
     const delivery: SessionDelivery = new SessionDelivery(
       topology.id,
-      (id) => sessions.messageRecipient(id),
+      () => sessions,
+      {
+        find: (id) => resolveSessionAcrossWorkspaces(records, [state], managerRoot, id),
+        isArchived: (path) => metadata.isArchived(path),
+      },
       async (message) => {
         requests.push(message);
         return open(managerRoot);
@@ -83,7 +91,7 @@ async function pair(allowReplies: boolean) {
       control.transport.close();
       await sessions.dispose();
     });
-    return { topology, control, sessions, requests, openManager: () => open(managerRoot), openWorkspace: () => open(state) };
+    return { topology, control, sessions, requests, metadata, openManager: () => open(managerRoot), openWorkspace: () => open(state) };
   }
 
   const front = await node('local', [{ id: remote, name: 'Laptop', token, import: true, allowMessages: allowReplies }]);
@@ -118,8 +126,19 @@ it.each([true, false])(
       await expect(sent).resolves.toMatchObject({ structuredContent: { sessionId: address, outcome: 'started' } });
       await sender.waitForIdle();
       expect(sender.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: expect.objectContaining({ sessionId: remoteId }) }));
+      const original = sender.sessionFile!;
       await front.sessions.closeSession(id);
-      await expect(reply.execute('closed', { sessionId: address, message: 'Another check.' })).rejects.toThrow(/not open/);
+      faux.setResponses([fauxAssistantMessage('Got it.')]);
+      await expect(reply.execute('closed', { sessionId: address, message: 'Another check.' })).resolves.toMatchObject({
+        structuredContent: { sessionId: address, outcome: 'started' },
+      });
+      const resumed = front.sessions.getSlot(id)!.session;
+      await resumed.waitForIdle();
+      expect(resumed.sessionFile).toBe(original);
+      await front.sessions.closeSession(id);
+      await front.metadata.setArchived(original, true);
+      await expect(reply.execute('archived', { sessionId: address, message: 'Late reply.' })).rejects.toThrow(/archived/);
+      expect(front.sessions.getSlot(id)).toBeNull();
     } else {
       await expect(sent).rejects.toThrow(/unavailable/);
       expect(sender.messages).toEqual([]);

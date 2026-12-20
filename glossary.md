@@ -151,7 +151,7 @@ The same address for a session on every deployment, combining the origin serverâ
 A sharing choice that lets a peer discover and open Manager sessions and lets its Manager delegate to the originâ€™s Manager.
 
 **Blind messaging**:
-Sending a message to a known open root session without needing to discover or open it. The receiving deployment can disable messages from a peer independently of Manager access.
+Sending a message to a known root session without needing to discover or open it. The receiving deployment can disable messages from a peer independently of Manager access.
 
 **Effective context**:
 The local workspaces, sessions and rotation visible to a user together with those contributed by reachable origin servers. Each origin contributes through at most one route.
