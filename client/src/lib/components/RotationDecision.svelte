@@ -141,10 +141,17 @@
             {#each done.archives as choice (JSON.stringify(choice.action))}
               {#if choice.action.scope === 'session'}
                 {@const swipe = archiveOption && isMobileViewport()}
-                <div class="flex md:min-w-0 md:flex-auto" class:col-span-full={hasTaskAction}>
+                <div
+                  class="flex md:min-w-0 md:flex-auto {archiveOption && !swipe ? 'has-focus-visible:ring-ring/50 rounded-lg has-focus-visible:ring-3' : ''}"
+                  class:col-span-full={hasTaskAction}
+                >
                   <Button
                     id={`archive-session-${done.id}`}
-                    class="{actionClass} {swipe ? 'relative touch-none pt-1.5 [-webkit-touch-callout:none]' : archiveOption ? 'rounded-r-none bg-clip-border' : ''}"
+                    class="{actionClass} {swipe
+                      ? 'relative touch-none pt-1.5 [-webkit-touch-callout:none]'
+                      : archiveOption
+                        ? 'rounded-r-none bg-clip-border focus-visible:border-transparent focus-visible:ring-0'
+                        : ''}"
                     aria-label={choice.label}
                     aria-haspopup={swipe ? 'dialog' : undefined}
                     aria-describedby={swipe ? archiveHint : undefined}
@@ -160,7 +167,7 @@
                       bind:this={archiveMenu}
                       showMobileTrigger={false}
                       label="Archive options"
-                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 w-8 rounded-l-none rounded-r-lg border-l"
+                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 focus-visible:bg-primary-foreground focus-visible:text-primary w-8 rounded-l-none rounded-r-lg border-l focus-visible:ring-0"
                       items={[{ label: archiveOption.label, icon: Archive, run: () => void rotation.act(archiveOption.action) }]}
                     >
                       {#snippet trigger()}
