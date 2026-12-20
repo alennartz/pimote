@@ -24,12 +24,11 @@
     const measure = () => {
       const bounds = main.getBoundingClientRect();
       const box = anchor?.getBoundingClientRect();
-      const gap = 32;
       const beside = box && bounds.width >= 310 + defaultTranscriptWidth.pixels + 16;
       compact = !beside;
       if (beside) open = false;
       const bottom = beside ? box.top - 16 : host.getBoundingClientRect().top - 6;
-      list.style.right = beside ? `${innerWidth - box.left + gap}px` : 'auto';
+      list.style.right = beside ? `calc(${innerWidth - box.left}px + var(--composer-side-gap))` : 'auto';
       list.style.left = beside ? 'auto' : `${bounds.left + 12}px`;
       bottomInset = innerHeight - bottom;
       list.style.maxHeight = `${Math.max(100, bottom - bounds.top - 68)}px`;

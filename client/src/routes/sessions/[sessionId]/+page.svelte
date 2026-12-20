@@ -203,6 +203,7 @@
   });
 
   let statusBarWrapEl = $state<HTMLElement | null>(null);
+  const composerSideGap = 21;
   let browserPreview = $state(false);
   let sessionFooterEl = $state<HTMLElement | null>(null);
 
@@ -216,7 +217,7 @@
     const root = document.documentElement;
     const update = () => {
       const gutter = footer.getBoundingClientRect().left - column.getBoundingClientRect().left;
-      browserPreview = gutter >= 126 + 2 * 10;
+      browserPreview = gutter >= 126 + composerSideGap + 10;
       const top = Math.ceil(status.getBoundingClientRect().bottom);
       const bottom = Math.max(Math.ceil(window.innerHeight - footer.getBoundingClientRect().top), 0);
       root.style.setProperty('--pimote-session-surface-top', `${top}px`);
@@ -302,7 +303,7 @@
         {/if}
         <RotationTransition />
       </div>
-      <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft}>
+      <div bind:this={sessionFooterEl} class="session-composer shrink-0 max-md:contents" class:draft-composer={draft} style:--composer-side-gap="{composerSideGap}px">
         {#if draft}
           <h1>What are we working on?</h1>
         {/if}
