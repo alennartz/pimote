@@ -576,6 +576,6 @@ textarea {
   .tile img {
     width: calc(16px + (min(93cqw, 100cqh - 40px) - 16px) * var(--size) / 100);
     top: calc(50% + 7px);
-    transform: translateY(-50%);
+    translate: 0 -50%;
   }
 }
