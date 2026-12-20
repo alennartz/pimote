@@ -1510,6 +1510,7 @@ export class WsHandler {
             const bind: BindCallArgs = {
               sessionId: command.sessionId,
               clientId: this.clientId,
+              username: this.user,
               force: command.force ?? false,
             };
             if (command.car === true) {

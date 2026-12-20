@@ -24,6 +24,7 @@ export interface VoiceActivateMessage {
   type: 'pimote:voice:activate';
   sessionId: string;
   speechmuxWsUrl: string;
+  username?: string;
   car?: boolean;
 }
 
@@ -45,6 +46,7 @@ export function isVoiceActivateMessage(data: unknown): data is VoiceActivateMess
     typeof data.sessionId === 'string' &&
     'speechmuxWsUrl' in data &&
     typeof data.speechmuxWsUrl === 'string' &&
+    (!('username' in data) || typeof data.username === 'string') &&
     (!('car' in data) || typeof data.car === 'boolean')
   );
 }

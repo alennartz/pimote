@@ -49,6 +49,7 @@ export type Event =
   | { type: 'ws:incoming'; frame: IncomingFrame }
 
   // ---- SDK message lifecycle ----
+  | { type: 'sdk:voice_input_delivered' }
   // We only need `message_start` to reset per-message streaming state.
   // The previous design also captured every `message_update` for use as
   // a walkback substrate — that's gone; walkback now operates directly

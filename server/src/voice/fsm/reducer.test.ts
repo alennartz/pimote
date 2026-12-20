@@ -38,14 +38,14 @@ describe('voice FSM — emit_deactivate_request carries sessionId (M1)', () => {
   });
 });
 
-describe('voice FSM — activation submits the start sentinel as an ordinary utterance', () => {
+describe('voice FSM — activation starts a fresh voice run', () => {
   it('eb:activate emits the start sentinel without a delivery override', () => {
     const { actions } = step(initialState(), {
       type: 'eb:activate',
       msg: { type: 'pimote:voice:activate', sessionId: 'sess-1', speechmuxWsUrl: 'ws://x' },
     });
-    const sentinel = actions.find((a) => a.kind === 'send_user_message');
-    expect(sentinel).toEqual({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL });
+    const sentinel = actions.find((a) => a.kind === 'start_voice_run');
+    expect(sentinel).toEqual({ kind: 'start_voice_run', text: VOICE_CALL_STARTED_SENTINEL });
   });
 });
 
@@ -83,7 +83,7 @@ describe('voice FSM — interpreter model success owns applied state', () => {
       { config: { defaultInterpreterModel: '' } },
     );
     expect(actions.some((action) => action.kind === 'set_interpreter_model')).toBe(false);
-    expect(actions.some((action) => action.kind === 'send_user_message')).toBe(true);
+    expect(actions.some((action) => action.kind === 'start_voice_run')).toBe(true);
     expect(next.lifecycle.kind).toBe('activating');
   });
 });
@@ -136,14 +136,13 @@ describe('voice FSM — walkback gated on lifecycle (H3)', () => {
     const state = initialState();
     expect(state.lifecycle.kind).toBe('dormant');
     const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
-    expect(actions.some((a) => a.kind === 'abort_agent')).toBe(false);
-    expect(actions.some((a) => a.kind === 'append_custom_entry')).toBe(false);
+    expect(actions).toEqual([]);
   });
 
-  it('an abort frame while active DOES abort the agent', () => {
+  it('an active barge-in only records the interruption', () => {
     const state = activate('sess-1');
     const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
-    expect(actions.some((a) => a.kind === 'abort_agent')).toBe(true);
+    expect(actions).toEqual([expect.objectContaining({ kind: 'append_custom_entry' })]);
   });
 });
 
@@ -151,8 +150,7 @@ describe('voice FSM — session_closed is not a barge-in', () => {
   it('session_closed while active does NOT abort the agent, record an interrupt, or arm walkback', () => {
     const state = activate('sess-1');
     const { next, actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'session_closed' } });
-    expect(actions.some((a) => a.kind === 'abort_agent')).toBe(false);
-    expect(actions.some((a) => a.kind === 'append_custom_entry')).toBe(false);
+    expect(actions).toEqual([]);
     expect(next.walkback.kind).toBe('idle');
   });
 });

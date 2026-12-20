@@ -22,9 +22,11 @@ describe('streaming reducer — post-interrupt suppression (gap 1)', () => {
     expect(next.interrupted).toBe(true);
   });
 
-  it('message_start clears the interrupt latch', () => {
+  it('a new assistant message stays silent until the voice steer reaches the agent', () => {
     const { next } = reduceStreaming({ blocks: new Map(), interrupted: true }, { type: 'sdk:message_start', message: { role: 'assistant', content: [] } as never });
-    expect(next.interrupted).toBe(false);
+    expect(reduceStreaming(next, speakEnd).frames).toEqual([]);
+    const delivered = reduceStreaming(next, { type: 'sdk:voice_input_delivered' });
+    expect(reduceStreaming(delivered.next, speakEnd).frames.map((frame) => frame.type)).toEqual(['token', 'end']);
   });
 
   it('turn_end emits floor_released normally', () => {

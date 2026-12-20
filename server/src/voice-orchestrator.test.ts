@@ -112,6 +112,7 @@ describe('VoiceOrchestrator.bindCall', () => {
           type: 'pimote:voice:activate',
           sessionId: 's-1',
           speechmuxWsUrl: 'ws://speechmux/llm',
+          username: 'default',
         },
       },
     ]);

@@ -68,13 +68,9 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
           modelSlug: ctx.config.defaultInterpreterModel,
         });
       }
-      // Send the start sentinel as an ordinary utterance. The utterance
-      // queue owns abort → settlement → submission, so a busy session is
-      // interrupted first and the greeting turn always starts fresh — the
-      // only way it picks up the just-activated speak declaration and the
-      // voice prompt section, since pi applies loadout changes on the next
-      // agent run, not mid-turn.
-      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL });
+      // Only the greeting requires a fresh run: pi applies the voice prompt
+      // and speak declaration at run start, not on a steer.
+      actions.push({ kind: 'start_voice_run', text: VOICE_CALL_STARTED_SENTINEL });
       return {
         next: {
           kind: 'activating',

@@ -460,10 +460,7 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
     case 'assistant': {
       const content = mapContentBlocks(msg.content);
       const usage = mapAgentMessageUsage(msg);
-      // Aborted assistant turns are a real signal in voice mode (every barge-in
-      // produces one via pi-agent-core's handleRunFailure) and shouldn't be
-      // confused with malformed messages. Log the empty-content warning only
-      // when it's NOT an expected aborted turn.
+      // An explicit abort can legitimately leave an empty assistant message.
       const aborted = msg.stopReason === 'aborted';
       if (content.length === 0 && !aborted) {
         console.warn('[message-mapper] Empty content array for assistant message');

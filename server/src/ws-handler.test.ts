@@ -7125,7 +7125,7 @@ describe('call_bind — dormant session reopen', () => {
     const sessions = new Map([['session-1', createMockSlot({ id: 'session-1' })]]);
     const { handler, bus } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
     await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'bind', car }));
-    const activation = { type: 'pimote:voice:activate', speechmuxWsUrl: 'wss://speechmux.test/llm', sessionId: 'session-1' };
+    const activation = { type: 'pimote:voice:activate', username: 'default', speechmuxWsUrl: 'wss://speechmux.test/llm', sessionId: 'session-1' };
     expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
   });
 

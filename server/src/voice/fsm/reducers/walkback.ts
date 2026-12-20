@@ -9,7 +9,7 @@
 // On every `sdk:context` event we run `walkBack(...)`:
 //   - idle → just strip trailing aborted-empty assistants.
 //   - pending → strip + rewrite the targeted speak block to `heardText`,
-//               drop any blocks/messages that came after.
+//               remove later speech but preserve other work.
 //
 // The previous design captured the in-flight assistant message snapshot
 // and used string-prefix accumulation across content blocks to identify
@@ -38,11 +38,12 @@ export interface WalkbackContext {
    *  the frame omits a speak_id, since it hasn't ended (so isn't lastEmitted). */
   currentStreamingSpeakId: string | null;
   lifecycleKind: LifecycleState['kind'];
+  awaitingVoiceInput: boolean;
 }
 
 /** Resolve which speak() id to walk back to. Prefers what speechmux echoes;
  *  then the in-flight speak; then the last fully-emitted one. Returns null if
- *  none is available (degrade gracefully — abort the agent, skip the rewrite). */
+ *  none is available (skip the rewrite). */
 function resolveTarget(frameSpeakId: string | undefined, ctx: WalkbackContext): string | null {
   return frameSpeakId ?? ctx.currentStreamingSpeakId ?? ctx.lastEmittedSpeakId;
 }
@@ -56,7 +57,7 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
       }
       // `session_closed` is a session-level teardown signal, not a turn-level
       // barge-in. Deactivation handles session end; treating it as a barge-in
-      // would abort the agent, record a spurious interrupt entry, and walk the
+      // would record a spurious interrupt entry and walk the
       // last spoken turn back to empty text — truncating the assistant's final
       // utterance out of the persisted history that survives into text mode.
       // Ignore it here; the streaming reducer's `interrupted` latch already
@@ -66,7 +67,7 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
       }
       // Only honour barge-in (abort/rollback) while a call is live. A frame
       // arriving when dormant (e.g. in flight during teardown, or from a
-      // just-discarded client) must not abort an unrelated text-mode turn. (H3)
+      // just-discarded client) must not rewrite an unrelated text-mode turn.
       if (ctx.lifecycleKind !== 'active' && ctx.lifecycleKind !== 'activating') {
         return { next: prev, actions: [] };
       }
@@ -78,10 +79,10 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
       };
       const target = resolveTarget((f as { speak_id?: string }).speak_id, ctx);
 
-      const actions: Array<Action> = [{ kind: 'abort_agent' }, { kind: 'append_custom_entry', customType: VOICE_INTERRUPT_CUSTOM_TYPE, data }];
+      const actions: Array<Action> = [{ kind: 'append_custom_entry', customType: VOICE_INTERRUPT_CUSTOM_TYPE, data }];
 
       if (target === null) {
-        // No target available → can't rewrite. Just abort + record the
+        // No target available → can't rewrite. Just record the
         // interrupt entry; the next sdk:context will only strip
         // aborted-empty assistants.
         return { next: { kind: 'idle' }, actions };
@@ -94,6 +95,11 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
     }
 
     case 'sdk:context': {
+      // The old run can make more requests before it consumes the steer.
+      // Save the one-shot rewrite for the request that includes the caller.
+      if (ctx.awaitingVoiceInput && prev.kind === 'pending') {
+        return { next: prev, actions: [] };
+      }
       const rollback = prev.kind === 'pending' ? { heardText: prev.heardText, targetSpeakToolCallId: prev.targetSpeakToolCallId } : null;
       const rewritten: Array<AgentMessage> = walkBack({
         messages: event.messages,
@@ -111,6 +117,8 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
       };
     }
 
+    case 'ws:open_failed':
+    case 'ws:disconnected':
     case 'eb:deactivate':
       return { next: { kind: 'idle' }, actions: [] };
 

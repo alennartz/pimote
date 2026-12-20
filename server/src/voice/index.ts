@@ -27,7 +27,7 @@ import { carInterpreterPrompt, INTERPRETER_PROMPT } from './interpreter-prompt.j
 import { applyVoicePromptSection } from './prompt-section.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
-import type { VoiceSessionControl } from './wait-for-idle.js';
+import type { VoiceSessionControl } from './utterance-queue.js';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
 import { isVoiceActivateMessage, isVoiceDeactivateMessage } from './state-machine.js';
 import type { VoiceDeactivateMessage } from './state-machine.js';
@@ -145,9 +145,11 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
   return (pi: ExtensionAPI) => {
     // ---- Per-extension-instance state (per pimote session) ---------------
     let state: RuntimeState = initialState();
-    const utterances = new VoiceUtteranceQueue(opts.getSession, (error) => {
-      console.warn('[voice] user message submission failed', error);
-    });
+    const utterances = new VoiceUtteranceQueue(
+      opts.getSession,
+      (error) => console.warn('[voice] user message submission failed', error),
+      () => void dispatch({ type: 'sdk:voice_input_delivered' }),
+    );
     // Invalidates an activation's remaining actions when teardown overtakes
     // async model setup. Client generation below protects WS callbacks too.
     let callGeneration = 0;
@@ -186,7 +188,11 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       const isDormant = state.lifecycle.kind === 'dormant';
       if (wasDormant !== isDormant) {
         callGeneration++;
-        utterances.cancelPending();
+        if (event.type === 'eb:activate') {
+          utterances.beginCall(event.msg.username ?? 'default');
+        } else {
+          utterances.endCall();
+        }
         setSpeakToolActive(!isDormant);
       }
       const lifecycleChanged = lifecycleBefore !== state.lifecycle.kind;
@@ -271,18 +277,13 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           return;
         }
 
-        case 'send_user_message': {
-          if (state.lifecycle.kind === 'dormant') {
-            return;
-          }
-          // Every submission — including the call-start sentinel — goes
-          // through the queue's abort → settlement → submission, so the
-          // greeting run always starts on the post-activation loadout. Do
-          // not await a whole agent run here: WS/lifecycle events must
-          // remain responsive while the voice-owned queue waits.
+        case 'start_voice_run':
+          utterances.greet(action.text);
+          return;
+
+        case 'send_user_message':
           utterances.submit(action.text);
           return;
-        }
 
         case 'inject_silent_user_message': {
           // sendMessage() with a `custom` role + triggerTurn:false appends
@@ -388,15 +389,8 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           return;
         }
 
-        case 'abort_agent': {
-          void opts
-            .getSession()
-            .abort()
-            .catch((error: unknown) => console.warn('[voice] abort failed', error));
-          return;
-        }
-
         case 'append_custom_entry': {
+          utterances.interruptPlayback();
           pi.appendEntry(action.customType, action.data);
           return;
         }
@@ -440,7 +434,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     });
     // Explicit server abort cancels voice-owned pending work without ending
     // the call. Barge-in does not use this event: it retains the next utterance.
-    pi.events.on('pimote:voice:cancel-pending', () => utterances.cancelPending());
+    pi.events.on('pimote:voice:cancel-pending', () => utterances.beforeAbort());
 
     // ---- speak() tool ---------------------------------------------------
     //
@@ -479,7 +473,6 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
 
     // ---- SDK hooks ------------------------------------------------------
 
-    pi.on('agent_start', () => utterances.agentStarted());
     // Runtime replacement first aborts the outgoing session, then emits
     // shutdown. Cancel before that abort can release a pending utterance.
     pi.on('session_before_switch', () => utterances.cancelPending());

@@ -64,19 +64,19 @@ const noFrames = (next: MessageStreamState): StreamingResult => ({
 
 export function reduceStreaming(prev: MessageStreamState, event: Event): StreamingResult {
   switch (event.type) {
-    case 'sdk:message_start':
-      // Assistant message starts → wipe per-block state and clear the
-      // interrupt latch (a new turn can emit again). (Filtering on
-      // role==='assistant' happens at the dispatcher.)
+    case 'eb:activate':
       return noFrames({ blocks: new Map(), interrupted: false });
 
+    case 'sdk:message_start':
+      // A tool continuation can start before the user's steer is delivered.
+      return noFrames({ ...prev, blocks: new Map() });
+
+    case 'sdk:voice_input_delivered':
+      return noFrames({ ...prev, interrupted: false });
+
     case 'ws:incoming':
-      // A barge-in latches `interrupted` so we stop feeding speechmux tokens
-      // for an utterance it already aborted. Reset on the next message_start.
-      if (event.frame.type === 'abort' || event.frame.type === 'rollback') {
-        return noFrames({ ...prev, interrupted: true });
-      }
-      return noFrames(prev);
+      // Speechmux can deliver a transcript without a preceding rollback.
+      return noFrames({ ...prev, interrupted: true });
 
     case 'sdk:toolcall_start':
       if (prev.interrupted) {
@@ -100,8 +100,7 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
       // After a barge-in (interrupted latch set) the harness must stop
       // emitting frames for the turn — floor_released included. Speechmux
       // would discard a late floor_released via speak_id attribution, but the
-      // protocol asks us not to send it at all. Reset happens on the next
-      // message_start.
+      // protocol asks us not to send it at all. Resume only after the caller's input arrives.
       if (prev.interrupted) {
         return noFrames(prev);
       }

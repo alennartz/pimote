@@ -29,6 +29,7 @@ export class CallBindError extends Error {
 export interface BindCallArgs {
   sessionId: string;
   clientId: string;
+  username?: string;
   force: boolean;
   car?: boolean;
   bindId?: string;
@@ -164,6 +165,7 @@ export class VoiceOrchestrator {
       type: 'pimote:voice:activate',
       sessionId: args.sessionId,
       speechmuxWsUrl: llmWsUrl,
+      username: args.username ?? 'default',
     };
     if (car) {
       activate.car = true;

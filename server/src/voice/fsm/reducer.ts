@@ -74,7 +74,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   // Pass:
   //  - lifecycle kind, so abort/rollback frames arriving when no call is active
   //    are dropped (e.g. in flight during teardown) — a stray abort would
-  //    otherwise abort a text-mode turn. (H3)
+  //    otherwise rewrite a text-mode turn.
   //  - the in-flight speak id, so an interrupt targeting a still-streaming
   //    speak resolves correctly when the frame omits a speak_id. (gap 2)
   // `state.message` is post-streaming here, so its blocks still hold the
@@ -83,6 +83,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
     lastEmittedSpeakId: state.lastEmittedSpeakId,
     currentStreamingSpeakId: currentStreamingSpeakId(state.message),
     lifecycleKind: state.lifecycle.kind,
+    awaitingVoiceInput: state.message.interrupted,
   });
   state = applyWalkbackResult(state, wb);
   actions.push(...wb.actions);
@@ -93,7 +94,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
     state = { ...state, lastEmittedSpeakId: null };
   }
 
-  // ---- Cross-cutting: incoming `user` frame → sendUserMessage ------------
+  // ---- Cross-cutting: incoming `user` frame → prompt or steer ------------
   if (event.type === 'ws:incoming' && event.frame.type === 'user') {
     if (state.lifecycle.kind === 'active') {
       if (state.lifecycle.car && isHangup(event.frame.text)) {

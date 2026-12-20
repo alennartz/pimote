@@ -97,6 +97,8 @@ Choose **Session actions** (…) in the chat header on desktop or mobile. **Outp
 
 On desktop, use the composer to change the model and thinking level or check usage. When voice is available, click the microphone to start a call without leaving the conversation. Click it again to hang up.
 
+Starting a call interrupts the current run. During the call, talking over the agent stops its speech, not its work. If it's busy, your words steer it after the current turn and its tool calls. Use the abort control to stop the work itself.
+
 On mobile, use **Session actions** → **Run settings** for model, thinking and usage, and **Session details** for full-screen voice calls.
 
 A child chat keeps the root’s outputs. Run settings and diagnostics follow the conversation you’re viewing.
