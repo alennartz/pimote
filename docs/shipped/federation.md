@@ -102,10 +102,6 @@ For example, add this to the entry containing `url` if the destination uses a Cl
 
 `token` and header values may be literals or whole environment references such as `$NAME`, with no shell expansion. Include the scheme in an `Authorization` value. Missing or empty variables, invalid or reserved headers, tokens shorter than 32 characters, repeated tokens or duplicate peer IDs prevent startup.
 
-## Upgrade from `upstreams`
-
-The old control protocol and `upstreams` configuration are incompatible. Stop and upgrade all peers together. Keep their `federation-id` files. For each old link, configure both ends with the other server’s ID and a fresh shared token. The former aggregator can keep its `url` and `headers` and set `import: true`. The former upstream must explicitly offer `share: "local"` or `"everything"`. Enable onward sharing only where intended. Replace `pollMs` with `retryMs` if needed.
-
-Move username mappings to each origin, keyed by the original requesting server. For multi-hop links, map the original username directly to the intended final profile. Unmapped multi-hop profiles from the old hop-by-hop scheme may have different names; add explicit mappings to retain access to those profiles. Verify each route and profile before resuming work.
+## Change or disable federation
 
 Restart after changing the file or environment. Remove `federation.json` and restart to disable federation without deleting sessions.
