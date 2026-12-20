@@ -36,6 +36,7 @@ afterEach(async () => {
   connection.ready = false;
   connection.freshProfile = false;
   connection.managerRoot = null;
+  connection.remoteManagers = [];
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -58,6 +59,7 @@ describe('Manager draft', () => {
   it('opens nothing while composing and sends only once, to a new Manager session, on Enter', async () => {
     connection.ready = true;
     connection.managerRoot = '/w/manager';
+    connection.remoteManagers = [{ id: 'office', name: 'Office', managerRoot: '/.pimote/office/manager' }];
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
       id: 'test',
       success: true,

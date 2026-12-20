@@ -19,6 +19,8 @@ const peerSchema = T.Object(
     headers: T.Optional(T.Record(T.String(), T.String())),
     import: T.Optional(T.Boolean()),
     share: T.Optional(sharing),
+    shareManager: T.Optional(T.Boolean()),
+    allowMessages: T.Optional(T.Boolean()),
     allowReshare: T.Optional(T.Boolean()),
   },
   { additionalProperties: false },
@@ -40,6 +42,8 @@ export type Peer = {
   headers: Readonly<Record<string, string>>;
   token: string;
   share: Static<typeof sharing>;
+  shareManager: boolean;
+  allowMessages: boolean;
   allowReshare: boolean;
   import: boolean;
 };
@@ -69,7 +73,9 @@ function checkConfig(config: unknown): FederationConfig {
     if (config && typeof config === 'object' && 'upstreams' in config) {
       throw new Error('Federation upstreams must be migrated to authenticated peers. See docs/shipped/federation.md');
     }
-    throw new Error('Invalid federation config: expected peers [{id, token, name?, url?, headers?, import?, share?, allowReshare?}], optional users and retryMs');
+    throw new Error(
+      'Invalid federation config: expected peers [{id, token, name?, url?, headers?, import?, share?, shareManager?, allowMessages?, allowReshare?}], optional users and retryMs',
+    );
   }
   return config;
 }
@@ -128,8 +134,12 @@ function parsePeer(raw: Static<typeof peerSchema>): Peer {
   if (token.trim().length < 32) {
     throw new Error('Federation peer token must contain at least 32 characters');
   }
-  if (allowReshare && share === 'none') {
-    throw new Error('Federation allowReshare requires sharing');
+  const { shareManager = false, allowMessages = true } = raw;
+  if (shareManager && share === 'none') {
+    throw new Error('Federation shareManager requires sharing');
+  }
+  if (allowReshare && share === 'none' && !allowMessages) {
+    throw new Error('Federation allowReshare requires sharing or messaging');
   }
   if (headers && !raw.url) {
     throw new Error('Federation proxy headers require a dial URL');
@@ -138,7 +148,18 @@ function parsePeer(raw: Static<typeof peerSchema>): Peer {
   if (raw.url !== undefined && (!url || !['http:', 'https:'].includes(url.protocol) || url.href !== `${url.origin}/`)) {
     throw new Error('Federation peer url must be an HTTP(S) origin');
   }
-  return { id, name: raw.name?.trim() || id, token, share, allowReshare, import: raw.import ?? false, url: url?.origin, headers: peerHeaders(headers) };
+  return {
+    id,
+    name: raw.name?.trim() || id,
+    token,
+    share,
+    shareManager,
+    allowMessages,
+    allowReshare,
+    import: raw.import ?? false,
+    url: url?.origin,
+    headers: peerHeaders(headers),
+  };
 }
 
 export function parseFederation(raw: FederationConfig) {

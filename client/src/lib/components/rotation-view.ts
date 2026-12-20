@@ -1,6 +1,7 @@
 import { readable } from 'svelte/store';
 import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
-import { getSessionDisplayName } from '#lib/session-summary.js';
+import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
+import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -103,7 +104,8 @@ export function rotationView() {
   function add(session: PerSessionState, row?: RotationRow) {
     const id = session.sessionId;
     const park = row?.park;
-    let subtitle = row?.task?.name ?? session.workspaceName;
+    const workspace = connection.managerLabel(session.workspacePath) ?? session.workspaceName;
+    let subtitle = row?.task?.name ?? workspace;
     if (park?.kind === 'manual') {
       subtitle = 'Until I unpark';
     }
@@ -115,14 +117,14 @@ export function rotationView() {
       const taskIds = 'taskIds' in park ? park.taskIds : [];
       const names = sessionIds.map((sessionId) => {
         const target = sessions.get(sessionId);
-        return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${sessionId.slice(0, 8)}`;
+        return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${shortSessionId(sessionId)}`;
       });
       subtitle = `Until archived: ${[...names, ...taskIds.map((taskId) => taskNames.get(taskId))].filter(Boolean).join(', ')}`;
     }
     const entry: Entry = {
       id,
       session,
-      name: row?.followUp ?? getSessionDisplayName(session) ?? session.workspaceName,
+      name: row?.followUp ?? getSessionDisplayName(session) ?? workspace,
       subtitle,
       row,
       archives: row && !pending.has(id) ? archiveChoices(row, session) : [],

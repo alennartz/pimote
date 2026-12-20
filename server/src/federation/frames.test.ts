@@ -3,7 +3,7 @@ import type { FullResyncEvent, PimoteAgentMessage, PimoteEvent, PimoteSurfaceEve
 import { diffPresentation } from '../presentation-annotator.js';
 import { SessionEventGate } from '../session-resync.js';
 import type { SessionSurface } from '../session-surface.js';
-import { destination, fromOrigin, projectReply, toOrigin } from './frames.js';
+import { destination, fromClient, fromOrigin, projectData, projectReply, toOrigin } from './frames.js';
 import { qualifyId, qualifyPath } from './identity.js';
 import { projectSnapshotContent } from './session-content.js';
 
@@ -70,6 +70,34 @@ it('projects live, replayed and paged messages alike without rewriting tool or e
   expect(projectReply(origin, { type: 'bash', sessionId: id('root'), command: 'echo' }, reply)).toEqual(reply);
   expect(opaque).toEqual(original);
   expect(message.content[0].text).toBe('[plot](/s/report)');
+});
+
+it('round trips local and remote rotation rows without changing task, archive or remote identities', () => {
+  const local = { localId: 'f39cde76-e39d-4416-989c-404666c8dcef' };
+  const localSession = `${local.localId}~root`;
+  const other = id('root');
+  const park = { kind: 'mixed', sessionIds: ['next'], taskIds: ['task'] } as const;
+  const native = {
+    rows: [
+      { sessionId: 'root', workspacePath: '/repo', task: { id: 'task' }, park },
+      { sessionId: other, workspacePath: path('/repo'), park: { kind: 'sessions', sessionIds: [id('next')] } },
+    ],
+    archives: [{ id: 'archive', sessionIds: ['root'] }],
+    tasks: [{ id: 'task', path: '/repo' }],
+    autoAdvance: true,
+  };
+  const publicPark = { kind: 'mixed' as const, taskIds: ['task'], sessionIds: [`${local.localId}~next`] };
+  expect(projectData(local, 'get_rotation', native)).toEqual({
+    ...native,
+    rows: [{ ...native.rows[0], sessionId: localSession, park: publicPark }, native.rows[1]],
+    archives: [{ id: 'archive', sessionIds: [localSession] }],
+  });
+  expect(fromClient(local.localId, { type: 'rotation_action', action: { op: 'park', sessionId: localSession, park: publicPark } }, true)).toMatchObject({
+    action: { sessionId: 'root', park },
+  });
+  expect(fromClient(local.localId, { type: 'reorder_sessions', order: [other, localSession, 'legacy'], baseVersion: 1 }, true)).toMatchObject({ order: [other, 'root', 'legacy'] });
+  expect(() => fromClient(local.localId, { type: 'open_session', sessionId: other }, false)).toThrow();
+  expect(() => fromClient(local.localId, { type: 'open_session', sessionId: `${local.localId}~${other}` }, true)).toThrow();
 });
 
 it('routes quote checks by root and keeps history and file references opaque', () => {

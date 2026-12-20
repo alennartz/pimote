@@ -42,6 +42,8 @@ import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './sess
 import { validateTranscriptRequest } from './transcript-request.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import type { SnapshotProjection } from './session-resync.js';
+import { ClientSocket } from './federation/client-socket.js';
+import { fromClient, projectData } from './federation/frames.js';
 import { projectSnapshotContent } from './federation/session-content.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
@@ -50,6 +52,7 @@ import type { Gateway } from './federation/gateway.js';
 import type { Federation } from './federation/server.js';
 import type { Read } from './federation/wire.js';
 import { readCatalog } from './federation/catalog.js';
+import { ManagerPrivacy } from './federation/manager-privacy.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -634,6 +637,11 @@ export async function closeSessionForObservers(
   });
 }
 
+interface CommandId {
+  value: string;
+  type: PimoteCommand['type'];
+}
+
 interface OpenSessionResponsePayload {
   sessionId: string;
   workspacePath: string;
@@ -653,6 +661,10 @@ export class WsHandler {
   private loginAbort: AbortController | null = null;
   private readonly workspaceConnectionId = randomUUID();
   private readonly gateway?: Gateway;
+  private readonly client?: ClientSocket;
+  private readonly ws: EventSocket & { close(): void };
+  private readonly peer: boolean;
+  private readonly hiddenManager?: ManagerPrivacy;
   private readonly browserKey = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
@@ -669,7 +681,7 @@ export class WsHandler {
     private readonly managerRoot: string,
     private readonly sessionManager: WsSessionManager,
     private readonly sessionRecords: WsSessionRecords,
-    private readonly ws: EventSocket & { close(): void },
+    private readonly socket: EventSocket & { close(): void },
     private readonly pushNotificationService: PushNotificationService,
     private readonly sessionMetadataStore: WsSessionMetadataStore,
     clientId: string,
@@ -686,14 +698,22 @@ export class WsHandler {
     private readonly themePreferences?: ThemePreferences,
     private readonly appService?: AppService,
     private readonly acceptsSessionInvites = false,
-    private readonly federationRole?: 'peer' | Federation,
+    federationRole?: { shareManager: boolean } | Federation,
+    localId?: string,
   ) {
     this.clientId = clientId;
-    if (federationRole && federationRole !== 'peer') {
-      this.gateway = federationRole.gateway(ws, clientId, user, acceptsSessionInvites, this, () => userProfiles?.autoAdvance(user) ?? true);
+    const peer = federationRole && !('gateway' in federationRole) ? federationRole : undefined;
+    this.peer = !!peer;
+    this.client = localId && !this.peer ? new ClientSocket(socket, localId) : undefined;
+    this.ws = this.client ?? socket;
+    if (peer && !peer.shareManager) {
+      this.hiddenManager = new ManagerPrivacy(managerRoot, (id) => sessionManager.getSession(id)?.workspacePath);
     }
-    const origin = globalSettings?.topology?.id;
-    if (federationRole === 'peer' && origin) {
+    if (federationRole && 'gateway' in federationRole) {
+      this.gateway = federationRole.gateway(this.ws, clientId, user, acceptsSessionInvites, this, () => userProfiles?.autoAdvance(user) ?? true);
+    }
+    const origin = this.client ?? (this.peer && globalSettings?.topology?.id);
+    if (origin) {
       this.projectSnapshot = (snapshot) => projectSnapshotContent(origin, snapshot);
     }
     this.changeHistoryReview = globalSettings?.changeHistoryRecorder ? new ChangeHistoryReview(globalSettings.changeHistoryRecorder) : undefined;
@@ -732,7 +752,7 @@ export class WsHandler {
     if (projectedUser !== undefined || read.type === 'get_rotation') {
       this.assertCurrentConnection();
     }
-    if (projectedUser !== undefined && (this.federationRole !== 'peer' || this.user !== projectedUser)) {
+    if (projectedUser !== undefined && (!this.peer || this.user !== projectedUser)) {
       throw new Error('Peer observer unavailable');
     }
     if (read.type === 'get_rotation') {
@@ -740,7 +760,8 @@ export class WsHandler {
       if (!rotation) {
         throw new Error('Session rotation is not available');
       }
-      return rotation.snapshot(this.user);
+      const snapshot = await rotation.snapshot(this.user);
+      return this.hiddenManager ? this.hiddenManager.rotation(snapshot) : snapshot;
     }
     const { workspaceListing, repoIndex } = this.requireWorkspaceDeps();
     if (read.type === 'list_workspace_parents') {
@@ -754,7 +775,7 @@ export class WsHandler {
     if (!workspaceListing) {
       throw new Error('Workspace listing is unavailable');
     }
-    return readCatalog(workspaceListing, this.workspaceConnectionId, repoIndex.roots, this.managerRoot, read, this.user);
+    return readCatalog(workspaceListing, this.workspaceConnectionId, repoIndex.roots, this.hiddenManager ? '' : this.managerRoot, read, this.user, this.hiddenManager?.listed);
   }
 
   async viewSession(command: Extract<PimoteCommand, { type: 'view_session' }>) {
@@ -788,15 +809,16 @@ export class WsHandler {
       return;
     }
 
-    const command = parsed;
-    const id = command.id ?? 'unknown';
+    const id: CommandId = { type: parsed.type, value: parsed.id ?? 'unknown' };
     // Gateway and native commands share validation and size limits.
-    if (command.type === 'rotation_action' && Buffer.byteLength(raw) > 64 * 1024) {
+    if (parsed.type === 'rotation_action' && Buffer.byteLength(raw) > 64 * 1024) {
       this.sendResponse(id, false, undefined, 'Rotation action is too large');
       return;
     }
 
     try {
+      const command = this.client ? fromClient(this.client.localId, parsed, !!this.gateway) : parsed;
+      this.hiddenManager?.assertCommand(command);
       const pending = this.gateway?.command(command);
       if (pending) {
         const { success, data, error } = await pending;
@@ -1028,7 +1050,9 @@ export class WsHandler {
         }
 
         case 'list_sessions': {
-          const sessions = await this.sessionRecords.listSessionRecords(command.workspacePath);
+          const records = await this.sessionRecords.listSessionRecords(command.workspacePath);
+          const privacy = this.hiddenManager;
+          const sessions = privacy ? records.filter(({ cwd }) => !cwd || cwd === command.workspacePath || privacy.allows(cwd)) : records;
           const open = this.userProfiles?.openSessions();
           const archivedLookup = this.sessionMetadataStore.getArchivedLookup(sessions.map((s) => s.path));
 
@@ -1123,6 +1147,7 @@ export class WsHandler {
             let restoreMode: RestoreMode;
             let reopenedFromDisk = false;
             if (existing) {
+              this.hiddenManager?.assertPath(existing.workspacePath);
               const tasks = this.globalSettings?.taskWorkspaces;
               if (
                 command.workspacePath !== undefined &&
@@ -1238,12 +1263,17 @@ export class WsHandler {
           await this.sessionManager.withSessionOperation(closeSessionId, async () => {
             const closingSlot = this.sessionManager.getSession(closeSessionId);
             if (closingSlot) {
+              this.hiddenManager?.assertPath(closingSlot.workspacePath);
               const wasObserver = closingSlot.observers.has(this.clientId);
               await this.closeSessionForObservers(closeSessionId, closingSlot);
               if (!wasObserver) {
                 this.sendSessionClosedEvent(closeSessionId);
               }
             } else {
+              if (this.hiddenManager) {
+                // Even a dormant close removes every holder's profile link.
+                await this.findSessionRecord(closeSessionId);
+              }
               this.sendSessionClosedEvent(closeSessionId);
             }
             // Closed sessions leave every user's profile — close_session only
@@ -1271,6 +1301,9 @@ export class WsHandler {
 
           await this.sessionManager.withSessionOperation(deleteSessionId, async () => {
             const deleteSlot = this.sessionManager.getSession(deleteSessionId);
+            if (deleteSlot) {
+              this.hiddenManager?.assertPath(deleteSlot.workspacePath);
+            }
             const tasks = this.globalSettings?.taskWorkspaces;
             if (tasks?.getByPath(deleteWorkspacePath) || (deleteSlot && tasks?.getByPath(deleteSlot.workspacePath))) {
               this.sendResponse(id, false, undefined, 'Task sessions cannot be deleted. Archive the session instead.');
@@ -1339,6 +1372,9 @@ export class WsHandler {
           for (const archiveSessionId of archiveSessionIds) {
             await this.sessionManager.withSessionOperation(archiveSessionId, async () => {
               const archiveSlot = this.sessionManager.getSession(archiveSessionId);
+              if (archiveSlot) {
+                this.hiddenManager?.assertPath(archiveSlot.workspacePath);
+              }
               const archiveSessionPath = archiveSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(archiveWorkspacePath, archiveSessionId));
               if (!archiveSessionPath) {
                 return;
@@ -1951,7 +1987,7 @@ export class WsHandler {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[WsHandler] Error handling command ${command.type}:`, message);
+      console.error(`[WsHandler] Error handling command ${parsed.type}:`, message);
       this.sendResponse(id, false, error instanceof SessionAbortError ? error.drafts : undefined, message);
     }
   }
@@ -2094,7 +2130,7 @@ export class WsHandler {
     return this.sendEvent({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason } satisfies SubagentViewClosedEvent);
   }
 
-  private async handleSubagentCommand(command: SubagentCommand, id: string, promptWireBytes?: number): Promise<void> {
+  private async handleSubagentCommand(command: SubagentCommand, id: CommandId, promptWireBytes?: number): Promise<void> {
     this.assertCurrentConnection();
     const slot = this.sessionManager.getSession(command.sessionId);
     if (!slot) {
@@ -2271,9 +2307,9 @@ export class WsHandler {
     }));
   }
 
-  private sendSurfaceResponse(id: string, data: unknown): void {
+  private sendSurfaceResponse(id: CommandId, data: unknown): void {
     if (isGetTreeResponseData(data)) {
-      this.sendTreeResponse(id, data);
+      this.sendTreeResponse(id.value, data);
     } else {
       this.sendResponse(id, true, data);
     }
@@ -2330,7 +2366,7 @@ export class WsHandler {
     return result;
   }
 
-  private async handleSessionCommand(command: PimoteCommand, id: string, promptWireBytes?: number): Promise<void> {
+  private async handleSessionCommand(command: PimoteCommand, id: CommandId, promptWireBytes?: number): Promise<void> {
     const sessionId = command.sessionId;
     if (!sessionId) {
       throw new Error('sessionId is required');
@@ -2408,7 +2444,7 @@ export class WsHandler {
   }
 
   /** Dispatch slash commands owned by Pimote before pi can queue them as text. */
-  private async dispatchPimoteSlashCommand(id: string, sessionId: string, slot: ManagedSlot, command: 'new' | 'reload'): Promise<void> {
+  private async dispatchPimoteSlashCommand(id: CommandId, sessionId: string, slot: ManagedSlot, command: 'new' | 'reload'): Promise<void> {
     if (command === 'new') {
       // A forwarded /new never dispatches to pi. Run the composer's additive
       // sequence: a fresh session in this workspace opened and linked for the
@@ -2448,6 +2484,7 @@ export class WsHandler {
 
   async claimSession(sessionId: string, slot: ManagedSlot, restoreUi = true, observer = this.makeSessionObserver(slot)): Promise<void> {
     this.assertCurrentConnection();
+    this.hiddenManager?.assertPath(slot.workspacePath);
     await this.sessionManager.attachObserver(sessionId, observer);
     if (!this.isCurrentConnection()) {
       if (slot.observers.get(this.clientId) === observer) {
@@ -2491,7 +2528,12 @@ export class WsHandler {
     }
     const recipients = new Map<string, Array<WsHandler>>();
     for (const connection of this.clientRegistry.values()) {
-      if (!connection.acceptsSessionInvites || !connection.isCurrentConnection() || isMember(connection.user)) {
+      if (
+        !connection.acceptsSessionInvites ||
+        (connection.hiddenManager && !connection.hiddenManager.allows(slot.workspacePath)) ||
+        !connection.isCurrentConnection() ||
+        isMember(connection.user)
+      ) {
         continue;
       }
       const connections = recipients.get(connection.user);
@@ -2540,17 +2582,17 @@ export class WsHandler {
   }
 
   static hasPeer(registry: ClientRegistry, user: string) {
-    return [...registry.values()].some((handler) => handler.federationRole === 'peer' && handler.user === user && handler.isCurrentConnection());
+    return [...registry.values()].some((handler) => handler.peer && handler.user === user && handler.isCurrentConnection());
   }
 
   static sendToUser(registry: ClientRegistry, user: string, event: PimoteEvent) {
     for (const handler of registry.values()) {
       if (handler.user === user && handler.userProfiles && handler.isCurrentConnection()) {
-        if (event.type === 'notification_state' && handler.federationRole === 'peer') {
+        if (event.type === 'notification_state' && handler.peer) {
           continue;
         }
         // Each peer applies its own view's preference to the dispatch receipt.
-        if (event.type === 'rotation_advance' && handler.federationRole !== 'peer' && !handler.userProfiles.autoAdvance(user)) {
+        if (event.type === 'rotation_advance' && !handler.peer && !handler.userProfiles.autoAdvance(user)) {
           continue;
         }
         handler.sendToClient(event);
@@ -2688,6 +2730,9 @@ export class WsHandler {
     }
     const histories = await recorder.listHistories(sessionId);
     const stored = histories[0] ? await recorder.read(sessionId, histories[0].id) : undefined;
+    if (stored) {
+      this.hiddenManager?.assertPath(stored.location.workspacePath);
+    }
     const path = stored?.location.sessionFilePath;
     if (!path || !(await matchesSessionFile(path, sessionId))) {
       throw new Error('Unknown session');
@@ -2695,7 +2740,7 @@ export class WsHandler {
     return { rootSessionFile: path };
   }
 
-  private async sendChangeHistoryResponse(command: ChangeHistoryCommand, id: string): Promise<void> {
+  private async sendChangeHistoryResponse(command: ChangeHistoryCommand, id: CommandId): Promise<void> {
     const recorder = this.globalSettings?.changeHistoryRecorder;
     const review = this.changeHistoryReview;
     if (!recorder || !review) {
@@ -2796,12 +2841,16 @@ export class WsHandler {
       return sessionFilePath ? { workspacePath, sessionFilePath } : undefined;
     }
     const workspaces = this.workspaceRegistry ? await this.workspaceRegistry.listLazy() : [];
-    return resolveSessionAcrossWorkspaces(
+    const record = await resolveSessionAcrossWorkspaces(
       this.sessionRecords,
       [...workspaces.map((workspace) => workspace.path), ...(this.globalSettings?.taskWorkspaces?.paths() ?? [])],
       this.managerRoot,
       sessionId,
     );
+    if (record) {
+      this.hiddenManager?.assertPath(record.workspacePath);
+    }
+    return record;
   }
 
   private async resolveWorkspaceInfo(workspacePath: string): Promise<WorkspaceInfo> {
@@ -2862,7 +2911,7 @@ export class WsHandler {
       }
       changed = await this.userProfiles.link(this.user, { sessionId, workspacePath: record.workspacePath });
     }
-    if (!this.gateway && this.federationRole !== 'peer' && (await this.userProfiles.select(this.user, sessionId))) {
+    if (!this.gateway && !this.peer && (await this.userProfiles.select(this.user, sessionId))) {
       changed = true;
     }
     if (changed) {
@@ -2899,6 +2948,7 @@ export class WsHandler {
     }
     await tasks?.verify(workspacePath);
     await this.repoIndex?.runOpenHooks(workspacePath);
+    this.hiddenManager?.assertPath(workspacePath);
   }
 
   /** Create a session in `workspacePath`, claim it for this connection, and link
@@ -3018,14 +3068,14 @@ export class WsHandler {
   /** Recover only live observations that still belong to this profile. A new
    * route must not create a runtime, relink membership or replay a command. */
   async resumePeerSessions(sessions: ReadonlyArray<{ sessionId: string; windowed: boolean }>) {
-    if (this.federationRole !== 'peer') {
+    if (!this.peer) {
       throw new Error('Expected a federation observer');
     }
     for (const { sessionId, windowed } of sessions) {
       await this.sessionManager.withSessionOperation(sessionId, async () => {
         this.assertCurrentConnection();
         const slot = this.sessionManager.getSession(sessionId);
-        if (!slot || !this.userProfiles?.hasOpenSession(this.user, sessionId)) {
+        if (!slot || !this.userProfiles?.hasOpenSession(this.user, sessionId) || (this.hiddenManager && !this.hiddenManager.allows(slot.workspacePath))) {
           return;
         }
         await this.syncSessionToClient(sessionId, slot, undefined, undefined, undefined, windowed ? {} : undefined);
@@ -3138,17 +3188,17 @@ export class WsHandler {
     this.sendSerializedResponse(serializeTreeResponse(id, tree, currentLeafId));
   }
 
-  private sendResponse(id: string, success: boolean, data?: unknown, error?: string): void {
-    const response: PimoteResponse = { id, success };
+  private sendResponse(command: CommandId | string, success: boolean, data?: unknown, error?: string): void {
+    const response: PimoteResponse = { id: typeof command === 'string' ? command : command.value, success };
     if (data !== undefined) {
-      response.data = data;
+      response.data = success && typeof command !== 'string' && this.client ? projectData(this.client, command.type, data) : data;
     }
     if (error !== undefined) {
       response.error = error;
     }
 
     try {
-      this.ws.send(JSON.stringify(response));
+      this.sendSerializedResponse(JSON.stringify(response));
     } catch (error_) {
       console.error('[WsHandler] Failed to send response:', error_);
     }
@@ -3156,14 +3206,15 @@ export class WsHandler {
 
   private sendSerializedResponse(serialized: string): void {
     try {
-      this.ws.send(serialized);
+      this.socket.send(serialized);
     } catch (error) {
       console.error('[WsHandler] Failed to send response:', error);
     }
   }
 
   private sendEvent(event: PimoteEvent): boolean {
-    return this.gateway?.event(event) || sendBatchedEvent(this.ws, event);
+    const visible = this.hiddenManager ? this.hiddenManager.event(event) : event;
+    return !!visible && (this.gateway?.event(visible) || sendBatchedEvent(this.ws, visible));
   }
 
   /** Reject + clear any outstanding login prompt/select inputs for this
@@ -3335,7 +3386,7 @@ export class WsHandler {
       if (filter && !filter(handler, clientId)) {
         continue;
       }
-      if (!handler.gateway && handler.sendToClient === WsHandler.prototype.sendToClient) {
+      if (!handler.gateway && !handler.hiddenManager && handler.sendToClient === WsHandler.prototype.sendToClient) {
         serialized ??= JSON.stringify(event);
         handler.sendRawToClient(serialized);
       } else {
@@ -3436,13 +3487,13 @@ export class WsHandler {
       if (typeof except === 'function' ? except(handler.clientId) : handler.clientId === except) {
         // The gateway maintains a membership snapshot even for changes the
         // originating tab already knows about. Never echo these to that tab.
-        if (handler.federationRole === 'peer' || handler.gateway) {
+        if (handler.peer || handler.gateway) {
           event ??= WsHandler.userSessionsEvent(userProfiles, user);
           const silent = { ...event, federationSilent: true };
           if (handler.gateway) {
             handler.gateway.event(silent);
           } else {
-            handler.sendRawToClient(JSON.stringify(silent));
+            handler.sendToClient(silent);
           }
         }
         continue;
@@ -3451,7 +3502,7 @@ export class WsHandler {
       if (automatic) {
         event.automatic = true;
       }
-      if (!handler.gateway && handler.sendToClient === WsHandler.prototype.sendToClient) {
+      if (!handler.gateway && !handler.hiddenManager && handler.sendToClient === WsHandler.prototype.sendToClient) {
         serialized ??= JSON.stringify(event);
         handler.sendRawToClient(serialized);
       } else {

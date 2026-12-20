@@ -71,7 +71,7 @@
   const widths = $derived(desktopPanes.widths);
   const browserRoute = $derived(page.route.id === '/browser/[sessionId]');
   $effect(() => {
-    const id = browserRoute ? page.params.sessionId : page.route.id === '/sessions/[sessionId]' ? sessionRegistry.viewedSessionId : null;
+    const id = browserRoute ? connection.publicSessionId(page.params.sessionId ?? '') : page.route.id === '/sessions/[sessionId]' ? sessionRegistry.viewedSessionId : null;
     if (id && connection.ready && connection.subscribedSessions.has(id)) return sessionBrowsers.watch(id, browserRoute);
   });
 
@@ -283,8 +283,8 @@
       // Handle messages from service worker
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'push_notification') {
-          const sid = event.data.sessionId;
-          if (sid) {
+          if (typeof event.data.sessionId === 'string' && event.data.sessionId) {
+            const sid = connection.publicSessionId(event.data.sessionId);
             const session = sessionRegistry.sessions[sid];
             if (session && Object.hasOwn(sessionRegistry.sessions, sid)) session.needsAttention = true;
           }

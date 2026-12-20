@@ -10,7 +10,14 @@ interface Row {
   hint?: string;
 }
 
-export type WorkspaceHit = Row & ({ kind: 'primary'; workspace: WorkspaceInfo } | { kind: 'task'; task: LauncherSnapshot['tasks'][number] });
+interface ManagerDestination {
+  id: string;
+  label: string;
+  managerRoot: string;
+}
+
+export type WorkspaceHit = Row &
+  ({ kind: 'primary'; workspace: WorkspaceInfo } | { kind: 'task'; task: LauncherSnapshot['tasks'][number] } | { kind: 'manager'; manager: ManagerDestination });
 export type LauncherHit =
   | WorkspaceHit
   | (Row &
@@ -55,12 +62,45 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
   return rows;
 }
 
+function managerRows(snapshot: LauncherSnapshot, managers: ReadonlyArray<ManagerDestination>): Array<WorkspaceHit> {
+  const commandsOnly = snapshot.query.category === 'commands';
+  const term = snapshot.query.term.toLowerCase();
+  const rows: Array<WorkspaceHit> = [];
+  for (const manager of managers) {
+    const { managerRoot, label, id } = manager;
+    // Ask Manager is a separate command that opens the local draft.
+    if (commandsOnly && !id) {
+      continue;
+    }
+    const title = commandsOnly ? `Ask ${label}` : label;
+    const matched = snapshot.workspaces.some((workspace) => workspace.path === managerRoot);
+    if (!matched && ![title, managerRoot].some((text) => text.toLowerCase().includes(term))) {
+      continue;
+    }
+    rows.push({
+      kind: 'manager',
+      manager,
+      key: `manager:${managerRoot}`,
+      heading: 'Manager · New session',
+      title,
+      detail: id && title.endsWith(id) ? undefined : id || managerRoot,
+    });
+  }
+  return rows;
+}
+
 const phases = { current: 'Current', waiting: 'Waiting', done: 'Done', draft: 'Draft', working: 'Working', parked: 'Parked' };
 
-export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, apps: Array<AppInfo>): Array<LauncherHit> {
+export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, apps: Array<AppInfo>, managers: ReadonlyArray<ManagerDestination>): Array<LauncherHit> {
   const suggestions = mode === 'global' && !snapshot.query.raw.trim() && !snapshot.includeArchived;
-  const rows: Array<LauncherHit> = workspaceRows(snapshot, mode);
+  const labels = new Map(managers.map(({ managerRoot, label }) => [managerRoot, label]));
+  const rows: Array<LauncherHit> = workspaceRows(snapshot, mode).filter((hit) => hit.kind !== 'primary' || !labels.has(hit.workspace.path));
+  const commandsOnly = snapshot.query.category === 'commands';
+  if (!commandsOnly && mode !== 'task' && snapshot.query.category !== 'sessions') {
+    rows.push(...managerRows(snapshot, managers));
+  }
   for (const session of suggestions ? snapshot.sessions.slice(0, 3) : snapshot.sessions) {
+    const workspaceName = labels.get(session.workspacePath) ?? session.workspaceName;
     rows.push({
       kind: 'session',
       session,
@@ -69,14 +109,17 @@ export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, 
       hint: session.phase && phases[session.phase],
       title: session.name?.trim() || session.firstMessage.trim() || session.sessionId,
       detail: session.taskArchived
-        ? `${session.workspaceName} · Archived task · Show in Workspaces`
+        ? `${workspaceName} · Archived task · Show in Workspaces`
         : session.archived
-          ? `${session.workspaceName} · Archived · Unarchive & resume`
-          : session.workspaceName,
+          ? `${workspaceName} · Archived · Unarchive & resume`
+          : workspaceName,
     });
   }
   for (const command of snapshot.commands) {
     rows.push({ kind: 'command', command, key: `command:${command.id}`, heading: 'Commands', title: command.label });
+  }
+  if (commandsOnly) {
+    rows.push(...managerRows(snapshot, managers));
   }
   for (const app of apps) {
     rows.push({ kind: 'app', app, key: `app:${app.slug}`, heading: 'Apps', title: app.title, detail: app.slug });

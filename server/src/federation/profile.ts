@@ -17,7 +17,7 @@ import type { Origin, Reply, Request, Send } from './wire.js';
 
 export { ProfileStore } from './profile-store.js';
 
-function isSnapshot(value: unknown): value is RotationSnapshot {
+export function isRotationSnapshot(value: unknown): value is RotationSnapshot {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -237,7 +237,7 @@ export class Profile {
       this.origins().map(async (origin) => {
         const previous = this.archives.get(origin);
         const { success, data, error } = await this.request(origin, { type: 'get_rotation' });
-        const snapshot = success && isSnapshot(data) ? qualifyRotation(origin, data) : undefined;
+        const snapshot = success && isRotationSnapshot(data) ? qualifyRotation(origin, data) : undefined;
         return { origin, previous, snapshot, error };
       }),
     );

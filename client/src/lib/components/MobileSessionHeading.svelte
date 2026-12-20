@@ -2,6 +2,7 @@
   import Folder from '@lucide/svelte/icons/folder';
   import { getAppName } from '#lib/branding.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
 
@@ -14,7 +15,7 @@
   let title = $derived(childNode ? childNode.path.join('/') : (getSessionDisplayName(sessionRegistry.viewed) ?? getAppName()));
   let rootTitle = $derived(child ? getSessionDisplayName(sessionRegistry.viewed) : null);
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
-  let directoryName = $derived(getWorkingDirectoryName(cwd, sessionRegistry.viewed?.workspace));
+  let directoryName = $derived(connection.managerLabel(sessionRegistry.viewedConversation?.workspacePath) ?? getWorkingDirectoryName(cwd, sessionRegistry.viewed?.workspace));
 </script>
 
 <div class="min-w-0 flex-1 leading-tight">

@@ -1,9 +1,28 @@
-export function qualifyPath(origin: string, path: string): string {
-  return origin && path.startsWith('/') ? `/.pimote/${origin}${path}` : path;
+/** A gateway projects remote paths and IDs. The final client hop only
+ * qualifies native session IDs; paths, task IDs and remote IDs stay put. */
+export type Projection = string | { localId: string };
+
+export function remoteOrigin(origin: Projection): string {
+  return typeof origin === 'string' ? origin : '';
 }
 
-export function qualifyId(origin: string, id: string): string {
+export function qualifyPath(origin: Projection, path: string): string {
+  return remoteOrigin(origin) && path.startsWith('/') ? `/.pimote/${origin}${path}` : path;
+}
+
+export function qualifyId(origin: Projection, id: string): string {
+  if (typeof origin !== 'string') {
+    return originOf(id) ? id : qualifyId(origin.localId, id);
+  }
   return origin && id ? `${origin}~${id}` : id;
+}
+
+export function localSessionId(serverId: string, id: string): string {
+  const native = id.startsWith(`${serverId}~`) ? id.slice(serverId.length + 1) : id;
+  if (!native || native.includes('~') || native.includes('/')) {
+    throw new Error('Expected a local session ID');
+  }
+  return native;
 }
 
 export function originOf(value: unknown): string {

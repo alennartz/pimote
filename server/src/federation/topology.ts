@@ -12,13 +12,13 @@ export type { FederationConfig };
 const maxServers = 128;
 const uuid = T.String({ pattern: serverIdPattern });
 const requestPath = T.Array(uuid, { minItems: 2, maxItems: maxServers });
-const offer = T.Object({ id: uuid, path: T.Array(uuid, { minItems: 1, maxItems: maxServers - 1 }), allowReshare: T.Boolean() });
-const advertisement = T.Object({ id: uuid, routes: T.Array(T.Unknown()) }, { additionalProperties: false });
+const offer = T.Object({ id: uuid, path: T.Array(uuid, { minItems: 1, maxItems: maxServers - 1 }), allowReshare: T.Boolean(), shareManager: T.Optional(T.Boolean()) });
+const advertisement = T.Object({ id: uuid, routes: T.Array(T.Unknown()), messages: T.Optional(T.Array(T.Unknown())) }, { additionalProperties: false });
 
 export type Tree = Static<typeof advertisement>;
 type Offer = Static<typeof offer>;
-type Route = { peer: Peer; path: ReadonlyArray<string>; allowReshare: boolean };
-type Link = { routes: Map<string, Route>; issues: Set<string> };
+type Route = { peer: Peer; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean };
+type Link = { routes: Map<string, Route>; messages: Map<string, Route>; issues: Set<string> };
 
 // Validate offers individually: one bad path must not withdraw its siblings.
 export function validTree(value: unknown): value is Tree {
@@ -26,19 +26,24 @@ export function validTree(value: unknown): value is Tree {
 }
 
 function importRoutes(self: string, peer: Peer, tree: Tree): Link {
-  const routes = new Map<string, Route>();
   const issues = new Set<string>();
+  const messages = validatedRoutes(self, peer, tree.messages ?? [], issues);
   if (!peer.import) {
     if (tree.routes.length) {
       issues.add(`${peer.name} offers origins, but importing from this peer is off.`);
     }
-    return { routes, issues };
+    return { routes: new Map(), messages, issues };
   }
   if (!tree.routes.length) {
     issues.add(`${peer.name} is connected but shares nothing with this server.`);
   }
+  return { routes: validatedRoutes(self, peer, tree.routes, issues), messages, issues };
+}
+
+function validatedRoutes(self: string, peer: Peer, offers: Array<unknown>, issues: Set<string>) {
+  const routes = new Map<string, Route>();
   const seen = new Set<string>();
-  for (const item of tree.routes) {
+  for (const item of offers) {
     if (!Value.Check(offer, item)) {
       issues.add(`Rejected malformed route from ${peer.name}.`);
       continue;
@@ -54,10 +59,10 @@ function importRoutes(self: string, peer: Peer, tree: Tree): Link {
       issues.add(`Rejected duplicate routes to ${id} from ${peer.name}.`);
     } else {
       seen.add(id);
-      routes.set(id, { peer, path: [self, ...path], allowReshare });
+      routes.set(id, { peer, path: [self, ...path], allowReshare, shareManager: item.shareManager === true });
     }
   }
-  return { routes, issues };
+  return routes;
 }
 
 function canForward(peer: Peer, route: Route): boolean {
@@ -83,6 +88,7 @@ export class Topology {
   private readonly links = new Map<Peer, Link>();
   private readonly listeners = new Set<() => void>();
   private readonly candidates = new Map<string, Array<Route>>();
+  private readonly messages = new Map<string, Route>();
   private readonly failedOver = new Set<string>();
 
   constructor(
@@ -118,25 +124,56 @@ export class Topology {
     return this.candidates.get(origin)?.[0]?.path;
   }
 
+  sharesManager(origin: string): boolean {
+    return this.candidates.get(origin)?.[0]?.shareManager === true;
+  }
+
+  managerName(origin: string) {
+    if (this.sharesManager(origin)) {
+      return this.peers.find((peer) => peer.id === origin)?.name ?? origin;
+    }
+  }
+
+  managers() {
+    return this.routes().flatMap((serverId) => {
+      const name = this.managerName(serverId);
+      return name ? [{ serverId, name }] : [];
+    });
+  }
+
+  messageRoute(origin: string) {
+    return this.messages.get(origin);
+  }
+
   advertise(peer: Peer) {
     const routes: Array<Offer> = [];
     if (peer.share !== 'none') {
-      routes.push({ id: this.id, path: [this.id], allowReshare: peer.allowReshare });
+      routes.push({ id: this.id, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager });
     }
     if (peer.share === 'everything') {
       for (const id of this.routes()) {
         const route = this.candidates.get(id)?.[0];
         if (route && canForward(peer, route)) {
-          routes.push({ id, path: [...route.path], allowReshare: peer.allowReshare });
+          routes.push({ id, path: [...route.path], allowReshare: peer.allowReshare, shareManager: peer.shareManager && route.shareManager });
         }
       }
     }
-    return { id: this.id, routes };
+    const messages: Array<Offer> = [];
+    if (peer.allowMessages) {
+      messages.push({ id: this.id, path: [this.id], allowReshare: peer.allowReshare });
+      for (const [id, route] of this.messages) {
+        if (canForward(peer, route)) {
+          messages.push({ id, path: [...route.path], allowReshare: peer.allowReshare });
+        }
+      }
+    }
+    return { id: this.id, routes, messages };
   }
 
   /** Authorize the exact remaining path, never splice a new route into a request. */
-  accept(peer: Peer, path: ReadonlyArray<string>): boolean {
-    if (!this.peers.includes(peer) || peer.share === 'none' || !Value.Check(requestPath, path) || new Set(path).size !== path.length) {
+  accept(peer: Peer, path: ReadonlyArray<string>, capability: 'data' | 'manager' | 'messages' = 'data'): boolean {
+    const allowed = capability === 'messages' ? peer.allowMessages : peer.share !== 'none' && (capability !== 'manager' || peer.shareManager);
+    if (!this.peers.includes(peer) || !allowed || !Value.Check(requestPath, path) || new Set(path).size !== path.length) {
       return false;
     }
     const index = path.indexOf(this.id);
@@ -146,8 +183,9 @@ export class Topology {
     if (index === path.length - 1) {
       return true;
     }
-    const route = this.candidates.get(path.at(-1) ?? '')?.[0];
-    return !!route && canForward(peer, route) && isDeepStrictEqual(route.path, path.slice(index));
+    const origin = path.at(-1) ?? '';
+    const route = capability === 'messages' ? this.messages.get(origin) : this.candidates.get(origin)?.[0];
+    return !!route && (capability !== 'manager' || route.shareManager) && canForward(peer, route) && isDeepStrictEqual(route.path, path.slice(index));
   }
 
   status() {
@@ -159,6 +197,8 @@ export class Topology {
         connection: peer.url ? ('dial' as const) : ('listen' as const),
         online: this.links.has(peer),
         share: peer.share,
+        shareManager: peer.shareManager,
+        allowMessages: peer.allowMessages,
         allowReshare: peer.allowReshare,
         import: peer.import,
       })),
@@ -188,6 +228,18 @@ export class Topology {
     }
 
     let changed = false;
+    for (const id of new Set([...(previous?.messages.keys() ?? []), ...(current?.messages.keys() ?? [])])) {
+      const route = [...this.links.values()].flatMap((link) => link.messages.get(id) ?? []).sort(compareRoutes)[0];
+      const before = this.messages.get(id);
+      if (!isDeepStrictEqual(before?.path, route?.path) || before?.allowReshare !== route?.allowReshare) {
+        if (route) {
+          this.messages.set(id, route);
+        } else {
+          this.messages.delete(id);
+        }
+        changed = true;
+      }
+    }
     const affected = new Set([...(previous?.routes.keys() ?? []), ...(current?.routes.keys() ?? [])]);
     for (const id of affected) {
       const before = this.candidates.get(id)?.[0];
@@ -201,7 +253,7 @@ export class Topology {
       const after = routes[0];
       // Observers bind by reference. A path that loses and later regains
       // priority is a new binding, even if its peer stayed connected.
-      const samePath = isDeepStrictEqual(before?.path, after?.path);
+      const samePath = isDeepStrictEqual(before?.path, after?.path) && before?.shareManager === after?.shareManager;
       if (!samePath) {
         if (before && after && current === -1) {
           this.failedOver.add(id);

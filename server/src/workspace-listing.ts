@@ -117,9 +117,11 @@ export type CatalogPage =
   | ({ type: 'search_launcher' } & RankedLauncher)
   | ({ type: 'task_workspace' } & ReturnType<typeof rankTaskIndex>);
 
+type WorkspaceFilter = (path: string) => boolean;
+
 export interface WorkspaceListingService {
   /** Return native ordering facts and the prefix needed for a global window, which may exceed the public page-size cap. */
-  readCatalog(connectionId: string, read: CatalogRead, viewer: string): Promise<CatalogPage>;
+  readCatalog(connectionId: string, read: CatalogRead, viewer: string, visible?: WorkspaceFilter): Promise<CatalogPage>;
 
   /** Metadata scans are background-only. Cold calls use empty activity; refresh
    * failures retain the last good snapshot and never fail pin/query. Completion
@@ -357,13 +359,13 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
   }
 
-  async readCatalog(connectionId: string, read: CatalogRead, viewer: string): Promise<CatalogPage> {
+  async readCatalog(connectionId: string, read: CatalogRead, viewer: string, visible?: WorkspaceFilter): Promise<CatalogPage> {
     const { type } = read;
     switch (type) {
       case 'list_workspaces':
-        return { type, ...(await this.rankedQuery({ ...read, connectionId }, normalizeWindow(read, Number.MAX_SAFE_INTEGER))) };
+        return { type, ...(await this.rankedQuery({ ...read, connectionId }, normalizeWindow(read, Number.MAX_SAFE_INTEGER), visible)) };
       case 'search_launcher':
-        return { type, ...(await this.rankedLauncher({ ...read, viewer })) };
+        return { type, ...(await this.rankedLauncher({ ...read, viewer }, visible)) };
       case 'task_workspace':
         return { type, ...(await this.rankedTasks(read.request, normalizeWindow(read.request, Number.MAX_SAFE_INTEGER))) };
     }
@@ -374,7 +376,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     return { ...result, rows: result.rows.map(({ row }) => row) };
   }
 
-  private async rankedQuery(req: WorkspaceQueryRequest, window: { offset: number; limit: number }) {
+  private async rankedQuery(req: WorkspaceQueryRequest, window: { offset: number; limit: number }, visible?: WorkspaceFilter) {
     // Capture before any asynchronous work. A later delta cannot make this
     // computation claim that it observed the delta's row changes.
     const epoch = this.epoch;
@@ -406,7 +408,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     const matches: Array<Ranked<WorkspaceInfo>> = [];
     for (const [path, key] of order) {
       const row = byPath.get(path);
-      if (!row || (row.archived && !req.includeArchived)) {
+      if (!row || (row.archived && !req.includeArchived) || (visible && !visible(path))) {
         continue;
       }
       const match = matchRow(row, metadata.get(path), query, req.includeArchived === true);
@@ -560,7 +562,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     return launcherResponse(await this.rankedLauncher(req));
   }
 
-  private async rankedLauncher(req: SearchLauncherRequest): Promise<RankedLauncher> {
+  private async rankedLauncher(req: SearchLauncherRequest, visible?: WorkspaceFilter): Promise<RankedLauncher> {
     const scope: LauncherSearchScope = req.scope === 'workspaces' || req.scope === 'sessions' ? req.scope : 'all';
     const { limit, workspaceLimit } = launcherLimits(req);
     const query = (req.query ?? '').trim().toLowerCase();
@@ -578,7 +580,9 @@ export class WorkspaceListing implements WorkspaceListingService {
     for (const row of currentRows) {
       rowsByPath.set(row.path, row);
     }
-    const eligibleRows = [...rowsByPath.values()].filter((row) => (req.taskCapableOnly ? !row.archived && isTaskPrimary(row) : includeArchived || !row.archived));
+    const eligibleRows = [...rowsByPath.values()].filter(
+      (row) => (!visible || visible(row.path)) && (req.taskCapableOnly ? !row.archived && isTaskPrimary(row) : includeArchived || !row.archived),
+    );
     const allTasks = this.deps.listTasks?.() ?? [];
     const ranking = launcherRanking(req.context ?? [], allTasks, Date.now());
     const eligibleTasks = req.taskCapableOnly

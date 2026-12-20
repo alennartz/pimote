@@ -44,6 +44,9 @@ function makeFakePi() {
   return { toolDefs, api: api as any };
 }
 
+const serverId = '11111111-1111-4111-8111-111111111111';
+const foreignId = '22222222-2222-4222-8222-222222222222~saved';
+
 const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_find_workspaces',
   'pimote_list_users',
@@ -555,6 +558,47 @@ describe('pimote_find_sessions', () => {
   });
 });
 
+describe('Manager session identities', () => {
+  it('round-trips a public ID and accepts bare IDs without forwarding foreign IDs or partially archiving a batch', async () => {
+    const ports = { ...spyPorts(), serverId };
+    const workspacePath = '/w/alpha';
+    ports.workspaces.list.mockResolvedValue([makeWorkspace(workspacePath)]);
+    ports.sessions.openSession.mockResolvedValue('saved');
+    ports.sessions.archiveSessions.mockResolvedValue([{ sessionId: 'saved', outcome: 'archived' }]);
+    const tools = register(ports);
+    const start = await toolNamed(tools, 'pimote_start_session').execute('start', { workspacePath });
+    const { sessionId } = start.structuredContent;
+    expect(sessionId).toBe(`${serverId}~saved`);
+    const resume = toolNamed(tools, 'pimote_resume_session');
+    expect((await resume.execute('foreign', { sessionId: foreignId })).isError).toBe(true);
+    expect(ports.sessions.resumeSession).not.toHaveBeenCalled();
+    expect((await resume.execute('resume', { sessionId })).structuredContent.sessionId).toBe(sessionId);
+    expect(ports.sessions.resumeSession).toHaveBeenCalledWith('saved');
+    const archive = toolNamed(tools, 'pimote_archive_sessions');
+    expect((await archive.execute('mixed', { sessionIds: [sessionId, foreignId] })).isError).toBe(true);
+    expect(ports.sessions.archiveSessions).not.toHaveBeenCalled();
+    expect((await archive.execute('archive', { sessionIds: ['saved'] })).structuredContent.results).toEqual([{ sessionId, outcome: 'archived' }]);
+    expect(ports.sessions.archiveSessions).toHaveBeenCalledWith(['saved']);
+  });
+
+  it('keeps task IDs and completion review tokens intact while accepting a local session', async () => {
+    const ports = { ...spyPorts(), serverId };
+    const tools = register(ports);
+    const choice = { scope: 'task', reviewToken: 'review-token' };
+    const sessionId = `${serverId}~saved`;
+    ports.completion.inspect.mockResolvedValue({ sessionId: 'saved', task: { id: 'task' }, options: [choice] });
+    ports.completion.accept.mockResolvedValue({ sessionId: 'saved', taskId: 'task', archivedCount: 1, scope: 'task' });
+    const inspected = await toolNamed(tools, 'pimote_inspect_completion').execute('inspect', { sessionId: 'saved' });
+    expect(inspected.structuredContent).toMatchObject({ sessionId, task: { id: 'task' }, options: [choice] });
+    const accept = toolNamed(tools, 'pimote_accept_completion');
+    expect((await accept.execute('foreign', { ...choice, sessionId: foreignId })).isError).toBe(true);
+    expect(ports.completion.accept).not.toHaveBeenCalled();
+    const accepted = await accept.execute('accept', { ...inspected.structuredContent.options[0], sessionId: inspected.structuredContent.sessionId });
+    expect(ports.completion.accept).toHaveBeenCalledWith({ ...choice, sessionId: 'saved' }, undefined);
+    expect(accepted.structuredContent).toMatchObject({ sessionId, taskId: 'task' });
+  });
+});
+
 describe('managed task workspaces', () => {
   const primary = '/w/alpha';
   const task: TaskWorkspace = {
@@ -569,14 +613,33 @@ describe('managed task workspaces', () => {
   };
   const archived = '/tasks/2/alpha';
 
-  function setup() {
-    const ports = spyPorts();
+  function setup(serverId?: string) {
+    const ports = { ...spyPorts(), serverId };
     ports.workspaces.list.mockResolvedValue([makeWorkspace(primary)]);
     ports.taskWorkspaces.paths = () => [task.path, archived];
     ports.taskWorkspaces.decorate = (workspaces) => workspaces.map((workspace) => ({ ...workspace, taskCount: 1, archivedTaskCount: 1 }));
     ports.taskWorkspaces.primaryFor = (path) => (path === task.path ? primary : undefined);
     return { ports, request: ports.taskWorkspaces.request, tools: register(ports) };
   }
+
+  it('uses the same public session ID for task matches, listings and transcript requests without changing the task ID', async () => {
+    const { ports, request, tools } = setup(serverId);
+    const session = { id: 'saved', name: 'Needle', updatedAt: 1, archived: false };
+    const sessionId = `${serverId}~saved`;
+    ports.taskIndex.mockResolvedValue({ rows: [{ ...task, matchedSessions: [session], matchedSessionIds: ['saved'] }], total: 1 });
+    request.mockResolvedValueOnce({ tasks: [{ ...task, sessions: [session] }] });
+    const found = await toolNamed(tools, 'pimote_search_tasks').execute('search', { query: 'Needle' });
+    expect(found.structuredContent.rows).toMatchObject([{ id: task.id, matchedSessions: [{ id: sessionId }], matchedSessionIds: [sessionId] }]);
+    const list = await toolNamed(tools, 'pimote_find_tasks').execute('list', { primary });
+    expect(list.structuredContent.tasks).toMatchObject([{ id: task.id, sessions: [{ id: sessionId }] }]);
+    const transcript = toolNamed(tools, 'pimote_task_transcript');
+    request.mockClear();
+    expect((await transcript.execute('foreign', { taskId: task.id, sessionId: foreignId })).isError).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce({ transcript: [] });
+    await transcript.execute('read', { taskId: task.id, sessionId });
+    expect(request).toHaveBeenCalledWith({ op: 'transcript', id: task.id, sessionId: 'saved' });
+  });
 
   it('searches active and archived task conversations but starts only at the exact active root', async () => {
     const { ports, tools } = setup();
@@ -597,7 +660,7 @@ describe('managed task workspaces', () => {
   });
 
   it('lists tasks, inspects choices and starts a fresh session in the task returned by creation', async () => {
-    const { ports, request, tools } = setup();
+    const { ports, request, tools } = setup(serverId);
     const workspaces = await toolNamed(tools, 'pimote_find_workspaces').execute('list', {});
     expect(workspaces.structuredContent.workspaces).toMatchObject([{ path: primary, taskCount: 1, archivedTaskCount: 1 }]);
     const list = toolNamed(tools, 'pimote_find_tasks');
@@ -620,7 +683,7 @@ describe('managed task workspaces', () => {
     const created = await create.execute('new', { ...params, firstMessage: 'Implement' });
     expect(request).toHaveBeenCalledWith({ op: 'create', ...params });
     expect(ports.sessions.openSession).toHaveBeenCalledWith(task.path, 'Implement');
-    expect(created.structuredContent).toMatchObject({ task, sessionId: 'session-new' });
+    expect(created.structuredContent).toMatchObject({ task, sessionId: `${serverId}~session-new` });
     expect(Value.Check(create.outputSchema, created.structuredContent)).toBe(true);
     expect(Value.Check(create.parameters, { ...params, overrides: [{ name: 'web', mode: 'shared', path: '/arbitrary' }] })).toBe(false);
     expect(Value.Check(create.parameters, { ...params, overrides: [{ name: 'web', mode: 'worktree' }] })).toBe(false);
@@ -740,7 +803,7 @@ describe('pimote_start_session', () => {
 });
 
 describe('Manager work queue', () => {
-  async function queueFixture() {
+  async function queueFixture(serverId?: string) {
     const profiles = new UserProfiles(join(await spillDirPromise, `profiles-${crypto.randomUUID()}.json`));
     await profiles.load();
     const workspacePath = '/repo';
@@ -767,7 +830,7 @@ describe('Manager work queue', () => {
         },
       },
     });
-    const context = makeContext(spyPorts());
+    const context = { ...makeContext(spyPorts()), serverId };
     context.queue = {
       listUsers: () => profiles.summaries().map(({ name }) => ({ username: name, connected: true })),
       close: (user, id) => profiles.unlink(user, id),
@@ -784,6 +847,23 @@ describe('Manager work queue', () => {
     const rows = async (username: string) => (await call('get_rotation', { username })).structuredContent.rows;
     return { call, rows, rotation };
   }
+
+  it('resolves parked dependencies locally and publishes the same IDs in rotation and mutation results', async ({ onTestFinished }) => {
+    const { call, rows, rotation } = await queueFixture(serverId);
+    onTestFinished(() => rotation.dispose());
+    const username = 'Alice';
+    const saved = `${serverId}~saved`;
+    const shared = `${serverId}~shared`;
+    const batch = { username, sessionIds: [shared, 'shared'] };
+    expect((await call('park_sessions', { ...batch, afterSessionIds: [foreignId] })).isError).toBe(true);
+    expect((await call('close_sessions', { username, sessionIds: [shared, foreignId] })).isError).toBe(true);
+    const parked = await call('park_sessions', { ...batch, afterSessionIds: [saved] });
+    expect(parked.structuredContent.results).toEqual([{ sessionId: shared, outcome: 'parked' }]);
+    expect((await rotation.snapshot(username)).rows.find((row) => row.sessionId === 'shared')?.park).toEqual({ kind: 'sessions', sessionIds: ['saved'] });
+    expect((await rows(username)).at(-1)).toMatchObject({ sessionId: shared, name: 'Live', park: { kind: 'sessions', sessionIds: [saved] } });
+    const draft = await call('schedule_follow_up', { username, sessionId: saved, message: 'Check' });
+    expect(draft.structuredContent.sessionId).toBe(`${serverId}~next`);
+  });
 
   it('manages one user’s queue including drafts, reaped records, and shared sessions', async () => {
     const { call, rows, rotation } = await queueFixture();
@@ -1279,8 +1359,9 @@ describe('list tool spill guard', () => {
     expect(Value.Check(toolNamed(register(ports), 'pimote_find_workspaces').outputSchema, result.structuredContent)).toBe(true);
   });
 
-  it('spills the sessions view the same way once rows pass the inline budget', async () => {
-    const ports = spyPorts();
+  it('uses the same public IDs for live matches, structured results and spilled session rows', async () => {
+    const ports = { ...spyPorts(), serverId };
+    ports.sessions.getAllSessions.mockReturnValue([{ sessionId: 's0', workspacePath: '/w/alpha', status: 'working', needsAttention: false }]);
     ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
     ports.sessions.listDiskSessions.mockResolvedValue(Array.from({ length: 60 }, (_, i) => makeRecord({ id: `s${i}`, firstMessage: 'x'.repeat(300) })));
 
@@ -1289,6 +1370,9 @@ describe('list tool spill guard', () => {
     expect(result.structuredContent.sessions).toHaveLength(60);
     const view = JSON.parse(result.content[0].text) as { sessions: Array<unknown>; spill?: { file: string; rows: number } };
     expect(view.sessions.length).toBeLessThan(60);
+    expect(view.sessions).toEqual(result.structuredContent.sessions.slice(0, view.sessions.length));
+    expect(result.structuredContent.sessions).toContainEqual(expect.objectContaining({ id: `${serverId}~s0`, open: true, status: 'working' }));
+    expect(result.structuredContent.sessions.map(({ id }: { id: string }) => id)).toEqual(expect.arrayContaining(Array.from({ length: 60 }, (_, i) => `${serverId}~s${i}`)));
     expect(view.spill!.rows).toBe(60);
     const lines = (await readFile(view.spill!.file, 'utf8')).trim().split('\n');
     expect(lines.map((line) => JSON.parse(line))).toEqual(result.structuredContent.sessions);

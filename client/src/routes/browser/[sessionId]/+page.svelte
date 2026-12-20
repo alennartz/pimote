@@ -7,7 +7,7 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { openBrowserSocket, sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
 
-  const sessionId = $derived(page.params.sessionId ?? '');
+  const sessionId = $derived(connection.publicSessionId(page.params.sessionId ?? ''));
   const params = $derived(new URLSearchParams(page.url.hash.slice(1)));
   const directory = $derived(sessionBrowsers.current?.sessionId === sessionId ? sessionBrowsers.current : undefined);
 

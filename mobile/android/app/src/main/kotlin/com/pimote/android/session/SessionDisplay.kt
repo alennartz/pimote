@@ -16,7 +16,7 @@ import java.time.format.FormatStyle
  *   1. `name` if non-blank.
  *   2. `firstMessage` truncated to 60 chars (with a trailing `…`
  *      when truncation occurred).
- *   3. `"Session <first 8 chars of sessionId>"`.
+ *   3. `"Session <first 8 chars of the session UUID>"`.
  */
 fun sessionDisplayName(session: SessionMeta): String {
     val name = session.name
@@ -26,7 +26,7 @@ fun sessionDisplayName(session: SessionMeta): String {
     if (!first.isNullOrBlank()) {
         return if (first.length > 60) first.take(60) + "…" else first
     }
-    return "Session ${session.sessionId.take(8)}"
+    return "Session ${session.sessionId.substringAfter('~').take(8)}"
 }
 
 /**

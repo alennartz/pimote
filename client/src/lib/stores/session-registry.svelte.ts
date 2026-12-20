@@ -70,7 +70,7 @@ import { followDecision, moveChipOrder, projectChipOrder } from './user-session-
 import type { UserSessionFacts } from './user-session-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
 import type { DownloadNotificationIntent } from '../download-notification-intent.js';
-import { clearSessionDraft, getActiveSessions, getSessionDraft, setSessionDraft } from './persistence.js';
+import { clearSessionDraft, getSessionDraft, setSessionDraft } from './persistence.js';
 import { joinDrafts } from '../rich/interactive/replies.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { isStaticReportUrl } from '../static-report-navigation.js';
@@ -1656,7 +1656,7 @@ export class SessionRegistry {
     if (!session) {
       return;
     }
-    const draft = getSessionDraft(sessionId);
+    const draft = getSessionDraft(sessionId, connection.serverId);
     session.draftText = draft.text;
   }
 
@@ -3512,7 +3512,8 @@ function queueDownloadNotificationIntent(intent: DownloadNotificationIntent): vo
  * intents open only the owning session's inbox; ordinary notifications retain
  * their existing session-switch/adopt behavior.
  */
-export async function routeNotificationIntent(intent: AppNotificationIntent): Promise<void> {
+export async function routeNotificationIntent(source: AppNotificationIntent): Promise<void> {
+  const intent = { ...source, sessionId: connection.publicSessionId(source.sessionId) };
   if (intent.openDownloads === true) {
     const downloadIntent: DownloadNotificationIntent = intent.workspacePath
       ? { sessionId: intent.sessionId, workspacePath: intent.workspacePath, openDownloads: true }
@@ -4052,14 +4053,6 @@ connection.onReconnected = () => {
   }
   sessionRegistry.restoreUserViews();
 };
-
-// Hydrate persisted sessions before first connection
-const persistedSessions = getActiveSessions();
-for (const { sessionId, workspacePath } of persistedSessions) {
-  const workspaceName = workspacePath.split('/').pop() || 'Unknown';
-  sessionRegistry.addSession(sessionId, workspacePath, workspaceName, { restoreDraft: true });
-  connection.addSubscribedSession(sessionId, workspacePath);
-}
 
 // Helper that also makes the session the user's selection
 export function switchToSession(sessionId: string): void {

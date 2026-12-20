@@ -123,7 +123,8 @@ afterEach(() => {
 describe('user_sessions_changed — one-time local mirror clear', () => {
   // Runs alone in this file: the module-level clear flag is one-shot per page.
   it('clears pimote:activeSessions on the first event and never touches it again', () => {
-    localStorage.setItem('pimote:activeSessions', JSON.stringify([local.held]));
+    const remote = { sessionId: 'office~held', workspacePath: '/.pimote/office/repos/held' };
+    localStorage.setItem('pimote:activeSessions', JSON.stringify([local.held, remote]));
 
     const c = new ConnectionStore();
     c.connect();
@@ -131,7 +132,9 @@ describe('user_sessions_changed — one-time local mirror clear', () => {
     ws.readyState = FakeWebSocket.OPEN;
     ws.onopen!();
 
-    ws.onmessage!({ data: JSON.stringify({ type: 'user_sessions_changed', sessions: [server.held], fresh: true }) });
+    ws.onmessage!({ data: JSON.stringify({ type: 'server_capabilities', serverId: 'home', voice: false, tagSnippets: [] }) });
+    ws.onmessage!({ data: JSON.stringify({ type: 'user_sessions_changed', sessions: [], fresh: true }) });
+    expect([...c.subscribedSessions.keys()]).toEqual(['home~held', 'office~held']);
     expect(localStorage.getItem('pimote:activeSessions')).toBeNull();
 
     // A value written after the clear survives the next event: no re-read,

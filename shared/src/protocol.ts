@@ -1056,14 +1056,24 @@ export interface CreateHubCommand extends CommandBase {
   personaText?: string;
 }
 
+export interface RemoteManager {
+  /** Stable origin server ID and its display name. */
+  id: string;
+  name: string;
+  /** Routed path for open_session and list_sessions. */
+  managerRoot: string;
+}
+
 export interface ListWorkspacesResponseData {
   /** Epoch observed while computing this window. */
   epoch: number;
   /** Rows may carry matchedSessionIds?: string[] (session-tier search matches). */
   workspaces: Array<WorkspaceInfo>;
   roots: Array<string>;
-  /** Server-canonical manager persona path, separate from scan roots. */
+  /** Local Manager path, separate from scan roots. */
   managerRoot: string;
+  /** Reachable origins that explicitly share their Manager. */
+  remoteManagers?: Array<RemoteManager>;
   /** Matches under query + includeArchived, over the whole set. */
   total: number;
   /** Token this window was served under (client adopts it). */
@@ -2290,6 +2300,8 @@ export interface WorkspacesChangedEvent {
   /** Created/updated rows, fully populated + session-count enrichment. */
   changed: Array<WorkspaceInfo>;
   removedPaths: Array<string>;
+  /** Refresh the Manager destinations via list_workspaces. */
+  remoteManagersChanged?: boolean;
   /** Monotonic epoch, bumped on every emission. */
   epoch: number;
 }
@@ -2716,6 +2728,8 @@ export interface LoginStepEvent {
  */
 export interface ServerCapabilitiesEvent {
   type: 'server_capabilities';
+  /** Local origin for qualifying legacy session IDs. */
+  serverId?: string;
   /** Voice calling is configured (speechmux signalling + LLM WS URLs). */
   voice: boolean;
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */

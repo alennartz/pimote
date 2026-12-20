@@ -7,6 +7,7 @@
   import Grid from '@lucide/svelte/icons/layout-grid';
   import Layers from '@lucide/svelte/icons/layers';
   import Search from '@lucide/svelte/icons/search';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
   import Terminal from '@lucide/svelte/icons/terminal';
   import X from '@lucide/svelte/icons/x';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -16,6 +17,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import type { LauncherContextRow, LauncherSessionHit } from '@pimote/shared';
   import { groupColor } from './rotation-view.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
@@ -59,7 +61,7 @@
   let input: HTMLInputElement | undefined = $state();
   let list: HTMLDivElement | undefined = $state();
   const apps = $derived(open && serverCapabilities.apps && snapshot.query.category === 'all' ? matchingApps(appsStore.apps, snapshot.query.term) : []);
-  const hits = $derived(launcherResults(snapshot, mode, apps));
+  const hits = $derived(launcherResults(snapshot, mode, apps, connection.managers));
   // Arrow presses during a search wrap against the incoming list, not the loading state.
   const selected = $derived(hits.length ? ((cursor % hits.length) + hits.length) % hits.length : 0);
   const global = $derived(mode === 'global');
@@ -68,6 +70,13 @@
 
   onDestroy(() => controller.dispose());
   onMount(() => onRotationLauncherRequest(launch));
+  onMount(() =>
+    connection.onEvent((event) => {
+      if (!open || event.type !== 'workspaces_changed' || !event.remoteManagersChanged) return;
+      if (workspace?.kind === 'manager') workspace = undefined;
+      controller.open(query, mode, archived);
+    }),
+  );
   createHotkey(
     'Mod+K',
     () => {
@@ -195,6 +204,9 @@
     if (busy) return;
     cursor = index;
     switch (hit.kind) {
+      case 'manager':
+        start(hit.manager.managerRoot);
+        break;
       case 'primary':
         if (mode === 'task') launch({ view: 'create', primary: hit.workspace.path });
         else start(hit.workspace.path);
@@ -237,7 +249,12 @@
       if (snapshot.loading || hits.length) cursor = (snapshot.loading ? cursor : selected) + (event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {
       if (hit && !snapshot.loading && !event.repeat) activate(hit, selected);
-    } else if (event.key === 'ArrowRight' && canChooseAction && (selected > 0 || input?.selectionStart === query.length) && (hit?.kind === 'primary' || hit?.kind === 'task')) {
+    } else if (
+      event.key === 'ArrowRight' &&
+      canChooseAction &&
+      (selected > 0 || input?.selectionStart === query.length) &&
+      (hit?.kind === 'primary' || hit?.kind === 'task' || hit?.kind === 'manager')
+    ) {
       showActions(hit, selected);
     } else return;
     event.preventDefault();
@@ -357,6 +374,7 @@
                 {:else}
                   <WorkspaceNatureIcon kind={hit.session.workspace ? workspaceIconKind(hit.session.workspace) : 'repository'} class={color} />
                 {/if}
+              {:else if hit.kind === 'manager'}<Sparkles class="text-muted-foreground" />
               {:else if hit.kind === 'primary'}<WorkspaceNatureIcon kind={workspaceIconKind(hit.workspace)} class="text-muted-foreground" />
               {:else if hit.kind === 'task'}<Layers class="text-muted-foreground" />
               {:else if hit.kind === 'archived'}<Archive class="text-muted-foreground" />
@@ -381,7 +399,7 @@
                   {formatForDisplay(hit.command.shortcut as RegisterableHotkey)}
                 </span>{/if}
             </button>
-            {#if canChooseAction && (hit.kind === 'primary' || hit.kind === 'task')}
+            {#if canChooseAction && (hit.kind === 'primary' || hit.kind === 'task' || hit.kind === 'manager')}
               <button
                 type="button"
                 class="text-muted-foreground hover:text-foreground flex min-h-9 items-center gap-0.5 rounded-lg px-2 text-xs max-md:min-h-11"

@@ -152,6 +152,7 @@ describe('PushNotificationService', () => {
         sender,
         store,
         profiles((user, sessionId) => user === sessionId),
+        'b75edf47-cadd-4fc6-a599-56a06d4c1d6c',
       );
       await service.initialize();
       await service.addSubscription('alice', device);
@@ -163,6 +164,7 @@ describe('PushNotificationService', () => {
       expect(sender.calls).toHaveLength(0);
       await service.notify({ ...notification, sessionId: 'bob' });
       expect(sender.calls.map(({ subscription }) => subscription.endpoint)).toEqual([device.endpoint]);
+      expect(JSON.parse(sender.calls[0].payload)).toMatchObject({ sessionId: 'b75edf47-cadd-4fc6-a599-56a06d4c1d6c~bob' });
     });
 
     it('notify() sends push to all subscriptions of a linked user', async () => {

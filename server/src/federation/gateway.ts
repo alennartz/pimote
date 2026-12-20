@@ -49,6 +49,7 @@ export class Gateway {
       this.request,
       origins,
       catalogReader((origin, query) => this.read(origin, query)),
+      (origin) => topology.managerName(origin),
     );
     this.profile = new Profile(this.send, this.request, origins, store, user, autoAdvance);
     this.unsubscribe = topology.onChange(this.reconcile);
@@ -89,7 +90,7 @@ export class Gateway {
         route,
         this.topology,
         this.control,
-        { origin, clientId: this.peerClientId, user: this.user, invites: this.invites, resume },
+        { origin, clientId: this.peerClientId, user: this.user, invites: this.invites, resume, shareManager: this.topology.sharesManager(origin) },
         (event) => this.receive(origin, event),
         () => {
           if (this.peers.get(origin) !== peer) {

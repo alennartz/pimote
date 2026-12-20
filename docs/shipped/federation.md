@@ -8,7 +8,7 @@ Only pair machines and users you fully trust. Sharing includes running commands 
 
 ## Pair a laptop with a VPS
 
-1. Use matching Pimote builds. Create `federation.json` containing `{}` beside `config.json` on each machine (`$XDG_CONFIG_HOME/pimote`, normally `~/.config/pimote`). Restart each server. Open **Settings → Federation** on each and copy its local ID. It is also in `$XDG_STATE_HOME/pimote/federation-id` (normally `~/.local/state/pimote/federation-id`). Keep this ID across restarts and never copy it to another server.
+1. Use matching Pimote builds. Upgrade both ends together; the current federation control protocol is v4. Create `federation.json` containing `{}` beside `config.json` on each machine (`$XDG_CONFIG_HOME/pimote`, normally `~/.config/pimote`). Restart each server. Open **Settings → Federation** on each and copy its local ID. It is also in `$XDG_STATE_HOME/pimote/federation-id` (normally `~/.local/state/pimote/federation-id`). Keep this ID across restarts and never copy it to another server.
 2. Generate a separate random secret for each pair, for example with `openssl rand -hex 32`. Set the same value in `LAPTOP_VPS_TOKEN` in both server process environments. Never use an ID as a secret.
 3. Replace the example IDs below with the actual IDs. Here the VPS is `11111111-1111-4111-8111-111111111111` and the laptop is `22222222-2222-4222-8222-222222222222`.
 
@@ -52,15 +52,17 @@ To share **both ways**, also set `"import": true` on the laptop’s VPS entry an
 
 ## Choose what can travel over each link
 
-Each `peers` entry describes a direct neighbour. Its `id` and `token` are required. `name` is a local display label. With just an ID and token, neither machine gets access.
+Each `peers` entry describes a direct neighbour. Its `id` and `token` are required. `name` is a local display label. With just an ID and token, neither machine can browse or open the other’s work. Both can **send messages to known open session IDs** by default. Add `"allowMessages": false` to refuse incoming agent messages from a peer.
 
-| Setting        | Effect on this server                                                                                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url`          | Open and maintain a connection to this HTTP(S) origin, without a path. Omit to wait for the peer. Exactly one side needs a URL.               |
-| `import`       | `true` includes the peer’s offered origins in this server’s effective context. Defaults to `false`.                                           |
-| `share`        | `"none"` (default) offers nothing. `"local"` offers this server only. `"everything"` also offers imported origins that permit onward sharing. |
-| `allowReshare` | Allow this peer to pass on what you offer. Defaults to `false`, even with `"share": "everything"`.                                            |
-| `headers`      | Optional reverse-proxy credentials for the server opening the connection. They are not passed on to other peers.                              |
+| Setting         | Effect on this server                                                                                                                         |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`           | Open and maintain a connection to this HTTP(S) origin, without a path. Omit to wait for the peer. Exactly one side needs a URL.               |
+| `import`        | `true` includes the peer’s offered origins in this server’s effective context. Defaults to `false`.                                           |
+| `share`         | `"none"` (default) offers nothing. `"local"` offers this server only. `"everything"` also offers imported origins that permit onward sharing. |
+| `allowReshare`  | Allow this peer to pass on what you offer. Defaults to `false`, even with `"share": "everything"`.                                            |
+| `shareManager`  | Include Manager conversations and delegation in what you share. Requires `share` set to `"local"` or `"everything"`. Defaults to `false`.     |
+| `allowMessages` | Accept messages to known open root sessions, including Manager sessions. Defaults to `true`, even without sharing.                            |
+| `headers`       | Optional reverse-proxy credentials for the server opening the connection. They are not passed on to other peers.                              |
 
 For a **chain** where Home should use Laptop through VPS:
 
@@ -68,13 +70,29 @@ For a **chain** where Home should use Laptop through VPS:
 - VPS imports from Laptop and shares `everything` with Home.
 - Home imports from VPS. It sees both VPS and Laptop. If Laptop leaves `allowReshare` off, Home sees VPS only.
 
-For another hop, VPS must also allow Home to reshare. Every relay checks the full path and its own sharing rules. Enabling `everything` includes future eligible origins too. There are no per-resource permissions.
+For another hop, VPS must also allow Home to reshare. Every relay checks the full path and its own sharing rules. Enabling `everything` includes future eligible origins too. You cannot select individual projects or sessions.
+
+## Share Manager access
+
+**Ask Manager** always starts on the server you’re connected to. To also make the laptop Manager available from the VPS, add `"shareManager": true` beside `"share": "local"` on the laptop’s VPS entry above. Restart the laptop server. The VPS does not have to share its own Manager.
+
+- Search for **Manager** in the launcher on the VPS to start a conversation directly on the laptop, or open one of its previous Manager conversations.
+- Ask the VPS Manager to delegate a request to the laptop. Only Manager sessions can list remote Managers and target one with `pimote_ask_manager`. The laptop runs the new session with its own tools, instructions and memory.
+- For Home to reach the laptop Manager through the VPS in the chain above, turn on `shareManager` on both the Laptop → VPS and VPS → Home offers. Each link must permit Manager access along the active route. If a fallback route doesn't, ordinary work remains available but Manager access goes away.
+
+Without Manager sharing, Pimote omits that Manager from remote search, rotation and session access. This is not a sandbox: paired deployments with workspace access are trusted to run commands, read files and operate agents on the machine.
+
+## Send messages without sharing sessions
+
+A root agent can use `pimote_send_message` with a known session ID without being able to list, read or open the target. A message **starts a turn or steers an active agent**. This applies to existing Manager sessions too, even when `shareManager` is off. If you don't want this, set `allowMessages` to `false` on the receiving server for that peer. This does not disable direct interaction with sessions you've explicitly shared.
+
+For example, a laptop Manager can reply to a VPS Manager while the VPS shares no workspaces. Disabling incoming messages on the VPS blocks the reply, not the original delegation. For a relayed reply, the destination must allow onward sharing (`allowReshare`), the relay must offer `everything` to the sender, and each hop must allow messages. An origin may allow onward messaging even with `share: "none"`. No message opens a closed session.
 
 ## Users and sessions
 
 The origin maps the **first server the user connected to** and the original username to a local profile. Intermediate servers do not rename the user. For the chain above, put Home’s ID in Laptop’s `users` map even though Laptop connects only to VPS. Use `{"default":"default"}` for the default profile on both machines. Unmapped names get separate stable identities derived from the requesting server’s ID and username. A mapping is not an access policy.
 
-Open membership, participation, locks and parking live at the origin. The server you connect to keeps combined order and selection in `federation-profiles.json` and supplies rotation preferences. Remote paths and session IDs carry their origin UUID. `/.pimote/<uuid>/…` paths are client addresses, not local directories.
+Open membership, participation, locks and parking live at the origin. The server you connect to keeps combined order and selection in `federation-profiles.json` and supplies rotation preferences. A session ID is always `<origin-server-uuid>~<session-id>`, even on the origin itself and with federation disabled. Copy the full ID unchanged between machines. Existing bare IDs in local bookmarks still refer to local sessions. Preserve `federation-id` when moving the installation. Remote paths carry their origin UUID. `/.pimote/<uuid>/…` paths are client addresses, not local directories.
 
 ## Routes, outages and diagnosis
 
@@ -83,7 +101,7 @@ Open **Settings → Federation** and choose **Refresh** to inspect peer connecti
 - Rings, mutual sharing and redundant links are supported. Pimote discards individual paths that loop or repeat a server. A path can contain up to 128 servers. An origin contributes once, even if multiple peers offer it.
 - Shortest eligible paths win, with server IDs breaking ties. If the active path disappears, Pimote switches to an available alternative and resynchronizes live session observers. Once on a fallback it keeps that path when an equally short link returns, to avoid interrupting work again.
 - Without a route, the origin’s rows leave the live view until it returns. **Commands in flight are never replayed.** If the connection dropped after you sent a command, check the session before retrying. A browser stream or download may need to be reopened.
-- If a peer is offline, check the IDs, tokens and which side has a URL. Check that the proxy allows WebSocket upgrades on `/_federation/control/v3`. The dialer retries after two seconds by default (`retryMs` at the top level). An online peer with no visible origins may need `import` here or `share` there.
+- If a peer is offline, check the IDs, tokens and which side has a URL. Check that the proxy allows WebSocket upgrades on `/_federation/control/v4`. The dialer retries after two seconds by default (`retryMs` at the top level). An online peer with no visible origins may need `import` here or `share` there.
 
 All federation traffic, including session interaction, browser video and input, images, reports and downloads, runs over the peer connection. Do not expose a separate tunnel endpoint. Use relative asset links in reports. Apps, voice, global settings and provider logins stay local. Hubs, task checkouts and parking dependencies cannot span servers.
 

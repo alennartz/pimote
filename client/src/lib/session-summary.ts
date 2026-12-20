@@ -1,3 +1,8 @@
+export function shortSessionId(sessionId: string): string {
+  const start = sessionId.indexOf('~') + 1;
+  return sessionId.slice(start, start + 8);
+}
+
 export interface SessionSummarySource {
   extensionTitle?: string | null;
   sessionName?: string | null;

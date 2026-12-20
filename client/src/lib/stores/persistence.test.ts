@@ -211,6 +211,14 @@ describe('Persistence — Session drafts', () => {
     expect(getSessionDraft('s1')).toEqual({ text: '' });
   });
 
+  it('restores a legacy draft only for the local origin and does not resurrect it after sending', () => {
+    setSessionDraft('same', { text: 'unsent' });
+    expect(getSessionDraft('office~same', 'home').text).toBe('');
+    expect(getSessionDraft('home~same', 'home').text).toBe('unsent');
+    clearSessionDraft('home~same');
+    expect(getSessionDraft('home~same', 'home').text).toBe('');
+  });
+
   it('clears one session draft without touching another', () => {
     setSessionDraft('s1', { text: 'first' });
     setSessionDraft('s2', { text: 'second' });

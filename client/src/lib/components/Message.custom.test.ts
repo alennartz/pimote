@@ -52,6 +52,23 @@ describe('custom messages', () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('sender-123'));
   });
 
+  it('uses the session portion of a qualified ID as the fallback sender name but links to the whole ID', async () => {
+    const target = document.createElement('div');
+    const message: PimoteAgentMessage = {
+      role: 'custom',
+      customType: 'pimote:session-message',
+      content: [
+        { type: 'text', text: 'Message from agent session' },
+        { type: 'text', text: 'Hello' },
+      ],
+      details: { sessionId: 'office-id~12345678-rest', workspacePath: '/project' },
+    };
+    const component = mount(Message, { target, props: { message } });
+    destroy = () => unmount(component);
+    await tick();
+    expect(target.querySelector('a[href="/sessions/office-id~12345678-rest"]')?.textContent).toContain('Session 12345678');
+  });
+
   it('lets the header hide and restore a short body', async () => {
     const target = document.createElement('div');
     const component = mount(Message, {

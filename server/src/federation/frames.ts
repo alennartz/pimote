@@ -1,5 +1,12 @@
 import type {
+  AppInfo,
   ChangeHistoryData,
+  LauncherSessionHit,
+  RotationArchive,
+  RotationPark,
+  TaskIndexRow,
+  TaskSession,
+  WorkspaceInfo,
   GetChangeHistoryResponseData,
   OpenSessionResponseData,
   PimoteAgentMessage,
@@ -11,7 +18,9 @@ import type {
   SubagentResurrectResponseData,
   TranscriptWindow,
 } from '../../../shared/dist/index.js';
-import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
+import type { Projection } from './identity.js';
+import { localSessionId, originOf, qualifyId, qualifyPath, remoteOrigin, unqualify } from './identity.js';
+import { isRotationSnapshot } from './profile.js';
 import { projectBlock, projectCall, projectCard, projectChat, projectMessage, projectSnapshotContent, projectWindow } from './session-content.js';
 import { surfaceUrl } from './surfaces.js';
 import type { Reply } from './wire.js';
@@ -40,24 +49,9 @@ export function toOrigin(origin: string, command: PimoteCommand): PimoteCommand 
   if (!origin) {
     return command;
   }
-  const native = { ...command };
-  if (native.sessionId) {
-    native.sessionId = unqualify(origin, native.sessionId);
-  }
+  const native = mapSessionIds(command, (value) => localSessionId(origin, value));
   if ('workspacePath' in native && native.workspacePath) {
     native.workspacePath = unqualify(origin, native.workspacePath);
-  }
-  if ('sessionIds' in native) {
-    native.sessionIds = native.sessionIds.map((id) => unqualify(origin, id));
-  }
-  if ('childSessionId' in native && native.childSessionId) {
-    native.childSessionId = unqualify(origin, native.childSessionId);
-  }
-  if ('expectedSessionId' in native) {
-    native.expectedSessionId = unqualify(origin, native.expectedSessionId);
-  }
-  if (native.type === 'subagent_resurrect') {
-    native.savedSessionId = unqualify(origin, native.savedSessionId);
   }
   if (native.type === 'file_get' || native.type === 'file_put') {
     native.path = unqualify(origin, native.path);
@@ -65,11 +59,84 @@ export function toOrigin(origin: string, command: PimoteCommand): PimoteCommand 
   return native;
 }
 
-function session<T extends { sessionId: string; cwd?: string }>(origin: string, row: T): T {
+function mapSessionIds(command: PimoteCommand, id: (value: string) => string): PimoteCommand {
+  const native = { ...command };
+  if (native.sessionId) {
+    native.sessionId = id(native.sessionId);
+  }
+  if ('sessionIds' in native) {
+    native.sessionIds = native.sessionIds.map(id);
+  }
+  if ('childSessionId' in native && native.childSessionId) {
+    native.childSessionId = id(native.childSessionId);
+  }
+  if ('expectedSessionId' in native) {
+    native.expectedSessionId = id(native.expectedSessionId);
+  }
+  if (native.type === 'subagent_resurrect') {
+    native.savedSessionId = id(native.savedSessionId);
+  }
+  return native;
+}
+
+function mapPark<T extends RotationPark | undefined | null>(park: T, id: (value: string) => string): T {
+  return park && 'sessionIds' in park ? { ...park, sessionIds: park.sessionIds.map(id) } : park;
+}
+
+/** Normalize the local half of a possibly mixed command before gateway routing. */
+export function fromClient(serverId: string, command: PimoteCommand, federated: boolean): PimoteCommand {
+  const id = (value: string) => {
+    const origin = originOf(value);
+    return federated && origin && origin !== serverId ? value : localSessionId(serverId, value);
+  };
+  const native = mapSessionIds(command, id);
+  switch (native.type) {
+    case 'reorder_sessions':
+      native.order = native.order.map(id);
+      break;
+    case 'rotation_action': {
+      const { action } = native;
+      if ('sessionId' in action) {
+        native.action = action.op === 'park' ? { ...action, sessionId: id(action.sessionId), park: mapPark(action.park, id) } : { ...action, sessionId: id(action.sessionId) };
+      }
+      break;
+    }
+    case 'search_launcher':
+      if (native.context) {
+        native.context = native.context.map((row) => ({ ...row, sessionId: id(row.sessionId) }));
+      }
+      break;
+    case 'task_workspace':
+      if (native.request.op === 'transcript') {
+        native.request = { ...native.request, sessionId: id(native.request.sessionId) };
+      }
+      break;
+    default:
+      break;
+  }
+  return native;
+}
+
+function workspace(origin: Projection, row: WorkspaceInfo): WorkspaceInfo {
+  if (typeof origin === 'string') {
+    return qualifyWorkspace(origin, row);
+  }
+  return row.matchedSessionIds ? { ...row, matchedSessionIds: row.matchedSessionIds.map((id) => qualifyId(origin, id)) } : row;
+}
+
+function app(origin: Projection, row: AppInfo): AppInfo {
+  return row.createdBySessionId ? { ...row, createdBySessionId: qualifyId(origin, row.createdBySessionId) } : row;
+}
+
+function archives(origin: Projection, rows: Array<RotationArchive>) {
+  return rows.map((row) => ({ ...row, sessionIds: row.sessionIds.map((id) => qualifyId(origin, id)) }));
+}
+
+function session<T extends { sessionId: string; cwd?: string }>(origin: Projection, row: T): T {
   return { ...row, sessionId: qualifyId(origin, row.sessionId), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
 }
 
-export function fromOrigin(origin: string, event: PimoteEvent, clientId: string, peerClientId: string): PimoteEvent {
+export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = '', peerClientId = ''): PimoteEvent {
   if (!origin) {
     return event;
   }
@@ -85,6 +152,24 @@ export function fromOrigin(origin: string, event: PimoteEvent, clientId: string,
         return { ...frame, events: frame.events.map((item) => project(item)) };
       case 'buffered_events':
         return { ...frame, events: frame.events.map((item) => project(item)) };
+      case 'user_sessions_changed':
+        return {
+          ...frame,
+          sessions: frame.sessions.map((row) => session(origin, row)),
+          views: frame.views.map((row) => ({ ...session(origin, row), rootSessionId: id(row.rootSessionId) })),
+          order: frame.order.map(id),
+          selectedSessionId: frame.selectedSessionId && id(frame.selectedSessionId),
+        };
+      case 'server_capabilities':
+        return typeof origin === 'string' ? frame : { ...frame, serverId: origin.localId };
+      case 'notification_state':
+        return { ...frame, pending: frame.pending.map((row) => session(origin, row)) };
+      case 'apps_changed':
+        return { ...frame, apps: frame.apps.map((row) => app(origin, row)) };
+      case 'workspaces_changed':
+        return { ...frame, changed: frame.changed.map((row) => workspace(origin, row)) };
+      case 'rotation_archives':
+        return { ...frame, archives: archives(origin, frame.archives) };
       case 'rotation_restore':
       case 'rotation_advance':
         return { ...frame, sourceId: id(frame.sourceId) };
@@ -93,9 +178,9 @@ export function fromOrigin(origin: string, event: PimoteEvent, clientId: string,
         return retry ? { ...frame, retry: { ...retry, action: { ...retry.action, sessionId: id(retry.action.sessionId) } } } : frame;
       }
       case 'session_opened':
-        return { ...frame, workspace: qualifyWorkspace(origin, frame.workspace) };
+        return { ...frame, workspace: workspace(origin, frame.workspace) };
       case 'session_replaced':
-        return { ...frame, oldSessionId: id(frame.oldSessionId), newSessionId: id(frame.newSessionId), workspace: qualifyWorkspace(origin, frame.workspace) };
+        return { ...frame, oldSessionId: id(frame.oldSessionId), newSessionId: id(frame.newSessionId), workspace: workspace(origin, frame.workspace) };
       case 'session_state_changed':
         return { ...frame, workspacePath: path(frame.workspacePath), connectedClientId: frame.connectedClientId === peerClientId ? clientId : frame.connectedClientId };
       case 'session_invitation':
@@ -134,17 +219,17 @@ export function fromOrigin(origin: string, event: PimoteEvent, clientId: string,
       case 'message_end':
         return { ...frame, message: projectMessage(origin, frame.message), toolCallPresentation: frame.toolCallPresentation && projectCard(origin, frame.toolCallPresentation) };
       case 'message_update':
-        return frame.content.type === 'tool_call' ? frame : { ...frame, content: { ...frame.content, text: surfaceUrl(origin, 'text', frame.content.text) } };
+        return frame.content.type === 'tool_call' ? frame : { ...frame, content: { ...frame.content, text: surfaceUrl(remoteOrigin(origin), 'text', frame.content.text) } };
       case 'presentation_update':
         return frame.presentation ? { ...frame, presentation: projectCard(origin, frame.presentation) } : frame;
       case 'codemode_call_update':
         return { ...frame, call: projectCall(origin, frame.call) };
       case 'panel_update':
-        return { ...frame, cards: frame.cards.map((card) => (card.href ? { ...card, href: surfaceUrl(origin, 'href', card.href) } : card)) };
+        return { ...frame, cards: frame.cards.map((card) => (card.href ? { ...card, href: surfaceUrl(remoteOrigin(origin), 'href', card.href) } : card)) };
       case 'download_update':
-        return { ...frame, downloads: frame.downloads.map((item) => ({ ...item, href: surfaceUrl(origin, 'href', item.href) })) };
+        return { ...frame, downloads: frame.downloads.map((item) => ({ ...item, href: surfaceUrl(remoteOrigin(origin), 'href', item.href) })) };
       case 'pimote_navigate':
-        return { ...frame, url: surfaceUrl(origin, 'url', frame.url) };
+        return { ...frame, url: surfaceUrl(remoteOrigin(origin), 'url', frame.url) };
       default:
         return frame;
     }
@@ -188,13 +273,51 @@ function sessions(value: unknown): value is Array<SessionInfo> {
   return Array.isArray(value) && value.every((row: unknown) => object(row) && 'id' in row && typeof row.id === 'string');
 }
 
-function projectData(origin: string, type: PimoteCommand['type'], data: unknown) {
+export function projectData(origin: Projection, type: PimoteCommand['type'], data: unknown) {
   if (!object(data)) {
     return data;
   }
   const id = (value: string) => qualifyId(origin, value);
   const path = (value: string) => qualifyPath(origin, value);
   switch (type) {
+    case 'get_rotation':
+      return isRotationSnapshot(data)
+        ? { ...data, rows: data.rows.map((row) => ({ ...session(origin, row), park: mapPark(row.park, id) })), archives: archives(origin, data.archives) }
+        : data;
+    case 'list_workspaces':
+    case 'search_launcher':
+      return {
+        ...data,
+        ...('workspaces' in data && Array.isArray(data.workspaces) && { workspaces: data.workspaces.map((row: WorkspaceInfo) => workspace(origin, row)) }),
+        ...('sessions' in data && Array.isArray(data.sessions) && { sessions: data.sessions.map((row: LauncherSessionHit) => session(origin, row)) }),
+      };
+    case 'task_workspace': {
+      if (typeof origin === 'string') {
+        return data;
+      }
+      const taskSession = (row: TaskSession) => ({ ...row, id: id(row.id) });
+      if ('tasks' in data && Array.isArray(data.tasks)) {
+        return { ...data, tasks: data.tasks.map((task: { sessions: Array<TaskSession> }) => ({ ...task, sessions: task.sessions.map(taskSession) })) };
+      }
+      if ('index' in data && object(data.index) && 'rows' in data.index && Array.isArray(data.index.rows)) {
+        const rows = data.index.rows.map((row: TaskIndexRow) => ({
+          ...row,
+          matchedSessionIds: row.matchedSessionIds?.map(id),
+          matchedSessions: row.matchedSessions?.map(taskSession),
+        }));
+        return { ...data, index: { ...data.index, rows } };
+      }
+      return data;
+    }
+    case 'list_apps':
+      return 'apps' in data && Array.isArray(data.apps) ? { ...data, apps: data.apps.map((row: AppInfo) => app(origin, row)) } : data;
+    case 'register_app':
+    case 'update_app':
+      return 'app' in data && object(data.app) && 'createdBySessionId' in data.app && typeof data.app.createdBySessionId === 'string'
+        ? { ...data, app: { ...data.app, createdBySessionId: id(data.app.createdBySessionId) } }
+        : data;
+    case 'call_bind':
+      return sessionRef(data) ? session(origin, data) : data;
     case 'open_session':
     case 'takeover_workspace':
     case 'fork':
@@ -205,12 +328,12 @@ function projectData(origin: string, type: PimoteCommand['type'], data: unknown)
       if (!opened(data)) {
         return data;
       }
-      const { workspacePath, workspace, initialSnapshot } = data;
+      const { workspacePath, initialSnapshot } = data;
       return {
         ...data,
         sessionId: id(data.sessionId),
         workspacePath: workspacePath && path(workspacePath),
-        workspace: workspace && qualifyWorkspace(origin, workspace),
+        workspace: data.workspace && workspace(origin, data.workspace),
         initialSnapshot: initialSnapshot && {
           ...projectSnapshotContent(origin, initialSnapshot),
           sessionId: id(initialSnapshot.sessionId),

@@ -4,6 +4,7 @@ import type { RotationAction, RotationRow } from '../../../shared/dist/index.js'
 import { archivePark, isRotationAction } from '../../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from '../concurrency.js';
 import { toolObject } from '../tool-parameters.js';
+import { localSessionId, qualifyId } from '../federation/identity.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { rowResult } from './row-result.js';
@@ -52,20 +53,23 @@ async function forUser(queue: Queue, user: string, signal: AbortSignal | undefin
 export function queueBatch(
   tool: string,
   queue: Queue,
-  user: string,
-  ids: Array<string>,
+  serverId: string,
+  params: { username: string; sessionIds: Array<string>; afterSessionIds?: Array<string> },
   signal: AbortSignal | undefined,
-  change: (id: string) => Promise<{ outcome: string; archiveId?: string }>,
+  change: (id: string, afterSessionIds: Array<string>) => Promise<{ outcome: string; archiveId?: string }>,
 ) {
-  return forUser(queue, user, signal, async () => {
+  return forUser(queue, params.username, signal, async () => {
+    const ids = params.sessionIds.map((id) => localSessionId(serverId, id));
+    const after = (params.afterSessionIds ?? []).map((id) => localSessionId(serverId, id));
     const results = [];
     for (const id of new Set(ids)) {
       signal?.throwIfAborted();
+      const sessionId = qualifyId(serverId, id);
       try {
-        results.push({ sessionId: id, ...(await change(id)) });
+        results.push({ sessionId, ...(await change(id, after)) });
       } catch (error) {
         signal?.throwIfAborted();
-        results.push({ sessionId: id, outcome: 'error', error: error instanceof Error ? error.message : String(error) });
+        results.push({ sessionId, outcome: 'error', error: error instanceof Error ? error.message : String(error) });
       }
     }
     const response = await rowResult(tool, 'results', results, signal);
@@ -95,7 +99,7 @@ function group(item: RotationRow) {
   return item.park ? 2 : item.phase === 'working' ? 1 : 0;
 }
 
-async function getRotation(queue: Queue, sessions: SessionManagerPort, user: string, signal?: AbortSignal) {
+async function getRotation(queue: Queue, sessions: SessionManagerPort, serverId: string, user: string, signal?: AbortSignal) {
   const read = queue.rotation.snapshot(user);
   const snapshot = await (signal ? raceSignal(read, signal) : read);
   const names = await sessionNames(sessions, snapshot.rows, signal);
@@ -104,12 +108,12 @@ async function getRotation(queue: Queue, sessions: SessionManagerPort, user: str
     .map(({ sessionId: id, workspacePath, phase, since, park, locked, followUp, task }) => {
       const archive = snapshot.archives.find((item) => item.sessionIds.includes(id));
       return {
-        sessionId: id,
+        sessionId: qualifyId(serverId, id),
         name: names.get(id),
         workspacePath,
         phase,
         since,
-        park,
+        park: park && 'sessionIds' in park ? { ...park, sessionIds: park.sessionIds.map((dependency) => qualifyId(serverId, dependency)) } : park,
         locked: !!locked,
         followUp,
         task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone, taskGoalComplete: task.taskGoalComplete },
@@ -119,7 +123,7 @@ async function getRotation(queue: Queue, sessions: SessionManagerPort, user: str
   return rowResult('pimote_get_rotation', 'rows', rows, signal, { username: user, autoAdvance: snapshot.autoAdvance, delaySeconds: snapshot.delaySeconds });
 }
 
-export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: ManagerToolContext) {
+export function registerRotationTools(pi: ExtensionAPI, { queue, sessions, serverId = '' }: ManagerToolContext) {
   if (!queue) {
     return;
   }
@@ -149,7 +153,7 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
     annotations: { readOnlyHint: true },
     parameters: toolObject({ username }),
     outputSchema: obj({ username, autoAdvance: bool(), delaySeconds: opt(int()), rows: arr(row) }),
-    execute: (_id, params, signal) => forUser(queue, params.username, signal, () => getRotation(queue, sessions, params.username, signal)),
+    execute: (_id, params, signal) => forUser(queue, params.username, signal, () => getRotation(queue, sessions, serverId, params.username, signal)),
   });
   pi.registerTool({
     ...mutation,
@@ -161,7 +165,7 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
     parameters: toolObject(batch),
     outputSchema: batchOutput,
     execute: (_id, params, signal) =>
-      queueBatch('pimote_close_sessions', queue, params.username, params.sessionIds, signal, async (id) => ({
+      queueBatch('pimote_close_sessions', queue, serverId, params, signal, async (id) => ({
         outcome: (await queue.close(params.username, id)) ? 'closed' : 'not_open',
       })),
   });
@@ -180,12 +184,12 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
     }),
     outputSchema: batchOutput,
     execute: async (_id, params, signal) => {
-      const after = archivePark(params.afterSessionIds ?? [], params.afterTaskIds ?? []);
-      if (after && params.until !== undefined) {
+      if ((params.afterSessionIds?.length || params.afterTaskIds?.length) && params.until !== undefined) {
         return errorToolResult('Choose a deadline or archive dependencies, not both.');
       }
-      const park = after ?? (params.until === undefined ? { kind: 'manual' as const } : { kind: 'until' as const, at: params.until });
-      return queueBatch('pimote_park_sessions', queue, params.username, params.sessionIds, signal, async (id) => {
+      return queueBatch('pimote_park_sessions', queue, serverId, params, signal, async (id, afterSessionIds) => {
+        const park =
+          archivePark(afterSessionIds, params.afterTaskIds ?? []) ?? (params.until === undefined ? { kind: 'manual' as const } : { kind: 'until' as const, at: params.until });
         const action: RotationAction = { op: 'park', sessionId: id, park };
         if (!isRotationAction(action)) {
           throw new Error('Invalid parking options.');
@@ -204,7 +208,7 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
     parameters: toolObject(batch),
     outputSchema: batchOutput,
     execute: (_id, params, signal) =>
-      queueBatch('pimote_unpark_sessions', queue, params.username, params.sessionIds, signal, async (id) => {
+      queueBatch('pimote_unpark_sessions', queue, serverId, params, signal, async (id) => {
         await rotation.action(params.username, { op: 'park', sessionId: id, park: null });
         return { outcome: 'unparked' };
       }),
@@ -219,9 +223,9 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
     outputSchema: obj({ sessionId, locked: bool() }),
     execute: (_id, params, signal) =>
       forUser(queue, params.username, signal, async () => {
-        const { sessionId, locked } = params;
-        await rotation.action(params.username, { op: 'lock', sessionId, locked });
-        return jsonToolResult({ sessionId, locked });
+        const sessionId = localSessionId(serverId, params.sessionId);
+        await rotation.action(params.username, { op: 'lock', sessionId, locked: params.locked });
+        return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), locked: params.locked });
       }),
   });
   pi.registerTool({
@@ -237,7 +241,8 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions }: Man
         if (!params.message.trim()) {
           throw new Error('Provide a nonblank follow-up message.');
         }
-        return jsonToolResult({ sessionId: await rotation.scheduleFollowUp(params.username, params.sessionId, params.message) });
+        const sessionId = await rotation.scheduleFollowUp(params.username, localSessionId(serverId, params.sessionId), params.message);
+        return jsonToolResult({ sessionId: qualifyId(serverId, sessionId) });
       }),
   });
 }

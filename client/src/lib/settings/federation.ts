@@ -9,6 +9,8 @@ export interface FederationStatus {
     online: boolean;
     share: 'none' | 'local' | 'everything';
     allowReshare: boolean;
+    shareManager?: boolean;
+    allowMessages?: boolean;
     import: boolean;
   }>;
   origins: Array<{ id: string; path: Array<string> | null; alternatives: Array<Array<string>> }>;
@@ -43,6 +45,8 @@ function isStatus(data: unknown): data is FederationStatus {
         (peer.share === 'none' || peer.share === 'local' || peer.share === 'everything') &&
         'allowReshare' in peer &&
         typeof peer.allowReshare === 'boolean' &&
+        (!('shareManager' in peer) || typeof peer.shareManager === 'boolean') &&
+        (!('allowMessages' in peer) || typeof peer.allowMessages === 'boolean') &&
         'import' in peer &&
         typeof peer.import === 'boolean',
     ) &&

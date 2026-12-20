@@ -11,13 +11,29 @@ export const watchSchema = T.Object(
     clientId: T.String(),
     user: T.String(),
     invites: T.Boolean(),
+    shareManager: T.Optional(T.Boolean()),
     path: T.Array(T.String(), { minItems: 2, maxItems: 128 }),
     resume: T.Array(T.Object({ sessionId: T.String(), windowed: T.Boolean() })),
   },
   { additionalProperties: false },
 );
 export type Watch = Static<typeof watchSchema>;
-export type Query = { watch: string; read: Read };
+const text = T.String({ minLength: 1 });
+const sender = T.Object({ sessionId: text, sessionName: T.Optional(T.String()), workspacePath: text }, { additionalProperties: false });
+export const dispatchSchema = T.Object(
+  {
+    id: text,
+    path: T.Array(text, { minItems: 2, maxItems: 128 }),
+    dispatch: T.Union([
+      T.Object({ type: T.Literal('sendMessage'), sessionId: text, sender, message: text }, { additionalProperties: false }),
+      T.Object({ type: T.Literal('askManager'), sender, message: text }, { additionalProperties: false }),
+    ]),
+  },
+  { additionalProperties: false },
+);
+export type Dispatch = Static<typeof dispatchSchema>['dispatch'];
+export type ReceiveDispatch = (request: Dispatch) => Promise<Reply>;
+export type Query = { watch: string; read: Read } | { path: ReadonlyArray<string>; dispatch: Dispatch };
 export type Notice = { event: string } | { status: 'ready' | 'active' | 'closed' };
 export type Notify = (notice: Notice) => void;
 export type Subscription = { read: (read: Read) => Promise<Reply>; close: () => void };

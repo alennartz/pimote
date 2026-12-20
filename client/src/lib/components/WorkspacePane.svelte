@@ -24,27 +24,30 @@
   let expandedIds = $state.raw<string[]>([]);
   let taskState = $state({ loading: false, count: 0 });
   let directoryState = $state({ loading: false, count: 0 });
-  const managerRoot = $derived(connection.managerRoot);
-  const managerReady = $derived(connection.ready && managerRoot !== null);
+  const managers = $derived(connection.managers);
   const term = $derived(search.trim().toLowerCase());
   const searching = $derived(!!term);
   const apps = $derived(searching && serverCapabilities.apps && appsStore.loaded ? matchingApps(appsStore.apps, term) : []);
   const managerSessions = $derived.by(() => {
-    if (!term || !managerRoot) return [];
-    const rows = workspaceStore.sessions.get(managerRoot) ?? [];
-    return rows.filter((row) => (workspaceStore.showArchived || !row.archived) && ['manager', row.name, row.firstMessage].some((text) => text?.toLowerCase().includes(term)));
+    if (!term) return [];
+    return managers.flatMap(({ label, managerRoot }) => {
+      const rows = workspaceStore.sessions.get(managerRoot) ?? [];
+      const sessions = rows.filter(
+        (row) => (workspaceStore.showArchived || !row.archived) && [label, row.name, row.firstMessage].some((text) => text?.toLowerCase().includes(term)),
+      );
+      return sessions.length ? [{ managerRoot, label, sessions }] : [];
+    });
   });
   const waiting = $derived(directoryState.loading || taskState.loading || managerLoading);
   const empty = $derived(!taskState.count && !directoryState.count && !managerSessions.length && !apps.length);
 
   $effect(() => {
-    const path = managerRoot;
-    if (!searching || !path || !managerReady) return;
+    if (!searching || !connection.ready || !managers.length) return;
     managerLoading = true;
     let active = true;
     untrack(
       () =>
-        void workspaceStore.loadSessions(path).finally(() => {
+        void Promise.all(managers.map(({ managerRoot }) => workspaceStore.loadSessions(managerRoot))).finally(() => {
           if (active) managerLoading = false;
         }),
     );
@@ -93,12 +96,12 @@
           <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
         {/snippet}
       </HomeTasks>
-      {#if managerRoot && managerSessions.length}
-        <section aria-label="Manager sessions">
-          <h2 class="mx-2 mb-1 text-sm font-semibold">Manager <span class="text-muted-foreground text-xs font-normal">{managerSessions.length}</span></h2>
-          {#each managerSessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
+      {#each managerSessions as { managerRoot, label, sessions } (managerRoot)}
+        <section aria-label="{label} sessions">
+          <h2 class="mx-2 mb-1 text-sm font-semibold">{label} <span class="text-muted-foreground text-xs font-normal">{sessions.length}</span></h2>
+          {#each sessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
         </section>
-      {/if}
+      {/each}
       {#if apps.length}
         <section>
           <h2 class="mx-2 mb-1 text-sm font-semibold">Apps</h2>

@@ -3,6 +3,7 @@ import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-
 import { MAX_TASK_GOAL_LENGTH } from '../../../shared/dist/index.js';
 import { omitBlank } from './arguments.js';
 import { raceSignal } from '../concurrency.js';
+import { localSessionId, qualifyId } from '../federation/identity.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -100,7 +101,13 @@ function previewText(text: string): string {
   return `${prefix}…`;
 }
 
-export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sessions: Pick<SessionManagerPort, 'openSession'>, taskIndex?: ManagerToolContext['taskIndex']): void {
+export function registerManagerTaskTools(
+  pi: ExtensionAPI,
+  tasks: TaskPort,
+  sessions: Pick<SessionManagerPort, 'openSession'>,
+  taskIndex?: ManagerToolContext['taskIndex'],
+  serverId = '',
+): void {
   if (taskIndex) {
     pi.registerTool({
       name: 'pimote_search_tasks',
@@ -137,7 +144,12 @@ export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sess
             }),
           ({ rows, counts, total }) => {
             const end = offset + rows.length;
-            return rowResult('pimote_search_tasks', 'rows', rows, signal, {
+            const matches = rows.map((row) => ({
+              ...row,
+              matchedSessionIds: row.matchedSessionIds?.map((id) => qualifyId(serverId, id)),
+              matchedSessions: row.matchedSessions?.map((session) => ({ ...session, id: qualifyId(serverId, session.id) })),
+            }));
+            return rowResult('pimote_search_tasks', 'rows', matches, signal, {
               counts,
               total,
               truncated: end < total,
@@ -168,7 +180,10 @@ export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sess
           rowResult(
             'pimote_find_tasks',
             'tasks',
-            response.tasks?.map((task) => ({ ...task, sessions: task.sessions.map(({ id, name, updatedAt, archived }) => ({ id, name, updatedAt, archived })) })),
+            response.tasks?.map((task) => ({
+              ...task,
+              sessions: task.sessions.map(({ id, name, updatedAt, archived }) => ({ id: qualifyId(serverId, id), name, updatedAt, archived })),
+            })),
             signal,
           ),
       ),
@@ -190,7 +205,7 @@ export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sess
     execute: (_id, params, signal) =>
       readTasks(
         signal,
-        () => tasks.request({ op: 'transcript', id: params.taskId, sessionId: params.sessionId }),
+        () => tasks.request({ op: 'transcript', id: params.taskId, sessionId: localSessionId(serverId, params.sessionId) }),
         ({ transcript }) => rowResult('pimote_task_transcript', 'transcript', transcript, signal, {}, ({ role, text }) => ({ role, text: previewText(text) })),
       ),
   });
@@ -246,7 +261,7 @@ export function registerManagerTaskTools(pi: ExtensionAPI, tasks: TaskPort, sess
         const modelTask = { ...task, checkouts: view.rows };
         try {
           const sessionId = await sessions.openSession(task.path, message);
-          const opened = { sessionId, firstMessageSent: message !== undefined };
+          const opened = { sessionId: qualifyId(serverId, sessionId), firstMessageSent: message !== undefined };
           return jsonToolResult({ task, ...opened }, { modelView: { task: modelTask, ...opened, spill: view.spill, warning: view.warning } });
         } catch (error) {
           const reason = `Task created, but session opening failed: ${failure(error)}`;

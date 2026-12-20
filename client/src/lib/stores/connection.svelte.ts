@@ -8,6 +8,7 @@ import type {
   PimoteEvent,
   PimoteServerMessage,
   RestoreMode,
+  RemoteManager,
   UserSessionsChangedEvent,
   NotificationStateEvent,
   UserOpenViewRef,
@@ -26,7 +27,7 @@ import type {
 import { SvelteMap } from 'svelte/reactivity';
 import { JSONParser } from '@streamparser/json';
 import { version } from '$app/env';
-import { clearActiveSessions, getClientId, getUser, setClientId } from './persistence.js';
+import { clearActiveSessions, getActiveSessions, getClientId, getUser, setClientId } from './persistence.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { updateStore } from './update.svelte.js';
 import { isCodemodeExecutionArray } from './codemode-calls.js';
@@ -272,6 +273,26 @@ export class ConnectionStore {
   notificationState = $state.raw<NotificationStateEvent | null>(null);
   /** Canonical manager persona path supplied by ordinary workspace responses. */
   managerRoot: string | null = $state(null);
+  remoteManagers = $state.raw<ReadonlyArray<RemoteManager>>([]);
+  readonly managers = $derived([
+    ...(this.managerRoot ? [{ managerRoot: this.managerRoot, label: 'Manager', id: '' }] : []),
+    ...this.remoteManagers.map(({ id, name, managerRoot }) => {
+      const duplicate = this.remoteManagers.some((other) => other.name === name && other.id !== id);
+      return { id, managerRoot, label: `Manager on ${duplicate || !name ? id : name}` };
+    }),
+  ]);
+
+  managerLabel(path?: string): string | undefined {
+    return this.managers.find(({ managerRoot }) => managerRoot === path)?.label;
+  }
+
+  serverId = $state<string>();
+
+  /** Older bookmarks and notifications used bare local Pi IDs. */
+  publicSessionId(id: string): string {
+    return !this.serverId || !id || id.includes('~') || id.startsWith('pending-') ? id : `${this.serverId}~${id}`;
+  }
+
   /** Detailed reconnection phase for status display. */
   phase: 'idle' | 'backoff' | 'connecting' | 'syncing' | 'ready' = $state('idle');
   /** Seconds until next reconnect attempt (ticks down during backoff). */
@@ -562,6 +583,9 @@ export class ConnectionStore {
     }
     if (event.type === 'session_restore' && event.status === 'started' && event.mode !== 'incremental_replay') {
       this.invalidateRootReplay(event.sessionId);
+    }
+    if (event.type === 'server_capabilities') {
+      this.serverId = event.serverId;
     }
     if (event.type === 'notification_state') {
       this.notificationState = event;
@@ -919,6 +943,11 @@ export class ConnectionStore {
     }
     if (!localMirrorCleared) {
       localMirrorCleared = true;
+      if (event.fresh) {
+        for (const { sessionId, workspacePath } of getActiveSessions()) {
+          this.addSubscribedSession(this.publicSessionId(sessionId), workspacePath);
+        }
+      }
       clearActiveSessions();
     }
     const current = [...this.subscribedSessions].map(([sessionId, workspacePath]) => ({ sessionId, workspacePath }));

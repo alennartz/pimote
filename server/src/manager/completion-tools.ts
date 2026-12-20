@@ -2,6 +2,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, StaticObject } from '@earendil-works/pi-schema';
 import { raceSignal } from '../concurrency.js';
+import { localSessionId, qualifyId } from '../federation/identity.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { ManagerToolContext } from './types.js';
@@ -26,19 +27,19 @@ export interface CompletionPort {
   unarchive(id: string, signal?: AbortSignal): Promise<Static<typeof unarchived>>;
 }
 
-async function run<T>(signal: AbortSignal | undefined, operation: () => Promise<T>) {
-  signal?.throwIfAborted();
-  try {
-    return jsonToolResult(await operation());
-  } catch (error) {
-    signal?.throwIfAborted();
-    return errorToolResult(error instanceof Error ? error.message : String(error));
-  }
-}
-
-export function registerCompletionTools(pi: ExtensionAPI, { completion }: ManagerToolContext) {
+export function registerCompletionTools(pi: ExtensionAPI, { completion, serverId = '' }: ManagerToolContext) {
   if (!completion) {
     return;
+  }
+  async function run(id: string, signal: AbortSignal | undefined, operation: (localId: string) => Promise<{ sessionId: string }>) {
+    signal?.throwIfAborted();
+    try {
+      const result = await operation(localSessionId(serverId, id));
+      return jsonToolResult({ ...result, sessionId: qualifyId(serverId, result.sessionId) });
+    } catch (error) {
+      signal?.throwIfAborted();
+      return errorToolResult(error instanceof Error ? error.message : String(error));
+    }
   }
   pi.registerTool({
     name: 'pimote_inspect_completion',
@@ -51,8 +52,8 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion }: Manage
     outputSchema: inspection,
     annotations: { readOnlyHint: true },
     execute: (_id, params, signal) =>
-      run(signal, () => {
-        const read = completion.inspect(params.sessionId, signal);
+      run(params.sessionId, signal, (id) => {
+        const read = completion.inspect(id, signal);
         return signal ? raceSignal(read, signal) : read;
       }),
   });
@@ -68,7 +69,7 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion }: Manage
     parameters: toolObject(acceptFields),
     outputSchema: accepted,
     annotations: { destructiveHint: true },
-    execute: (_id, params, signal) => run(signal, () => completion.accept(params, signal)),
+    execute: (_id, params, signal) => run(params.sessionId, signal, (id) => completion.accept({ ...params, sessionId: id }, signal)),
   });
   pi.registerTool({
     name: 'pimote_unarchive_session',
@@ -80,6 +81,6 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion }: Manage
     parameters: toolObject({ sessionId }),
     outputSchema: unarchived,
     annotations: { destructiveHint: false, idempotentHint: true },
-    execute: (_id, params, signal) => run(signal, () => completion.unarchive(params.sessionId, signal)),
+    execute: (_id, params, signal) => run(params.sessionId, signal, (id) => completion.unarchive(id, signal)),
   });
 }

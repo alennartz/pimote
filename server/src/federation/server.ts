@@ -12,6 +12,7 @@ import { Control, controlPath } from './control.js';
 import { Gateway } from './gateway.js';
 import { ProfileStore } from './profile.js';
 import { Surfaces } from './surfaces.js';
+import type { SessionDelivery } from '../session-message.js';
 import type { Topology } from './topology.js';
 
 type ServeAsset = (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
@@ -30,6 +31,7 @@ export class Federation {
     private readonly topology: Topology,
     clients: ClientRegistry,
     register: Register,
+    delivery: SessionDelivery,
   ) {
     if (topology.aggregates) {
       this.profiles = new ProfileStore(join(topology.stateDir, 'federation-profiles.json'));
@@ -49,7 +51,9 @@ export class Federation {
           this.paths.set(stream, path);
           this.internal.emit('connection', stream);
         }),
+      (request) => delivery.receive(request),
     );
+    delivery.connect((origin, request) => this.control.dispatch(origin, request));
     this.surfaces = new Surfaces(topology, this.control);
   }
 

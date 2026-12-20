@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,7 +20,8 @@ import type {
 } from '../../../shared/dist/index.js';
 import type { FederationConfig } from './config.js';
 import { controlPath } from './control.js';
-import { qualifyId, qualifyPath } from './identity.js';
+import { sessionDirFor } from '../session-summaries.js';
+import { originOf, qualifyId, qualifyPath } from './identity.js';
 
 let directory: string;
 let workspace: string;
@@ -30,9 +31,11 @@ const eventual = { timeout: 10_000, interval: 100 };
 
 const [rootId, leftId, rightId, leafId] = Array.from({ length: 4 }, () => randomUUID()).sort();
 const ids = { root: rootId, left: leftId, right: rightId, leaf: leafId };
+const savedManagerId = randomUUID();
 type NodeName = keyof typeof ids;
 function pairing(self: NodeName, other: NodeName, url?: string) {
-  return { id: ids[other], name: other, token: [ids[self], ids[other]].sort().join(':'), import: true, share: 'everything' as const, allowReshare: true, url };
+  const shareManager = self === 'leaf' || (self === 'left' && other === 'root');
+  return { id: ids[other], name: other, token: [ids[self], ids[other]].sort().join(':'), import: true, share: 'everything' as const, allowReshare: true, shareManager, url };
 }
 
 async function status(url: string) {
@@ -162,6 +165,14 @@ async function leafRoute() {
 
 beforeAll(async () => {
   directory = await mkdtemp(join(await realpath(tmpdir()), 'pimote-diamond-'));
+  const cwd = join(directory, 'right', 'manager');
+  const sessions = sessionDirFor(cwd, join(directory, 'right', '.pi', 'agent'));
+  await mkdir(sessions, { recursive: true });
+  await writeFile(
+    join(sessions, 'saved.jsonl'),
+    [JSON.stringify({ type: 'session', version: 3, id: savedManagerId, cwd, timestamp: new Date() }), JSON.stringify({ type: 'session_info', name: 'saved manager' })].join('\n'),
+  );
+
   workspace = join(directory, 'repos', 'notebook');
   execFileSync('git', ['init', '-q', workspace]);
   [root, leaf] = await Promise.all([
@@ -221,8 +232,8 @@ it('maps a user once at the origin, merges rotation, and routes session events, 
   const { sessionId } = remote;
   expect(remote).toMatchObject({ workspacePath: remotePath, workspace: { path: remotePath }, initialSnapshot: { sessionId, state: { sessionId } } });
   await expect.poll(owner.profile, eventual).toMatchObject({ sessions: [{ workspacePath: workspace }] });
-  const nativeId = owner.profile()!.sessions[0].sessionId;
-  expect(sessionId).toBe(qualifyId(leaf.id, nativeId));
+  expect(originOf(sessionId)).toBe(leaf.id);
+  expect(owner.profile()!.sessions[0].sessionId).toBe(sessionId);
   await expect
     .poll(mirror.profile, eventual)
     .toMatchObject({ sessions: expect.arrayContaining([{ sessionId, workspacePath: remotePath }]), order: expect.arrayContaining([local.sessionId, sessionId]) });
@@ -232,7 +243,7 @@ it('maps a user once at the origin, merges rotation, and routes session events, 
   expect(execution).toMatchObject({ result: { exitCode: 0, output: join(directory, 'leaf') } });
   await client.send({ type: 'set_session_name', sessionId, name: 'Two hops' });
   expect(await client.send({ type: 'list_sessions', workspacePath: remotePath })).toMatchObject({ sessions: [{ id: sessionId, name: 'Two hops' }] });
-  expect(await owner.send({ type: 'list_sessions', workspacePath: workspace })).toMatchObject({ sessions: [{ id: nativeId, openUsers: ['mapped-alice'] }] });
+  expect(await owner.send({ type: 'list_sessions', workspacePath: workspace })).toMatchObject({ sessions: [{ id: sessionId, openUsers: ['mapped-alice'] }] });
   await owner.send({ type: 'rotation_action', action: { op: 'auto', enabled: false } });
   await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } });
   await expect.poll(() => client.events, eventual).toContainEqual({ type: 'rotation_advance', sourceId: sessionId, reason: 'park' });
@@ -245,7 +256,7 @@ it('maps a user once at the origin, merges rotation, and routes session events, 
   expect(rows).toHaveLength(2);
   expect(rows).toContainEqual(expect.objectContaining({ sessionId, workspacePath: remotePath, park: { kind: 'manual' } }));
   expect(rows).toContainEqual(expect.objectContaining({ sessionId: local.sessionId, workspacePath: workspace, phase: 'draft' }));
-  expect(await owner.rotation()).toMatchObject([{ sessionId: nativeId, park: { kind: 'manual' } }]);
+  expect(await owner.rotation()).toMatchObject([{ sessionId, park: { kind: 'manual' } }]);
 
   const order = [sessionId, local.sessionId];
   expect(await mirror.send({ type: 'reorder_sessions', order, baseVersion: mirror.profile()!.orderVersion })).toMatchObject({ accepted: true });
@@ -262,6 +273,46 @@ it('maps a user once at the origin, merges rotation, and routes session events, 
   await client.send({ type: 'close_session', sessionId: local.sessionId });
 }, 40_000);
 
+it('keeps a private Manager out of search, membership and live events even with a known public ID or path alias', async () => {
+  const [client, owner] = await Promise.all([connect(root, 'private'), connect(right, 'private')]);
+  const localRoot = join(directory, 'right', 'manager');
+  const manager = qualifyPath(right.id, localRoot);
+  const alias = join(directory, 'alias');
+  await symlink(localRoot, alias);
+  const { sessionId } = await owner.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: localRoot });
+  await owner.send({ type: 'set_session_name', sessionId, name: 'private manager' });
+  const { remoteManagers } = await client.send<ListWorkspacesResponseData>({ type: 'list_workspaces' });
+  expect(remoteManagers?.map(({ id }) => id).sort()).toEqual([left.id, leaf.id].sort());
+  const savedId = qualifyId(right.id, savedManagerId);
+  const query = { type: 'search_launcher', query: 'manager' } as const;
+  expect((await owner.send<SearchLauncherResponseData>(query)).sessions).toContainEqual(expect.objectContaining({ sessionId: savedId }));
+  const search = await client.send<SearchLauncherResponseData>(query);
+  expect(search.workspaces.map(({ path }) => path)).not.toContain(manager);
+  expect(search.sessions).toEqual([]);
+  expect(await client.rotation()).toEqual([]);
+  for (const command of [
+    { type: 'open_session', sessionId: savedId },
+    { type: 'open_session', sessionId: savedId, workspacePath: qualifyPath(right.id, join(directory, 'right-manager')) },
+    { type: 'open_session', workspacePath: manager },
+    { type: 'open_session', workspacePath: qualifyPath(right.id, alias) },
+    { type: 'open_session', workspacePath: manager + '/.' },
+    { type: 'list_sessions', workspacePath: manager },
+    { type: 'file_get', path: join(manager, 'AGENTS.md') },
+    { type: 'open_session', sessionId },
+    { type: 'open_session', sessionId, workspacePath: qualifyPath(right.id, workspace) },
+    { type: 'get_state', sessionId },
+    { type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } },
+    { type: 'kill_conflicting_sessions', sessionIds: [sessionId] },
+    { type: 'close_session', sessionId },
+  ] satisfies Array<PimoteCommand>) {
+    expect(await client.request(command), command.type).toMatchObject({ success: false });
+  }
+  expect(JSON.stringify(client.events)).not.toContain(sessionId);
+  expect((await connect(root, 'private')).profile()).toMatchObject({ sessions: [], order: [], selectedSessionId: null });
+  expect(await owner.rotation()).toMatchObject([{ sessionId }]);
+  await owner.send({ type: 'close_session', sessionId });
+}, 30_000);
+
 it('switches paths on loss, resynchronizes the existing observer and keeps the working route when an equal path recovers', async () => {
   const [client, owner] = await Promise.all([connect(root, 'outage'), connect(leaf, 'local')]);
   expect(await client.paths()).toEqual(allPaths);
@@ -271,8 +322,13 @@ it('switches paths on loss, resynchronizes the existing observer and keeps the w
       id,
       openUsers,
     }));
+  const managers = async () => (await client.send<ListWorkspacesResponseData>({ type: 'list_workspaces' })).remoteManagers;
+  const managerRoot = qualifyPath(leaf.id, join(directory, 'leaf', 'manager'));
+  expect(await managers()).toContainEqual(expect.objectContaining({ id: leaf.id, managerRoot }));
+  const manager = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: managerRoot, transcript: {} });
+  expect(await client.send({ type: 'list_sessions', workspacePath: managerRoot })).toMatchObject({ sessions: [{ id: manager.sessionId }] });
   const before = await memberships();
-  expect(await client.rotation()).toMatchObject([{ sessionId }]);
+  expect(await client.rotation()).toContainEqual(expect.objectContaining({ sessionId: manager.sessionId }));
   const syncs = () => client.events.filter((event) => event.type === 'transcript_sync' && event.sessionId === sessionId).length;
   const initial = syncs();
   const beforeSwitch = client.events.length;
@@ -286,6 +342,10 @@ it('switches paths on loss, resynchronizes the existing observer and keeps the w
   await expect.poll(client.paths, eventual).toEqual([workspace, qualifyPath(right.id, workspace), remotePath].sort());
   expect(await client.rotation()).toMatchObject([{ sessionId }]);
   expect(await memberships()).toEqual(before);
+  expect(await managers()).not.toContainEqual(expect.objectContaining({ id: leaf.id }));
+  expect(await client.request({ type: 'open_session', sessionId: manager.sessionId })).toMatchObject({ success: false });
+  expect(client.events.slice(beforeSwitch).some((event) => event.type === 'transcript_sync' && event.sessionId === manager.sessionId)).toBe(false);
+  expect(client.profile()?.order).toEqual([sessionId]);
   expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: true });
   const after = syncs();
   left = await branch('left');

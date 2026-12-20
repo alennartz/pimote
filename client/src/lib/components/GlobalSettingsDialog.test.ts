@@ -310,8 +310,8 @@ describe('Settings dialog rendering', () => {
     const status = {
       id: 'home-id',
       peers: [
-        { id: 'office-id', name: 'Office', connection: 'dial', online: true, share: 'local', allowReshare: false, import: true },
-        { id: 'studio-id', name: 'Studio', connection: 'listen', online: true, share: 'none', allowReshare: false, import: true },
+        { id: 'office-id', name: 'Office', connection: 'dial', online: true, share: 'local', shareManager: true, allowMessages: false, allowReshare: false, import: true },
+        { id: 'studio-id', name: 'Studio', connection: 'listen', online: true, share: 'none', shareManager: false, allowMessages: true, allowReshare: false, import: true },
       ],
       origins: [
         { id: 'lab-id', path: ['home-id', 'office-id', 'lab-id'], alternatives: [['home-id', 'studio-id', 'lab-id']] },
@@ -333,6 +333,9 @@ describe('Settings dialog rendering', () => {
       expect(document.querySelector('footer')?.textContent).not.toContain('Save');
       expect(control('Peers').textContent).toContain('Local only');
       expect(control('Peers').textContent).toContain('Nothing');
+      const peers = control('Peers').querySelectorAll('section');
+      expect(peers[0].textContent).toMatch(/Share Manager\s*On\s*Allow messages\s*Off/);
+      expect(peers[1].textContent).toMatch(/Share Manager\s*Off\s*Allow messages\s*On/);
       expect(control('Origins').textContent).toContain('Local → Office → lab-id');
       expect(control('Origins').textContent).toContain('Local → Studio → lab-id');
       expect(control('Origins').textContent).toContain('Offline');

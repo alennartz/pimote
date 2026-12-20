@@ -4,6 +4,7 @@ import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { toolObject } from '../tool-parameters.js';
+import { localSessionId, qualifyId } from '../federation/identity.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -11,7 +12,7 @@ import { omitBlank } from './arguments.js';
 import { rowResult } from './row-result.js';
 import type { WorkspaceInfo } from '../../../shared/dist/index.js';
 import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaWorkspace } from './seed.js';
-import type { ManagerToolContext, SessionResumeOutcome } from './types.js';
+import type { ManagerToolContext } from './types.js';
 import { registerManagerThemeTools } from './theme-tools.js';
 import { registerManagerTaskTools } from './task-tools.js';
 import { registerTaskLifecycle } from './task-lifecycle.js';
@@ -251,6 +252,7 @@ const FindSessionsParametersSchema = toolObject({
 });
 
 export function createManagerExtension(context: ManagerToolContext): ExtensionFactory {
+  const { serverId = '' } = context;
   return (pi: ExtensionAPI) => {
     pi.registerTool({
       name: 'pimote_find_workspaces',
@@ -303,7 +305,8 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           rows = filterByQuery(rows, query);
         }
         void Promise.resolve(context.workspaces.requestStatusRefresh?.(rows)).catch(() => {});
-        return rowResult('pimote_find_workspaces', 'workspaces', rows, signal);
+        const results = rows.map((row) => (row.matchedSessionIds ? { ...row, matchedSessionIds: row.matchedSessionIds.map((id) => qualifyId(serverId, id)) } : row));
+        return rowResult('pimote_find_workspaces', 'workspaces', results, signal);
       },
     });
 
@@ -375,7 +378,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
               }
             }
             const row: SessionRow = {
-              id: record.id,
+              id: qualifyId(serverId, record.id),
               name: record.name,
               firstMessage: excerpt(record.firstMessage),
               modified: record.modified,
@@ -456,7 +459,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         }
         const firstMessage = params.firstMessage?.trim() || undefined;
         const sessionId = await context.sessions.openSession(params.workspacePath, firstMessage);
-        return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
+        return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
       },
     });
 
@@ -477,8 +480,14 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       outputSchema: SessionResumeOutcomeSchema,
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
-        const result: SessionResumeOutcome = await context.sessions.resumeSession(params.sessionId);
-        return jsonToolResult(result);
+        let sessionId: string;
+        try {
+          sessionId = localSessionId(serverId, params.sessionId);
+        } catch (error) {
+          return errorToolResult(errorMessage(error));
+        }
+        const result = await context.sessions.resumeSession(sessionId);
+        return jsonToolResult({ ...result, sessionId: qualifyId(serverId, result.sessionId) });
       },
     });
 
@@ -510,12 +519,19 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           if (!queue) {
             return errorToolResult('Session rotation is unavailable.');
           }
-          return queueBatch('pimote_archive_sessions', queue, username, params.sessionIds, signal, async (id) => {
+          return queueBatch('pimote_archive_sessions', queue, serverId, { username, sessionIds: params.sessionIds }, signal, async (id) => {
             const archiveId = await queue.rotation.archiveOpenSession(username, id);
             return archiveId ? { outcome: 'pending', archiveId } : { outcome: 'archived' };
           });
         }
-        const results = await context.sessions.archiveSessions(params.sessionIds);
+        let ids: Array<string>;
+        try {
+          ids = params.sessionIds.map((id) => localSessionId(serverId, id));
+        } catch (error) {
+          return errorToolResult(errorMessage(error));
+        }
+        const outcomes = await context.sessions.archiveSessions(ids);
+        const results = outcomes.map((row) => ({ ...row, sessionId: qualifyId(serverId, row.sessionId) }));
         const response = await rowResult('pimote_archive_sessions', 'results', results);
         return results.some((row) => row.outcome === 'error') ? { ...response, isError: true } : response;
       },
@@ -780,7 +796,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     });
 
     if (context.taskWorkspaces) {
-      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex);
+      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId);
       registerTaskLifecycle(pi, context.taskWorkspaces);
     }
     registerRotationTools(pi, context);

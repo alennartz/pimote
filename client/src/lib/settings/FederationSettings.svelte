@@ -117,6 +117,18 @@
               <dt>Peer may reshare</dt>
               <dd>{peer.allowReshare ? 'Yes' : 'No'}</dd>
             </div>
+            {#if peer.shareManager !== undefined}
+              <div>
+                <dt>Share Manager</dt>
+                <dd>{peer.shareManager ? 'On' : 'Off'}</dd>
+              </div>
+            {/if}
+            {#if peer.allowMessages !== undefined}
+              <div>
+                <dt>Allow messages</dt>
+                <dd>{peer.allowMessages ? 'On' : 'Off'}</dd>
+              </div>
+            {/if}
           </dl>
         </section>
       {:else}

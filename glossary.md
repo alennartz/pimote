@@ -144,6 +144,15 @@ _Avoid_: account
 **Origin server**:
 The Pimote server that owns a workspace or runs a session, independent of the route used to reach it.
 
+**Pimote session ID**:
+The same address for a session on every deployment, combining the origin server’s stable ID with the Pi session ID. Knowing the address does not imply access to the conversation.
+
+**Manager access**:
+A sharing choice that lets a peer discover and open Manager sessions and lets its Manager delegate to the origin’s Manager.
+
+**Blind messaging**:
+Sending a message to a known open root session without needing to discover or open it. The receiving deployment can disable messages from a peer independently of Manager access.
+
 **Effective context**:
 The local workspaces, sessions and rotation visible to a user together with those contributed by reachable origin servers. Each origin contributes through at most one route.
 

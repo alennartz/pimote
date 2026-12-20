@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { PIMOTE_STATE_DIR } from './paths.js';
+import { serverId } from './federation/config.js';
+import { unqualify } from './federation/identity.js';
 import { Federation } from './federation/server.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
@@ -394,6 +397,7 @@ export async function createServer(
   appService?: AppService,
 ): Promise<PimoteServer> {
   const topology = globalSettings?.topology;
+  const localId = topology?.id ?? serverId(PIMOTE_STATE_DIR);
   const clientRegistry: ClientRegistry = new Map();
   if (userProfiles) {
     userProfiles.onNotificationChange = (state) => WsHandler.sendToUser(clientRegistry, state.user, state);
@@ -565,7 +569,7 @@ export async function createServer(
     WsHandler.broadcastEvent(clientRegistry, event);
   });
   const themePreferences = effectiveThemeCatalog && userProfiles ? new ThemePreferences({ catalog: effectiveThemeCatalog, profiles: userProfiles }) : undefined;
-  function registerClient(ws: EventSocket & { close(): void }, clientId: string, user: string, invites: boolean, role?: 'peer' | Federation) {
+  function registerClient(ws: EventSocket & { close(): void }, clientId: string, user: string, invites: boolean, role?: { shareManager: boolean } | Federation) {
     const handler = new WsHandler(
       config.managerRoot,
       sessionManager,
@@ -587,6 +591,7 @@ export async function createServer(
       effectiveAppService,
       invites,
       role,
+      localId,
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
     return handler;
@@ -594,13 +599,18 @@ export async function createServer(
 
   const federation =
     topology &&
-    new Federation(topology, clientRegistry, (socket, { clientId, user, invites }) => {
-      const handler = registerClient(socket, clientId, user, invites, 'peer');
-      if (userProfiles) {
-        handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
-      }
-      return handler;
-    });
+    new Federation(
+      topology,
+      clientRegistry,
+      (socket, { clientId, user, invites, shareManager }) => {
+        const handler = registerClient(socket, clientId, user, invites, { shareManager: shareManager === true });
+        if (userProfiles) {
+          handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
+        }
+        return handler;
+      },
+      sessionManager.delivery,
+    );
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };
     WsHandler.broadcastEvent(clientRegistry, event);
@@ -623,6 +633,12 @@ export async function createServer(
     } catch {
       socket.destroy();
       return;
+    }
+    if (url.pathname === '/ws/browser') {
+      const sessionId = url.searchParams.get('sessionId');
+      if (sessionId) {
+        url.searchParams.set('sessionId', unqualify(localId, sessionId));
+      }
     }
     if (federation?.upgrade(req, socket, head, url)) {
       return;

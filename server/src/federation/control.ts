@@ -10,8 +10,9 @@ import { offline, Requests } from './peer.js';
 import { validTree } from './topology.js';
 import type { Topology } from './topology.js';
 import { Transport } from './transport.js';
-import { watchSchema } from './wire.js';
-import type { Notice, Notify, Read, Subscription, Watch } from './wire.js';
+import { originOf } from './identity.js';
+import { dispatchSchema, watchSchema } from './wire.js';
+import type { Dispatch, Notice, Notify, Read, ReceiveDispatch, Reply, Subscription, Watch } from './wire.js';
 
 export { controlPath } from './transport.js';
 type Link = { requests: Requests; watches: Map<string, Notify> };
@@ -44,6 +45,7 @@ export class Control {
     private readonly topology: Topology,
     private readonly local: (spec: Watch, notify: Notify) => Subscription | undefined,
     incoming: (peer: Peer, stream: Duplex, path: ReadonlyArray<string>) => void,
+    private readonly receive?: ReceiveDispatch,
   ) {
     this.transport = new Transport(topology, (peer, socket) => this.connect(peer, socket), incoming);
   }
@@ -72,9 +74,41 @@ export class Control {
     };
   }
 
+  dispatch(origin: string, request: Dispatch): Promise<Reply> {
+    const path = request.type === 'sendMessage' ? this.topology.messageRoute(origin)?.path : this.topology.sharesManager(origin) && this.topology.route(origin);
+    return path ? this.forward(path, request) : Promise.resolve(offline);
+  }
+
+  private forward(path: ReadonlyArray<string>, dispatch: Dispatch): Promise<Reply> {
+    const next = path[path.indexOf(this.topology.id) + 1];
+    const peer = this.topology.peers.find(({ id }) => id === next);
+    return (peer && this.connections.get(peer)?.requests.send({ path, dispatch })) ?? Promise.resolve(offline);
+  }
+
+  private async deliver(peer: Peer, path: ReadonlyArray<string>, request: Dispatch): Promise<Reply> {
+    const origin = path.at(-1);
+    if (
+      !this.topology.accept(peer, path, request.type === 'sendMessage' ? 'messages' : 'manager') ||
+      originOf(request.sender.sessionId) !== path[0] ||
+      !request.message.trim() ||
+      (request.type === 'sendMessage' && originOf(request.sessionId) !== origin)
+    ) {
+      return offline;
+    }
+    if (origin !== this.topology.id) {
+      return this.forward(path, request);
+    }
+    return this.receive?.(request) ?? offline;
+  }
+
   private serve(peer: Peer, spec: Watch, notify: Notify) {
     const { path, origin, clientId, user } = spec;
-    if (path.at(-1) !== origin || !this.topology.accept(peer, path) || !clientId.startsWith(`${path[0]}:`) || resolveUserName(user) !== user) {
+    if (
+      path.at(-1) !== origin ||
+      !this.topology.accept(peer, path, spec.shareManager ? 'manager' : 'data') ||
+      !clientId.startsWith(`${path[0]}:`) ||
+      resolveUserName(user) !== user
+    ) {
       return;
     }
     if (origin !== this.topology.id) {
@@ -101,7 +135,7 @@ export class Control {
     const publish = () => {
       send(this.topology.advertise(peer));
       for (const [watch, { spec }] of served) {
-        if (!this.topology.accept(peer, spec.path)) {
+        if (!this.topology.accept(peer, spec.path, spec.shareManager ? 'manager' : 'data')) {
           release(watch);
           send({ watch, status: 'closed' });
         }
@@ -135,6 +169,13 @@ export class Control {
         if (validTree(message) && message.id === peer.id) {
           clearTimeout(firstTree);
           this.topology.update(peer, message);
+          return;
+        }
+        if (Value.Check(dispatchSchema, message)) {
+          void this.deliver(peer, message.path, message.dispatch).then(
+            (reply) => send({ ...reply, id: message.id }),
+            () => send({ success: false, id: message.id, error: 'Remote dispatch failed' }),
+          );
           return;
         }
         if (isPimoteServerMessageEnvelope(message) && !('type' in message)) {

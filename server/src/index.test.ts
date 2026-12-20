@@ -14,6 +14,7 @@ import type * as ServerModule from './server.js';
 import type * as SessionManagerModule from './session-manager.js';
 import type { PimoteResponse, PimoteCommand } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
+import { serverId } from './federation/config.js';
 
 const testStateDir = await vi.hoisted(async () => {
   const { mkdtempSync } = await import('node:fs');
@@ -24,6 +25,8 @@ const testStateDir = await vi.hoisted(async () => {
   mkdirSync(join(root, 'tasks', 'records'), { recursive: true });
   return root;
 });
+
+const publicId = (id: string) => `${serverId(testStateDir)}~${id}`;
 
 vi.mock('./paths.js', async (importOriginal) => ({ ...(await importOriginal()), PIMOTE_STATE_DIR: testStateDir }));
 
@@ -897,7 +900,7 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionMetadataStore.getArchivedLookup).toHaveBeenCalledWith(['/sessions/s1.jsonl']);
     expect(result.structuredContent.sessions).toEqual([
       {
-        id: 's1',
+        id: publicId('s1'),
         name: 'Fix login',
         firstMessage: 'login broken',
         modified: '2025-06-02T00:00:00.000Z',
@@ -925,8 +928,8 @@ describe('main — manager toolset port wiring', () => {
     const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, { sessionManager });
     expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
     expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
-    expect(result.structuredContent).toEqual({ sessionId: 'manager-1', url: '/sessions/manager-1' });
-    expect(result.details).toEqual({ sessionId: 'manager-1' });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('manager-1'), url: `/sessions/${publicId('manager-1')}` });
+    expect(result.details).toEqual({ sessionId: publicId('manager-1') });
   });
 
   it('wires openSession: start_session broadcasts before prompting the firstMessage', async () => {
@@ -955,7 +958,7 @@ describe('main — manager toolset port wiring', () => {
     expect(order.slice(-3)).toEqual(['first-client', 'second-client', 'prompt']);
     expect(firstClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
     expect(secondClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
-    expect(withMessage.structuredContent).toEqual({ sessionId: 'sess-9', workspacePath: '/workspace/alpha', firstMessageSent: true });
+    expect(withMessage.structuredContent).toEqual({ sessionId: publicId('sess-9'), workspacePath: '/workspace/alpha', firstMessageSent: true });
     expect(tools.map((tool) => tool.name)).toContain('pimote_create_task');
   });
 
@@ -966,8 +969,8 @@ describe('main — manager toolset port wiring', () => {
     const sendToClient = vi.fn();
     mocks.server.clientRegistry.set('client', { sendToClient });
     const tools = await registeredManagerTools();
-    const result = await toolNamed(tools, 'pimote_unarchive_session').execute('call', { sessionId: 's3' });
-    expect(result.structuredContent).toEqual({ sessionId: 's3', workspacePath: alphaWorkspace.path, changed: true });
+    const result = await toolNamed(tools, 'pimote_unarchive_session').execute('call', { sessionId: publicId('s3') });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('s3'), workspacePath: alphaWorkspace.path, changed: true });
     expect(mocks.sessionMetadataStore.setArchived).toHaveBeenCalledWith('/sessions/s3.jsonl', false);
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
     expect(sendToClient).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's3', workspacePath: alphaWorkspace.path, archived: false });
@@ -984,7 +987,7 @@ describe('main — manager toolset port wiring', () => {
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_resume_session').execute('call-1', { sessionId: 'sess-9' }, undefined, undefined, {});
 
-    expect(result.structuredContent).toEqual({ sessionId: 'sess-9', workspacePath: '/workspace/alpha', outcome: 'already_open' });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('sess-9'), workspacePath: '/workspace/alpha', outcome: 'already_open' });
     expect(firstClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
     expect(secondClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
   });
@@ -1002,7 +1005,7 @@ describe('main — manager toolset port wiring', () => {
     );
 
     expect(mocks.sessionManager.openSession).toHaveBeenCalledWith('/workspace/personas/ada');
-    expect(result.structuredContent).toEqual({ sessionId: 'sess-10', workspacePath: '/workspace/personas/ada', firstMessageSent: false });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('sess-10'), workspacePath: '/workspace/personas/ada', firstMessageSent: false });
   });
 
   it('wires archiveSessions for an open session: canonical archive on the slot file, slot evicted, clients notified', async () => {
@@ -1018,7 +1021,7 @@ describe('main — manager toolset port wiring', () => {
     // The live slot's session file wins; no disk scan is needed.
     expect(mocks.sessionRecords.resolveSessionPath).not.toHaveBeenCalled();
     expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's1', workspacePath: '/workspace/alpha', archived: true });
-    expect(result.structuredContent.results).toEqual([{ sessionId: 's1', outcome: 'open_slot_evicted' }]);
+    expect(result.structuredContent.results).toEqual([{ sessionId: publicId('s1'), outcome: 'open_slot_evicted' }]);
   });
 
   it('reports failed and successful archives in the same manager batch', async () => {
@@ -1034,8 +1037,8 @@ describe('main — manager toolset port wiring', () => {
       isError: true,
       structuredContent: {
         results: [
-          { sessionId: 'failed', outcome: 'error', error: 'Metadata unavailable' },
-          { sessionId: 'saved', outcome: 'archived' },
+          { sessionId: publicId('failed'), outcome: 'error', error: 'Metadata unavailable' },
+          { sessionId: publicId('saved'), outcome: 'archived' },
         ],
       },
     });
@@ -1050,7 +1053,7 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionRecords.resolveSessionPath).toHaveBeenCalledWith('/workspace/alpha', 's2');
     expect(mocks.sessionMetadataStore.setArchived).toHaveBeenCalledWith('/sessions/s2.jsonl', true);
     expect(mocks.sessionManager.closeSession).not.toHaveBeenCalled();
-    expect(result.structuredContent.results).toEqual([{ sessionId: 's2', outcome: 'archived' }]);
+    expect(result.structuredContent.results).toEqual([{ sessionId: publicId('s2'), outcome: 'archived' }]);
   });
 
   it.each(['manager', 'WebSocket'])('%s archive gives extensions the saved transcript without waiting for their work', async (entrypoint) => {
@@ -1166,7 +1169,7 @@ describe('main — manager toolset port wiring', () => {
       const archive = async (sessionIds: Array<string>, archived = true): Promise<void> => {
         if (!socket) {
           const result = await toolNamed(tools, 'pimote_archive_sessions').execute('archive', { sessionIds }, undefined, undefined, {});
-          expect(result.structuredContent.results).toEqual(sessionIds.map((sessionId) => expect.objectContaining({ sessionId })));
+          expect(result.structuredContent.results).toEqual(sessionIds.map((sessionId) => expect.objectContaining({ sessionId: publicId(sessionId) })));
           return;
         }
         const command: PimoteCommand = { type: 'archive_session', workspacePath: alphaWorkspace.path, sessionIds, archived, id: 'archive' };
@@ -1270,7 +1273,7 @@ describe('main — manager toolset port wiring', () => {
       if (failure === 'metadata_failure') {
         await expect(archive).rejects.toThrow('metadata failed');
       } else {
-        expect((await archive).structuredContent.results).toMatchObject([{ sessionId: 's1', outcome: 'not_found' }]);
+        expect((await archive).structuredContent.results).toMatchObject([{ sessionId: publicId('s1'), outcome: 'not_found' }]);
       }
 
       const reloaded = new UserProfiles(path);
@@ -1360,8 +1363,8 @@ describe('main — manager toolset port wiring', () => {
       const result = await toolNamed(tools, 'pimote_archive_sessions').execute('call-1', { sessionIds: ['s1', 's2'] }, undefined, undefined, {});
 
       expect(result.structuredContent.results).toMatchObject([
-        { sessionId: 's1', outcome: firstSessionState === 'live' ? 'open_slot_evicted' : 'archived' },
-        { sessionId: 's2', outcome: 'archived' },
+        { sessionId: publicId('s1'), outcome: firstSessionState === 'live' ? 'open_slot_evicted' : 'archived' },
+        { sessionId: publicId('s2'), outcome: 'archived' },
       ]);
       expect(profiles.get('alice')).toEqual([kept]);
       expect(profiles.views('alice')).toEqual([keptChild]);
@@ -1422,7 +1425,7 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionManager.openSession).toHaveBeenCalledWith('/workspace/alpha', '/sessions/s3.jsonl');
     expect(mocks.sessionMetadataStore.setArchived).toHaveBeenCalledWith('/sessions/s3.jsonl', false);
     expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's3', workspacePath: '/workspace/alpha', archived: false });
-    expect(result.structuredContent).toEqual({ sessionId: 's3', workspacePath: '/workspace/alpha', outcome: 'resumed' });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('s3'), workspacePath: '/workspace/alpha', outcome: 'resumed' });
   });
 
   it.each(['open', 'metadata', 'cleanup'])('rolls back failed resume without success broadcasts: %s', async (failure) => {
@@ -1468,7 +1471,7 @@ describe('main — manager toolset port wiring', () => {
     const result = await toolNamed(await registeredManagerTools(), 'pimote_resume_session').execute('call-1', { sessionId: 's4' }, undefined, undefined, {});
 
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
-    expect(result.structuredContent).toEqual({ sessionId: 's4', workspacePath: '/workspace/alpha', outcome: 'already_open' });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('s4'), workspacePath: '/workspace/alpha', outcome: 'already_open' });
   });
 
   it('reports not_found for resume without touching metadata or opening a runtime', async () => {
@@ -1478,7 +1481,7 @@ describe('main — manager toolset port wiring', () => {
 
     expect(mocks.sessionMetadataStore.setArchived).not.toHaveBeenCalled();
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
-    expect(result.structuredContent).toEqual({ sessionId: 'ghost', outcome: 'not_found' });
+    expect(result.structuredContent).toEqual({ sessionId: publicId('ghost'), outcome: 'not_found' });
   });
 
   it('passes the canonical managerRoot to the session manager without scanning it', async () => {

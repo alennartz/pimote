@@ -30,7 +30,9 @@
   const selectedPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
   const child = $derived(sessionRegistry.viewedSubagentAttachment);
   const session = $derived(selectedPath ? child : root);
-  const workspace = $derived(session?.workspace?.name ?? (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName));
+  const workspace = $derived(
+    connection.managerLabel(session?.workspacePath) ?? session?.workspace?.name ?? (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
+  );
   const branch = $derived(gitLabel(session?.gitBranch, session?.gitScope));
   const update = $derived(updateStore.showMarker ? updateStore.status : null);
 

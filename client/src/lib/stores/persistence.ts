@@ -99,9 +99,22 @@ export function setClientId(id: string): void {
 // Session drafts (per tab — sessionStorage)
 // ---------------------------------------------------------------------------
 
-export function getSessionDraft(sessionId: string): SessionDraft {
-  const draft = readSessionDrafts()[sessionDraftKey(sessionId)];
-  return draft ? { text: draft.text } : emptySessionDraft();
+export function getSessionDraft(sessionId: string, serverId?: string): SessionDraft {
+  const drafts = readSessionDrafts();
+  const key = sessionDraftKey(sessionId);
+  if (serverId && sessionId.startsWith(`${serverId}~`)) {
+    const legacyKey = sessionDraftKey(sessionId.slice(serverId.length + 1));
+    if (drafts[legacyKey]) {
+      drafts[key] ??= drafts[legacyKey];
+      delete drafts[legacyKey];
+      try {
+        sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+      } catch {
+        // The draft can still be restored in memory.
+      }
+    }
+  }
+  return drafts[key] ?? emptySessionDraft();
 }
 
 export function setSessionDraft(sessionId: string, draft: SessionDraft): void {

@@ -62,6 +62,11 @@
     const id = routeSessionId;
     if (id === undefined) return; // required param — unreachable, satisfies types
 
+    const publicId = connection.publicSessionId(id);
+    if (id !== publicId) {
+      void goto(resolve(`sessions/${encodeURIComponent(publicId)}${page.url.search}${page.url.hash}`), { replace: true, reset: false, state: page.state });
+      return;
+    }
     const urlChanged = id !== lastSeenRouteId;
     lastSeenRouteId = id;
 

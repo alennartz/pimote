@@ -1,0 +1,131 @@
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
+import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { WebSocketServer } from 'ws';
+import { parseConfig } from '../config.js';
+import { createAskManagerExtension } from '../manager/ask-manager.js';
+import type { PushNotificationService } from '../push-notification.js';
+import { PimoteSessionManager } from '../session-manager.js';
+import { SessionDelivery } from '../session-message.js';
+import { serverId } from './config.js';
+import type { FederationConfig } from './config.js';
+import { Control } from './control.js';
+import { Topology } from './topology.js';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+async function pair(allowReplies: boolean) {
+  const home = await mkdtemp(join(tmpdir(), 'pimote-delegation-'));
+  vi.stubEnv('PI_CODING_AGENT_DIR', join(home, 'agent'));
+  const faux = fauxProvider();
+  const runtime = await ModelRuntime.create({ authPath: join(home, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
+  runtime.registerNativeProvider(faux.provider);
+  vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
+  const listener = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(listener, 'listening');
+  const url = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+  const token = randomUUID();
+  const local = serverId(join(home, 'local'));
+  const remote = serverId(join(home, 'remote'));
+  const cleanup: Array<() => Promise<void>> = [];
+  onTestFinished(async () => {
+    listener.close();
+    await Promise.all(cleanup.map((close) => close()));
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function node(name: string, peers: FederationConfig['peers']) {
+    const state = join(home, name);
+    const managerRoot = join(state, 'manager');
+    await mkdir(managerRoot);
+    const topology = new Topology({ peers }, state);
+    const requests: Array<string> = [];
+    const delivery: SessionDelivery = new SessionDelivery(
+      topology.id,
+      (id) => sessions.messageRecipient(id),
+      async (message) => {
+        requests.push(message);
+        return open(managerRoot);
+      },
+    );
+    const sessions = await PimoteSessionManager.create(
+      parseConfig(JSON.stringify({ roots: [state], managerRoot })),
+      { notify: async () => {} } as unknown as PushNotificationService,
+      {
+        topology,
+        delivery,
+        managerExtensionFactory: () => {},
+        askManagerFactory: createAskManagerExtension(delivery),
+      },
+    );
+    async function open(path: string): Promise<string> {
+      const id = await sessions.openSession(path);
+      await sessions.getSlot(id)!.session.setModel(faux.getModel());
+      return id;
+    }
+    const control = new Control(
+      topology,
+      () => undefined,
+      () => {},
+      (request) => delivery.receive(request),
+    );
+    delivery.connect((origin, request) => control.dispatch(origin, request));
+    cleanup.push(async () => {
+      control.transport.close();
+      await sessions.dispose();
+    });
+    return { topology, control, sessions, requests, openManager: () => open(managerRoot), openWorkspace: () => open(state) };
+  }
+
+  const front = await node('local', [{ id: remote, name: 'Laptop', token, import: true, allowMessages: allowReplies }]);
+  const laptop = await node('remote', [{ id: local, token, url, share: 'local', shareManager: true }]);
+  listener.on('connection', (ws) => front.control.transport.accept(ws));
+  laptop.control.transport.start();
+  await expect.poll(() => front.topology.routes()).toEqual([remote]);
+  await expect.poll(() => laptop.topology.status().peers[0].online).toBe(true);
+  return { front, laptop, local, remote, faux };
+}
+
+it.each([true, false])(
+  'delegates to a shared Manager and respects blind replies without reverse sharing (allowMessages: %s)',
+  async (replies) => {
+    const { front, laptop, local, remote, faux } = await pair(replies);
+    const id = await front.openManager();
+    const sender = front.sessions.getSlot(id)!.session;
+    const list = sender.state.tools.find((tool) => tool.name === 'pimote_list_managers')!;
+    const ask = sender.state.tools.find((tool) => tool.name === 'pimote_ask_manager')!;
+    await expect(list.execute('list', {})).resolves.toMatchObject({ structuredContent: { managers: [{ name: 'Laptop', serverId: remote }] } });
+    const result = await ask.execute('ask', { serverId: remote, message: 'Check disk usage.' });
+    const recipient = laptop.sessions.getAllSessions()[0];
+    const remoteId = `${remote}~${recipient.sessionState.id}`;
+    expect(result).toMatchObject({ structuredContent: { sessionId: remoteId, url: `/sessions/${remoteId}` } });
+    const address = `${local}~${id}`;
+    expect(laptop.requests).toEqual([expect.stringContaining(`(sessionId: ${address}):\n\nCheck disk usage.`)]);
+    expect(laptop.topology.routes()).toEqual([]);
+    const reply = recipient.session.state.tools.find((tool) => tool.name === 'pimote_send_message')!;
+    faux.setResponses([fauxAssistantMessage('Thanks.')]);
+    const sent = reply.execute('reply', { sessionId: address, message: 'All clear.' });
+    if (replies) {
+      await expect(sent).resolves.toMatchObject({ structuredContent: { sessionId: address, outcome: 'started' } });
+      await sender.waitForIdle();
+      expect(sender.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: expect.objectContaining({ sessionId: remoteId }) }));
+      await front.sessions.closeSession(id);
+      await expect(reply.execute('closed', { sessionId: address, message: 'Another check.' })).rejects.toThrow(/not open/);
+    } else {
+      await expect(sent).rejects.toThrow(/unavailable/);
+      expect(sender.messages).toEqual([]);
+    }
+    const ordinary = front.sessions.getSlot(await front.openWorkspace())!.session;
+    expect(ordinary.state.tools.some((tool) => tool.name === 'pimote_list_managers')).toBe(false);
+  },
+  20_000,
+);

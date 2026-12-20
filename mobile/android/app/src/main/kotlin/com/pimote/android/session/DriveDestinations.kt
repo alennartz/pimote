@@ -67,7 +67,7 @@ internal fun CallDirectory.driveBlocker(destination: DriveDestination): String? 
 
 private fun SessionMeta.driveDestination() = DriveDestination(
     SessionTarget.ExistingSession(sessionId),
-    name?.trim()?.takeIf(String::isNotEmpty) ?: "$workspaceName · Session ${sessionId.take(8)}",
+    name?.trim()?.takeIf(String::isNotEmpty) ?: "$workspaceName · Session ${sessionId.substringAfter('~').take(8)}",
     workspacePath,
 )
 

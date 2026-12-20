@@ -58,7 +58,9 @@ import { getGitBranch } from './git-branch.js';
 import { makeSessionMeta } from './session-usage.js';
 import { LoginOrchestrator } from './login-orchestrator.js';
 import { createVoiceExtension } from './voice/index.js';
-import { createSessionMessageExtension } from './session-message.js';
+import { createSessionMessageExtension, SessionDelivery } from './session-message.js';
+import { createRemoteManagerExtension } from './manager/ask-manager.js';
+import type { Topology } from './federation/topology.js';
 import { createSessionResumeExtension } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { createManagerDiscoveryExtension, loadManagerExtension } from './manager/attachment.js';
@@ -104,6 +106,8 @@ export interface SessionManagerOptions {
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
   askManagerFactory?: ExtensionFactory;
+  delivery?: SessionDelivery;
+  topology?: Topology;
   taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'> & Partial<Pick<TaskWorkspaces, 'getByPath'>>;
   rotationFacts?: RotationFacts;
   rotationDispatch?: (sessionId: string, users: ReadonlyArray<string>) => void;
@@ -1053,6 +1057,8 @@ export class PimoteSessionManager {
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
   private readonly askManagerFactory?: ExtensionFactory;
+  readonly delivery: SessionDelivery;
+  private readonly topology?: Topology;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
   private readonly rotationFacts?: RotationFacts;
   private readonly rotationDispatch?: SessionManagerOptions['rotationDispatch'];
@@ -1075,6 +1081,8 @@ export class PimoteSessionManager {
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
     this.askManagerFactory = options.askManagerFactory;
+    this.topology = options.topology;
+    this.delivery = options.delivery ?? new SessionDelivery('', (id) => this.messageRecipient(id));
     this.taskWorkspaces = options.taskWorkspaces;
     this.rotationFacts = options.rotationFacts;
     this.rotationDispatch = options.rotationDispatch;
@@ -1602,6 +1610,9 @@ export class PimoteSessionManager {
           if (await loadManagerExtension({ cwd }, this.config)) {
             if (this.managerExtensionFactory) {
               managerTools.push(this.managerExtensionFactory, createManagerDiscoveryExtension(sessionManager));
+              if (this.topology?.aggregates) {
+                managerTools.push(createRemoteManagerExtension(this.delivery, this.topology, sessionManager));
+              }
             }
           } else if (this.askManagerFactory) {
             managerTools.push(this.askManagerFactory);
@@ -1624,10 +1635,7 @@ export class PimoteSessionManager {
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
-          createSessionMessageExtension(sessionManager, cwd, (id) => {
-            const slot = this.sessions.get(id);
-            return slot && !lifecycleStateFor(slot).active ? slot.sessionSurface : undefined;
-          }),
+          createSessionMessageExtension(sessionManager, cwd, this.delivery),
           ...managerTools,
           ...(completion ? [completion] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
@@ -2190,6 +2198,11 @@ export class PimoteSessionManager {
    *  that expect nullable pointers (e.g. VoiceSessionBusResolver). */
   getSlot(sessionId: string): ManagedSlot | null {
     return this.sessions.get(sessionId) ?? null;
+  }
+
+  messageRecipient(id: string): SessionSurface | undefined {
+    const slot = this.sessions.get(id);
+    return slot && !lifecycleStateFor(slot).active ? slot.sessionSurface : undefined;
   }
 
   getSession(sessionId: string): ManagedSlot | undefined {

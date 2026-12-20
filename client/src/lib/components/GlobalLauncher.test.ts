@@ -2,6 +2,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { groupColor } from './rotation-view.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
+import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
 import { appsStore } from '#lib/stores/apps-store.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import type { WorkspaceInfo, LauncherSessionHit } from '@pimote/shared';
@@ -51,6 +54,8 @@ afterEach(async () => {
   destroy?.();
   destroy = null;
   document.body.innerHTML = '';
+  workspaceStore.invalidateConnection();
+  connection.managerRoot = null;
   vi.restoreAllMocks();
   await drainBodyScrollLockCleanup();
 });
@@ -119,6 +124,56 @@ describe('GlobalLauncher contract', () => {
     } finally {
       viewport.mockRestore();
     }
+  });
+
+  it.each(['global', 'pick'] as const)('opens the explicitly chosen shared Manager from %s without replacing the local Manager', async (view) => {
+    const managerRoot = '/.pimote/office/assistant';
+    const remoteManagers = [{ id: 'office', name: 'Office', managerRoot }];
+    const listing = { workspaces: [], roots: [], total: 0, more: false, epoch: 1, orderToken: 'first', managerRoot: '/assistant', remoteManagers };
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'list', success: true, data: listing });
+    await workspaceStore.loadWorkspaces();
+    const { actions } = renderLauncher({
+      transport: {
+        search: async () => ({
+          workspaces: view === 'global' ? [makeWorkspace(managerRoot, 'Manager')] : [],
+          sessions: [makeSession('office~session', 'Release notes', managerRoot)],
+        }),
+      },
+    });
+    launchWorkspace({ view });
+    await settle();
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    const remote = options.filter((el) => el.textContent?.trim().startsWith('Manager on Office'));
+    expect(remote).toHaveLength(1);
+    if (view === 'global') {
+      expect(options.find((el) => el.textContent?.includes('Release notes'))?.textContent).toContain('Manager on Office');
+    }
+    remote[0].click();
+    await settle();
+    expect(actions.startSessionInWorkspace).toHaveBeenCalledWith(managerRoot);
+    expect(connection.managerRoot).toBe('/assistant');
+  });
+
+  it('keeps Ask Manager local and removes remote commands when sharing ends', async () => {
+    connection.managerRoot = '/manager';
+    connection.remoteManagers = [{ id: 'office', name: 'Office', managerRoot: '/.pimote/office/manager' }];
+    const listing = { workspaces: [], roots: [], total: 0, more: false, epoch: 2, orderToken: 'next', managerRoot: '/manager' };
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'list', success: true, data: listing });
+    const local = vi.fn();
+    renderLauncher({ commands: [{ id: 'ask-manager', label: 'Ask Manager', group: 'app', run: local }] });
+    launchWorkspace({ view: 'global' });
+    await settle();
+    const input = findLauncherInput()!;
+    input.value = '>Ask Manager';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    expect(document.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('Ask Manager');
+    expect(document.body.textContent).toContain('Ask Manager on Office');
+    workspaceStore.applyWorkspacesChanged({ type: 'workspaces_changed', changed: [], removedPaths: [], epoch: 2, remoteManagersChanged: true });
+    await settle();
+    expect(document.body.textContent).not.toContain('Office');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(local).toHaveBeenCalledOnce();
   });
 
   it('opens on Mod+K even from inside a text-entry field and focuses its search input', async () => {

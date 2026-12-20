@@ -1,6 +1,8 @@
 import { Type } from 'typebox';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
+import { qualifyId } from '../federation/identity.js';
+import type { AppInfo } from './types.js';
 import type { AppService } from './service.js';
 
 export const AppInfoOutputSchema = Type.Object({
@@ -79,7 +81,12 @@ export function prepareRegisterAppArguments(args: unknown): unknown {
   return isObject(args) ? stripBlankOptionalFields(args) : args;
 }
 
+function publicApp(app: AppInfo, context: AppToolContext) {
+  return app.createdBySessionId && context.serverId ? { ...app, createdBySessionId: qualifyId(context.serverId, app.createdBySessionId) } : app;
+}
+
 export interface AppToolContext {
+  serverId?: string;
   service: AppService;
   sessionId: string;
   workspacePath?: string;
@@ -102,7 +109,7 @@ export async function executeRegisterAppTool(input: RegisterAppToolInput, contex
       createdBySessionId: context.sessionId,
       workspacePath: context.workspacePath,
     });
-    return jsonToolResult(result);
+    return jsonToolResult({ ...result, app: publicApp(result.app, context) });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
@@ -113,7 +120,8 @@ export async function executeRegisterAppTool(input: RegisterAppToolInput, contex
 
 export function executeListAppsTool(context: AppToolContext, signal?: AbortSignal): JsonToolResult {
   signal?.throwIfAborted();
-  return jsonToolResult(context.service.snapshot());
+  const snapshot = context.service.snapshot();
+  return jsonToolResult({ ...snapshot, apps: snapshot.apps.map((app) => publicApp(app, context)) });
 }
 
 export async function executeRemoveAppTool(input: RemoveAppToolInput, context: AppToolContext, signal?: AbortSignal): Promise<JsonToolResult> {

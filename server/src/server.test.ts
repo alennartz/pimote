@@ -400,14 +400,24 @@ describe('createServer — server_capabilities advertisement', () => {
     });
   }
 
-  it('advertises voice disabled when no voice orchestrator is wired', async () => {
+  it('advertises a stable server ID across restarts and disables voice without an orchestrator', async () => {
     const port = await startServer(undefined);
-    await expect(awaitCapabilities(port)).resolves.toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
+    const capabilities = await awaitCapabilities(port);
+    expect(capabilities).toEqual({ type: 'server_capabilities', serverId: expect.stringMatching(/^[a-f0-9-]{36}$/), voice: false, apps: false, tagSnippets: [] });
+    await server.close();
+    const restarted = await awaitCapabilities(await startServer(undefined));
+    expect(restarted.serverId).toBe(capabilities.serverId);
   });
 
   it('advertises voice enabled when a voice orchestrator is wired', async () => {
     const port = await startServer({ callHolder: new Map() });
-    await expect(awaitCapabilities(port)).resolves.toEqual({ type: 'server_capabilities', voice: true, apps: false, tagSnippets: [] });
+    await expect(awaitCapabilities(port)).resolves.toEqual({
+      type: 'server_capabilities',
+      serverId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      voice: true,
+      apps: false,
+      tagSnippets: [],
+    });
   });
 });
 

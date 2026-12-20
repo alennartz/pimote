@@ -17,6 +17,20 @@ import { getShowArchived, setShowArchived } from './persistence.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 import { isWorkspaceInfo, isObject, isSessionInfo } from '../wire-guards.js';
 
+function isRemoteManager(item: unknown): boolean {
+  return (
+    isObject(item) &&
+    'id' in item &&
+    typeof item.id === 'string' &&
+    item.id.length > 0 &&
+    'name' in item &&
+    typeof item.name === 'string' &&
+    'managerRoot' in item &&
+    typeof item.managerRoot === 'string' &&
+    item.managerRoot.length > 0
+  );
+}
+
 function isListWorkspacesData(data: unknown): data is ListWorkspacesResponseData {
   return (
     isObject(data) &&
@@ -30,6 +44,7 @@ function isListWorkspacesData(data: unknown): data is ListWorkspacesResponseData
     data.roots.every((root) => typeof root === 'string') &&
     'managerRoot' in data &&
     typeof data.managerRoot === 'string' &&
+    (!('remoteManagers' in data) || (Array.isArray(data.remoteManagers) && data.remoteManagers.every(isRemoteManager))) &&
     'total' in data &&
     typeof data.total === 'number' &&
     'orderToken' in data &&
@@ -424,6 +439,7 @@ export class WorkspaceStore {
   /** Retain useful rows, but never adopt a response from the closed connection. */
   invalidateConnection(): void {
     this.loadedForCurrentConnection = false;
+    connection.remoteManagers = [];
     this.requestGeneration++;
     this.orderToken = undefined;
     this.nextOffset = 0;
@@ -569,6 +585,14 @@ export class WorkspaceStore {
     }
     this.roots = data.roots ?? [];
     connection.managerRoot = data.managerRoot || null;
+    const managers = data.remoteManagers ?? [];
+    const current = connection.remoteManagers;
+    if (
+      current?.length !== managers.length ||
+      managers.some(({ id, name, managerRoot }, i) => current[i].id !== id || current[i].name !== name || current[i].managerRoot !== managerRoot)
+    ) {
+      connection.remoteManagers = managers;
+    }
     this.orderToken = data.orderToken;
     this.nextOffset = restart ? 0 : context.offset + rows.length;
     this.total = data.total;
@@ -652,6 +676,10 @@ export class WorkspaceStore {
       return;
     }
     this.workspacesEpoch = event.epoch;
+    if (event.remoteManagersChanged) {
+      connection.remoteManagers = [];
+      void this.fetchWorkspaceWindow(0);
+    }
     // A delta that shrinks the filtered order inside the fetched prefix moves
     // rows up across the scan frontier — continuing the offsets would skip
     // them, so restart the scan at 0 (merging keeps the re-send duplicate-safe).

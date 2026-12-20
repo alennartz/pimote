@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowLeft } from '@lucide/svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import SessionControls from './SessionControls.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -19,7 +20,9 @@
   const selectedChildPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
   const sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getSessionDisplayName(conversation) ?? 'New session'));
   const workspace = $derived(sessionRegistry.viewed?.workspace);
-  const directoryName = $derived(getWorkingDirectoryName(conversation?.cwd, workspace) ?? (activeChild ? null : workspace?.name));
+  const directoryName = $derived(
+    connection.managerLabel(conversation?.workspacePath) ?? getWorkingDirectoryName(conversation?.cwd, workspace) ?? (activeChild ? null : workspace?.name),
+  );
   const task = $derived(activeChild ? undefined : rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath));
   const primaryName = $derived(getWorkingDirectoryName(task?.primary));
   const cost = $derived(activeChild ? (activeChild.lifetimeCostUsd ?? sessionRegistry.viewedSubagentNode?.usage.cost) : conversation?.lifetimeCostUsd);

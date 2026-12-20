@@ -102,6 +102,7 @@ export class Workspaces {
     private readonly request: Request,
     private readonly origins: () => Array<Origin>,
     private readonly read: ReadCatalog,
+    private readonly managerName?: (origin: Origin) => string | undefined,
   ) {}
 
   command(command: PimoteCommand): Promise<Reply> | undefined {
@@ -225,6 +226,10 @@ export class Workspaces {
           workspaces,
           roots: parts.flatMap(({ origin, data }) => data.roots.map((path) => qualifyPath(origin, path))),
           managerRoot: parts.find(({ origin }) => !origin)?.data.managerRoot ?? '',
+          remoteManagers: parts.flatMap(({ origin, data }) => {
+            const name = origin && data.managerRoot && this.managerName?.(origin);
+            return name ? [{ id: origin, name, managerRoot: qualifyPath(origin, data.managerRoot) }] : [];
+          }),
           epoch,
           total,
           orderToken: token,
@@ -272,7 +277,7 @@ export class Workspaces {
     }
     const added = [...origins].filter((origin) => !this.known.has(origin));
     this.token = randomUUID();
-    this.send({ type: 'workspaces_changed', changed: [], removedPaths, epoch: ++this.epoch });
+    this.send({ type: 'workspaces_changed', changed: [], removedPaths, epoch: ++this.epoch, remoteManagersChanged: true });
     for (const origin of added) {
       const known = new Set<string>();
       this.known.set(origin, known);

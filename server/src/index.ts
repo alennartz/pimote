@@ -13,6 +13,8 @@ import { closeSessionForObservers, WsHandler } from './ws-handler.js';
 import type { WsServerDependencies } from './ws-handler.js';
 import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
+import { serverId } from './federation/config.js';
+import { SessionDelivery } from './session-message.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
@@ -271,13 +273,15 @@ export async function main(options: StartOptions = {}) {
     await userProfiles.gc(validSessionIds);
   }
   await userProfiles.dropAllViews();
-  const pushNotificationService = new PushNotificationService(pushSender, pushStore, userProfiles);
+  const topology = loadFederation();
+  const localId = topology?.id ?? serverId(PIMOTE_STATE_DIR);
+  const pushNotificationService = new PushNotificationService(pushSender, pushStore, userProfiles, localId);
   await pushNotificationService.initialize();
   const managerThemePreferences = new ThemePreferences({ catalog: themeCatalog, profiles: userProfiles });
   const staticHostRegistry = new InMemoryStaticHostRegistry();
   const staticHostStore = new FileStaticHostStore(PIMOTE_STATIC_HOST_DIR);
   const staticHostFactory = createStaticHostExtension({ registry: staticHostRegistry, store: staticHostStore });
-  const appsFactory = appServiceRef.current?.isEnabled() ? createAppsExtension({ service: appServiceRef.current }) : undefined;
+  const appsFactory = appServiceRef.current?.isEnabled() ? createAppsExtension({ serverId: localId, service: appServiceRef.current }) : undefined;
   const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validSessionIds });
   const managerContextBinding = new ManagerContextBinding();
   const managerExtensionFactory: ExtensionFactory = (pi) => createManagerExtension(managerContextBinding.get())(pi);
@@ -307,7 +311,14 @@ export async function main(options: StartOptions = {}) {
   if (validSessionIds) {
     await rotationFacts.gc(validSessionIds);
   }
+  const delivery = new SessionDelivery(
+    localId,
+    (id) => sessionManagerRef.current?.messageRecipient(id),
+    (message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message),
+  );
   const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
+    delivery,
+    topology,
     configSupplier: () => configRuntime.snapshot(),
     staticHostFactory,
     browserShell,
@@ -315,10 +326,10 @@ export async function main(options: StartOptions = {}) {
     appsFactory,
     appsFactorySupplier: () => {
       const service = appServiceRef.current;
-      return service && service.isEnabled() ? createAppsExtension({ service }) : undefined;
+      return service && service.isEnabled() ? createAppsExtension({ serverId: localId, service }) : undefined;
     },
     managerExtensionFactory,
-    askManagerFactory: createAskManagerExtension((message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message)),
+    askManagerFactory: createAskManagerExtension(delivery),
     taskWorkspaces,
     rotationFacts,
     rotationDispatch: (id, users) => {
@@ -466,6 +477,7 @@ export async function main(options: StartOptions = {}) {
     }
   };
   const managerContext: ManagerToolContext = {
+    serverId: localId,
     taskWorkspaces,
     taskIndex: (request) => workspaceListing.taskIndex(request),
     queue: {
@@ -780,7 +792,7 @@ export async function main(options: StartOptions = {}) {
   }
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
-    topology: loadFederation(),
+    topology,
     rotation,
     onSessionDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),

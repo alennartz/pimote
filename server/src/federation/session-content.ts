@@ -10,10 +10,12 @@ import type {
   TranscriptSyncEvent,
   TranscriptWindow,
 } from '../../../shared/dist/index.js';
-import { qualifyId, qualifyPath } from './identity.js';
+import { SESSION_MESSAGE_TYPE } from '../../../shared/dist/index.js';
+import type { Projection } from './identity.js';
+import { originOf, qualifyId, qualifyPath, remoteOrigin } from './identity.js';
 import { surfaceUrl } from './surfaces.js';
 
-function projectCardData(origin: string, data: SubagentPresentationData): SubagentPresentationData {
+function projectCardData(origin: Projection, data: SubagentPresentationData): SubagentPresentationData {
   const agent = <T extends { sessionId?: string }>(row: T): T => (row.sessionId ? { ...row, sessionId: qualifyId(origin, row.sessionId) } : row);
   switch (data.operation) {
     case 'completion':
@@ -35,15 +37,15 @@ function projectCardData(origin: string, data: SubagentPresentationData): Subage
   }
 }
 
-export function projectCard(origin: string, card: SubagentPresentation): SubagentPresentation {
+export function projectCard(origin: Projection, card: SubagentPresentation): SubagentPresentation {
   return { ...card, data: projectCardData(origin, card.data) };
 }
 
-function image(origin: string, item: PimoteImageContent) {
-  return item.url ? { ...item, url: surfaceUrl(origin, 'url', item.url) } : item;
+function image(origin: Projection, item: PimoteImageContent) {
+  return item.url ? { ...item, url: surfaceUrl(remoteOrigin(origin), 'url', item.url) } : item;
 }
 
-export function projectBlock(origin: string, block: PimoteMessageContent): PimoteMessageContent {
+export function projectBlock(origin: Projection, block: PimoteMessageContent): PimoteMessageContent {
   switch (block.type) {
     case 'image':
       return { ...block, image: image(origin, block.image) };
@@ -53,15 +55,30 @@ export function projectBlock(origin: string, block: PimoteMessageContent): Pimot
       return block.presentation ? { ...block, presentation: projectCard(origin, block.presentation) } : block;
     case 'text':
     case 'thinking':
-      return block.text ? { ...block, text: surfaceUrl(origin, 'text', block.text) } : block;
+      return block.text ? { ...block, text: surfaceUrl(remoteOrigin(origin), 'text', block.text) } : block;
   }
 }
 
-export function projectMessage(origin: string, message: PimoteAgentMessage): PimoteAgentMessage {
-  return { ...message, content: message.content.map((block) => projectBlock(origin, block)), presentations: message.presentations?.map((card) => projectCard(origin, card)) };
+export function projectMessage(origin: Projection, message: PimoteAgentMessage): PimoteAgentMessage {
+  const details = message.details;
+  const sender =
+    message.customType === SESSION_MESSAGE_TYPE &&
+    details &&
+    typeof details === 'object' &&
+    'sessionId' in details &&
+    typeof details.sessionId === 'string' &&
+    !originOf(details.sessionId)
+      ? { ...details, sessionId: qualifyId(origin, details.sessionId) }
+      : details;
+  return {
+    ...message,
+    details: sender,
+    content: message.content.map((block) => projectBlock(origin, block)),
+    presentations: message.presentations?.map((card) => projectCard(origin, card)),
+  };
 }
 
-export function projectCall(origin: string, call: PimoteCodemodeCall): PimoteCodemodeCall {
+export function projectCall(origin: Projection, call: PimoteCodemodeCall): PimoteCodemodeCall {
   if (!call.details) {
     return call;
   }
@@ -72,17 +89,17 @@ export function projectCall(origin: string, call: PimoteCodemodeCall): PimoteCod
   };
 }
 
-export function projectChat(origin: string, chat: SessionChatSnapshot): SessionChatSnapshot {
-  return { ...chat, pending: chat.pending.map((post) => ({ ...post, images: post.images?.map((url) => surfaceUrl(origin, 'images', url)) })) };
+export function projectChat(origin: Projection, chat: SessionChatSnapshot): SessionChatSnapshot {
+  return { ...chat, pending: chat.pending.map((post) => ({ ...post, images: post.images?.map((url) => surfaceUrl(remoteOrigin(origin), 'images', url)) })) };
 }
 
-export function projectWindow(origin: string, window: TranscriptWindow): TranscriptWindow {
+export function projectWindow(origin: Projection, window: TranscriptWindow): TranscriptWindow {
   return { ...window, entries: window.entries.map((entry) => (entry.message ? { ...entry, message: projectMessage(origin, entry.message) } : entry)) };
 }
 
 /** Full sync serializes these fields into opaque JSON fragments at the origin.
  * Windowed sync and direct replies carry them intact to the gateway instead. */
-export function projectSnapshotContent<T extends FullResyncEvent | TranscriptSyncEvent>(origin: string, snapshot: T): T {
+export function projectSnapshotContent<T extends FullResyncEvent | TranscriptSyncEvent>(origin: Projection, snapshot: T): T {
   return {
     ...snapshot,
     chat: snapshot.chat && projectChat(origin, snapshot.chat),

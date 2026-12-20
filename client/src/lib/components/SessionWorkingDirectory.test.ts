@@ -21,6 +21,7 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
+  connection.remoteManagers = [];
   document.body.replaceChildren();
   sessionRegistry.clearSubagentRoot('root');
   sessionRegistry.sessions = {};
@@ -119,6 +120,17 @@ it('renames the desktop session inline on Enter and discards edits on Escape', a
 });
 
 describe.each(['desktop', 'mobile'] as const)('%s working-directory label', (surface) => {
+  it('identifies a shared Manager by origin even when the root has a custom basename', async () => {
+    const managerRoot = '/.pimote/office/assistant';
+    sessionRegistry.setSessionWorkspace('root', managerRoot);
+    sessionRegistry.viewed!.cwd = managerRoot;
+    const target = await renderHeading(surface);
+    connection.remoteManagers = [{ id: 'office', name: 'Office', managerRoot }];
+    await tick();
+    expect(target.textContent).toContain('Manager on Office');
+    expect(target.textContent).toContain('Fix login');
+  });
+
   it('shows the working-directory basename separately from the session name', async () => {
     const target = await renderHeading(surface);
     expect(target.textContent).toContain('api');

@@ -6,7 +6,7 @@ import type { Peer } from './config.js';
 import { Streams } from './streams.js';
 import type { Topology } from './topology.js';
 
-export const controlPath = '/_federation/control/v3';
+export const controlPath = '/_federation/control/v4';
 type Incoming = (peer: Peer, stream: Duplex, path: ReadonlyArray<string>) => void;
 type Connected = (peer: Peer, socket: WebSocket) => void;
 

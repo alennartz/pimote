@@ -99,7 +99,7 @@
   }
 
   $effect(() => {
-    const sessionId = page.params.sessionId;
+    const sessionId = connection.publicSessionId(page.params.sessionId ?? '');
     const historyId = page.params.historyId;
     if (!sessionId || !historyId) return;
     const instance = new ChangeHistoryReview(

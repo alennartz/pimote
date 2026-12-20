@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import Check from '@lucide/svelte/icons/check';
   import GitFork from '@lucide/svelte/icons/git-fork';
-  import { connection } from '#lib/stores/connection.svelte.js';
   import Layers from '@lucide/svelte/icons/layers';
   import List from '@lucide/svelte/icons/list';
   import MessageSquare from '@lucide/svelte/icons/message-square';
@@ -63,7 +62,9 @@
 {/snippet}
 
 <div class="min-h-0 overflow-y-auto p-3">
-  <p class="text-muted-foreground mx-2 mb-3 truncate text-xs">{hit.kind === 'task' ? `${hit.task.primary} · Task workspace` : `${hit.workspace.path} · Primary workspace`}</p>
+  <p class="text-muted-foreground mx-2 mb-3 truncate text-xs">
+    {hit.kind === 'task' ? `${hit.task.primary} · Task workspace` : hit.kind === 'manager' ? hit.manager.managerRoot : `${hit.workspace.path} · Primary workspace`}
+  </p>
   <div bind:this={list}>
     {#if hit.kind === 'task'}
       {@const { id, primary, ready } = hit.task}
@@ -78,18 +79,17 @@
       )}
       {@render choice('New session', MessageSquare, () => onStart(hit.task.path), 'Use this task’s checkout')}
       {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'task', primary, id })), 'View sessions and details')}
+    {:else if hit.kind === 'manager'}
+      {@render choice('New session', MessageSquare, () => onStart(hit.manager.managerRoot), hit.manager.label)}
+      {@render choice('Show Manager sessions', List, () => perform(() => showWorkspaces({ kind: 'search', query: hit.manager.label })))}
     {:else}
       {@const { path, taskCount } = hit.workspace}
       {#if taskCount !== undefined && !hit.workspace.archived}
         {@render choice('New task…', Layers, () => launchWorkspace({ view: 'create', primary: path }), 'Start in an isolated checkout')}
       {/if}
       {@render choice('New session', MessageSquare, () => onStart(path), 'Use the original files')}
-      {#if path === connection.managerRoot}
-        {@render choice('Show Manager sessions', List, () => perform(() => showWorkspaces({ kind: 'search', query: 'Manager' })))}
-      {:else}
-        {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'primary', path })), 'View sessions and details')}
-        {@render choice('Manage workspace…', Settings, () => perform(() => showWorkspaces({ kind: 'primary', path, action: 'manage' })))}
-      {/if}
+      {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'primary', path })), 'View sessions and details')}
+      {@render choice('Manage workspace…', Settings, () => perform(() => showWorkspaces({ kind: 'primary', path, action: 'manage' })))}
     {/if}
   </div>
   <p class="text-muted-foreground mx-2 mt-3 text-xs max-md:hidden">← Back · ↑ ↓ Choose · Enter Run</p>

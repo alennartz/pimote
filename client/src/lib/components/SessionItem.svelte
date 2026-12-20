@@ -14,6 +14,7 @@
   import type { ChangeHistorySummary, ListChangeHistoriesResponseData, SessionInfo } from '@pimote/shared';
   import { reviewHref } from '#lib/change-history/route.js';
   import { connection } from '#lib/stores/connection.svelte.js';
+  import { shortSessionId } from '#lib/session-summary.js';
   import { sessionRegistry, switchToSession, closeSession, openExistingSession } from '#lib/stores/session-registry.svelte.js';
   import { listSessionInvitees } from './session-invitees.js';
   import InviteToChatDialog from './InviteToChatDialog.svelte';
@@ -146,7 +147,7 @@
     if (session.firstMessage) {
       return session.firstMessage.length > 60 ? session.firstMessage.slice(0, 60) + '…' : session.firstMessage;
     }
-    return `Session ${session.id.slice(0, 8)}`;
+    return `Session ${shortSessionId(session.id)}`;
   }
 
   async function openSession() {

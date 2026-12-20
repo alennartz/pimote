@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
+import { goto } from '$app/navigation';
+import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { EditorView } from '@codemirror/view';
 import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
@@ -13,7 +15,7 @@ import SessionPage from './+page.svelte';
 
 Element.prototype.scrollTo ??= () => {};
 
-vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' } } }));
+vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' }, url: new URL('https://example.test/sessions/root?review=1#point') } }));
 
 const { viewport, sendResponse } = vi.hoisted(() => ({ viewport: { mobile: false }, sendResponse: vi.fn(async () => true) }));
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
@@ -21,6 +23,20 @@ vi.mock('#lib/stores/extension-editor-host.svelte.js', async () => {
   const { ExtensionEditorWorkspaceHost } = await import('#lib/extension-editor-workspace.js');
   const host = new ExtensionEditorWorkspaceHost({ sendResponse });
   return { getExtensionEditorHost: () => host };
+});
+
+it('replaces a legacy local bookmark with its qualified URL before opening a session', async () => {
+  const page = mount(SessionPage, { target: document.body });
+  try {
+    await tick();
+    connection.serverId = 'home';
+    await tick();
+    expect(goto).toHaveBeenCalledWith('/sessions/home~root?review=1#point', expect.objectContaining({ replace: true }));
+    expect(sessionRegistry.sessions.root).toBeUndefined();
+  } finally {
+    await unmount(page);
+    connection.serverId = undefined;
+  }
 });
 
 it.each(['desktop', 'mobile'])('minimizes the %s editor to read the conversation and resumes the same edit', async (device) => {

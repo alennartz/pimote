@@ -19,7 +19,7 @@
   import Copy from '@lucide/svelte/icons/copy';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
-  import { getWorkingDirectoryName } from '#lib/session-summary.js';
+  import { getWorkingDirectoryName, shortSessionId } from '#lib/session-summary.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
@@ -30,7 +30,7 @@
   const session = $derived(sessionRegistry.sessions[id]);
   const row = $derived(rotation.snapshot.rows.find((item) => item.sessionId === id));
   const phase = $derived(row?.park ? 'parked' : (row?.phase ?? (session?.isStreaming ? 'working' : undefined)));
-  const name = $derived(session?.sessionName || sender.sessionName || `Session ${id.slice(0, 8)}`);
+  const name = $derived(session?.sessionName || sender.sessionName || `Session ${shortSessionId(id)}`);
   const path = $derived(session?.workspacePath || sender.workspacePath);
   const location = $derived(row?.task?.name || getWorkingDirectoryName(path, session?.workspace));
   const title = $derived([name, phase, path].filter(Boolean).join(' · '));

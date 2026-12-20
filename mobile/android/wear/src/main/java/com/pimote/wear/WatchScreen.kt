@@ -158,7 +158,7 @@ private fun Queue(
                 val markRead = current.readableId?.let { id -> { act(Action.MarkRead(id)) } }
                 WatchList(notice, primary, onReadToEnd = markRead) {
                     counts(page.summary, current.done)
-                    heading(current.title ?: current.key.sessionId.take(8), current.workspace)
+                    heading(current.title ?: current.key.sessionId.substringAfter('~').take(8), current.workspace)
                     message()
                     if (markRead != null) command("Mark read", Tone.Quiet, run = markRead)
                     sessionActions(current, act) { reply(current.key, true) }

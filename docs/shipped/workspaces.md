@@ -14,6 +14,8 @@ Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing i
 
 On mobile, tap **Ask Manager** on Home. On desktop, you can type directly to Manager when you open Pimote without a session selected. Use **Shift+Enter** for a newline and **Enter** or **Send** to start a conversation. Until you send, the text and attached images stay in this tab and nothing is added to your queue. Other new sessions still open immediately. To return to this composer, choose **Ask Manager** in the launcher or, on desktop, the Pimote logo in the left pane.
 
+**Ask Manager** uses the server you're connected to. If another server [shares its Manager](federation.md#share-manager-access), search for **Manager** in the launcher or the mobile session picker. Choose **Manager on Laptop** (or your peer's name) to start a conversation there.
+
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 
 **Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Choose **… → Show archived** and select an archived session to unarchive and open it. If the whole [task was archived](tasks.md#ready-archive-and-restore), confirm the checkout restore first. Primary counts exclude task checkouts. The queue shows only your open sessions.

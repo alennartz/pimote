@@ -113,6 +113,7 @@ export type {
 } from './types.js';
 
 export interface CreateAppsExtensionOptions {
+  serverId?: string;
   service: AppService;
 }
 
@@ -123,6 +124,7 @@ export function createAppsExtension(options: CreateAppsExtensionOptions): Extens
   function toolContext(ctx: ExtensionContext): AppToolContext {
     return {
       service,
+      serverId: options.serverId,
       sessionId: ctx.sessionManager.getSessionId(),
       workspacePath: ctx.cwd,
     };

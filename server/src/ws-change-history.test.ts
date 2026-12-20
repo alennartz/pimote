@@ -239,14 +239,25 @@ describe('unattached change-history requests', () => {
       data: {
         history: {
           id: childHistoryId,
-          points: expect.arrayContaining([expect.objectContaining({ anchor: expect.objectContaining({ kind: 'available', sessionId: 'child', entryId: 'child-entry' }) })]),
+          points: expect.arrayContaining([
+            expect.objectContaining({ anchor: expect.objectContaining({ kind: 'available', sessionId: expect.stringMatching(/^[a-f0-9-]{36}~child$/), entryId: 'child-entry' }) }),
+          ]),
         },
       },
     });
     const childTranscript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId: childHistoryId, pointId: 2 });
-    expect(childTranscript).toMatchObject({ success: true, data: { kind: 'available', sessionId: 'child', entryId: 'child-entry' } });
+    expect(childTranscript).toMatchObject({ success: true, data: { kind: 'available', sessionId: expect.stringMatching(/^[a-f0-9-]{36}~child$/), entryId: 'child-entry' } });
     const rootTranscript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId: 'root', pointId: 2 });
-    expect(rootTranscript).toMatchObject({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'old', branch: 'abandoned' } });
+    expect(rootTranscript).toMatchObject({
+      success: true,
+      data: { kind: 'available', sessionId: expect.stringMatching(/^[a-f0-9-]{36}~root$/), entryId: 'old', branch: 'abandoned' },
+    });
+    const listedByPublicId = await request(socket, {
+      type: 'list_change_histories',
+      sessionId: rootTranscript.data.sessionId,
+      childSessionId: childTranscript.data.sessionId,
+    });
+    expect(listedByPublicId.data).toEqual(list.data);
     expect(manager.getAllSessions()).toEqual([]);
     expect(metadata.isArchived(rootFile)).toBe(true);
     const liveManager = SessionManager.inMemory(repo, undefined, parseSessionEntries(rootBefore.toString('utf8')));
@@ -417,7 +428,7 @@ describe('unattached change-history requests', () => {
     const history = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId });
     expect(history.data.history.points.find((point: { id: number }) => point.id === 2).anchor).toMatchObject({ kind: 'available', branch: 'abandoned' });
     const transcript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId, pointId: 2 });
-    expect(transcript.data).toMatchObject({ kind: 'available', sessionId: 'child', entryId: 'child-entry', branch: 'abandoned' });
+    expect(transcript.data).toMatchObject({ kind: 'available', sessionId: expect.stringMatching(/^[a-f0-9-]{36}~child$/), entryId: 'child-entry', branch: 'abandoned' });
     Object.assign(host, { readViewBranch: () => undefined });
     const closed = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId, pointId: 2 });
     expect(closed.data).toMatchObject({ kind: 'available', branch: 'current' });
@@ -554,8 +565,10 @@ describe('unattached change-history requests', () => {
     const events = [event(socket, 'change_history_changed'), event(second, 'change_history_changed')];
     await writeFile(join(repo, 'root.txt'), 'another change\n');
     await recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo });
-    for (const change of await Promise.all(events)) {
-      expect(change).toMatchObject({ type: 'change_history_changed', sessionId: 'root', historyId: 'root' });
+    const changes = await Promise.all(events);
+    const publicId = changes[0].sessionId;
+    for (const change of changes) {
+      expect(change).toMatchObject({ type: 'change_history_changed', sessionId: expect.stringMatching(/^[a-f0-9-]{36}~root$/), historyId: 'root' });
       expect(change).not.toHaveProperty('cursor');
     }
     const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
@@ -566,7 +579,7 @@ describe('unattached change-history requests', () => {
     second.terminate();
     const received: Array<{ type?: string }> = [];
     const reconnected = await openSocket(port, received);
-    const history = await request(reconnected, { type: 'get_change_history', sessionId: 'root', historyId: 'root' });
+    const history = await request(reconnected, { type: 'get_change_history', sessionId: publicId, historyId: 'root' });
     expect(history).toMatchObject({ success: true, data: { history: { points: expect.arrayContaining([expect.objectContaining({ id: 4 })]) } } });
     expect(received.some((message) => message.type === 'change_history_changed')).toBe(false);
   }, 30_000);

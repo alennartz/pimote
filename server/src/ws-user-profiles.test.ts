@@ -1092,7 +1092,9 @@ describe('connect burst', () => {
 
     // Existing profile: the burst carries the set with fresh false.
     const alice = await connect(port, 'alice-a', 'alice');
-    expect(userSessionsEvents(alice.events)).toEqual([{ type: 'user_sessions_changed', sessions: [aliceSet], fresh: false }]);
+    expect(userSessionsEvents(alice.events)).toEqual([
+      { type: 'user_sessions_changed', sessions: [{ ...aliceSet, sessionId: expect.stringMatching(/^[a-f0-9-]{36}~session-1$/) }], fresh: false },
+    ]);
     alice.ws.close();
 
     // No profile yet: the burst carries an empty set with fresh true.
@@ -1102,7 +1104,9 @@ describe('connect burst', () => {
 
     // Omitted user param resolves to the default profile's set.
     const anon = await connect(port, 'anon-a', null);
-    expect(userSessionsEvents(anon.events)).toEqual([{ type: 'user_sessions_changed', sessions: [defaultSet], fresh: false }]);
+    expect(userSessionsEvents(anon.events)).toEqual([
+      { type: 'user_sessions_changed', sessions: [{ ...defaultSet, sessionId: expect.stringMatching(/^[a-f0-9-]{36}~session-2$/) }], fresh: false },
+    ]);
     anon.ws.close();
   });
 });

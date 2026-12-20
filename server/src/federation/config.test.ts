@@ -18,14 +18,14 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-it('requires explicit, distinct pairings and does not grant access by default', () => {
+it('requires explicit, distinct pairings and only enables known-ID messaging by default', () => {
   const peer = { id: randomUUID(), token: randomUUID() };
-  expect(parseFederation({ peers: [peer] }).peers[0]).toMatchObject({ import: false, share: 'none', allowReshare: false });
+  expect(parseFederation({ peers: [peer] }).peers[0]).toMatchObject({ import: false, share: 'none', allowReshare: false, shareManager: false, allowMessages: true });
   expect(() => new Topology({ peers: [{ ...peer, id: serverId(root) }] }, root)).toThrow(/local server/);
   expect(() => parseFederation({ peers: [peer, peer] })).toThrow(/Duplicate/);
   expect(() => parseFederation({ peers: [peer, { ...peer, id: randomUUID() }] })).toThrow(/different token/);
   expect(() => parseFederation({ peers: [{ ...peer, token: 'password' }] })).toThrow(/token/);
-  expect(() => parseFederation({ peers: [{ ...peer, allowReshare: true }] })).toThrow(/allowReshare/);
+  expect(() => parseFederation({ peers: [{ ...peer, allowReshare: true, allowMessages: false }] })).toThrow(/allowReshare/);
   expect(() => parseFederation({ peers: [{ ...peer, url: 'https://user:password@desktop.example' }] })).toThrow('HTTP(S) origin');
   expect(() => parseFederation({ peers: [{ ...peer, headers: { Authorization: 'secret' } }] })).toThrow(/dial URL/);
   const dial = (headers: Record<string, string>) => parseFederation({ peers: [{ ...peer, url: 'https://desktop.example', headers }] });

@@ -1,4 +1,5 @@
 import type { RegisterPushCommand } from '../../shared/dist/index.js';
+import { qualifyId } from './federation/identity.js';
 import type { UserProfiles } from './user-profiles.js';
 
 type NotificationProfiles = Pick<UserProfiles, 'hasOpenSession' | 'recordNotification' | 'resolveInteraction' | 'retainDownloads'>;
@@ -50,6 +51,7 @@ export class PushNotificationService {
     private readonly sender: PushSender,
     private readonly store: SubscriptionStore,
     private readonly profiles: NotificationProfiles,
+    private readonly serverId = '',
   ) {}
 
   /** Install a predicate that suppresses notifications for a given session.
@@ -104,8 +106,9 @@ export class PushNotificationService {
       return;
     }
     const notificationId = this.profiles.recordNotification({ sessionId, reason, itemId: requestId ?? payload.download?.downloadId });
+    const publicId = qualifyId(this.serverId, sessionId);
     const results = await Promise.allSettled(
-      subs.map(({ endpoint, keys, user }) => this.sender.sendNotification({ endpoint, keys }, JSON.stringify({ ...presentation, notificationId, user }))),
+      subs.map(({ endpoint, keys, user }) => this.sender.sendNotification({ endpoint, keys }, JSON.stringify({ ...presentation, sessionId: publicId, notificationId, user }))),
     );
 
     let pruned = false;

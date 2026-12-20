@@ -51,7 +51,7 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
     const primary = task?.primary ?? current.workspacePath;
     commands.push({
       id: 'new-session-current-workspace',
-      label: `New session in ${task?.name ?? current.workspace?.persona?.name ?? current.workspace?.name ?? current.workspaceName}`,
+      label: `New session in ${task?.name ?? connection.managerLabel(current.workspacePath) ?? current.workspace?.persona?.name ?? current.workspace?.name ?? current.workspaceName}`,
       keywords: ['current workspace', 'start', 'create', 'conversation', 'chat'],
       group: 'session',
       run: () => actions.startSessionInWorkspace(current.workspacePath),

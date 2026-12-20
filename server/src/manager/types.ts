@@ -206,6 +206,7 @@ export interface ManagerThemePort {
  * through `notifyWorkspacesChanged()`.
  */
 export interface ManagerToolContext {
+  serverId?: string;
   sessions: SessionManagerPort;
   completion?: CompletionPort;
   queue?: {

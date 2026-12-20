@@ -170,6 +170,37 @@ describe('path-vector discovery', () => {
 });
 
 describe('sharing and forwarding', () => {
+  it('relays blind replies independently of the Manager and session routes, only with onward permission', () => {
+    const home = node(a, { id: b, import: true, allowReshare: true });
+    const relay = node(b, { id: a, share: 'everything', shareManager: true }, { id: c, import: true, share: 'everything' });
+    const laptop = node(c, { id: b, share: 'local', shareManager: true, allowReshare: true });
+    announce(home, relay);
+    announce(laptop, relay);
+    announce(relay, home);
+    announce(relay, laptop);
+
+    const request = [a, b, c];
+    expect(home.sharesManager(c)).toBe(true);
+    expect(relay.accept(peer(relay, a), request, 'manager')).toBe(true);
+    expect(laptop.accept(peer(laptop, b), request, 'manager')).toBe(true);
+
+    const reply = [c, b, a];
+    expect(laptop.routes()).toEqual([]);
+    expect(laptop.messageRoute(a)?.path).toEqual(reply);
+    expect(relay.accept(peer(relay, c), reply, 'messages')).toBe(true);
+    expect(home.accept(peer(home, b), reply, 'messages')).toBe(true);
+    expect(relay.accept(peer(relay, c), reply)).toBe(false);
+    expect(home.accept(peer(home, b), reply, 'manager')).toBe(false);
+
+    const directOnly = node(a, { id: b, import: true });
+    announce(directOnly, relay);
+    announce(relay, laptop);
+    expect(laptop.messageRoute(a)).toBeUndefined();
+    expect(relay.accept(peer(relay, c), reply, 'messages')).toBe(false);
+    expect(directOnly.accept(peer(directOnly, b), reply, 'messages')).toBe(false);
+    expect(directOnly.accept(peer(directOnly, b), [b, a], 'messages')).toBe(true);
+  });
+
   it('separates importing, local sharing and relaying per peer and never publishes credentials', () => {
     const hub = node(a, { id: b, import: true, url: 'https://example.org', headers: { Authorization: 'proxy-secret' } }, { id: c, share: 'local' }, { id: d, share: 'everything' });
     const source = node(b, a);
