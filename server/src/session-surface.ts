@@ -212,6 +212,7 @@ type NativeSessionExtras = Pick<
   | 'sessionName'
   | 'recordBashResult'
   | 'sendCustomMessage'
+  | 'agent'
   | 'getFollowUpMessages'
   | 'getQueuedUserMessageIds'
   | 'clearQueuedUserMessages'
@@ -302,7 +303,7 @@ export interface SessionSurface {
   /** Replay a cursor already known to belong to this surface. */
   replay(after?: number): SessionSurfaceReplay;
   dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
-  receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
+  receiveSessionMessage(sender: SessionMessageDetails, message: string, signal?: AbortSignal): Promise<'started' | 'queued'>;
   /** Full state/meta reads remain surface-local and do not move parent cursors. */
   getState(): Promise<SessionState>;
   getMeta(): Promise<SessionMeta>;
@@ -1084,10 +1085,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   }
 
-  function receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'> {
+  function receiveSessionMessage(sender: SessionMessageDetails, message: string, signal?: AbortSignal): Promise<'started' | 'queued'> {
     const header = sessionMessageHeader(sender.sessionId, sender.sessionName);
     const bytes = promptInputBytes({ type: 'steer', message: header + message });
     return admit(async () => {
+      signal?.throwIfAborted();
       if (options.kind !== 'root' || !native.sendCustomMessage) {
         throw new Error('Only root sessions can receive messages.');
       }
@@ -1098,7 +1100,15 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       const input = { customType: SESSION_MESSAGE_TYPE, display: true, details: sender, content };
       const delivery = { triggerTurn: true, deliverAs: 'steer' as const };
       if (native.isStreaming) {
-        await native.sendCustomMessage(input, delivery);
+        const agent = native.agent;
+        if (signal && agent) {
+          // Keep the exact queue entry so a superseded update can be withdrawn until Pi takes it.
+          const entry: AgentMessage = { ...input, role: 'custom', timestamp: Date.now() };
+          agent.steer(entry);
+          signal.addEventListener('abort', () => agent.removeQueuedMessage(entry), { once: true });
+        } else {
+          await native.sendCustomMessage(input, delivery);
+        }
         return 'queued';
       }
       // Pi's custom send resolves at settlement, not at admission like a prompt's preflight.

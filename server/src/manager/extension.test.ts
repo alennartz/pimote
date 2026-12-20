@@ -51,6 +51,9 @@ const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_find_workspaces',
   'pimote_list_users',
   'pimote_get_rotation',
+  'pimote_subscribe_work_queue',
+  'pimote_unsubscribe_work_queue',
+  'pimote_answer_question',
   'pimote_close_sessions',
   'pimote_park_sessions',
   'pimote_unpark_sessions',
@@ -84,6 +87,7 @@ const MANAGER_TOOL_NAMES = [...MANAGER_DIRECT_TOOL_NAMES, 'pimote_set_theme', 'p
 function spyPorts() {
   return {
     queue: {
+      subscriptions: { subscribe: vi.fn(), unsubscribe: vi.fn(), answer: vi.fn() },
       listUsers: vi.fn(() => []),
       close: vi.fn(),
       rotation: { snapshot: vi.fn(), action: vi.fn(), scheduleFollowUp: vi.fn(), archiveOpenSession: vi.fn() },

@@ -136,12 +136,12 @@ export class Rotation {
     this.summaries.set(path, { read, expires: Date.now() + 30_000 });
     return read;
   }
-  private scheduleWake(user: string) {
+  private scheduleWake(user: string, now = Date.now()) {
     clearTimeout(this.wakes.get(user));
     this.wakes.delete(user);
     let next = Infinity;
     for (const { park } of this.users.schedule(user)) {
-      if (park?.kind === 'until') {
+      if (park?.kind === 'until' && park.at > now) {
         next = Math.min(next, park.at);
       }
     }
@@ -159,6 +159,28 @@ export class Rotation {
       ).unref(),
     );
   }
+  private work(sessionId: string) {
+    const fact = this.ports.facts.get(sessionId);
+    return {
+      phase: fact && this.archivingReplies.get(sessionId) === fact.revision ? ('working' as const) : (fact?.phase ?? 'draft'),
+      since: fact?.since ?? 0,
+      revision: fact?.revision ?? '',
+    };
+  }
+
+  /** Current open work without asynchronous task reviews or archive tokens. */
+  workRows(user: string) {
+    const now = Date.now();
+    const parked = new Set(this.users.schedule(user).flatMap(({ sessionId, park }) => (park && (park.kind !== 'until' || park.at > now) ? [sessionId] : [])));
+    if (!this.wakes.has(user)) {
+      this.scheduleWake(user, now);
+    }
+    return this.users
+      .get(user)
+      .map((ref) => ({ ...ref, ...this.work(ref.sessionId), parked: parked.has(ref.sessionId) }))
+      .sort(compareRotationRows);
+  }
+
   async snapshot(user: string): Promise<RotationSnapshot> {
     const tasks = this.ports.tasks();
     const active = new Set(tasks.map((t) => t.id));
@@ -176,7 +198,7 @@ export class Rotation {
         writes.push(this.users.scheduleSession(user, next));
       }
     }
-    this.scheduleWake(user);
+    this.scheduleWake(user, now);
     await Promise.all(writes);
     const summaries = new Map<string, RotationRow['task']>();
     const paths = new Set(refs.flatMap(({ workspacePath }) => (taskPaths.has(workspacePath) ? [workspacePath] : [])));
@@ -191,13 +213,10 @@ export class Rotation {
     });
     const rows = refs.map(({ sessionId, workspacePath }): RotationRow => {
       const pref = preferences.get(sessionId);
-      const fact = this.ports.facts.get(sessionId);
       return {
         sessionId,
         workspacePath,
-        phase: fact && this.archivingReplies.get(sessionId) === fact.revision ? 'working' : (fact?.phase ?? 'draft'),
-        since: fact?.since ?? 0,
-        revision: fact?.revision ?? '',
+        ...this.work(sessionId),
         requiresAbort: this.ports.requiresAbort?.(sessionId),
         park: pref?.park,
         followUp: pref?.followUp,

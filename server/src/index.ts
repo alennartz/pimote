@@ -34,6 +34,7 @@ import { taskSession } from './task-index.js';
 import { TaskWorkspaces } from './task-workspaces.js';
 import { readTaskTranscript } from './task-runtime.js';
 import { Rotation } from './rotation.js';
+import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { RotationFacts } from './rotation-facts.js';
 import { RotationCleanup } from './rotation-cleanup.js';
 import { taskHistoryWorkspace } from './task-sessions.js';
@@ -445,7 +446,12 @@ export async function main(options: StartOptions = {}) {
     },
     participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
     hasPeer: (user) => WsHandler.hasPeer(managerClientRegistryRef.current, user),
-    emit: (user, event) => WsHandler.sendToUser(managerClientRegistryRef.current, user, event),
+    emit: (user, event) => {
+      WsHandler.sendToUser(managerClientRegistryRef.current, user, event);
+      if (event.type === 'rotation_changed') {
+        subscriptions.refresh(user);
+      }
+    },
     cleanup: new RotationCleanup({
       tasks: taskWorkspaces,
       manager: sessionManager,
@@ -457,6 +463,8 @@ export async function main(options: StartOptions = {}) {
       archived,
     }),
   });
+  const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, sessionManager);
+  userProfiles.onOpenSessionsChange = () => subscriptions.refresh();
   rotationRef.current = rotation;
   sessionManager.onArchiveAfterReply = (by, id, path) => rotation.archiveAfterReply(by, id, path);
   /** Manager mutations share the session manager's lifecycle lock with the
@@ -495,6 +503,7 @@ export async function main(options: StartOptions = {}) {
     taskWorkspaces,
     taskIndex: (request) => workspaceListing.taskIndex(request),
     queue: {
+      subscriptions,
       listUsers: () => WsHandler.listUsers(userProfiles, managerClientRegistryRef.current),
       close: (user, id) => WsHandler.closeForUser(sessionManager, managerClientRegistryRef.current, userProfiles, user, id),
       rotation,

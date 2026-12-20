@@ -151,6 +151,20 @@ export class RotationFacts {
     return this.saved.get(id)?.fact;
   }
 
+  /** Only a reply at the current branch tip, never text from an earlier assignment. */
+  settlement(id: string) {
+    const work = this.live.get(id);
+    if (!work || work.running || work.compacting || work.awaitingInput || work.pending) {
+      return;
+    }
+    const last = work.session.messages.at(-1);
+    if (last?.role !== 'assistant' || last.stopReason === 'aborted' || last.stopReason === 'toolUse') {
+      return;
+    }
+    const text = last.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
+    return { anchor: work.anchor, message: text || last.errorMessage };
+  }
+
   landed(id: string): Landed | undefined {
     const saved = this.saved.get(id);
     return saved?.fact.phase === 'done' ? saved.landed : undefined;
@@ -290,6 +304,10 @@ export class RotationFacts {
           this.publish(work);
         }
         this.live.delete(id);
+        if (work.awaitingInput) {
+          // The phase can remain Waiting even though every live question just expired.
+          this.changed(id, session.sessionManager.getCwd());
+        }
       },
     };
   }

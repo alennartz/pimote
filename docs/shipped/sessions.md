@@ -278,6 +278,17 @@ Ask the Manager “What’s waiting for me?” or “Park my review until the mi
 - `pimote_schedule_follow_up { username, sessionId, message }` returns the new draft’s ID. Use `pimote_unpark_sessions { username, sessionIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
 - `pimote_set_session_lock { username, sessionId, locked }` keeps that user on the conversation or releases the lock.
 
+### Follow the queue from one Manager
+
+Try “Watch Alice’s work queue and bring me replies and questions here.” Only Alice can have this Manager conversation open. `pimote_subscribe_work_queue { username }` returns a snapshot of the other open root sessions on this server, excluding other subscribers. Live sessions can include the latest settled reply and pending questions. The Manager doesn’t reopen reaped sessions to read their history. Subscribe again to refresh the snapshot, including the full text of a shortened update.
+
+When an unparked session settles or raises a [voting question](#shared-questions), the Manager receives its ID, phase and reply or question. An idle Manager starts a turn; a busy one gets a steer. This can use model credits even when you’re away. Working status, queue settings and other people’s votes don’t start turns. Parked sessions stay quiet until they return to rotation.
+
+- Say “Choose the second option for the migration, with a note to keep the backup.” `pimote_answer_question { username, sessionId, requestId, vote }` accepts `vote: { optionIndex: 1, annotation: "Keep the backup" }` (zero-based) or `vote: { customAnswer: "…" }`. Notes and custom answers require `allowCustomAnswer`. The question must still be pending in that user’s queue. Normal voting and unparking apply, including a shared countdown when another user is connected to the target. Ordinary dialogs aren’t supported.
+- For [interactive Markdown](markdown.md#interactive-blocks), the Manager sees the text but cannot operate the controls. Ask it to reply in words with `pimote_send_message`.
+
+Say “Stop watching” (`pimote_unsubscribe_work_queue {}`). The subscription also ends if this Manager leaves your queue, another user opens it, you navigate its session tree, or its runtime closes, resets or restarts. It’s not restored automatically. Updates already received remain in the Manager transcript, so anyone you later share it with can read them.
+
 ## Start, resume, archive
 
 `pimote_start_session` opens a new session and dispatches an optional first message in the background. Pimote reports that the dispatch was requested, not that the turn completed.
