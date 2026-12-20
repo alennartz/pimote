@@ -82,8 +82,9 @@
 
   // Adopt empty views only once navigation commits: the registry leads the URL
   // by one tick when a session is opened from either page.
-  afterNavigate(() => {
-    if (page.route.id === '/') sessionRegistry.adoptHomeRoute();
+  afterNavigate(({ type }) => {
+    rotation.launching = type === 'enter' && mobile && homeRoute && !page.url.search && !page.url.hash;
+    if (homeRoute) sessionRegistry.adoptHomeRoute();
     if (page.route.id === '/sessions') rotation.adoptIdleRoute();
     if (page.route.id === '/sessions/[sessionId]' && page.params.sessionId === sessionRegistry.viewedSessionId) sessionRegistry.clearViewNavigation();
   });
@@ -435,7 +436,11 @@
             </DesktopSidePane>
           {/if}
           <main class={rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
-            {@render children()}
+            {#if homeRoute && rotation.launching}
+              <p class="text-muted-foreground m-auto text-sm" role="status">{connection.ready ? 'Loading queue…' : connection.phaseLabel}</p>
+            {:else}
+              {@render children()}
+            {/if}
           </main>
           <DesktopTeamPane visible={!mobile && rotationRoute} />
         </div>

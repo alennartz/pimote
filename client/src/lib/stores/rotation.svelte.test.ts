@@ -55,6 +55,7 @@ beforeEach(async () => {
   snapshot = { autoAdvance: true, delaySeconds: 0, rows: [row('a', 'working')], tasks: [], archives: [] };
   send.mockImplementation(async (command) => ({ id: 'ok', success: true, data: command.type === 'get_rotation' ? snapshot : undefined }));
   browser.goto.mockImplementation((url: string) => {
+    rotation.launching = false;
     const id = url.split('/')[2];
     browser.page.route.id = id ? '/sessions/[sessionId]' : url;
     browser.page.params.sessionId = id;
@@ -488,6 +489,47 @@ describe('personal session rotation', () => {
     await reading;
     expect(rotation.snapshot.archives).toEqual([]);
     expect(rotation.snapshot.rows[0].sessionId).toBe('d');
+  });
+
+  it.each([true, false])('opens the queue head once on mobile launch (auto-advance: %s)', async (autoAdvance) => {
+    sessionRegistry.goHome();
+    snapshot = { ...snapshot, autoAdvance, rows: [{ ...row('d', 'done'), park: { kind: 'manual' } }, row('b', 'done'), row('c', 'waiting'), row('a', 'working')] };
+    rotation.launching = true;
+    await rotation.refresh();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+    expect(browser.goto).toHaveBeenLastCalledWith('/sessions/b', expect.objectContaining({ replace: true }));
+    sessionRegistry.goHome();
+    await rotation.refresh();
+    expect(browser.page.route.id).toBe('/');
+  });
+
+  it('opens Live on launch when only unparked work is running', async () => {
+    sessionRegistry.goHome();
+    rotation.launching = true;
+    await rotation.refresh();
+    expect(rotation.idle).toBe(true);
+  });
+
+  it('stays on Home after a launch with no available sessions', async () => {
+    sessionRegistry.goHome();
+    snapshot.rows = [{ ...row('d', 'waiting'), park: { kind: 'manual' } }, row('detached', 'working')];
+    rotation.launching = true;
+    await rotation.refresh();
+    expect(rotation.launching).toBe(false);
+    expect(browser.page.route.id).toBe('/');
+    snapshot.rows.push(row('b', 'waiting'));
+    await rotation.refresh();
+    expect(browser.page.route.id).toBe('/');
+  });
+
+  it('falls back to Home if the launch queue fails to load', async () => {
+    sessionRegistry.goHome();
+    rotation.launching = true;
+    send.mockResolvedValueOnce({ id: 'failed', success: false, error: 'Queue unavailable' });
+    await rotation.refresh();
+    expect(rotation.launching).toBe(false);
+    await rotation.refresh();
+    expect(browser.page.route.id).toBe('/');
   });
 
   it('never treats Home or history as the idle session surface', async () => {

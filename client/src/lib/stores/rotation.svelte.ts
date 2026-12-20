@@ -31,6 +31,7 @@ class RotationStore {
   snapshot = $state.raw<RotationSnapshot>(empty);
   error = $state<string | null>(null);
   preservation = $state.raw<Extract<RotationEvent, { type: 'rotation_error' }>>();
+  launching = $state(false);
   private advance = $state.raw<Advance>();
   private timer?: ReturnType<typeof setTimeout>;
   deadline = $state<number>();
@@ -230,6 +231,8 @@ class RotationStore {
   private showQueueOrHome(): void {
     if (this.snapshot.rows.some((row) => !row.park && sessionRegistry.isActiveSession(row.sessionId))) {
       sessionRegistry.goIdle();
+    } else if (this.launching) {
+      this.launching = false;
     } else {
       sessionRegistry.goHome({ replace: true });
     }
@@ -395,6 +398,7 @@ class RotationStore {
       }
     } catch (error) {
       if (generation === this.generation && advance === this.advance) {
+        this.launching = false;
         this.fallbackAfterRemoval();
         this.cancelAdvance();
         this.error = error instanceof Error ? error.message : String(error);
@@ -433,7 +437,11 @@ class RotationStore {
 
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
-    if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
+    if (this.launching) {
+      if (sessionRegistry.isViewNavigationPending()) {
+        return;
+      }
+    } else if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
       this.fallbackAfterRemoval();
       return;
     }
@@ -442,7 +450,7 @@ class RotationStore {
       return;
     }
     const next = this.nextReady;
-    if (advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
+    if (!this.launching && advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();
       }
@@ -452,7 +460,7 @@ class RotationStore {
       sessionRegistry.selectSubagentView(next.sessionId, null);
       sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
       sessionRegistry.selectSession(next.sessionId, { automatic: true });
-    } else if (source) {
+    } else if (source || this.launching) {
       this.showQueueOrHome();
     }
   }

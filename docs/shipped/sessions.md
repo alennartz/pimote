@@ -14,7 +14,7 @@ A **slot** is one running session. It holds the pi runtime, a replay buffer, and
 
 If you're waiting to review a migration until its implementation task is archived, choose **Until archived…**, select that task and confirm with **Park until archived**. Merging a pull request alone won't bring the review back. If you'd rather check tomorrow regardless of progress, park it until tomorrow morning instead.
 
-On a phone, tap the back arrow in a conversation or Live overview to return to the workspace tree on Home. Use the queue bar at the bottom of Home or above the conversation composer to switch sessions.
+On a phone, Pimote opens the highest-priority session in your queue. If nothing needs attention, it opens **Live overview** while unparked sessions are working, or **Home** otherwise. Tap the back arrow in a conversation or Live overview to return to the workspace tree on Home. Use the queue bar at the bottom of Home or above the conversation composer to switch sessions.
 
 On desktop Home, choose **Work queue** at the bottom left or **Apps** at the bottom right. Both drawers can stay open while you type. Use the **−** button at the top right of either drawer to minimize it.
 
