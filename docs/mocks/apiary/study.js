@@ -1,6 +1,8 @@
 const root = document.documentElement;
 const main = document.querySelector('main');
+const collections = document.querySelectorAll('nav');
 const links = [...document.querySelectorAll('nav a')];
+const motion = document.querySelector('#motion');
 const tile = document.querySelector('#tile');
 const review = document.querySelector('#review');
 const copy = document.querySelector('#copy');
@@ -27,6 +29,7 @@ function shortlist() {
 
 function updateControls() {
   const picks = shortlist();
+  motion.hidden = !main.querySelector('.spinner');
   for (const link of links) {
     link.toggleAttribute(
       'data-picked',
@@ -44,17 +47,28 @@ function updateControls() {
 
 function render() {
   const page = pages.has(location.hash) ? location.hash : '#A';
+  for (const nav of collections) {
+    const tab = document.getElementById(nav.getAttribute('aria-labelledby'));
+    nav.hidden = !nav.querySelector(`a[href="${page}"]`);
+    if (nav.hidden) tab.removeAttribute('aria-current');
+    else {
+      tab.setAttribute('aria-current', 'true');
+      tab.hash = page;
+    }
+  }
   for (const link of links) {
     if (!comparing && link.hash === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   const visible = comparing ? shortlist() : pages.get(page);
-  main.setAttribute('aria-label', comparing ? 'Shortlist' : document.querySelector('[aria-current]').textContent.slice(1).trim());
+  main.setAttribute('aria-label', comparing ? 'Shortlist' : document.querySelector('nav [aria-current]').textContent.slice(1).trim());
   main.replaceChildren(
     ...visible.map((id) => {
       const button = tile.content.firstElementChild.cloneNode(true);
       button.querySelector('span').textContent = id;
-      button.querySelector('img').src = `${id}.svg`;
+      const image = button.querySelector('img');
+      image.src = `${id}.svg`;
+      if (id === 'E05' || id.startsWith('O')) image.classList.add('spinner');
       button.setAttribute('aria-pressed', selected.has(id));
       button.addEventListener('click', () => toggle(id, button));
       return button;
@@ -89,11 +103,16 @@ function showStudy() {
 }
 
 window.addEventListener('hashchange', showStudy);
-for (const link of links) {
+for (const link of document.links) {
   link.addEventListener('click', () => {
     if (link.hash === location.hash) showStudy();
   });
 }
+
+motion.addEventListener('click', () => {
+  const playing = root.classList.toggle('playing');
+  motion.querySelector('span').textContent = playing ? 'Pause spinners' : 'Play spinners';
+});
 
 review.addEventListener('click', () => {
   comparing = !comparing;

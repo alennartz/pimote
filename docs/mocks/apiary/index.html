@@ -12,9 +12,12 @@
     <aside>
       <header>
         <h1>Apiary</h1>
-        <p>Logo studies</p>
       </header>
-      <nav aria-label="Studies">
+      <div class="collections">
+        <a id="studies" href="#A">Studies</a>
+        <a id="refinements" href="#K">Refinements</a>
+      </div>
+      <nav aria-labelledby="studies">
         <a href="#A"><span>A</span>Flight</a>
         <a href="#B"><span>B</span>Letterforms</a>
         <a href="#C"><span>C</span>Honeycomb</a>
@@ -26,6 +29,20 @@
         <a href="#I"><span>I</span>Isolation</a>
         <a href="#J"><span>J</span>Swarm</a>
       </nav>
+      <nav aria-labelledby="refinements" hidden>
+        <a href="#K"><span>K</span><img src="A01.svg" alt="" /> A01</a>
+        <a href="#L"><span>L</span><img src="A08.svg" alt="" /> A08</a>
+        <a href="#M"><span>M</span><img src="D01.svg" alt="" /> D01</a>
+        <a href="#N"><span>N</span><img src="D07.svg" alt="" /> D07</a>
+        <a href="#O"><span>O</span><img src="E05.svg" alt="" /> E05</a>
+      </nav>
+      <button id="motion" type="button" hidden>
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path class="play" d="M5 3 16 10 5 17Z" fill="currentColor" />
+          <path class="pause" d="M6 3V17M14 3V17" stroke-width="4" />
+        </svg>
+        <span>Play spinners</span>
+      </button>
       <div class="view">
         <label title="Mark size">
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4" /></svg>

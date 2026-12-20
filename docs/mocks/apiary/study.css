@@ -64,7 +64,6 @@ svg {
   stroke: currentColor;
   stroke-width: 1.5;
 }
-header p,
 nav span,
 .tile span,
 output {
@@ -92,18 +91,81 @@ h1 {
   margin-left: -0.04em;
   line-height: 1;
 }
-header p {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  margin-top: 16px;
+[hidden] {
+  display: none;
+}
+.collections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin-top: 22px;
+  color: var(--muted);
+  font-size: 14px;
+  letter-spacing: -0.025em;
+}
+.collections a {
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+}
+.collections a[aria-current] {
+  color: var(--ink);
+  border-color: currentColor;
+  font-weight: 600;
+}
+#motion:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 8px;
+  font-size: 14px;
+  padding: 8px;
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+}
+#motion svg {
+  width: 14px;
+  height: 14px;
+}
+.playing .play,
+:root:not(.playing) .pause {
+  display: none;
+}
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+.spinner,
+nav [aria-current] img[src='E05.svg'] {
+  animation: spin 2.4s linear infinite paused;
+}
+.playing .spinner,
+.playing nav [aria-current] img[src='E05.svg'] {
+  animation-play-state: running;
 }
 nav {
-  margin: clamp(18px, 4dvh, 65px) -12px 16px;
+  margin: clamp(12px, 2dvh, 40px) -12px 12px;
   display: grid;
   grid-template-rows: repeat(10, minmax(30px, 1fr));
   flex: 1;
   max-height: 50dvh;
+}
+nav[aria-labelledby='refinements'] {
+  grid-template-rows: repeat(5, minmax(40px, 1fr));
+  max-height: 42dvh;
+}
+nav img {
+  width: 36px;
+  height: 36px;
+}
+:root:not(.reverse) nav [aria-current] img {
+  filter: invert(1);
+}
+.reverse nav [aria-current] img {
+  filter: none;
 }
 nav a {
   display: flex;
@@ -293,6 +355,7 @@ main {
 @media (hover: hover) {
   .tile:hover,
   nav a:not([aria-current]):hover,
+  #motion:hover,
   #invert:hover {
     background: var(--soft);
   }
@@ -336,11 +399,11 @@ textarea {
   h1 {
     font-size: 46px;
   }
-  header p {
+  .collections {
     margin-top: 10px;
   }
   nav {
-    margin-block: 20px 12px;
+    margin-block: 10px;
     max-height: 56dvh;
   }
   footer {
@@ -351,19 +414,18 @@ textarea {
     margin: 4px 0 12px;
   }
 }
-@media (min-width: 821px) and (max-height: 640px) {
-  header p,
+@media (min-width: 821px) and (max-height: 700px) {
   #hint {
     display: none;
   }
-  nav {
+  nav[aria-labelledby='studies'] {
     grid-template-columns: 1fr 1fr;
     grid-template-rows: repeat(5, minmax(36px, 1fr));
     grid-auto-flow: column;
-    margin-block: 22px 10px;
+    margin-block: 12px 8px;
     max-height: 42dvh;
   }
-  nav a {
+  nav[aria-labelledby='studies'] a {
     flex-direction: column;
     justify-content: center;
     gap: 4px;
@@ -374,7 +436,7 @@ textarea {
   nav span {
     font-size: 11px;
   }
-  nav a[data-picked]::after {
+  nav[aria-labelledby='studies'] a[data-picked]::after {
     position: absolute;
     top: 8px;
     right: 8px;
@@ -388,10 +450,11 @@ textarea {
   body {
     --pad: clamp(12px, 4vw, 24px);
     --head: 68px;
+    --tabs: 42px;
     --nav: 96px;
     --foot: calc(72px + env(safe-area-inset-bottom));
     grid-template-columns: 1fr;
-    grid-template-rows: var(--head) var(--nav) 1fr var(--foot);
+    grid-template-rows: var(--head) var(--tabs) var(--nav) 1fr var(--foot);
   }
   aside {
     display: contents;
@@ -404,7 +467,36 @@ textarea {
   h1 {
     font-size: 36px;
   }
-  header p,
+  .collections {
+    grid-area: 2/1;
+    padding: 0 var(--pad);
+    margin: 0;
+    align-items: center;
+    gap: 14px;
+    font-size: clamp(12px, 3.5vw, 14px);
+  }
+  #motion:not([hidden]) {
+    grid-area: 2/1;
+    align-self: center;
+    justify-self: end;
+    font-size: clamp(12px, 3.5vw, 14px);
+    margin: 0 var(--pad) 0 0;
+    width: auto;
+    padding: 8px 0;
+    border: none;
+  }
+  body:has(#refinements[aria-current]) {
+    --nav: 74px;
+  }
+  nav[aria-labelledby='refinements'] {
+    grid-template-columns: repeat(5, 1fr);
+    grid-template-rows: 1fr;
+    max-height: none;
+  }
+  nav img {
+    width: 30px;
+    height: 30px;
+  }
   #hint {
     display: none;
   }
@@ -417,7 +509,7 @@ textarea {
     gap: 10px;
   }
   nav {
-    grid-area: 2/1;
+    grid-area: 3/1;
     grid-template-columns: 0.84fr 1.15fr 1.15fr 0.81fr 1.05fr;
     grid-template-rows: repeat(2, 1fr);
     max-height: none;
@@ -439,7 +531,7 @@ textarea {
     display: none;
   }
   footer {
-    grid-area: 4/1;
+    grid-area: 5/1;
     position: sticky;
     bottom: 0;
     z-index: 1;
@@ -467,8 +559,8 @@ textarea {
     display: none;
   }
   main {
-    grid-area: 3/1;
-    grid-auto-rows: max(112px, calc((100dvh - var(--head) - var(--nav) - var(--foot) - 2px) / 3));
+    grid-area: 4/1;
+    grid-auto-rows: max(112px, calc((100dvh - var(--head) - var(--tabs) - var(--nav) - var(--foot) - 2px) / 3));
   }
   .tile {
     --edge: 10px;

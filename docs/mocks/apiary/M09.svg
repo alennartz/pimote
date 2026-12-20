@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M26 29Q30 11 50 11T74 29Z"/>
+  <rect x="15" y="35" width="70" height="14" rx="7"/>
+  <path d="M16 55H35Q47 55 47 67V86H35V69H16A7 7 0 0 1 16 55Z"/>
+  <g transform="translate(100) scale(-1 1)">
+    <path d="M16 55H35Q47 55 47 67V86H35V69H16A7 7 0 0 1 16 55Z"/>
+  </g>
+  <path d="M10 75H29V86H10A5.5 5.5 0 0 1 10 75Z"/>
+  <g transform="translate(100) scale(-1 1)">
+    <path d="M10 75H29V86H10A5.5 5.5 0 0 1 10 75Z"/>
+  </g>
+</svg>
