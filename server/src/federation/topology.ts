@@ -8,102 +8,66 @@ import type { FederationConfig, Peer } from './config.js';
 
 export type { FederationConfig };
 
+// Keep the full path within the stream handshake, including the requesting server.
+const maxServers = 128;
 const uuid = T.String({ pattern: serverIdPattern });
-const advertisement = T.Object({
-  id: uuid,
-  ready: T.Boolean(),
-  routes: T.Array(T.Object({ id: uuid, parent: uuid, online: T.Boolean() })),
-  ancestry: T.Array(T.Array(uuid, { minItems: 1 })),
-});
+const requestPath = T.Array(uuid, { minItems: 2, maxItems: maxServers });
+const offer = T.Object({ id: uuid, path: T.Array(uuid, { minItems: 1, maxItems: maxServers - 1 }), allowReshare: T.Boolean() });
+const advertisement = T.Object({ id: uuid, routes: T.Array(T.Unknown()) }, { additionalProperties: false });
 
 export type Tree = Static<typeof advertisement>;
-type Route = Tree['routes'][number];
-type Link = { peer: Peer; tree?: Tree; status?: 'online' | 'offline' | 'cycle' };
-type Reservation = Route & { peer: Peer };
+type Offer = Static<typeof offer>;
+type Route = { peer: Peer; path: ReadonlyArray<string>; allowReshare: boolean };
+type Link = { routes: Map<string, Route>; issues: Set<string> };
 
+// Validate offers individually: one bad path must not withdraw its siblings.
 export function validTree(value: unknown): value is Tree {
-  if (!Value.Check(advertisement, value)) {
-    return false;
-  }
-  const ancestors = new Set(value.ancestry.map((path) => path.at(-1)));
-  const seen = new Set([value.id]);
-  for (const { id, parent } of value.routes) {
-    if (seen.has(id) || !seen.has(parent) || !ancestors.has(id)) {
-      return false;
+  return Value.Check(advertisement, value);
+}
+
+function importRoutes(self: string, peer: Peer, tree: Tree): Link {
+  const routes = new Map<string, Route>();
+  const issues = new Set<string>();
+  if (!peer.import) {
+    if (tree.routes.length) {
+      issues.add(`${peer.name} offers origins, but importing from this peer is off.`);
     }
-    seen.add(id);
+    return { routes, issues };
   }
-  return true;
-}
-
-function cyclic(self: string, tree: Tree): boolean {
-  return tree.id === self || tree.ancestry.some((path) => path.includes(self));
-}
-
-function updateLink(self: string, link: Link, tree: Tree | undefined): void {
-  const cycle = tree && cyclic(self, tree);
-  const status = !tree ? 'offline' : cycle ? 'cycle' : 'online';
-  if (link.status !== status && status !== 'online') {
-    console.warn(`Federation upstream ${link.peer.url}: ${status}`);
+  if (!tree.routes.length) {
+    issues.add(`${peer.name} is connected but shares nothing with this server.`);
   }
-  link.status = status;
-  // Never admit a new back edge. If two links were admitted simultaneously,
-  // keep both in ancestry even while blocked so they don't keep reappearing.
-  if (tree) {
-    link.tree = !cycle || link.tree?.id === tree.id ? tree : undefined;
-  }
-}
-
-// Before diamond pruning, retain one shortest path per reachable server. A path
-// that comes back through us can't teach us anything about our own ancestry.
-function ancestry(self: string, links: Array<Link>): Array<Array<string>> {
-  const shortest = new Map<string, Array<string>>();
-  for (const { tree } of links) {
-    if (!tree) {
+  const seen = new Set<string>();
+  for (const item of tree.routes) {
+    if (!Value.Check(offer, item)) {
+      issues.add(`Rejected malformed route from ${peer.name}.`);
       continue;
     }
-    shortest.set(tree.id, [tree.id]);
-    for (const path of tree.ancestry) {
-      const target = path.at(-1);
-      if (!target || path.includes(self)) {
-        continue;
-      }
-      const current = shortest.get(target);
-      if (!current || current.length > path.length + 1) {
-        shortest.set(target, [tree.id, ...path]);
-      }
+    const { id, path, allowReshare } = item;
+    if (path[0] !== peer.id || path.at(-1) !== id) {
+      issues.add(`Rejected route to ${id} from ${peer.name}: wrong path endpoints.`);
+    } else if (path.includes(self) || new Set(path).size !== path.length) {
+      issues.add(`Rejected route to ${id} from ${peer.name}: routing loop.`);
+    } else if (seen.has(id)) {
+      // A peer can only serve its active path. Don't guess between conflicting offers.
+      routes.delete(id);
+      issues.add(`Rejected duplicate routes to ${id} from ${peer.name}.`);
+    } else {
+      seen.add(id);
+      routes.set(id, { peer, path: [self, ...path], allowReshare });
     }
   }
-  return [...shortest.values()];
+  return { routes, issues };
 }
 
-function reserve(self: string, links: Array<Link>, previous: Map<string, Reservation>): Map<string, Reservation> {
-  const chosen = new Map<string, Reservation>();
-  // Retain whole established paths first. Then claim new paths in config order;
-  // skipping a duplicate parent also prunes all descendants via that branch.
-  for (const retain of [true, false]) {
-    for (const { peer, tree, status } of links) {
-      if (!tree || cyclic(self, tree)) {
-        continue;
-      }
-      const root = { id: tree.id, parent: self, online: status === 'online' };
-      for (const { id, parent, online } of [root, ...tree.routes]) {
-        if (chosen.has(id)) {
-          continue;
-        }
-        const old = previous.get(id);
-        if (retain && (old?.peer !== peer || old.parent !== parent)) {
-          continue;
-        }
-        const via = chosen.get(parent);
-        if (parent !== self && via?.peer !== peer) {
-          continue;
-        }
-        chosen.set(id, { id, parent, online: online && (via?.online ?? true), peer });
-      }
-    }
-  }
-  return chosen;
+function canForward(peer: Peer, route: Route): boolean {
+  return peer.share === 'everything' && route.allowReshare && !route.path.includes(peer.id) && route.path.length < maxServers;
+}
+
+// Each peer supplies at most one path to an origin, so the first differing UUID
+// in an equal-length tie is always the next hop.
+function compareRoutes(a: Route, b: Route): number {
+  return a.path.length - b.path.length || (a.peer.id < b.peer.id ? -1 : a.peer.id > b.peer.id ? 1 : 0);
 }
 
 export function loadFederation(path = PIMOTE_FEDERATION_PATH, stateDir = PIMOTE_STATE_DIR): Topology | undefined {
@@ -113,43 +77,96 @@ export function loadFederation(path = PIMOTE_FEDERATION_PATH, stateDir = PIMOTE_
 
 export class Topology {
   readonly id: string;
-  private readonly links: Array<Link>;
   readonly retryMs: number;
   readonly peers: ReadonlyArray<Peer>;
+  readonly users: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  private readonly links = new Map<Peer, Link>();
   private readonly listeners = new Set<() => void>();
-  private reservations = new Map<string, Reservation>();
+  private readonly candidates = new Map<string, Array<Route>>();
+  private readonly failedOver = new Set<string>();
 
   constructor(
     config: FederationConfig,
     readonly stateDir = PIMOTE_STATE_DIR,
   ) {
-    const { peers, retryMs } = parseFederation(config);
+    const { peers, retryMs, users } = parseFederation(config);
     this.id = serverId(stateDir);
-    this.links = peers.map((peer) => ({ peer }));
+    if (peers.some((peer) => peer.id === this.id)) {
+      throw new Error('A federation peer cannot be the local server');
+    }
+    if (users.has(this.id)) {
+      throw new Error('Federation user mappings must be keyed by the remote requesting server, not this server');
+    }
     this.retryMs = retryMs;
     this.peers = peers;
+    this.users = users;
   }
 
   get aggregates(): boolean {
-    return this.links.length > 0;
+    return this.peers.some((peer) => peer.import);
   }
 
   routes(): Array<string> {
-    return [...this.reservations.values()].flatMap(({ id, online }) => (online ? [id] : []));
+    return [...this.candidates.keys()].filter((id) => this.route(id)).sort();
   }
 
   next(origin: string): Peer | undefined {
-    const route = this.reservations.get(origin);
-    return route?.online ? route.peer : undefined;
+    return this.candidates.get(origin)?.[0]?.peer;
   }
 
-  advertise(): Tree {
-    const ready = this.links.every((link) => link.status);
+  route(origin: string): ReadonlyArray<string> | undefined {
+    return this.candidates.get(origin)?.[0]?.path;
+  }
+
+  advertise(peer: Peer) {
+    const routes: Array<Offer> = [];
+    if (peer.share !== 'none') {
+      routes.push({ id: this.id, path: [this.id], allowReshare: peer.allowReshare });
+    }
+    if (peer.share === 'everything') {
+      for (const id of this.routes()) {
+        const route = this.candidates.get(id)?.[0];
+        if (route && canForward(peer, route)) {
+          routes.push({ id, path: [...route.path], allowReshare: peer.allowReshare });
+        }
+      }
+    }
+    return { id: this.id, routes };
+  }
+
+  /** Authorize the exact remaining path, never splice a new route into a request. */
+  accept(peer: Peer, path: ReadonlyArray<string>): boolean {
+    if (!this.peers.includes(peer) || peer.share === 'none' || !Value.Check(requestPath, path) || new Set(path).size !== path.length) {
+      return false;
+    }
+    const index = path.indexOf(this.id);
+    if (index < 1 || path[index - 1] !== peer.id || (index > 1 && !peer.allowReshare)) {
+      return false;
+    }
+    if (index === path.length - 1) {
+      return true;
+    }
+    const route = this.candidates.get(path.at(-1) ?? '')?.[0];
+    return !!route && canForward(peer, route) && isDeepStrictEqual(route.path, path.slice(index));
+  }
+
+  status() {
     return {
       id: this.id,
-      ready,
-      routes: [...this.reservations.values()].map(({ id, parent, online }) => ({ id, parent, online })),
-      ancestry: ready ? ancestry(this.id, this.links) : [],
+      peers: this.peers.map((peer) => ({
+        id: peer.id,
+        name: peer.name,
+        connection: peer.url ? ('dial' as const) : ('listen' as const),
+        online: this.links.has(peer),
+        share: peer.share,
+        allowReshare: peer.allowReshare,
+        import: peer.import,
+      })),
+      origins: [...this.candidates.keys()].sort().map((id) => {
+        const [active, ...alternatives] = this.candidates.get(id) ?? [];
+        return { id, path: active ? [...active.path] : null, alternatives: alternatives.map((route) => [...route.path]) };
+      }),
+      issues: [...this.links.values()].flatMap(({ issues }) => [...issues]).sort(),
     };
   }
 
@@ -158,25 +175,47 @@ export class Topology {
     return () => this.listeners.delete(fn);
   }
 
-  /** Resolve initial ties in configured order, not TCP connection order.
-   * A failed first attempt counts as an answer from that peer. */
   update(peer: Peer, tree?: Tree) {
-    const link = this.links.find((item) => item.peer === peer);
-    if (!link) {
-      throw new Error('Unknown peer');
+    if (!this.peers.includes(peer) || (tree && tree.id !== peer.id)) {
+      throw new Error('Unexpected federation peer');
     }
-    // A restarting peer's initial greeting isn't a withdrawal of its subtree.
-    if (tree && !tree.ready && link.tree?.id === tree.id) {
-      return;
+    const previous = this.links.get(peer);
+    const current = tree && importRoutes(this.id, peer, tree);
+    if (current) {
+      this.links.set(peer, current);
+    } else {
+      this.links.delete(peer);
     }
-    const previous = this.advertise();
-    updateLink(this.id, link, tree);
-    if (this.links.some((item) => item.status === undefined)) {
-      return;
+
+    let changed = false;
+    const affected = new Set([...(previous?.routes.keys() ?? []), ...(current?.routes.keys() ?? [])]);
+    for (const id of affected) {
+      const before = this.candidates.get(id)?.[0];
+      const routes = [...this.links.values()].flatMap((link) => link.routes.get(id) ?? []).sort(compareRoutes);
+      // A recovered equal-cost link should not interrupt a second command.
+      // Keep the fallback until it disappears or a shorter route arrives.
+      const current = before ? routes.findIndex((candidate) => isDeepStrictEqual(before.path, candidate.path)) : -1;
+      if (current > 0 && this.failedOver.has(id) && routes[current].path.length === routes[0].path.length) {
+        routes.unshift(...routes.splice(current, 1));
+      }
+      const after = routes[0];
+      // Observers bind by reference. A path that loses and later regains
+      // priority is a new binding, even if its peer stayed connected.
+      const samePath = isDeepStrictEqual(before?.path, after?.path);
+      if (!samePath) {
+        if (before && after && current === -1) {
+          this.failedOver.add(id);
+        } else {
+          this.failedOver.delete(id);
+        }
+      }
+      if (after) {
+        routes[0] = { ...after, path: samePath && before ? before.path : [...after.path] };
+      }
+      this.candidates.set(id, routes);
+      changed ||= !samePath || before?.allowReshare !== after?.allowReshare;
     }
-    const old = this.reservations;
-    this.reservations = reserve(this.id, this.links, old);
-    if (!isDeepStrictEqual(previous, this.advertise()) || [...this.reservations].some(([id, r]) => old.get(id)?.peer !== r.peer)) {
+    if (changed) {
       for (const notify of this.listeners) {
         notify();
       }

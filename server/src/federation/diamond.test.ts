@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -28,18 +28,32 @@ const sockets: Array<WebSocket> = [];
 const stops: Array<() => Promise<void>> = [];
 const eventual = { timeout: 10_000, interval: 100 };
 
-async function tree(url: string) {
-  const response = await fetch(`${url}/_federation/tree`);
+const [rootId, leftId, rightId, leafId] = Array.from({ length: 4 }, () => randomUUID()).sort();
+const ids = { root: rootId, left: leftId, right: rightId, leaf: leafId };
+type NodeName = keyof typeof ids;
+function pairing(self: NodeName, other: NodeName, url?: string) {
+  return { id: ids[other], name: other, token: [ids[self], ids[other]].sort().join(':'), import: true, share: 'everything' as const, allowReshare: true, url };
+}
+
+async function status(url: string) {
+  const response = await fetch(`${url}/_federation/status`);
   expect(response.status).toBe(200);
-  return (await response.json()) as { id: string; routes: Array<{ id: string; parent: string; online: boolean }> };
+  return (await response.json()) as {
+    id: string;
+    origins: Array<{ id: string; path: Array<string> | null; alternatives: Array<Array<string>> }>;
+    peers: Array<{ id: string; online: boolean }>;
+  };
 }
 
 // Separate homes keep Pi session files and Pimote profiles independent even though every server discovers exactly the same checkout.
-async function launch(name: string, config: FederationConfig, port = 0) {
+async function launch(name: NodeName, config: FederationConfig, port = 0) {
   const home = join(directory, name);
   const configDir = join(home, '.config', 'pimote');
   const federation = join(configDir, 'federation.json');
   await mkdir(configDir, { recursive: true });
+  const state = join(home, '.local', 'state', 'pimote');
+  await mkdir(state, { recursive: true });
+  await writeFile(join(state, 'federation-id'), ids[name]);
   await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }));
   await writeFile(federation, JSON.stringify({ ...config, retryMs: 100 }));
   const boot = `
@@ -76,7 +90,7 @@ async function launch(name: string, config: FederationConfig, port = 0) {
   for await (const [line] of on(lines, 'line', { close: ['close'], signal: AbortSignal.timeout(30_000) })) {
     const url = /Server listening on (http:\/\/127\.0\.0\.1:\d+)/u.exec(line)?.[1];
     if (url) {
-      return { url, id: (await tree(url)).id, stop, upgrades };
+      return { url, id: (await status(url)).id, stop, upgrades };
     }
   }
   throw new Error(`${name} failed to launch: ${diagnostics}`);
@@ -134,33 +148,30 @@ let leaf: Server;
 let remotePath: string;
 let allPaths: Array<string>;
 
-async function branch(name: 'left' | 'right', restart?: Server) {
-  const node = await launch(
-    name,
-    {
-      upstreams: [{ url: leaf.url, users: { [`${name}-alice`]: name === 'left' ? 'mapped-alice' : 'other-alice' } }, ...(restart ? [{ url: root.url }] : [])],
-    },
-    restart ? Number(new URL(restart.url).port) : 0,
-  );
-  await vi.waitFor(async () => expect((await tree(node.url)).routes).toEqual([expect.objectContaining({ id: leaf.id, online: true })]), eventual);
+async function branch(name: 'left' | 'right') {
+  const node = await launch(name, {
+    peers: [{ ...pairing(name, 'root', root.url), headers: { 'CF-Access-Client-Secret': '$TEST_ACCESS_SECRET' } }, pairing(name, 'leaf', leaf.url)],
+  });
+  await vi.waitFor(async () => expect((await status(node.url)).peers.every((p) => p.online)).toBe(true), eventual);
   return node;
+}
+
+async function leafRoute() {
+  return (await status(root.url)).origins.find((r) => r.id === leaf.id);
 }
 
 beforeAll(async () => {
   directory = await mkdtemp(join(await realpath(tmpdir()), 'pimote-diamond-'));
   workspace = join(directory, 'repos', 'notebook');
   execFileSync('git', ['init', '-q', workspace]);
-  leaf = await launch('leaf', {});
+  [root, leaf] = await Promise.all([
+    launch('root', { peers: [pairing('root', 'left'), pairing('root', 'right')] }),
+    launch('leaf', { peers: [pairing('leaf', 'left'), pairing('leaf', 'right')], users: { [rootId]: { alice: 'mapped-alice' } } }),
+  ]);
   remotePath = qualifyPath(leaf.id, workspace);
   [left, right] = await Promise.all([branch('left'), branch('right')]);
   allPaths = [workspace, qualifyPath(left.id, workspace), qualifyPath(right.id, workspace), remotePath].sort();
-  root = await launch('root', {
-    upstreams: [
-      { url: left.url, users: { alice: 'left-alice' }, headers: { 'CF-Access-Client-Secret': '$TEST_ACCESS_SECRET' } },
-      { url: right.url, users: { alice: 'right-alice' } },
-    ],
-  });
-  await vi.waitFor(async () => expect((await tree(root.url)).routes).toContainEqual(expect.objectContaining({ id: leaf.id, parent: left.id, online: true })), eventual);
+  await vi.waitFor(async () => expect(await leafRoute()).toMatchObject({ path: [root.id, left.id, leaf.id], alternatives: [[root.id, right.id, leaf.id]] }), eventual);
 }, 90_000);
 
 afterEach(() => {
@@ -179,18 +190,31 @@ it('shares control links across Home tabs, lists the leaf once and opens only th
   expect(await client.paths()).toEqual(allPaths);
   expect(await mirror.paths()).toEqual(allPaths);
   expect(await mirror.rotation()).toEqual([]);
-  const upgrades = () => [root, left, right].flatMap((server) => server.upgrades).sort();
-  const control = Array<string>(4).fill(controlPath);
-  expect(upgrades()).toEqual(control);
+  const links = () => [root, left, right, leaf].flatMap((server) => server.upgrades.filter((url) => url === controlPath));
+  expect(links()).toHaveLength(4);
   const results = await client.send<SearchLauncherResponseData>({ type: 'search_launcher', query: 'notebook' });
   expect(results.workspaces.map((item) => item.path).sort()).toEqual(allPaths);
   const path = join(remotePath, 'notes.md');
   await Promise.all([client.send({ type: 'file_put', path, content: 'on the leaf' }), client.send({ type: 'list_sessions', workspacePath: remotePath })]);
   expect(await client.send({ type: 'file_get', path })).toMatchObject({ path, content: 'on the leaf' });
-  expect(upgrades()).toEqual([...control, '/_federation/ws', '/_federation/ws']);
+  expect(links()).toHaveLength(4);
+  const reverse = await connect(leaf, 'reverse');
+  expect(await reverse.paths()).toEqual([workspace, ...[left, right, root].map((server) => qualifyPath(server.id, workspace))].sort());
+  expect(await reverse.send({ type: 'file_get', path: join(qualifyPath(root.id, workspace), 'notes.md') })).toMatchObject({ content: 'on the leaf' });
 }, 20_000);
 
-it('maps a user at both hops, merges rotation, and routes session events, reattachment and close to the owner', async () => {
+it('streams an asset through a reverse hop without exposing the internal HTTP endpoint', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
+  const upload = await fetch(leaf.url + '/api/images', { method: 'POST', body: svg, headers: { 'content-type': 'image/svg+xml' } });
+  expect(upload.status).toBe(201);
+  const { url } = (await upload.json()) as { url: string };
+  const response = await fetch(root.url + url.replace('/i/', `/i/~${leaf.id}/`));
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe(svg);
+  expect((await fetch(leaf.url + '/_federation/assets' + url)).status).toBe(404);
+});
+
+it('maps a user once at the origin, merges rotation, and routes session events, reattachment and close to the owner', async () => {
   const [client, mirror, owner] = await Promise.all([connect(root, 'alice'), connect(root, 'alice'), connect(leaf, 'mapped-alice')]);
   const local = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: workspace });
   const remote = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: remotePath });
@@ -238,33 +262,41 @@ it('maps a user at both hops, merges rotation, and routes session events, reatta
   await client.send({ type: 'close_session', sessionId: local.sessionId });
 }, 40_000);
 
-it('does not silently switch to the other mapped user on loss, then recovers the original route and rejects a back edge', async () => {
-  const url = root.url.replace('http:', 'ws:') + controlPath;
-  const subscription = new WebSocket(url);
-  sockets.push(subscription);
-  let routes: Awaited<ReturnType<typeof tree>>['routes'] = [];
-  subscription.on('message', (raw) => {
-    routes = JSON.parse(raw.toString()).routes;
-  });
-  const branchOnline = () => routes.find((item) => item.id === leaf.id)?.online;
-  await expect.poll(branchOnline, eventual).toBe(true);
-  const client = await connect(root, 'outage');
+it('switches paths on loss, resynchronizes the existing observer and keeps the working route when an equal path recovers', async () => {
+  const [client, owner] = await Promise.all([connect(root, 'outage'), connect(leaf, 'local')]);
   expect(await client.paths()).toEqual(allPaths);
-  const { sessionId } = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: remotePath });
+  const { sessionId } = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: remotePath, transcript: {} });
+  const memberships = async () =>
+    (await owner.send<{ sessions: Array<{ id: string; openUsers: Array<string> }> }>({ type: 'list_sessions', workspacePath: workspace })).sessions.map(({ id, openUsers }) => ({
+      id,
+      openUsers,
+    }));
+  const before = await memberships();
   expect(await client.rotation()).toMatchObject([{ sessionId }]);
+  const syncs = () => client.events.filter((event) => event.type === 'transcript_sync' && event.sessionId === sessionId).length;
+  const initial = syncs();
+  const beforeSwitch = client.events.length;
+  const marker = () => readFile(join(directory, 'leaf', 'executions'), 'utf8');
+  const pending = client.request({ type: 'bash', sessionId, command: 'echo started >> "$HOME/executions"; sleep 1', excludeFromContext: true });
+  await vi.waitFor(async () => expect(await marker()).toBe('started\n'), eventual);
   await left.stop();
-  await expect.poll(branchOnline, eventual).toBe(false);
-  await expect.poll(client.paths, eventual).toEqual([workspace, qualifyPath(right.id, workspace)].sort());
-  expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: false });
-  expect(await client.rotation()).toEqual([]);
-  const recovered = await branch('left', left);
-  expect(recovered.id).toBe(left.id);
-  await expect.poll(branchOnline, eventual).toBe(true);
+  expect(await pending).toMatchObject({ success: false });
+  await expect.poll(leafRoute, eventual).toMatchObject({ path: [root.id, right.id, leaf.id], alternatives: [] });
+  await expect.poll(syncs, eventual).toBeGreaterThan(initial);
+  await expect.poll(client.paths, eventual).toEqual([workspace, qualifyPath(right.id, workspace), remotePath].sort());
+  expect(await client.rotation()).toMatchObject([{ sessionId }]);
+  expect(await memberships()).toEqual(before);
+  expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: true });
+  const after = syncs();
+  left = await branch('left');
+  await expect.poll(leafRoute, eventual).toMatchObject({ path: [root.id, right.id, leaf.id], alternatives: [[root.id, left.id, leaf.id]] });
+  expect(syncs()).toBe(after);
   await expect.poll(client.paths, eventual).toEqual(allPaths);
-  const upstream = await connect(recovered, 'outage');
-  expect(await upstream.paths()).toEqual([workspace, remotePath].sort());
-  await expect.poll(client.profile, eventual).toMatchObject({ order: [sessionId] });
-  expect(recovered.upgrades).not.toContain('/_federation/ws');
-  expect(await client.send({ type: 'open_session', sessionId })).toMatchObject({ sessionId, workspacePath: remotePath });
+  expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: true });
+  const membershipsDuringSwitch = client.events.slice(beforeSwitch).filter((event) => event.type === 'user_sessions_changed');
+  for (const event of membershipsDuringSwitch) {
+    expect(event.order).toContain(sessionId);
+  }
+  expect(await marker()).toBe('started\n');
   await client.send({ type: 'close_session', sessionId });
 }, 50_000);

@@ -109,6 +109,7 @@ export default defineConfig({
   server: {
     host: true, // bind to 0.0.0.0 so LAN and localhost both work
     proxy: {
+      '/_federation/status': 'http://localhost:3000',
       '/ws': {
         target: 'ws://localhost:3000',
         ws: true,

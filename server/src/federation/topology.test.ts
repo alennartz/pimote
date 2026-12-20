@@ -1,14 +1,9 @@
-import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import type { IncomingMessage } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebSocketServer } from 'ws';
-import { Control } from './control.js';
-import { projectUser } from './config.js';
-import { loadFederation, Topology } from './topology.js';
+import { loadFederation, Topology, validTree } from './topology.js';
+import type { FederationConfig } from './topology.js';
 
 let root: string;
 
@@ -17,144 +12,229 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
-describe('federation configuration', () => {
-  it('enables federation by file presence and fails startup on invalid settings', () => {
-    const file = join(root, 'federation.json');
-    const load = () => loadFederation(file, root);
-    expect(load()).toBeUndefined();
-    writeFileSync(file, '{}');
-    expect(load()?.aggregates).toBe(false);
-    writeFileSync(file, '{');
-    expect(load).toThrow('Invalid federation JSON');
-    writeFileSync(file, JSON.stringify({ upstreams: [{ url: 'https://user:password@example.org' }] }));
-    expect(load).toThrow('HTTP(S) origin');
+it('enables federation by file presence and explicitly requires migrating legacy upstreams', () => {
+  const file = join(root, 'federation.json');
+  const load = () => loadFederation(file, root);
+  expect(load()).toBeUndefined();
+  writeFileSync(file, '{}');
+  expect(load()?.aggregates).toBe(false);
+  writeFileSync(file, '{');
+  expect(load).toThrow('Invalid federation JSON');
+  writeFileSync(file, JSON.stringify({ upstreams: [{ url: 'https://example.org' }] }));
+  expect(load).toThrow(/migrat/i);
+});
+
+const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+type Policy = Omit<NonNullable<FederationConfig['peers']>[number], 'token'>;
+
+function node(id: string, ...neighbors: Array<string | Policy>) {
+  const dir = join(root, id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'federation-id'), id);
+  const peers = neighbors.map((neighbor) => {
+    const peer: Policy = typeof neighbor === 'string' ? { id: neighbor, share: 'everything', import: true, allowReshare: true } : neighbor;
+    return { ...peer, token: `test-secret-${[id, peer.id].sort().join('-')}` };
+  });
+  return new Topology({ peers }, dir);
+}
+
+function peer(node: Topology, id: string) {
+  const match = node.peers.find((item) => item.id === id);
+  if (!match) {
+    throw new Error(`No link from ${node.id} to ${id}`);
+  }
+  return match;
+}
+
+function announce(from: Topology, to: Topology) {
+  to.update(peer(to, from.id), from.advertise(peer(from, to.id)));
+}
+
+function disconnect(first: Topology, second: Topology) {
+  first.update(peer(first, second.id));
+  second.update(peer(second, first.id));
+}
+
+describe('path-vector discovery', () => {
+  it('selects shortest paths then lexical UUIDs regardless of config and arrival order, with immediate failover and recovery', () => {
+    const front = node(a, c, b, d);
+    const left = node(b, a, d);
+    const right = node(c, a, d);
+    const origin = node(d, b, c, a);
+    announce(origin, right);
+    announce(right, front);
+    expect(front.route(d)).toEqual([a, c, d]);
+    announce(origin, left);
+    announce(left, front);
+    expect(front.next(d)).toBe(peer(front, b));
+    const viaLeft = front.route(d);
+    expect(viaLeft).toEqual([a, b, d]);
+    announce(left, front);
+    disconnect(right, front);
+    announce(right, front);
+    expect(front.route(d)).toBe(viaLeft);
+
+    announce(origin, front);
+    expect(front.status().origins).toContainEqual({
+      id: d,
+      path: [a, d],
+      alternatives: [
+        [a, b, d],
+        [a, c, d],
+      ],
+    });
+    disconnect(origin, front);
+    expect(front.route(d)).toEqual([a, b, d]);
+    expect(front.route(d)).not.toBe(viaLeft);
+    disconnect(left, front);
+    expect(front.route(d)).toEqual([a, c, d]);
+    disconnect(right, front);
+    expect(front.next(d)).toBeUndefined();
+    expect(front.routes()).toEqual([]);
+    expect(front.status().origins).toContainEqual({ id: d, path: null, alternatives: [] });
+    announce(origin, front);
+    expect(front.route(d)).toEqual([a, d]);
   });
 
-  it('resolves proxy headers for the control handshake without publishing credentials', async () => {
-    const proxy = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-    await once(proxy, 'listening');
-    const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
-    const headers = { 'CF-Access-Client-Id': 'client', 'CF-Access-Client-Secret': '$TEST_ACCESS_SECRET' };
-    vi.stubEnv('TEST_ACCESS_SECRET', 'only-on-this-hop');
-    const server = new Topology({ upstreams: [{ url, headers }] }, root);
-    const control = new Control(server, () => undefined);
-    try {
-      const connected = once(proxy, 'connection');
-      control.start();
-      const [, request] = await connected;
-      const received: IncomingMessage = request;
-      expect(received.headers).toMatchObject({ 'cf-access-client-id': 'client', 'cf-access-client-secret': 'only-on-this-hop' });
-      expect(received.headers.authorization).toBeUndefined();
-      expect(JSON.stringify(server.advertise())).not.toContain('only-on-this-hop');
-    } finally {
-      control.close();
-      proxy.close();
+  it('converges through simultaneous updates in a triangle and withdraws stale alternatives after a partition', () => {
+    const first = node(a, b, c);
+    const second = node(b, a, c);
+    const third = node(c, a, b, d);
+    const origin = node(d, c);
+    const triangle = [first, second, third];
+    const round = () => {
+      const updates = triangle.flatMap((from) => triangle.flatMap((to) => (from === to ? [] : [{ to, via: peer(to, from.id), tree: from.advertise(peer(from, to.id)) }])));
+      for (const { to, via, tree } of updates) {
+        expect(tree.routes.every(({ path }) => !path.includes(to.id))).toBe(true);
+        to.update(via, tree);
+      }
+    };
+    announce(origin, third);
+    round();
+    round();
+    expect(first.route(d)).toEqual([a, c, d]);
+    expect(second.route(d)).toEqual([b, c, d]);
+    expect(first.status().origins).toContainEqual({ id: d, path: [a, c, d], alternatives: [[a, b, c, d]] });
+    const changed = vi.fn();
+    for (const server of triangle) {
+      server.onChange(changed);
     }
+    round();
+    expect(changed).not.toHaveBeenCalled();
+
+    disconnect(origin, third);
+    round();
+    round();
+    round();
+    for (const server of triangle) {
+      expect(server.routes()).toEqual([a, b, c].filter((id) => id !== server.id));
+      expect(server.status().issues).toEqual([]);
+    }
+    changed.mockClear();
+    round();
+    expect(changed).not.toHaveBeenCalled();
   });
 
-  it('rejects missing secrets, invalid values and overrides of routing headers', () => {
-    const url = 'https://upstream.example';
-    const connect = (headers: Record<string, string>) => new Topology({ upstreams: [{ url, headers }] }, root);
-    const headers = { 'CF-Access-Client-Id': 'client', 'CF-Access-Client-Secret': '$TEST_ACCESS_SECRET' };
-    vi.stubEnv('TEST_ACCESS_SECRET', undefined);
-    expect(() => connect(headers)).toThrow('TEST_ACCESS_SECRET');
-    expect(() => connect({ 'X-Pimote-Via': 'another-server' })).toThrow('Reserved');
-    expect(() => connect({ Host: 'other.example' })).toThrow('Reserved');
-    vi.stubEnv('TEST_ACCESS_SECRET', 'only-on-this-hop\r\nsecond: field');
-    expect(() => connect(headers)).toThrow(/invalid character/i);
-  });
-
-  it('keeps projected usernames stable across restart and distinct between sending servers', () => {
-    const config = { upstreams: [{ url: 'https://next' }] };
-    const first = new Topology(config, root);
-    const restarted = new Topology(config, root);
-    const other = new Topology(config, join(root, 'other'));
-    const user = (server: Topology, name: string) => projectUser(server.peers[0], server.id, name);
-    expect(restarted.id).toBe(first.id);
-    const bob = user(first, 'bob');
-    expect(bob).toMatch(/^remote:/);
-    expect(bob).toBe(user(restarted, 'bob'));
-    expect(bob).not.toBe(user(other, 'bob'));
-    expect(bob).not.toBe(user(first, 'bob2'));
-    expect(user(first, '__proto__')).toMatch(/^remote:/);
-    expect(user(first, 'a'.repeat(64)).length).toBeLessThanOrEqual(64);
+  it('isolates malformed, conflicting and cyclic offers without losing valid siblings or echoing arbitrary input', () => {
+    const server = node(a, b);
+    const via = peer(server, b);
+    const good = { id: c, path: [b, c], allowReshare: true };
+    const tree = {
+      id: b,
+      routes: [
+        null,
+        { ...good, path: [] },
+        { ...good, path: [b, 'bad-input', c] },
+        { ...good, path: [b, d] },
+        { ...good, path: [d, c] },
+        { ...good, path: [b, a, c] },
+        { ...good, path: [b, d, d, c] },
+        { id: a, path: [b, a], allowReshare: false },
+        { id: d, path: [b, d], allowReshare: false },
+        { id: d, path: [b, e, d], allowReshare: true },
+        good,
+      ],
+    };
+    expect(validTree(tree)).toBe(true);
+    server.update(via, tree);
+    expect(server.routes()).toEqual([c]);
+    expect(server.route(c)).toEqual([a, b, c]);
+    expect(server.status().issues).toEqual(expect.arrayContaining([expect.stringMatching(/loop/), expect.stringMatching(/endpoints/), expect.stringMatching(/malformed/)]));
+    expect(JSON.stringify(server.status())).not.toContain('bad-input');
+    server.update(via, { id: b, routes: [good] });
+    expect(server.status().issues).toEqual([]);
   });
 });
 
-function node(name: string, ...sources: Array<string>) {
-  return new Topology({ upstreams: sources.map((source) => ({ url: 'https://' + source })) }, join(root, name));
-}
-
-describe('federation discovery', () => {
-  it('retains a route through an outage rather than switching to a later, higher-priority branch', () => {
-    const leaf = node('leaf');
-    const left = node('left', 'leaf');
-    const right = node('right', 'leaf');
-    const front = node('front', 'left', 'right');
-    const [a, b] = front.peers;
-    right.update(right.peers[0], leaf.advertise());
-    front.update(b, right.advertise());
-    front.update(a, left.advertise());
-    expect(front.next(leaf.id)).toBe(b);
-    left.update(left.peers[0], leaf.advertise());
-    front.update(a, left.advertise());
-    expect(front.next(leaf.id)).toBe(b);
-
-    front.update(b);
-    expect(front.routes()).toEqual([left.id]);
-    expect(front.next(leaf.id)).toBeUndefined();
-    expect(front.advertise().routes).toContainEqual({ id: leaf.id, parent: right.id, online: false });
-    const restarting = node('right', 'leaf');
-    front.update(b, restarting.advertise());
-    expect(front.next(leaf.id)).toBeUndefined();
-    restarting.update(restarting.peers[0], leaf.advertise());
-    front.update(b, restarting.advertise());
-    expect(front.next(leaf.id)).toBe(b);
-    front.update(b, node('right').advertise());
-    expect(front.next(leaf.id)).toBe(a);
+describe('sharing and forwarding', () => {
+  it('separates importing, local sharing and relaying per peer and never publishes credentials', () => {
+    const hub = node(a, { id: b, import: true, url: 'https://example.org', headers: { Authorization: 'proxy-secret' } }, { id: c, share: 'local' }, { id: d, share: 'everything' });
+    const source = node(b, a);
+    const local = node(c, a);
+    const all = node(d, a);
+    announce(source, hub);
+    announce(local, hub);
+    announce(hub, source);
+    announce(hub, local);
+    announce(hub, all);
+    expect(hub.routes()).toEqual([b]);
+    expect(source.routes()).toEqual([]);
+    expect(local.routes()).toEqual([a]);
+    expect(all.routes()).toEqual([a, b]);
+    expect(hub.accept(peer(hub, b), [b, a])).toBe(false);
+    expect(hub.accept(peer(hub, c), [c, a, b])).toBe(false);
+    expect(hub.accept(peer(hub, d), [d, a, b])).toBe(true);
+    expect(hub.accept(peer(hub, d), [e, d, a, b])).toBe(false);
+    expect(hub.status().peers).toContainEqual(expect.objectContaining({ id: b, online: true, connection: 'dial', share: 'none', import: true }));
+    expect(JSON.stringify([hub.status(), hub.advertise(peer(hub, d))])).not.toMatch(/secret|example\.org/);
   });
 
-  it('prunes a duplicate subtree in configuration order and rejects a back edge hidden by the prune', () => {
-    const front = node('front', 'left', 'right');
-    const left = node('left', 'shared');
-    const right = node('right', 'shared');
-    const shared = node('shared', 'leaf');
-    const leaf = node('leaf', 'front');
-    // Only the right branch has heard that leaf came online.
-    left.update(left.peers[0], shared.advertise());
-    shared.update(shared.peers[0], leaf.advertise());
-    right.update(right.peers[0], shared.advertise());
-    front.update(front.peers[1], right.advertise());
-    front.update(front.peers[0], left.advertise());
-    expect(front.routes()).toEqual([left.id, shared.id, right.id]);
-    expect(front.advertise().ancestry).toContainEqual([right.id, shared.id, leaf.id]);
-    leaf.update(leaf.peers[0], front.advertise());
-    expect(leaf.routes()).toEqual([]);
-    expect(leaf.advertise().ancestry).toEqual([]);
+  it('withdraws onward sharing without disturbing the direct user or permitting forged transit requests', () => {
+    const front = node(a, b);
+    const relay = node(b, c, a);
+    const open = node(c, b);
+    announce(open, relay);
+    announce(relay, front);
+    const direct = relay.route(c);
+    expect(front.route(c)).toEqual([a, b, c]);
+    const privateOrigin = node(c, { id: b, share: 'local' });
+    relay.onChange(() => announce(relay, front));
+    announce(privateOrigin, relay);
+    expect(relay.route(c)).toBe(direct);
+    expect(front.routes()).toEqual([b]);
+    expect(privateOrigin.accept(peer(privateOrigin, b), [b, c])).toBe(true);
+    expect(privateOrigin.accept(peer(privateOrigin, b), [a, b, c])).toBe(false);
+    expect(relay.accept(peer(relay, a), [a, b, c])).toBe(false);
   });
 
-  it('converges on simultaneous cycles and recovers when the cycle is removed', () => {
-    const a = node('a', 'b'),
-      b = node('b', 'c'),
-      c = node('c', 'a');
-    function exchange() {
-      const initial = [b.advertise(), c.advertise(), a.advertise()];
-      [a, b, c].forEach((node, i) => node.update(node.peers[0], initial[i]));
-    }
-    exchange();
-    exchange();
-    exchange();
-    const changes = vi.fn();
-    a.onChange(changes);
-    exchange();
-    expect(changes).not.toHaveBeenCalled();
-    expect(a.routes()).toEqual([]);
-    b.update(b.peers[0], node('c').advertise());
-    a.update(a.peers[0], b.advertise());
-    expect(a.routes()).toEqual([b.id, c.id]);
+  it('checks the sender and every remaining hop, rejecting stale paths on a route change behind the same peer', () => {
+    const front = node(a, b);
+    const relay = node(b, d, c, a);
+    const left = node(c, b, e);
+    const right = node(d, b, e);
+    const origin = node(e, d, c);
+    announce(origin, right);
+    announce(right, relay);
+    announce(relay, front);
+    const old = front.route(e);
+    const path = [a, b, d, e];
+    expect(old).toEqual(path);
+    expect(relay.accept(peer(relay, a), path)).toBe(true);
+    expect(right.accept(peer(right, b), path)).toBe(true);
+    expect(origin.accept(peer(origin, d), path)).toBe(true);
+    expect(relay.accept(peer(relay, c), path)).toBe(false);
+    expect(right.accept(peer(right, b), [b, a, b, d, e])).toBe(false);
+    expect(origin.accept(peer(origin, d), ['invalid', d, e])).toBe(false);
+    expect(relay.accept(peer(relay, a), [a, b, e])).toBe(false);
+    announce(origin, left);
+    announce(left, relay);
+    announce(relay, front);
+    expect(front.next(e)).toBe(peer(front, b));
+    expect(front.route(e)).not.toBe(old);
+    expect(front.route(e)).toEqual([a, b, c, e]);
+    expect(relay.accept(peer(relay, a), path)).toBe(false);
   });
 });

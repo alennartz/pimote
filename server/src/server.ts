@@ -426,13 +426,28 @@ export async function createServer(
   } else {
     console.warn(`[pimote] Could not read client build version from ${clientDir()}/_app/version.json`);
   }
+  async function serveAsset(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (await handleImageHttpRoute(req, res)) {
+      return true;
+    }
+    if (req.method === 'GET' && (req.url?.startsWith('/d/') || req.url?.startsWith('/api/downloads/'))) {
+      return serveFileDownloadRoute(req, res, fileDownloads);
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.url?.startsWith('/s/')) {
+      return serveStaticHostRoute(req, res, staticHostRegistry);
+    }
+    return false;
+  }
   const httpServer = http.createServer((req, res) => {
     void (async () => {
       if (federation?.http(req, res)) {
         return;
       }
-      // Content-addressed image bodies stay off the WebSocket transcript path.
-      if (await handleImageHttpRoute(req, res)) {
+      if (req.url?.startsWith('/_federation/')) {
+        res.writeHead(404, { 'Cache-Control': 'no-store' }).end();
+        return;
+      }
+      if (await serveAsset(req, res)) {
         return;
       }
 
@@ -453,24 +468,6 @@ export async function createServer(
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ publicKey: readConfig().vapidPublicKey ?? '' }));
         return;
-      }
-
-      // 3a. One-shot file downloads — checked before static lookup to avoid wasted stat() calls
-      // and never selected by a filesystem path supplied in the request.
-      if (req.method === 'GET' && (req.url?.startsWith('/d/') || req.url?.startsWith('/api/downloads/'))) {
-        const handled = await serveFileDownloadRoute(req, res, fileDownloads);
-        if (handled) {
-          return;
-        }
-      }
-
-      // 3b. Static-host route — /s/<slug>/* serves agent-registered bundles.
-      // Unknown slugs return 404 from the handler and do NOT fall through to the SPA.
-      if ((req.method === 'GET' || req.method === 'HEAD') && req.url?.startsWith('/s/')) {
-        const handled = await serveStaticHostRoute(req, res, staticHostRegistry);
-        if (handled) {
-          return;
-        }
       }
 
       // 3c. Static file lookup
@@ -627,7 +624,7 @@ export async function createServer(
       socket.destroy();
       return;
     }
-    if (federation?.upgrade(wss, heartbeat, req, socket, head, url)) {
+    if (federation?.upgrade(req, socket, head, url)) {
       return;
     }
     if (url.pathname === '/ws/browser') {
@@ -758,7 +755,7 @@ export async function createServer(
             reject(new Error('Expected a TCP listener'));
             return;
           }
-          federation?.start();
+          federation?.start(wss, heartbeat, serveAsset, (...args) => browsers.upgrade(...args));
           resolve(address.port);
         });
       });

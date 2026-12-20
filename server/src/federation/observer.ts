@@ -4,7 +4,7 @@ import type { EventSocket } from '../session-manager.js';
 import type { ClientRegistry, WsHandler } from '../ws-handler.js';
 import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
 import type { PimoteCommand, PimoteEvent } from '../../../shared/dist/index.js';
-import type { Peer } from './config.js';
+import { isDeepStrictEqual } from 'node:util';
 import type { Control } from './control.js';
 import { connectPeer, offline, Requests } from './peer.js';
 import type { Topology } from './topology.js';
@@ -27,7 +27,15 @@ export class OriginObserver implements Subscription, EventSocket {
     private readonly remove: () => void,
   ) {
     this.handler = register(this, spec);
-    notify({ status: 'ready' });
+    if (spec.resume.length) {
+      void this.handler.resumePeerSessions(spec.resume).then(() => {
+        if (!this.closed) {
+          notify({ status: 'ready' });
+        }
+      }, this.close);
+    } else {
+      notify({ status: 'ready' });
+    }
   }
 
   get readyState() {
@@ -43,8 +51,8 @@ export class OriginObserver implements Subscription, EventSocket {
     }
   }
 
-  canAttach(query: URLSearchParams) {
-    return !this.socket && this.spec.clientId === query.get('clientId');
+  canAttach(query: URLSearchParams, path: ReadonlyArray<string>) {
+    return !this.closed && !this.socket && isDeepStrictEqual(this.spec.path, path) && this.spec.clientId === query.get('clientId');
   }
 
   attach(socket: WebSocket) {
@@ -99,14 +107,14 @@ export class Observer {
   private readonly watch = randomUUID();
 
   constructor(
-    readonly route: Peer,
+    readonly route: ReadonlyArray<string>,
     private readonly topology: Topology,
-    control: Control,
-    private readonly address: Omit<Watch, 'via' | 'watch'>,
+    private readonly control: Control,
+    private readonly address: Omit<Watch, 'path' | 'watch'>,
     private readonly event: (event: PimoteEvent) => void,
     private readonly lost: () => void,
   ) {
-    this.subscription = control.watch({ ...address, via: [], watch: this.watch }, (notice) => this.receive(notice));
+    this.subscription = control.watch({ ...address, path: [...route], watch: this.watch }, (notice) => this.receive(notice));
     if (!this.subscription) {
       queueMicrotask(lost);
     }
@@ -147,7 +155,10 @@ export class Observer {
       return;
     }
     const { origin, clientId } = this.address;
-    const socket = connectPeer(this.topology, origin, new URLSearchParams({ clientId, watch: this.watch }));
+    if (this.topology.route(origin) !== this.route) {
+      return;
+    }
+    const socket = connectPeer(this.topology, this.control, origin, new URLSearchParams({ clientId, watch: this.watch }));
     this.requests = new Requests(socket, 120_000);
     const opened = new Signal();
     socket.once('open', () => {
@@ -174,7 +185,12 @@ export class Observer {
   async send(command: PimoteCommand, id?: string) {
     if (!this.connection) {
       const timer = setTimeout(this.lost, 15_000).unref();
-      this.connection = this.connect().finally(() => clearTimeout(timer));
+      this.connection = this.connect()
+        .catch(() => {
+          this.lost();
+          return undefined;
+        })
+        .finally(() => clearTimeout(timer));
     }
     const requests = await this.connection;
     return !this.closed && requests ? requests.send(command, id) : offline;

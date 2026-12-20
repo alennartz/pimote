@@ -7,25 +7,43 @@ import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { resolveUserName } from '../user-profiles.js';
 
-const upstream = T.Object(
+export const serverIdPattern = '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$';
+const uuid = T.String({ pattern: serverIdPattern });
+const sharing = T.Union([T.Literal('none'), T.Literal('local'), T.Literal('everything')]);
+const peerSchema = T.Object(
   {
-    url: T.String(),
-    users: T.Optional(T.Record(T.String(), T.String())),
+    id: uuid,
+    name: T.Optional(T.String({ minLength: 1, maxLength: 100 })),
+    token: T.String(),
+    url: T.Optional(T.String()),
     headers: T.Optional(T.Record(T.String(), T.String())),
+    import: T.Optional(T.Boolean()),
+    share: T.Optional(sharing),
+    allowReshare: T.Optional(T.Boolean()),
   },
   { additionalProperties: false },
 );
 const configSchema = T.Object(
   {
-    upstreams: T.Optional(T.Array(upstream)),
+    peers: T.Optional(T.Array(peerSchema)),
+    users: T.Optional(T.Record(T.String(), T.Record(T.String(), T.String()))),
     retryMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
-    pollMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
   },
   { additionalProperties: false },
 );
 
 export type FederationConfig = Static<typeof configSchema>;
-export type Peer = { url: string; headers: Readonly<Record<string, string>>; users: ReadonlyMap<string, string> };
+export type Peer = {
+  id: string;
+  name: string;
+  url?: string;
+  headers: Readonly<Record<string, string>>;
+  token: string;
+  share: Static<typeof sharing>;
+  allowReshare: boolean;
+  import: boolean;
+};
+type Users = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
 export function readFederation(path: string): FederationConfig | undefined {
   let raw: string;
@@ -48,7 +66,10 @@ export function readFederation(path: string): FederationConfig | undefined {
 
 function checkConfig(config: unknown): FederationConfig {
   if (!Value.Check(configSchema, config)) {
-    throw new Error('Invalid federation config: expected upstreams [{url, users?, headers?}] and optional retryMs');
+    if (config && typeof config === 'object' && 'upstreams' in config) {
+      throw new Error('Federation upstreams must be migrated to authenticated peers. See docs/shipped/federation.md');
+    }
+    throw new Error('Invalid federation config: expected peers [{id, token, name?, url?, headers?, import?, share?, allowReshare?}], optional users and retryMs');
   }
   return config;
 }
@@ -101,30 +122,54 @@ function peerHeaders(extra: Record<string, string> = {}) {
   return Object.fromEntries(headers);
 }
 
+function parsePeer(raw: Static<typeof peerSchema>): Peer {
+  const { id, headers, share = 'none', allowReshare = false } = raw;
+  const token = resolveValue(raw.token);
+  if (token.trim().length < 32) {
+    throw new Error('Federation peer token must contain at least 32 characters');
+  }
+  if (allowReshare && share === 'none') {
+    throw new Error('Federation allowReshare requires sharing');
+  }
+  if (headers && !raw.url) {
+    throw new Error('Federation proxy headers require a dial URL');
+  }
+  const url = raw.url === undefined ? undefined : URL.parse(raw.url);
+  if (raw.url !== undefined && (!url || !['http:', 'https:'].includes(url.protocol) || url.href !== `${url.origin}/`)) {
+    throw new Error('Federation peer url must be an HTTP(S) origin');
+  }
+  return { id, name: raw.name?.trim() || id, token, share, allowReshare, import: raw.import ?? false, url: url?.origin, headers: peerHeaders(headers) };
+}
+
 export function parseFederation(raw: FederationConfig) {
   const config = checkConfig(raw);
-  const peers = (config.upstreams ?? []).map(({ url, users, headers }) => {
-    const origin = URL.parse(url);
-    if (!origin || !['http:', 'https:'].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
-      throw new Error('Federation upstream url must be an HTTP(S) origin');
+  const peers = (config.peers ?? []).map(parsePeer);
+  if (new Set(peers.map((p) => p.id)).size !== peers.length) {
+    throw new Error('Duplicate federation peer ID');
+  }
+  if (new Set(peers.map((p) => p.token)).size !== peers.length) {
+    throw new Error('Use a different token for each federation peer');
+  }
+  const users = new Map<string, ReadonlyMap<string, string>>();
+  for (const [sender, mapping] of Object.entries(config.users ?? {})) {
+    if (!Value.Check(uuid, sender)) {
+      throw new Error('Federated user mappings require a requesting server UUID');
     }
-    const mappings = new Map(Object.entries(users ?? {}));
-    for (const [from, to] of mappings) {
+    const names = new Map(Object.entries(mapping));
+    for (const [from, to] of names) {
       if (resolveUserName(from) !== from || resolveUserName(to) !== to) {
         throw new Error('Federated user mappings must use canonical Pimote user names');
       }
     }
-    return { url: origin.origin, headers: peerHeaders(headers), users: mappings };
-  });
-  return { peers, retryMs: config.retryMs ?? config.pollMs ?? 2000 };
+    users.set(sender, names);
+  }
+  return { peers, users, retryMs: config.retryMs ?? 2000 };
 }
 
-/** Unmapped users get a separate, stable name per sending server. */
-export function projectUser(peer: Peer, sender: string, user: string): string {
-  return peer.users.get(user) ?? `remote:${createHash('sha256').update(sender).update(':').update(user).digest('base64url')}`;
+/** Only the origin projects a user, regardless of how many relays were involved. */
+export function projectUser(users: Users, sender: string, user: string): string {
+  return users.get(sender)?.get(user) ?? `remote:${createHash('sha256').update(sender).update(':').update(user).digest('base64url')}`;
 }
-
-export const serverIdPattern = '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$';
 
 export function serverId(stateDir: string): string {
   const path = join(stateDir, 'federation-id');

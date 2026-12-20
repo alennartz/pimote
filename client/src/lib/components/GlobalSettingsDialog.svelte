@@ -13,11 +13,13 @@
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import FileText from '@lucide/svelte/icons/file-text';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+  import Network from '@lucide/svelte/icons/network';
   import Plug from '@lucide/svelte/icons/plug';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Settings2 from '@lucide/svelte/icons/settings-2';
   import UserRound from '@lucide/svelte/icons/user-round';
   import SettingsNavigation, { type Pane, type PaneGroup } from '#lib/settings/SettingsNavigation.svelte';
+  import FederationSettings from '#lib/settings/FederationSettings.svelte';
   import SettingsForm from '#lib/settings/SettingsForm.svelte';
   import SettingsSource from '#lib/settings/SettingsSource.svelte';
   import { configurationDocuments, matchesConfiguration } from '#lib/settings/document.js';
@@ -94,6 +96,13 @@
       });
     }
     server.push({ key: 'integrations', label: 'Integrations', subtitle: 'Connected tools', icon: Plug });
+    server.push({
+      key: 'federation',
+      label: 'Federation',
+      subtitle: 'Peers, sharing and routes',
+      keywords: 'diagnostics status server ID connectivity offline origins paths alternatives issues',
+      icon: Network,
+    });
     if (mobile && serverCapabilities.apps) server.push({ key: 'apps', label: 'Apps', subtitle: 'Web apps on this server', icon: LayoutGrid });
     return [
       { label: 'Personal', panes: personal },
@@ -104,6 +113,7 @@
 
   const active = $derived(store.files.find((file) => file.path === store.activePath));
   const key = $derived(index ? null : active && isConfigurationFile(active) ? 'configuration' : (store.activePath ?? store.activeBuiltInTab));
+  const readOnly = $derived(key === 'apps' || key === 'integrations' || key === 'federation');
   const current = $derived(groups.flatMap((group) => group.panes).find((pane) => pane.key === key));
   const files = $derived(key === 'configuration' ? store.configurationFiles : !index && active ? [active] : []);
   const documents = $derived(key === 'configuration' ? configurationDocuments(store.configurationFiles) : []);
@@ -122,7 +132,7 @@
     saved = false;
     const next = pane.key;
     if (next === 'configuration') void store.select(store.configurationFiles[0].path);
-    else if (next === 'user' || next === 'integrations' || next === 'apps') store.selectBuiltInTab(next);
+    else if (next === 'user' || next === 'integrations' || next === 'apps' || next === 'federation') store.selectBuiltInTab(next);
     else void store.select(next);
   }
 
@@ -154,7 +164,7 @@
 </script>
 
 {#snippet saveButton()}
-  {#if key !== 'integrations' && key !== 'apps'}
+  {#if !readOnly}
     <Button class="min-w-[4.5rem] max-md:min-h-11 md:h-9" disabled={saveDisabled} onclick={save}>
       {saving ? 'Saving…' : 'Save'}
     </Button>
@@ -257,6 +267,8 @@
           <SettingsNavigation {groups} {mobile} bind:query {select} disabled={saving} />
         {:else if key === 'integrations'}
           <IntegrationsSettings dirty={store.hasDirtyDrafts() || userDirty} onopen={() => store.close()} />
+        {:else if key === 'federation'}
+          <FederationSettings />
         {:else if key === 'apps'}
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6"><AppsSection /></div>
         {:else if files.length && files.every((file) => file.loaded)}
@@ -278,7 +290,7 @@
             {@render status()}
             <div class="ml-auto flex items-center gap-2">
               <Button type="button" variant="outline" class="h-9 px-4" disabled={saving} onclick={requestClose}>
-                {key === 'apps' || key === 'integrations' ? 'Close' : 'Cancel'}
+                {readOnly ? 'Close' : 'Cancel'}
               </Button>
               {@render saveButton()}
             </div>

@@ -306,6 +306,68 @@ describe('Settings dialog rendering', () => {
     }
   });
 
+  it('loads read-only federation diagnostics on demand and refreshes the current routes', async () => {
+    const status = {
+      id: 'home-id',
+      peers: [
+        { id: 'office-id', name: 'Office', connection: 'dial', online: true, share: 'local', allowReshare: false, import: true },
+        { id: 'studio-id', name: 'Studio', connection: 'listen', online: true, share: 'none', allowReshare: false, import: true },
+      ],
+      origins: [
+        { id: 'lab-id', path: ['home-id', 'office-id', 'lab-id'], alternatives: [['home-id', 'studio-id', 'lab-id']] },
+        { id: 'offline-id', path: null, alternatives: [] },
+      ],
+      issues: ['Rejected path: repeated origin'],
+    };
+    const fetchStatus = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ ...status, peers: [], origins: [], issues: [] }));
+    try {
+      const store = await render();
+      await store.loadManifest();
+      expect(fetchStatus).not.toHaveBeenCalled();
+      await choosePane('Federation');
+      await vi.waitFor(() => expect(document.body.textContent).toContain('home-id'));
+      expect(fetchStatus.mock.calls[0][0]).toBe('/_federation/status');
+      expect(document.querySelector('footer')?.textContent).not.toContain('Save');
+      expect(control('Peers').textContent).toContain('Local only');
+      expect(control('Peers').textContent).toContain('Nothing');
+      expect(control('Origins').textContent).toContain('Local → Office → lab-id');
+      expect(control('Origins').textContent).toContain('Local → Studio → lab-id');
+      expect(control('Origins').textContent).toContain('Offline');
+      expect(document.body.textContent).toContain(status.issues[0]);
+      button('Refresh').click();
+      await vi.waitFor(() => expect(control('Peers').textContent).toContain('No peers configured'));
+      expect(document.body.textContent).not.toContain('lab-id');
+      expect(document.body.textContent).not.toContain(status.issues[0]);
+      button('Close').click();
+      expect(store.open).toBe(false);
+    } finally {
+      fetchStatus.mockRestore();
+    }
+  });
+
+  it('distinguishes a failed federation check from a disabled server on mobile', async () => {
+    const fetchStatus = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('private details', { status: 500 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    try {
+      const store = await render('mobile');
+      await store.loadManifest();
+      await choosePane('Federation');
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('federation status'));
+      expect(document.body.textContent).not.toContain('private details');
+      button('Try again').click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Federation is disabled'));
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      expect(document.querySelector('header')?.textContent).not.toContain('Save');
+    } finally {
+      fetchStatus.mockRestore();
+    }
+  });
+
   it('edits the current profile’s Auto-advance in User and only applies it on Save', async () => {
     const store = await render();
     await store.loadManifest();

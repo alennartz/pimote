@@ -3015,6 +3015,24 @@ export class WsHandler {
     }
   }
 
+  /** Recover only live observations that still belong to this profile. A new
+   * route must not create a runtime, relink membership or replay a command. */
+  async resumePeerSessions(sessions: ReadonlyArray<{ sessionId: string; windowed: boolean }>) {
+    if (this.federationRole !== 'peer') {
+      throw new Error('Expected a federation observer');
+    }
+    for (const { sessionId, windowed } of sessions) {
+      await this.sessionManager.withSessionOperation(sessionId, async () => {
+        this.assertCurrentConnection();
+        const slot = this.sessionManager.getSession(sessionId);
+        if (!slot || !this.userProfiles?.hasOpenSession(this.user, sessionId)) {
+          return;
+        }
+        await this.syncSessionToClient(sessionId, slot, undefined, undefined, undefined, windowed ? {} : undefined);
+      });
+    }
+  }
+
   private async syncSessionToClient(
     sessionId: string,
     slot: ManagedSlot,

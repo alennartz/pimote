@@ -11,7 +11,8 @@ export const watchSchema = T.Object(
     clientId: T.String(),
     user: T.String(),
     invites: T.Boolean(),
-    via: T.Array(T.String()),
+    path: T.Array(T.String(), { minItems: 2, maxItems: 128 }),
+    resume: T.Array(T.Object({ sessionId: T.String(), windowed: T.Boolean() })),
   },
   { additionalProperties: false },
 );

@@ -1,16 +1,19 @@
 import http from 'node:http';
-import https from 'node:https';
 import { addAbortSignal, pipeline } from 'node:stream';
 import type { Duplex } from 'node:stream';
+import { json } from 'node:stream/consumers';
 import type { PimoteCommand } from '../../../shared/dist/index.js';
 import { sameOrigin } from '../browser/sockets.js';
 import { getRegisteredImage } from '../image-registry.js';
-import { originOf, unqualify } from './identity.js';
 import type { Peer } from './config.js';
+import type { Control } from './control.js';
+import { originOf, unqualify } from './identity.js';
+import { peerConnection } from './peer.js';
 import type { Topology } from './topology.js';
 
-const PEER_ASSETS = '/_federation/assets/';
+const PEER_ASSETS = '/_federation/assets';
 const IMAGE = /^\/i\/([a-f0-9]{64})$/;
+const PEER_URL = new URL('http://peer.invalid');
 
 // Keep /s/ for mobile report navigation. The extra segment is outside the
 // report bundle, so relative references (including CSS URLs) need no rewriting.
@@ -37,40 +40,20 @@ export function surfaceUrl(origin: string, key: string, value: string): string {
   });
 }
 
-function destination(path: string, method: string | undefined, peer: boolean) {
-  const match = peer ? /^\/_federation\/assets\/([^/]+)(\/.*)$/.exec(path) : /^\/([sdi])\/~([^/]+)\/(.*)$/.exec(path);
-  if (!match) {
-    return;
-  }
-  const origin = peer ? match[1] : match[2];
-  const local = peer ? match[2] : `/${match[1]}/${match[3]}`;
-  const asset = local === '/i/file' ? '/api/images/file' : local;
+function allowedAsset(asset: string, method: string | undefined): boolean {
   if (method === 'GET' || method === 'HEAD') {
-    if (IMAGE.test(asset) || asset === '/api/images/file' || /^\/s\/[a-z0-9-]+(?:\/|$)/.test(asset)) {
-      return { origin, asset };
-    }
-    if (method === 'GET' && /^\/d\/[a-zA-Z0-9_-]+$/.test(asset)) {
-      return { origin, asset };
-    }
+    return IMAGE.test(asset) || asset === '/api/images/file' || /^\/s\/[a-z0-9-]+(?:\/|$)/.test(asset) || (method === 'GET' && /^\/d\/[a-zA-Z0-9_-]+$/.test(asset));
   }
-  if (peer && method === 'POST' && asset === '/api/images') {
-    return { origin, asset };
-  }
+  return method === 'POST' && asset === '/api/images';
 }
 
-function via(req: http.IncomingMessage, self: string) {
-  const hops = String(req.headers['x-pimote-via'] ?? '')
-    .split(/\s*,\s*/)
-    .filter(Boolean);
-  return hops.includes(self) ? undefined : [...hops, self].join(',');
-}
-
-function reject(res: http.ServerResponse, status: number) {
+function reject(res: http.ServerResponse, status: number): true {
   if (res.headersSent) {
     res.destroy();
   } else {
     res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
   }
+  return true;
 }
 
 function deny(socket: Duplex, status: number): true {
@@ -104,6 +87,13 @@ const ASSET_HEADERS = [
   'x-content-type-options',
 ];
 
+function bridge(socket: Duplex, upstream: Duplex) {
+  upstream.on('error', () => upstream.destroy());
+  upstream.once('close', () => socket.destroy());
+  socket.once('close', () => upstream.destroy());
+  socket.pipe(upstream).pipe(socket);
+}
+
 function sendUpgrade(socket: Duplex, head: Buffer, response: http.IncomingMessage, upstream: Duplex, upstreamHead: Buffer) {
   const headers = forwardHeaders(response, ['sec-websocket-accept', 'sec-websocket-protocol']);
   const handshake = Object.entries(headers)
@@ -116,60 +106,94 @@ function sendUpgrade(socket: Duplex, head: Buffer, response: http.IncomingMessag
   if (head.length) {
     upstream.write(head);
   }
-  upstream.on('error', () => upstream.destroy());
-  upstream.once('close', () => socket.destroy());
-  socket.once('close', () => upstream.destroy());
-  socket.pipe(upstream).pipe(socket);
+  bridge(socket, upstream);
 }
 
 export class Surfaces {
   private readonly lifetime = new AbortController();
 
-  constructor(private readonly topology: Pick<Topology, 'next' | 'id' | 'onChange'>) {}
+  constructor(
+    private readonly topology: Pick<Topology, 'next' | 'id' | 'route' | 'accept' | 'onChange'>,
+    private readonly control: Pick<Control, 'open'>,
+  ) {}
 
-  private request(next: Peer, path: string, trail: string, headers: http.OutgoingHttpHeaders, method = 'GET') {
-    const transport = next.url.startsWith('https:') ? https : http;
-    return transport.request(next.url + path, {
-      method,
-      headers: { ...headers, ...next.headers, 'x-pimote-via': trail },
-      signal: this.lifetime.signal,
+  /** Intermediate servers authorize the entire source path, then relay bytes
+   * without parsing HTTP, terminating WebSockets or choosing a new path. */
+  incoming(peer: Peer, stream: Duplex, path: ReadonlyArray<string>, deliver: () => void) {
+    const origin = path.at(-1);
+    if (!origin || this.lifetime.signal.aborted || !this.topology.accept(peer, path)) {
+      stream.destroy();
+      return;
+    }
+    const unsubscribe = this.topology.onChange(() => {
+      if (!this.topology.accept(peer, path)) {
+        stream.destroy();
+      }
     });
-  }
-
-  http(req: http.IncomingMessage, res: http.ServerResponse): boolean {
-    const raw = req.url ?? '';
-    const peer = raw.startsWith(PEER_ASSETS);
-    if (!peer && !/^\/[sdi]\/~/.test(raw)) {
-      return false;
-    }
-    const trail = via(req, this.topology.id);
-    if (!trail) {
-      reject(res, 508);
-      return true;
-    }
-    const url = new URL(raw, 'http://localhost');
-    const route = destination(url.pathname, req.method, peer);
-    if (!route) {
-      reject(res, 404);
-      return true;
-    }
-    const { origin, asset } = route;
-    if (peer && origin === this.topology.id) {
-      req.url = asset + url.search;
-      return false;
+    stream.once('close', unsubscribe);
+    stream.on('error', () => stream.destroy());
+    addAbortSignal(this.lifetime.signal, stream);
+    if (origin === this.topology.id) {
+      deliver();
+      return;
     }
     const next = this.topology.next(origin);
     if (!next) {
-      reject(res, 503);
-      return true;
+      stream.destroy();
+      return;
     }
-    const headers = forwardHeaders(req, req.method === 'POST' ? ['content-type', 'content-length'] : ['accept-encoding', 'if-none-match']);
-    const upstream = this.request(next, `${PEER_ASSETS}${origin}${asset}${url.search}`, trail, headers, req.method);
+    try {
+      bridge(stream, this.control.open(next, path));
+    } catch {
+      stream.destroy();
+    }
+  }
+
+  private request(origin: string, path: string, headers: http.OutgoingHttpHeaders, method = 'GET') {
+    const createConnection = peerConnection(this.topology, this.control, origin);
+    if (!createConnection) {
+      return;
+    }
+    return http.request(PEER_URL.origin + path, { createConnection, method, headers, signal: this.lifetime.signal });
+  }
+
+  http(req: http.IncomingMessage, res: http.ServerResponse, path?: ReadonlyArray<string>): boolean {
+    const raw = req.url ?? '';
+    if (path) {
+      const url = URL.parse(raw, PEER_URL);
+      const asset = url?.pathname.slice(PEER_ASSETS.length);
+      if (!url?.pathname.startsWith(`${PEER_ASSETS}/`) || !asset || !allowedAsset(asset, req.method)) {
+        return reject(res, 404);
+      }
+      req.url = asset + url.search;
+      return false;
+    }
+    if (raw.startsWith('/_federation/')) {
+      return reject(res, 404);
+    }
+    if (!/^\/[sdi]\/~/.test(raw)) {
+      return false;
+    }
+    const url = new URL(raw, PEER_URL);
+    const match = /^\/([sdi])\/~([^/]+)\/(.*)$/.exec(url.pathname);
+    if (!match) {
+      return reject(res, 404);
+    }
+    const [, kind, origin, rest] = match;
+    const asset = kind === 'i' && rest === 'file' ? '/api/images/file' : `/${kind}/${rest}`;
+    if (!allowedAsset(asset, req.method)) {
+      return reject(res, 404);
+    }
+    const headers = forwardHeaders(req, ['accept-encoding', 'if-none-match']);
+    const upstream = this.request(origin, `${PEER_ASSETS}${asset}${url.search}`, headers, req.method);
+    if (!upstream) {
+      return reject(res, 503);
+    }
     upstream.on('response', (response) => {
       const out = forwardHeaders(response, ASSET_HEADERS);
       const location = response.headers.location;
       if (location?.startsWith('/s/')) {
-        out.location = peer ? location : qualifyUrl(origin, location);
+        out.location = qualifyUrl(origin, location);
       }
       res.writeHead(response.statusCode ?? 502, out);
       pipeline(response, res, () => {});
@@ -181,11 +205,7 @@ export class Surfaces {
         upstream.destroy();
       }
     });
-    if (req.method === 'POST') {
-      req.pipe(upstream);
-    } else {
-      upstream.end();
-    }
+    upstream.end();
     return true;
   }
 
@@ -207,23 +227,27 @@ export class Surfaces {
       }
       const hash = IMAGE.exec(ref)?.[1];
       if (hash && !transferred.has(hash)) {
-        const next = this.topology.next(origin);
-        if (!next) {
-          throw new Error('Image owner unavailable');
-        }
         const image = await getRegisteredImage(hash);
         if (!image) {
           throw new Error('image_upload_expired');
         }
-        const response = await fetch(`${next.url}${PEER_ASSETS}${origin}/api/images`, {
-          method: 'POST',
-          redirect: 'error',
-          headers: { ...next.headers, 'content-type': image.mimeType, 'x-pimote-via': this.topology.id },
-          body: new Uint8Array(image.buffer),
-          signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30_000)]),
+        const request = this.request(origin, `${PEER_ASSETS}/api/images`, { 'content-type': image.mimeType, 'content-length': image.buffer.length }, 'POST');
+        if (!request) {
+          throw new Error('Image owner unavailable');
+        }
+        request.setTimeout(30_000, () => request.destroy(new Error('Peer timed out')));
+        const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+          request.once('error', reject);
+          request.once('response', resolve);
+          request.end(image.buffer);
         });
-        const result: unknown = await response.json();
-        if (!response.ok || !result || typeof result !== 'object' || !('url' in result) || result.url !== ref) {
+        const length = Number(response.headers['content-length']);
+        if (response.statusCode !== 201 || !(length > 0 && length <= 4096)) {
+          response.destroy();
+          throw new Error('image_upload_failed');
+        }
+        const result = await json(response);
+        if (!result || typeof result !== 'object' || !('url' in result) || result.url !== ref) {
           throw new Error('image_upload_failed');
         }
         transferred.add(hash);
@@ -233,68 +257,53 @@ export class Surfaces {
     command.images = refs;
   }
 
-  /** Only the owner accepts a session or browser socket. Intermediates tunnel the handshake and frames without becoming WS endpoints. */
-  upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
+  upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, path?: ReadonlyArray<string>): boolean {
     const browser = url.pathname === '/ws/browser';
     if (!browser && url.pathname !== '/_federation/ws') {
-      return false;
+      return path ? deny(socket, 403) : false;
     }
     if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') {
       return deny(socket, 400);
     }
-    const query = url.searchParams;
-    const session = query.get('sessionId') ?? '';
-    const target = req.headers['x-pimote-origin'];
-    const origin = target ?? (browser ? originOf(session) : '');
-    if (browser && !origin) {
-      return false;
+    if (!browser) {
+      return path ? false : deny(socket, 403);
     }
-    if (typeof origin !== 'string' || !origin || (browser && !sameOrigin(req))) {
+    if (!sameOrigin(req)) {
       return deny(socket, 403);
     }
-    if (!target) {
-      query.set('sessionId', unqualify(origin, session));
-      query.set('clientId', `${this.topology.id}:${query.get('clientId') ?? ''}`);
-    }
-    const trail = via(req, this.topology.id);
-    if (!trail) {
-      return deny(socket, 508);
-    }
-    if (target === this.topology.id) {
+    const query = url.searchParams;
+    if (path) {
+      query.set('clientId', `${path[0]}:${query.get('clientId') ?? ''}`);
       return false;
     }
-    const next = this.topology.next(origin);
-    if (!next) {
-      return deny(socket, browser ? 503 : 403);
+    const session = query.get('sessionId') ?? '';
+    const origin = originOf(session);
+    if (!origin) {
+      return false;
     }
-    const upstream = this.request(next, url.pathname + url.search, trail, {
+    query.set('sessionId', unqualify(origin, session));
+    const upstream = this.request(origin, url.pathname + url.search, {
       ...forwardHeaders(req, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
-      origin: next.url,
+      origin: PEER_URL.origin,
+      host: PEER_URL.host,
       upgrade: 'websocket',
       connection: 'Upgrade',
-      'x-pimote-origin': origin,
     });
-    const unsubscribe = this.topology.onChange(() => {
-      if (this.topology.next(origin) !== next) {
-        socket.destroy();
-      }
-    });
+    if (!upstream) {
+      return deny(socket, 503);
+    }
     // HTTP upgrade sockets allow half-close: a cancelled handshake can emit
     // only 'end' while we're still waiting for the owner.
     const cancel = () => socket.destroy();
     socket.on('error', cancel);
     socket.once('end', cancel);
-    socket.once('close', () => {
-      unsubscribe();
-      upstream.destroy();
-    });
+    socket.once('close', () => upstream.destroy());
     addAbortSignal(this.lifetime.signal, socket);
     upstream.setTimeout(15_000, () => upstream.destroy(new Error('Peer handshake timed out')));
     upstream.on('error', () => deny(socket, 502));
     upstream.on('response', (response) => {
       response.resume();
-      const status = response.statusCode;
-      deny(socket, status === 403 || status === 508 || status === 503 ? status : 502);
+      deny(socket, response.statusCode === 403 ? 403 : 502);
     });
     upstream.on('upgrade', (response, peer, peerHead) => {
       socket.off('end', cancel);

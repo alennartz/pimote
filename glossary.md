@@ -147,8 +147,14 @@ The Pimote server that owns a workspace or runs a session, independent of the ro
 **Effective context**:
 The local workspaces, sessions and rotation visible to a user together with those contributed by reachable origin servers. Each origin contributes through at most one route.
 
+**Federation peer**:
+A directly paired Pimote server. Either peer can open the connection, independently of which origins each shares or imports.
+
+**Federation route**:
+An ordered path from the server the user connected to through zero or more relays to an origin server. Sharing relationships can form cycles; an individual route never repeats a server.
+
 **Projected user**:
-The identity a receiving server assigns to a user arriving over a particular federation link. An explicit mapping can make it the same identity the user has when connecting directly.
+The identity an origin server assigns to the original requesting server and username, independent of the route. An explicit mapping can make it the same identity the user has when connecting directly.
 
 **User profile**:
 The server-side open-session set, selection, session rotation preferences and other per-user state persisted in `user-profiles.json`. A user's connections reconcile against it; a user with no profile yet is fresh.

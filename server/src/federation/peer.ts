@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { Agent } from 'node:http';
 import { WebSocket } from 'ws';
+import type { Control } from './control.js';
 import type { Topology } from './topology.js';
 import type { Reply, Query } from './wire.js';
 import type { PimoteCommand, PimoteResponse } from '../../../shared/dist/index.js';
@@ -55,16 +57,38 @@ export class Requests {
   }
 }
 
-export function connectPeer(topology: Pick<Topology, 'next' | 'id'>, origin: string, query: URLSearchParams): WebSocket {
+type Routes = Pick<Topology, 'next' | 'route' | 'onChange'>;
+
+/** HTTP and ws both accept a connection factory. A route change cancels
+ * the stream rather than replaying a request on a different path. */
+export function peerConnection(topology: Routes, control: Pick<Control, 'open'>, origin: string) {
   const peer = topology.next(origin);
-  if (!peer) {
+  const path = topology.route(origin);
+  if (!peer || !path) {
+    return;
+  }
+  return () => {
+    const stream = control.open(peer, path);
+    const unsubscribe = topology.onChange(() => {
+      if (topology.route(origin) !== path) {
+        stream.destroy();
+      }
+    });
+    stream.once('close', unsubscribe);
+    return stream;
+  };
+}
+
+export function connectPeer(topology: Routes, control: Pick<Control, 'open'>, origin: string, query: URLSearchParams): WebSocket {
+  const createConnection = peerConnection(topology, control, origin);
+  if (!createConnection) {
     throw new Error('Origin is offline');
   }
-  const url = new URL('/_federation/ws', peer.url);
-  url.search = query.toString();
-  return new WebSocket(url, {
-    headers: { ...peer.headers, 'x-pimote-origin': origin, 'x-pimote-via': topology.id },
-    handshakeTimeout: 5000,
+  const agent = new Agent();
+  agent.createConnection = createConnection;
+  return new WebSocket(`ws://peer.invalid/_federation/ws?${query}`, {
+    agent,
+    finishRequest: (req) => req.setTimeout(5000, () => req.destroy(new Error('Peer handshake timed out'))).end(),
     perMessageDeflate: false,
   });
 }

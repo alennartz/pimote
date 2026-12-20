@@ -19,6 +19,7 @@ export class Gateway {
   private readonly workspaces: Workspaces;
   private readonly profile: Profile;
   private readonly peers = new Map<string, Observer>();
+  private readonly attachments = new Map<string, Map<string, boolean>>();
   private readonly retries = new Map<string, NodeJS.Timeout>();
   private readonly peerClientId: string;
   private readonly unsubscribe: () => void;
@@ -68,23 +69,27 @@ export class Gateway {
 
   private readonly reconcile = () => {
     for (const [origin, peer] of this.peers) {
-      if (this.topology.next(origin) !== peer.route) {
-        this.drop(origin, peer);
+      const replacement = this.topology.route(origin);
+      if (replacement !== peer.route) {
+        this.drop(origin, peer, !!replacement);
       }
     }
     for (const origin of this.topology.routes()) {
       if (this.peers.has(origin) || this.retries.has(origin)) {
         continue;
       }
-      const route = this.topology.next(origin);
+      const route = this.topology.route(origin);
       if (!route) {
         continue;
       }
+      const attached = this.attachments.get(origin) ?? new Map<string, boolean>();
+      this.attachments.set(origin, attached);
+      const resume = Array.from(attached, ([sessionId, windowed]) => ({ sessionId, windowed }));
       const peer = new Observer(
         route,
         this.topology,
         this.control,
-        { origin, clientId: this.peerClientId, user: this.user, invites: this.invites },
+        { origin, clientId: this.peerClientId, user: this.user, invites: this.invites, resume },
         (event) => this.receive(origin, event),
         () => {
           if (this.peers.get(origin) !== peer) {
@@ -105,10 +110,13 @@ export class Gateway {
     this.workspaces.changed();
   };
 
-  private drop(origin: string, peer: Observer) {
+  private drop(origin: string, peer: Observer, switching = false) {
     this.peers.delete(origin);
     peer.close();
-    this.profile.disconnected(origin);
+    // Keep membership visible while a live alternate replaces this watch.
+    if (!switching) {
+      this.profile.disconnected(origin);
+    }
     this.workspaces.changed();
   }
 
@@ -117,6 +125,39 @@ export class Gateway {
   }
 
   private receive(origin: string, message: PimoteEvent) {
+    const attached = this.attachments.get(origin);
+    if (attached) {
+      switch (message.type) {
+        case 'session_closed':
+        case 'session_deleted':
+          attached.delete(message.sessionId);
+          break;
+        case 'session_replaced':
+          if (attached.has(message.oldSessionId)) {
+            attached.set(message.newSessionId, !!attached.get(message.oldSessionId));
+            attached.delete(message.oldSessionId);
+          }
+          break;
+        case 'user_sessions_changed': {
+          const held = new Set(message.sessions.map((session) => session.sessionId));
+          for (const id of attached.keys()) {
+            if (!held.has(id)) {
+              attached.delete(id);
+            }
+          }
+          break;
+        }
+        case 'transcript_sync':
+          attached.set(message.sessionId, true);
+          break;
+        case 'full_resync':
+        case 'full_resync_start':
+          attached.set(message.sessionId, false);
+          break;
+        default:
+          break;
+      }
+    }
     if (this.event(message, origin)) {
       return;
     }
@@ -159,6 +200,10 @@ export class Gateway {
     const native = toOrigin(origin, command);
     await this.surfaces.upload(origin, native);
     const reply = await peer.send(native, command.id);
+    const data = 'data' in reply ? reply.data : undefined;
+    if (native.type === 'open_session' && reply.success && data && typeof data === 'object' && 'sessionId' in data && typeof data.sessionId === 'string') {
+      this.attachments.get(origin)?.set(data.sessionId, !!native.transcript);
+    }
     return projectReply(origin, command, reply);
   };
 

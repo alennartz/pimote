@@ -1,7 +1,7 @@
 import { Value } from 'typebox/value';
 import { WebSocket } from 'ws';
+import type { Duplex } from 'node:stream';
 import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
-import { startWebSocketHeartbeat } from '../ws-heartbeat.js';
 import { isCatalogRead } from './catalog.js';
 import { projectUser } from './config.js';
 import type { Peer } from './config.js';
@@ -9,10 +9,13 @@ import { resolveUserName } from '../user-profiles.js';
 import { offline, Requests } from './peer.js';
 import { validTree } from './topology.js';
 import type { Topology } from './topology.js';
+import { Transport } from './transport.js';
 import { watchSchema } from './wire.js';
 import type { Notice, Notify, Read, Subscription, Watch } from './wire.js';
 
+export { controlPath } from './transport.js';
 type Link = { requests: Requests; watches: Map<string, Notify> };
+type Served = { spec: Watch; subscription: Subscription };
 
 function isRead(value: unknown): value is Read {
   return (
@@ -31,86 +34,34 @@ function isNotice(value: unknown): value is Notice & { watch: string } {
   );
 }
 
-export const controlPath = '/_federation/control/v2';
-
-/** A watch binds reads and passive events to one tab on one route. Opening,
- * reading and releasing travel in order on the same link at every hop. */
+/** Every hop binds a watch to one immutable source route. Reads, events and
+ * release stay on that link; changing even a remote suffix retires the watch. */
 export class Control {
   private readonly connections = new Map<Peer, Link>();
-  private readonly clients = new Set<WebSocket>();
-  private readonly heartbeat = startWebSocketHeartbeat({ clients: this.clients }, 20_000);
-  private readonly retries = new Set<NodeJS.Timeout>();
-  private closed = false;
+  readonly transport: Transport;
 
   constructor(
     private readonly topology: Topology,
     private readonly local: (spec: Watch, notify: Notify) => Subscription | undefined,
-  ) {}
-
-  start() {
-    for (const peer of this.topology.peers) {
-      this.connect(peer);
-    }
+    incoming: (peer: Peer, stream: Duplex, path: ReadonlyArray<string>) => void,
+  ) {
+    this.transport = new Transport(topology, (peer, socket) => this.connect(peer, socket), incoming);
   }
 
-  private connect(peer: Peer) {
-    const url = new URL(controlPath, peer.url);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(url, { headers: peer.headers, handshakeTimeout: 5000, perMessageDeflate: false });
-    const requests = new Requests(socket, 15_000);
-    const watches = new Map<string, Notify>();
-    this.connections.set(peer, { requests, watches });
-    const firstTree = setTimeout(() => socket.terminate(), 6000).unref();
-    socket.on('open', () => {
-      this.clients.add(socket);
-      this.heartbeat.track(socket);
-    });
-    socket.on('message', (data) => {
-      try {
-        const message: unknown = JSON.parse(data.toString());
-        if (isNotice(message)) {
-          watches.get(message.watch)?.(message);
-        } else if (validTree(message)) {
-          clearTimeout(firstTree);
-          this.topology.update(peer, message);
-        } else if (isPimoteServerMessageEnvelope(message) && !('type' in message)) {
-          requests.receive(message);
-        } else {
-          socket.terminate();
-        }
-      } catch {
-        socket.terminate();
-      }
-    });
-    socket.once('close', () => {
-      clearTimeout(firstTree);
-      this.clients.delete(socket);
-      this.connections.delete(peer);
-      if (!this.closed) {
-        this.topology.update(peer);
-        const timer = setTimeout(() => {
-          this.retries.delete(timer);
-          this.connect(peer);
-        }, this.topology.retryMs).unref();
-        this.retries.add(timer);
-      }
-      for (const notify of watches.values()) {
-        notify({ status: 'closed' });
-      }
-    });
+  open(peer: Peer, path: ReadonlyArray<string>) {
+    return this.transport.open(peer, path);
   }
 
   watch(spec: Watch, notify: Notify): Subscription | undefined {
     const { origin, watch } = spec;
     const next = this.topology.next(origin);
     const link = next && this.connections.get(next);
-    if (!next || !link || link.requests.socket.readyState !== WebSocket.OPEN || link.watches.has(watch)) {
+    if (!link || link.requests.socket.readyState !== WebSocket.OPEN || link.watches.has(watch)) {
       return;
     }
     const { requests, watches } = link;
     watches.set(watch, notify);
-    const user = projectUser(next, this.topology.id, spec.user);
-    requests.socket.send(JSON.stringify({ ...spec, user, via: [...spec.via, this.topology.id] }));
+    requests.socket.send(JSON.stringify(spec));
     return {
       read: (read) => requests.send({ watch, read }),
       close: () => {
@@ -121,32 +72,75 @@ export class Control {
     };
   }
 
-  accept(socket: WebSocket) {
-    const watches = new Map<string, Subscription>();
+  private serve(peer: Peer, spec: Watch, notify: Notify) {
+    const { path, origin, clientId, user } = spec;
+    if (path.at(-1) !== origin || !this.topology.accept(peer, path) || !clientId.startsWith(`${path[0]}:`) || resolveUserName(user) !== user) {
+      return;
+    }
+    if (origin !== this.topology.id) {
+      return this.watch(spec, notify);
+    }
+    return this.local({ ...spec, user: projectUser(this.topology.users, path[0], user) }, notify);
+  }
+
+  private connect(peer: Peer, socket: WebSocket) {
+    const served = new Map<string, Served>();
+    const watches = new Map<string, Notify>();
+    const requests = new Requests(socket, 15_000);
+    this.connections.set(peer, { requests, watches });
     const send = (message: unknown) => {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify(message));
       }
     };
     const release = (watch: string) => {
-      const subscription = watches.get(watch);
-      watches.delete(watch);
-      subscription?.close();
+      const entry = served.get(watch);
+      served.delete(watch);
+      entry?.subscription.close();
     };
-    socket.on('error', () => socket.terminate());
-    socket.once(
-      'close',
-      this.topology.onChange(() => send(this.topology.advertise())),
-    );
+    const publish = () => {
+      send(this.topology.advertise(peer));
+      for (const [watch, { spec }] of served) {
+        if (!this.topology.accept(peer, spec.path)) {
+          release(watch);
+          send({ watch, status: 'closed' });
+        }
+      }
+    };
+    const unsubscribe = this.topology.onChange(publish);
+    const firstTree = setTimeout(() => socket.terminate(), 6000).unref();
     socket.once('close', () => {
-      for (const watch of watches.keys()) {
+      clearTimeout(firstTree);
+      unsubscribe();
+      this.connections.delete(peer);
+      this.topology.update(peer);
+      for (const watch of served.keys()) {
         release(watch);
       }
+      for (const notify of watches.values()) {
+        notify({ status: 'closed' });
+      }
     });
-    send(this.topology.advertise());
-    socket.on('message', (data) => {
+    publish();
+    socket.on('message', (data, binary) => {
+      if (binary) {
+        return;
+      }
       try {
         const message: unknown = JSON.parse(data.toString());
+        if (isNotice(message)) {
+          watches.get(message.watch)?.(message);
+          return;
+        }
+        if (validTree(message) && message.id === peer.id) {
+          clearTimeout(firstTree);
+          this.topology.update(peer, message);
+          return;
+        }
+        if (isPimoteServerMessageEnvelope(message) && !('type' in message)) {
+          requests.receive(message);
+          return;
+        }
         if (!message || typeof message !== 'object' || !('watch' in message) || typeof message.watch !== 'string') {
           socket.close(1008);
           return;
@@ -157,45 +151,32 @@ export class Control {
           return;
         }
         if ('id' in message && typeof message.id === 'string' && 'read' in message && isRead(message.read)) {
-          const result = watches.get(watch)?.read(message.read) ?? offline;
+          const result = served.get(watch)?.subscription.read(message.read) ?? offline;
           void Promise.resolve(result).then((reply) => send({ ...reply, id: message.id }));
           return;
         }
-        if (!Value.Check(watchSchema, message) || watches.has(watch)) {
+        if (!Value.Check(watchSchema, message) || served.has(watch)) {
           socket.close(1008);
-          return;
-        }
-        if (message.via.includes(this.topology.id)) {
-          send({ watch, status: 'closed' });
           return;
         }
         const notify: Notify = (notice) => {
           if ('status' in notice && notice.status === 'closed') {
+            if (!served.has(watch)) {
+              return;
+            }
             release(watch);
           }
           send({ ...notice, watch });
         };
-        const spec = { ...message, user: resolveUserName(message.user) };
-        const subscription = spec.origin === this.topology.id ? this.local(spec, notify) : this.watch(spec, notify);
+        const subscription = this.serve(peer, message, notify);
         if (subscription) {
-          watches.set(watch, subscription);
+          served.set(watch, { spec: message, subscription });
         } else {
-          notify({ status: 'closed' });
+          send({ watch, status: 'closed' });
         }
       } catch {
         socket.close(1008);
       }
     });
-  }
-
-  close() {
-    this.closed = true;
-    this.heartbeat.stop();
-    for (const timer of this.retries) {
-      clearTimeout(timer);
-    }
-    for (const { requests } of this.connections.values()) {
-      requests.socket.terminate();
-    }
   }
 }
