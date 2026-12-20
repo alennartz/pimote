@@ -43,7 +43,7 @@ async function status(url: string) {
   expect(response.status).toBe(200);
   return (await response.json()) as {
     id: string;
-    origins: Array<{ id: string; path: Array<string> | null; alternatives: Array<Array<string>> }>;
+    origins: Array<{ id: string; name: string; path: Array<string> | null; alternatives: Array<Array<string>> }>;
     peers: Array<{ id: string; online: boolean }>;
   };
 }
@@ -57,7 +57,10 @@ async function launch(name: NodeName, config: FederationConfig, port = 0) {
   const state = join(home, '.local', 'state', 'pimote');
   await mkdir(state, { recursive: true });
   await writeFile(join(state, 'federation-id'), ids[name]);
-  await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }));
+  await writeFile(
+    join(configDir, 'config.json'),
+    JSON.stringify({ appName: `Machine ${name}`, roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }),
+  );
   await writeFile(federation, JSON.stringify({ ...config, retryMs: 100 }));
   const boot = `
     import { subscribe } from 'node:diagnostics_channel';
@@ -324,7 +327,7 @@ it('switches paths on loss, resynchronizes the existing observer and keeps the w
     }));
   const managers = async () => (await client.send<ListWorkspacesResponseData>({ type: 'list_workspaces' })).remoteManagers;
   const managerRoot = qualifyPath(leaf.id, join(directory, 'leaf', 'manager'));
-  expect(await managers()).toContainEqual(expect.objectContaining({ id: leaf.id, managerRoot }));
+  expect(await managers()).toContainEqual(expect.objectContaining({ id: leaf.id, name: 'Machine leaf', managerRoot }));
   const manager = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: managerRoot, transcript: {} });
   expect(await client.send({ type: 'list_sessions', workspacePath: managerRoot })).toMatchObject({ sessions: [{ id: manager.sessionId }] });
   const before = await memberships();
@@ -337,7 +340,7 @@ it('switches paths on loss, resynchronizes the existing observer and keeps the w
   await vi.waitFor(async () => expect(await marker()).toBe('started\n'), eventual);
   await left.stop();
   expect(await pending).toMatchObject({ success: false });
-  await expect.poll(leafRoute, eventual).toMatchObject({ path: [root.id, right.id, leaf.id], alternatives: [] });
+  await expect.poll(leafRoute, eventual).toMatchObject({ name: 'Machine leaf', path: [root.id, right.id, leaf.id], alternatives: [] });
   await expect.poll(syncs, eventual).toBeGreaterThan(initial);
   await expect.poll(client.paths, eventual).toEqual([workspace, qualifyPath(right.id, workspace), remotePath].sort());
   expect(await client.rotation()).toMatchObject([{ sessionId }]);

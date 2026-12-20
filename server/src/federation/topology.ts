@@ -2,9 +2,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
+import { DEFAULT_APP_NAME } from '../branding.js';
 import { PIMOTE_FEDERATION_PATH, PIMOTE_STATE_DIR } from '../paths.js';
 import { parseFederation, readFederation, serverId, serverIdPattern } from './config.js';
 import type { FederationConfig, Peer } from './config.js';
+import { OriginNames } from './names.js';
 
 export type { FederationConfig };
 
@@ -12,12 +14,18 @@ export type { FederationConfig };
 const maxServers = 128;
 const uuid = T.String({ pattern: serverIdPattern });
 const requestPath = T.Array(uuid, { minItems: 2, maxItems: maxServers });
-const offer = T.Object({ id: uuid, path: T.Array(uuid, { minItems: 1, maxItems: maxServers - 1 }), allowReshare: T.Boolean(), shareManager: T.Optional(T.Boolean()) });
+const offer = T.Object({
+  id: uuid,
+  name: T.Optional(T.String()),
+  path: T.Array(uuid, { minItems: 1, maxItems: maxServers - 1 }),
+  allowReshare: T.Boolean(),
+  shareManager: T.Optional(T.Boolean()),
+});
 const advertisement = T.Object({ id: uuid, routes: T.Array(T.Unknown()), messages: T.Optional(T.Array(T.Unknown())) }, { additionalProperties: false });
 
 export type Tree = Static<typeof advertisement>;
 type Offer = Static<typeof offer>;
-type Route = { peer: Peer; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean };
+type Route = { peer: Peer; name?: string; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean };
 type Link = { routes: Map<string, Route>; messages: Map<string, Route>; issues: Set<string> };
 
 // Validate offers individually: one bad path must not withdraw its siblings.
@@ -30,12 +38,12 @@ function importRoutes(self: string, peer: Peer, tree: Tree): Link {
   const messages = validatedRoutes(self, peer, tree.messages ?? [], issues);
   if (!peer.import) {
     if (tree.routes.length) {
-      issues.add(`${peer.name} offers origins, but importing from this peer is off.`);
+      issues.add('Offered origins, but importing from this peer is off.');
     }
     return { routes: new Map(), messages, issues };
   }
   if (!tree.routes.length) {
-    issues.add(`${peer.name} is connected but shares nothing with this server.`);
+    issues.add('Connected but shares nothing with this server.');
   }
   return { routes: validatedRoutes(self, peer, tree.routes, issues), messages, issues };
 }
@@ -45,21 +53,21 @@ function validatedRoutes(self: string, peer: Peer, offers: Array<unknown>, issue
   const seen = new Set<string>();
   for (const item of offers) {
     if (!Value.Check(offer, item)) {
-      issues.add(`Rejected malformed route from ${peer.name}.`);
+      issues.add('Rejected malformed route.');
       continue;
     }
-    const { id, path, allowReshare } = item;
+    const { id, name, path, allowReshare } = item;
     if (path[0] !== peer.id || path.at(-1) !== id) {
-      issues.add(`Rejected route to ${id} from ${peer.name}: wrong path endpoints.`);
+      issues.add(`Rejected route to ${id}: wrong path endpoints.`);
     } else if (path.includes(self) || new Set(path).size !== path.length) {
-      issues.add(`Rejected route to ${id} from ${peer.name}: routing loop.`);
+      issues.add(`Rejected route to ${id}: routing loop.`);
     } else if (seen.has(id)) {
       // A peer can only serve its active path. Don't guess between conflicting offers.
       routes.delete(id);
-      issues.add(`Rejected duplicate routes to ${id} from ${peer.name}.`);
+      issues.add(`Rejected duplicate routes to ${id}.`);
     } else {
       seen.add(id);
-      routes.set(id, { peer, path: [self, ...path], allowReshare, shareManager: item.shareManager === true });
+      routes.set(id, { peer, name: name?.trim() || undefined, path: [self, ...path], allowReshare, shareManager: item.shareManager === true });
     }
   }
   return routes;
@@ -85,6 +93,8 @@ export class Topology {
   readonly retryMs: number;
   readonly peers: ReadonlyArray<Peer>;
   readonly users: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  private appName = DEFAULT_APP_NAME;
+  private readonly names: OriginNames;
   private readonly links = new Map<Peer, Link>();
   private readonly listeners = new Set<() => void>();
   private readonly candidates = new Map<string, Array<Route>>();
@@ -95,7 +105,7 @@ export class Topology {
     config: FederationConfig,
     readonly stateDir = PIMOTE_STATE_DIR,
   ) {
-    const { peers, retryMs, users } = parseFederation(config);
+    const { peers, aliases, retryMs, users } = parseFederation(config);
     this.id = serverId(stateDir);
     if (peers.some((peer) => peer.id === this.id)) {
       throw new Error('A federation peer cannot be the local server');
@@ -106,6 +116,29 @@ export class Topology {
     this.retryMs = retryMs;
     this.peers = peers;
     this.users = users;
+    this.names = new OriginNames(aliases);
+    this.names.remember(this.id, this.appName);
+    for (const peer of peers) {
+      this.names.remember(peer.id);
+    }
+  }
+
+  setAppName(name: string) {
+    if (this.appName !== name) {
+      this.appName = name;
+      this.names.remember(this.id, name);
+      this.publishChange();
+    }
+  }
+
+  displayName(id: string) {
+    return this.names.displayName(id);
+  }
+
+  private publishChange() {
+    for (const notify of this.listeners) {
+      notify();
+    }
   }
 
   get aggregates(): boolean {
@@ -130,7 +163,7 @@ export class Topology {
 
   managerName(origin: string) {
     if (this.sharesManager(origin)) {
-      return this.peers.find((peer) => peer.id === origin)?.name ?? origin;
+      return this.displayName(origin);
     }
   }
 
@@ -148,13 +181,13 @@ export class Topology {
   advertise(peer: Peer) {
     const routes: Array<Offer> = [];
     if (peer.share !== 'none') {
-      routes.push({ id: this.id, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager });
+      routes.push({ id: this.id, name: this.appName, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager });
     }
     if (peer.share === 'everything') {
       for (const id of this.routes()) {
         const route = this.candidates.get(id)?.[0];
         if (route && canForward(peer, route)) {
-          routes.push({ id, path: [...route.path], allowReshare: peer.allowReshare, shareManager: peer.shareManager && route.shareManager });
+          routes.push({ id, name: route.name, path: [...route.path], allowReshare: peer.allowReshare, shareManager: peer.shareManager && route.shareManager });
         }
       }
     }
@@ -191,9 +224,10 @@ export class Topology {
   status() {
     return {
       id: this.id,
+      name: this.displayName(this.id),
       peers: this.peers.map((peer) => ({
         id: peer.id,
-        name: peer.name,
+        name: this.displayName(peer.id),
         connection: peer.url ? ('dial' as const) : ('listen' as const),
         online: this.links.has(peer),
         share: peer.share,
@@ -204,9 +238,9 @@ export class Topology {
       })),
       origins: [...this.candidates.keys()].sort().map((id) => {
         const [active, ...alternatives] = this.candidates.get(id) ?? [];
-        return { id, path: active ? [...active.path] : null, alternatives: alternatives.map((route) => [...route.path]) };
+        return { id, name: this.displayName(id), path: active ? [...active.path] : null, alternatives: alternatives.map((route) => [...route.path]) };
       }),
-      issues: [...this.links.values()].flatMap(({ issues }) => [...issues]).sort(),
+      issues: [...this.links].flatMap(([peer, link]) => [...link.issues].map((issue) => `${this.displayName(peer.id)}: ${issue}`)).sort(),
     };
   }
 
@@ -262,15 +296,14 @@ export class Topology {
         }
       }
       if (after) {
+        this.names.remember(id, after.name);
         routes[0] = { ...after, path: samePath && before ? before.path : [...after.path] };
       }
       this.candidates.set(id, routes);
-      changed ||= !samePath || before?.allowReshare !== after?.allowReshare;
+      changed ||= !samePath || before?.allowReshare !== after?.allowReshare || before?.name !== after?.name;
     }
     if (changed) {
-      for (const notify of this.listeners) {
-        notify();
-      }
+      this.publishChange();
     }
   }
 }

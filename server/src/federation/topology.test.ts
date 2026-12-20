@@ -31,6 +31,10 @@ const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((n) => `00000000-0000-4000-8000-0000
 type Policy = Omit<NonNullable<FederationConfig['peers']>[number], 'token'>;
 
 function node(id: string, ...neighbors: Array<string | Policy>) {
+  return configuredNode(id, neighbors);
+}
+
+function configuredNode(id: string, neighbors: Array<string | Policy>, aliases?: Record<string, string>) {
   const dir = join(root, id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'federation-id'), id);
@@ -38,7 +42,7 @@ function node(id: string, ...neighbors: Array<string | Policy>) {
     const peer: Policy = typeof neighbor === 'string' ? { id: neighbor, share: 'everything', import: true, allowReshare: true } : neighbor;
     return { ...peer, token: `test-secret-${[id, peer.id].sort().join('-')}` };
   });
-  return new Topology({ peers }, dir);
+  return new Topology({ peers, aliases }, dir);
 }
 
 function peer(node: Topology, id: string) {
@@ -57,6 +61,80 @@ function disconnect(first: Topology, second: Topology) {
   first.update(peer(first, second.id));
   second.update(peer(second, first.id));
 }
+
+describe('origin names', () => {
+  it('relays the declared name through local overrides and propagates renames without replacing observers', () => {
+    const home = node(a, b);
+    const relay = configuredNode(
+      b,
+      [
+        { id: a, share: 'everything', shareManager: true },
+        { id: c, import: true, name: 'Legacy' },
+      ],
+      { [c]: 'Private' },
+    );
+    const laptop = node(c, { id: b, share: 'local', shareManager: true, allowReshare: true });
+    relay.setAppName('Relay');
+    laptop.setAppName('Laptop');
+    relay.onChange(() => announce(relay, home));
+    laptop.onChange(() => announce(laptop, relay));
+    announce(laptop, relay);
+    const path = home.route(c);
+    expect(relay.managers()).toEqual([{ serverId: c, name: 'Private' }]);
+    expect(home.managerName(c)).toBe('Laptop');
+    expect(home.status().origins).toContainEqual(expect.objectContaining({ id: c, name: 'Laptop' }));
+    laptop.setAppName('Studio');
+    expect(home.route(c)).toBe(path);
+    expect(home.managerName(c)).toBe('Studio');
+    expect(relay.managerName(c)).toBe('Private');
+    expect(JSON.stringify(home.status())).not.toContain('Private');
+  });
+
+  it('uses an indirect alias without pairing and keeps it when a direct route comes and goes', () => {
+    const relay = node(b, { id: a, share: 'everything', shareManager: true }, c);
+    const share = { share: 'local', shareManager: true, allowReshare: true } as const;
+    const laptop = node(c, { id: a, ...share }, { id: b, ...share });
+    const aliases = { [c]: 'Office' };
+    const indirect = configuredNode(a, [b], aliases);
+    announce(laptop, relay);
+    announce(relay, indirect);
+    expect(indirect.managers()).toContainEqual({ serverId: c, name: 'Office' });
+    const home = configuredNode(a, [b, c], aliases);
+    announce(relay, home);
+    announce(laptop, home);
+    expect(home.route(c)).toEqual([a, c]);
+    expect(home.managerName(c)).toBe('Office');
+    disconnect(home, laptop);
+    expect(home.route(c)).toEqual([a, b, c]);
+    expect(home.managerName(c)).toBe('Office');
+  });
+
+  it('disambiguates every clash by UUID, even with a shared prefix, regardless of arrival order', () => {
+    const first = 'a81c0211-0000-4000-8000-000000000001';
+    const second = 'a81c0222-0000-4000-8000-000000000002';
+    const one = node(first, { id: a, share: 'local', shareManager: true });
+    const two = node(second, { id: a, share: 'local', shareManager: true });
+    one.setAppName('Studio');
+    two.setAppName('Other');
+    for (const order of [
+      [one, two],
+      [two, one],
+    ]) {
+      const home = node(a, first, { id: second, import: true, name: 'Studio' });
+      for (const origin of order) {
+        announce(origin, home);
+      }
+      expect(home.managers()).toEqual([
+        { serverId: first, name: 'Studio · a81c021' },
+        { serverId: second, name: 'Studio · a81c022' },
+      ]);
+      for (const { serverId, name } of home.managers()) {
+        expect(home.status().peers).toContainEqual(expect.objectContaining({ id: serverId, name }));
+        expect(home.status().origins).toContainEqual(expect.objectContaining({ id: serverId, name }));
+      }
+    }
+  });
+});
 
 describe('path-vector discovery', () => {
   it('selects shortest paths then lexical UUIDs regardless of config and arrival order, with immediate failover and recovery', () => {
@@ -78,8 +156,7 @@ describe('path-vector discovery', () => {
     expect(front.route(d)).toBe(viaLeft);
 
     announce(origin, front);
-    expect(front.status().origins).toContainEqual({
-      id: d,
+    expect(front.status().origins.find(({ id }) => id === d)).toMatchObject({
       path: [a, d],
       alternatives: [
         [a, b, d],
@@ -94,7 +171,7 @@ describe('path-vector discovery', () => {
     disconnect(right, front);
     expect(front.next(d)).toBeUndefined();
     expect(front.routes()).toEqual([]);
-    expect(front.status().origins).toContainEqual({ id: d, path: null, alternatives: [] });
+    expect(front.status().origins).toContainEqual(expect.objectContaining({ id: d, path: null, alternatives: [] }));
     announce(origin, front);
     expect(front.route(d)).toEqual([a, d]);
   });
@@ -117,7 +194,7 @@ describe('path-vector discovery', () => {
     round();
     expect(first.route(d)).toEqual([a, c, d]);
     expect(second.route(d)).toEqual([b, c, d]);
-    expect(first.status().origins).toContainEqual({ id: d, path: [a, c, d], alternatives: [[a, b, c, d]] });
+    expect(first.status().origins).toContainEqual(expect.objectContaining({ id: d, path: [a, c, d], alternatives: [[a, b, c, d]] }));
     const changed = vi.fn();
     for (const server of triangle) {
       server.onChange(changed);

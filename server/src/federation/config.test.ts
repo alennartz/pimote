@@ -22,6 +22,8 @@ it('requires explicit, distinct pairings and only enables known-ID messaging by 
   const peer = { id: randomUUID(), token: randomUUID() };
   expect(parseFederation({ peers: [peer] }).peers[0]).toMatchObject({ import: false, share: 'none', allowReshare: false, shareManager: false, allowMessages: true });
   expect(() => new Topology({ peers: [{ ...peer, id: serverId(root) }] }, root)).toThrow(/local server/);
+  expect(() => parseFederation({ aliases: { desktop: 'Office' } })).toThrow(/UUID/);
+  expect(() => parseFederation({ aliases: { [peer.id]: ' ' } })).toThrow(/non-blank/);
   expect(() => parseFederation({ peers: [peer, peer] })).toThrow(/Duplicate/);
   expect(() => parseFederation({ peers: [peer, { ...peer, id: randomUUID() }] })).toThrow(/different token/);
   expect(() => parseFederation({ peers: [{ ...peer, token: 'password' }] })).toThrow(/token/);

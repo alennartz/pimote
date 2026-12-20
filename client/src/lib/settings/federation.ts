@@ -2,6 +2,7 @@ import { isObject } from '#lib/wire-guards.js';
 
 export interface FederationStatus {
   id: string;
+  name: string;
   peers: Array<{
     id: string;
     name: string;
@@ -13,7 +14,7 @@ export interface FederationStatus {
     allowMessages?: boolean;
     import: boolean;
   }>;
-  origins: Array<{ id: string; path: Array<string> | null; alternatives: Array<Array<string>> }>;
+  origins: Array<{ id: string; name: string; path: Array<string> | null; alternatives: Array<Array<string>> }>;
   issues: Array<string>;
 }
 
@@ -26,6 +27,8 @@ function isStatus(data: unknown): data is FederationStatus {
     isObject(data) &&
     'id' in data &&
     typeof data.id === 'string' &&
+    'name' in data &&
+    typeof data.name === 'string' &&
     'issues' in data &&
     strings(data.issues) &&
     'peers' in data &&
@@ -57,6 +60,8 @@ function isStatus(data: unknown): data is FederationStatus {
         isObject(origin) &&
         'id' in origin &&
         typeof origin.id === 'string' &&
+        'name' in origin &&
+        typeof origin.name === 'string' &&
         'path' in origin &&
         (origin.path === null || strings(origin.path)) &&
         'alternatives' in origin &&

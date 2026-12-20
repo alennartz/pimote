@@ -10,10 +10,11 @@ import { resolveUserName } from '../user-profiles.js';
 export const serverIdPattern = '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$';
 const uuid = T.String({ pattern: serverIdPattern });
 const sharing = T.Union([T.Literal('none'), T.Literal('local'), T.Literal('everything')]);
+const alias = T.String({ minLength: 1, maxLength: 100 });
 const peerSchema = T.Object(
   {
     id: uuid,
-    name: T.Optional(T.String({ minLength: 1, maxLength: 100 })),
+    name: T.Optional(alias),
     token: T.String(),
     url: T.Optional(T.String()),
     headers: T.Optional(T.Record(T.String(), T.String())),
@@ -28,6 +29,7 @@ const peerSchema = T.Object(
 const configSchema = T.Object(
   {
     peers: T.Optional(T.Array(peerSchema)),
+    aliases: T.Optional(T.Record(T.String(), alias)),
     users: T.Optional(T.Record(T.String(), T.Record(T.String(), T.String()))),
     retryMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
   },
@@ -37,7 +39,6 @@ const configSchema = T.Object(
 export type FederationConfig = Static<typeof configSchema>;
 export type Peer = {
   id: string;
-  name: string;
   url?: string;
   headers: Readonly<Record<string, string>>;
   token: string;
@@ -74,7 +75,7 @@ function checkConfig(config: unknown): FederationConfig {
       throw new Error('Federation upstreams must be migrated to authenticated peers. See docs/shipped/federation.md');
     }
     throw new Error(
-      'Invalid federation config: expected peers [{id, token, name?, url?, headers?, import?, share?, shareManager?, allowMessages?, allowReshare?}], optional users and retryMs',
+      'Invalid federation config: expected peers [{id, token, name?, url?, headers?, import?, share?, shareManager?, allowMessages?, allowReshare?}], optional aliases, users and retryMs',
     );
   }
   return config;
@@ -150,7 +151,6 @@ function parsePeer(raw: Static<typeof peerSchema>): Peer {
   }
   return {
     id,
-    name: raw.name?.trim() || id,
     token,
     share,
     shareManager,
@@ -171,6 +171,18 @@ export function parseFederation(raw: FederationConfig) {
   if (new Set(peers.map((p) => p.token)).size !== peers.length) {
     throw new Error('Use a different token for each federation peer');
   }
+  const aliases = new Map<string, string>();
+  for (const { id, name } of config.peers ?? []) {
+    if (name?.trim()) {
+      aliases.set(id, name.trim());
+    }
+  }
+  for (const [id, name] of Object.entries(config.aliases ?? {})) {
+    if (!Value.Check(uuid, id) || !name.trim()) {
+      throw new Error('Federation aliases require a server UUID and a non-blank name');
+    }
+    aliases.set(id, name.trim());
+  }
   const users = new Map<string, ReadonlyMap<string, string>>();
   for (const [sender, mapping] of Object.entries(config.users ?? {})) {
     if (!Value.Check(uuid, sender)) {
@@ -184,7 +196,7 @@ export function parseFederation(raw: FederationConfig) {
     }
     users.set(sender, names);
   }
-  return { peers, users, retryMs: config.retryMs ?? 2000 };
+  return { peers, aliases, users, retryMs: config.retryMs ?? 2000 };
 }
 
 /** Only the origin projects a user, regardless of how many relays were involved. */

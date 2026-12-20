@@ -19,7 +19,6 @@ Only pair machines and users you fully trust. Sharing includes running commands 
   "peers": [
     {
       "id": "11111111-1111-4111-8111-111111111111",
-      "name": "VPS",
       "url": "https://vps.example.net",
       "token": "$LAPTOP_VPS_TOKEN",
       "share": "local"
@@ -38,7 +37,6 @@ Only pair machines and users you fully trust. Sharing includes running commands 
   "peers": [
     {
       "id": "22222222-2222-4222-8222-222222222222",
-      "name": "Laptop",
       "token": "$LAPTOP_VPS_TOKEN",
       "import": true
     }
@@ -50,9 +48,27 @@ Restart both servers. Connect to the VPS as `alex`. Sessions open as `alex` on t
 
 To share **both ways**, also set `"import": true` on the laptop’s VPS entry and `"share": "local"` on the VPS’s laptop entry. Leave `url` on the laptop only. To reverse which server opens the connection, move `url` and any proxy credentials to the other server, using the new destination’s address. Leave sharing and identity settings in place.
 
+## Server names and local aliases
+
+Set `appName` in each server’s [config.json](settings.md) to give it a name such as `Laptop` or `VPS`. The default is `Pimote`. An origin shares that name with its workspaces, and relays pass it on unchanged. Changing `appName` updates the advertised name without restarting. The UUID remains the address for routing and delegation.
+
+To call a server something else here, add its UUID to the top-level `aliases` map in **this server’s** `federation.json` and restart. For example, add this alongside `peers`:
+
+```json
+{
+  "aliases": {
+    "22222222-2222-4222-8222-222222222222": "Work Laptop"
+  }
+}
+```
+
+An alias works over any route, even if you never pair directly with that origin. It doesn’t grant access or travel to other servers. Existing `peers[].name` values still work as local aliases; `aliases` wins if both are set.
+
+Settings, the launcher and `pimote_list_managers` use the same labels. If names clash, each gets a short UUID suffix, for example `Studio · a81c02` and `Studio · f37b19`. The suffix grows if needed. A peer without a known name or alias appears by UUID.
+
 ## Choose what can travel over each link
 
-Each `peers` entry describes a direct neighbour. Its `id` and `token` are required. `name` is a local display label. With just an ID and token, neither machine can browse or open the other’s work. Both can **send messages to known session IDs** by default. Add `"allowMessages": false` to refuse incoming agent messages from a peer.
+Each `peers` entry describes a direct neighbour. Its `id` and `token` are required. With just an ID and token, neither machine can browse or open the other’s work. Both can **send messages to known session IDs** by default. Add `"allowMessages": false` to refuse incoming agent messages from a peer.
 
 | Setting         | Effect on this server                                                                                                                         |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

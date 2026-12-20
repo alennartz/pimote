@@ -142,7 +142,7 @@ Discovers and curates primary workspaces, manages task checkouts and exposes the
 
 Combines trusted origin servers into one effective context without copying sessions.
 
-**Responsibilities:** authenticated peer links (`transport.ts`) and bidirectional streams (`streams.ts`), directed sharing, independent message routes and failover (`topology.ts`), agent dispatch (`control.ts`), Manager access filtering (`manager-privacy.ts`), origin-side user projection, per-tab watches and observer recovery, local and remote command routing (`gateway.ts`), merged workspace windows and rotation, stable public session IDs (`identity.ts`, `frames.ts`, `client-socket.ts`) and transcript projection before chunking, browser and content forwarding (`surfaces.ts`), route diagnostics for Settings
+**Responsibilities:** authenticated peer links (`transport.ts`) and bidirectional streams (`streams.ts`), directed sharing, independent message routes and failover (`topology.ts`), origin names and observer-local aliases (`config.ts`, `names.ts`), agent dispatch (`control.ts`), Manager access filtering (`manager-privacy.ts`), origin-side user projection, per-tab watches and observer recovery, local and remote command routing (`gateway.ts`), merged workspace windows and rotation, stable public session IDs (`identity.ts`, `frames.ts`, `client-socket.ts`) and transcript projection before chunking, browser and content forwarding (`surfaces.ts`), route diagnostics for Settings
 
 **Dependencies:** Server for native handlers and HTTP upgrades, Workspaces and Sessions for local contributions, Protocol for client envelopes. Apps, voice, global settings and provider login stay local. See [federation](docs/shipped/federation.md).
 

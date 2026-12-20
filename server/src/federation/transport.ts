@@ -55,7 +55,7 @@ export class Transport {
   private readonly heartbeat = startWebSocketHeartbeat({ clients: this.clients }, 20_000);
   private readonly retries = new Set<NodeJS.Timeout>();
   private readonly streams = new Map<Peer, Streams>();
-  private readonly failures = new Map<Peer, string>();
+  private readonly failures = new Set<Peer>();
   private closed = false;
 
   constructor(
@@ -73,7 +73,7 @@ export class Transport {
   }
 
   issues() {
-    return [...this.failures.values()];
+    return [...this.failures].map((peer) => `${this.topology.displayName(peer.id)}: disconnected. Check the URL, server IDs and pairing token.`);
   }
 
   open(peer: Peer, path: ReadonlyArray<string>): Duplex {
@@ -97,7 +97,7 @@ export class Transport {
       if (this.closed) {
         return;
       }
-      this.failures.set(peer, `${peer.name}: disconnected. Check the URL, server IDs and pairing token.`);
+      this.failures.add(peer);
       const timer = setTimeout(() => {
         this.retries.delete(timer);
         this.dial(peer, url);

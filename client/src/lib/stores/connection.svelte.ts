@@ -276,10 +276,7 @@ export class ConnectionStore {
   remoteManagers = $state.raw<ReadonlyArray<RemoteManager>>([]);
   readonly managers = $derived([
     ...(this.managerRoot ? [{ managerRoot: this.managerRoot, label: 'Manager', id: '' }] : []),
-    ...this.remoteManagers.map(({ id, name, managerRoot }) => {
-      const duplicate = this.remoteManagers.some((other) => other.name === name && other.id !== id);
-      return { id, managerRoot, label: `Manager on ${duplicate || !name ? id : name}` };
-    }),
+    ...this.remoteManagers.map(({ id, name, managerRoot }) => ({ id, managerRoot, label: `Manager on ${name}` })),
   ]);
 
   managerLabel(path?: string): string | undefined {

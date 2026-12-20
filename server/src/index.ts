@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { DefaultPackageManager, SettingsManager, getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { loadConfig, ensureVapidKeys, expandHomePath, managerRootPlacementError } from './config.js';
+import { resolveAppName } from './branding.js';
 import { browserShell } from './browser/shell.js';
 import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
@@ -274,6 +275,7 @@ export async function main(options: StartOptions = {}) {
   }
   await userProfiles.dropAllViews();
   const topology = loadFederation();
+  topology?.setAppName(resolveAppName(config));
   const localId = topology?.id ?? serverId(PIMOTE_STATE_DIR);
   const pushNotificationService = new PushNotificationService(pushSender, pushStore, userProfiles, localId);
   await pushNotificationService.initialize();
@@ -860,6 +862,7 @@ export async function main(options: StartOptions = {}) {
   }
 
   configRuntime.onChange(async ({ previous, current }) => {
+    topology?.setAppName(resolveAppName(current));
     const appsChanged = JSON.stringify(current.apps) !== JSON.stringify(previous.apps);
     const appsDisabled = Boolean(previous.apps) && !current.apps;
     const appsEnabled = !previous.apps && Boolean(current.apps);

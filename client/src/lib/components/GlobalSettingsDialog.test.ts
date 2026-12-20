@@ -309,13 +309,14 @@ describe('Settings dialog rendering', () => {
   it('loads read-only federation diagnostics on demand and refreshes the current routes', async () => {
     const status = {
       id: 'home-id',
+      name: 'Home',
       peers: [
         { id: 'office-id', name: 'Office', connection: 'dial', online: true, share: 'local', shareManager: true, allowMessages: false, allowReshare: false, import: true },
         { id: 'studio-id', name: 'Studio', connection: 'listen', online: true, share: 'none', shareManager: false, allowMessages: true, allowReshare: false, import: true },
       ],
       origins: [
-        { id: 'lab-id', path: ['home-id', 'office-id', 'lab-id'], alternatives: [['home-id', 'studio-id', 'lab-id']] },
-        { id: 'offline-id', path: null, alternatives: [] },
+        { id: 'lab-id', name: 'Lab · a81c02', path: ['home-id', 'office-id', 'lab-id'], alternatives: [['home-id', 'studio-id', 'lab-id']] },
+        { id: 'offline-id', name: 'Lab · f37b19', path: null, alternatives: [] },
       ],
       issues: ['Rejected path: repeated origin'],
     };
@@ -336,8 +337,8 @@ describe('Settings dialog rendering', () => {
       const peers = control('Peers').querySelectorAll('section');
       expect(peers[0].textContent).toMatch(/Share Manager\s*On\s*Allow messages\s*Off/);
       expect(peers[1].textContent).toMatch(/Share Manager\s*Off\s*Allow messages\s*On/);
-      expect(control('Origins').textContent).toContain('Local → Office → lab-id');
-      expect(control('Origins').textContent).toContain('Local → Studio → lab-id');
+      expect(control('Origins').textContent).toContain('Home → Office → Lab · a81c02');
+      expect(control('Origins').textContent).toContain('Home → Studio → Lab · a81c02');
       expect(control('Origins').textContent).toContain('Offline');
       expect(document.body.textContent).toContain(status.issues[0]);
       button('Refresh').click();

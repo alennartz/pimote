@@ -67,7 +67,7 @@ const pimote: Array<Section> = [
     title: 'General',
     icon: PanelsTopLeft,
     fields: [
-      text('appName', 'App name', 'Name in browser tabs and on the home screen.', 'Pimote'),
+      text('appName', 'App name', 'Name in browser tabs, on the home screen and when shared through federation.', 'Pimote'),
       { type: 'theme', key: 'defaultTheme', label: 'Default theme', hint: 'For profiles that follow the server default.' },
       toggle('updateCheck', 'Check for updates', 'Look for new Pimote releases on npm.', true),
     ],

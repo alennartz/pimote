@@ -15,7 +15,8 @@
   let checking = $state(false);
   let failed = $state(false);
   let checkedAt = $state('');
-  const names = $derived(new Map(status?.peers.map((peer) => [peer.id, peer.name])));
+  const servers = $derived(status ? [status, ...status.peers, ...status.origins] : []);
+  const names = $derived(new Map(servers.map(({ id, name }) => [id, name])));
   const sharing = { none: 'Nothing', local: 'Local only', everything: 'Local and eligible origins' };
 
   onMount(() => {
@@ -38,14 +39,7 @@
   }
 
   function pathLabel(path: string[]) {
-    return path
-      .map((id) => {
-        if (id === status?.id) return 'Local';
-        const name = names.get(id);
-        if (!name || name === 'Local' || status?.peers.some((peer) => peer.id !== id && peer.name === name)) return id;
-        return name;
-      })
-      .join(' → ');
+    return path.map((id) => names.get(id) ?? id).join(' → ');
   }
 </script>
 
@@ -67,7 +61,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 py-4">
       <div aria-live="polite">
         {#if status}
-          <p class="font-medium">Local ID</p>
+          <p class="font-medium">{status.name}</p>
           <div class="my-1 flex items-center gap-2">
             <code class="text-xs select-all">{status.id}</code>
             <CopyButton text={status.id} title="Copy local ID" />

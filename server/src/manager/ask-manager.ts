@@ -46,7 +46,7 @@ export function createRemoteManagerExtension(delivery: SessionDelivery, topology
       label: 'List remote Managers',
       exposure: 'direct',
       promptSnippet: 'Discover reachable Managers for work on other deployments.',
-      description: 'Returns managers with each remote deployment’s serverId and display name. Indirect deployments without a local label use their ID as the name.',
+      description: 'Returns reachable shared Managers with each deployment’s serverId and local display name, including those reached through relays.',
       parameters: toolObject({}),
       annotations: { readOnlyHint: true },
       outputSchema: obj({ managers: arr(obj({ serverId: str(), name: str() })) }),
