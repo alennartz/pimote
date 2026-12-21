@@ -400,11 +400,11 @@ describe('Home tasks', () => {
       rotation.preservation = undefined;
       await unmount(dialog);
     };
-    await vi.waitFor(() => control(/^Archive with local backup$/));
+    await vi.waitFor(() => control(/^Add Git refs and archive$/));
     expect(requested).toHaveBeenCalledWith({ op: 'archive_review', id: task.id, landed: { one: landed } });
     expect(document.body.textContent).toContain('Verified squash');
     expect(document.body.textContent).toContain('Not on a branch');
-    await press(/^Archive with local backup$/);
+    await press(/^Add Git refs and archive$/);
     expect(rotation.preservation).toBeUndefined();
     expect(vi.mocked(connection.send).mock.calls.filter(([cmd]) => cmd.type === 'rotation_action')).toEqual([
       [{ type: 'rotation_action', action: { ...action, preserveToken: 'fresh' } }],
@@ -424,10 +424,10 @@ describe('Home tasks', () => {
       ],
     });
     await press(/^Clean up 2 tasks$/);
-    await vi.waitFor(() => control(/^Archive with local backup$/));
+    await vi.waitFor(() => control(/^Add Git refs and archive$/));
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ preserveToken: 'reviewed' }));
     requested.mockReturnValueOnce({ skipped: [] });
-    await press(/^Archive with local backup$/);
+    await press(/^Add Git refs and archive$/);
     expect(requested).toHaveBeenCalledWith({ op: 'archive', primary, ids: [ready.id], preserveToken: 'reviewed' });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Archived 1. 1 skipped.'));
     expect(document.body.textContent).toContain('Dirty: Untracked file');
@@ -446,23 +446,23 @@ describe('Home tasks', () => {
     await press(/^Fast-forward main$/);
     expect(requested).toHaveBeenCalledWith({ op: 'fast_forward', id: ready.id, name: 'stack', branch: 'main', from: landed, to: unmerged.head });
     await vi.waitFor(() => control(/^Archive task$/));
-    expect(document.body.textContent).not.toContain('Archive with local backup');
+    expect(document.body.textContent).not.toContain('Add Git refs and archive');
     requested.mockReturnValueOnce({ skipped: [] });
     await press(/^Archive task$/);
     expect(requested).toHaveBeenLastCalledWith({ op: 'archive', primary, ids: [ready.id] });
   });
 
-  it('requires explicit confirmation to archive unmerged work without backup', async () => {
+  it('requires explicit confirmation to archive unmerged work without new Git refs', async () => {
     render();
     await press(/^Cleanup\s*2$/);
     await press(/^Cleanup · Voice reconnect/);
     await vi.waitFor(() => control(/^Clean up 1 task$/));
     requested.mockReturnValueOnce({ skipped: [{ id: ready.id, reason: 'Unpublished', preserveToken: 'old' }] });
     await press(/^Clean up 1 task$/);
-    await press(/^Archive without backup…$/);
+    await press(/^Archive without new Git refs…$/);
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ discardToken: expect.anything() }));
     requested.mockReturnValueOnce({ skipped: [] });
-    await press(/^Confirm archive without backup$/);
+    await press(/^Confirm archive without new Git refs$/);
     expect(requested).toHaveBeenCalledWith({ op: 'archive', primary, ids: [ready.id], discardToken: 'reviewed' });
   });
 

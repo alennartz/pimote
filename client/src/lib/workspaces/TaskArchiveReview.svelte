@@ -109,24 +109,25 @@
       {/each}
     </ul>
     <p class="text-muted-foreground text-[13px]">
-      Task worktrees are clean. Archiving removes them and their ignored files.{#if archiveSessions}
-        It also archives all remaining task sessions.{/if}
+      Task worktrees are clean. Archiving removes them and their ignored files. {#if archiveSessions}It also archives all remaining task sessions.{/if}
     </p>
     {#if !token}
       <Button class="h-11 w-full" onclick={() => onConfirm({})}>Archive task</Button>
     {:else if discard}
-      <p role="alert">Unpublished commits may be lost permanently. You may not be able to restore this task.</p>
+      <p role="alert">Without new Git refs, Git may permanently delete unpublished commits during garbage collection. You may not be able to restore this task.</p>
       <div class="flex flex-wrap gap-2">
         <Button class="h-11" variant="outline" onclick={() => (discard = false)}>Back</Button>
-        <Button class="h-auto min-h-11 whitespace-normal" variant="destructive" onclick={() => onConfirm({ discardToken: token })}>Confirm archive without backup</Button>
+        <Button class="h-auto min-h-11 whitespace-normal" variant="destructive" onclick={() => onConfirm({ discardToken: token })}>Confirm archive without new Git refs</Button>
       </div>
     {:else}
       <div class="space-y-1 border-t pt-3">
         <p>Archive without merging</p>
-        <p class="text-muted-foreground text-[13px]">A local backup keeps unpublished commits recoverable without creating a branch.</p>
+        <p class="text-muted-foreground text-[13px]">
+          Pimote can add local Git references under <code>refs/pimote/archived/</code> to keep unpublished commits recoverable. This doesn’t create a branch or push anything.
+        </p>
         <div class="flex flex-wrap gap-2 pt-1">
-          <Button variant="outline" class="h-11" onclick={() => onConfirm({ preserveToken: token })}>Archive with local backup</Button>
-          <Button variant="ghost" class="h-11" onclick={() => (discard = true)}>Archive without backup…</Button>
+          <Button variant="outline" class="h-11" onclick={() => onConfirm({ preserveToken: token })}>Add Git refs and archive</Button>
+          <Button variant="ghost" class="h-11" onclick={() => (discard = true)}>Archive without new Git refs…</Button>
         </div>
       </div>
     {/if}

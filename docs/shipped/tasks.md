@@ -61,13 +61,13 @@ In the **Cleanup** filter, use the trash icon for one task or **Clean up all** f
 - Close active sessions and observers. Replaced links or checkouts, uncommitted changes, and non-ignored untracked files block removal. Archiving deletes Git-ignored files in dedicated checkouts. Back up any you need first.
 - A dedicated checkout’s tip is safe if any local or remote-tracking branch contains it. For a squash merge, supply the **squash commit itself**, not the latest branch tip. Pimote checks that a branch contains it and uses Git to simulate merging the task into that commit’s parent. The merge must be conflict-free and reproduce the squash commit’s tree exactly. Unrelated branch changes before or after the squash are fine.
 
-If every final commit is on a branch or has a verified squash, **Archive entire task** and **Cleanup** proceed without a backup prompt. Earlier commits left behind by a rebase, amend or reset are not backed up, even if they contained other work.
+If every final commit is on a branch or has a verified squash, **Archive entire task** and **Cleanup** proceed without adding Git refs. Earlier commits left behind by a rebase, amend or reset may become unrecoverable, even if they contained other work.
 
 If a final commit is unpublished, review each repository’s Git status. **Refresh Git status** rechecks local branches and remote-tracking refs without fetching. You can cancel to keep working, or:
 
 - **Fast-forward** updates the branch currently checked out in that repository’s primary and its files to the task commit. It requires a clean primary and a direct fast-forward. It does not push or archive. After the last unpublished commit lands, choose **Archive task**.
-- **Archive with local backup** keeps unpublished final commits and their abandoned history under `refs/pimote/archived/<task-id>/` in each affected local repository. It does not merge, push or create a branch.
-- **Archive without backup** requires confirmation. Unpublished commits may become unrecoverable after Git garbage collection.
+- **Add Git refs and archive** adds local Git references under `refs/pimote/archived/<task-id>/` in each affected repository to keep unpublished final commits and their abandoned history recoverable. It does not merge, push or create a branch.
+- **Archive without new Git refs** requires confirmation. Unpublished commits may become unrecoverable after Git garbage collection.
 
 Manager tools cannot confirm these choices. Archive checks run again before removal.
 
