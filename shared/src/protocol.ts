@@ -1412,6 +1412,23 @@ export interface KillConflictingSessionsCommand extends CommandBase {
   sessionIds: Array<string>;
 }
 
+/** Resolve the caller's private Voice Interpreter without opening it in the work queue. */
+export interface OpenVoiceInterpreterCommand extends CommandBase {
+  type: 'open_voice_interpreter';
+  id: string;
+}
+
+export interface OpenVoiceInterpreterResponseData {
+  sessionId: string;
+}
+
+/** Stop the private interpreter's work without ending the holder's call. */
+export interface CallAbortCommand extends CommandBase {
+  type: 'call_abort';
+  id: string;
+  sessionId: string;
+}
+
 /** Bind a voice call to a session. When the session is not live in server
  *  memory but a disk record exists, the server reopens it for the call: no
  *  observer attaches, no transcript syncs, and the call-holder reap guard
@@ -1848,6 +1865,8 @@ export type PimoteCommand =
   | KillConflictingProcessesCommand
   | KillConflictingSessionsCommand
   | ExtensionUiResponseCommand
+  | OpenVoiceInterpreterCommand
+  | CallAbortCommand
   | CallBindCommand
   | CallEndCommand
   | LoginListCommand

@@ -6988,6 +6988,7 @@ describe('call_bind — dormant session reopen', () => {
   }
 
   function buildHarness(args: {
+    interpreters?: VoiceOrchestrator['interpreters'];
     sessions: Map<string, ManagedSlot>;
     sessionRecords: WsSessionRecords;
     sessionMetadataStore?: WsSessionMetadataStore;
@@ -7000,6 +7001,7 @@ describe('call_bind — dormant session reopen', () => {
     }
     const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
     const orchestrator = new VoiceOrchestrator({
+      interpreters: args.interpreters,
       config: {
         roots: [],
         managerRoot: '/tmp/pimote-manager',
@@ -7032,6 +7034,33 @@ describe('call_bind — dormant session reopen', () => {
     clientRegistry.set('client-1', handler);
     return { handler, sent, sessionManager, orchestrator, bus, sessions: args.sessions };
   }
+
+  it('calls and controls the caller’s interpreter without opening a project or attaching an observer', async () => {
+    const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
+    const interpreters = {
+      open: vi.fn(async (username: string) => username + '-voice'),
+      has: (id: string) => id === 'default-voice',
+      bus: () => bus,
+      abort: vi.fn(async () => {}),
+      shutdown: vi.fn(async () => {}),
+    };
+    const { handler, sent, orchestrator, sessionManager } = buildHarness({ sessions: new Map(), sessionRecords: createMockSessionRecords(), interpreters });
+    await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_voice_interpreter', username: 'someone-else' }));
+    const sessionId = 'default-voice';
+    expect(findResponse(sent, 'open')).toMatchObject({ success: true, data: { sessionId } });
+    await handler.handleMessage(JSON.stringify({ id: 'early', type: 'call_abort', sessionId }));
+    expect(findResponse(sent, 'early')?.success).toBe(false);
+    await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', sessionId }));
+    expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { sessionId, webrtcSignalUrl: SIGNAL_URL } });
+    expect(sessionManager.getSession(sessionId)).toBeFalsy();
+    expect(findEvents(sent, 'session_opened')).toEqual([]);
+    await handler.handleMessage(JSON.stringify({ id: 'stop', type: 'call_abort', sessionId }));
+    expect(interpreters.abort).toHaveBeenCalledExactlyOnceWith(sessionId, 'default');
+    expect(orchestrator.isCallActive(sessionId)).toBe(true);
+    handler.cleanup();
+    expect(orchestrator.isCallActive(sessionId)).toBe(false);
+    expect(bus.emit).toHaveBeenCalledWith('pimote:voice:deactivate', expect.objectContaining({ sessionId }));
+  });
 
   function recordsWithSessionFile(file: string): WsSessionRecords {
     return createMockSessionRecords({

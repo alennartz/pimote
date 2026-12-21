@@ -8,6 +8,7 @@
 
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
 import type { CallBindErrorCode, CallBindResponse, CallEndReason } from '../../shared/dist/index.js';
+import type { VoiceInterpreters } from './voice/interpreter.js';
 import type { PimoteConfig } from './config.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import { isVoiceDeactivateMessage } from './voice/state-machine.js';
@@ -56,6 +57,7 @@ export interface VoiceOrchestratorOptions {
   configSupplier?: () => PimoteConfig;
   sessionManager: PimoteSessionManager;
   busResolver: VoiceSessionBusResolver;
+  interpreters?: Pick<VoiceInterpreters, 'open' | 'has' | 'bus' | 'abort' | 'shutdown'>;
   /**
    * Notify the owning client that a call ended without the client (or the
    * server's own `call_end`) initiating it — i.e. the voice extension
@@ -77,8 +79,18 @@ export class VoiceOrchestrator {
 
   constructor(private readonly opts: VoiceOrchestratorOptions) {}
 
+  get interpreters() {
+    return this.opts.interpreters;
+  }
+
   /** Drop all active-call bookkeeping. Idempotent. Called on server shutdown. */
   async stop(): Promise<void> {
+    for (const sessionId of this.activeCalls.keys()) {
+      if (this.interpreters?.has(sessionId)) {
+        await this.endCall({ sessionId, reason: 'server_ended' });
+      }
+    }
+    await this.interpreters?.shutdown();
     for (const unsub of this.deactivateUnsubs.values()) {
       try {
         unsub();
@@ -115,8 +127,9 @@ export class VoiceOrchestrator {
 
   /** Called by ws-handler for CallBindCommand. */
   async bindCall(args: BindCallArgs): Promise<CallBindResultData> {
-    const slot = this.opts.busResolver.getSlot(args.sessionId);
-    if (!slot) {
+    const privateCall = this.interpreters?.has(args.sessionId);
+    const interpreterBus = privateCall ? this.interpreters?.bus(args.sessionId, args.username ?? 'default') : undefined;
+    if (privateCall ? !interpreterBus : !this.opts.busResolver.getSlot(args.sessionId)) {
       throw new CallBindError('call_bind_failed_session_not_found', `No session ${args.sessionId}`);
     }
 
@@ -134,7 +147,7 @@ export class VoiceOrchestrator {
       throw new CallBindError('call_bind_failed_internal', 'voice_disabled: speechmux signal URL / llm WS URL not configured');
     }
 
-    const bus = this.opts.busResolver.getEventBus(args.sessionId);
+    const bus = interpreterBus ?? this.opts.busResolver.getEventBus(args.sessionId);
     if (!bus) {
       throw new CallBindError('call_bind_failed_internal', 'Session has no EventBus');
     }
@@ -194,7 +207,7 @@ export class VoiceOrchestrator {
     this.deactivateUnsubs.get(args.sessionId)?.();
     this.deactivateUnsubs.delete(args.sessionId);
 
-    const bus = this.opts.busResolver.getEventBus(args.sessionId);
+    const bus = this.interpreters?.bus(args.sessionId) ?? this.opts.busResolver.getEventBus(args.sessionId);
     if (bus) {
       const deactivate: VoiceDeactivateMessage = { type: 'pimote:voice:deactivate', sessionId: args.sessionId };
       bus.emit(deactivate.type, deactivate);

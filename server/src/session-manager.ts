@@ -14,7 +14,6 @@ import {
   createEventBus,
   ModelRuntime,
   getAgentDir,
-  resolveCliModel,
   SessionManager as PiSessionManager,
 } from '@earendil-works/pi-coding-agent';
 import type { CreateAgentSessionServicesOptions } from '@earendil-works/pi-coding-agent';
@@ -58,7 +57,7 @@ import { askActivity } from '@pimote/sdk/activity';
 import { getGitBranch } from './git-branch.js';
 import { makeSessionMeta } from './session-usage.js';
 import { LoginOrchestrator } from './login-orchestrator.js';
-import { createVoiceExtension } from './voice/index.js';
+import { createVoiceExtensionForSession } from './voice/session.js';
 import { createSessionMessageExtension, SessionDelivery } from './session-message.js';
 import { createRemoteManagerExtension } from './manager/ask-manager.js';
 import type { Topology } from './federation/topology.js';
@@ -1098,7 +1097,7 @@ export class PimoteSessionManager {
   }
 
   /** Run one shared-model startup operation at a time so provider registration and refreshes cannot overlap. */
-  private async serializeModelRuntimeStartup<T>(operation: () => Promise<T>): Promise<T> {
+  async serializeModelRuntimeStartup<T>(operation: () => Promise<T>): Promise<T> {
     const previous = this.modelRuntimeStartup;
     let release!: () => void;
     this.modelRuntimeStartup = new Promise<void>((resolve) => {
@@ -1116,41 +1115,6 @@ export class PimoteSessionManager {
   static async create(config: PimoteConfig, pushNotificationService: PushNotificationService, options: SessionManagerOptions = {}): Promise<PimoteSessionManager> {
     const modelRuntime = await ModelRuntime.create();
     return new PimoteSessionManager(config, pushNotificationService, modelRuntime, options);
-  }
-
-  /**
-   * Build the voice extension factory for this server's config, if possible.
-   * Returns undefined when voice is not configured (no speechmux URLs).
-   * Model refs are optional: an empty interpreter ref leaves the session
-   * model to pi. Non-voice deployments continue to work unchanged —
-   * sessions simply don't load `@pimote/voice` at all.
-   */
-  private buildVoiceExtensionFactory(getSession: () => AgentSession): ExtensionFactory | undefined {
-    // Read live config per session/reset build so hot-reloaded voice settings
-    // take effect for new sessions without altering sessions already open.
-    const config = this.currentConfig();
-    if (!config.voice?.speechmuxSignalUrl || !config.voice?.speechmuxLlmWsUrl) {
-      return undefined;
-    }
-    return createVoiceExtension({
-      defaultInterpreterModel: config.defaultInterpreterModel ?? '',
-      // Ref syntax (provider, id, `:level` suffix) belongs to pi's reference
-      // parser; this side only decides what to do with the resolved model.
-      resolveModelRef: async (ref) => {
-        const result = resolveCliModel({ cliModel: ref, modelRuntime: this.modelRuntime });
-        if (!result.model) {
-          if (result.error) {
-            console.warn(`[voice] model ref '${ref}': ${result.error}`);
-          }
-          return undefined;
-        }
-        if (result.warning) {
-          console.warn(`[voice] model ref '${ref}': ${result.warning}`);
-        }
-        return { model: result.model, thinkingLevel: result.thinkingLevel };
-      },
-      getSession,
-    });
   }
 
   private assertTaskOwner(requested: string, actual: string): void {
@@ -1564,7 +1528,7 @@ export class PimoteSessionManager {
       const previousEventBus = eventBusRef.current;
       let createdSession: AgentSession | undefined;
       try {
-        const voiceExtensionFactory = this.buildVoiceExtensionFactory(() => {
+        const voiceExtensionFactory = createVoiceExtensionForSession(this.currentConfig(), sharedModelRuntime, () => {
           if (!voiceSessionRef.current) {
             throw new Error('Voice session is not bound yet');
           }

@@ -318,6 +318,7 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       return 'app' in data && object(data.app) && 'createdBySessionId' in data.app && typeof data.app.createdBySessionId === 'string'
         ? { ...data, app: { ...data.app, createdBySessionId: id(data.app.createdBySessionId) } }
         : data;
+    case 'open_voice_interpreter':
     case 'call_bind':
       return sessionRef(data) ? session(origin, data) : data;
     case 'open_session':

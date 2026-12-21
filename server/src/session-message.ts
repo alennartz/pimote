@@ -4,6 +4,7 @@ import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import type { Dispatch, Reply } from './federation/wire.js';
 import { matchesSessionFile } from './session-file.js';
 import type { PimoteSessionManager } from './session-manager.js';
+import type { SessionSurface } from './session-surface.js';
 import type { SessionRecordLocation } from './session-records.js';
 import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
@@ -16,6 +17,7 @@ Your normal responses are visible to the user, not the sending agent. To reply t
 }
 
 type Root = ExtensionContext['sessionManager'];
+type MessageScope = 'server' | 'queue';
 interface SavedRecipients {
   find(id: string): Promise<SessionRecordLocation | undefined>;
   isArchived(path: string): boolean;
@@ -25,6 +27,14 @@ type Remote = (origin: string, request: Dispatch) => Promise<Reply>;
 
 export class SessionDelivery {
   private remote?: Remote;
+  private readonly privateRecipients = new Map<
+    string,
+    {
+      recipient: Pick<SessionSurface, 'receiveSessionMessage'>;
+      includes: (id: string) => boolean;
+      signal: AbortSignal;
+    }
+  >();
 
   constructor(
     private readonly serverId: string,
@@ -37,14 +47,29 @@ export class SessionDelivery {
     this.remote = remote;
   }
 
+  /** Private calls can exchange messages with the caller's open roots without becoming public slots. */
+  connectPrivateRoot(root: Root, recipient: Pick<SessionSurface, 'receiveSessionMessage'>, includes: (id: string) => boolean) {
+    const id = root.getSessionId();
+    const controller = new AbortController();
+    this.privateRecipients.set(id, { recipient, includes, signal: controller.signal });
+    return () => {
+      controller.abort();
+      this.privateRecipients.delete(id);
+    };
+  }
+
   private sender(root: Root, workspacePath: string) {
     return { sessionId: qualifyId(this.serverId, root.getSessionId()), sessionName: root.getSessionName(), workspacePath };
   }
 
-  async send(root: Root, workspacePath: string, target: string, message: string) {
+  async send(root: Root, workspacePath: string, target: string, message: string, scope: MessageScope = 'server') {
     const sender = this.sender(root, workspacePath);
     const origin = originOf(target) || this.serverId;
     const sessionId = qualifyId(origin, localSessionId(origin, target));
+    const privateSender = this.privateRecipients.get(root.getSessionId());
+    if (scope === 'queue' && (origin !== this.serverId || !privateSender?.includes(localSessionId(origin, target)))) {
+      throw new Error('Resume the session in the caller’s local work queue before messaging it.');
+    }
     if (sessionId === sender.sessionId) {
       throw new Error('Cannot send a message to your own session.');
     }
@@ -84,6 +109,14 @@ export class SessionDelivery {
     const sessions = this.sessions();
     // Keep the archive check, any reopen, and turn admission together with respect to idle reaping and archiving.
     return sessions.withSessionOperation(id, async () => {
+      const call = this.privateRecipients.get(id);
+      if (call) {
+        if (!call.includes(localSessionId(this.serverId, sender.sessionId))) {
+          return { success: false, error: 'Session unavailable.' };
+        }
+        const outcome = await call.recipient.receiveSessionMessage(sender, message, call.signal);
+        return { success: true, data: { outcome } };
+      }
       const live = sessions.getSession(id);
       const saved = live ? undefined : await this.records?.find(id);
       const path = live?.session.sessionFile ?? saved?.sessionFilePath;
@@ -111,7 +144,7 @@ export class SessionDelivery {
   }
 }
 
-export function createSessionMessageExtension(root: Root, workspacePath: string, delivery: SessionDelivery): ExtensionFactory {
+export function createSessionMessageExtension(root: Root, workspacePath: string, delivery: SessionDelivery, scope: MessageScope = 'server'): ExtensionFactory {
   return (pi) => {
     pi.registerTool({
       name: 'pimote_send_message',
@@ -121,9 +154,11 @@ export function createSessionMessageExtension(root: Root, workspacePath: string,
       promptSnippet: 'Message another root session by its known ID.',
       promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
       description:
-        'Sends text with your session name and ID, resuming a closed session unless archived. Returns sessionId and outcome: started a turn or queued a steering message for the active run. Does not wait for a reply.',
+        scope === 'queue'
+          ? 'Sends text to another session in the caller’s local work queue. Returns sessionId and outcome (started or queued), not the reply.'
+          : 'Sends text with your session name and ID, resuming a closed session unless archived. Returns sessionId and outcome: started a turn or queued a steering message for the active run. Does not wait for a reply.',
       parameters: toolObject({
-        sessionId: str({ minLength: 1, description: 'ID of another root session, local or federated.' }),
+        sessionId: str({ minLength: 1, description: scope === 'queue' ? 'ID of an open root in the caller’s local queue.' : 'ID of another root session, local or federated.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
       }),
       outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued']) }),
@@ -136,7 +171,7 @@ export function createSessionMessageExtension(root: Root, workspacePath: string,
         if (!params.message.trim() || !sessionId) {
           throw new Error('Session ID and message cannot be blank.');
         }
-        return jsonToolResult(await delivery.send(root, workspacePath, sessionId, params.message));
+        return jsonToolResult(await delivery.send(root, workspacePath, sessionId, params.message, scope));
       },
     });
   };

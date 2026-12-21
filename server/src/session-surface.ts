@@ -325,6 +325,8 @@ const ROOT_LIFECYCLE_COMMANDS = new Set([
   'archive_session',
   'delete_session',
   'set_profile',
+  'open_voice_interpreter',
+  'call_abort',
   'call_bind',
   'call_end',
   'teardown',

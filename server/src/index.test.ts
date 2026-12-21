@@ -803,6 +803,7 @@ describe('main — manager toolset port wiring', () => {
         'pimote_subscribe_work_queue',
         'pimote_unsubscribe_work_queue',
         'pimote_answer_question',
+        'pimote_read_session',
         'pimote_close_sessions',
         'pimote_park_sessions',
         'pimote_unpark_sessions',

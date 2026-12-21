@@ -47,6 +47,7 @@ export function buildVoiceOrchestrator(args: {
   alwaysCreate?: boolean;
   sessionManager: PimoteSessionManager;
   clientRegistry: VoiceClientRegistry;
+  interpreters?: VoiceOrchestrator['interpreters'];
 }): VoiceOrchestratorBootResult | null {
   const { config, configSupplier, alwaysCreate, sessionManager } = args;
 
@@ -64,6 +65,7 @@ export function buildVoiceOrchestrator(args: {
     configSupplier,
     sessionManager,
     busResolver,
+    interpreters: args.interpreters,
     notifyClientCallEnded: (clientId, event) => args.clientRegistry.get(clientId)?.sendToClient(event),
   });
 

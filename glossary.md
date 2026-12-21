@@ -227,6 +227,13 @@ _Avoid_: intermediate nodes
 A persisted session marked as archived. Archiving closes its live runtime and observers; unarchiving clears the archive flag but requires an explicit open.
 _Avoid_: deleted session
 
+**Voice Interpreter**:
+The persistent switchboard persona that coordinates root sessions for a caller. Each username has a separate conversation outside session rotation, subscribed to its local work queue during a call.
+_Avoid_: voice mode, Manager
+
+**Direct call**:
+A voice call to an existing or newly opened session in its own role, rather than a call to the Voice Interpreter.
+
 **Voice call holder**:
 The client bound to the single active voice call for a session. A forced bind transfers the call, not the session.
 _Avoid_: session owner, call owner
