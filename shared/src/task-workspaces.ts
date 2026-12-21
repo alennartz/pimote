@@ -73,6 +73,29 @@ export interface TaskIndexRequest {
 }
 
 export type TaskOverride = { name: string; mode: 'shared' } | { name: string; mode: 'worktree'; branch: string };
+export interface TaskGitStatus {
+  name: string;
+  head: string;
+  subject: string;
+  primary: string;
+  branch?: string;
+  ahead: number;
+  behind: number;
+  blocked?: string;
+  containedBy?: string;
+  squash?: string;
+  unverifiedSquash?: string;
+  abandoned: Array<string>;
+}
+export interface TaskArchiveReview {
+  checkouts: Array<TaskGitStatus>;
+  token?: string;
+}
+export interface TaskArchiveDecision {
+  preserveToken?: string;
+  discardToken?: string;
+}
+
 export type TaskRequest =
   | TaskIndexRequest
   | { op: 'list'; primary: string; id?: string }
@@ -82,11 +105,14 @@ export type TaskRequest =
   | { op: 'isolate'; id: string; name: string; branch: string }
   | { op: 'ready'; id: string; landed?: Record<string, string> }
   | { op: 'reopen'; id: string }
-  | { op: 'archive'; primary: string; ids: Array<string>; preserveToken?: string }
+  | { op: 'archive_review'; id: string; landed?: Record<string, string> }
+  | { op: 'fast_forward'; id: string; name: string; branch: string; from: string; to: string }
+  | ({ op: 'archive'; primary: string; ids: Array<string> } & TaskArchiveDecision)
   | { op: 'restore'; id: string; replacements: Record<string, string> }
   | { op: 'transcript'; id: string; sessionId: string };
 export interface TaskResult {
   index?: TaskIndex;
+  review?: TaskArchiveReview;
   tasks?: Array<TaskWorkspace & { sessions: Array<TaskSession> }>;
   choices?: Array<TaskChoice>;
   task?: TaskWorkspace;

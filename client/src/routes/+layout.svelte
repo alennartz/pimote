@@ -7,9 +7,7 @@
   // registry-driven navigation silently no-ops.
   import '#lib/nav.js';
 
-  import TaskDialog from '#lib/workspaces/TaskDialog.svelte';
-  import PreserveCommits from '#lib/workspaces/PreserveCommits.svelte';
-  import { Button } from '#lib/components/ui/button/index.js';
+  import RotationArchiveDialog from '#lib/workspaces/RotationArchiveDialog.svelte';
   import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
   import ConfigFileEditor from '#lib/components/ConfigFileEditor.svelte';
   import ExtensionStatus from '#lib/components/ExtensionStatus.svelte';
@@ -469,22 +467,7 @@
       <GlobalLauncher />
       <GlobalSettings />
 
-      {#if rotation.preservation?.retry}
-        {@const retry = rotation.preservation.retry}
-        {@const cancel = () => (rotation.preservation = undefined)}
-        <TaskDialog title="Preserve commits before archiving?" busy={false} error="" onClose={cancel}>
-          <PreserveCommits
-            taskName={retry.taskName}
-            reason={rotation.preservation.message}
-            onConfirm={() => {
-              const { action } = retry;
-              cancel();
-              void rotation.act(action);
-            }}
-          />
-          <Button variant="ghost" class="mt-2 h-11" onclick={cancel}>Cancel</Button>
-        </TaskDialog>
-      {/if}
+      <RotationArchiveDialog />
 
       {#if rotation.error}
         <div

@@ -3,11 +3,24 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
-import type { WorkspaceInfo, TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from '../../shared/dist/index.js';
+import type { WorkspaceInfo, TaskArchiveDecision, TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from '../../shared/dist/index.js';
 import { isTaskGoal, isTaskWorkspace, MAX_TASK_GOAL_LENGTH } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { readHubMembers } from './hub-manifest.js';
-import { addWorktree, checkRemoval, inspectRepo, preserveCommits, readHead, removeWorktree, resolveBranch, resolveCommit, UnprotectedCommitsError } from './task-git.js';
+import type { RemovalApproval } from './task-git.js';
+import {
+  addWorktree,
+  archiveGitStatus,
+  checkRemoval,
+  fastForward,
+  inspectRepo,
+  preserveCommits,
+  readHead,
+  removeWorktree,
+  resolveBranch,
+  resolveCommit,
+  UnprotectedCommitsError,
+} from './task-git.js';
 
 interface TaskEnvironment {
   discover(): Promise<Array<WorkspaceSource>>;
@@ -23,12 +36,14 @@ export type RetireTask = (
   landed: Record<string, string>,
   archiveSessions: () => Promise<void>,
   verifyMembership: () => Promise<void>,
-  preserveToken?: string,
+  decision?: TaskArchiveDecision,
 ) => Promise<void>;
 
 export class TaskPreservationRequiredError extends Error {
   constructor(
+    readonly taskId: string,
     readonly taskName: string,
+    readonly landed: Record<string, string>,
     readonly preserveToken: string,
     reason: string,
   ) {
@@ -106,6 +121,10 @@ async function verifyLink(path: string, source: string) {
   }
 }
 const checkoutPath = (task: TaskWorkspace, c: TaskCheckout) => (task.checkouts[0].name === c.name ? task.path : join(task.path, c.name));
+
+function memberNames(t: TaskWorkspace, c: TaskCheckout) {
+  return c === t.checkouts[0] ? t.checkouts.slice(1).map((member) => member.name) : [];
+}
 
 export class TaskWorkspaces {
   private readonly tasks = new Map<string, TaskWorkspace>();
@@ -375,14 +394,14 @@ export class TaskWorkspaces {
       if (this.require(task.id) !== task || task.state === 'archived') {
         throw new Error('Task changed. Review the archive options again.');
       }
-      const retire: RetireTask = async (ids, landed, archiveSessions, verifyMembership, preserveToken) => {
+      const retire: RetireTask = async (ids, landed, archiveSessions, verifyMembership, decision) => {
         const next = { ...task, checkouts: task.checkouts.map((c) => ({ ...c })) };
         recordLanded(next.checkouts, landed);
         if (this.prepared.has(task.id)) {
           await this.requireIdle(task, ids);
         }
         await this.validateSources(next);
-        await this.archive(next, preserveToken, async () => {
+        await this.archive(next, decision, async () => {
           await this.requireIdle(task, ids);
           await archiveSessions();
           await this.requireIdle(task);
@@ -399,6 +418,36 @@ export class TaskWorkspaces {
     });
   }
   private async change(r: Exclude<TaskRequest, { op: 'index' | 'list' | 'choices' | 'transcript' }>): Promise<TaskResult> {
+    if (r.op === 'archive_review' || r.op === 'fast_forward') {
+      const t = this.require(r.id);
+      if (t.state === 'archived') {
+        throw new Error('Task already archived');
+      }
+      await this.validateSources(t);
+      if (r.op === 'fast_forward') {
+        const checkout = t.checkouts.find((c) => c.name === r.name && c.mode === 'worktree');
+        if (!checkout) {
+          throw new Error('Unknown task worktree');
+        }
+        await fastForward(checkout.source, checkoutPath(t, checkout), checkout.checkoutId, memberNames(t, checkout), r);
+        this.env.changed?.(t.primary);
+        return {};
+      }
+      const next = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
+      recordLanded(next.checkouts, r.landed ?? {});
+      const { risks, token } = await this.inspectArchive(next);
+      const checkouts = await mapWithConcurrency(
+        next.checkouts.filter((c) => c.mode === 'worktree'),
+        4,
+        async (c) => {
+          if (!c.finalCommit) {
+            throw new Error(`Missing final commit for ${c.name}`);
+          }
+          return archiveGitStatus(c.source, c.name, c.finalCommit, c.landedCommit, risks.get(c));
+        },
+      );
+      return { review: { checkouts, token } };
+    }
     if (r.op === 'archive') {
       const skipped = [];
       for (const id of new Set(r.ids)) {
@@ -407,7 +456,7 @@ export class TaskWorkspaces {
           if (t.primary !== r.primary || t.state !== 'ready') {
             throw new Error('Task is not ready for this workspace');
           }
-          await this.exclusive(t, () => this.archive(t, r.preserveToken));
+          await this.exclusive(t, () => this.archive(t, r));
         } catch (error) {
           skipped.push({ id, reason: message(error), preserveToken: error instanceof TaskPreservationRequiredError ? error.preserveToken : undefined });
         }
@@ -560,10 +609,10 @@ export class TaskWorkspaces {
       throw error;
     }
   }
-  private async remove(t: TaskWorkspace, c: TaskCheckout, commit?: string, preservedTask?: string) {
+  private async remove(t: TaskWorkspace, c: TaskCheckout, commit?: string, approval?: RemovalApproval) {
     const path = checkoutPath(t, c);
     if (c.mode === 'worktree') {
-      await removeWorktree(c.source, path, commit, c.landedCommit, c.checkoutId, preservedTask);
+      await removeWorktree(c.source, path, commit, c.landedCommit, c.checkoutId, approval);
     } else {
       await verifyLink(path, c.source);
       await unlink(path);
@@ -602,7 +651,33 @@ export class TaskWorkspaces {
     }
     return next;
   }
-  private async archive(t: TaskWorkspace, preserveToken?: string, archiveSessions?: () => Promise<void>) {
+  private async inspectArchive(next: TaskWorkspace) {
+    const risks = new Map<TaskCheckout, UnprotectedCommitsError>();
+    for (const c of next.checkouts) {
+      const path = checkoutPath(next, c);
+      if (c.mode !== 'worktree') {
+        await verifyLink(path, c.source);
+        continue;
+      }
+      try {
+        c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, memberNames(next, c), c.checkoutId);
+      } catch (error) {
+        if (!(error instanceof UnprotectedCommitsError)) {
+          throw new Error(`${c.name}: ${message(error)}`, { cause: error });
+        }
+        c.finalCommit = error.head;
+        risks.set(c, error);
+      }
+    }
+    const review = [...risks].map(([checkout, risk]) => [checkout.name, risk.tips]);
+    const token = risks.size
+      ? createHash('sha256')
+          .update(JSON.stringify([next, review]))
+          .digest('base64url')
+      : undefined;
+    return { risks, token };
+  }
+  private async archive(t: TaskWorkspace, decision?: TaskArchiveDecision, archiveSessions?: () => Promise<void>) {
     const next: TaskWorkspace = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
     // A crash can leave a prepared archive partway through removing members.
     // Reconstruct absent members from the saved tips before repeating every guard.
@@ -623,31 +698,12 @@ export class TaskWorkspaces {
         }
       }
     }
-    const risks = new Map<TaskCheckout, UnprotectedCommitsError>();
-    for (const [i, c] of next.checkouts.entries()) {
-      const path = checkoutPath(next, c);
-      if (c.mode !== 'worktree') {
-        await verifyLink(path, c.source);
-        continue;
-      }
-      try {
-        c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, i === 0 ? next.checkouts.slice(1).map((m) => m.name) : [], c.checkoutId);
-      } catch (error) {
-        if (!(error instanceof UnprotectedCommitsError)) {
-          throw error;
-        }
-        c.finalCommit = error.head;
-        risks.set(c, error);
-      }
-    }
-    if (risks.size) {
-      const review = [...risks].map(([checkout, risk]) => [checkout.name, risk.tips]);
-      const token = createHash('sha256')
-        .update(JSON.stringify([next, review]))
-        .digest('base64url');
-      if (preserveToken !== token) {
+    const { risks, token } = await this.inspectArchive(next);
+    if (token && decision?.discardToken !== token) {
+      if (decision?.preserveToken !== token) {
         const reason = [...risks].map(([checkout, risk]) => `${checkout.name}: ${risk.message}`).join(' ');
-        throw new TaskPreservationRequiredError(next.name, token, reason);
+        const landed = Object.fromEntries(next.checkouts.flatMap((c) => (c.landedCommit ? [[c.name, c.landedCommit]] : [])));
+        throw new TaskPreservationRequiredError(next.id, next.name, landed, token, reason);
       }
       for (const [checkout, risk] of risks) {
         await preserveCommits(checkout.source, next.id, risk.tips);
@@ -660,7 +716,9 @@ export class TaskWorkspaces {
     const removed: Array<TaskCheckout> = [];
     try {
       for (const c of [...next.checkouts].reverse()) {
-        await this.remove(next, c, c.finalCommit, risks.has(c) ? next.id : undefined);
+        const risk = risks.get(c);
+        const approval = risk && (decision?.discardToken === token ? { discardTips: risk.tips } : { preservedTask: next.id });
+        await this.remove(next, c, c.finalCommit, approval);
         removed.push(c);
       }
       await this.save({ ...next, state: 'archived' });

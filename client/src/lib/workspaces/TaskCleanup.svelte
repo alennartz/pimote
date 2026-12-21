@@ -1,11 +1,11 @@
 <script lang="ts">
-  import type { TaskResult } from '@pimote/shared';
+  import type { TaskArchiveDecision, TaskResult } from '@pimote/shared';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import { Button } from '#lib/components/ui/button/index.js';
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
-  import PreserveCommits from './PreserveCommits.svelte';
+  import TaskArchiveReview from './TaskArchiveReview.svelte';
   import TaskDialog from './TaskDialog.svelte';
 
   let {
@@ -39,14 +39,14 @@
     });
   }
 
-  async function archive(rows: Skip[], retry?: Skip) {
+  async function archive(rows: Skip[], retry?: Skip, decision?: TaskArchiveDecision) {
     if (busy) return;
     const eligible = new Set(retry ? [retry.id] : rows.filter((row) => !row.reason).map((row) => row.id));
     if (!eligible.size) return;
     busy = true;
     error = '';
     try {
-      const result = await taskWorkspace({ op: 'archive', primary, ids: [...eligible], preserveToken: retry?.preserveToken });
+      const result = await taskWorkspace({ op: 'archive', primary, ids: [...eligible], ...decision });
       const reasons = new Map(result.skipped?.map((row) => [row.id, row]));
       skipped = rows.flatMap((row) => {
         if (!eligible.has(row.id)) return [row];
@@ -83,7 +83,9 @@
     {#each failures as row (row.id)}
       <div class="mt-3 border-t pt-3">
         {#if row.preserveToken}
-          <PreserveCommits taskName={row.name} reason={row.reason} onConfirm={() => archive(failures, row)} />
+          {#key row}
+            <TaskArchiveReview taskId={row.id} taskName={row.name} bind:busy onConfirm={(decision) => archive(failures, row, decision)} />
+          {/key}
         {:else}
           <p>{row.name}: {row.reason}</p>
         {/if}
@@ -111,8 +113,8 @@
       </ul>
       {#if count}
         <p class="leading-relaxed">
-          Primary files, shared files, commit IDs and conversation history stay. Git-ignored files in removed worktrees will be deleted. Tasks with active sessions, observers,
-          uncommitted changes or unprotected commits are skipped.
+          Primary files, shared files, commit IDs and conversation history stay. Git-ignored files in removed worktrees will be deleted. Tasks with active sessions, observers, or
+          uncommitted changes are skipped. You can review unpublished commits before archiving.
         </p>
       {/if}
       <div class="mt-4 flex flex-wrap justify-end gap-2 border-t pt-3">

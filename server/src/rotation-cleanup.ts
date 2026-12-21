@@ -129,7 +129,7 @@ export class RotationCleanup {
                   throw stale();
                 }
               },
-              action.preserveToken,
+              action,
             );
           } else {
             await archiveSessions();

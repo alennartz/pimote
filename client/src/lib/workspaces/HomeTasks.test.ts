@@ -33,6 +33,7 @@ const { default: HomeTasks } = await import('./HomeTasks.test.svelte');
 type Task = NonNullable<TaskResult['tasks']>[number];
 const primary = '/w/stack';
 const landed = 'b'.repeat(40);
+const unmerged = { name: 'stack', head: 'c'.repeat(40), primary: landed, branch: 'main', subject: 'Fix reconnect', ahead: 1, behind: 0, abandoned: [] };
 const task: Task = {
   id: 'filters',
   name: 'Search filters',
@@ -95,6 +96,8 @@ function respond(request: TaskRequest): TaskResult {
       const choice: TaskChoice = { name: 'stack', source: primary, persona: false, branches: ['main', 'next'], defaultBranch: 'main', inherited: 'main', sharing: [] };
       return { choices: [choice, { ...choice, name: 'one', source: '/w/one' }] };
     }
+    case 'archive_review':
+      return { review: { token: 'reviewed', checkouts: [unmerged] } };
     case 'archive':
       return {
         skipped: [
@@ -382,6 +385,32 @@ describe('Home tasks', () => {
     expect(document.body.textContent).toContain('Ready mark removed.');
   });
 
+  it('dispatches the reviewed Done task once when the archive dialog closes', async () => {
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    const { default: RotationArchiveDialog } = await import('./RotationArchiveDialog.svelte');
+    const action = { op: 'archive', sessionId: 'chat', scope: 'task', revision: '1', token: 'membership' } as const;
+    rotation.preservation = {
+      type: 'rotation_error',
+      message: 'Unpublished',
+      retry: { taskId: task.id, taskName: task.name, landed: { one: landed }, action: { ...action, preserveToken: 'old' } },
+    };
+    requested.mockReturnValueOnce({ review: { token: 'fresh', checkouts: [unmerged, { ...unmerged, name: 'one', squash: landed }] } });
+    const dialog = mount(RotationArchiveDialog, { target: document.body });
+    cleanup = async () => {
+      rotation.preservation = undefined;
+      await unmount(dialog);
+    };
+    await vi.waitFor(() => control(/^Archive with local backup$/));
+    expect(requested).toHaveBeenCalledWith({ op: 'archive_review', id: task.id, landed: { one: landed } });
+    expect(document.body.textContent).toContain('Verified squash');
+    expect(document.body.textContent).toContain('Not on a branch');
+    await press(/^Archive with local backup$/);
+    expect(rotation.preservation).toBeUndefined();
+    expect(vi.mocked(connection.send).mock.calls.filter(([cmd]) => cmd.type === 'rotation_action')).toEqual([
+      [{ type: 'rotation_action', action: { ...action, preserveToken: 'fresh' } }],
+    ]);
+  });
+
   it('offers preservation only for the affected task and waits for a second confirmation', async () => {
     tasks.push({ ...ready, id: 'dirty', name: 'Dirty' });
     render();
@@ -395,13 +424,46 @@ describe('Home tasks', () => {
       ],
     });
     await press(/^Clean up 2 tasks$/);
-    await vi.waitFor(() => control(/^Archive and preserve commits$/));
+    await vi.waitFor(() => control(/^Archive with local backup$/));
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ preserveToken: 'reviewed' }));
     requested.mockReturnValueOnce({ skipped: [] });
-    await press(/^Archive and preserve commits$/);
+    await press(/^Archive with local backup$/);
     expect(requested).toHaveBeenCalledWith({ op: 'archive', primary, ids: [ready.id], preserveToken: 'reviewed' });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Archived 1. 1 skipped.'));
     expect(document.body.textContent).toContain('Dirty: Untracked file');
+  });
+
+  it('fast-forwards only the selected primary and refreshes before offering ordinary archive', async () => {
+    render();
+    await press(/^Cleanup\s*2$/);
+    await press(/^Cleanup · Voice reconnect/);
+    await vi.waitFor(() => control(/^Clean up 1 task$/));
+    requested.mockReturnValueOnce({ skipped: [{ id: ready.id, reason: 'Unpublished', preserveToken: 'old' }] });
+    await press(/^Clean up 1 task$/);
+    await vi.waitFor(() => control(/^Fast-forward main$/));
+    expect(document.body.textContent).toContain('Fix reconnect');
+    requested.mockReturnValueOnce({}).mockReturnValueOnce({ review: { checkouts: [{ ...unmerged, containedBy: 'main', primary: unmerged.head, ahead: 0 }] } });
+    await press(/^Fast-forward main$/);
+    expect(requested).toHaveBeenCalledWith({ op: 'fast_forward', id: ready.id, name: 'stack', branch: 'main', from: landed, to: unmerged.head });
+    await vi.waitFor(() => control(/^Archive task$/));
+    expect(document.body.textContent).not.toContain('Archive with local backup');
+    requested.mockReturnValueOnce({ skipped: [] });
+    await press(/^Archive task$/);
+    expect(requested).toHaveBeenLastCalledWith({ op: 'archive', primary, ids: [ready.id] });
+  });
+
+  it('requires explicit confirmation to archive unmerged work without backup', async () => {
+    render();
+    await press(/^Cleanup\s*2$/);
+    await press(/^Cleanup · Voice reconnect/);
+    await vi.waitFor(() => control(/^Clean up 1 task$/));
+    requested.mockReturnValueOnce({ skipped: [{ id: ready.id, reason: 'Unpublished', preserveToken: 'old' }] });
+    await press(/^Clean up 1 task$/);
+    await press(/^Archive without backup…$/);
+    expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ discardToken: expect.anything() }));
+    requested.mockReturnValueOnce({ skipped: [] });
+    await press(/^Confirm archive without backup$/);
+    expect(requested).toHaveBeenCalledWith({ op: 'archive', primary, ids: [ready.id], discardToken: 'reviewed' });
   });
 
   it('does not clean up until a specific ready task is confirmed', async () => {

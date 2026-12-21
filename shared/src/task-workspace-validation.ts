@@ -1,5 +1,5 @@
 import { MAX_TASK_GOAL_LENGTH } from './task-workspaces.js';
-import type { TaskCheckout, TaskChoice, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from './task-workspaces.js';
+import type { TaskCheckout, TaskChoice, TaskGitStatus, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from './task-workspaces.js';
 
 type Check = (value: unknown) => boolean;
 type Fields<T> = { [Key in keyof T]-?: Check };
@@ -42,8 +42,10 @@ function override(value: unknown): boolean {
   return matches(value, { name: text, mode: (mode) => mode === 'shared' }) || matches(value, { name: text, mode: (mode) => mode === 'worktree', branch: text });
 }
 
+const commit = (value: unknown) => text(value) && /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(value);
+
 function refs(value: unknown, requireCommit: boolean): boolean {
-  return record(value) && Object.entries(value).every(([name, ref]) => text(name) && text(ref) && (!requireCommit || /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(ref)));
+  return record(value) && Object.entries(value).every(([name, ref]) => text(name) && text(ref) && (!requireCommit || commit(ref)));
 }
 
 function isTaskRequest(value: unknown): value is TaskRequest {
@@ -71,12 +73,15 @@ function isTaskRequest(value: unknown): value is TaskRequest {
       return matches(params, { id: text, goal: (goal) => goal === null || isTaskGoal(goal), expectedUpdatedAt: optional(count) });
     case 'isolate':
       return matches(params, { id: text, name: text, branch: text });
+    case 'fast_forward':
+      return matches(params, { id: text, name: text, branch: text, from: commit, to: commit });
+    case 'archive_review':
     case 'ready':
       return matches(params, { id: text, landed: (map) => map === undefined || refs(map, true) });
     case 'reopen':
       return matches(params, { id: text });
     case 'archive':
-      return matches(params, { primary: text, ids: listOf(text), preserveToken: optionalText });
+      return matches(params, { primary: text, ids: listOf(text), preserveToken: optionalText }) || matches(params, { primary: text, ids: listOf(text), discardToken: text });
     case 'restore':
       return matches(params, { id: text, replacements: (map) => refs(map, false) });
     case 'transcript':
@@ -147,6 +152,21 @@ const index: Fields<TaskIndex> = {
 };
 const choice: Fields<TaskChoice> = { name: text, source: text, persona: boolean, branches: listOf(text), defaultBranch: string, inherited: string, sharing: listOf(string) };
 
+const gitStatus: Fields<TaskGitStatus> = {
+  name: text,
+  head: commit,
+  subject: string,
+  primary: commit,
+  branch: optionalText,
+  ahead: count,
+  behind: count,
+  blocked: optionalText,
+  containedBy: optionalText,
+  squash: optional(commit),
+  unverifiedSquash: optional(commit),
+  abandoned: listOf(commit),
+};
+
 export function isTaskResult(op: TaskRequest['op'], value: unknown): value is TaskResult {
   switch (op) {
     case 'index':
@@ -155,6 +175,10 @@ export function isTaskResult(op: TaskRequest['op'], value: unknown): value is Ta
       return matches(value, { tasks: listOf((item) => matches(item, listedTask)) });
     case 'choices':
       return matches(value, { choices: listOf((item) => matches(item, choice)) });
+    case 'archive_review':
+      return matches(value, { review: (review) => matches(review, { checkouts: listOf((item) => matches(item, gitStatus)), token: optionalText }) });
+    case 'fast_forward':
+      return matches(value, {});
     case 'archive':
       return matches(value, { skipped: listOf((item) => matches(item, { id: text, reason: string, preserveToken: optionalText })) });
     case 'transcript':

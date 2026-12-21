@@ -131,6 +131,67 @@ describe('task workspace lifecycle', () => {
     expect(result.skipped).toHaveLength(1);
     expect(await readFile(join(t.path, 'file'), 'utf8')).toBe('new');
   });
+  it('archives a reset task without backing up abandoned commits', async () => {
+    const t = await create('Reset');
+    git(t.path, 'commit', '--allow-empty', '-qm', 'abandoned');
+    git(t.path, 'reset', '--hard', 'main');
+    await service.request({ op: 'ready', id: t.id });
+    expect((await service.request({ op: 'archive', primary, ids: [t.id] })).skipped).toEqual([]);
+    expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+  });
+
+  it('rechecks a fast-forward against both checkouts and never archives as a side effect', async () => {
+    const { id, path } = await create('Fast-forward');
+    const from = git(primary, 'rev-parse', 'HEAD');
+    await writeFile(join(path, 'file'), 'finished');
+    git(path, 'commit', '-qam', 'work');
+    const to = git(path, 'rev-parse', 'HEAD');
+    const review = async () => (await service.request({ op: 'archive_review', id })).review;
+    const merge = () => service.request({ op: 'fast_forward', id, name: 'example', branch: 'main', from, to });
+    expect(await review()).toMatchObject({ checkouts: [{ name: 'example', branch: 'main', primary: from, head: to, ahead: 1, behind: 0 }], token: expect.any(String) });
+    await writeFile(join(primary, 'file'), 'private');
+    expect((await review())?.checkouts[0].blocked).toMatch(/uncommitted/i);
+    await expect(merge()).rejects.toThrow();
+    expect(await readFile(join(primary, 'file'), 'utf8')).toBe('private');
+    git(primary, 'restore', 'file');
+    git(primary, 'switch', '-qc', 'different');
+    await expect(merge()).rejects.toThrow();
+    git(primary, 'switch', '-q', 'main');
+    git(path, 'commit', '--allow-empty', '-qm', 'later');
+    await expect(merge()).rejects.toThrow();
+    git(path, 'reset', '--hard', to);
+    git(primary, 'commit', '--allow-empty', '-qm', 'divergence');
+    expect((await review())?.checkouts[0]).toMatchObject({ ahead: 1, behind: 1 });
+    await expect(merge()).rejects.toThrow();
+    git(primary, 'reset', '--hard', from);
+    await merge();
+    expect(git(primary, 'rev-parse', 'HEAD')).toBe(to);
+    expect(await readFile(join(primary, 'file'), 'utf8')).toBe('finished');
+    expect((await review())?.token).toBeUndefined();
+    await service.request({ op: 'ready', id });
+    expect((await service.request({ op: 'archive', primary, ids: [id] })).skipped).toEqual([]);
+    expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+  });
+
+  it('only discards the reviewed detached history and never uncommitted files', async () => {
+    const { id, path } = await create('Discard');
+    await service.request({ op: 'ready', id });
+    const discard = (discardToken?: string) => service.request({ op: 'archive', primary, ids: [id], discardToken });
+    git(path, 'commit', '--allow-empty', '-qm', 'first');
+    const token = (await service.request({ op: 'archive_review', id })).review?.token;
+    expect(token).toBeTruthy();
+    git(path, 'commit', '--allow-empty', '-qm', 'second');
+    const changed = (await discard(token)).skipped?.[0].preserveToken;
+    expect(changed).toBeTruthy();
+    expect(changed).not.toBe(token);
+    await writeFile(join(path, 'extra'), 'not committed');
+    expect((await discard(changed)).skipped).toHaveLength(1);
+    await rm(join(path, 'extra'));
+    expect((await discard(changed)).skipped).toEqual([]);
+    expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+    await expect(realpath(path)).rejects.toThrow();
+  });
+
   it('preserves only reviewed work, including abandoned tips, across garbage collection and restore', async () => {
     const t = await create('Keep history');
     const archive = (preserveToken?: string) => service.request({ op: 'archive', primary, ids: [t.id], preserveToken });
@@ -138,6 +199,7 @@ describe('task workspace lifecycle', () => {
     git(t.path, 'commit', '--allow-empty', '-qm', 'abandoned');
     const abandoned = git(t.path, 'rev-parse', 'HEAD');
     git(t.path, 'switch', '--detach', '-q', 'main');
+    git(t.path, 'commit', '--allow-empty', '-qm', 'unpublished');
     const initial = (await archive()).skipped?.[0].preserveToken;
     expect(initial).toBeTruthy();
     await writeFile(join(t.path, 'file'), 'unpublished');
@@ -160,7 +222,7 @@ describe('task workspace lifecycle', () => {
     await service.request({ op: 'restore', id: t.id, replacements: {} });
     expect(git(t.path, 'rev-parse', 'HEAD')).toBe(final);
   });
-  it('uses a root worktree even with all shared members, isolates late and protects symlinks', async () => {
+  async function createHub() {
     const hub = await repo(join(root, 'hub'), {
       '.gitignore': '/api\n/web\n',
       'AGENTS.md': 'primary',
@@ -174,6 +236,42 @@ describe('task workspace lifecycle', () => {
     });
     await symlink(primary, join(hub, 'api'));
     await symlink(other, join(hub, 'web'));
+    return hub;
+  }
+
+  it('reviews a mixed hub and archives after fast-forwarding only the remaining member', async () => {
+    const hub = await createHub();
+    const { id, path } = await create('Hub', hub);
+    const api = join(path, 'api');
+    const web = join(path, 'web');
+    for (const member of [api, web]) {
+      await writeFile(join(member, 'file'), 'draft');
+      git(member, 'commit', '-qam', 'draft');
+      await writeFile(join(member, 'file'), 'final');
+      git(member, 'commit', '--amend', '-qam', 'final');
+    }
+    git(primary, 'merge', '--squash', git(api, 'rev-parse', 'HEAD'));
+    git(primary, 'commit', '-qm', 'squashed');
+    const squash = git(primary, 'rev-parse', 'HEAD');
+    await service.request({ op: 'ready', id, landed: { api: squash } });
+    const { review } = await service.request({ op: 'archive_review', id });
+    expect(review?.checkouts).toMatchObject([
+      { name: 'hub', containedBy: 'main' },
+      { name: 'api', squash },
+      { name: 'web', ahead: 1, behind: 0, abandoned: [expect.any(String)] },
+    ]);
+    const { primary: from, head: to } = review!.checkouts[2];
+    await service.request({ op: 'fast_forward', id, name: 'web', branch: 'main', from, to });
+    expect(git(primary, 'rev-parse', 'HEAD')).toBe(squash);
+    expect(git(other, 'rev-parse', 'HEAD')).toBe(to);
+    expect((await service.request({ op: 'archive', primary: hub, ids: [id] })).skipped).toEqual([]);
+    for (const repo of [primary, other]) {
+      expect(git(repo, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+    }
+  });
+
+  it('uses a root worktree even with all shared members, isolates late and protects symlinks', async () => {
+    const hub = await createHub();
     const a = (
       await service.request({
         op: 'create',

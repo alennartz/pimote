@@ -175,7 +175,9 @@ export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = ''
         return { ...frame, sourceId: id(frame.sourceId) };
       case 'rotation_error': {
         const { retry } = frame;
-        return retry ? { ...frame, retry: { ...retry, action: { ...retry.action, sessionId: id(retry.action.sessionId) } } } : frame;
+        return retry
+          ? { ...frame, retry: { ...retry, taskId: qualifyId(remoteOrigin(origin), retry.taskId), action: { ...retry.action, sessionId: id(retry.action.sessionId) } } }
+          : frame;
       }
       case 'session_opened':
         return { ...frame, workspace: workspace(origin, frame.workspace) };

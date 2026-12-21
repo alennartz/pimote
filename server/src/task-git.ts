@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
+import type { TaskGitStatus, TaskRequest } from '../../shared/dist/index.js';
 import { RecorderGitError, runRecorderGit } from './git-process.js';
 import { resolveCwdCheckout, sameCheckout } from './session-change-history/git.js';
 
@@ -229,6 +230,70 @@ async function verifiedSquash(source: string, head: string, landed: string): Pro
   }
 }
 
+async function comparePrimary(source: string, head: string) {
+  const { primary, head: current } = await verifiedHead(source, source);
+  const [ahead, behind] = (await git(source, 'rev-list', '--left-right', '--count', `${head}...${current.commit}`)).split(/\s+/).map(Number);
+  let blocked: string | undefined;
+  try {
+    await requireClean(source, primary.gitDir, []);
+  } catch (error) {
+    blocked = error instanceof Error ? error.message : String(error);
+  }
+  return { branch: current.branch, primary: current.commit, ahead, behind, blocked };
+}
+
+export async function archiveGitStatus(source: string, name: string, head: string, landed?: string, risk?: UnprotectedCommitsError): Promise<TaskGitStatus> {
+  const comparison = await comparePrimary(source, head);
+  const subject = await git(source, 'show', '-s', '--format=%s', head);
+  const containedBy = risk
+    ? undefined
+    : (await git(source, 'for-each-ref', '--contains', head, '--sort=-HEAD', '--count=1', '--format=%(refname:short)', 'refs/heads/', 'refs/remotes/')) || undefined;
+  if (!risk && !containedBy && !(landed && (await verifiedSquash(source, head, landed)))) {
+    throw new Error('Git history changed. Refresh Git status.');
+  }
+  return {
+    ...comparison,
+    name,
+    head,
+    subject,
+    containedBy,
+    squash: !risk && !containedBy ? landed : undefined,
+    unverifiedSquash: risk ? landed : undefined,
+    abandoned: risk?.tips.slice(1) ?? [],
+  };
+}
+
+export async function fastForward(source: string, path: string, expectedId: string | undefined, members: Array<string>, request: Extract<TaskRequest, { op: 'fast_forward' }>) {
+  const { primary, target, head } = await verifiedHead(source, path, expectedId);
+  if (source === path || head.commit !== request.to) {
+    throw new Error('Task checkout changed. Refresh Git status.');
+  }
+  await requireClean(path, target.gitDir, members);
+  const comparison = await comparePrimary(source, head.commit);
+  if (comparison.blocked) {
+    throw new Error(comparison.blocked);
+  }
+  if (comparison.branch !== request.branch || comparison.primary !== request.from || !comparison.ahead || comparison.behind) {
+    throw new Error('Cannot fast-forward the reviewed branch. Refresh Git status.');
+  }
+  const current = await verifiedHead(source, path, expectedId);
+  const destination = await readHead(source, source);
+  if (
+    !sameCheckout(primary, current.primary) ||
+    !sameCheckout(target, current.target) ||
+    current.head.commit !== head.commit ||
+    destination.commit !== request.from ||
+    destination.branch !== request.branch
+  ) {
+    throw new Error('Checkout changed. Refresh Git status.');
+  }
+  await runRecorderGit(source, [...gitOptions, 'merge', '--ff-only', '--no-squash', '--no-autostash', '--no-overwrite-ignore', head.commit]);
+  const result = await readHead(source, source);
+  if (result.branch !== request.branch || result.commit !== head.commit) {
+    throw new Error('Unexpected branch after fast-forward. Refresh Git status.');
+  }
+}
+
 export class UnprotectedCommitsError extends Error {
   constructor(
     readonly head: string,
@@ -248,11 +313,14 @@ export async function preserveCommits(source: string, taskId: string, tips: Arra
 
 async function removalRisk(source: string, path: string, head: string, landed?: string, preservedTask?: string): Promise<UnprotectedCommitsError | undefined> {
   const refs = ['--branches', '--remotes'];
+  const unpublished = await git(source, 'rev-list', '--max-count=1', head, '--not', ...refs);
+  if (!unpublished || (landed && (await verifiedSquash(source, head, landed)))) {
+    return undefined;
+  }
+  // A backup protects only the approved history. Session shutdown may have added more reflog entries.
   if (preservedTask) {
     refs.push(`--glob=${archiveRefs(preservedTask)}/*`);
   }
-  const unpublished = await git(source, 'rev-list', '--max-count=1', head, '--not', ...refs);
-  const unverified = unpublished && !(landed && (await verifiedSquash(source, head, landed)));
   // Removing the checkout drops its private reflog. Keep tips of abandoned lines, not one ref per commit.
   const history = [...new Set((await git(path, 'reflog', 'show', '--format=%H', 'HEAD')).split('\n').filter((oid) => oid && oid !== head))];
   const abandoned = new Set<string>();
@@ -269,47 +337,50 @@ async function removalRisk(source: string, path: string, head: string, landed?: 
       excluded.push(tip);
     }
   }
-  if (!unverified && !abandoned.size) {
-    return undefined;
+  if (preservedTask && !(await git(source, 'rev-list', '--max-count=1', head, '--not', ...refs))) {
+    return abandoned.size ? new UnprotectedCommitsError(head, [head, ...abandoned], 'Earlier commits changed during archive. Review Git status again.') : undefined;
   }
-
-  const reasons: Array<string> = [];
-  if (unverified) {
-    reasons.push('The final commit is not on any local or remote-tracking branch.');
-    if (landed) {
-      reasons.push('Pimote could not verify the reported squash merge.');
-    }
-  } else if (unpublished) {
-    reasons.push('Pimote verified the squash merge.');
-  } else {
-    const branch = await git(source, 'for-each-ref', '--contains', head, '--sort=-HEAD', '--count=1', '--format=%(refname:short)', 'refs/heads/', 'refs/remotes/');
-    reasons.push(branch ? `The final commit is already on ${branch}.` : 'The final commit is already protected.');
+  const reasons = ['The final commit is not on any local or remote-tracking branch.'];
+  if (landed) {
+    reasons.push('Pimote could not verify the reported squash merge.');
   }
   if (abandoned.size) {
-    reasons.push('Some earlier commits are not on any branch. This can happen after a rebase or reset.');
+    reasons.push('Some earlier commits are not on any branch.');
   }
   return new UnprotectedCommitsError(head, [head, ...abandoned], reasons.join(' '));
 }
 
-export async function checkRemoval(source: string, path: string, landed?: string, memberNames: Array<string> = [], expectedId?: string, preservedTask?: string): Promise<string> {
+export interface RemovalApproval {
+  preservedTask?: string;
+  discardTips?: Array<string>;
+}
+
+export async function checkRemoval(
+  source: string,
+  path: string,
+  landed?: string,
+  memberNames: Array<string> = [],
+  expectedId?: string,
+  approval?: RemovalApproval,
+): Promise<string> {
   if (source === path) {
     throw new Error('Cannot remove a primary workspace');
   }
   const { primary, target, head } = await verifiedHead(source, path, expectedId);
-  const risk = await removalRisk(source, path, head.commit, landed, preservedTask);
+  const risk = await removalRisk(source, path, head.commit, landed, approval?.preservedTask);
   await requireClean(path, target.gitDir, memberNames);
   const current = await verifiedHead(source, path);
   if (current.head.commit !== head.commit || !sameCheckout(primary, current.primary) || !sameCheckout(target, current.target)) {
     throw new Error(`Git checkout changed during archive: ${path}`);
   }
-  if (risk) {
+  if (risk && !risk.tips.every((tip) => approval?.discardTips?.includes(tip))) {
     throw risk;
   }
   return head.commit;
 }
 
-export async function removeWorktree(source: string, path: string, expectedCommit?: string, landed?: string, expectedId?: string, preservedTask?: string): Promise<void> {
-  const actual = await checkRemoval(source, path, landed, [], expectedId, preservedTask);
+export async function removeWorktree(source: string, path: string, expectedCommit?: string, landed?: string, expectedId?: string, approval?: RemovalApproval): Promise<void> {
+  const actual = await checkRemoval(source, path, landed, [], expectedId, approval);
   if (expectedCommit !== undefined && actual !== expectedCommit) {
     throw new Error(`Git HEAD changed during archive: ${path}`);
   }

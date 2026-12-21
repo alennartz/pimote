@@ -196,16 +196,17 @@ describe('safe task retirement', () => {
     await removeWorktree(source, task, head);
   });
 
-  it('identifies earlier history separately after a rebase and fast-forward merge', async () => {
+  it('archives a rebased and fast-forwarded tip without backing up the old history', async () => {
     await writeFile(join(task, 'file'), 'finished');
     await git(task, 'commit', '-qam', 'work');
     await git(source, 'commit', '--allow-empty', '-qm', 'concurrent work');
     await git(task, 'rebase', 'main');
     await git(source, 'merge', '--ff-only', await git(task, 'rev-parse', 'HEAD'));
-    await expect(removeWorktree(source, task)).rejects.toThrow(/final commit.*on main\..*earlier commits/i);
+    await removeWorktree(source, task);
+    expect(await git(source, 'for-each-ref', 'refs/pimote/archived')).toBe('');
   });
 
-  it('acknowledges a verified squash when earlier history still needs preserving', async () => {
+  it('archives a verified squash even after amending the original commit', async () => {
     await writeFile(join(task, 'file'), 'draft');
     await git(task, 'commit', '-qam', 'draft');
     await writeFile(join(task, 'file'), 'finished');
@@ -213,7 +214,8 @@ describe('safe task retirement', () => {
     await git(source, 'merge', '--squash', await git(task, 'rev-parse', 'HEAD'));
     await git(source, 'commit', '-qm', 'squashed');
     const landed = await git(source, 'rev-parse', 'HEAD');
-    await expect(checkRemoval(source, task, landed)).rejects.toThrow(/verified.*squash.*earlier commits/i);
+    await removeWorktree(source, task, undefined, landed);
+    expect(await git(source, 'for-each-ref', 'refs/pimote/archived')).toBe('');
   });
 
   it('rejects partial squashes and conflict resolutions even when the resolved tree matches HEAD', async () => {

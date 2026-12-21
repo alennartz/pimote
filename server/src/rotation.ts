@@ -496,7 +496,7 @@ export class Rotation {
       this.ports.emit(item.state.by, {
         type: 'rotation_error',
         message: error.message,
-        retry: { taskName: error.taskName, action: { ...item.request, preserveToken: error.preserveToken } },
+        retry: { taskId: error.taskId, taskName: error.taskName, landed: error.landed, action: { ...item.request, discardToken: undefined, preserveToken: error.preserveToken } },
       });
     } finally {
       this.remove(item);

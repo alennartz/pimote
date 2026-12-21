@@ -473,6 +473,23 @@ describe('archiving from session rotation', () => {
     await tasks.verify(path);
   });
 
+  it.each(['discardToken', 'preserveToken'] as const)('does not discard a newly abandoned commit during session shutdown with %s', async (decision) => {
+    const { id, path } = await create();
+    const file = await record(path, 'one', 'done', true);
+    git(path, 'commit', '--allow-empty', '-qm', 'unpublished');
+    const tip = git(path, 'rev-parse', 'HEAD');
+    const token = (await tasks.request({ op: 'archive_review', id })).review?.token;
+    expect(token).toBeTruthy();
+    shutdown.set('one', async () => {
+      git(path, 'commit', '--allow-empty', '-qm', 'late');
+      git(path, 'reset', '--hard', tip);
+    });
+    await expect(cleanup.commit(path, { ...(await action(path)), [decision]: token })).rejects.toThrow(/earlier commits/i);
+    expect(metadata.isArchived(file)).toBe(false);
+    expect(tasks.isArchived(path)).toBe(false);
+    expect(live.has('one')).toBe(true);
+  });
+
   it('keeps the task and sessions open until the initiator confirms preserving unpublished commits', async () => {
     const { path } = await create();
     const file = await record(path, 'one', 'done', true);
