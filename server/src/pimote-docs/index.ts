@@ -12,8 +12,7 @@ const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> = [
   {
     path: 'docs/shipped/markdown.md',
-    purpose:
-      'Use `mermaid` fences for chat diagrams, not ASCII art. Also: chart, metrics, timeline, map, diff, latex, images, file links and `interactive` choices, rankings and what-ifs.',
+    purpose: 'Rich chat Markdown: diagrams, charts, metrics, timelines, maps, diffs, equations, images, file links and interactive choices, rankings and what-ifs.',
   },
   {
     path: 'packages/sdk/docs/authoring.md',

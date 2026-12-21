@@ -91,6 +91,8 @@ Each marker needs a `label` and numeric coordinates in decimal degrees: `lat` fr
 
 ### Diagrams
 
+Use a `mermaid` fence for diagrams instead of drawing ASCII art in a code block.
+
 ```mermaid
 flowchart LR
   Draft --> Review --> Publish
