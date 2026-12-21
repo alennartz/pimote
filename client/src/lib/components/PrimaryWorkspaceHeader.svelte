@@ -40,7 +40,7 @@
   const showOpen = $derived(!contextOnly && !searching && workspace.openSessionCount);
   const openUsers = $derived(openUsersLabel(workspace.openUsers));
   let rowActions: ActionMenu;
-  const hasChips = $derived(workspace.archived || workspace.missing || workspace.hub?.representation === 'worktree' || workspace.tags.length);
+  const hasChips = $derived(workspace.archived || workspace.hub?.representation === 'worktree' || workspace.tags.length);
 </script>
 
 <div class="group flex items-center" {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}>
@@ -62,9 +62,10 @@
         <ChevronRight class="text-muted-foreground size-4 shrink-0 {expanded ? 'rotate-90' : ''}" />
         <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
         <span class="min-w-0 flex-1">
-          <span class="block leading-5 wrap-anywhere">
-            <span class="font-semibold" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
-            {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning ml-1 inline size-3 align-baseline" />{/if}
+          <span class="flex items-baseline gap-1.5 leading-5">
+            <span class="min-w-0 font-semibold wrap-anywhere" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
+            {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning size-3 shrink-0" />{/if}
+            {#if workspace.missing}<span class="text-muted-foreground shrink-0 text-[11px]">Missing</span>{/if}
           </span>
           {#if (!expanded && count) || showOpen}
             <span class="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs">
@@ -86,7 +87,6 @@
         {#if hasChips}
           <div class="chips mt-1 flex flex-wrap items-center gap-1" class:compact={!expanded && !searching}>
             {#if workspace.archived}<span class="bg-secondary text-muted-foreground rounded-full px-1.5 py-px text-[11px]">Archived</span>{/if}
-            {#if workspace.missing}<span class="bg-warning/10 rounded-full px-1.5 py-px text-[11px]">Missing</span>{/if}
             {#if workspace.hub?.representation === 'worktree'}
               <span class="bg-secondary text-muted-foreground rounded-full px-1.5 py-px text-[11px]" title="Code members use nested detached worktrees here">
                 worktree {iconKind}
