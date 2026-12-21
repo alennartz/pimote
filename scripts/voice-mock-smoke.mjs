@@ -100,7 +100,7 @@ async function main() {
   console.log('\n[mock] 3. extension-runtime frame handling');
   let state = initialState();
   function step(event) {
-    const result = reduce(state, event, { config: { defaultInterpreterModel: 'mock/model' } });
+    const result = reduce(state, event, { config: { defaultInterpreterModel: '' } });
     state = result.next;
     return result.actions;
   }
@@ -108,7 +108,7 @@ async function main() {
   const activation = step({ type: 'eb:activate', msg: bus.emitted[0].payload });
   assert(state.lifecycle.kind === 'activating', 'call is activating');
   assert(activation.some((a) => a.kind === 'open_ws'), 'opens speechmux');
-  assert(activation.some((a) => a.kind === 'set_interpreter_model'), 'sets the interpreter model');
+  assert(!activation.some((a) => a.kind === 'set_interpreter_model'), 'a direct call keeps the session model');
   assert(activation.some((a) => a.kind === 'start_voice_run' && a.text === '<voice_call_started/>'), 'starts a fresh greeting run');
   step({ type: 'ws:opened' });
   assert(state.lifecycle.kind === 'active', 'call is active after speechmux opens');

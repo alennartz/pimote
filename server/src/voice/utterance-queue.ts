@@ -24,6 +24,7 @@ export class VoiceUtteranceQueue {
     private readonly getSession: () => VoiceSessionControl,
     private readonly reportError: (error: unknown) => void,
     private readonly onDelivered: () => void,
+    private readonly onGreetingStarted?: () => void,
   ) {}
 
   beginCall(username: string): void {
@@ -92,7 +93,13 @@ export class VoiceUtteranceQueue {
 
   private enqueue(text: string, id?: string): void {
     const { signal } = this.controller;
-    this.admission = this.admission.then(() => this.admit(signal, text, id)).catch(this.reportError);
+    this.admission = this.admission
+      .then(() => this.admit(signal, text, id))
+      .catch((error: unknown) => {
+        if (!signal.aborted) {
+          this.reportError(error);
+        }
+      });
   }
 
   private async admit(signal: AbortSignal, text: string, id?: string): Promise<void> {
@@ -129,10 +136,14 @@ export class VoiceUtteranceQueue {
             if (signal.aborted) {
               // Cancellation during async input processing predates admission.
               if (result === 'started') {
-                void session.abort().catch(this.reportError);
+                void session.abort().catch((error: unknown) => console.warn('[voice] cancelled prompt abort failed', error));
               } else if (id && result === 'queued') {
                 session.recallUserMessage(id);
               }
+            } else if (!id && result === 'started') {
+              // Pi has reserved this run. Queue notices can steer but cannot
+              // race the greeting by starting an independent run.
+              this.onGreetingStarted?.();
             }
             if (id && result === 'handled') {
               this.pending.delete(id);
@@ -144,7 +155,9 @@ export class VoiceUtteranceQueue {
           if (id) {
             this.pending.delete(id);
           }
-          this.reportError(error);
+          if (!signal.aborted) {
+            this.reportError(error);
+          }
           resolve();
         });
     });
