@@ -51,7 +51,7 @@ export function workspaceTree(matches: Array<WorkspaceInfo>, tasks: TreeTasks | 
   // A task or one of its sessions can match without its primary matching.
   if (searching) {
     for (const workspace of workspaceStore.workspaces) {
-      if (owners.has(workspace.path)) {
+      if (owners.has(workspace.path) && !(workspaceStore.hideMissing && workspace.missing)) {
         entries.set(workspace.path, workspace);
       }
     }

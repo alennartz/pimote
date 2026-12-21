@@ -9,6 +9,7 @@ const KEY_SESSION_DRAFTS = 'pimote:sessionDrafts';
 const KEY_ACTIVE_SESSIONS = 'pimote:activeSessions';
 const KEY_USER = 'pimote:user';
 const KEY_SHOW_ARCHIVED = 'pimote:showArchived';
+const KEY_HIDE_MISSING = 'pimote:hideMissingWorkspaces';
 const KEY_DISMISSED_UPDATE_VERSION = 'pimote:dismissedUpdateVersion';
 
 /** Minimal data needed to rehydrate a session tab. */
@@ -236,17 +237,22 @@ export function setUser(name: string): void {
 // Sidebar preferences
 // ---------------------------------------------------------------------------
 
-export function getShowArchived(): boolean {
+export const getShowArchived = () => readFlag(KEY_SHOW_ARCHIVED);
+export const setShowArchived = (show: boolean) => writeFlag(KEY_SHOW_ARCHIVED, show);
+export const getHideMissing = () => readFlag(KEY_HIDE_MISSING);
+export const setHideMissing = (hide: boolean) => writeFlag(KEY_HIDE_MISSING, hide);
+
+function readFlag(key: string): boolean {
   try {
-    return localStorage.getItem(KEY_SHOW_ARCHIVED) === 'true';
+    return localStorage.getItem(key) === 'true';
   } catch {
     return false;
   }
 }
 
-export function setShowArchived(show: boolean): void {
+function writeFlag(key: string, value: boolean): void {
   try {
-    localStorage.setItem(KEY_SHOW_ARCHIVED, String(show));
+    localStorage.setItem(key, String(value));
   } catch {
     // best-effort
   }

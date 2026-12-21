@@ -30,6 +30,8 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Archive from '@lucide/svelte/icons/archive';
   import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
+  import Eye from '@lucide/svelte/icons/eye';
+  import EyeOff from '@lucide/svelte/icons/eye-off';
   import FilePen from '@lucide/svelte/icons/file-pen';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import Network from '@lucide/svelte/icons/network';
@@ -287,6 +289,7 @@
       return;
     }
     if (row.archived && !workspaceStore.showArchived) workspaceStore.setShowArchived(true);
+    if (row.missing && workspaceStore.hideMissing) workspaceStore.setHideMissing(false);
     for (const { key } of foldersOf(row)) view.choices.set(key, true);
     if (!row.missing) view.choices.set(path, true);
     if (destination.kind === 'task') view.choices.set(value, true);
@@ -521,6 +524,11 @@
             run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
           },
           {
+            icon: workspaceStore.hideMissing ? Eye : EyeOff,
+            label: workspaceStore.hideMissing ? 'Show missing workspaces' : 'Hide missing workspaces',
+            run: () => workspaceStore.setHideMissing(!workspaceStore.hideMissing),
+          },
+          {
             icon: RefreshCw,
             label: 'Refresh workspaces',
             disabled: connection.status !== 'connected' || workspaceStore.loading,
@@ -552,6 +560,10 @@
     <div class="text-muted-foreground border-t px-3 py-8 text-center text-sm">
       {#if connection.status !== 'connected'}
         Connecting to server…
+      {:else if workspaceStore.more}
+        Loading workspaces…
+      {:else if workspaceStore.hideMissing && workspaceStore.workspaces.some((row) => row.missing && (workspaceStore.showArchived || !row.archived))}
+        <button class={link} onclick={() => workspaceStore.setHideMissing(false)}>Show missing workspaces</button>
       {:else if workspaceStore.workspaces.length && !workspaceStore.showArchived}
         No workspaces yet. Archived workspaces are hidden.
       {:else}

@@ -38,7 +38,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: WorkspaceList } = await import('./WorkspaceList.svelte');
-const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
+const { WorkspaceStore, workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
 const { fileEditorStore } = await import('#lib/stores/file-editor.svelte.js');
 
@@ -128,6 +128,13 @@ function iconKind(path: string): string | null {
 
 function menuItem(label: string): HTMLElement | null {
   return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label) ?? null;
+}
+
+async function openWorkspaceActions() {
+  target
+    .querySelector<HTMLButtonElement>('button[title="More workspace actions"]')!
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+  await tick();
 }
 
 function shows(text: string): boolean {
@@ -462,6 +469,28 @@ describe('workspace rows', () => {
 });
 
 describe('missing rows', () => {
+  it('hides missing workspaces and their empty folders until shown again', async () => {
+    workspaceStore.workspaces = [alpha, makeWorkspace({ path: '/w/gone', name: 'gone', missing: true, folderPath: ['Virtual'] })];
+    destroy = render();
+    await tick();
+    expect(shows('gone')).toBe(true);
+
+    await openWorkspaceActions();
+    menuItem('Hide missing workspaces')!.click();
+    await tick();
+    expect(shows('gone')).toBe(false);
+    expect(shows('Virtual')).toBe(false);
+    expect(shows('alpha')).toBe(true);
+    expect(new WorkspaceStore().hideMissing).toBe(true);
+
+    await openWorkspaceActions();
+    menuItem('Show missing workspaces')!.click();
+    await tick();
+    expect(shows('Virtual')).toBe(true);
+    expect(shows('gone')).toBe(true);
+    expect(new WorkspaceStore().hideMissing).toBe(false);
+  });
+
   it('does not show the expected placeholder cancellation as an open error', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
       if (command.type === 'open_session') {
@@ -536,10 +565,7 @@ describe('workspace actions menu', () => {
     ]);
     destroy = render();
     await tick();
-    target
-      .querySelector<HTMLButtonElement>('button[title="More workspace actions"]')!
-      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
-    await tick();
+    await openWorkspaceActions();
     menuItem('Archive all inactive…')!.click();
     await tick();
     const archive = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === 'Archive 1 session');
@@ -551,10 +577,7 @@ describe('workspace actions menu', () => {
     destroy = render();
     await tick();
 
-    target
-      .querySelector<HTMLButtonElement>('button[title="More workspace actions"]')!
-      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
-    await tick();
+    await openWorkspaceActions();
     expect(menuItem('Show archived')).not.toBeNull();
     expect(menuItem('Create hub')).toBeNull();
   });

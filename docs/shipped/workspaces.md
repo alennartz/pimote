@@ -4,6 +4,8 @@ Folders organize workspaces. A **workspace** is where you start or resume a [ses
 
 Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
 
+Choose **… → Hide missing workspaces** to hide rows marked **Missing** from the tree and its search results. This browser remembers your choice. Choose **… → Show missing workspaces** to bring them back.
+
 ## Find work in the tree
 
 With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **+ → Create workspace** above the tree to add a workspace.

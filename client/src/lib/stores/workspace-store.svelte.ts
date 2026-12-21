@@ -13,7 +13,7 @@ import type {
 } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { getShowArchived, setShowArchived } from './persistence.js';
+import { getHideMissing, getShowArchived, setHideMissing, setShowArchived } from './persistence.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 import { isWorkspaceInfo, isObject, isSessionInfo } from '../wire-guards.js';
 
@@ -139,6 +139,7 @@ export class WorkspaceStore {
   sessions = $state(new SvelteMap<string, Array<SessionInfo>>());
   loading: boolean = $state(false);
   showArchived: boolean = $state(getShowArchived());
+  hideMissing: boolean = $state(getHideMissing());
   /** Server match count, independent of the accumulating cache size. */
   total: number = $state(0);
   more: boolean = $state(false);
@@ -203,8 +204,12 @@ export class WorkspaceStore {
     this.sessions.set(workspacePath, sessions);
   }
 
+  private isVisible(row: WorkspaceInfo): boolean {
+    return (this.showArchived || !row.archived) && (!this.hideMissing || !row.missing);
+  }
+
   /**
-   * Workspaces with the archived filter applied, favorites first. Within each
+   * Workspaces with tree filters applied, favorites first. Within each
    * tier, most recent activity — live sessions first, then the row's carried
    * `lastActivity` (the ordering fact the pinned order sorts on), then loaded
    * session lists — name as tiebreak. Mirrors the server's pinned order from
@@ -212,20 +217,19 @@ export class WorkspaceStore {
    * Cached: recomputes once per dependency change, not per read.
    */
   readonly visibleWorkspaces = $derived.by(() => {
-    const showArchived = this.showArchived;
     if (this.activeQuery) {
       // Search ranks before pagination. Keep that order rather than moving
       // favorites and live rows ahead of a matching workspace name.
       const matches: Array<WorkspaceInfo> = [];
       for (const path of this.queryMatchPaths) {
         const row = this.workspaceByKey.get(path);
-        if (row && (showArchived || !row.archived)) {
+        if (row && this.isVisible(row)) {
           matches.push(row);
         }
       }
       return matches;
     }
-    const list = this.workspaces.filter((workspace) => showArchived || !workspace.archived);
+    const list = this.workspaces.filter((workspace) => this.isVisible(workspace));
     const openActivityByWorkspace = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     for (const session of this.readOpenSessionActivity()) {
       const stamp = session.modified ? toTimestamp(session.modified) : Number.MAX_SAFE_INTEGER;
@@ -294,7 +298,7 @@ export class WorkspaceStore {
   private get frontierIndex(): number {
     let count = 0;
     for (const row of this.workspaces) {
-      if ((this.showArchived || !row.archived) && (!this.activeQuery || this.queryMatchPaths.has(row.path)) && this.fetchedPrefix.has(row.path)) {
+      if (this.isVisible(row) && (!this.activeQuery || this.queryMatchPaths.has(row.path)) && this.fetchedPrefix.has(row.path)) {
         count++;
       }
     }
@@ -872,6 +876,11 @@ export class WorkspaceStore {
     const { sorted, maxModified } = sortSessionsByRecency(rows);
     this.setWorkspaceSessions(workspacePath, sorted, maxModified);
     this.touchedSessions.delete(workspacePath);
+  }
+
+  setHideMissing(hide: boolean): void {
+    this.hideMissing = hide;
+    setHideMissing(hide);
   }
 
   setShowArchived(show: boolean): void {
