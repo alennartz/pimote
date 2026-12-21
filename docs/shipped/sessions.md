@@ -115,14 +115,14 @@ Settings → Integrations checks the CLI and interactive subagent provider. Inst
 
 Security key forwarding is experimental and off by default. It lets you use an **already registered** external FIDO2 key for one HTTPS sign-in in a shared Chromium browser. It does not register new keys, forward USB devices, or send your PIN to Pimote.
 
-1. On desktop, open the full viewer and go to the website's actual sign-in page. If you use a separate identity provider, wait until you reach that provider.
+1. On desktop, open the full viewer and go to the app's HTTPS page. You can enable forwarding before the app redirects you to your single sign-on provider in the same tab.
 2. Choose **Use security key**. When the key is ready, start the website's security key sign-in. If a prompt was already open, dismiss it and retry.
 3. Select **Review sign-in**. Check the approval tab's address, website origin, relying party ID and remote browser name. Approve only a request you started. Use Chrome's local prompt to select and touch your key.
 4. Check the website in the viewer for the result. Approval sends the assertion to the remote browser; the site decides whether sign-in succeeds.
 
 **Trust everyone who controls the remote browser.** Your private key stays on the authenticator, but the agent and other viewers can use the signed-in session. Chrome intercepts requests across that browser, not just one tab. Close unrelated tabs first: two tabs on the same origin cannot be distinguished. Sign out when finished. Don't share the approval link.
 
-Only one viewer at a time can forward for a named browser. **Cancel**, closing the viewer, switching browsers, changing the active tab or origin, or waiting two minutes ends forwarding. Previews never handle approvals. Use a top-level HTTPS sign-in; cross-origin frames, platform credentials and optional WebAuthn extensions are not supported.
+Only one viewer at a time can forward for a named browser. Forwarding follows HTTPS redirects in the same tab until a site requests your key. Once **Review sign-in** appears, leaving that origin cancels the request. Forwarding also ends if you select **Cancel**, close the viewer, switch browsers or tabs, leave HTTPS, or wait two minutes. Previews never handle approvals. Use a top-level HTTPS sign-in; cross-origin frames, platform credentials and optional WebAuthn extensions are not supported.
 
 #### Set up forwarding
 

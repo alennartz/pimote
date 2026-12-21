@@ -38,14 +38,14 @@ export function securityKeys() {
       const key = `${viewer.namespace}/${viewer.name}`;
       const available = () => viewer.send({ type: 'security_key', state: 'available' });
       available();
-      let active: AbortController | undefined;
-      let target = '';
-      let pageOrigin = '';
+      const page = { target: '', origin: '' };
+      type Forwarding = { controller: AbortController; tab: string; pending?: ReturnType<typeof approvals.request> };
+      let active: Forwarding | undefined;
 
-      async function start(controller: AbortController, tab: string, site: string) {
+      async function start(session: Forwarding) {
+        const { controller, tab } = session;
         claimed.add(key);
         const signal = AbortSignal.any([controller.signal, viewer.signal, AbortSignal.timeout(120_000)]);
-        let pending: ReturnType<typeof approvals.request> | undefined;
         let complete = false;
         viewer.send({ type: 'security_key', state: 'starting' });
         try {
@@ -56,18 +56,19 @@ export function securityKeys() {
             tab,
             signal,
             () => {
-              if (!pending) {
+              if (!session.pending) {
                 viewer.send({ type: 'security_key', state: 'ready' });
               }
             },
             (details) => {
               signal.throwIfAborted();
-              if (pending) {
+              if (session.pending) {
                 throw new Error('Duplicate request');
               }
-              pending = approvals.request(viewer.name, site, details);
-              viewer.send({ type: 'security_key', state: 'pending', origin: site, url: pending.url });
-              return pending.response;
+              const site = page.origin;
+              session.pending = approvals.request(viewer.name, site, details);
+              viewer.send({ type: 'security_key', state: 'pending', origin: site, url: session.pending.url });
+              return session.pending.response;
             },
           );
           complete = true;
@@ -81,7 +82,7 @@ export function securityKeys() {
             });
           }
         } finally {
-          pending?.close(complete);
+          session.pending?.close(complete);
           active = undefined;
           claimed.delete(key);
           available();
@@ -90,28 +91,27 @@ export function securityKeys() {
 
       return {
         page(nextTarget: string | undefined, url: string) {
-          const nextOrigin = URL.parse(url)?.origin ?? '';
-          if ((nextTarget !== undefined && nextTarget !== target) || nextOrigin !== pageOrigin) {
-            active?.abort();
+          const next = URL.parse(url);
+          const origin = next?.protocol === 'https:' ? next.origin : '';
+          page.target = nextTarget ?? page.target;
+          if (active && (page.target !== active.tab || !origin || (active.pending && origin !== page.origin))) {
+            active.controller.abort();
           }
-          if (nextTarget !== undefined) {
-            target = nextTarget;
-          }
-          pageOrigin = nextOrigin;
+          page.origin = origin;
         },
         enable(enabled: boolean) {
           if (!enabled) {
-            return active?.abort();
+            return active?.controller.abort();
           }
           if (active) {
             return;
           }
-          if (claimed.has(key) || !target || !pageOrigin.startsWith('https://')) {
+          if (claimed.has(key) || !page.target || !page.origin) {
             viewer.send({ type: 'error', message: claimed.has(key) ? 'Another viewer is forwarding a security key.' : 'Open the HTTPS sign-in page first.' });
             return available();
           }
-          active = new AbortController();
-          void start(active, target, pageOrigin);
+          active = { controller: new AbortController(), tab: page.target };
+          void start(active);
         },
       };
     },
