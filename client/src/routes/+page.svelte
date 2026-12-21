@@ -1,6 +1,7 @@
 <script lang="ts">
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
+  import CallInterpreterButton from '#lib/components/CallInterpreterButton.svelte';
   import ManagerApps from '#lib/components/ManagerApps.svelte';
   import ManagerDraft from '#lib/components/ManagerDraft.svelte';
   import ManagerToolbar from '#lib/components/ManagerToolbar.svelte';
@@ -23,8 +24,9 @@
   </div>
 {/if}
 {#if mobile}
+  <CallInterpreterButton variant="home" />
   <WorkspacePane />
-  <div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar /></div>
+  <div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar home /></div>
 {:else}
   {@const view = rotationView()}
   <ManagerDraft>

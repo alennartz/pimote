@@ -4,34 +4,33 @@
 // subscribes it to pimote WS voice events (call_ready / call_ended /
 // call_status).
 
-import type { PimoteCommand, PimoteEvent } from '@pimote/shared';
+import type { PimoteEvent } from '@pimote/shared';
 import type { VoiceCallSeams } from './voice-call.svelte.js';
 import { VoiceCallStore } from './voice-call.svelte.js';
 import { connection } from './connection.svelte.js';
 import { abortSession } from './session-registry.svelte.js';
 
-// Forward-declared so the seams factory can nudge the store to `connected`
-// on WebRTC ICE-connected (Step 7 plan shortcut).
-let storeRef: VoiceCallStore | null = null;
-
 // The browser seams pull in WebRTC, audio, and signalling code most sessions
 // never use. Load them behind a dynamic import; the forwarding seams keep the
 // store instance, its reactive state, and every consumer unchanged.
-let realSeams: VoiceCallSeams | null = null;
-let seamsLoading: Promise<VoiceCallSeams> | null = null;
+type MediaSeams = Omit<VoiceCallSeams, 'sendCommand'>;
+let realSeams: MediaSeams | null = null;
+let seamsLoading: Promise<MediaSeams> | null = null;
 
-function ensureSeams(): Promise<VoiceCallSeams> {
+function ensureSeams(): Promise<MediaSeams> {
   if (realSeams) {
     return Promise.resolve(realSeams);
   }
   seamsLoading ??= import('./voice-call-seams.js')
     .then((module) => {
       const seams = module.createBrowserVoiceCallSeams({
-        connection,
-        getSessionId: () => storeRef?.state.sessionId ?? null,
-        onPeerReady: (sessionId: string) => {
-          storeRef?.handleServerEvent({ type: 'call_ready', sessionId });
+        onPeerReady() {
+          const { sessionId } = voiceCallStore.state;
+          if (sessionId) {
+            voiceCallStore.handleServerEvent({ type: 'call_ready', sessionId });
+          }
         },
+        onPeerFailure: () => void voiceCallStore.mediaFailed(),
       });
       realSeams = seams;
       return seams;
@@ -51,11 +50,8 @@ if (typeof window !== 'undefined') {
 }
 
 const voiceSeams: VoiceCallSeams = {
-  async sendCommand(cmd: PimoteCommand) {
-    return (await ensureSeams()).sendCommand(cmd);
-  },
-  // createPeerConnection and openSignaling only run inside a call flow whose
-  // sendCommand already resolved, so the module is loaded by then.
+  sendCommand: (cmd) => connection.send(cmd),
+  // getUserMedia loads the browser adapter before peer setup.
   createPeerConnection: () => {
     if (!realSeams) {
       throw new Error('voice_seams_not_loaded');
@@ -73,7 +69,8 @@ const voiceSeams: VoiceCallSeams = {
   now: () => realSeams?.now?.() ?? Date.now(),
 };
 
-export const voiceCallStore: VoiceCallStore = (storeRef = new VoiceCallStore({ ...voiceSeams, abortSession }));
+export const voiceCallStore = new VoiceCallStore({ ...voiceSeams, abortSession });
+connection.onDisconnect(() => voiceCallStore.disconnect());
 
 /** Inbound peer audio level (0..1) for the calling-mode pulse animation.
  *  Returns 0 when no analyser is attached. */

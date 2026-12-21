@@ -112,7 +112,7 @@ const pimote: Array<Section> = [
         type: 'modelRef',
         key: 'defaultInterpreterModel',
         label: 'Interpreter model',
-        hint: 'Voice interpreter for new sessions. Accepts provider/model:level.',
+        hint: 'Used only for the Voice Interpreter. Direct calls keep the session model. Accepts provider/model:level.',
         placeholder: 'Automatic',
       },
       text('voice.speechmuxSignalUrl', 'Signalling URL', 'Public WebSocket endpoint for voice calls.', 'wss://…'),

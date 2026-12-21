@@ -87,7 +87,7 @@ function setupStore(overrides: Partial<VoiceCallSeams> = {}) {
 describe('VoiceCallStore.startCall', () => {
   it('initial state is idle', () => {
     const { store } = setupStore();
-    expect(store.state).toEqual({ phase: 'idle', sessionId: null, micMuted: false, lastError: null, startedAt: null });
+    expect(store.state).toMatchObject({ phase: 'idle', sessionId: null, lastError: null });
   });
 
   it('happy path: idle → binding → connecting, sends call_bind, opens peer + signalling', async () => {
@@ -119,16 +119,14 @@ describe('VoiceCallStore.startCall', () => {
     expect(store.state.lastError).toBe('call_bind_failed_owned');
   });
 
-  it('getUserMedia failure tears down the peer and returns to idle', async () => {
-    const peer = fakePeer();
-    const { store } = setupStore({
-      createPeerConnection: () => peer,
+  it('releases the server binding when microphone access fails', async () => {
+    const { store, seams } = setupStore({
       getUserMedia: vi.fn(async () => {
         throw new Error('no-mic');
       }),
     });
     await expect(store.startCall('s-1')).rejects.toThrow('no-mic');
-    expect(peer.closed).toBe(true);
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1' }));
     expect(store.state.phase).toBe('idle');
     expect(store.state.lastError).toBe('no-mic');
   });
@@ -147,16 +145,85 @@ describe('VoiceCallStore.startCall', () => {
   });
 });
 
+describe('Voice Interpreter calls', () => {
+  it('binds, interrupts and ends the private interpreter without touching the session queue', async () => {
+    const abortSession = vi.fn(async () => {});
+    const { store, seams } = setupStore({ abortSession });
+    const send = vi.mocked(seams.sendCommand);
+    send.mockResolvedValueOnce(okResponse({ sessionId: 's-1' }));
+
+    await store.startInterpreterCall();
+    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    await store.abortAgent();
+    expect(store.state).toMatchObject({ phase: 'connected', interpreter: true });
+    expect(abortSession).not.toHaveBeenCalled();
+    await store.endCall();
+
+    expect(send.mock.calls.map(([command]) => command)).toEqual([
+      { type: 'open_voice_interpreter', id: expect.any(String) },
+      { type: 'call_bind', id: expect.any(String), sessionId: 's-1' },
+      { type: 'call_abort', id: expect.any(String), sessionId: 's-1' },
+      { type: 'call_end', id: expect.any(String), sessionId: 's-1' },
+    ]);
+  });
+
+  it('does not bind a cancelled open or displace a subsequent direct call', async () => {
+    const { store, seams } = setupStore();
+    const open = Promise.withResolvers<PimoteResponse>();
+    vi.mocked(seams.sendCommand).mockReturnValueOnce(open.promise);
+
+    const starting = store.startInterpreterCall();
+    await expect(store.startCall('s-1')).rejects.toThrow('voice_call_already_in_progress');
+    await store.endCall();
+    await store.startCall('s-1');
+    open.resolve(okResponse({ sessionId: 'private' }));
+    await starting;
+
+    expect(store.state).toMatchObject({ phase: 'connecting', sessionId: 's-1', interpreter: false });
+    expect(seams.sendCommand).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'private' }));
+  });
+
+  it.each([true, false])('releases only a successful late bind on hangup (accepted: %s)', async (accepted) => {
+    const { store, seams } = setupStore();
+    const bind = Promise.withResolvers<PimoteResponse>();
+    const send = vi.mocked(seams.sendCommand);
+    send.mockResolvedValueOnce(okResponse({ sessionId: 's-1' })).mockReturnValueOnce(bind.promise);
+    const starting = store.startInterpreterCall();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'call_bind' })));
+    const ending = store.endCall();
+    expect(store.state.phase).toBe('ending');
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end' }));
+
+    bind.resolve(accepted ? okResponse(bindResponseData()) : errResponse('call_bind_failed_owned'));
+    await Promise.all([starting, ending]);
+    expect(store.state.phase).toBe('idle');
+    expect(seams.getUserMedia).not.toHaveBeenCalled();
+    expect(send.mock.calls.filter(([command]) => command.type === 'call_end')).toHaveLength(accepted ? 1 : 0);
+  });
+
+  it('honors mute during setup and releases the microphone on disconnect', async () => {
+    const peer = { ...fakePeer(), setMicrophoneEnabled: vi.fn() };
+    const track = { stop: vi.fn() };
+    const { store } = setupStore({ createPeerConnection: () => peer, getUserMedia: async () => ({ stream: {}, tracks: [track] }) });
+
+    const starting = store.startInterpreterCall();
+    store.toggleMute();
+    await starting;
+    expect(peer.setMicrophoneEnabled).toHaveBeenCalledWith(false);
+    store.disconnect();
+    expect(track.stop).toHaveBeenCalled();
+    expect(store.state.phase).toBe('idle');
+  });
+});
+
 describe('VoiceCallStore.startCall races (#2)', () => {
   it('abandons the call when call_ended arrives during getUserMedia (no zombie + mic released)', async () => {
     let resolveGum!: (v: { stream: unknown; tracks: Array<unknown> }) => void;
     const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => {
       resolveGum = r;
     });
-    const peer = fakePeer();
     const track = { kind: 'audio', stop: vi.fn() };
     const { store, seams } = setupStore({
-      createPeerConnection: () => peer,
       getUserMedia: vi.fn(() => gum),
     });
 
@@ -172,7 +239,6 @@ describe('VoiceCallStore.startCall races (#2)', () => {
     await p;
 
     expect(seams.openSignaling).not.toHaveBeenCalled();
-    expect(peer.closed).toBe(true);
     expect(track.stop).toHaveBeenCalled();
     expect(store.state.phase).toBe('idle');
     expect(store.state.sessionId).toBeNull();

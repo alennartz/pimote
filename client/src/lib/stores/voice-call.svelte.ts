@@ -16,6 +16,27 @@ function isStoppable(value: unknown): value is { stop: () => void } {
   return typeof value === 'object' && value !== null && 'stop' in value && typeof value.stop === 'function';
 }
 
+function stopTracks(tracks: Array<unknown>): void {
+  for (const track of tracks) {
+    if (!isStoppable(track)) {
+      continue;
+    }
+    try {
+      track.stop();
+    } catch {
+      // Continue releasing other tracks.
+    }
+  }
+}
+
+function interpreterSessionId(response: PimoteResponse<unknown>): string {
+  const { data } = response;
+  if (!response.success || typeof data !== 'object' || !data || !('sessionId' in data) || typeof data.sessionId !== 'string' || !data.sessionId.trim()) {
+    throw new Error(response.error || 'open_voice_interpreter_failed');
+  }
+  return data.sessionId;
+}
+
 function isCallBindResponseData(value: unknown, sessionId: string): value is Omit<CallBindResponse, 'type' | 'id'> {
   return (
     typeof value === 'object' && value !== null && 'sessionId' in value && value.sessionId === sessionId && 'webrtcSignalUrl' in value && typeof value.webrtcSignalUrl === 'string'
@@ -29,6 +50,7 @@ export type VoiceCallPhase = 'idle' | 'binding' | 'connecting' | 'connected' | '
 export interface VoiceCallState {
   phase: VoiceCallPhase;
   sessionId: string | null;
+  interpreter: boolean;
   micMuted: boolean;
   lastError: string | null;
   /** Epoch ms; set when phase first becomes 'connected'; cleared on idle. */
@@ -86,17 +108,14 @@ export interface VoiceCallSeams {
 
 // --- Store --------------------------------------------------------------------
 
-export class VoiceCallStore {
-  // `$state` makes the field reactive in the browser; the rune is a no-op
-  // in the vitest node runtime, so tests can still read the field directly.
-  state: VoiceCallState = $state({
-    phase: 'idle',
-    sessionId: null,
-    micMuted: false,
-    lastError: null,
-    startedAt: null,
-  });
+function idleState(lastError: string | null = null): VoiceCallState {
+  return { phase: 'idle', sessionId: null, interpreter: false, micMuted: false, lastError, startedAt: null };
+}
 
+export class VoiceCallStore {
+  state: VoiceCallState = $state(idleState());
+
+  private binding: Promise<PimoteResponse<unknown>> | null = null;
   private peer: VoicePeerConnection | null = null;
   private signaling: VoiceSignalingSocket | null = null;
   /** Monotonic per-call token. Bumped on every startCall, and on endCall /
@@ -110,135 +129,122 @@ export class VoiceCallStore {
 
   constructor(private readonly seams: VoiceCallSeams) {}
 
-  /**
-   * Send call_bind, open WebRTC peer, start signalling. Moves the store
-   * through `binding` → `connecting`. The `connected` phase is entered when
-   * the server emits CallReadyEvent (handed to `handleServerEvent`).
-   */
-  async startCall(sessionId: string): Promise<void> {
-    voiceTrace('voice_call', 'startCall', { data: { sessionId, prevPhase: this.state.phase } });
+  startCall(sessionId: string): Promise<void> {
+    return this.start(sessionId);
+  }
+
+  startInterpreterCall(): Promise<void> {
+    return this.start(null);
+  }
+
+  private async start(target: string | null): Promise<void> {
+    voiceTrace('voice_call', 'startCall', { data: { sessionId: target, prevPhase: this.state.phase } });
     if (this.state.phase !== 'idle') {
       throw new Error('voice_call_already_in_progress');
     }
 
     const gen = ++this.callGen;
-    this.state = { phase: 'binding', sessionId, micMuted: false, lastError: null, startedAt: null };
-
-    let response: PimoteResponse<unknown>;
+    this.state = { ...idleState(), phase: 'binding', sessionId: target, interpreter: target === null };
+    let bound = false;
     try {
-      response = await this.seams.sendCommand({
-        type: 'call_bind',
-        id: crypto.randomUUID(),
-        sessionId,
-      });
-    } catch (error) {
-      // Only clobber state to idle if we are still the current call — a
-      // call_ended/endCall during the await already set the correct state.
-      if (gen === this.callGen) {
-        this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: errorMessage(error), startedAt: null };
+      const sessionId = target ?? interpreterSessionId(await this.seams.sendCommand({ type: 'open_voice_interpreter', id: crypto.randomUUID() }));
+      if (gen !== this.callGen) {
+        return;
       }
-      throw error;
-    }
-    // Superseded during the bind await — abandon without touching state.
-    if (gen !== this.callGen) {
-      return;
-    }
+      this.state.sessionId = sessionId;
 
-    if (!response.success || !isCallBindResponseData(response.data, sessionId)) {
-      this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: response.error ?? 'call_bind_failed', startedAt: null };
-      throw new Error(response.error ?? 'call_bind_failed');
-    }
-
-    const { webrtcSignalUrl } = response.data;
-
-    // Build peer + mic in locals and commit to this.* only AFTER the post-await
-    // generation check, so a superseded call never installs its resources over
-    // a newer call (getUserMedia can block for seconds on the mic prompt).
-    let peer: VoicePeerConnection | null = null;
-    let stream: unknown;
-    let tracks: Array<unknown>;
-    try {
-      peer = this.seams.createPeerConnection();
-      ({ stream, tracks } = await this.seams.getUserMedia());
-    } catch (error) {
-      // Close the local peer ourselves — it isn't committed to this.peer yet,
-      // so teardown() wouldn't reach it.
-      try {
-        peer?.close();
-      } catch {
-        /* ignore */
+      this.binding = this.seams.sendCommand({ type: 'call_bind', id: crypto.randomUUID(), sessionId });
+      const response = await this.binding;
+      if (gen !== this.callGen) {
+        return;
       }
-      if (gen === this.callGen) {
-        this.teardown();
-        this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: errorMessage(error), startedAt: null };
+      this.binding = null;
+      bound = response.success;
+      if (!bound || !isCallBindResponseData(response.data, sessionId)) {
+        throw new Error(response.error || 'call_bind_failed');
       }
-      throw error;
-    }
 
-    if (gen !== this.callGen) {
-      // Superseded during getUserMedia — abandon the resources we just built
-      // (the current call, if any, owns its own peer/tracks).
+      const { stream, tracks } = await this.seams.getUserMedia();
+      if (gen !== this.callGen) {
+        // A microphone prompt can outlive the call that requested it.
+        stopTracks(tracks);
+        return;
+      }
+      this.localTracks = tracks;
+      this.peer = this.seams.createPeerConnection();
       for (const track of tracks) {
-        if (!isStoppable(track)) {
-          continue;
-        }
-        try {
-          track.stop();
-        } catch {
-          /* ignore */
-        }
+        this.peer.addTrack(track, stream);
       }
-      try {
-        peer?.close();
-      } catch {
-        /* ignore */
+      if (this.state.micMuted) {
+        this.peer.setMicrophoneEnabled?.(false);
       }
-      return;
-    }
-    // peer is non-null once getUserMedia resolved (createPeerConnection ran).
-    if (!peer) {
-      return;
-    }
-
-    this.peer = peer;
-    this.localTracks = tracks;
-    try {
-      for (const track of tracks) {
-        peer.addTrack(track, stream);
+      this.signaling = this.seams.openSignaling(response.data.webrtcSignalUrl);
+      if (this.state.phase === 'binding') {
+        this.state.phase = 'connecting';
       }
-      this.signaling = this.seams.openSignaling(webrtcSignalUrl);
+      await this.signaling.opened;
     } catch (error) {
-      this.teardown();
-      this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: errorMessage(error), startedAt: null };
+      if (gen !== this.callGen) {
+        return;
+      }
+      const failure = error instanceof DOMException && error.name === 'NotAllowedError' ? 'microphone_denied' : errorMessage(error);
+      if (bound) {
+        await this.releaseCall(failure);
+      } else {
+        this.finish(failure);
+      }
       throw error;
-    }
-
-    // Guard the final transition: only advance binding → connecting. If a server
-    // call_ready raced in during the awaits it already moved us to 'connected'
-    // (with startedAt) — don't regress the phase or wipe startedAt.
-    if (this.state.phase === 'binding') {
-      this.state = { ...this.state, phase: 'connecting' };
     }
   }
 
-  /** Send call_end and tear down. */
-  async endCall(): Promise<void> {
-    const sessionId = this.state.sessionId;
-    voiceTrace('voice_call', 'endCall', { data: { sessionId, prevPhase: this.state.phase } });
-    if (!sessionId || this.state.phase === 'idle') {
+  endCall(): Promise<void> {
+    return this.releaseCall(null);
+  }
+
+  private async releaseCall(error: string | null): Promise<void> {
+    const { sessionId, phase } = this.state;
+    if (phase === 'idle' || phase === 'ending') {
       return;
     }
-    // Supersede any in-flight startCall so it abandons instead of resuming.
-    this.callGen++;
-    this.state = { ...this.state, phase: 'ending' };
+    voiceTrace('voice_call', 'endCall', { data: { sessionId, prevPhase: phase } });
+    const gen = ++this.callGen;
+    this.state.phase = 'ending';
+    this.state.lastError = error;
+    this.teardown();
 
     try {
-      await this.seams.sendCommand({ type: 'call_end', id: crypto.randomUUID(), sessionId });
+      // An unqualified call_end could hang up someone else's call. Wait for
+      // admission and block redial until the old binding is released.
+      if (this.binding && !(await this.binding).success) {
+        return;
+      }
+      if (sessionId && gen === this.callGen) {
+        await this.seams.sendCommand({ type: 'call_end', id: crypto.randomUUID(), sessionId });
+      }
     } catch {
-      // Fall through to local teardown even if the end command fails.
+      // Disconnect also releases the server-side holder.
+    } finally {
+      if (gen === this.callGen) {
+        this.finish(error);
+      }
     }
+  }
+
+  mediaFailed(): Promise<void> {
+    return this.releaseCall('call_media_failed');
+  }
+
+  disconnect(): void {
+    if (this.state.phase !== 'idle') {
+      this.finish('voice_disconnected');
+    }
+  }
+
+  private finish(error: string | null): void {
+    this.callGen++;
+    this.binding = null;
     this.teardown();
-    this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: null, startedAt: null };
+    this.state = idleState(error);
   }
 
   /**
@@ -248,23 +254,33 @@ export class VoiceCallStore {
    */
   async abortAgent(): Promise<void> {
     const sessionId = this.state.sessionId;
-    if (!sessionId || this.state.phase === 'idle') {
+    if (!sessionId || this.state.phase === 'idle' || this.state.phase === 'ending' || this.binding) {
       return;
     }
+    const gen = this.callGen;
+    this.state.lastError = null;
     voiceTrace('voice_call', 'abortAgent', { data: { sessionId, phase: this.state.phase } });
     try {
-      if (this.seams.abortSession) {
+      if (this.state.interpreter) {
+        const response = await this.seams.sendCommand({ type: 'call_abort', id: crypto.randomUUID(), sessionId });
+        if (!response.success) {
+          throw new Error(response.error || 'call_abort_failed');
+        }
+      } else if (this.seams.abortSession) {
         await this.seams.abortSession(sessionId);
       } else {
         await this.seams.sendCommand({ type: 'abort', id: crypto.randomUUID(), sessionId });
       }
     } catch (error) {
+      if (gen === this.callGen) {
+        this.state.lastError = 'call_abort_failed';
+      }
       voiceTrace('voice_call', 'abortAgent_failed', { level: 'warn', data: { err: String(error) } });
     }
   }
 
   toggleMute(): void {
-    if (this.state.phase === 'idle') {
+    if (this.state.phase === 'idle' || this.state.phase === 'ending') {
       return;
     }
     const nextMuted = !this.state.micMuted;
@@ -276,57 +292,26 @@ export class VoiceCallStore {
   /** Handles call_ready / call_ended / call_status events from the pimote WS. */
   handleServerEvent(event: CallReadyEvent | CallEndedEvent | CallStatusEvent): void {
     voiceTrace('voice_call', `serverEvent:${event.type}`, { data: { sessionId: event.sessionId, prevPhase: this.state.phase } });
-    if (event.type === 'call_ready') {
-      if (event.sessionId !== this.state.sessionId) {
-        return;
-      }
-      const startedAt = this.state.startedAt ?? (this.seams.now ? this.seams.now() : Date.now());
-      this.state = { ...this.state, phase: 'connected', startedAt };
+    if (event.sessionId !== this.state.sessionId) {
       return;
     }
     if (event.type === 'call_ended') {
-      if (event.sessionId !== this.state.sessionId) {
-        return;
-      }
-      // Supersede any in-flight startCall so it abandons instead of resuming.
-      this.callGen++;
-      this.teardown();
-      this.state = {
-        phase: 'idle',
-        sessionId: null,
-        micMuted: false,
-        lastError: event.reason === 'error' ? 'call_ended_error' : null,
-        startedAt: null,
-      };
+      this.finish(this.state.lastError ?? (event.reason === 'error' ? 'call_ended_error' : event.reason === 'displaced' ? 'call_displaced' : null));
       return;
     }
-    if (event.type === 'call_status') {
-      if (event.sessionId !== this.state.sessionId) {
-        return;
-      }
-      // Advisory only — do not override `connected` / `idle` phases.
-      if (event.status === 'ringing' && this.state.phase === 'binding') {
-        this.state = { ...this.state, phase: 'connecting' };
-      }
+    if (this.state.phase === 'ending') {
       return;
+    }
+    if (event.type === 'call_ready') {
+      this.state.startedAt ??= this.seams.now?.() ?? Date.now();
+      this.state.phase = 'connected';
+    } else if (event.status === 'ringing' && this.state.phase === 'binding') {
+      this.state.phase = 'connecting';
     }
   }
 
   private teardown(): void {
-    // Stop local tracks FIRST so the mic is released even if peer.close() or
-    // signaling.close() throws. Browsers keep MediaStreamTracks live past
-    // RTCPeerConnection.close() — you have to call .stop() explicitly or the
-    // mic indicator stays lit and the track keeps capturing.
-    for (const track of this.localTracks) {
-      if (!isStoppable(track)) {
-        continue;
-      }
-      try {
-        track.stop();
-      } catch {
-        /* ignore */
-      }
-    }
+    stopTracks(this.localTracks);
     this.localTracks = [];
     this.peer?.close();
     this.signaling?.close();

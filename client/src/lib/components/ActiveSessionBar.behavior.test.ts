@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
-import type { RotationRow, RotationSnapshot } from '@pimote/shared';
+import type { PimoteResponse, RotationRow, RotationSnapshot } from '@pimote/shared';
 import { desktopPanes } from '#lib/desktop-panes.svelte.js';
 import { appsStore } from '#lib/stores/apps-store.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
@@ -12,6 +12,7 @@ import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
 import RotationRail from './RotationRail.svelte';
+import VoiceCallBar from './VoiceCallBar.svelte';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
 import SessionRotationControls from './SessionRotationControls.svelte';
 
@@ -103,6 +104,27 @@ afterEach(async () => {
 });
 
 describe('session rotation', () => {
+  it.each([true, false])('can call the interpreter from Home without any sessions and cancel from the global bar (mobile: %s)', async (isMobile) => {
+    mobile.mockReturnValue(isMobile);
+    vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
+    await render((await import('../../routes/+page.svelte')).default);
+    await render(VoiceCallBar);
+    const open = Promise.withResolvers<PimoteResponse>();
+    vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'open_voice_interpreter' ? open.promise : { id: 'test', success: true }));
+
+    await click('Call Voice Interpreter');
+    expect(document.querySelector('[aria-label="Voice call"]')?.textContent).toContain('Voice Interpreter');
+    await click('Mute microphone');
+    expect(button('Unmute microphone')).toBeDefined();
+    await click('Hang up');
+    open.resolve({ id: 'test', success: true, data: { sessionId: 'private' } });
+    await tick();
+    expect(button('Call Voice Interpreter')).toBeDefined();
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_voice_interpreter' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'private' }));
+    expect(sessionRegistry.viewedSessionId).toBeNull();
+  });
+
   it('previews the next unparked draft when reviews are cleared', async () => {
     add('Busy', 'working', 4);
     add('Later', 'draft', 30, { park: { kind: 'manual' } });
