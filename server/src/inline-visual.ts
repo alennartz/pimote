@@ -40,6 +40,9 @@ export const inlineVisualExtension: ExtensionFactory = (pi) => {
     label: 'Show inline visual',
     exposure: 'model-only',
     promptSnippet: 'Show a native chart or metric cards directly in chat.',
+    promptGuidelines: [
+      'Before explaining architecture or workflows, drawing diagrams, comparing data, offering interactive choices or using pimote_render, read markdown.md in <pimote-docs> and use Pimote’s native chat formats.',
+    ],
     description:
       'Snapshot one native visual from either items or source, never both. By default it appears at the tool call. With embed:true, put the returned JSON in a chart fence in your answer instead. The transcript saves the selected data in row order, not a live file link.',
     parameters: toolObject({

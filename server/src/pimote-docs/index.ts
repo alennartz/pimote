@@ -11,6 +11,11 @@ const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 /** Shipped documentation files, relative to the package root, with the task each one serves. */
 export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> = [
   {
+    path: 'docs/shipped/markdown.md',
+    purpose:
+      'Use `mermaid` fences for chat diagrams, not ASCII art. Also: chart, metrics, timeline, map, diff, latex, images, file links and `interactive` choices, rankings and what-ifs.',
+  },
+  {
     path: 'packages/sdk/docs/authoring.md',
     purpose: 'Pimote extension host and factory contract: where modules load, package manifests, registrations, reload, and diagnostics.',
   },
@@ -61,11 +66,6 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   {
     path: 'docs/shipped/themes.md',
     purpose: 'Theme files, catalog precedence, defaults, profile overrides, and PWA Appearance behavior.',
-  },
-  {
-    path: 'docs/shipped/markdown.md',
-    purpose:
-      'Read for chat Markdown: chart, metrics, timeline, map, Mermaid, diff, LaTeX, images, file links. Interactive choices and what-ifs: pick, order, group, check, input, range, splice, reply.',
   },
   {
     path: 'docs/shipped/delivery.md',
