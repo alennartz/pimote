@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { browserSockets } from '../browser/sockets.js';
 import type { WsHandler } from '../ws-handler.js';
 import { handleImageHttpRoute } from '../image-http.js';
+import { handleAttachmentHttpRoute } from '../server-attachments.js';
 import { persistImageRef, registerImage } from '../image-registry.js';
 import { InMemoryStaticHostRegistry } from '../static-host/registry.js';
 import { serveStaticHostRoute } from '../static-host/http-handler.js';
@@ -178,6 +179,30 @@ it('stops reading at the owner when the viewer abandons a download', async () =>
   const response = await fetch(url + surfaceUrl(owner, 'href', '/d/large'));
   await response.body!.cancel();
   await closed.promise;
+});
+
+it('streams attachments to the session owner through relays without forwarding browser credentials', async () => {
+  const cache = await temporaryFolder();
+  vi.stubEnv('XDG_CACHE_HOME', cache);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const seen = vi.fn();
+  const { owner, url } = await chain((req, res) => {
+    seen(req.headers.authorization, req.headers.cookie);
+    return handleAttachmentHttpRoute(req, res, owner);
+  });
+  const query = new URLSearchParams({ name: 'many bytes.zip', sessionId: qualifyId(owner, 'session') });
+  const body = Buffer.alloc(1024 * 1024, 0xb4);
+  const headers = { 'content-type': 'application/octet-stream', origin: url, cookie: 'private=value', authorization: 'Bearer private' };
+  const upload = await fetch(`${url}/api/attachments?${query}`, { method: 'POST', headers, body });
+  expect(upload.status).toBe(201);
+  const { path } = (await upload.json()) as { path: string };
+  expect(path.endsWith('/many bytes.zip')).toBe(true);
+  expect((await readFile(path)).equals(body)).toBe(true);
+  query.set('sessionId', qualifyId(randomUUID(), 'session'));
+  expect((await fetch(`${url}/api/attachments?${query}`, { method: 'POST', headers })).status).toBe(503);
+  expect(seen).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 });
 
 it('sends staged images to their owner and retrieves transcript, recalled and file images there', async () => {

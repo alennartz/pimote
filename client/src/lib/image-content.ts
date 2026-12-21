@@ -33,9 +33,12 @@ export function imageFromToolData(value: unknown): PimoteImageContent | undefine
   return { data: candidate.data, mimeType: candidate.mimeType };
 }
 
-export function imageContentBlocksFromDataUrls(dataUrls: ReadonlyArray<string>): Array<PimoteMessageContent> {
-  return dataUrls.flatMap((dataUrl): Array<PimoteMessageContent> => {
-    const image = imageFromDataUrl(dataUrl);
+export function optimisticImageBlocks(sources: ReadonlyArray<string>): Array<PimoteMessageContent> {
+  return sources.flatMap((source): Array<PimoteMessageContent> => {
+    if (/^\/i\/[a-f0-9]{64}$/.test(source)) {
+      return [{ type: 'image', image: { url: source, mimeType: 'image/*' } }];
+    }
+    const image = imageFromDataUrl(source);
     if (!image?.data) {
       return [];
     }

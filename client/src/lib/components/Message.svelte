@@ -2,6 +2,8 @@
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
   import { isEmbeddedVisual } from '@pimote/shared';
   import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import AttachmentChip from './AttachmentChip.svelte';
+  import { splitAttachments } from '@pimote/shared';
   import { decodeReply } from '#lib/rich/interactive/replies.js';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import TextBlock from './TextBlock.svelte';
@@ -217,7 +219,8 @@
     return { name: match[1], body: match[2], after: match[3].trim() };
   }
 
-  const userReply = $derived(message.role === 'user' ? decodeReply(getUserText(message)) : undefined);
+  const attached = $derived(message.role === 'user' ? splitAttachments(getUserText(message)) : undefined);
+  const userReply = $derived(attached ? decodeReply(attached.text) : undefined);
   const incoming = $derived(readSessionMessage(message));
   let userText = $derived(incoming?.text ?? userReply?.text ?? getUserText(message));
   type CustomRow = PimoteSubagentPresentation | { label: string; text: string };
@@ -367,6 +370,13 @@
       {:else if userText}
         <div class="user-body">
           <div class="user-text">{userText}</div>
+        </div>
+      {/if}
+      {#if attached?.files.length}
+        <div class="message-images">
+          {#each attached.files as file, index (index)}
+            <AttachmentChip {file} />
+          {/each}
         </div>
       {/if}
       {#if userImages.length > 0}

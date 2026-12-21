@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { request } from 'node:http';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
 import type { DownloadManager } from './file-download/manager.js';
 
@@ -285,6 +288,73 @@ describe('createServer — app name branding', () => {
 
     const spaFallback = await (await fetch(`${base}/some/client/route`)).text();
     expect(spaFallback).toContain('<meta name="application-name" content="Desk Pi" />');
+  });
+
+  describe('composer attachments', () => {
+    const headers = { 'content-type': 'application/octet-stream' };
+    let cache: string;
+
+    beforeEach(() => {
+      cache = mkdtempSync(join(tmpdir(), 'pimote-attachment-'));
+      vi.stubEnv('XDG_CACHE_HOME', cache);
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      rmSync(cache, { recursive: true, force: true });
+    });
+
+    it('writes private, distinct agent-readable files and never serves an upload URL', async () => {
+      const base = await startWith({});
+      const url = new URL('/api/attachments', base);
+      url.searchParams.set('name', String.raw`../../private\June notes.tar.gz`);
+      const upload = async (body: Buffer) => {
+        const response = await fetch(url, { method: 'POST', headers: { ...headers, origin: base }, body });
+        expect(response.status).toBe(201);
+        const { path } = (await response.json()) as { path: string };
+        expect(dirname(dirname(path))).toBe(join(cache, 'pimote', 'attachments'));
+        expect(basename(path)).toBe('June notes.tar.gz');
+        expect((await stat(dirname(path))).mode & 0o777).toBe(0o700);
+        expect((await stat(path)).mode & 0o777).toBe(0o600);
+        return path;
+      };
+      const bytes = Buffer.from([0, 128, 255]);
+      const first = await upload(bytes);
+      url.searchParams.set('sessionId', randomUUID());
+      const second = await upload(Buffer.alloc(0));
+      expect(second).not.toBe(first);
+      expect(await readFile(first)).toEqual(bytes);
+      expect(await readFile(second)).toHaveLength(0);
+      expect((await fetch(url)).status).toBe(405);
+    });
+
+    it('rejects cross-origin, mistyped, invalid, oversized and unroutable uploads before writing', async () => {
+      const base = await startWith({});
+      const url = `${base}/api/attachments?name=test.bin`;
+      const upload = { method: 'POST', headers, body: 'abc' };
+      expect((await fetch(url, { ...upload, headers: { ...headers, origin: 'https://other.test' } })).status).toBe(403);
+      expect((await fetch(url, { ...upload, headers: {} })).status).toBe(415);
+      expect((await fetch(`${base}/api/attachments?name=..`, upload)).status).toBe(400);
+      expect((await fetch(`${url}&sessionId=${randomUUID()}~session`, upload)).status).toBe(503);
+      const oversized = request(url, { method: 'POST', headers: { ...headers, 'content-length': 100 * 1024 * 1024 + 1 } });
+      oversized.flushHeaders();
+      const [response] = await once(oversized, 'response');
+      response.resume();
+      expect(response.statusCode).toBe(413);
+      oversized.destroy();
+      expect(await readdir(cache)).toEqual([]);
+    });
+
+    it('removes partial files after an interrupted stream', async () => {
+      const base = await startWith({});
+      const dir = join(cache, 'pimote', 'attachments');
+      const upload = request(`${base}/api/attachments?name=incomplete.bin`, { method: 'POST', headers });
+      upload.on('error', () => {});
+      upload.write('part');
+      await vi.waitFor(async () => expect(await readdir(dir)).toHaveLength(1));
+      upload.destroy();
+      await vi.waitFor(async () => expect(await readdir(dir)).toEqual([]));
+    });
   });
 
   it('reads inline images from disk without serving non-image files or caching stale bytes', async () => {

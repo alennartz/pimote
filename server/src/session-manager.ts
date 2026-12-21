@@ -30,6 +30,7 @@ import type {
 import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
+import { attachmentPreview } from '../../shared/dist/index.js';
 import { createSessionDoneExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
 import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
@@ -1896,12 +1897,12 @@ export class PimoteSessionManager {
       }
       const { content } = msg;
       if (typeof content === 'string') {
-        return content.slice(0, 100);
+        return attachmentPreview(content).slice(0, 100);
       }
       if (Array.isArray(content)) {
         for (const c of content) {
           if (c.type === 'text') {
-            return c.text.slice(0, 100);
+            return attachmentPreview(c.text).slice(0, 100);
           }
         }
       }

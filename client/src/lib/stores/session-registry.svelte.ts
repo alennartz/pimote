@@ -55,10 +55,11 @@ import type {
   ToolResultUsageIndex,
 } from '@pimote/shared';
 
-import { isPimoteCommandEnvelope, summarizeAssistantRowUsage } from '@pimote/shared';
+import { attachmentPreview, isPimoteCommandEnvelope, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
-import { imageContentBlocksFromDataUrls } from '../image-content.js';
+import { DraftFiles } from '../draft-files.svelte.js';
+import { optimisticImageBlocks } from '../image-content.js';
 import { commandStore } from './command-store.svelte.js';
 import { setEditorText } from './input-bar.svelte.js';
 import { panelStore } from './panel-store.svelte.js';
@@ -887,6 +888,7 @@ export interface PerSessionState {
   submittedDoneRevision?: string;
   /** Recalled uploads and locally staged images kept while reviewing changes. */
   chatDraftImages?: ReadonlyArray<string>;
+  draftFiles: DraftFiles;
   chat?: SessionChatSnapshot;
   pendingSteeringMessages: Array<string>;
   lastBotActivityTimestamp: string | null;
@@ -1005,7 +1007,8 @@ export class SessionRegistry {
       this.viewNavigator?.followsSelection?.() !== false &&
       !this.getSelectedSubagentPath(id) &&
       this.viewed?.draftText === (parkedDraft ?? '') &&
-      !this.viewed.chatDraftImages?.length
+      !this.viewed.chatDraftImages?.length &&
+      !this.viewed.draftFiles.items.length
     );
   }
 
@@ -1534,6 +1537,7 @@ export class SessionRegistry {
       contextUsage: null,
       lifetimeCostUsd: null,
       draftText: '',
+      draftFiles: new DraftFiles(),
       pendingSteeringMessages: [],
       lastBotActivityTimestamp: null,
       optimisticEntries: [],
@@ -1547,7 +1551,7 @@ export class SessionRegistry {
       }
       const textContent = message.content.find((c: PimoteMessageContent) => c.type === 'text');
       if (textContent?.text) {
-        return textContent.text;
+        return attachmentPreview(textContent.text);
       }
     }
     return undefined;
@@ -1565,7 +1569,7 @@ export class SessionRegistry {
     if (text) {
       content.push({ type: 'text', text });
     }
-    content.push(...imageContentBlocksFromDataUrls(images));
+    content.push(...optimisticImageBlocks(images));
 
     const message: PimoteAgentMessage = { role: 'user', content };
     const key = 'msg-' + this._nextMessageKey++;
@@ -1868,6 +1872,7 @@ export class SessionRegistry {
     const ambiguousRebind = current && !current.closed && sameIncarnation && !rebind && current.cwdAwaitingRebind !== undefined && current.cwdAwaitingGeneration === undefined;
     const attachment = current && !rebind ? current : this.createSubagentAttachment(snapshot.sessionId, snapshot);
     attachment.draftText = current?.draftText ?? attachment.draftText;
+    attachment.draftFiles = current?.draftFiles ?? attachment.draftFiles;
     attachment.incarnation = snapshot.incarnation;
     attachment.sessionId = snapshot.childSessionId;
     attachment.viewCursor = snapshot.viewCursor;
@@ -2333,7 +2338,7 @@ export class SessionRegistry {
         if (message.role === 'user' && session.firstMessage === undefined) {
           const textContent = message.content.find((c: PimoteMessageContent) => c.type === 'text');
           if (textContent && textContent.text) {
-            session.firstMessage = textContent.text;
+            session.firstMessage = attachmentPreview(textContent.text);
           }
         }
         // toolResult messages carry the canonical completion data — update toolExecutions
@@ -2451,6 +2456,7 @@ export class SessionRegistry {
           this.clearBashOutputBytes(sessionId);
         }
         rebuilt.draftText = session.draftText;
+        rebuilt.draftFiles = session.draftFiles;
         rebuilt.submittedDoneRevision = session.submittedDoneRevision;
         if (session.chatDraftImages !== undefined) {
           rebuilt.chatDraftImages = session.chatDraftImages;
@@ -3758,6 +3764,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   registerCreatedSession(realId, data, request.workspacePath);
   const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
   if (placeholder) {
+    if (placeholder.draftFiles.items.length) {
+      sessionRegistry.sessions[realId].draftFiles = placeholder.draftFiles;
+    }
     if (placeholder.draftText) {
       sessionRegistry.setDraftText(realId, placeholder.draftText, { notify: false });
     }

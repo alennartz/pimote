@@ -229,7 +229,13 @@ Session cost updates as Pi records usage, even while the conversation is idle. I
 
 Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response or on a subagent row for usage details.
 
-On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach images, search workspace files or choose a slash command. Selecting a file inserts an `@path` at the cursor. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
+On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
+
+**Attach files** selects one or more files from your device. You can also drag files onto the composer or paste them. On phones that support sharing to installed web apps, choose **Share → Pimote** and open the session you want to send them to. Check the draft before sending.
+
+Pasting more than 4,000 characters or 50 lines into a message creates a `pasted.txt` attachment. Select its name to preview it or **Paste inline** to put the text in the message instead. Small pastes and pastes into a command stay inline.
+
+Uploads start when you send. If one fails, retry it or remove it without losing your draft. Files can be up to 100 MiB each. Supported images up to 3 MiB go directly to the model. For other files, the agent gets a path to a temporary copy on the session’s host, outside the workspace. Copies older than seven days are cleaned up on subsequent uploads. Ask the agent to save anything you need to keep.
 
 Expand a tool to read its inputs and results. **Show more** doubles the preview height when space permits. Scroll inside the preview to see the rest. For formatted JSON, Copy preserves the original text.
 

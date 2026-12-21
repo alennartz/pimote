@@ -64,6 +64,7 @@ class RotationStore {
         sessionRegistry.viewedSessionId === sessionId ||
         session.draftText ||
         session.chatDraftImages?.length ||
+        session.draftFiles.items.length ||
         Object.values(session.bashExecutions).some((execution) => execution.status === 'running')
       ) {
         continue;

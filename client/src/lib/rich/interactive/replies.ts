@@ -1,3 +1,4 @@
+import { attachmentPreview, splitAttachments, withAttachments } from '@pimote/shared';
 import type { ChangeQuoteRef } from '@pimote/shared';
 
 export const MAX_QUOTE_LENGTH = 16_384;
@@ -106,7 +107,8 @@ export function decodeReply(message: string) {
 }
 
 export function joinDrafts(drafts: ReadonlyArray<string>) {
-  const parts = drafts.map(decodeReply);
+  const messages = drafts.map(splitAttachments);
+  const parts = messages.map(({ text }) => decodeReply(text));
   const chips = parts.flatMap((part) => part.chips);
   // A recalled message and the current draft can both contain the same quote.
   // Each copy must have its own review link.
@@ -122,10 +124,13 @@ export function joinDrafts(drafts: ReadonlyArray<string>) {
     seen.add(chip.source);
   }
   const text = parts.flatMap((part) => (part.text ? [part.text] : [])).join('\n');
-  return encodeReply(chips, text);
+  return withAttachments(
+    encodeReply(chips, text),
+    messages.flatMap(({ files }) => files),
+  );
 }
 
 export function replyPreview(message: string) {
-  const { chips, text } = decodeReply(message);
+  const { chips, text } = decodeReply(attachmentPreview(message));
   return [...chips.map((chip) => `[${chip.title}]`), text].filter(Boolean).join(' ');
 }

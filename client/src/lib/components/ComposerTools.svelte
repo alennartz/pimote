@@ -4,7 +4,7 @@
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FileText from '@lucide/svelte/icons/file-text';
-  import Image from '@lucide/svelte/icons/image';
+  import Paperclip from '@lucide/svelte/icons/paperclip';
   import Plus from '@lucide/svelte/icons/plus';
   import Slash from '@lucide/svelte/icons/slash';
   import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
@@ -18,14 +18,14 @@
     sessionId,
     commands,
     onopen,
-    onimages,
+    onfiles,
     oninsert,
   }: {
     disabled: boolean;
     sessionId: string;
     commands: CommandInfo[];
     onopen: () => void;
-    onimages: (files: File[]) => void;
+    onfiles: (files: File[]) => void;
     oninsert: (token: string) => void;
   } = $props();
 
@@ -97,9 +97,8 @@
     hidden
     type="file"
     multiple
-    accept="image/*"
     onchange={() => {
-      if (picker.files) onimages(Array.from(picker.files));
+      if (picker.files) onfiles(Array.from(picker.files));
       picker.value = '';
     }}
   />
@@ -178,10 +177,10 @@
               picker.click();
             }}
           >
-            <Image class="text-primary size-[17px]" />Attach image
+            <Paperclip class="text-primary size-[17px]" /><span class="text-left">Attach files<span class="text-muted-foreground block text-xs">From this device</span></span>
           </button>
           <button type="button" data-page="files" onclick={() => navigate('files')}>
-            <FileText class="text-primary size-[17px]" />Add workspace file
+            <FileText class="text-primary size-[17px]" />Reference workspace file
             <kbd aria-hidden="true">@</kbd><ChevronRight class="size-3.5 opacity-70" />
           </button>
           <button type="button" data-page="commands" onclick={() => navigate('commands')}>

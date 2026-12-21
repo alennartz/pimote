@@ -62,8 +62,7 @@ self.addEventListener('message', (event) => {
 
 // --- Web Share Target ---
 // When the OS shares files to Pimote, it POSTs to /_share.
-// We intercept here, stash images in a temporary cache, and either
-// post them to an existing client or redirect so the app picks them up on load.
+// Deliver Files directly to an open window or cache the multipart share until launch.
 
 const SHARE_CACHE = 'pimote-share-target';
 
@@ -191,27 +190,21 @@ self.addEventListener('fetch', (event) => {
 
 async function handleShareTarget(request: Request): Promise<Response> {
   const formData = await request.formData();
-  const files = formData.getAll('images').filter(isFileEntry);
+  // Previously installed manifests still post their files under "images".
+  const files = [...formData.values()].filter(isFileEntry);
+  const app = new URL('/', request.url);
 
   if (files.length === 0) {
-    return Response.redirect('/', 303);
+    return Response.redirect(app, 303);
   }
 
   // Try to post directly to an already-open client
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   if (clients.length > 0) {
-    // Convert files to base64 data URIs in the SW
-    const dataUris: Array<string> = [];
-    for (const file of files) {
-      const buffer = await file.arrayBuffer();
-      const base64 = arrayBufferToBase64(buffer);
-      dataUris.push(`data:${file.type};base64,${base64}`);
-    }
-
     const target = clients.find((c) => c.focused) ?? clients[0];
-    target.postMessage({ type: 'share_images', images: dataUris });
+    target.postMessage({ type: 'share_files', files });
 
-    // The browser can deny focus even after the client receives the image.
+    // The browser can deny focus even after the client receives the files.
     if ('focus' in target) {
       await target.focus().catch(() => undefined);
     }
@@ -219,31 +212,12 @@ async function handleShareTarget(request: Request): Promise<Response> {
     return new Response(null, { status: 204 });
   }
 
-  // No client open — stash in cache and redirect to the app
+  // Concurrent cold starts must not overwrite one another's shares.
   const cache = await caches.open(SHARE_CACHE);
-  const dataUris: Array<string> = [];
-  for (const file of files) {
-    const buffer = await file.arrayBuffer();
-    const base64 = arrayBufferToBase64(buffer);
-    dataUris.push(`data:${file.type};base64,${base64}`);
-  }
-  await cache.put(
-    '/_share/pending',
-    new Response(JSON.stringify(dataUris), {
-      headers: { 'Content-Type': 'application/json' },
-    }),
-  );
-
-  return Response.redirect('/?share=pending', 303);
-}
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  let binary = '';
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
+  const shareId = crypto.randomUUID();
+  await cache.put(`/_share/${shareId}`, new Response(formData));
+  app.searchParams.set('share', shareId);
+  return Response.redirect(app, 303);
 }
 
 // --- Push notifications ---

@@ -19,14 +19,14 @@
     streaming,
     alternate,
     draft,
-    imageCount,
+    attachmentCount,
     onsubmit,
   }: {
     disabled: boolean;
     streaming: boolean;
     alternate?: AlternateDelivery;
     draft: string;
-    imageCount: number;
+    attachmentCount: number;
     onsubmit: (delivery: ChatDelivery) => void;
   } = $props();
 
@@ -183,8 +183,8 @@
             {#if draft.trim()}
               <p class="line-clamp-3 [overflow-wrap:anywhere] whitespace-pre-wrap">{draft.trim()}</p>
             {/if}
-            {#if imageCount}
-              <p>{imageCount} {imageCount === 1 ? 'image' : 'images'} attached</p>
+            {#if attachmentCount}
+              <p>{attachmentCount} {attachmentCount === 1 ? 'attachment' : 'attachments'}</p>
             {/if}
           </div>
           <button

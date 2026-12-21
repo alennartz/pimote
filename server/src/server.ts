@@ -46,6 +46,7 @@ import { createAppIconProxy } from './apps/icon-proxy.js';
 import type { UpdateChecker } from './update-check.js';
 import { resolveUserName } from './user-profiles.js';
 import { handleImageHttpRoute } from './image-http.js';
+import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
 
@@ -432,7 +433,7 @@ export async function createServer(
     console.warn(`[pimote] Could not read client build version from ${clientDir()}/_app/version.json`);
   }
   async function serveAsset(req: http.IncomingMessage, res: http.ServerResponse) {
-    if (await handleImageHttpRoute(req, res)) {
+    if ((await handleAttachmentHttpRoute(req, res, localId)) || (await handleImageHttpRoute(req, res))) {
       return true;
     }
     if (req.method === 'GET' && (req.url?.startsWith('/d/') || req.url?.startsWith('/api/downloads/'))) {

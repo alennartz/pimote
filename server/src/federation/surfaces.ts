@@ -5,6 +5,7 @@ import { json } from 'node:stream/consumers';
 import type { PimoteCommand } from '../../../shared/dist/index.js';
 import { sameOrigin } from '../browser/sockets.js';
 import { getRegisteredImage } from '../image-registry.js';
+import { rejectInvalidAttachment } from '../server-attachments.js';
 import type { Peer } from './config.js';
 import type { Control } from './control.js';
 import { originOf, unqualify } from './identity.js';
@@ -44,7 +45,7 @@ function allowedAsset(asset: string, method: string | undefined): boolean {
   if (method === 'GET' || method === 'HEAD') {
     return IMAGE.test(asset) || asset === '/api/images/file' || /^\/s\/[a-z0-9-]+(?:\/|$)/.test(asset) || (method === 'GET' && /^\/d\/[a-zA-Z0-9_-]+$/.test(asset));
   }
-  return method === 'POST' && asset === '/api/images';
+  return method === 'POST' && (asset === '/api/images' || asset === '/api/attachments');
 }
 
 function reject(res: http.ServerResponse, status: number): true {
@@ -171,6 +172,13 @@ export class Surfaces {
     if (raw.startsWith('/_federation/')) {
       return reject(res, 404);
     }
+    if (req.method === 'POST' && raw.startsWith('/api/attachments?')) {
+      const origin = originOf(new URL(raw, PEER_URL).searchParams.get('sessionId'));
+      if (!origin || origin === this.topology.id) {
+        return false;
+      }
+      return rejectInvalidAttachment(req, res) || this.forwardAsset(req, res, origin, raw);
+    }
     if (!/^\/[sdi]\/~/.test(raw)) {
       return false;
     }
@@ -184,8 +192,12 @@ export class Surfaces {
     if (!allowedAsset(asset, req.method)) {
       return reject(res, 404);
     }
-    const headers = forwardHeaders(req, ['accept-encoding', 'if-none-match']);
-    const upstream = this.request(origin, `${PEER_ASSETS}${asset}${url.search}`, headers, req.method);
+    return this.forwardAsset(req, res, origin, asset + url.search);
+  }
+
+  private forwardAsset(req: http.IncomingMessage, res: http.ServerResponse, origin: string, asset: string): true {
+    const headers = forwardHeaders(req, req.method === 'POST' ? ['content-type', 'content-length'] : ['accept-encoding', 'if-none-match']);
+    const upstream = this.request(origin, PEER_ASSETS + asset, headers, req.method);
     if (!upstream) {
       return reject(res, 503);
     }
@@ -205,7 +217,11 @@ export class Surfaces {
         upstream.destroy();
       }
     });
-    upstream.end();
+    if (req.method === 'POST') {
+      req.pipe(upstream);
+    } else {
+      upstream.end();
+    }
     return true;
   }
 

@@ -5,7 +5,7 @@
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
-  import { consumeSharedImages, editorTextRequest, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
+  import { consumeSharedFiles, consumeSharedImages, editorTextRequest, sharedFilesRequest, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
@@ -18,9 +18,13 @@
   import { parseBangBashCommand } from '#lib/bash-command.js';
   import { uploadImages } from '#lib/image-upload.js';
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '#lib/caret-visual-rows.js';
-  import { MAX_DIFF_QUOTES } from '@pimote/shared';
+  import AttachmentChip from './AttachmentChip.svelte';
+  import type { FileAttachment } from '@pimote/shared';
+  import { MAX_DIFF_QUOTES, splitAttachments, withAttachments } from '@pimote/shared';
   import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
   import { watchQuoteFreshness } from '#lib/change-history/quote-freshness.svelte.js';
+  import { DraftFiles } from '#lib/draft-files.svelte.js';
+  import FileTray from './FileTray.svelte';
   import ComposerTools from './ComposerTools.svelte';
   import ComposerUsage from './ComposerUsage.svelte';
   import CallButton from './CallButton.svelte';
@@ -35,7 +39,8 @@
   let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
   let inputText = $state('');
   let chips = $state.raw<ReplyChip[]>([]);
-  const draftMessage = $derived(encodeReply(chips, inputText));
+  let recalledFiles = $state.raw<FileAttachment[]>([]);
+  const draftMessage = $derived(withAttachments(encodeReply(chips, inputText), recalledFiles));
   const commandWithAnswers = $derived(chips.length > 0 && /^[!/]/.test(inputText.trimStart()));
   let messageTextareaEl: HTMLTextAreaElement | undefined = $state();
   let bashTextareaEl: HTMLTextAreaElement | undefined = $state();
@@ -61,14 +66,19 @@
   const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
+  const files = $derived(conversation?.draftFiles);
+  const attachmentCount = $derived(draftImages.length + recalledFiles.length + (files?.items.length ?? 0));
+  const commandWithFiles = $derived(!!(recalledFiles.length || files?.items.length) && /^[!/]/.test(inputText.trimStart()));
   const quotes = watchQuoteFreshness(
     () => (activeChild ? undefined : conversation?.sessionId),
     () => chips,
   );
-  let submittingQuotes = $state.raw<ReplyChip[]>();
+  let preparingDraft = $state.raw<ReplyChip[]>();
   const missingComment = $derived(chips.some((chip) => chip.diff && !chip.body.trim()));
-  const quoteBlocked = $derived(submittingQuotes === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'fresh'));
-  const hasContent = $derived(draftMessage.trim().length > 0 || draftImages.length > 0);
+  const quoteBlocked = $derived(preparingDraft === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'fresh'));
+  const hasContent = $derived(draftMessage.trim().length > 0 || attachmentCount > 0);
+  const imageOnlySteer = $derived(surfaceStreaming() && !draftMessage.trim() && !files?.items.some((item) => !item.image));
+  const canSubmit = $derived(canSend && hasContent && !imageOnlySteer && !commandWithAnswers && !commandWithFiles && !quoteBlocked && !files?.busy && !files?.tooLarge);
   // A leading bang switches the composer into shell-command mode. Keep this
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
@@ -166,7 +176,9 @@
   }
 
   function loadDraft(message: string) {
-    const decoded = decodeReply(message);
+    const attached = splitAttachments(message);
+    recalledFiles = attached.files;
+    const decoded = decodeReply(attached.text);
     inputText = decoded.text;
     chips = decoded.chips;
   }
@@ -263,6 +275,12 @@
     }
   });
 
+  $effect(() => {
+    if (!sharedFilesRequest.seq || isPending || !files) return;
+    const shared = consumeSharedFiles();
+    if (shared.length) untrack(() => files?.add(shared));
+  });
+
   function observeComposer(node: HTMLElement) {
     if (typeof ResizeObserver === 'undefined') return;
     let width = 0;
@@ -289,21 +307,6 @@
     textareaEl.style.overflow = textareaEl.scrollHeight > 200 ? 'auto' : 'hidden';
   }
 
-  // ---------------------------------------------------------------------------
-  // Image paste / drag-and-drop
-  // ---------------------------------------------------------------------------
-
-  function addImageFiles(files: Iterable<File>) {
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) continue;
-      const reader = new FileReader();
-      reader.onload = () => {
-        stagedImages = [...stagedImages, reader.result as string];
-      };
-      reader.readAsDataURL(file);
-    }
-  }
-
   function removeImage(index: number) {
     if (conversation && index < recalledImages.length) {
       conversation.chatDraftImages = recalledImages.filter((_, i) => i !== index);
@@ -319,34 +322,14 @@
   }
 
   function handlePaste(e: ClipboardEvent) {
-    if (!canSend) return;
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    const imageFiles: File[] = [];
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) imageFiles.push(file);
-      }
-    }
-
-    if (imageFiles.length > 0) {
-      addImageFiles(imageFiles);
-      // Prevent default only when clipboard has images but no text —
-      // e.g. a screenshot paste. If text is also present, let it insert normally.
-      if (!e.clipboardData?.types.includes('text/plain')) {
-        e.preventDefault();
-      }
-    }
+    if (textareaEl) files?.paste(e, textareaEl);
   }
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
     dragOver = false;
     if (!canSend) return;
-    const files = e.dataTransfer?.files;
-    if (files) addImageFiles(Array.from(files));
+    if (e.dataTransfer?.files.length) files?.add(e.dataTransfer.files);
   }
 
   function handleDragOver(e: DragEvent) {
@@ -496,22 +479,26 @@
   });
 
   async function sendMessage(requestedDelivery: ChatDelivery = 'steer') {
-    if (commandWithAnswers || quoteBlocked) return;
-    const text = encodeReply(chips, inputText.trim());
+    if (!canSubmit) return;
+    if (requestedDelivery !== 'steer' && requestedDelivery !== delivery) return;
+    const draftText = encodeReply(chips, inputText.trim());
     const origin = conversation;
-    if (!canSend || !origin) return;
+    if (!origin) return;
     const sessionId = origin.sessionId;
-    if (!chips.length && decodeReply(text).chips.some((chip) => chip.diff)) {
-      loadDraft(text);
-      setSurfaceDraft(text);
+    if (!chips.length && decodeReply(draftText).chips.some((chip) => chip.diff)) {
+      loadDraft(withAttachments(draftText, recalledFiles));
+      setSurfaceDraft(draftMessage);
       settleComposerText(inputText);
       return;
     }
 
     // Upload first so the freshness check runs immediately before dispatch. Keep
     // the composer intact until the exact draft we checked is ready to send.
+    const submittedFiles = origin.draftFiles;
+    const items = submittedFiles.items;
+    let prepared: { message: string; images: string[] } | undefined;
     let checkedImages: string[] | undefined;
-    if (quotes.state === 'fresh') {
+    if (quotes.state === 'fresh' || items.length) {
       const attached = chips;
       const draft = draftMessage;
       const savedDraft = origin.draftText;
@@ -524,19 +511,28 @@
         chips === attached &&
         draftMessage === draft &&
         draftImages === images &&
+        submittedFiles.items === items &&
         (requestedDelivery === 'steer' || requestedDelivery === delivery);
-      submittingQuotes = attached;
+      preparingDraft = attached;
       chatFailure = undefined;
       try {
+        if (items.length) {
+          submittedFiles.retryDelivery = requestedDelivery;
+          prepared = await submittedFiles.prepare(draftText, rootSessionId ?? undefined, recalledFiles);
+          if (!prepared || !unchanged()) return;
+        }
         checkedImages = images.length ? await resolveImageRefs(images) : [];
-        if (!unchanged() || !(await quotes.check()) || !unchanged() || quotes.state !== 'fresh') return;
+        if (prepared) checkedImages.push(...prepared.images);
+        if (!unchanged()) return;
+        if (quotes.state !== 'none' && (!(await quotes.check()) || !unchanged() || quotes.state !== 'fresh')) return;
       } catch (error) {
         if (unchanged()) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not upload images' };
         return;
       } finally {
-        if (submittingQuotes === attached) submittingQuotes = undefined;
+        if (preparingDraft === attached) preparingDraft = undefined;
       }
     }
+    const text = prepared?.message ?? withAttachments(draftText, recalledFiles);
     historyStash = null;
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
@@ -558,7 +554,10 @@
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
       const state = sessionRegistry.getSessionState(sessionId);
       if (state && completion) state.submittedDoneRevision = completion;
-      if (state && !preserveImages) delete state.chatDraftImages;
+      if (state && !preserveImages) {
+        delete state.chatDraftImages;
+        if (items.length) state.draftFiles = new DraftFiles();
+      }
       if (!isCurrent()) return;
       loadDraft('');
       autocompleteVisible = false;
@@ -573,10 +572,11 @@
     function restoreSubmittedComposer(draft: string, images: string[], clientMessageId?: string, preserveImages = false): void {
       const session = sessionRegistry.getSessionState(sessionId);
       if (session && completion && session.submittedDoneRevision === completion) delete session.submittedDoneRevision;
-      if (!session || session.draftText !== '') return;
+      if (!session || session.draftText !== '' || session.draftFiles.items.length) return;
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
       if (isCurrent() && (draftMessage !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
+      if (items.length) session.draftFiles = submittedFiles;
       if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
       if (!isCurrent()) return;
@@ -649,7 +649,7 @@
     }
 
     if (chatEnabled && !isBangCommand) {
-      if (!text && (origin.isStreaming || draftImages.length === 0)) return;
+      if (!text && (origin.isStreaming || !attachmentCount)) return;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
       const preserveImages = origin.isStreaming && /^\/tree(?:\s|$)/i.test(text);
@@ -702,7 +702,7 @@
     const submittedDraft = draftMessage;
     const submittedImages = [...draftImages];
     const clientMessageId = text.startsWith('/') ? undefined : crypto.randomUUID();
-    if (clientMessageId) sessionRegistry.addOptimisticUserMessage(sessionId, text, clientMessageId, submittedImages);
+    if (clientMessageId) sessionRegistry.addOptimisticUserMessage(sessionId, text, clientMessageId, [...submittedImages, ...(prepared?.images ?? [])]);
     clearSubmittedComposer();
     const dropOptimistic = () => {
       if (clientMessageId) sessionRegistry.dropOptimisticUserMessage(sessionId, clientMessageId);
@@ -1026,7 +1026,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div
-  data-rotation-protected={stagedImages.length || dragOver ? true : undefined}
+  data-rotation-protected={attachmentCount || dragOver ? true : undefined}
   class="bg-background max-md:border-border relative shrink-0 max-md:border-t max-md:px-3 max-md:pt-2 max-md:pb-[max(env(safe-area-inset-bottom),8px)]"
 >
   {#if surfaceStreaming() && !isMobileViewport()}
@@ -1074,7 +1074,7 @@
       </div>
     {/if}
 
-    <!-- Textarea with autocomplete + image drop zone -->
+    <!-- Textarea with autocomplete and file drop zone -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       use:observeComposer
@@ -1102,7 +1102,9 @@
           <ReplyChips {chips} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} />
         {/key}
       {/if}
-      {#if commandWithAnswers}
+      {#if commandWithFiles}
+        <p class="text-destructive mb-1 text-xs" role="alert">Remove attached files before running a command.</p>
+      {:else if commandWithAnswers}
         <p class="text-destructive mb-1 text-xs" role="alert">Remove attached {quotes.state === 'none' ? 'answers' : 'replies'} before running a command.</p>
       {:else if quotes.state === 'wrongSession'}
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other sessions before sending.</p>
@@ -1123,11 +1125,22 @@
         <p class="text-destructive mb-1 text-xs" role="alert">{chatFailure.message}</p>
       {/if}
 
-      <!-- Staged image previews -->
-      {#if draftImages.length > 0}
-        <div class="md:pan-x mb-1 flex flex-wrap gap-1.5 md:-mt-1.5 md:flex-nowrap md:gap-3 md:overscroll-contain md:p-1.5">
+      {#if attachmentCount}
+        <div class="pan-x mb-1 flex items-center gap-2 overscroll-contain p-1.5 md:-mt-1.5">
+          {#each recalledFiles as file, index (index)}
+            <AttachmentChip
+              {file}
+              remove={() => {
+                recalledFiles = recalledFiles.filter((_, i) => i !== index);
+                setSurfaceDraft(draftMessage);
+              }}
+            />
+          {/each}
+          {#if files}
+            <FileTray {files} input={textareaEl} retry={() => void sendMessage(files?.retryDelivery === delivery ? delivery : 'steer')} />
+          {/if}
           {#each draftImages as src, i (i)}
-            <div class="group relative md:shrink-0">
+            <div class="group relative shrink-0">
               <img {src} alt="Staged" class="border-border h-16 w-16 rounded-lg border object-cover md:rounded-xl md:border-current/15" />
               <button
                 class="bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground border-border absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-sm transition-colors"
@@ -1190,7 +1203,7 @@
               sessionId={activeSurfaceKey}
               commands={commandItems}
               onopen={handleAutocompleteDismiss}
-              onimages={addImageFiles}
+              onfiles={(picked) => files?.add(picked)}
               oninsert={addContext}
             />
           {/key}
@@ -1206,9 +1219,9 @@
             <ChatDeliveryButton
               alternate={delivery}
               draft={chips.length ? replyPreview(draftMessage) : inputText}
-              imageCount={draftImages.length}
+              {attachmentCount}
               streaming={surfaceStreaming()}
-              disabled={!canSend || commandWithAnswers || quoteBlocked || (surfaceStreaming() ? !draftMessage.trim() : !hasContent)}
+              disabled={!canSubmit}
               onsubmit={(intent) => void sendMessage(intent)}
             />
           {/key}

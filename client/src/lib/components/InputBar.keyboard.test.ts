@@ -8,7 +8,7 @@ import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-reg
 import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
-import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
+import { pushSharedFiles, pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
 vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
@@ -119,6 +119,110 @@ afterEach(async () => {
 
 afterAll(() => vi.unstubAllGlobals());
 
+describe('composer files', () => {
+  function paste(input: HTMLTextAreaElement, text: string) {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { files: [], getData: () => text } });
+    input.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it('keeps small pastes inline and lets a large paste replace the original selection on request', async () => {
+    setupSession();
+    const target = await render();
+    const input = await enter(target, 'Before ___ after');
+    input.setSelectionRange(7, 10);
+    expect(paste(input, 'x'.repeat(4000))).toBe(false);
+    expect(paste(input, 'x\n'.repeat(49))).toBe(false);
+    const text = 'x'.repeat(4001);
+    expect(paste(input, text)).toBe(true);
+    await settle();
+    expect(input.value).toBe('Before ___ after');
+    expect(target.textContent).toContain('pasted.txt');
+    Array.from(target.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Paste inline')!
+      .click();
+    await settle();
+    expect(input.value).toBe('Before ' + text + ' after');
+    expect(target.textContent).not.toContain('pasted.txt');
+    expect(sessionRegistry.viewed?.draftText).toBe(input.value);
+  });
+
+  it('sends only references, retries only the failed upload and keeps the draft intact until ready', async () => {
+    setupSession();
+    const target = await render();
+    const input = await enter(target, 'Review these');
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
+    const uploads: Array<File> = [];
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest, file) {
+      if (!(file instanceof File)) {
+        throw new Error('Expected a file');
+      }
+      uploads.push(file);
+      Object.defineProperties(this, {
+        status: { value: uploads.length === 2 ? 503 : 201 },
+        response: { value: { path: '/cache/pimote/attachments/unique/' + file.name } },
+      });
+      this.dispatchEvent(new Event('load'));
+      this.dispatchEvent(new Event('loadend'));
+    });
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { files: [new File(['data'], 'trace.zip')] } });
+    input.dispatchEvent(drop);
+    const log = 'not in the prompt\n'.repeat(50);
+    expect(paste(input, log)).toBe(true);
+    await settle();
+    expect(uploads).toHaveLength(0);
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(target.textContent).toContain('Upload failed'));
+    expect(input.value).toBe('Review these');
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
+    Array.from(target.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Retry')!
+      .click();
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'submit_chat_message',
+          message: expect.stringContaining('/cache/pimote/attachments/unique/pasted.txt'),
+        }),
+      ),
+    );
+    expect(uploads.map((file) => file.name)).toEqual(['trace.zip', 'pasted.txt', 'pasted.txt']);
+    expect(uploads[1].size).toBe(log.length);
+    const wire = JSON.stringify(send.mock.calls);
+    expect(wire).toContain('/cache/pimote/attachments/unique/trace.zip');
+    expect(wire).not.toContain('not in the prompt');
+    expect(input.value).toBe('');
+    expect(target.textContent).not.toContain('trace.zip');
+    keydown(input, 'ArrowUp');
+    await settle();
+    expect(input.value).toBe('Review these');
+    expect(target.textContent).toContain('trace.zip');
+    expect(target.textContent).toContain('pasted.txt');
+    expect(uploads).toHaveLength(3);
+  });
+
+  it('keeps shared files with their session and leaves the dedicated mobile slash button alone', async () => {
+    setMobile(true);
+    setupSession();
+    const target = await render();
+    pushSharedFiles([new File(['a'], 'report.pdf')]);
+    await settle();
+    expect(target.querySelector('button[title="Slash commands"]')).not.toBeNull();
+    expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
+    expect(target.textContent).toContain('report.pdf');
+    setupSession('s2');
+    await settle();
+    expect(target.textContent).not.toContain('report.pdf');
+    sessionRegistry.switchTo('s1');
+    await settle();
+    target.querySelector<HTMLButtonElement>('[aria-label="Remove report.pdf"]')!.click();
+    await settle();
+    expect(target.textContent).not.toContain('report.pdf');
+  });
+});
+
 describe('desktop composer controls', () => {
   it('offers voice only on desktop when the server advertises it', async () => {
     const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
@@ -140,9 +244,9 @@ describe('desktop composer controls', () => {
     add.focus();
     keydown(add, 'Enter');
     await settle();
-    expect(document.activeElement?.textContent).toContain('Attach image');
+    expect(document.activeElement?.textContent).toContain('Attach files');
     keydown(document.activeElement as HTMLElement, page === 'files' ? 'ArrowDown' : 'ArrowUp');
-    expect(document.activeElement?.textContent).toContain(page === 'files' ? 'Add workspace file' : 'Slash commands');
+    expect(document.activeElement?.textContent).toContain(page === 'files' ? 'Reference workspace file' : 'Slash commands');
     (document.activeElement as HTMLButtonElement).click();
     await settle();
     const input = document.querySelector<HTMLInputElement>(`[aria-label="Search ${page}"]`)!;

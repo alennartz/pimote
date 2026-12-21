@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
+import { attachmentPreview } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { matchesSessionFile } from './session-file.js';
 
@@ -125,15 +126,16 @@ function isMessageWithContent(message: unknown): message is ParsedMessage {
 function extractTextContent(message: { content?: unknown }): string {
   const content = message.content;
   if (typeof content === 'string') {
-    return content;
+    return attachmentPreview(content);
   }
   if (!isUnknownArray(content)) {
     return '';
   }
-  return content
+  const text = content
     .filter((block): block is { type: 'text'; text?: unknown } => isObject(block) && 'type' in block && block.type === 'text')
     .map((block) => (typeof block.text === 'string' ? block.text : ''))
     .join(' ');
+  return attachmentPreview(text);
 }
 
 function activityTime(message: ParsedMessage, entryTimestamp: unknown): number | undefined {

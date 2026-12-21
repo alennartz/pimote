@@ -1,4 +1,5 @@
 export * from './protocol.js';
+export * from './file-attachments.js';
 export * from './inline-visual.js';
 export * from './assistant-row-usage.js';
 export * from './rotation.js';

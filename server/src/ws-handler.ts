@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { isPimoteCommandEnvelope, isTaskResult, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
+import { attachmentPreview, isPimoteCommandEnvelope, isTaskResult, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -1097,7 +1097,7 @@ export class WsHandler {
                 created: now,
                 modified: now,
                 messageCount: session.messages.length,
-                firstMessage: firstText || undefined,
+                firstMessage: firstText ? attachmentPreview(firstText) : undefined,
                 archived: false,
                 openUsers: open?.users(command.workspacePath, slot.sessionState.id),
                 liveStatus: slot.sessionState.status,
@@ -3555,7 +3555,7 @@ export class WsHandler {
       if (firstUserMsg) {
         const rawContent = firstUserMsg.content;
         const rawText = typeof rawContent === 'string' ? rawContent : Array.isArray(rawContent) ? rawContent.find((c) => c.type === 'text')?.text : undefined;
-        firstMessage = rawText !== undefined ? rawText.slice(0, 100) : undefined;
+        firstMessage = rawText !== undefined ? attachmentPreview(rawText).slice(0, 100) : undefined;
       }
     }
 

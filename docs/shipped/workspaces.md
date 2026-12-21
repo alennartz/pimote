@@ -14,7 +14,7 @@ Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing i
 
 ## Start a Manager conversation
 
-On mobile, tap **Ask Manager** on Home. On desktop, you can type directly to Manager when you open Pimote without a session selected. Use **Shift+Enter** for a newline and **Enter** or **Send** to start a conversation. Until you send, the text and attached images stay in this tab and nothing is added to your queue. Other new sessions still open immediately. To return to this composer, choose **Ask Manager** in the launcher or, on desktop, the Pimote logo in the left pane.
+On mobile, tap **Ask Manager** on Home. On desktop, you can type directly to Manager when you open Pimote without a session selected. Use **Shift+Enter** for a newline and **Enter** or **Send** to start a conversation. Until you send, the text and attached files stay in this tab and nothing is added to your queue. Other new sessions still open immediately. To return to this composer, choose **Ask Manager** in the launcher or, on desktop, the Pimote logo in the left pane.
 
 **Ask Manager** uses the server you're connected to. If another server [shares its Manager](federation.md#share-manager-access), search for **Manager** in the launcher or the mobile session picker. Choose **Manager on Laptop** (or the [origin’s display name](federation.md#server-names-and-local-aliases)) to start a conversation there.
 

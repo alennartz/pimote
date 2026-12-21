@@ -52,7 +52,7 @@
   import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import { updateStore } from '#lib/stores/update.svelte.js';
-  import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
+  import { pushSharedFiles, pushSharedImages, restorePendingShare } from '#lib/stores/input-bar.svelte.js';
   import { resolveAppViewportHeight } from '#lib/app-viewport.js';
   import { localActivity } from '#lib/local-activity.svelte.js';
   import { onMount, untrack } from 'svelte';
@@ -245,19 +245,10 @@
     window.addEventListener('focusin', scheduleAppHeightUpdate);
     window.addEventListener('focusout', scheduleAppHeightUpdate);
 
-    // Handle ?share=pending from Web Share Target (app was not open)
-    if (urlParams.get('share') === 'pending') {
+    const shareId = urlParams.get('share');
+    if (shareId) {
       window.history.replaceState({}, '', window.location.pathname);
-      caches.open('pimote-share-target').then(async (cache) => {
-        const response = await cache.match('/_share/pending');
-        if (response) {
-          const images: string[] = await response.json();
-          await cache.delete('/_share/pending');
-          if (images.length > 0) {
-            pushSharedImages(images);
-          }
-        }
-      });
+      void restorePendingShare(shareId).catch((error) => console.warn('[pimote] Failed to retrieve shared files:', error));
     }
 
     // Register service worker for push notifications and PWA
@@ -286,6 +277,8 @@
             const session = sessionRegistry.sessions[sid];
             if (session && Object.hasOwn(sessionRegistry.sessions, sid)) session.needsAttention = true;
           }
+        } else if (event.data?.type === 'share_files' && Array.isArray(event.data.files)) {
+          pushSharedFiles(event.data.files);
         } else if (event.data?.type === 'share_images') {
           const images: string[] = event.data.images;
           if (images?.length > 0) {
