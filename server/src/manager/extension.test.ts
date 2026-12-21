@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
 import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
-import { createManagerExtension } from './extension.js';
+import { createInterpreterExtension, createManagerExtension, interpreterToolNames } from './extension.js';
 import { RepoIndex } from '../repo-index.js';
 import { WorkspaceRegistry } from '../workspace-registry.js';
 import { Rotation } from '../rotation.js';
@@ -52,6 +52,7 @@ const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_list_users',
   'pimote_get_rotation',
   'pimote_subscribe_work_queue',
+  'pimote_read_session',
   'pimote_unsubscribe_work_queue',
   'pimote_answer_question',
   'pimote_close_sessions',
@@ -87,10 +88,10 @@ const MANAGER_TOOL_NAMES = [...MANAGER_DIRECT_TOOL_NAMES, 'pimote_set_theme', 'p
 function spyPorts() {
   return {
     queue: {
-      subscriptions: { subscribe: vi.fn(), unsubscribe: vi.fn(), answer: vi.fn() },
+      subscriptions: { subscribe: vi.fn(), refreshInterpreter: vi.fn(), unsubscribe: vi.fn(), readSession: vi.fn(), answer: vi.fn() },
       listUsers: vi.fn(() => []),
       close: vi.fn(),
-      rotation: { snapshot: vi.fn(), action: vi.fn(), scheduleFollowUp: vi.fn(), archiveOpenSession: vi.fn() },
+      rotation: { workRows: vi.fn(), snapshot: vi.fn(), action: vi.fn(), scheduleFollowUp: vi.fn(), archiveOpenSession: vi.fn() },
     },
     completion: { inspect: vi.fn(), accept: vi.fn(), unarchive: vi.fn() },
     taskIndex: vi.fn(),
@@ -182,6 +183,37 @@ async function callThroughPi(tool: any, args: any) {
     { tools: [tool], assistantMessage: {} as never, context: { systemPrompt: '', messages: [] } },
   );
 }
+
+describe('Voice Interpreter', () => {
+  it('registers only the restricted orchestration tools and delegates administration to a Manager session', async () => {
+    const { api, toolDefs } = makeFakePi();
+    const ports = spyPorts();
+    const context = makeContext(ports);
+    await createInterpreterExtension(context, 'Alice')(api);
+    const names = toolDefs.map((tool) => tool.name);
+    expect(new Set(names)).toEqual(new Set(interpreterToolNames));
+    expect(names).toEqual(expect.arrayContaining(['pimote_search_tasks', 'pimote_task_transcript', 'pimote_create_task', 'pimote_subscribe_work_queue', 'pimote_answer_question']));
+    for (const name of [
+      'pimote_create_workspace',
+      'pimote_touch_workspace',
+      'pimote_archive_tasks',
+      'pimote_unarchive_session',
+      'pimote_set_theme',
+      'pimote_list_users',
+      'pimote_unsubscribe_work_queue',
+    ]) {
+      expect(names).not.toContain(name);
+    }
+    const start = toolNamed(toolDefs, 'pimote_start_session');
+    const message = 'Create the new team.';
+    expect((await callThroughPi(start, { workspacePath: '/unknown', firstMessage: message })).isError).toBe(true);
+    expect((await callThroughPi(start, { workspacePath: context.config.managerRoot, firstMessage: message })).result.structuredContent).toMatchObject({
+      sessionId: 'session-new',
+      firstMessageSent: true,
+    });
+    expect(ports.sessions.openSession).toHaveBeenCalledExactlyOnceWith(context.config.managerRoot, message);
+  });
+});
 
 describe('createManagerExtension()', () => {
   it('registers exactly the pinned pimote toolset on the extension API', () => {
@@ -849,8 +881,31 @@ describe('Manager work queue', () => {
       return { structuredContent: result.structuredContent, isError };
     };
     const rows = async (username: string) => (await call('get_rotation', { username })).structuredContent.rows;
-    return { call, rows, rotation };
+    return { call, rows, rotation, context };
   }
+
+  it('binds interpreter queue actions to the caller even when a tool is invoked with another username', async ({ onTestFinished }) => {
+    const { context, rows, rotation } = await queueFixture();
+    onTestFinished(() => rotation.dispose());
+    const { api, toolDefs } = makeFakePi();
+    await createInterpreterExtension(context, 'Bob')(api);
+    const call = (name: string, args: Record<string, unknown>) => callThroughPi(toolNamed(toolDefs, `pimote_${name}`), args);
+    expect((await call('get_rotation', {})).result.structuredContent).toMatchObject({ username: 'Bob', rows: [{ sessionId: 'shared' }] });
+    const park = toolNamed(toolDefs, 'pimote_park_sessions');
+    expect(park.parameters.properties).not.toHaveProperty('username');
+    await park.execute('call', { username: 'Alice', sessionIds: ['shared'] });
+    expect(await rows('Bob')).toMatchObject([{ sessionId: 'shared', park: { kind: 'manual' } }]);
+    expect((await rows('Alice')).find((row) => row.sessionId === 'shared')?.park).toBeUndefined();
+    expect((await call('archive_sessions', { sessionIds: ['saved'] })).isError).toBe(true);
+    expect(context.sessions.archiveSessions).not.toHaveBeenCalled();
+    expect((await call('inspect_completion', { sessionId: 'saved' })).isError).toBe(true);
+    expect((await call('accept_completion', { sessionId: 'saved', scope: 'session', reviewToken: 'token' })).isError).toBe(true);
+    expect(context.completion?.inspect).not.toHaveBeenCalled();
+    expect(context.completion?.accept).not.toHaveBeenCalled();
+    expect((await call('close_sessions', { sessionIds: ['shared'] })).isError).toBe(false);
+    expect(await rows('Bob')).toEqual([]);
+    expect(await rows('Alice')).toContainEqual(expect.objectContaining({ sessionId: 'shared' }));
+  });
 
   it('resolves parked dependencies locally and publishes the same IDs in rotation and mutation results', async ({ onTestFinished }) => {
     const { call, rows, rotation } = await queueFixture(serverId);

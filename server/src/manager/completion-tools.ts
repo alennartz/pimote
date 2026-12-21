@@ -27,14 +27,18 @@ export interface CompletionPort {
   unarchive(id: string, signal?: AbortSignal): Promise<Static<typeof unarchived>>;
 }
 
-export function registerCompletionTools(pi: ExtensionAPI, { completion, serverId = '' }: ManagerToolContext) {
+export function registerCompletionTools(pi: ExtensionAPI, { completion, queue, serverId = '' }: ManagerToolContext, boundUsername?: string) {
   if (!completion) {
     return;
   }
   async function run(id: string, signal: AbortSignal | undefined, operation: (localId: string) => Promise<{ sessionId: string }>) {
     signal?.throwIfAborted();
     try {
-      const result = await operation(localSessionId(serverId, id));
+      const target = localSessionId(serverId, id);
+      if (boundUsername !== undefined && !queue?.rotation.workRows(boundUsername).some((row) => row.sessionId === target)) {
+        return errorToolResult('Open this session in the caller’s queue first.');
+      }
+      const result = await operation(target);
       return jsonToolResult({ ...result, sessionId: qualifyId(serverId, result.sessionId) });
     } catch (error) {
       signal?.throwIfAborted();
@@ -71,6 +75,9 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion, serverId
     annotations: { destructiveHint: true },
     execute: (_id, params, signal) => run(params.sessionId, signal, (id) => completion.accept({ ...params, sessionId: id }, signal)),
   });
+  if (boundUsername !== undefined) {
+    return;
+  }
   pi.registerTool({
     name: 'pimote_unarchive_session',
     label: 'Unarchive session',

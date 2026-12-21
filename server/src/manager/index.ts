@@ -15,7 +15,7 @@ export type {
   SessionResumeOutcome,
   CreateWorkspaceKind,
 } from './types.js';
-export { createManagerExtension } from './extension.js';
+export { createInterpreterExtension, createManagerExtension, interpreterToolNames } from './extension.js';
 export { createManagerThemePort } from './theme-port.js';
 export type { ManagerThemePortOptions, ManagerThemePreferencesPort, ManagerThemeProfilesPort } from './theme-port.js';
 export { loadManagerExtension } from './attachment.js';

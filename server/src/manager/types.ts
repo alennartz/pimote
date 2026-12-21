@@ -211,10 +211,10 @@ export interface ManagerToolContext {
   sessions: SessionManagerPort;
   completion?: CompletionPort;
   queue?: {
-    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'unsubscribe' | 'answer'>;
+    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'refreshInterpreter' | 'unsubscribe' | 'readSession' | 'answer'>;
     listUsers(): Array<{ username: string; connected: boolean }>;
     close(username: string, sessionId: string): Promise<boolean>;
-    rotation: Pick<Rotation, 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;
+    rotation: Pick<Rotation, 'workRows' | 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;
   };
   taskIndex?: WorkspaceListingService['taskIndex'];
   taskWorkspaces?: Pick<TaskWorkspaces, 'paths' | 'primaryFor' | 'request' | 'decorate'>;

@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { contentText, fauxAssistantMessage, fauxProvider, fauxThinking, fauxToolCall } from '@earendil-works/pi-ai';
+import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { QuestionSelectOptions } from '@pimote/sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { QuestionVote } from '../../shared/dist/index.js';
@@ -15,6 +15,7 @@ import { RotationFacts } from './rotation-facts.js';
 import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { PimoteSessionManager } from './session-manager.js';
 import type { ManagedSlot } from './session-manager.js';
+import { SessionRecords } from './session-records.js';
 import { respondToSlotUi } from './session-slot.js';
 import { UserProfiles } from './user-profiles.js';
 
@@ -51,7 +52,7 @@ async function openQueue() {
         listUsers: () => profiles.summaries().map(({ name }) => ({ username: name, connected: true })),
       }),
   });
-  const subscriptions = new RotationSubscriptions('local', profiles, rotation, facts, sessions);
+  const subscriptions = new RotationSubscriptions('local', profiles, rotation, facts, sessions, new SessionRecords());
   profiles.onOpenSessionsChange = () => subscriptions.refresh();
   onTestFinished(async () => {
     await sessions.dispose();
@@ -71,13 +72,13 @@ async function openQueue() {
   const source = await open(cwd);
   source.session.setSessionName('Subject');
   const sessionId = `local~${source.session.sessionId}`;
-  const call = (name: string, params: { username?: string; sessionId?: string; requestId?: string; vote?: QuestionVote }, slot = manager) =>
+  const call = (name: string, params: { username?: string; sessionId?: string; requestId?: string; vote?: QuestionVote; limit?: number }, slot = manager) =>
     slot.session.state.tools.find((tool) => tool.name === `pimote_${name}`)!.execute('call', params);
   const subscribe = (username = 'Alice', slot = manager) => call('subscribe_work_queue', { username }, slot);
   const answer = (requestId: string, vote: QuestionVote, params: { username?: string; sessionId?: string } = {}) =>
     call('answer_question', { username: 'Alice', sessionId, requestId, vote, ...params });
   const notices = () => manager.session.messages.flatMap((message) => (message.role === 'custom' ? [contentText(message.content)] : []));
-  return { profiles, rotation, manager, source, faux, sessionId, call, subscribe, answer, notices, open, cwd, sessions };
+  return { profiles, rotation, manager, source, faux, sessionId, call, subscribe, answer, notices, open, cwd, sessions, subscriptions };
 }
 
 function ask(slot: ManagedSlot, title = 'Where next?', allowCustomAnswer = true) {
@@ -86,6 +87,79 @@ function ask(slot: ManagedSlot, title = 'Where next?', allowCustomAnswer = true)
   const requestId = [...slot.sessionState.pendingUiResponses.keys()].at(-1)!;
   return { requestId, response };
 }
+
+it('reads only subscribed queue text, without waking live or reaped sessions', async () => {
+  const { source, faux, sessionId, sessions, call, subscribe, open, cwd, profiles } = await openQueue();
+  const elsewhere = await open(cwd, 'Bob');
+  const args = { username: 'Alice', sessionId };
+  const read = (limit?: number) => call('read_session', { ...args, limit });
+  const long = '📚'.repeat(5000);
+  faux.setResponses([
+    fauxAssistantMessage(long),
+    fauxAssistantMessage([fauxThinking('private reasoning'), fauxToolCall('pimote_session_done', {})]),
+    fauxAssistantMessage('All done.'),
+  ]);
+  await source.session.prompt('Early context');
+  await source.session.waitForIdle();
+  await source.session.prompt('Finish.');
+  await source.session.waitForIdle();
+  expect((await read()).isError).toBe(true);
+  await subscribe();
+  expect((await call('read_session', { ...args, sessionId: elsewhere.session.sessionId })).isError).toBe(true);
+  expect((await call('read_session', { ...args, username: 'Bob' })).isError).toBe(true);
+  const expected = {
+    sessionId,
+    messages: [
+      { role: 'user', text: 'Finish.' },
+      { role: 'assistant', text: 'All done.' },
+    ],
+    truncated: true,
+  };
+  expect((await read(2)).structuredContent).toEqual(expected);
+  const preview = await read();
+  expect(preview.structuredContent).toMatchObject({ messages: [{ role: 'assistant', text: expect.stringMatching(/^(📚)+$/u) }, ...expected.messages], truncated: true });
+  expect(Buffer.byteLength(contentText(preview.content))).toBeLessThan(17 * 1024);
+  const id = source.session.sessionId;
+  await sessions.closeSession(id);
+  expect((await read(2)).structuredContent).toEqual(expected);
+  expect(sessions.getSession(id)).toBeUndefined();
+  await profiles.unlink('Alice', id);
+  expect((await read()).isError).toBe(true);
+});
+
+it('delivers to a private interpreter only during its call, including after a queue refresh', async () => {
+  const { subscriptions, cwd, source, sessions, sessionId, open, subscribe } = await openQueue();
+  const root = SessionManager.inMemory(cwd);
+  const receiveSessionMessage = vi.fn(async (_sender, _body, _signal: AbortSignal) => 'queued' as const);
+  const elsewhere = await open(cwd, 'Bob');
+  const other = ask(elsewhere, 'Bob only');
+  const first = ask(source);
+  await subscribe();
+  expect(() => subscriptions.subscribe(root, 'Alice')).toThrow();
+  const snapshot = subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
+  expect(snapshot).toMatchObject([{ sessionId, questions: [{ requestId: first.requestId }] }]);
+  expect(() => subscriptions.subscribe(root, 'Bob')).toThrow();
+  expect(() => subscriptions.refreshInterpreter(root, 'Bob')).toThrow();
+  await expect(subscriptions.answer(root, 'Bob', elsewhere.session.sessionId, other.requestId, { optionIndex: 0 })).rejects.toThrow();
+  await expect(subscriptions.answer(root, 'Alice', elsewhere.session.sessionId, other.requestId, { optionIndex: 0 })).rejects.toThrow();
+  await subscriptions.answer(root, 'Alice', sessionId, first.requestId, { optionIndex: 0 });
+  await expect(first.response).resolves.toBe('A');
+  expect(subscriptions.refreshInterpreter(root, 'Alice')).toMatchObject([{ sessionId, questions: [] }]);
+
+  const next = ask(source, 'A new question');
+  await sessions.withSessionOperation(root.getSessionId(), async () => {});
+  expect(receiveSessionMessage).toHaveBeenCalledTimes(1);
+  const [, body, signal] = receiveSessionMessage.mock.calls[0];
+  expect(body).toContain(next.requestId);
+  expect(signal.aborted).toBe(false);
+  expect(subscriptions.unsubscribe(root)).toBe(true);
+  expect(signal.aborted).toBe(true);
+  expect(() => subscriptions.refreshInterpreter(root, 'Alice')).toThrow();
+  await expect(subscriptions.answer(root, 'Alice', sessionId, next.requestId, { optionIndex: 1 })).rejects.toThrow();
+  ask(source, 'After hanging up');
+  await sessions.withSessionOperation(root.getSessionId(), async () => {});
+  expect(receiveSessionMessage).toHaveBeenCalledTimes(1);
+});
 
 it('takes a scoped snapshot, wakes on settlement and steers the next question without polling or echoing other subscribers', async () => {
   const { manager, source, faux, sessionId, subscribe, open, cwd, notices, rotation, call } = await openQueue();

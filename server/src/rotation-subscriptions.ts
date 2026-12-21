@@ -1,17 +1,24 @@
-import { truncateHead } from '@earendil-works/pi-coding-agent';
+import { contentText } from '@earendil-works/pi-ai';
+import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { QuestionVote, SessionMessageDetails } from '../../shared/dist/index.js';
 import { localSessionId, qualifyId } from './federation/identity.js';
 import type { Rotation } from './rotation.js';
 import type { RotationFacts } from './rotation-facts.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
+import { projectChatEntries } from './session-chat-posts.js';
 import { createRecapAccess } from './session-recap.js';
+import type { SessionRecords } from './session-records.js';
+import { readTaskTranscript } from './task-runtime.js';
 import { connectedSlotUsers } from './session-slot.js';
+import type { SessionSurface } from './session-surface.js';
 import type { UserProfiles } from './user-profiles.js';
 
 type Root = ExtensionContext['sessionManager'];
+type InterpreterRecipient = Pick<SessionSurface, 'receiveSessionMessage'>;
 interface Subscription {
   root: Root;
+  interpreter?: InterpreterRecipient;
   username: string;
   notices: Map<string, AbortController>;
   lastReplies: Map<string, string>;
@@ -27,6 +34,45 @@ function questions(slot: ManagedSlot, username: string) {
   });
 }
 
+interface ConversationMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+function* liveMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
+  const branch = slot.session.sessionManager.getBranch();
+  const entries = projectChatEntries(branch, branch);
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
+      continue;
+    }
+    const text = contentText(entry.message.content);
+    if (text) {
+      yield { role: entry.message.role, text };
+    }
+  }
+}
+
+function recentMessages(newestFirst: Iterable<ConversationMessage>, limit: number) {
+  const messages: Array<ConversationMessage> = [];
+  let remaining = 16 * 1024;
+  for (const { role, text } of newestFirst) {
+    if (messages.length >= limit || !remaining) {
+      return { messages, truncated: true };
+    }
+    const preview = truncateTail(text, { maxBytes: remaining, maxLines: remaining });
+    if (preview.content) {
+      messages.unshift({ role, text: preview.content });
+    }
+    if (preview.truncated) {
+      return { messages, truncated: true };
+    }
+    remaining -= preview.outputBytes;
+  }
+  return { messages, truncated: false };
+}
+
 /** A subscription belongs to a live root incarnation, not a saved session address. */
 export class RotationSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>();
@@ -37,9 +83,13 @@ export class RotationSubscriptions {
     private readonly rotation: Rotation,
     private readonly facts: RotationFacts,
     private readonly sessions: PimoteSessionManager,
+    private readonly records: Pick<SessionRecords, 'resolveSessionPath'>,
   ) {}
 
-  private recipient({ root, username }: Subscription) {
+  private recipient({ root, username, interpreter }: Subscription) {
+    if (interpreter) {
+      return interpreter;
+    }
     const id = root.getSessionId();
     const slot = this.sessions.getSession(id);
     if (!slot || slot.session.sessionManager !== root || connectedSlotUsers(slot).some((user) => user !== username)) {
@@ -50,11 +100,33 @@ export class RotationSubscriptions {
   }
 
   subscribe(root: Root, username: string) {
-    const subscription: Subscription = { root, username, notices: new Map(), lastReplies: new Map() };
+    if (this.subscriptions.get(root.getSessionId())?.interpreter) {
+      throw new Error('This root is unavailable.');
+    }
+    return this.start({ root, username, notices: new Map(), lastReplies: new Map() });
+  }
+
+  subscribeInterpreter(root: Root, username: string, recipient: InterpreterRecipient) {
+    return this.start({ root, username, interpreter: recipient, notices: new Map(), lastReplies: new Map() });
+  }
+
+  refreshInterpreter(root: Root, username: string) {
+    const subscription = this.subscriptions.get(root.getSessionId());
+    if (!subscription?.interpreter || subscription.root !== root || subscription.username !== username) {
+      throw new Error('This call is no longer subscribed.');
+    }
+    return this.reconcile(subscription, true);
+  }
+
+  private start(subscription: Subscription) {
+    const { root } = subscription;
     if (!this.recipient(subscription)) {
       throw new Error('Subscribe from a live root open only in the specified user’s queue.');
     }
-    this.unsubscribe(root);
+    const previous = this.subscriptions.get(root.getSessionId());
+    if (previous) {
+      this.unsubscribe(previous.root);
+    }
     this.subscriptions.set(root.getSessionId(), subscription);
     const rows = this.reconcile(subscription, true);
     this.refresh();
@@ -158,15 +230,46 @@ export class RotationSubscriptions {
     return rows;
   }
 
-  async answer(root: Root, username: string, target: string, requestId: string, vote: QuestionVote) {
+  private subscribedTarget(root: Root, username: string, target: string) {
     const subscription = this.subscriptions.get(root.getSessionId());
     if (!subscription || subscription.root !== root || subscription.username !== username || !this.recipient(subscription)) {
       throw new Error('Subscribe to this user’s work queue first.');
     }
     const id = localSessionId(this.serverId, target);
-    if (!this.profiles.hasOpenSession(username, id) || this.subscriptions.has(id)) {
+    const ref = this.profiles.get(username).find((row) => row.sessionId === id);
+    if (!ref || this.subscriptions.has(id)) {
       throw new Error('Expected another open root in this user’s work queue.');
     }
+    return { subscription, id, workspacePath: ref.workspacePath };
+  }
+
+  async readSession(root: Root, username: string, target: string, limit: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const { subscription, id, workspacePath } = this.subscribedTarget(root, username, target);
+    const sessionId = qualifyId(this.serverId, id);
+    const slot = this.sessions.getSession(id);
+    if (slot) {
+      if (slot.workspacePath !== workspacePath || !this.sessions.messageRecipient(id)) {
+        throw new Error('This session is unavailable.');
+      }
+      return { sessionId, ...recentMessages(liveMessagesNewestFirst(slot), limit) };
+    }
+    const file = await this.records.resolveSessionPath(workspacePath, id);
+    signal?.throwIfAborted();
+    if (!file) {
+      throw new Error('No saved conversation is available.');
+    }
+    const rows = await readTaskTranscript(file, workspacePath, id);
+    signal?.throwIfAborted();
+    const current = this.subscribedTarget(root, username, target);
+    if (current.subscription !== subscription || current.workspacePath !== workspacePath) {
+      throw new Error('The queue changed while reading this session.');
+    }
+    return { sessionId, ...recentMessages(rows.reverse(), limit) };
+  }
+
+  async answer(root: Root, username: string, target: string, requestId: string, vote: QuestionVote) {
+    const { id } = this.subscribedTarget(root, username, target);
     const slot = this.sessions.getSession(id);
     const pending = slot?.sessionState.pendingUiResponses.get(requestId);
     if (!slot || !this.sessions.messageRecipient(id) || !pending?.question || pending.event.type !== 'extension_ui_request' || pending.event.method !== 'select') {
