@@ -477,8 +477,9 @@
             taskName={retry.taskName}
             reason={rotation.preservation.message}
             onConfirm={() => {
+              const { action } = retry;
               cancel();
-              void rotation.act(retry.action);
+              void rotation.act(action);
             }}
           />
           <Button variant="ghost" class="mt-2 h-11" onclick={cancel}>Cancel</Button>
