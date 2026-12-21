@@ -787,37 +787,31 @@ describe('session rotation', () => {
     expect(button('Archive session')).toBeTruthy();
   });
 
-  it('previews workspaces without taking chat space and pins it only on expand', async () => {
+  it('keeps the workspace tree collapsed on hover until navigation is explicitly expanded', async () => {
     mobile.mockReturnValue(false);
     add('Review', 'waiting', 1);
     await render(RotationRail);
     const navigation = document.querySelector<HTMLElement>('aside[aria-label="Navigation"]')!;
     const search = navigation.querySelector('[aria-label="Search workspaces"]')!;
     const treeHidden = () => !!search.closest('[aria-hidden=true]');
-    const hover = async (inside: boolean) => {
-      const target = inside ? button('Expand navigation') : navigation;
-      target.dispatchEvent(new PointerEvent(inside ? 'pointerenter' : 'pointerleave', { pointerType: 'mouse' }));
-      await tick();
-    };
-
     const railWidth = desktopPanes.widths.left;
     expect(navigation.querySelector('[aria-label="Work queue"]')).toBeNull();
-    expect(railWidth).toBeGreaterThan(0);
-    expect(treeHidden()).toBe(true);
-    await hover(true);
-    expect(treeHidden()).toBe(false);
-    expect(desktopPanes.widths.left).toBe(railWidth);
-    await hover(false);
     expect(treeHidden()).toBe(true);
 
-    await hover(true);
     const toggle = button('Expand navigation');
+    toggle.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    await tick();
+    expect(treeHidden()).toBe(true);
+    expect(desktopPanes.widths.left).toBe(railWidth);
+
     toggle.focus();
     await click('Expand navigation');
     expect(document.activeElement).toBe(button('Collapse navigation'));
-    await hover(false);
     expect(treeHidden()).toBe(false);
     expect(desktopPanes.widths.left).toBeGreaterThan(railWidth);
+    await click('Collapse navigation');
+    expect(treeHidden()).toBe(true);
+    expect(desktopPanes.widths.left).toBe(railWidth);
   });
 
   it.each(['Escape', 'ArrowLeft'])('returns from session actions with %s without changing the draft or session', async (back) => {

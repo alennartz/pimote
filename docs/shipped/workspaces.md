@@ -1,6 +1,6 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, the tree is in the left pane. If it’s collapsed, hover over the rail to preview the tree or choose **Expand navigation** to keep it open. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
+Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, the tree is in the left pane. If you see only the icon rail, choose **Expand navigation** to show the tree. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
 
 Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
 

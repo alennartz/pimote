@@ -1,3 +1,4 @@
+import { getNavigationExpanded, setNavigationExpanded } from './stores/persistence.js';
 import { sessionRegistry } from './stores/session-registry.svelte.js';
 
 export const MIN_PANE_WIDTH = 288;
@@ -10,7 +11,7 @@ function width(preferred: number, available: number) {
 }
 
 class DesktopPanes {
-  leftExpanded = $state(false);
+  leftExpanded = $state(getNavigationExpanded());
   leftWidth = $state(320);
   rightWidth = $state(344);
   containerWidth = $state(Number.POSITIVE_INFINITY);
@@ -62,6 +63,7 @@ class DesktopPanes {
     } else {
       this.showLeft();
     }
+    setNavigationExpanded(this.leftExpanded);
   }
 
   showLeft() {
@@ -74,10 +76,9 @@ class DesktopPanes {
   // Constrain the rendered widths without overwriting either desktop preference.
   get widths() {
     const space = Math.floor(this.containerWidth) - MIN_CHAT_WIDTH;
-    const preview = width(this.leftWidth, space - (this.rightOpen && this.fitsBoth ? MIN_PANE_WIDTH : 0));
-    const left = this.leftOpen ? preview : RAIL_WIDTH;
+    const left = this.leftOpen ? width(this.leftWidth, space - (this.rightOpen ? MIN_PANE_WIDTH : 0)) : RAIL_WIDTH;
     const right = this.rightOpen ? width(this.rightWidth, space - left) : 0;
-    return { left, right, preview, leftMax: width(MAX_PANE_WIDTH, space - right), rightMax: width(MAX_PANE_WIDTH, space - left) };
+    return { left, right, leftMax: width(MAX_PANE_WIDTH, space - right), rightMax: width(MAX_PANE_WIDTH, space - left) };
   }
 }
 

@@ -8,6 +8,7 @@ const KEY_CLIENT_ID = 'pimote:clientId';
 const KEY_SESSION_DRAFTS = 'pimote:sessionDrafts';
 const KEY_ACTIVE_SESSIONS = 'pimote:activeSessions';
 const KEY_USER = 'pimote:user';
+const KEY_NAVIGATION_EXPANDED = 'pimote:navigationExpanded';
 const KEY_SHOW_ARCHIVED = 'pimote:showArchived';
 const KEY_HIDE_MISSING = 'pimote:hideMissingWorkspaces';
 const KEY_DISMISSED_UPDATE_VERSION = 'pimote:dismissedUpdateVersion';
@@ -237,6 +238,8 @@ export function setUser(name: string): void {
 // Sidebar preferences
 // ---------------------------------------------------------------------------
 
+export const getNavigationExpanded = () => readFlag(KEY_NAVIGATION_EXPANDED);
+export const setNavigationExpanded = (expanded: boolean) => writeFlag(KEY_NAVIGATION_EXPANDED, expanded);
 export const getShowArchived = () => readFlag(KEY_SHOW_ARCHIVED);
 export const setShowArchived = (show: boolean) => writeFlag(KEY_SHOW_ARCHIVED, show);
 export const getHideMissing = () => readFlag(KEY_HIDE_MISSING);

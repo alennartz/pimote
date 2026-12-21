@@ -2,7 +2,7 @@
 import { mount, tick, unmount, createRawSnippet } from 'svelte';
 import { desktopPanes } from '#lib/desktop-panes.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import DesktopSidePane from './DesktopSidePane.svelte';
 import PaneToggle from './PaneToggle.svelte';
 
@@ -126,6 +126,29 @@ describe('DesktopSidePane', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('restores the last explicit navigation choice after a reload', async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    });
+    async function reload() {
+      vi.resetModules();
+      return (await import('#lib/desktop-panes.svelte.js')).desktopPanes;
+    }
+
+    try {
+      desktopPanes.toggleLeft();
+      const restored = await reload();
+      expect(restored.leftOpen).toBe(true);
+      restored.toggleLeft();
+      restored.showLeft();
+      expect((await reload()).leftOpen).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('exposes a focusable vertical separator that widens and narrows the pane', async () => {
     const { separator } = setupPane().open();
     expect(separator.tabIndex).toBe(0);
@@ -173,11 +196,7 @@ describe('DesktopSidePane', () => {
 
     desktopPanes.toggleRight();
     desktopPanes.containerWidth = 1050;
-    desktopPanes.toggleLeft();
-    const preview = desktopPanes.widths.preview;
-    desktopPanes.showLeft();
     await tick();
-    expect(paneWidth(separator)).toBe(preview);
     await press(separator, 'End');
     expect(1050 - paneWidth(separator) - desktopPanes.widths.right).toBeGreaterThanOrEqual(448);
     desktopPanes.containerWidth = 900;
