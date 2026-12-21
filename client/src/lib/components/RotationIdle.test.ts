@@ -575,6 +575,12 @@ it('monitors active descendants without opening them and keeps activity scoped t
     sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, ...change } });
   }
   update(2, { activity: 'bash(npm test)' });
+  await tick();
+  expect(group?.textContent).toContain('Refund tests passed');
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, revision: '2' }] };
+  await tick();
+  expect(group?.textContent).toContain('Refund tests passed');
+  expect(connection.send).not.toHaveBeenCalledWith({ ...watch, enabled: false });
   update(3, { state: 'waiting', waitingFor: [['review']], activity: 'bash(npm test)' });
   await tick();
   const child = () => document.querySelector<HTMLButtonElement>('button[aria-label="Open Checkout / tests"]');

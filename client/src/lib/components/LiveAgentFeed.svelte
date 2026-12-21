@@ -35,10 +35,10 @@
   $effect(() => {
     observed = null;
     if (!detailed || !childId || session || showSummary || !connection.ready) return;
-    const target = untrack(() => node);
+    const { sessionId, target } = untrack(() => ({ sessionId: rootId, target: node }));
     if (!target) return;
     const watchId = crypto.randomUUID();
-    const command = { type: 'subagent_watch_step' as const, sessionId: rootId, path: target.path, incarnation: target.incarnation, expectedSessionId: childId, watchId };
+    const command = { type: 'subagent_watch_step' as const, sessionId, path: target.path, incarnation: target.incarnation, expectedSessionId: childId, watchId };
     const off = connection.onEvent((event) => {
       if (event.type === 'subagent_step' && event.sessionId === command.sessionId && event.watchId === watchId) observed = event.step;
     });
