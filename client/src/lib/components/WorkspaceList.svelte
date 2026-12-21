@@ -744,17 +744,6 @@
 
 <style>
   .tree-row {
-    --step: min(16px, 18% / max(1, var(--depth)));
-    padding-inline-start: calc(var(--depth) * var(--step));
-    position: relative;
-  }
-  .tree-row::before {
-    content: '';
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: calc(var(--depth) * var(--step));
-    background: linear-gradient(to right, transparent calc(50% - 0.5px), var(--border) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)) left top /
-      calc(100% / max(1, var(--depth))) 100%;
-    pointer-events: none;
+    padding-inline-start: min(18%, calc(var(--depth) * 16px));
   }
 </style>
