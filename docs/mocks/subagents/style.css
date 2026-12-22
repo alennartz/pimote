@@ -337,6 +337,144 @@ aside,
 .dashboard header > svg {
   color: var(--green);
 }
+#frame.expanded {
+  border-radius: 0;
+  outline: none;
+}
+.expanded .board {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.expanded aside {
+  width: clamp(344px, 32%, 400px);
+}
+.session-title {
+  color: var(--muted);
+  border-left: 1px solid var(--rail);
+  padding-left: 12px;
+  margin-left: 4px;
+  font-size: 13px;
+}
+.board-bar,
+.posts,
+.compose {
+  width: min(740px, 94%);
+  margin-inline: auto;
+}
+.board-bar,
+.board-actions,
+.mentions,
+.board .person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.board-bar {
+  padding: 12px 0;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.board-bar select {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  padding: 6px;
+  cursor: pointer;
+}
+.board-bar option {
+  background: var(--side);
+}
+.posts {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 0 8px 16px;
+}
+.posts .person {
+  font-size: 13px;
+  margin: 18px 0 3px;
+}
+.posts time {
+  font-size: 11px;
+  color: var(--muted);
+}
+.posts .avatar {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  font-weight: 620;
+  border-radius: 7px;
+  color: var(--green);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.posts .avatar:is(.parent, .You) {
+  color: var(--blue);
+}
+.posts :is(.package, .browser, .changelog) {
+  color: var(--pimote-ui-custom-foreground, #bdadff);
+}
+.posts p {
+  margin-left: 32px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.posts mark {
+  color: var(--blue);
+  background: none;
+}
+.compose {
+  border: 1px solid var(--rail);
+  margin-block: 10px 16px;
+  background: var(--bg);
+  padding: 10px;
+  border-radius: 13px;
+}
+.expanded .compose {
+  background: var(--side);
+}
+.compose:focus-within {
+  border-color: var(--blue);
+}
+.compose textarea {
+  width: 100%;
+  resize: none;
+  font: inherit;
+  color: inherit;
+  outline: none;
+  border: 0;
+  background: none;
+  padding: 4px;
+}
+.compose textarea::placeholder {
+  color: var(--muted);
+}
+.mentions {
+  flex-wrap: wrap;
+  gap: 1px;
+}
+.mentions button {
+  color: var(--blue);
+  font-size: 12px;
+  min-height: 28px;
+  padding: 3px 5px;
+}
+.board-actions {
+  justify-content: space-between;
+  align-items: end;
+}
+.board-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .mobile .cards {
   grid-template-columns: 1fr;
 }
@@ -377,7 +515,7 @@ aside {
   color: var(--fg);
 }
 .team-head span,
-.live-head span,
+.live-head h2 span,
 h4 span {
   font-size: 12px;
   font-weight: 550;
@@ -690,7 +828,7 @@ h4:not(:first-child) {
   font-size: 14px;
   margin-top: 7px;
 }
-.parent {
+.inspector .parent {
   font-size: 12px;
   color: var(--muted);
   gap: 4px;
@@ -944,7 +1082,7 @@ dialog::backdrop {
     font-size: 11px;
   }
 }
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   #preview strong span,
   #preview button svg:not(.icon svg) {
     display: none;
@@ -993,7 +1131,7 @@ dialog::backdrop {
   #preview .switch button {
     flex: 1;
   }
-  #preview .switch button svg {
+  #preview .switch:first-of-type button svg {
     display: inline;
   }
   #preview .tools button {
