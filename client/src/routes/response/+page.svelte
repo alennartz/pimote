@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import TextBlock from '#lib/components/TextBlock.svelte';
+  import { startReportThemeBridge } from '#lib/theme-bridge.js';
   import { restoreInteractions } from '#lib/rich/interactive/mount.js';
   import { connectResponseWindow, type ResponseSnapshot } from '#lib/rich/response-window.js';
 
   let response = $state.raw<ResponseSnapshot>();
   let notice = $state('');
   let link = $state.raw<ReturnType<typeof connectResponseWindow>>();
+
+  onMount(startReportThemeBridge);
 
   onMount(() => {
     let dismiss: ReturnType<typeof setTimeout>;
