@@ -1,21 +1,36 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
-  import type { AgentPath, SubagentNodeSnapshot } from '@pimote/shared';
-  import { usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
+  import { onDestroy, tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import type { AgentPath, SubagentNodeSnapshot as Agent } from '@pimote/shared';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { projectSubagentPanelRows, type SubagentPanelRow } from '#lib/subagent-view-state.js';
+  import { agentTree, foldedSummary, groupByStatus, isWorking, resultHeld, rowSummary, type AgentBranch } from '#lib/subagent-view-state.js';
   import { openAgentChat } from '#lib/open-agent-chat.js';
-  import { getContextTone, getSessionDisplayName } from '#lib/session-summary.js';
+  import { getSessionDisplayName } from '#lib/session-summary.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { ContextMenu } from 'bits-ui';
-  import { Check, ChevronRight, Copy, Hand, Inbox, MessageSquare, OctagonX, Trash2, X } from '@lucide/svelte';
-  import AgentChip from './AgentChip.svelte';
-  import CostBreakdownDetails from './CostBreakdownDetails.svelte';
+  import {
+    Activity,
+    Check,
+    ChevronDown,
+    ChevronUp,
+    CircleAlert,
+    CircleDashed,
+    Clock3,
+    Copy,
+    Inbox,
+    ListFilter,
+    MessageSquareText,
+    Network,
+    SquareMinus,
+    SquarePlus,
+    X,
+  } from '@lucide/svelte';
+  import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
+  import AgentInspector from './AgentInspector.svelte';
 
-  let { rootSessionId, onOpenChat }: { rootSessionId: string; onOpenChat?: (path: AgentPath) => void } = $props();
+  let { rootSessionId, showRoot = true, onOpenChat }: { rootSessionId: string; showRoot?: boolean; onOpenChat?: (path: AgentPath) => void } = $props();
   const paneId = $props.id();
   const mobile = $derived(isMobileViewport());
   const rootSession = $derived(sessionRegistry.sessions[rootSessionId]);
@@ -23,25 +38,31 @@
   const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.workspaceName ?? 'Root session');
   const viewing = $derived(sessionRegistry.viewedSessionId === rootSessionId);
   const selectedPath = $derived(viewing ? sessionRegistry.getSelectedSubagentPath(rootSessionId) : null);
-  let inspectedPath = $derived<AgentPath | null>(mobile ? null : selectedPath);
-  const inspectorNode = $derived(inspectedPath && sessionRegistry.getSubagentNode(rootSessionId, inspectedPath));
-  const openChildPaths = $derived(
-    sessionRegistry
-      .getSubagentAttachments(rootSessionId)
-      .filter((view) => !view.closed)
-      .map((view) => view.path),
-  );
-  const rows = $derived(projectSubagentPanelRows({ nodes: rootState?.nodes ?? [] }, { inspectedPath, openChildPaths }));
-  const agentRowsByParent = $derived(groupAgentRows(rows));
-  const working = $derived(rows.filter((row) => isInterruptible(row.metadata.state)).length);
+
+  const nodes = $derived(rootState?.nodes ?? []);
+  const tree = $derived(agentTree(nodes));
+  const groups = $derived(groupByStatus(nodes));
+  const folded = new SvelteSet<string>();
+  let byStatus = $state(false);
+  let inspected = $derived(mobile ? undefined : selectedPath?.join('/'));
   let busy = $state(false);
   let actionError = $state('');
-  let teardown = $state<{ rootSessionId: string; node: SubagentNodeSnapshot } | null>(null);
+  let confirmation = $state<{ action: 'interrupt' | 'teardown'; root: string; node: Agent }>();
+  const states = {
+    running: ['Running', Activity],
+    waiting: ['Waiting', Clock3],
+    idle: ['Idle', CircleDashed],
+    errored: ['Error', CircleAlert],
+    dead: ['Unavailable', CircleAlert],
+    held: ['Result held', Inbox],
+  } as const;
 
   $effect(() => {
-    if (!teardown) return;
-    const { node } = teardown;
-    if (teardown.rootSessionId !== rootSessionId || sessionRegistry.getSubagentNode(rootSessionId, node.path)?.incarnation !== node.incarnation) teardown = null;
+    if (!confirmation) return;
+    const { node, root, action } = confirmation;
+    const current = sessionRegistry.getSubagentNode(rootSessionId, node.path);
+    if (root !== rootSessionId || current?.incarnation !== node.incarnation || (action === 'interrupt' && (!isWorking(current) || current.sessionId !== node.sessionId)))
+      confirmation = undefined;
   });
 
   let openMenuKey = $state<string | null>(null);
@@ -49,12 +70,13 @@
   let copiedKeyTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Copy a child session id and hold the menu open for the confirmation. */
-  async function copyIdentity(key: string, sessionId: string | undefined, event: Event): Promise<void> {
+  async function copyIdentity(key: string, sessionId: string | undefined, event?: Event): Promise<void> {
     if (!sessionId) return;
-    event.preventDefault();
+    event?.preventDefault();
     try {
       await navigator.clipboard.writeText(sessionId);
     } catch {
+      actionError = 'Could not copy session ID.';
       return;
     }
     copiedKey = key;
@@ -77,105 +99,29 @@
     if (copiedKeyTimer) clearTimeout(copiedKeyTimer);
   });
 
-  function identityId(path: AgentPath): string {
-    return `${paneId}-agent-${encodeURIComponent(pathLabel(path))}`;
-  }
-
-  function samePath(left: AgentPath | null | undefined, right: AgentPath | null | undefined): boolean {
-    return !!left && !!right && left.length === right.length && left.every((part, index) => part === right[index]);
-  }
-
-  function pathLabel(path: AgentPath): string {
-    return path.join('/');
-  }
-
-  function groupAgentRows(agentRows: readonly SubagentPanelRow[]): ReadonlyMap<string, readonly SubagentPanelRow[]> {
-    const paths = new Set(agentRows.map((row) => pathLabel(row.path)));
-    const groups = new SvelteMap<string, SubagentPanelRow[]>();
-    for (const row of agentRows) {
-      const parent = pathLabel(row.path.slice(0, -1));
-      const key = paths.has(parent) ? parent : '';
-      const siblings = groups.get(key);
-      if (siblings) siblings.push(row);
-      else groups.set(key, [row]);
-    }
-    return groups;
-  }
-
-  function parentWorkingDirectory(node: SubagentNodeSnapshot): string | undefined {
-    const parentPath = node.path.slice(0, -1);
-    if (parentPath.length === 0) return rootState?.rootCwd;
-    return rootState?.nodes.find((candidate) => samePath(candidate.path, parentPath))?.cwd;
-  }
-
-  function hasDistinctWorkingDirectory(node: SubagentNodeSnapshot): boolean {
-    return Boolean(node.cwd && node.cwd !== parentWorkingDirectory(node));
-  }
-
-  function sameModelReference(left: string, right: string): boolean {
-    if (left === right) return true;
-    const leftSeparator = left.indexOf('/');
-    const rightSeparator = right.indexOf('/');
-    return (leftSeparator !== -1 && left.slice(leftSeparator + 1) === right) || (rightSeparator !== -1 && right.slice(rightSeparator + 1) === left);
-  }
-
-  function parentModel(path: AgentPath): { model?: string; thinkingLevel?: string } | undefined {
-    const parentPath = path.slice(0, -1);
-    if (parentPath.length > 0) return rootState?.nodes.find((node) => samePath(node.path, parentPath));
-    const model = rootSession?.model;
-    return model ? { model: `${model.provider}/${model.id}`, thinkingLevel: rootSession?.thinkingLevel } : undefined;
-  }
-
-  function differingModel(row: SubagentPanelRow): string | undefined {
-    const model = row.metadata.model;
-    const parent = parentModel(row.path)?.model;
-    return model && parent && !sameModelReference(model, parent) ? model : undefined;
-  }
-
-  function hasDistinctModel(row: SubagentPanelRow): boolean {
-    const level = row.metadata.thinkingLevel;
-    const parentLevel = parentModel(row.path)?.thinkingLevel;
-    return Boolean(differingModel(row) || (level && parentLevel && level !== parentLevel));
-  }
-
-  function modelOverrideLabel(row: SubagentPanelRow): string | undefined {
-    const model = differingModel(row);
-    if (!model) return model;
-    const active = sessionRegistry.getSubagentAttachment(rootSessionId, row.path)?.model;
-    return active && sameModelReference(`${active.provider}/${active.id}`, model) ? active.name : model;
-  }
-
-  function modelLabel(node: Pick<SubagentPanelRow['metadata'], 'model' | 'thinkingLevel'>): string {
-    return `${node.model ?? '—'}${node.thinkingLevel ? ` · ${node.thinkingLevel}` : ''}`;
-  }
-
-  function costLabel(row: SubagentPanelRow): string {
-    const usage = row.metadata.usage;
-    if (!usage) return '';
-    const cost = 'costUsd' in usage ? usage.costUsd : usage.cost;
-    return `$${cost.toFixed(2)}`;
-  }
-
-  function contextLabel(row: SubagentPanelRow): string {
-    const percent = row.metadata.contextPercent;
-    return percent === undefined ? '' : `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
-  }
-
-  type ActivityLine = { text: string; error: boolean };
-
-  /** A halted node's failure is its last activity: the slot shows the error. */
-  function activityLine(node: Pick<SubagentNodeSnapshot, 'state' | 'activity' | 'lastError'>): ActivityLine | null {
-    if (node.lastError && (node.state === 'errored' || node.state === 'dead')) return { text: node.lastError, error: true };
-    return node.activity ? { text: node.activity, error: false } : null;
-  }
-
-  function inspect(row: SubagentPanelRow): void {
-    inspectedPath = row.inspected ? null : row.path;
+  function inspect(path: string) {
+    inspected = inspected === path ? undefined : path;
     actionError = '';
   }
 
+  async function reveal(path: AgentPath) {
+    if (!path.length) return openChat(path);
+    for (let depth = 1; depth < path.length; depth++) folded.delete(path.slice(0, depth).join('/'));
+    inspected = path.join('/');
+    await tick();
+    document.getElementById(paneId + '-' + path.join('/'))?.focus();
+  }
+
+  function toggleBranch(path: string) {
+    if (folded.has(path)) folded.delete(path);
+    else {
+      folded.add(path);
+      if (inspected?.startsWith(path + '/')) inspected = undefined;
+    }
+  }
+
   async function openChat(path: AgentPath): Promise<void> {
-    if (!path.length) inspectedPath = null;
+    if (!path.length) inspected = undefined;
     if (onOpenChat) return onOpenChat(path);
     if (!path.length) return openAgentChat(rootSessionId, path);
     busy = true;
@@ -186,21 +132,7 @@
     }
   }
 
-  /** A held child stays holdable after it settles, so the user can release what the hold keeps. */
-  function canToggleHold(node: Pick<SubagentNodeSnapshot, 'state' | 'held'>): boolean {
-    return node.held || (node.state !== 'errored' && node.state !== 'dead');
-  }
-
-  function holdLabel(node: Readonly<{ held?: boolean; heldSettlement?: SubagentNodeSnapshot['heldSettlement'] }>): string {
-    if (!node.held) return 'Not held';
-    return node.heldSettlement ? 'Result held' : 'Holding results';
-  }
-
-  function isInterruptible(state: SubagentNodeSnapshot['state']): boolean {
-    return state === 'running' || state === 'waiting';
-  }
-
-  async function runAction(node: SubagentNodeSnapshot, action: 'hold' | 'interrupt' | 'teardown'): Promise<void> {
+  async function runAction(node: Agent, action: 'hold' | 'interrupt' | 'teardown'): Promise<void> {
     busy = true;
     actionError = '';
     const { path, incarnation } = node;
@@ -211,11 +143,11 @@
           : action === 'interrupt'
             ? await sessionRegistry.stopSubagent(rootSessionId, path, incarnation, node.sessionId)
             : await sessionRegistry.teardownSubagentView(rootSessionId, path, incarnation);
-      if (!response.success) actionError = response.error || `${pathLabel(path)} is no longer available.`;
+      if (!response.success) actionError = response.error || `${path.join('/')} is no longer available.`;
     } catch {
-      actionError = `Unable to update ${pathLabel(path)}.`;
+      actionError = `Unable to update ${path.join('/')}.`;
     } finally {
-      if (action === 'teardown') teardown = null;
+      confirmation = undefined;
       busy = false;
     }
   }
@@ -240,235 +172,166 @@
   </ContextMenu.Portal>
 {/snippet}
 
-{#snippet holdIndicator(label: string)}
-  <span role="img" aria-label={label} title={label} class="text-warning inline-flex shrink-0">
-    <Inbox class="size-3.5" aria-hidden="true" />
-  </span>
-{/snippet}
-
-{#snippet activityPreview(line: ActivityLine)}
-  <code class="activity-preview" class:is-error={line.error} title={line.text}>{line.text}</code>
-{/snippet}
-
-{#snippet subagentRow(row: SubagentPanelRow)}
-  {@const current = samePath(row.path, selectedPath)}
-  {@const expanded = row.inspected}
-  {@const id = identityId(row.path)}
-  {@const path = pathLabel(row.path)}
-  {@const summaryId = `${paneId}-summary-${encodeURIComponent(path)}`}
-  {@const model = expanded ? undefined : mobile ? modelOverrideLabel(row) : hasDistinctModel(row) ? modelLabel(row.metadata) : undefined}
-  {@const context = contextLabel(row)}
-  {@const cost = costLabel(row)}
-  {@const contextTone = getContextTone(row.metadata.contextPercent)}
-  {@const activity = activityLine(row.metadata)}
-  <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] rounded-xl" class:current class:expanded data-node={path}>
-    <button
-      type="button"
-      class="pane-agent-details pane-choice hover:bg-accent/30 flex min-h-11 min-w-0 flex-col items-start justify-center gap-0.5 rounded-l-xl py-2 pr-1 text-left"
-      aria-label={`Inspect ${path}`}
-      aria-describedby={`${id} ${summaryId}`}
-      aria-expanded={expanded}
-      aria-controls={expanded ? `${id}-inspector` : undefined}
-      onclick={() => inspect(row)}
-    >
-      <span class="flex max-w-full min-w-0 items-center gap-1">
-        <span class="min-w-0"><AgentChip {id} path={row.path} {rootSessionId} name={row.label} /></span>
-        <ChevronRight class={['text-primary size-3.5 shrink-0', expanded && 'rotate-90']} aria-hidden="true" />
-        {#if current}<Check class="text-primary size-3.5 shrink-0" aria-hidden="true" />{/if}
-      </span>
-      <span id={summaryId} class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
-        {#if row.metadata.held}{@render holdIndicator(holdLabel(row.metadata))}{/if}
-        {#if context}
-          <span class="shrink-0" class:text-warning={contextTone !== 'normal'}><span class="sr-only">Context usage: </span>{context}</span>
-        {/if}
-        {#if cost}<span class="shrink-0"><span class="sr-only">Cost: </span>{cost}</span>{/if}
-        {#if model}<span class="min-w-0 [overflow-wrap:anywhere]" title={row.metadata.model}><span class="sr-only">Model override: </span>{model}</span>{/if}
-      </span>
-    </button>
-    <button
-      type="button"
-      title={current ? `Return to ${path} chat` : `Open ${path} chat`}
-      class="pane-choice flex min-h-11 min-w-14 items-center justify-end self-stretch rounded-r-xl px-1.5"
-      aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
-      aria-current={current ? 'page' : undefined}
-      disabled={busy}
-      onclick={() => void openChat(row.path)}
-    >
-      <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Open</span>
-    </button>
-    {#if activity && !expanded}
-      <p class="pane-agent-activity"><span class="sr-only">Last activity: </span>{@render activityPreview(activity)}</p>
+{#snippet row(node: Agent, children: AgentBranch[])}
+  {@const path = node.path.join('/')}
+  {@const id = paneId + '-' + path}
+  {@const current = viewing && showRoot && selectedPath?.join('/') === path}
+  {@const expanded = inspected === path}
+  {@const collapsed = children.length > 0 && folded.has(path)}
+  {@const summary = collapsed ? foldedSummary(children) : rowSummary(node)}
+  {@const state = resultHeld(node) ? 'held' : node.state}
+  {@const [label, Icon] = states[state]}
+  <div class="row" class:expanded data-node={path}>
+    {#if children.length}
+      <button type="button" class="fold" aria-expanded={!collapsed} aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${path} team`} onclick={() => toggleBranch(path)}>
+        {#if collapsed}<SquarePlus />{:else}<SquareMinus />{/if}
+      </button>
     {/if}
-    {#if expanded && inspectorNode}
-      {@const node = inspectorNode}
-      {@const inspectorLine = activityLine(node)}
-      <section id={`${id}-inspector`} class="agent-inspector border-sidebar-border/70 mt-2 border-t py-3" aria-label="Selected subagent details">
-        <div class="grid grid-cols-2 gap-x-4 gap-y-3">
-          <div>
-            <span class="metadata-label">Model</span><span>{modelLabel(inspectorNode)}</span>
-          </div>
-          <div><span class="metadata-label">Turns</span><span>{inspectorNode.usage?.turns ?? '—'}</span></div>
-          <div><span class="metadata-label">Hold</span><span class:held-text={inspectorNode.held}>{holdLabel(inspectorNode)}</span></div>
-          {#if inspectorNode.waitingFor && inspectorNode.waitingFor.length > 0}
-            <div>
-              <span class="metadata-label">Waits</span><span>{inspectorNode.waitingFor.map((path) => (path.length === 0 ? 'Root session' : pathLabel(path))).join(' · ')}</span>
-            </div>
-          {/if}
-          {#if hasDistinctWorkingDirectory(inspectorNode)}
-            <div class="agent-inspector-wide">
-              <span class="metadata-label">Working directory</span><span title={inspectorNode.cwd}>{inspectorNode.cwd}</span>
-            </div>
-          {/if}
-          {#if mobile && context}<div><span class="metadata-label">Context</span><span>{context}</span></div>{/if}
-          {#if row.viewOpen}
-            <div><span class="metadata-label">View</span><span>open</span></div>
-          {/if}
-        </div>
-        {#if inspectorLine}
-          <dl class="agent-inspector-command">
-            <dt class="metadata-label">Last activity</dt>
-            <dd><code class:is-error={inspectorLine.error} title={inspectorLine.text}>{inspectorLine.text}</code></dd>
-          </dl>
+    <button
+      type="button"
+      {id}
+      class="inspect"
+      aria-label={`Inspect ${path}`}
+      aria-describedby={id + '-summary'}
+      aria-expanded={expanded}
+      aria-controls={expanded ? id + '-details' : undefined}
+      onclick={() => inspect(path)}
+    >
+      <span class="name" title={path}>
+        {#if node.persona}
+          {#if node.personaIcon}<span data-persona-icon>{node.personaIcon}</span>{:else}<WorkspaceNatureIcon kind="persona" class="text-muted-foreground size-3.5 shrink-0" />{/if}
         {/if}
-        {#if inspectorNode.usage}
-          {@const usage = inspectorNode.usage}
-          {@const breakdown = usageBreakdownForNode(usage)}
-          {@const tokenBreakdown = usageTokensForNode(usage)}
-          <div class="agent-inspector-usage" aria-label="Subagent usage">
-            {#key pathLabel(inspectorNode.path)}
-              <CostBreakdownDetails totalCostUsd={usage.cost} {breakdown} {tokenBreakdown} collapsible />
-            {/key}
-          </div>
+        {#if (byStatus && node.path.length > 1) || node.persona}
+          <span class="secondary max-w-1/2 truncate">
+            {byStatus && node.path.length > 1 ? node.path.slice(0, -1).join(' / ') + ' / ' : ''}{node.persona ? node.persona + ':' : ''}
+          </span>
         {/if}
-        <div role="group" aria-label="Subagent actions" class="agent-inspector-actions mt-3 flex flex-wrap items-center gap-1.5">
-          {#if current}
-            <Button
-              variant="ghost"
-              size="xs"
-              class="open-action text-muted-foreground hover:text-foreground max-md:min-h-11 max-md:min-w-[4.5rem] max-md:justify-center"
-              aria-label="Close child view"
-              title="Close child view"
-              disabled={busy}
-              onclick={() => void sessionRegistry.closeSubagentView(rootSessionId, row.path)}
-            >
-              <X class="size-3.5" />
-              <span class="hidden max-md:inline">Close</span>
-            </Button>
-          {/if}
-          {#if canToggleHold(inspectorNode)}
-            <Button
-              variant="outline"
-              size="xs"
-              class={`hold-action mb-1 gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors max-md:min-h-11 ${inspectorNode.held ? 'held' : ''}`}
-              aria-pressed={inspectorNode.held}
-              aria-label={inspectorNode.held ? `Release ${pathLabel(inspectorNode.path)} results` : `Hold ${pathLabel(inspectorNode.path)} results`}
-              title={inspectorNode.held ? 'Release held results to the parent' : 'Hold results from the parent'}
-              disabled={busy}
-              onclick={() => void runAction(node, 'hold')}
-            >
-              <Hand class="size-4" />
-              <span>{inspectorNode.held ? 'Release' : 'Hold'}</span>
-            </Button>
-          {/if}
-          {#if isInterruptible(inspectorNode.state)}
-            <Button
-              variant="destructive"
-              size="xs"
-              class="mb-1 gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors max-md:min-h-11"
-              aria-label={`Interrupt ${pathLabel(inspectorNode.path)}`}
-              title="Interrupt agent"
-              disabled={busy}
-              onclick={() => void runAction(node, 'interrupt')}
-            >
-              <OctagonX class="size-4" />
-              <span>Interrupt</span>
-            </Button>
-          {/if}
-          {#if row.live}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              class="row-teardown text-muted-foreground hover:text-destructive hover:bg-destructive/10 ml-auto max-md:size-11"
-              aria-label={`${mobile ? 'Remove' : 'Teardown'} ${path}`}
-              title={`${mobile ? 'Remove' : 'Teardown'} ${path}`}
-              disabled={busy}
-              onclick={() => (teardown = { rootSessionId, node })}
-            >
-              <Trash2 class="size-4" />
-            </Button>
-          {/if}
-        </div>
+        <span class="truncate">{node.path.at(-1)}</span>
+        {#if expanded}<ChevronUp />{:else}<ChevronDown />{/if}
+      </span>
+      <span class="summary" id={id + '-summary'} title={summary}><span class="sr-only">{node.persona ? node.persona + ', ' : ''}{label}. </span>{summary}</span>
+      <span class="status" data-state={state} aria-hidden="true"><Icon />{label}</span>
+    </button>
+    <button
+      type="button"
+      class="chat"
+      aria-current={current ? 'page' : undefined}
+      aria-label={`${current ? 'Return to' : 'Open'} ${path} chat`}
+      disabled={busy}
+      onclick={() => void openChat(node.path)}
+    >
+      {#if current}Viewing{:else}<MessageSquareText /> Chat{/if}
+    </button>
+    {#if expanded}
+      <section id={id + '-details'} class="col-span-full min-w-0" aria-label="Selected subagent details">
+        <AgentInspector
+          {rootSessionId}
+          {node}
+          {busy}
+          {current}
+          copied={copiedKey === path}
+          onCopy={() => void copyIdentity(path, node.sessionId)}
+          onHold={() => void runAction(node, 'hold')}
+          onConfirm={(action) => (confirmation = { action, root: rootSessionId, node })}
+          onJump={(target) => void reveal(target)}
+        />
       </section>
     {/if}
   </div>
 {/snippet}
 
-{#snippet agentTree(parent: string, depth: number)}
-  <ul class="agent-tree" class:agent-tree-depth-limit={depth > 4} aria-label={depth === 0 ? 'Subagents' : undefined} role="list">
-    {#each agentRowsByParent.get(parent) ?? [] as row (pathLabel(row.path))}
-      {@const rowKey = pathLabel(row.path)}
-      <li class="agent-branch">
-        {#if mobile}
-          {@render subagentRow(row)}
-        {:else}
-          <ContextMenu.Root open={openMenuKey === rowKey} onOpenChange={(open) => setMenuOpen(rowKey, open)}>
-            <ContextMenu.Trigger class="block">{@render subagentRow(row)}</ContextMenu.Trigger>
-            {@render identityMenuItems(rowKey, sessionRegistry.getSubagentNode(rootSessionId, row.path)?.sessionId)}
-          </ContextMenu.Root>
-        {/if}
-        {#if agentRowsByParent.has(rowKey)}
-          {@render agentTree(rowKey, depth + 1)}
-        {/if}
+{#snippet entry(node: Agent, children: AgentBranch[])}
+  {@const path = node.path.join('/')}
+  {#if mobile}
+    {@render row(node, children)}
+  {:else}
+    <ContextMenu.Root open={openMenuKey === path} onOpenChange={(open) => setMenuOpen(path, open)}>
+      <ContextMenu.Trigger class="block">{@render row(node, children)}</ContextMenu.Trigger>
+      {@render identityMenuItems(path, node.sessionId)}
+    </ContextMenu.Root>
+  {/if}
+{/snippet}
+
+{#snippet branches(items: AgentBranch[], depth: number)}
+  <ul class="tree" class:deep={depth >= 4} aria-label={depth === 0 ? 'Subagents' : undefined}>
+    {#each items as { node, children } (node.incarnation)}
+      <li>
+        {@render entry(node, children)}
+        {#if children.length && !folded.has(node.path.join('/'))}{@render branches(children, depth + 1)}{/if}
       </li>
     {/each}
   </ul>
 {/snippet}
 
-<div class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm">
-  <button
-    type="button"
-    class="pane-choice hover:bg-accent/30 flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-left"
-    class:current={viewing && !selectedPath}
-    aria-label="Show root session"
-    aria-current={viewing && !selectedPath ? 'page' : undefined}
-    disabled={busy}
-    onclick={() => void openChat([])}
-  >
-    <MessageSquare class="text-primary size-4 shrink-0" aria-hidden="true" />
-    <span class="min-w-0 flex-1">
-      <span class="block font-medium [overflow-wrap:anywhere]">{rootLabel}</span>
-      <span class="text-muted-foreground block text-xs">{working} working · {rows.length - working} done</span>
-    </span>
-    {#if viewing && !selectedPath}
-      <Check class="text-primary size-4 shrink-0" aria-hidden="true" />
-    {:else}
-      <ChevronRight class="text-primary size-4 shrink-0" aria-hidden="true" />
-    {/if}
-  </button>
-  {#if rows.length}{@render agentTree('', 0)}{/if}
+<div class="agents">
+  {#if showRoot}
+    <button
+      type="button"
+      class="root"
+      aria-label="Show root session"
+      aria-current={viewing && !selectedPath ? 'page' : undefined}
+      disabled={busy}
+      onclick={() => void openChat([])}
+    >
+      <b class="truncate" title={rootLabel}>{rootLabel}</b>
+      {#if viewing && !selectedPath}<span class="viewing">Viewing root</span>{:else}<span><MessageSquareText /> Root chat</span>{/if}
+    </button>
+  {/if}
+  {#if nodes.length}
+    <div class="switch" role="group" aria-label="Group subagents">
+      <button
+        type="button"
+        aria-pressed={!byStatus}
+        onclick={() => {
+          byStatus = false;
+          if (inspected) void reveal(inspected.split('/'));
+        }}
+      >
+        <Network />Tree
+      </button>
+      <button type="button" aria-pressed={byStatus} onclick={() => (byStatus = true)}><ListFilter />By status</button>
+    </div>
+    <div class="list">
+      {#if byStatus}
+        {#each groups as group (group.label)}
+          <h3>{group.label} <span>{group.nodes.length}</span></h3>
+          <ul aria-label={group.label}>
+            {#each group.nodes as node (node.incarnation)}
+              <li>{@render entry(node, [])}</li>
+            {/each}
+          </ul>
+        {/each}
+      {:else}
+        {@render branches(tree, 0)}
+      {/if}
+    </div>
+  {/if}
   {#if actionError}
-    <div role="alert" class="bg-background text-destructive sticky bottom-0 flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-sm">
+    <div role="alert" class="bg-background flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-sm text-(--error-foreground)">
       <span class="min-w-0 [overflow-wrap:anywhere]">{actionError}</span>
       <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onclick={() => (actionError = '')}><X class="size-4" /></Button>
     </div>
   {/if}
 </div>
 
-{#if teardown}
-  {@const node = teardown.node}
-  {@const label = `${mobile ? 'Remove' : 'Teardown'} ${pathLabel(node.path)}`}
-  <Dialog.Root open onOpenChange={(open) => !open && (teardown = null)}>
+{#if confirmation}
+  {@const { node, action } = confirmation}
+  {@const removing = action === 'teardown'}
+  {@const label = (removing ? 'Remove ' : 'Interrupt ') + node.path.join('/')}
+  <Dialog.Root open onOpenChange={(open) => !open && (confirmation = undefined)}>
     <Dialog.Content
-      showCloseButton={false}
       class="z-[70] max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       overlayClass="z-[70]"
     >
       <Dialog.Title>{label}?</Dialog.Title>
-      <Dialog.Description>This stops the agent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
+      <Dialog.Description>
+        {#if removing}This stops the agent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.
+        {:else}This stops the current work. The subagent stays on the team and you can continue in its chat.{/if}
+      </Dialog.Description>
       <div class="flex justify-end gap-3">
-        <Button variant="secondary" class="max-md:min-h-12" onclick={() => (teardown = null)}>Cancel</Button>
-        <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction(node, 'teardown')}>
-          {mobile ? 'Remove agent' : 'Teardown child'}
+        <Button variant="secondary" class="max-md:min-h-12" onclick={() => (confirmation = undefined)}>Cancel</Button>
+        <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction(node, action)}>
+          {removing ? 'Remove agent' : 'Interrupt'}
         </Button>
       </div>
     </Dialog.Content>
@@ -476,132 +339,311 @@
 {/if}
 
 <style>
-  .pane-choice:focus-visible {
+  .agents {
+    --rail: color-mix(in srgb, var(--foreground) 22%, var(--sidebar));
+    --soft: color-mix(in srgb, var(--foreground) 5%, transparent);
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    flex-direction: column;
+    font-size: 13px;
+    container-type: inline-size;
+  }
+  button {
+    cursor: pointer;
+    border-radius: 6px;
+    min-width: 0;
+  }
+  button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  button:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  .expanded {
-    background: var(--accent);
+  .root,
+  .switch,
+  .switch button,
+  .root span,
+  .name,
+  .status,
+  .chat,
+  .fold,
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 5px;
   }
-  .current {
-    background: color-mix(in oklab, var(--primary) 14%, var(--background));
+  .root {
+    margin: 8px 12px 0;
+    padding: 0 4px;
+    min-height: 34px;
+    justify-content: space-between;
   }
-  .agent-tree {
-    --branch-joint: 1.25rem;
-    --branch-guide: color-mix(in oklab, var(--border) 65%, var(--foreground));
-    padding-inline-start: 1.25rem;
+  .root span,
+  .chat,
+  .switch button,
+  h3 {
+    font-size: 12px;
+    white-space: nowrap;
+    font-weight: 500;
   }
-  .agent-branch {
+  .viewing,
+  .chat[aria-current] {
+    color: var(--link);
+  }
+  .viewing:before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 50%;
+  }
+  .switch {
+    margin: 11px 12px 7px;
+    gap: 2px;
+    border: 1px solid var(--border);
+    padding: 3px;
+    background: var(--soft);
+    border-radius: 9px;
+  }
+  .switch button {
+    flex: 1;
+    justify-content: center;
+    color: var(--muted-foreground);
+    min-height: 28px;
+  }
+  .switch button[aria-pressed='true'] {
+    background: var(--background);
+    color: var(--foreground);
+    box-shadow:
+      0 1px 4px #0002,
+      inset 0 0 0 1px var(--border);
+  }
+  .switch :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  .list {
+    flex: 1;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 0 8px max(12px, env(safe-area-inset-bottom));
+  }
+  h3 {
+    margin: 14px 12px 4px;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  h3:first-child {
+    margin-top: 6px;
+  }
+  h3:not(:first-child) {
+    border-top: 1px solid var(--border);
+    padding-top: 13px;
+  }
+  h3 span {
+    background: var(--soft);
+    padding: 1px 6px;
+    border-radius: 6px;
+  }
+  .tree {
+    padding-left: 22px;
+  }
+  .tree.deep {
+    padding-left: 0;
+  }
+  li {
     position: relative;
     min-width: 0;
+    margin: 2px 0;
   }
-  .agent-branch::before,
-  .agent-branch::after {
+  .tree:not(.deep) > li:before,
+  .tree:not(.deep) > li:after {
     content: '';
     position: absolute;
     pointer-events: none;
-    inset-inline-start: -0.625rem;
-    background: var(--branch-guide);
+    left: -11px;
+    border-left: 1px solid var(--rail);
   }
-  .agent-branch::before {
-    inset-block: 0;
-    inline-size: 1px;
+  .tree > li:before {
+    top: -3px;
+    bottom: -3px;
   }
-  .agent-branch:last-child::before {
-    inset-block-end: auto;
-    block-size: calc(var(--branch-joint) + 1px);
+  .tree > li:last-child:before {
+    bottom: calc(100% - 21px);
   }
-  .agent-branch::after {
-    inset-block-start: var(--branch-joint);
-    inline-size: 0.625rem;
-    block-size: 1px;
+  .tree > li:after {
+    top: 14px;
+    height: 7px;
+    width: 12px;
+    border-bottom: 1px solid var(--rail);
+    border-radius: 0 0 0 5px;
   }
-  .agent-tree-depth-limit {
-    padding-inline-start: 0;
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-radius: 9px;
+    padding: 0 5px 0 6px;
+    position: relative;
   }
-  .agent-tree-depth-limit > .agent-branch::before,
-  .agent-tree-depth-limit > .agent-branch::after {
-    content: none;
+  .fold {
+    position: absolute;
+    top: 4px;
+    left: -23px;
+    width: 24px;
+    height: 32px;
+    justify-content: center;
+    z-index: 1;
   }
-  .pane-agent-details {
-    padding-inline-start: 0.25rem;
+  .fold :global(svg) {
+    background: var(--sidebar);
+    color: var(--muted-foreground);
+    width: 17px;
+    height: 17px;
   }
-  .pane-agent-activity {
-    grid-column: 1 / -1;
+  .fold:hover :global(svg) {
+    color: var(--link);
+  }
+  .row:hover,
+  .root:hover,
+  .switch button:hover,
+  .chat {
+    background: var(--soft);
+  }
+  .expanded {
+    background: color-mix(in srgb, var(--link) 10%, var(--sidebar));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--link) 30%, transparent);
+  }
+  .inspect {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    padding: 10px 4px;
+    text-align: left;
+  }
+  .name {
     min-width: 0;
-    margin: 0;
-    padding: 0 0.25rem 0.375rem;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    gap: 4px;
   }
-  :global(.hold-action.held) {
-    background: color-mix(in oklch, var(--status-reconnecting) 14%, transparent);
-    color: var(--status-reconnecting);
+  .name :global(svg),
+  .status :global(svg),
+  .chat :global(svg),
+  .root :global(svg) {
+    width: 13px;
+    height: 13px;
+    flex: none;
   }
-  .agent-inspector .metadata-label + span.held-text {
-    color: var(--status-reconnecting);
+  .name :global(svg),
+  .secondary,
+  .summary {
+    color: var(--muted-foreground);
+    font-weight: 400;
   }
-  .agent-inspector {
-    grid-column: 1 / -1;
-    min-width: 0;
-    margin-inline-start: 0.25rem;
-    padding-inline-end: 0.25rem;
-  }
-  .activity-preview {
+  .summary {
     display: -webkit-box;
-    -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .status {
+    grid-column: 2;
+    grid-row: 1/3;
+    font-size: 11.5px;
+    font-weight: 500;
     color: var(--muted-foreground);
-    font-family: var(--font-mono, monospace);
-    font-size: 0.75rem;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
+    gap: 4px;
+    white-space: nowrap;
   }
-  .agent-inspector .metadata-label {
-    display: block;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
+  [data-state='running'] {
+    color: var(--status-streaming);
   }
-  .agent-inspector .metadata-label + span {
-    display: block;
-    margin-top: 0.15rem;
-    font-size: 0.8125rem;
-    overflow-wrap: anywhere;
+  [data-state='waiting'] {
+    color: var(--link);
   }
-  .agent-inspector-wide {
-    grid-column: 1 / -1;
-    min-width: 0;
+  [data-state='held'] {
+    color: var(--status-reconnecting);
   }
-  .agent-inspector-usage {
-    min-width: 0;
-    margin-top: 0.65rem;
-    padding-top: 0.55rem;
-    border-top: 1px solid color-mix(in oklch, var(--sidebar-border) 60%, transparent);
+  [data-state='errored'],
+  [data-state='dead'] {
+    color: var(--error-foreground);
   }
-  .agent-inspector-command {
-    min-width: 0;
-    margin: 0.65rem 0 0;
+  .chat {
+    position: relative;
+    padding: 3px 7px;
+    margin-left: 8px;
+    min-height: 26px;
+    gap: 4px;
   }
-  .agent-inspector-command dd {
-    min-width: 0;
-    margin: 0.15rem 0 0;
+  .chat:hover {
+    background: var(--surface-hover);
   }
-  .agent-inspector-command code {
-    display: block;
-    min-width: 0;
-    padding: 0.4rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--surface-sunken);
-    color: var(--foreground);
-    font-family: var(--font-mono, monospace);
-    font-size: 0.75rem;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
+  @container (width<330px) {
+    .chat :global(svg) {
+      display: none;
+    }
+    .chat {
+      margin-left: 2px;
+      padding-inline: 4px;
+    }
+    .inspect {
+      gap: 3px;
+    }
   }
-  .activity-preview.is-error,
-  .agent-inspector-command code.is-error {
-    color: var(--destructive);
+  @container (width<300px) {
+    .status {
+      grid-column: 1;
+      grid-row: auto;
+    }
+    .inspect {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (width<768px) {
+    .switch button,
+    .root {
+      min-height: 44px;
+    }
+    .inspect {
+      padding-block: 12px;
+    }
+    .summary,
+    .switch button {
+      font-size: 13px;
+    }
+    .name {
+      font-size: 15px;
+    }
+    .fold {
+      top: 0;
+      height: 44px;
+    }
+    .chat {
+      min-height: 30px;
+    }
+    .chat::before,
+    .chat::after {
+      content: '';
+      position: absolute;
+      inset-inline: 0;
+      height: 7px;
+    }
+    .chat::before {
+      bottom: 100%;
+    }
+    .chat::after {
+      top: 100%;
+    }
   }
 </style>

@@ -90,7 +90,7 @@ function rootButton(target: HTMLElement): HTMLButtonElement {
 }
 
 function teardownButton(target: HTMLElement, path: string): HTMLButtonElement {
-  const button = target.querySelector<HTMLButtonElement>(`button[aria-label="Teardown ${path}"]`);
+  const button = target.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${path}"]`);
   expect(button).not.toBeNull();
   return button!;
 }
@@ -245,56 +245,28 @@ describe('AgentTree hierarchy navigation', () => {
     await tick();
 
     const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(details?.textContent).toMatch(/Waits\s*Root session/);
+    expect(details?.textContent).toMatch(/Waiting on\s*Root session/);
   });
 
-  it('inspects a child below the full tree without showing its initial task or switching the conversation', async () => {
+  it('inspects the assignment, latest activity and usage without switching the conversation', async () => {
     const target = render();
     await tick();
-    expect(target.querySelector('button[aria-label="Inspect worker/scout"]')).not.toBeNull();
-    const mainRow = target.querySelector<HTMLElement>('[data-node="worker"]');
-    expect(mainRow?.textContent).toContain('checking callback ownership');
-    expect(mainRow?.querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
-    const mainRowButton = mainRow?.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]');
-    expect(mainRowButton?.getAttribute('aria-expanded')).toBe('false');
-    expect(mainRowButton?.textContent?.match(/worker/g)).toHaveLength(1);
-    expect(mainRowButton?.textContent).not.toContain('waiting');
-    expect(mainRowButton?.querySelector('[data-agent-chip]')?.getAttribute('aria-label')).toContain(', waiting');
-    expect(mainRow?.textContent).toContain('31%');
-    expect(mainRow?.querySelector('button[aria-label="Open worker chat"]')).not.toBeNull();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    const inspect = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
+    expect(inspect.textContent).toContain('Waiting on scout');
+    expect(inspect.getAttribute('aria-expanded')).toBe('false');
+    inspect.click();
     await tick();
-
-    const hierarchy = target.querySelector('[aria-label="Subagents"]')!;
+    expect(inspect.getAttribute('aria-expanded')).toBe('true');
     const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    const nestedRow = target.querySelector<HTMLElement>('[data-node="worker/scout"]')!;
-    expect(mainRowButton?.getAttribute('aria-expanded')).toBe('true');
-    expect(details).not.toBeNull();
-    expect(mainRow?.contains(details)).toBe(true);
-    expect(mainRow!.compareDocumentPosition(nestedRow) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(hierarchy.querySelector('button[aria-label="Inspect worker/scout"]')).not.toBeNull();
-    expect(target.querySelectorAll('[aria-label="Selected subagent details"]')).toHaveLength(1);
-    expect(mainRow?.textContent?.match(/checking callback ownership/g)).toHaveLength(1);
-    expect(details.textContent).not.toContain(initialTask);
-    expect(details.textContent).not.toContain('reviewer');
-    expect(details.textContent).not.toContain('Persona');
-    expect(details.textContent).not.toContain('View closed');
-    const viewLabel = [...details.querySelectorAll('.metadata-label')].find((label) => label.textContent === 'View');
-    expect(viewLabel?.nextElementSibling?.textContent).toBe('open');
-    expect(details.textContent).not.toContain('Working directory');
-    expect(details.textContent).toContain('provider/review-model');
-    const detailCommands = details.querySelectorAll('dl.agent-inspector-command');
-    expect(detailCommands[0]?.querySelector('dt')?.textContent).toBe('Last activity');
-    expect(detailCommands[0]?.querySelector('dd')?.textContent).toContain('checking callback ownership');
-    const usage = details.querySelector('.agent-inspector-usage');
-    expect(detailCommands[0]?.compareDocumentPosition(usage!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(details.textContent).not.toContain('Channels');
-    expect(details.textContent).toContain('worker/scout');
-    expect(details.textContent).not.toContain('State');
-    expect(details.textContent).not.toContain('Context');
+    const disclosure = details.querySelector('summary')!;
+    expect(disclosure.textContent).toContain('$0.04');
+    expect(disclosure.textContent).toContain('31% context');
+    disclosure.click();
+    await tick();
+    expect(details.textContent).toContain(initialTask);
+    expect(details.textContent).toContain('checking callback ownership');
+    expect(details.textContent).toContain('provider/review-model · high');
     expect(details.textContent).toContain('Turns');
-    expect(details.textContent).toContain('2');
     const breakdown = details.querySelector('[aria-label="Cost and token breakdown"]');
     const expand = breakdown?.querySelector<HTMLButtonElement>('button[aria-label="Expand usage breakdown"]');
     expect(expand?.getAttribute('aria-expanded')).toBe('false');
@@ -334,11 +306,10 @@ describe('AgentTree hierarchy navigation', () => {
     expect(breakdown?.querySelector('[aria-label="Usage preview"]')).not.toBeNull();
     expect(sessionRegistry.viewedSurface?.kind).toBe('root');
 
-    mainRowButton?.click();
+    inspect.click();
     await tick();
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-    expect(mainRowButton?.getAttribute('aria-expanded')).toBe('false');
-    expect(mainRow?.textContent).toContain('checking callback ownership');
+    expect(inspect.getAttribute('aria-expanded')).toBe('false');
     expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.messages[0].content[0]).toMatchObject({ type: 'text', text: initialTask });
   });
 
@@ -406,160 +377,71 @@ describe('AgentTree hierarchy navigation', () => {
     expect(target.querySelector('button.cost-disclosure-trigger')).toBeNull();
   });
 
-  it('shows a different model below the agent and keeps it in expanded details', async () => {
-    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'parent-model', name: 'Parent' };
-    sessionRegistry.sessions.root.thinkingLevel = 'high';
+  it('keeps the inspected agent and shows its current model after a live update', async () => {
     const target = render();
     await tick();
-
-    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    expect(button.textContent).toContain('provider/review-model · high');
-    button.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Inspect worker"]')!.click();
     await tick();
-
-    expect(button.textContent).not.toContain('provider/review-model');
-    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    expect(details.textContent).toContain('provider/review-model · high');
-    button.click();
-    await tick();
-    expect(button.textContent).toContain('provider/review-model · high');
-  });
-
-  it('shows a model when only the thinking level differs and follows live changes', async () => {
-    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'review-model', name: 'Review' };
-    sessionRegistry.sessions.root.thinkingLevel = 'high';
-    const target = render();
-    await tick();
-
-    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    expect(button.textContent).not.toContain('provider/review-model');
-    sessionRegistry.sessions.root.thinkingLevel = 'low';
-    await tick();
-    expect(button.textContent).toContain('provider/review-model · high');
-
-    sessionRegistry.sessions.root.thinkingLevel = 'high';
-    await tick();
-    expect(button.textContent).not.toContain('provider/review-model');
+    target.querySelector('summary')!.click();
     sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
+      type: 'subagent_event',
       sessionId: 'root',
+      cursor: 2,
       sequence: 2,
-      ready: true,
-      nodes: [{ ...node(['worker']), thinkingLevel: 'low' }, node(['worker', 'scout'])],
+      kind: 'node_updated',
+      node: { ...node(['worker']), model: 'changed/model', thinkingLevel: 'low' },
     });
     await tick();
-    expect(button.textContent).toContain('provider/review-model · low');
+    expect(target.querySelector('details[open]')?.textContent).toContain('changed/model · low');
   });
 
-  it('compares nested agents with their immediate parent', async () => {
-    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'root-model', name: 'Root' };
-    sessionRegistry.sessions.root.thinkingLevel = 'high';
+  it('folds descendants and follows a wait back into the branch without navigating', async () => {
     const target = render();
     await tick();
-
-    const worker = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    const scout = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!;
-    expect(worker.textContent).toContain('provider/review-model · high');
-    expect(scout.textContent).not.toContain('provider/review-model');
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [{ ...node(['worker']), model: 'provider/root-model' }, node(['worker', 'scout'])],
-    });
+    target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker team"]')!.click();
     await tick();
-    expect(worker.textContent).not.toContain('provider/root-model');
-    expect(scout.textContent).toContain('provider/review-model · high');
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 3,
-      ready: true,
-      nodes: [
-        { ...node(['worker']), model: 'provider/root-model' },
-        { ...node(['worker', 'scout']), model: 'provider/root-model', thinkingLevel: 'low' },
-      ],
-    });
+    expect(target.querySelector('[aria-label="Inspect worker/scout"]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[aria-label="Inspect worker"]')!.click();
     await tick();
-    expect(scout.textContent).toContain('provider/root-model · low');
+    const wait = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'worker/scout')!;
+    wait.click();
+    await tick();
+    expect(target.querySelector('[aria-label="Inspect worker/scout"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
   });
 
-  it('matches qualified and unqualified model IDs without hiding known provider changes', async () => {
-    sessionRegistry.sessions.root.model = { provider: 'router', id: 'vendor/model', name: 'Model' };
-    sessionRegistry.sessions.root.thinkingLevel = 'high';
+  it('groups a held descendant independently of its parent and follows it after release', async () => {
+    const scout = node(['worker', 'scout']);
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
       sequence: 2,
       ready: true,
       nodes: [
-        { ...node(['worker']), model: 'vendor/model' },
-        { ...node(['worker', 'scout']), model: 'router/vendor/model' },
+        node(['worker']),
+        { ...scout, state: 'idle', held: true, heldSettlement: 'idle', activity: 'Tests passed.' },
+        { ...node(['build']), state: 'errored', lastError: 'Build failed' },
       ],
     });
     const target = render();
     await tick();
-
-    const worker = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    const scout = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!;
-    expect(worker.textContent).not.toContain('vendor/model');
-    expect(scout.textContent).not.toContain('vendor/model');
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 3,
-      ready: true,
-      nodes: [
-        { ...node(['worker']), model: 'other/vendor/model' },
-        { ...node(['worker', 'scout']), model: 'router/vendor/model' },
-      ],
-    });
+    const tab = (name: string) => [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)!;
+    tab('By status').click();
     await tick();
-    expect(worker.textContent).toContain('other/vendor/model · high');
-    expect(scout.textContent).toContain('router/vendor/model · high');
-  });
-
-  it('does not infer differences from missing model or thinking data', async () => {
-    const target = render();
+    const issues = () => target.querySelector('[aria-label="Held results & errors"]')!;
+    expect(issues().textContent).toContain('Build failed');
+    expect(target.querySelector('[aria-label="Active"]')?.textContent).toContain('Waiting on scout');
+    issues().querySelector<HTMLButtonElement>('[aria-label="Inspect worker/scout"]')!.click();
     await tick();
-    const worker = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    expect(worker.textContent).not.toContain('provider/review-model');
-
-    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'root-model', name: 'Root' };
-    sessionRegistry.sessions.root.thinkingLevel = 'high';
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [{ ...node(['worker']), model: 'provider/root-model', thinkingLevel: undefined }, node(['worker', 'scout'])],
-    });
+    expect(issues().textContent).toContain('Tests passed.');
+    expect(issues().textContent).toContain('Release to worker');
+    sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: 'root', sequence: 3, cursor: 3, kind: 'node_updated', node: { ...scout, state: 'idle' } });
     await tick();
-    expect(worker.textContent).not.toContain('provider/root-model');
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 3,
-      ready: true,
-      nodes: [{ ...node(['worker']), model: 'provider/other-model', thinkingLevel: undefined }, node(['worker', 'scout'])],
-    });
+    expect(issues().querySelector('[aria-label="Inspect worker/scout"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Inactive"] [aria-label="Inspect worker/scout"]')?.getAttribute('aria-expanded')).toBe('true');
+    tab('Tree').click();
     await tick();
-    expect(worker.textContent).toContain('provider/other-model');
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 4,
-      ready: true,
-      nodes: [{ ...node(['worker']), model: undefined, thinkingLevel: 'low' }, node(['worker', 'scout'])],
-    });
-    await tick();
-    expect(worker.textContent).toContain('— · low');
+    expect(target.querySelector('[aria-label="Inspect worker/scout"]')?.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('shows a working directory only when it differs from the parent agent', async () => {
@@ -594,7 +476,7 @@ describe('AgentTree hierarchy navigation', () => {
     await tick();
 
     const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(details?.textContent).not.toContain('Waits');
+    expect(details?.textContent).not.toContain('Waiting on');
   });
 
   it('still offers the root chat when the last child disappears', async () => {
@@ -673,7 +555,7 @@ describe('AgentTree row teardown', () => {
     await tick();
 
     expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker chat"]')).not.toBeNull();
-    expect(target.querySelector('[data-node="worker"] button[aria-label="Teardown worker"]')).toBeNull();
+    expect(target.querySelector('[data-node="worker"] button[aria-label="Remove worker"]')).toBeNull();
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
@@ -681,7 +563,7 @@ describe('AgentTree row teardown', () => {
 
     const details = target.querySelector('[aria-label="Selected subagent details"]');
     expect(details?.querySelector('button[aria-label="Open worker chat"]')).toBeNull();
-    expect(details?.querySelector('button[aria-label="Teardown worker"]')).not.toBeNull();
+    expect(details?.querySelector('button[aria-label="Remove worker"]')).not.toBeNull();
   });
 
   it('hides the teardown affordance on a dead inspected agent', async () => {
@@ -698,11 +580,11 @@ describe('AgentTree row teardown', () => {
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
     await tick();
-    expect(target.querySelector('[aria-label="Selected subagent details"] button[aria-label="Teardown worker"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Selected subagent details"] button[aria-label="Remove worker"]')).toBeNull();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
     await tick();
-    expect(target.querySelector('[aria-label="Selected subagent details"] button[aria-label="Teardown worker/scout"]')).not.toBeNull();
+    expect(target.querySelector('[aria-label="Selected subagent details"] button[aria-label="Remove worker/scout"]')).not.toBeNull();
   });
 
   it('interrupts an inspected child without opening its view', async () => {
@@ -718,6 +600,9 @@ describe('AgentTree row teardown', () => {
     expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker chat"]')).not.toBeNull();
     expect(details?.querySelector('button[aria-label="Open worker chat"]')).toBeNull();
     details?.querySelector<HTMLButtonElement>('button[aria-label="Interrupt worker"]')!.click();
+    await tick();
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop' }));
+    document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Interrupt worker"]')!.click();
     await tick();
     await Promise.resolve();
 
@@ -741,11 +626,11 @@ describe('AgentTree row teardown', () => {
 
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('Teardown worker?');
+    expect(dialog?.textContent).toContain('Remove worker?');
     // The dialog names the row's child; the inspected view stays untouched.
     expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
 
-    document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Teardown worker"]')!.click();
+    document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Remove worker"]')!.click();
     await tick();
     await Promise.resolve();
     await Promise.resolve();
@@ -754,7 +639,7 @@ describe('AgentTree row teardown', () => {
     settleTeardown();
     await tick();
 
-    expect(target.querySelector('[aria-label="Teardown worker"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Remove worker"]')).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(target.querySelector('[role="status"]')).toBeNull();
     expect(sessionRegistry.getLatestSubagentClosedNotice('root')).not.toBeNull();
@@ -1010,7 +895,7 @@ describe('AgentTree explicit hold', () => {
     expect(connection.send).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'subagent_set_hold', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker', held: true }),
     );
-    expect(details.textContent).toContain('Not held');
+    expect(holdButton(details, 'Hold worker results')?.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('shows the held settlement in the collapsed row and releases it from the inspector', async () => {
@@ -1021,7 +906,7 @@ describe('AgentTree explicit hold', () => {
     await tick();
 
     const row = target.querySelector('[data-node="worker"]')!;
-    expect(row.querySelector('[role="img"][aria-label="Result held"]')).not.toBeNull();
+    expect(row.textContent).toContain('Result held');
     expect(row.textContent).not.toMatch(/\bidle\b/i);
     expect(holdButton(row, 'Release worker results')).toBeNull();
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
@@ -1069,42 +954,26 @@ describe('Mobile AgentTree', () => {
     return button!;
   }
 
-  it('shows context and dollar cost without inspecting, and compares the model to the direct parent', async () => {
-    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'root-model', name: 'Root model' };
+  it('shows the assignment on mobile and prioritizes a failure when work halts', async () => {
+    const target = renderMobile();
+    await tick();
+    const row = action(target, 'Inspect worker/scout');
     sessionRegistry.handleEvent({
       type: 'subagent_event',
       sessionId: 'root',
       cursor: 2,
       sequence: 2,
       kind: 'node_updated',
-      node: { ...node(['worker', 'scout']), thinkingLevel: 'low' },
+      node: { ...node(['worker', 'scout']), state: 'running', waitingFor: [] },
     });
-    const target = renderMobile();
     await tick();
-
-    const worker = action(target, 'Inspect worker').closest('li')!;
-    const scout = action(target, 'Inspect worker/scout').closest('li')!;
-    for (const row of [worker, scout]) {
-      expect(row.textContent).toContain('31%');
-      expect(row.textContent).toContain('$0.04');
-    }
-    expect(worker.textContent).toContain('provider/review-model');
-    expect(scout.textContent).not.toContain('review-model');
-    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-  });
-
-  it('shows the latest activity in a collapsed mobile row, including a failure', async () => {
-    const target = renderMobile();
-    await tick();
-
-    const row = action(target, 'Inspect worker/scout').closest('li')!;
-    expect(row.textContent).toContain('checking callback ownership');
+    expect(row.textContent).toContain(initialTask);
 
     sessionRegistry.handleEvent({
       type: 'subagent_event',
       sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
+      cursor: 3,
+      sequence: 3,
       kind: 'node_updated',
       node: { ...node(['worker', 'scout']), state: 'errored', lastError: 'Child rejected its initial task' },
     });
@@ -1114,7 +983,7 @@ describe('Mobile AgentTree', () => {
     expect(row.textContent).not.toContain('checking callback ownership');
   });
 
-  it('shows persona icons and names with state in the accessible description, not visible text', async () => {
+  it('shows persona icons, names and readable state labels', async () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
@@ -1128,29 +997,25 @@ describe('Mobile AgentTree', () => {
     const worker = action(target, 'Inspect worker');
     expect(worker.textContent).toMatch(/◆\s*reviewer\s*:\s*worker/);
     const descriptions = (worker.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id));
-    expect(descriptions.some((element) => element?.getAttribute('aria-label') === 'reviewer:worker, running')).toBe(true);
+    expect(descriptions.some((element) => element?.textContent?.includes('Running'))).toBe(true);
     expect(action(target, 'Inspect worker/scout').querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
     const examples = action(target, 'Inspect examples');
     expect(examples.textContent).toContain('examples');
     expect(examples.querySelector('[data-persona-icon]')).toBeNull();
-    expect(target.querySelector('[aria-label="Subagents"]')?.textContent).not.toMatch(/\b(running|waiting|idle)\b/i);
+    expect(examples.textContent).toContain('Idle');
   });
 
-  it('toggles the inline inspector from the row and opens chat from its Open button', async () => {
+  it('toggles the inline inspector from the row and opens chat from its Chat button', async () => {
     const target = renderMobile();
     await tick();
 
     const inspect = action(target, 'Inspect worker');
-    const price = [...inspect.querySelectorAll<HTMLElement>('*')].find((element) =>
-      [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim() === '$0.04'),
-    );
-    expect(price).toBeDefined();
-    price!.click();
+    inspect.click();
     await tick();
     const activity = target.querySelector('[aria-label="Selected subagent details"]')!;
+    expect(activity.querySelector('summary')?.textContent).toContain('31% context');
+    activity.querySelector('summary')!.click();
     expect(activity.textContent).toContain('checking callback ownership');
-    const context = [...activity.querySelectorAll('.metadata-label')].find((label) => label.textContent === 'Context');
-    expect(context?.nextElementSibling?.textContent?.trim()).toBe('31%');
     expect(action(activity, 'Expand usage breakdown')).not.toBeNull();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
     expect(closeDrawer).not.toHaveBeenCalled();
@@ -1160,7 +1025,7 @@ describe('Mobile AgentTree', () => {
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
 
     const chat = action(target, 'Open worker chat');
-    expect(chat.textContent?.trim()).toBe('Open');
+    expect(chat.textContent?.trim()).toBe('Chat');
     chat.click();
     await tick();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
@@ -1209,6 +1074,8 @@ describe('Mobile AgentTree', () => {
     const interrupt = action(actions, 'Interrupt worker');
     expect(interrupt.textContent?.trim()).toBe('Interrupt');
     interrupt.click();
+    await tick();
+    action(document.querySelector('[role="dialog"]')!, 'Interrupt worker').click();
 
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop', path: ['worker'] })));
     expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();

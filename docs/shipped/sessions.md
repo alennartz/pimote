@@ -43,7 +43,7 @@ The web client removes unused drafts from your open list after about 5 minutes a
 
 With auto-advance on, sending a message, closing, archiving or parking the current session takes you to the next Done, Waiting or Draft session. If none are ready, you’ll see **Live overview** while any unparked session is working. If the queue is empty or only parked sessions remain, you’ll return to **Home**.
 
-**You’re caught up** shows one tile per working session, including sessions where only subagents are still active. On narrow screens, tiles stack and the grid scrolls once they reach their minimum height. Task tiles show the primary workspace beside the task name. Running and waiting subagents get priority inside their parent’s tile. If the same space can show more tiles without losing detail, Live adds errored subagents first, then recently idle ones. The header counts active subagents. Select the subagent count in a session tile to see its full tree, including nested and idle agents, without leaving Live overview. Each tile pins your latest message or the subagent’s assignment above the live reply. On mobile, You and Agent previews show a few lines of plain text, with an ellipsis when the text is cut off. Larger desktop tiles also show earlier steps from the same reply, fading at the top. When space allows, you also see the working directory, model, context window and usage breakdown. The file counts under the Git branch show recorded session changes, not the current staging area. Select a tile to open its conversation.
+**You’re caught up** shows one tile per working session, including sessions where only subagents are still active. On narrow screens, tiles stack and the grid scrolls once they reach their minimum height. Task tiles show the primary workspace beside the task name. Running and waiting subagents get priority inside their parent’s tile. If the same space can show more tiles without losing detail, Live adds errored subagents first, then recently idle ones. The header counts active subagents. The total on a session tile includes nested and idle subagents. Each tile pins your latest message or the subagent’s assignment above the live reply. On mobile, You and Agent previews show a few lines of plain text, with an ellipsis when the text is cut off. Larger desktop tiles also show earlier steps from the same reply, fading at the top. When space allows, you also see the working directory, model, context window and usage breakdown. The file counts under the Git branch show recorded session changes, not the current staging area. Select a tile to open its conversation.
 
 When an agent mentions a teammate on a [team board](#team-boards), a dot travels through the gaps between their tiles and the receiving tile briefly glows. Both tiles must be visible. Live overview skips old posts when reconnecting and respects your device’s reduced motion setting.
 
@@ -142,13 +142,17 @@ Check the policy at `chrome://policy`. Machine policy worked with Chrome for Tes
 
 When a session has subagents, choose **Team board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.
 
-Choose **Agents** to inspect the full tree. Select a row for activity, usage and controls, or choose **Open** to enter that chat. If the provider doesn’t support boards, **All subagents** opens the tree directly. Use Back to return to the board.
+Choose **Agents** to see who’s doing what. **Tree** shows who delegated each assignment. Collapse a branch to see its totals, or choose **By status** to bring held results and errors to the top. Running and waiting subagents stay together under **Active**. If the provider doesn’t support boards, **All subagents** opens the tree directly.
+
+Select a row to inspect it without leaving chat. Follow a wait to another subagent, expand **Details** for activity and usage, or choose **Chat** to open the conversation. **Hold results** lets work continue without sending results to the parent. **Release** sends any held results and ends the hold. **Interrupt** stops the current work; **Remove** also takes the subagent off the team.
+
+On desktop, **Maximize pane** puts the board and its composer in the chat area with **Agents** pinned on the right. Choose **Restore right pane** or press **Escape** to return to chat. On mobile, switch between **Team board** and **Agents** at the top.
 
 Choose the team name to switch between boards, including nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
 
 Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root team has `parent`, `review` and `build`. The review team has `parent` (the reviewer) and `audit`. For the reviewer, the first board is local and the second is downstream. Posts do not cross between them automatically.
 
-Select the team and choose **Post to** that team. Write a message, then select the post button or press **Ctrl/⌘+Enter**. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
+Choose the team, write a message, then select **Post** or press **Ctrl/⌘+Enter**. Each team keeps its own draft. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
 
 - `@parent` addresses the selected team's parent.
 - `@name` addresses one child by its local ID, such as `@audit`.
@@ -227,7 +231,7 @@ Session cost updates as Pi records usage, even while the conversation is idle. I
 
 ## Transcript
 
-Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response or on a subagent row for usage details.
+Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response for usage details. For a subagent, select its row in **Agents** and expand **Details**.
 
 On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
 

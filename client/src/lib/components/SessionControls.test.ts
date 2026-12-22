@@ -143,9 +143,12 @@ it('only opens the desktop pane on request and forgets the request when the last
     expect(button('Team board').getAttribute('aria-expanded')).toBe('false');
     button('Team board').click();
     await tick();
-    button('Expand board').click();
+    button('Maximize pane').click();
     await tick();
-    expect(button('Collapse board')).toBeDefined();
+    expect(button('Restore right pane')).toBeDefined();
+    expect(button('Inspect worker')).toBeDefined();
+    expect(button('Switch team')).toBeDefined();
+    expect(dialog()).toBeNull();
     sessionRegistry.switchTo('other');
     await tick();
     sessionRegistry.switchTo('root');
@@ -156,15 +159,43 @@ it('only opens the desktop pane on request and forgets the request when the last
   }
 });
 
+it('keeps the roster available across board discovery and restores it when opening a child chat', async () => {
+  setSubagents('root', 1, [node]);
+  const open = vi.spyOn(sessionRegistry, 'openSubagentView').mockResolvedValue(null);
+  desktopPanes.toggleRight();
+  component = mount(DesktopTeamPane, { target: document.body, props: { visible: true } });
+  await tick();
+  expect(button('Inspect worker')).toBeDefined();
+  expect(document.querySelector('[aria-label="Switch team"]')).toBeNull();
+  button('Maximize pane').click();
+  await tick();
+  expect(button('Show root session')).toBeDefined();
+  addTeam();
+  await tick();
+  expect(button('Switch team')).toBeDefined();
+  expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
+  button('Restore right pane').click();
+  await tick();
+  button('Agents').click();
+  await tick();
+  button('Maximize pane').click();
+  await tick();
+  button('Open worker chat').click();
+  await tick();
+  expect(open).toHaveBeenCalledWith('root', ['worker']);
+  expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Inspect worker')).toBeDefined();
+});
+
 it('opens the board directly, preserves a draft across the agent tree and follows browser Back and Forward', async () => {
   addTeam();
   const target = await render('/sessions/root?keep=1');
   button('Team board', target).click();
   await tick();
   expect(location.search).toBe('?keep=1&pane=boards');
-  button('Post to Root team', dialog()!).click();
-  await tick();
+  expect(dialog()?.querySelector('[aria-label="Maximize pane"]')).toBeNull();
   button('Mention parent', dialog()!).click();
+  expect(button('Agents', dialog()!).textContent).toContain('1');
   button('Agents', dialog()!).click();
   await tick();
   expect(location.search).toContain('pane=agents');

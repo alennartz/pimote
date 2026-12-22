@@ -96,7 +96,6 @@ export class TeamBoard {
   private watching = false;
   /** Null follows the latest post. Zero is the top of a thread the reader scrolled back through. */
   scrollTop = $state<number | null>(null);
-  composing = $state(false);
   draft = $state('');
   posting = $state(false);
   postError = $state('');
@@ -182,7 +181,6 @@ export class TeamBoard {
       this.receive(data.post);
       if (this.draft === message) {
         this.draft = '';
-        this.composing = false;
       }
     } catch (error) {
       this.postError = isConnectionLossError(error) ? 'Connection lost. Check the board before posting again.' : error instanceof Error ? error.message : String(error);

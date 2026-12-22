@@ -75,7 +75,7 @@
 
 <div
   id={paneId}
-  class="bg-sidebar border-sidebar-border relative flex min-h-0 shrink-0 flex-col {side === 'left' ? 'border-r' : 'border-l'}"
+  class={['bg-sidebar border-sidebar-border relative flex min-h-0 min-w-0 shrink-0 flex-col', !expanded && (side === 'left' ? 'border-r' : 'border-l')]}
   style:width={expanded ? undefined : `${width}px`}
   class:flex-1={expanded}
 >

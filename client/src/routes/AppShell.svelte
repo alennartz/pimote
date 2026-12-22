@@ -73,6 +73,7 @@
 
   const homeRoute = $derived(page.route.id === '/');
   const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
+  const teamMaximized = $derived(!mobile && rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded);
   const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
   let mobilePaneOpen = $derived(!isHistoryReview && Boolean(mobile && mobileSessionNavigation.screen));
 
@@ -419,18 +420,20 @@
         {/if}
 
         <div class="flex min-h-0 flex-1">
-          {#if !mobile && rotationRoute}
-            <DesktopSidePane side="left" collapsed={!desktopPanes.leftOpen} width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
-              <RotationRail />
-            </DesktopSidePane>
-          {/if}
-          <main class={rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded ? 'hidden' : 'flex flex-1 flex-col overflow-hidden'}>
-            {#if homeRoute && rotation.launching}
-              <p class="text-muted-foreground m-auto text-sm" role="status">{connection.ready ? 'Loading queue…' : connection.phaseLabel}</p>
-            {:else}
-              {@render children()}
+          <div class={teamMaximized ? 'hidden' : 'contents'}>
+            {#if !mobile && rotationRoute}
+              <DesktopSidePane side="left" collapsed={!desktopPanes.leftOpen} width={widths.left} maxWidth={widths.leftMax} onresize={(width) => (desktopPanes.leftWidth = width)}>
+                <RotationRail />
+              </DesktopSidePane>
             {/if}
-          </main>
+            <main class="flex flex-1 flex-col overflow-hidden">
+              {#if homeRoute && rotation.launching}
+                <p class="text-muted-foreground m-auto text-sm" role="status">{connection.ready ? 'Loading queue…' : connection.phaseLabel}</p>
+              {:else}
+                {@render children()}
+              {/if}
+            </main>
+          </div>
           <DesktopTeamPane visible={!mobile && rotationRoute} />
         </div>
 

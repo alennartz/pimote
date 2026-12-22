@@ -55,11 +55,6 @@ async function choose(team: string): Promise<void> {
   await tick();
 }
 
-async function compose(team = 'Root team'): Promise<void> {
-  button(`Post to ${team}`).click();
-  await tick();
-}
-
 const closePane = vi.fn();
 
 function mountPane(mobile = false) {
@@ -114,8 +109,6 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   await tick();
   expect(button('Switch team').textContent).toContain('1 unread');
   expect(send).not.toHaveBeenCalled();
-  expect(composer()).toBeNull();
-  await compose();
   write('Root draft');
   button('Switch team').click();
   await tick();
@@ -125,7 +118,6 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   await vi.waitFor(() => expect(messages()).toEqual(['Check the route']));
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'subagent_board_read', sessionId: 'root', boardId: nested.boardId });
   expect(document.querySelector('[role="log"]')?.textContent).toContain('Assignment');
-  await compose(nestedLabel);
   expect(composer().value).toBe('');
   button('Mention scout').click();
   expect(composer().value).toBe('@scout ');
@@ -135,7 +127,6 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   expect(document.querySelector('[aria-label="Mention scout"]')).toBeNull();
   expect(composer().value).toBe('@scout ');
   await choose('Root team');
-  await compose();
   expect(composer().value).toBe('Root draft');
   expect(messages()).toEqual([]);
   expect(button('Switch team').textContent).not.toContain('unread');
@@ -180,7 +171,6 @@ it('posts only to the chosen board, preserves failed drafts and deduplicates the
   directory(root, nested);
   await tick();
   await choose(nestedLabel);
-  await compose(nestedLabel);
   button('Mention all').click();
   const message = composer().value + 'What’s left?';
   write(message);
@@ -222,7 +212,6 @@ it('retries failed history and ignores late responses and events for a replaceme
   directory({ ...root, latest: 1 });
   await tick();
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('History not available'));
-  await compose();
   button('Retry').click();
   write('Unsent draft');
   directory({ ...root, boardId: 'replacement' });
@@ -230,8 +219,6 @@ it('retries failed history and ignores late responses and events for a replaceme
   pending.resolve(page(post(1, 'Previous team')));
   push(post(2, 'Late'));
   await tick();
-  expect(composer()).toBeNull();
-  await compose();
   expect(composer().value).toBe('');
   expect(messages()).toEqual([]);
   expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(0);
@@ -243,7 +230,6 @@ it('keeps the reader’s place and draft while Agents is open, without marking e
   vi.spyOn(connection, 'send').mockResolvedValueOnce(page(first)).mockResolvedValueOnce(page(first, next));
   directory({ ...root, latest: 1 }, nested);
   await vi.waitFor(() => expect(messages()).toEqual(['First']));
-  await compose();
   write('Draft');
   const log = document.querySelector<HTMLElement>('[role="log"]')!;
   Object.defineProperties(log, { clientHeight: { value: 180 }, scrollHeight: { value: 900 } });
@@ -252,12 +238,12 @@ it('keeps the reader’s place and draft while Agents is open, without marking e
   button('Agents').click();
   await tick();
   expect(document.querySelector('[role="log"]')).toBeNull();
-  expect(button('Show root session')).toBeDefined();
+  expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
   push(next);
   push(post(1, 'Nested', { boardId: nested.boardId }));
   await tick();
   expect(document.body.textContent).toContain('2 unread');
-  button('Back to board').click();
+  button('Team board').click();
   await vi.waitFor(() => expect(messages()).toEqual(['First', 'New']));
   expect(composer().value).toBe('Draft');
   expect(document.querySelector('[role="log"]')?.scrollTop).toBe(150);
@@ -265,6 +251,35 @@ it('keeps the reader’s place and draft while Agents is open, without marking e
   button('1 new').click();
   await tick();
   expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(1);
+});
+
+it('switches teams in the maximized pane and restores the Agents tab without losing either draft', async () => {
+  directory(root, nested);
+  await tick();
+  write('Root draft');
+  button('Agents').click();
+  await tick();
+  button('Maximize pane').click();
+  await tick();
+  expect(composer().value).toBe('Root draft');
+  await choose(nestedLabel);
+  write('Nested draft');
+  button('Restore right pane').click();
+  await tick();
+  expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
+  expect(composer()).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('Maximize pane')));
+  button('Team board').click();
+  await tick();
+  expect(composer().value).toBe('Nested draft');
+  await choose('Root team');
+  expect(composer().value).toBe('Root draft');
+  button('Maximize pane').click();
+  await tick();
+  composer().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await tick();
+  expect(button('Team board').getAttribute('aria-pressed')).toBe('true');
+  expect(closePane).not.toHaveBeenCalled();
 });
 
 it('opens the current child and parent by their full paths on mobile, not former members or the user', async () => {
@@ -291,29 +306,31 @@ it('shows the tree without boards and reveals the root chat from an expanded boa
   vi.spyOn(connection, 'send').mockResolvedValue(page(post(1, 'Welcome', { author: 'parent' })));
   directory({ ...root, latest: 1 });
   await vi.waitFor(() => expect(messages()).toEqual(['Welcome']));
-  button('Expand board').click();
+  write('Wait for review');
+  button('Maximize pane').click();
   await tick();
-  expect(button('Collapse board')).toBeDefined();
-  button('Open root chat').click();
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('Restore right pane')));
+  expect(document.querySelector('[aria-label="Close pane"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
+  expect(composer().value).toBe('Wait for review');
+  button('Root chat').click();
   await tick();
   expect(select).toHaveBeenCalledWith('root', null);
-  expect(button('Expand board')).toBeDefined();
-  button('Close board').click();
+  expect(button('Team board').getAttribute('aria-pressed')).toBe('true');
+  expect(composer().value).toBe('Wait for review');
+  button('Close pane').click();
   expect(closePane).toHaveBeenCalledOnce();
 });
 
-it('keeps a cancelled draft and closes the composer after the post is confirmed', async () => {
+it('clears a confirmed draft and keeps the composer ready for a follow-up', async () => {
   vi.spyOn(connection, 'send').mockResolvedValue({ id: 'post', success: true, data: { post: post(1, 'Ready', { author: 'user' }) } });
   directory(root);
   await tick();
-  await compose();
   write('Ready');
-  button('Cancel').click();
   await tick();
-  expect(composer()).toBeNull();
-  await compose();
-  expect(composer().value).toBe('Ready');
   button('Post to Root team').click();
   await vi.waitFor(() => expect(messages()).toEqual(['Ready']));
-  expect(composer()).toBeNull();
+  expect(composer().value).toBe('');
+  expect(button('Post to Root team').disabled).toBe(true);
+  expect(document.activeElement).toBe(composer());
 });

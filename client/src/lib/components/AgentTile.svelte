@@ -1,6 +1,5 @@
 <script lang="ts">
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
-  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Clock from '@lucide/svelte/icons/clock';
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
   import Cpu from '@lucide/svelte/icons/cpu';
@@ -24,13 +23,11 @@
     node,
     nodes,
     onOpenChat,
-    onOpenTree,
   }: {
     entry: Entry;
     node?: SubagentNodeSnapshot;
     nodes: TrackedSubagent[];
     onOpenChat: (path: AgentPath) => void;
-    onOpenTree?: (trigger: HTMLButtonElement) => void;
   } = $props();
   const depth = $derived(node?.path.length ?? 0);
   const children = $derived(nodes.filter((child) => child.path.length === depth + 1));
@@ -102,20 +99,16 @@
         <strong class="truncate">
           {name}
         </strong>
-        {#if onOpenTree && nodes.length}
+        {#if !node && nodes.length}
           {@const count = nodes.length === 1 ? '1 subagent' : `All ${nodes.length} subagents`}
-          <button
-            type="button"
-            class="tree text-status-active hover:bg-muted focus-visible:ring-ring relative z-10 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium focus-visible:ring-2"
+          <span
+            class="subagent-count text-status-active relative z-10 inline-flex shrink-0 cursor-default items-center px-1.5 font-medium"
             aria-label={`${count} for ${label}`}
-            aria-haspopup="dialog"
             title={count}
-            onclick={(event) => onOpenTree?.(event.currentTarget)}
           >
             <span class="all">{count}</span>
             <span class="compact"><Network class="size-3.5" />{nodes.length}</span>
-            <ChevronRight class="size-3.5" />
-          </button>
+          </span>
         {:else if hiddenActive}
           {@const count = `${hiddenActive} ${hiddenActive === 1 ? 'subagent' : 'subagents'}`}
           <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{hiddenActive}</span>
@@ -326,7 +319,7 @@
     border-radius: 6px;
     background: var(--muted);
   }
-  .tree {
+  .subagent-count {
     height: 36px;
     margin-block: -9px;
     white-space: nowrap;
@@ -484,7 +477,7 @@
   }
   @container (width < 230px) {
     .settled .price,
-    .heading:has(.descendants, .tree) .price,
+    .heading:has(.descendants, .subagent-count) .price,
     .held {
       display: none;
     }

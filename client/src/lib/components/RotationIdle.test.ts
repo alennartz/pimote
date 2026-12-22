@@ -307,55 +307,20 @@ function runningChild(name: string): SubagentNodeSnapshot {
   };
 }
 
-it('inspects all registered descendants without leaving Live, and opens the chosen nested chat only on request', async () => {
-  expect(document.querySelector('article [aria-haspopup="dialog"]')).toBeNull();
+it('shows the total including idle descendants without making the count a control', async () => {
   const parent = { ...runningChild('tests'), hasSubgroup: true };
   const nested = { ...runningChild('audit'), path: ['tests', 'audit'], state: 'idle' as const };
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [parent, nested] });
   await tick();
-  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="All 2 subagents for Checkout"]')!;
-  trigger.focus();
-  trigger.click();
-  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true));
-  expect(sessionRegistry.canAutoAdvance()).toBe(false);
-  expect(document.querySelector('[aria-label="Inspect tests/audit"]')).not.toBeNull();
-  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
-  expect(sessionRegistry.canAutoAdvance()).toBe(true);
-
-  trigger.click();
+  const count = document.querySelector<HTMLElement>('[aria-label="All 2 subagents for Checkout"]')!;
+  expect(count.closest('button, [role="button"]')).toBeNull();
+  count.click();
   await tick();
-  document.querySelector<HTMLButtonElement>('[aria-label="Inspect tests/audit"]')!.click();
-  await tick();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(sessionRegistry.viewedSessionId).toBeNull();
-  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view' }));
-  document.querySelector<HTMLButtonElement>('[aria-label="Open tests/audit chat"]')!.click();
+  document.querySelector<HTMLButtonElement>('[aria-label="Open Checkout"]')!.click();
   await tick();
   expect(sessionRegistry.viewedSessionId).toBe(root);
-  expect(connection.send).toHaveBeenCalledWith({ type: 'subagent_open_view', sessionId: root, path: nested.path });
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-});
-
-it('keeps the mobile tree open when the last agent settles and can return to the root instead of a previous child', async () => {
-  await unmount(component);
-  vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
-  const node = runningChild('review');
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node] });
-  sessionRegistry.selectSubagentView(root, node.path);
-  component = mount(RotationIdle, { target: document.body });
-  await tick();
-  document.querySelector<HTMLButtonElement>('[aria-label="1 subagent for Checkout"]')!.click();
-  await tick();
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes: [{ ...node, state: 'idle' }] });
-  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };
-  await tick();
-  expect(document.querySelector('[aria-label="Open Checkout"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Inspect review"]')).not.toBeNull();
-  document.querySelector<HTMLButtonElement>('[aria-label="Show root session"]')!.click();
-  await tick();
-  expect(sessionRegistry.viewedSessionId).toBe(root);
-  expect(sessionRegistry.getSelectedSubagentPath(root)).toBeNull();
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it('traces live mentions only between visible teammates and clears them when a tile is replaced', async () => {
@@ -441,7 +406,8 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes });
   await tick();
   expect(chips()).toHaveLength(2);
-  expect(document.querySelector('[aria-label="All 3 subagents for Checkout"]')).not.toBeNull();
+  const count = document.querySelector('[aria-label="All 3 subagents for Checkout"]')!;
+  expect(count.closest('button, [role="button"]')).toBeNull();
 
   await unmount(component);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(380);

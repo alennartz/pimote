@@ -2,11 +2,9 @@
   import { formatForDisplay } from '@tanstack/svelte-hotkeys';
   import type { AgentPath } from '@pimote/shared';
   import BackToWorkspaces from './BackToWorkspaces.svelte';
-  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
   import { Button } from '#lib/components/ui/button/index.js';
-  import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -14,7 +12,6 @@
   import { queuePhases, rotationView, type Entry } from './rotation-view.js';
   import { agentGrid, isActiveSubagent } from './agent-grid.js';
   import AgentTile from './AgentTile.svelte';
-  import AgentTree from './AgentTree.svelte';
   import { openAgentChat } from '#lib/open-agent-chat.js';
 
   const view = $derived(rotationView());
@@ -32,13 +29,9 @@
     return active;
   });
 
-  let tree = $state.raw<{ rootSessionId: string; trigger: HTMLButtonElement }>();
-  let heading: HTMLHeadingElement;
-
   function openChat(rootSessionId: string, path: AgentPath) {
     rotation.select(rootSessionId);
     if (path.length) void openAgentChat(rootSessionId, path);
-    tree = undefined;
   }
 
   let width = $state(0);
@@ -69,7 +62,7 @@
       <CircleCheck class="text-status-connected shrink-0 {count ? 'size-4' : 'mx-auto size-9'}" />
     {/if}
     <div class="min-w-0 md:contents">
-      <h1 bind:this={heading} tabindex="-1" class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
+      <h1 class="font-semibold">{next ? 'Your queue' : 'You’re caught up'}</h1>
       {#if !count && next}
         <dl class="mx-auto my-5 grid max-w-xs grid-cols-3">
           {#each queue as { label, entries } (label)}
@@ -103,34 +96,12 @@
     <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
       {#each agents as { entry, nodes }, i (entry.id)}
         <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
-          <AgentTile {entry} {nodes} onOpenChat={(path) => openChat(entry.id, path)} onOpenTree={(trigger) => (tree = { rootSessionId: entry.id, trigger })} />
+          <AgentTile {entry} {nodes} onOpenChat={(path) => openChat(entry.id, path)} />
         </div>
       {/each}
     </section>
   {/if}
 </div>
-
-{#if tree && sessionRegistry.isActiveSession(tree.rootSessionId)}
-  {@const { rootSessionId, trigger } = tree}
-  <Dialog.Root open onOpenChange={(open) => !open && (tree = undefined)}>
-    <Dialog.Content
-      class="flex max-w-none flex-col gap-0 overflow-hidden p-0 max-md:h-dvh max-md:max-h-none max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)] sm:max-w-none md:max-w-[400px]"
-      showCloseButton={!mobile}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        if (!sessionRegistry.viewedSessionId) (trigger.isConnected ? trigger : heading)?.focus({ preventScroll: true });
-      }}
-    >
-      <div class="flex min-h-14 shrink-0 items-center gap-2 border-b px-3">
-        <Dialog.Close aria-label="Back to Live overview" class="text-muted-foreground hover:bg-muted grid size-11 place-items-center rounded-md md:size-8">
-          <ArrowLeft class="size-4" />
-        </Dialog.Close>
-        <Dialog.Title>All subagents</Dialog.Title>
-      </div>
-      <AgentTree {rootSessionId} onOpenChat={(path) => openChat(rootSessionId, path)} />
-    </Dialog.Content>
-  </Dialog.Root>
-{/if}
 
 <style>
   .rotation-idle {
