@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Subagents · Pimote</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+    <script type="module" src="demo.js"></script>
+  </head>
+  <body>
+    <header id="preview"></header>
+    <div id="viewport"><main id="frame"></main></div>
+    <div id="toast" role="status"></div>
+    <dialog id="notes" aria-label="Design notes">
+      <button class="icon" data-action="dismiss" aria-label="Close notes">×</button>
+      <h2>One team, two ways to read it</h2>
+      <h3>Tree · Who’s waiting on whom?</h3>
+      <p>
+        Keep the team in place as work changes. Follow a wait to the child doing the work. Collapse a branch without losing its warning count. The short line under each name is the
+        assignment, not a promise about what’s happening right now.
+      </p>
+      <h3>By status · Where can I help?</h3>
+      <p>
+        Bring held results and errors to the top, even when they’re buried three levels deep. Routine waits stay with active work. The trade-off: rows can move when a result
+        arrives, so keep the inspector on the same subagent.
+      </p>
+      <h3>What I’d ship first</h3>
+      <p>
+        Start with the tree and the same inspector in both places. In the pane, keep chat visible and show controls inline. From Live, use the extra width to compare subagents
+        without shifting the list. Only Chat leaves the inspection flow.
+      </p>
+      <p>
+        Try releasing the held result to <b>verify</b>, then inspect <b>browser</b> and hold its results. Does grouping by status earn its space, or would you rather just jump to
+        the next issue?
+      </p>
+      <button data-action="dismiss" class="primary">Back to preview</button>
+    </dialog>
+  </body>
+</html>
