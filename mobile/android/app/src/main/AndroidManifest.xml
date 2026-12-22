@@ -45,7 +45,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pimote-android" android:host="phone" />
+                <data android:scheme="@string/handoff_scheme" android:host="phone" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
@@ -87,7 +87,7 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity-alias
-            android:name=".car.DriveLauncher"
+            android:name="${applicationId}.car.DriveLauncher"
             android:targetActivity=".app.MainActivity"
             android:enabled="false"
             android:exported="true"

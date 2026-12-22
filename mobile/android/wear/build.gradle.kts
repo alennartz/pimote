@@ -13,6 +13,11 @@ android {
         versionCode = 3
         versionName = "0.1.1"
     }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+    }
     buildFeatures {
         compose = true
     }
@@ -27,6 +32,11 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation("androidx.fragment:fragment:1.5.4") {
+            because("Activity Result permission requests require Fragment 1.3 or newer")
+        }
+    }
     implementation("androidx.wear:wear-phone-interactions:1.1.1")
     implementation("androidx.wear:wear-remote-interactions:1.2.0")
     implementation(project(":client"))

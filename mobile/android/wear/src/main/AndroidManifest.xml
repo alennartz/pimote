@@ -18,7 +18,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pimote-android" android:host="session" />
+                <data android:scheme="@string/handoff_scheme" android:host="session" />
             </intent-filter>
         </activity>
         <activity android:name="com.pimote.wear.OpenOnPhoneActivity" android:exported="false"

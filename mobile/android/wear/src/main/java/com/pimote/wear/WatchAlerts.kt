@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.wear.auth.Credentials
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -67,7 +68,7 @@ internal class WatchAlerts(
             if (token in seen || existing.any { it.tag == token }) continue
             val open = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(uri)
             val phone = Intent(app, OpenOnPhoneActivity::class.java)
-                .setData(Uri.Builder().scheme("pimote-android").authority("phone").appendPath(token).build())
+                .setData(Uri.Builder().scheme(HANDOFF_SCHEME).authority("phone").appendPath(token).build())
             val transfer = Notification.Action.Builder(null, "Open on phone", PendingIntent.getActivity(app, 0, phone, FLAGS)).build()
             val body = card.getString("body")
             val builder = Notification.Builder(app, CHANNEL)

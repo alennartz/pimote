@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -20,7 +21,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w227dp-h227dp-round-watch")
 class AlertLaunchTest {
     private val account = "8da2cd218d5d476aa571554c09b1223526b49de8965b658110800c984d563cfa"
-    private val link = "pimote-android://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=24"
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val scheme get() = if (app.packageName.endsWith(".debug")) "pimote-android-debug" else "pimote-android"
+    private val link get() = "$scheme://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=24"
     private fun view(link: String) = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
 
     @Test fun destinationMatchesOnlyTheSignedInServerAndProfile() {
@@ -29,7 +32,7 @@ class AlertLaunchTest {
         assertTrue(alert.matches(Credentials("example.org", "alex", "watch-token")))
         assertTrue(alert.matches(Credentials("example.org", "alex", null)))
         assertFalse(alert.matches(Credentials("example.org:8443", "alex", null)))
-        assertNull(SessionAlert.parse(Uri.parse(link.replace("pimote-android:", "pimote:"))))
+        assertNull(SessionAlert.parse(Uri.parse(link.replace("$scheme:", "pimote:"))))
         assertFalse(alert.matches(Credentials("example.org", "sam", "watch-token")))
         assertFalse(alert.matches(Credentials("other.example.org", "alex", "watch-token")))
         assertNull(SessionAlert.parse(Uri.parse("$link&sessionId=other")))
@@ -37,6 +40,7 @@ class AlertLaunchTest {
     }
 
     @Test fun coldAndWarmLinksDoNotFallBackToLoginOrAnUnrelatedQueue() {
+        assertEquals(MainActivity::class.java.name, view(link).resolveActivity(app.packageManager)?.className)
         val activity = Robolectric.buildActivity(MainActivity::class.java, view(link)).setup()
         try {
             val watch = ViewModelProvider(activity.get())[WatchModel::class.java]

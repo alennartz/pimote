@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.net.Uri
+import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.wear.auth.Credentials
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,7 +20,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35])
 class WatchAlertsTest {
     private val account = "8da2cd218d5d476aa571554c09b1223526b49de8965b658110800c984d563cfa"
-    private fun uri(id: Int) = "pimote-android://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=$id"
+    private fun uri(id: Int) = "$HANDOFF_SCHEME://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=$id"
     private val selected = PhoneSelection("work", "https://example.org", "alex", "direct")
     private fun state(vararg ids: Int) = PhoneState(selected, notifications = true, previews = JSONArray(ids.map {
         JSONObject().put("token", "ref-$it").put("uri", uri(it)).put("title", "Question").put("body", "Choose")
@@ -53,7 +54,7 @@ class WatchAlertsTest {
         assertEquals(Uri.parse(uri(24)), open.data)
         val transfer = shadowOf(card.actions.single().actionIntent).savedIntent
         assertEquals(OpenOnPhoneActivity::class.java.name, transfer.component?.className)
-        assertEquals("pimote-android://phone/ref-24", transfer.dataString)
+        assertEquals("$HANDOFF_SCHEME://phone/ref-24", transfer.dataString)
         manager.cancelAll()
         WatchAlerts(app).sync(state(24, 25))
         assertEquals("ref-25", manager.activeNotifications.single().tag)

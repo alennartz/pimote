@@ -8,6 +8,17 @@ android {
 
     defaultConfig { minSdk = 26 }
 
+    buildFeatures {
+        buildConfig = true
+        resValues = true
+    }
+
+    buildTypes.configureEach {
+        val scheme = if (name == "debug") "pimote-android-debug" else "pimote-android"
+        resValue("string", "handoff_scheme", scheme)
+        buildConfigField("String", "HANDOFF_SCHEME", "\"$scheme\"")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

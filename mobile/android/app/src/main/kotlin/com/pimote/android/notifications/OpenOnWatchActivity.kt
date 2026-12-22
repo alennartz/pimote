@@ -11,6 +11,7 @@ import androidx.wear.remote.interactions.RemoteActivityHelper
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
 import com.pimote.android.app.pimoteContainer
+import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,7 @@ import okio.ByteString.Companion.encodeUtf8
 internal fun watchIntent(config: Settings.Config, key: AlertKey): Intent {
     val origin = config.pimoteOrigin.toHttpUrl().toString().trimEnd('/')
     val account = "$origin\n${config.user}".encodeUtf8().sha256().hex()
-    val uri = Uri.Builder().scheme("pimote-android").authority("session")
+    val uri = Uri.Builder().scheme(HANDOFF_SCHEME).authority("session")
         .appendQueryParameter("account", account)
         .appendQueryParameter("sessionId", key.session)
         .appendQueryParameter("kind", key.reason)

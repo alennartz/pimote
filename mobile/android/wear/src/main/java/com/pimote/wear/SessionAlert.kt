@@ -1,6 +1,7 @@
 package com.pimote.wear
 
 import android.net.Uri
+import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.protocol.normalizeUserName
 import com.pimote.wear.auth.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -19,7 +20,7 @@ data class SessionAlert(val account: String, val sessionId: String, val kind: St
 
     companion object {
         fun parse(uri: Uri): SessionAlert? {
-            if (uri.scheme != "pimote-android" || uri.encodedAuthority != "session" || !uri.encodedPath.isNullOrEmpty() ||
+            if (uri.scheme != HANDOFF_SCHEME || uri.encodedAuthority != "session" || !uri.encodedPath.isNullOrEmpty() ||
                 uri.fragment != null || uri.encodedQuery?.count { it == '&' } != 3) return null
             val account = uri.getQueryParameter("account")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return null
             val session = uri.getQueryParameter("sessionId")?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: return null

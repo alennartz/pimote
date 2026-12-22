@@ -4,12 +4,14 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "$SCRIPT_DIR/common.sh"
+source "$ANDROID_DIR/versions.env"
 
 android_require_docker
 
 android_log "assembling the debug APK"
 rm -f "$ANDROID_APK_PATH"
-"$SCRIPT_DIR/run-container" -- ./gradlew assembleDebug
+"$SCRIPT_DIR/run-container" -- ./gradlew :app:assembleDebug
 
 [[ -f "$ANDROID_APK_PATH" ]] || android_error "Gradle did not produce $ANDROID_APK_PATH"
+android_check_debug_apk
 printf 'APK=%s\n' "$ANDROID_APK_PATH"

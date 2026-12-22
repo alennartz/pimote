@@ -83,6 +83,16 @@ case "$1" in
         fi
         ;;
     -s)
+        case "${*:3}" in
+            "shell pm list features")
+                printf 'feature:android.hardware.type.%s\n' "${STUB_TYPE:-phone}"
+                exit 0
+                ;;
+            "shell pm uninstall "*)
+                printf '%s\n' "${*: -1}" > "$STUB_DIR/removed"
+                exit 0
+                ;;
+        esac
         case "${*: -1}" in
             ro.product.model) printf 'Pixel 8\n' ;;
             ro.build.version.release) printf '17\n' ;;
@@ -198,6 +208,23 @@ else
         fail "an unauthorized device did not report the pairing step"
         dump_stderr "$dir"
     fi
+fi
+
+remove_dev() {
+    env ANDROID_ADB="$work/bin/adb" ANDROID_ENV_FILE="$work/absent.env" \
+        STUB_DIR="$work" STUB_DEVICE="$device" STUB_VISIBLE=always STUB_TYPE="$1" ANDROID_DEVICE="$device" \
+        bash "$root/mobile/android/tools/android-install" --uninstall
+}
+
+if remove_dev watch || [[ -e "$work/removed" ]]; then
+    fail "phone removal accepted a watch"
+else
+    printf 'PASS: phone removal leaves a connected watch alone\n'
+fi
+if remove_dev phone && [[ $(<"$work/removed") == com.pimote.android.debug ]]; then
+    printf 'PASS: removal targets only Pimote Dev\n'
+else
+    fail "phone removal did not target Pimote Dev"
 fi
 
 if (( failures > 0 )); then

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pimote</string>
+    <string name="shortcut_package" translatable="false">com.pimote.android</string>
     <string name="drive_launcher">Pimote Drive</string>
 </resources>

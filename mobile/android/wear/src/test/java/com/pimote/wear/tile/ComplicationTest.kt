@@ -37,7 +37,7 @@ class ComplicationTest {
         queue.publish(Summary(2, 3, "private workspace"))
         val data = service.onComplicationRequest(request) as ShortTextComplicationData
         assertEquals("5", data.text.getTextAt(service.resources, Instant.EPOCH).toString())
-        assertEquals("Pimote", data.title?.getTextAt(service.resources, Instant.EPOCH).toString())
+        assertEquals(service.applicationInfo.loadLabel(service.packageManager).toString(), data.title?.getTextAt(service.resources, Instant.EPOCH).toString())
         assertNull(data.monochromaticImage)
         assertNotNull(data.tapAction)
 

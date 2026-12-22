@@ -1,6 +1,7 @@
 package com.pimote.android.net
 
 import android.content.Context
+import com.pimote.android.BuildConfig
 import com.pimote.android.auth.ManagedOAuth
 import com.pimote.android.settings.Settings
 import java.io.IOException
@@ -16,7 +17,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 
-internal const val PHONE_CALLBACK = "com.pimote.android:/oauth/callback"
+internal const val PHONE_CALLBACK = BuildConfig.APPLICATION_ID + ":/oauth/callback"
 
 /** The connection ID belongs to one immutable origin/profile pair, never the foreground tab. */
 internal class PhoneAccess(private val context: Context, private val settings: Settings, scope: CoroutineScope) {

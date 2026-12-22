@@ -18,6 +18,7 @@ import com.pimote.android.R
 import com.pimote.android.app.MainActivity
 import com.pimote.android.app.PhoneTarget
 import com.pimote.android.app.pimoteContainer
+import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -122,7 +123,7 @@ class NotificationTray(context: Context) {
             OPEN -> lookup(intent)
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return null
-                if (uri.scheme != "pimote-android" || uri.encodedAuthority != "phone" ||
+                if (uri.scheme != HANDOFF_SCHEME || uri.encodedAuthority != "phone" ||
                     uri.query != null || uri.fragment != null) return null
                 val token = uri.pathSegments.singleOrNull() ?: return null
                 lookup(Intent().setData(Uri.fromParts("pimote-alert", token, null)))

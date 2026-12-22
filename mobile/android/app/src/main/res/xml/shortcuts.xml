@@ -3,7 +3,7 @@
     <capability android:name="actions.intent.CREATE_CALL">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.pimote.android"
+            android:targetPackage="@string/shortcut_package"
             android:targetClass="com.pimote.android.shortcuts.CallByNameActivity">
             <parameter
                 android:name="call.participant.name"

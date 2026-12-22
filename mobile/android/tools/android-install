@@ -5,28 +5,44 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "$SCRIPT_DIR/common.sh"
 
+case "${1:-}" in
+    ""|--run|--uninstall) ;;
+    *) android_error 'usage: android-install [--run|--uninstall]' ;;
+esac
+
 android_load_config
 android_require_adb
 android_require_device_format
-android_require_server_url
-android_require_docker
 
 # Select the phone before the build, so an unreachable device fails in seconds.
 serial=$(android_select_device "${ANDROID_DEVICE:-}")
-android_print_server_url
+adb=("$ANDROID_ADB" -s "$serial")
+features=$("${adb[@]}" shell pm list features)
+if [[ "$features" == *android.hardware.type.watch* ]]; then
+    android_error 'selected a watch; set ANDROID_DEVICE to the phone address'
+fi
 
+if [[ "${1:-}" == --uninstall ]]; then
+    exec "${adb[@]}" shell pm uninstall --user current "$ANDROID_DEBUG_PACKAGE"
+fi
+
+android_require_server_url
+android_print_server_url
 "$SCRIPT_DIR/android-build"
-[[ -f "$ANDROID_APK_PATH" ]] || android_error "debug APK is missing: $ANDROID_APK_PATH"
 
 android_log "installing $ANDROID_APK_PATH on $serial"
-adb=("$ANDROID_ADB" -s "$serial")
-"${adb[@]}" install -r "$ANDROID_APK_PATH"
+"${adb[@]}" install -r --user current "$ANDROID_APK_PATH"
+
+if [[ "${1:-}" == --run ]]; then
+    "${adb[@]}" shell am start --user current -a android.intent.action.MAIN \
+        -c android.intent.category.LAUNCHER -n "$ANDROID_DEBUG_PACKAGE/com.pimote.android.app.MainActivity"
+fi
 
 if ! services=$("${adb[@]}" shell cmd package query-services --components --user current \
-    -a androidx.car.app.CarAppService -c androidx.car.app.category.CALLING -p com.pimote.android); then
+    -a androidx.car.app.CarAppService -c androidx.car.app.category.CALLING -p "$ANDROID_DEBUG_PACKAGE"); then
     android_log "Phone install succeeded. Could not check Android Auto service registration."
-elif [[ "$services" != *com.pimote.android/* ]]; then
+elif [[ "$services" != *"$ANDROID_DEBUG_PACKAGE/"* ]]; then
     android_log "Phone install succeeded, but Android did not report a Pimote calling service for the current user."
 else
-    android_log "Pimote Calls is registered on the phone. Android Auto may hide ADB installs in real cars."
+    android_log "Pimote Dev is registered on the phone. Android Auto may hide ADB installs in real cars."
 fi

@@ -26,6 +26,7 @@ android {
             isMinifyEnabled = false
         }
         debug {
+            applicationIdSuffix = ".debug"
             buildConfigField("boolean", "AUDIO_TELEMETRY", "true")
         }
     }

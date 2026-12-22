@@ -6,6 +6,7 @@ source "$SCRIPT_DIR/common.sh"
 source "$ANDROID_DIR/versions.env"
 
 [[ -f "$ANDROID_APK_PATH" ]] || android_error 'Run make android-build first.'
+android_check_debug_apk
 fingerprint=$("$SCRIPT_DIR/run-container" --no-cache-prep -- \
     "/opt/android-sdk/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" verify --print-certs \
     "${ANDROID_APK_PATH#"$ANDROID_DIR/"}" | awk '/^Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}')
@@ -18,7 +19,7 @@ cat > "$output" <<JSON
   "relation": ["delegate_permission/common.handle_all_urls"],
   "target": {
     "namespace": "android_app",
-    "package_name": "com.pimote.android",
+    "package_name": "$ANDROID_DEBUG_PACKAGE",
     "sha256_cert_fingerprints": ["$(fold -w2 <<< "$fingerprint" | paste -sd:)"]
   }
 }]

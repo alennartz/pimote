@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import com.pimote.android.app.MainActivity
+import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.settings.Settings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,7 +113,7 @@ class NotificationTrayTest {
         assertEquals(Intent.ACTION_VIEW, view.action)
         assertTrue(view.hasCategory(Intent.CATEGORY_BROWSABLE))
         val uri = requireNotNull(view.data)
-        assertEquals("pimote-android", uri.scheme)
+        assertEquals(HANDOFF_SCHEME, uri.scheme)
         assertEquals("session", uri.authority)
         assertEquals(setOf("account", "kind", "sessionId", "notificationId"), uri.queryParameterNames)
         assertEquals("e9a13aaaf59239775afaaac146b888493377ef14f01b65b29a3f67842e4794bb", uri.getQueryParameter("account"))
@@ -147,8 +148,10 @@ class NotificationTrayTest {
         assertEquals("Second", shown.single().title)
         tray.routeToWatch(two.id)
         val token = tray.watchCards.value.single().latest.token
-        val transfer = Intent(Intent.ACTION_VIEW, Uri.parse("pimote-android://phone/$token"))
-        assertNull(tray.consume(Intent(transfer).setData(Uri.parse("pimote-android://phone/$token?session=bad")), servers))
+        val scheme = if (app.packageName.endsWith(".debug")) "pimote-android-debug" else "pimote-android"
+        val transfer = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://phone/$token")).addCategory(Intent.CATEGORY_BROWSABLE)
+        assertEquals(MainActivity::class.java.name, transfer.resolveActivity(app.packageManager)?.className)
+        assertNull(tray.consume(Intent(transfer).setData(Uri.parse("$HANDOFF_SCHEME://phone/$token?session=bad")), servers))
         assertEquals("Second", tray.consume(transfer, servers)?.url?.getQueryParameter("sessionId"))
         assertNull(tray.consume(transfer, servers))
         assertTrue(tray.watchCards.value.isEmpty())

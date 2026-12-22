@@ -18,6 +18,7 @@ ANDROID_IMAGE="${ANDROID_IMAGE:-pimote-android-builder:local}"
 ANDROID_GRADLE_CACHE_VOLUME="${ANDROID_GRADLE_CACHE_VOLUME:-pimote-android-gradle-cache}"
 ANDROID_HOME_VOLUME="${ANDROID_HOME_VOLUME:-pimote-android-home}"
 ANDROID_APK_PATH="$ANDROID_DIR/app/build/outputs/apk/debug/app-debug.apk"
+readonly ANDROID_DEBUG_PACKAGE=com.pimote.android.debug
 
 ANDROID_DEVICE="${ANDROID_DEVICE:-}"
 ANDROID_SERVER_URL="${ANDROID_SERVER_URL:-}"
@@ -29,6 +30,15 @@ android_error() {
 
 android_log() {
     printf 'android: %s\n' "$*" >&2
+}
+
+android_check_debug_apk() {
+    local package
+    package=$("$ANDROID_TOOL_DIR/run-container" --no-cache-prep -- \
+        "/opt/android-sdk/build-tools/$ANDROID_BUILD_TOOLS_VERSION/aapt2" dump packagename \
+        "${ANDROID_APK_PATH#"$ANDROID_DIR/"}") || return
+    [[ "$package" == "$ANDROID_DEBUG_PACKAGE" ]] ||
+        android_error "expected $ANDROID_DEBUG_PACKAGE, got $package; refusing to use this APK"
 }
 
 android_require_command() {

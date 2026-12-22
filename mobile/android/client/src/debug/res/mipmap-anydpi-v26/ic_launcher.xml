@@ -1,0 +1,7 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <color android:color="#44216C" />
+    </background>
+    <foreground android:drawable="@drawable/dev_terminal" />
+    <monochrome android:drawable="@drawable/dev_terminal" />
+</adaptive-icon>

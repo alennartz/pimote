@@ -3,6 +3,20 @@
 The phone app opens Pimote in your browser, handles notifications and calls, and selects one server and profile for Drive, Android Auto and the [Wear OS companion](#wear-os).
 See the [codemap](../../codemap.md) for the module layout.
 
+## Play and development installs
+
+Use **Pimote** from the Play internal testing track for daily use and real-car testing. **Pimote Dev** has a purple terminal icon and a separate package (`com.pimote.android.debug`). You can install and remove it over ADB without replacing the Play app (`com.pimote.android`). Phone commands don't install a watch app.
+
+```bash
+make android-install    # build and install or update Pimote Dev
+make android-run        # build, install and open Pimote Dev
+make android-uninstall  # remove Pimote Dev and its data for the current phone user
+```
+
+Each installation has its own saved servers, permissions and native sign-in. The browser still shares cookies and storage for the same origin. Turn off Dev notifications when you don't need a second subscription.
+
+**Switching from an older debug APK:** If it used `com.pimote.android`, note its settings, confirm the Play test is available, then uninstall that old debug app manually before installing from Play. The two signatures differ. The Dev commands never remove that package.
+
 ## Build toolchain
 
 Gradle runs inside a self-contained Docker image with JDK 17, Android SDK 36 (phone) and 37 (watch), and
@@ -41,7 +55,7 @@ make android-clean                    # gradle clean
 
 ## Use Pimote on the phone
 
-Install the phone APK with the same signing key as Pimote Calls to keep its saved server. The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies, storage, sign-in and downloads.
+The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies, storage, sign-in and downloads.
 
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Launch Pimote to open the selected site. Use Android Back through the page history to reach the phone menu. Choose **Return to Pimote** to reopen the site, or use Back again to exit. If site verification fails, choose **Menu** or **Open in browser**.
@@ -68,22 +82,26 @@ com.pimote.android:/oauth/callback
 https://wear.googleapis.com/3p_auth/com.pimote.android
 ```
 
+For native sign-in with **Pimote Dev**, also allow `com.pimote.android.debug:/oauth/callback` and, if testing the watch, `https://wear.googleapis.com/3p_auth/com.pimote.android.debug` on your test authentication application. The Play callbacks stay unchanged.
+
 The proxy must accept the grant for Pimote HTTP requests, WebSocket upgrades and the trusted signaling origin. The phone and watch each authorize through the phone browser. Neither shares its tokens or uses the browser’s cookies. A cookie-only proxy can still serve the web UI without admitting native clients.
 
 To verify the site independently of OAuth, check `/.well-known/assetlinks.json` without cookies. If using Cloudflare Access public path overrides and Cloudflare Tunnel JWT validation, allow the exact public file at **both** layers. Keep authentication on everything else, including `/ws` and the API. A tunnel route for this file must precede the general authenticated route.
 
 ## Wear OS
 
-The paired app receives the phone selection over the Wear Data Layer, then connects directly to Pimote using [windowed transcripts](../../docs/windowed-transcripts.md). Phone and watch must be signed with the same key and share application ID `com.pimote.android`. This is a new install on watches that previously ran `com.pimote.wear`. The previous app, Tile and complication are independent; add the new Tile and complication before removing the older app.
+The paired app receives the phone selection over the Wear Data Layer, then connects directly to Pimote using [windowed transcripts](../../docs/windowed-transcripts.md). Phone and watch must have the same application ID and signing certificate. Pair Play with Play, or Dev with Dev built using the same debug keystore. The Dev phone won't sync its selection to a Play watch. If you're upgrading from the old `com.pimote.wear` app, install the new app and add its Tile and complication before removing the old one.
 
-Build and install from the repository root with the **watch** connected to ADB:
+Only for watch development, build and install **Pimote Dev** from the repository root with the **watch** connected to ADB:
 
 ```bash
 make android-gradle ARGS=":wear:assembleDebug"
 adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
 ```
 
-Open **Pimote** on the watch. The phone supplies the server and profile. If needed, choose **Settings → Watch → Sync again** in the phone menu. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
+To remove only the watch test app, run `adb -s WATCH_SERIAL shell pm uninstall --user current com.pimote.android.debug`.
+
+Open **Pimote** or **Pimote Dev** on the watch. The matching phone app supplies the server and profile. If needed, choose **Settings → Watch → Sync again** in the phone menu. For OAuth, tap **Sign in on phone** on the watch and approve the request in the phone browser. Return to the watch to see the queue. Switching servers on the phone changes the queue and clears the old counts. The watch remembers independent grants for previously authorized profiles until they expire or the phone removes access. A disconnected watch uses its last synced selection until it reconnects.
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
 - The selected server’s questions and completions get a local notification on each device once the watch is signed in and allowed to post notifications. The phone sends a short preview and session reference over the Wear Data Layer and suppresses Android’s mirrored copy. No browser or OAuth credentials are sent. If you declined the watch prompt, enable notifications for Pimote in watch settings and reopen the app.
@@ -121,7 +139,7 @@ host, because the pairing key is host state.
 
 ```bash
 make android-connect   # connect and verify the phone, print its serial
-make android-install   # select the phone, build, then adb install -r
+make android-run       # select the phone, build, install and open Pimote Dev
 ```
 
 The tools resolve `ANDROID_ADB` from the environment, then from
@@ -194,7 +212,7 @@ Android Auto normally replaces the app with its system call screen. Use the car'
 
 ### If the launcher is missing
 
-Google's [real-vehicle rules](https://developer.android.com/training/cars/testing#real-vehicles) exclude Car App Library apps from Android Auto's **Unknown sources** exception. A debug APK installed by ADB can work on the phone without showing up in the car. For the car launcher, install from a trusted source such as Play Internal App Sharing or an internal test track. [Calling support](https://developer.android.com/training/cars/communication/calling) is in beta. Internal App Sharing re-signs APKs; save your settings before replacing a differently signed install.
+Google's [real-vehicle rules](https://developer.android.com/training/cars/testing#real-vehicles) exclude Car App Library apps from Android Auto's **Unknown sources** exception. A debug APK installed by ADB can work on the phone without showing up in the car. For the car launcher, install Pimote from the Play internal testing track. Use Pimote Dev with the Desktop Head Unit. [Calling support](https://developer.android.com/training/cars/communication/calling) is in beta. Internal App Sharing re-signs APKs; save your settings before replacing a differently signed install.
 
 ### Test the phone and projected UI
 

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Pimote Dev</string>
+    <string name="tile_label">Pimote Dev queue</string>
+</resources>

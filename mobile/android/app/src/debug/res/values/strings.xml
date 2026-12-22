@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Pimote Dev</string>
+    <string name="drive_launcher">Pimote Dev Drive</string>
+    <string name="shortcut_package" translatable="false">com.pimote.android.debug</string>
+</resources>

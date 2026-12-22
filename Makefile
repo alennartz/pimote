@@ -2,7 +2,7 @@
         dev dev-server dev-client \
         start test clean help \
         format format-check lint check \
-        android-image android-build android-test android-connect android-install android-shell \
+        android-image android-build android-test android-connect android-install android-run android-uninstall android-shell \
         android-gradle android-clean android-tooling-test
 
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -119,8 +119,14 @@ android-test: ## Run Android unit tests in the build container
 android-connect: ## Connect and verify the wireless debugging phone
 	$(ANDROID_TOOLS)/android-connect
 
-android-install: ## Build the debug APK and install it on the phone
+android-install: ## Build and install Pimote Dev on the phone
 	$(ANDROID_TOOLS)/android-install
+
+android-run: ## Build, install and launch Pimote Dev on the phone
+	$(ANDROID_TOOLS)/android-install --run
+
+android-uninstall: ## Remove Pimote Dev and its local data from the phone
+	$(ANDROID_TOOLS)/android-install --uninstall
 
 android-shell: ## Interactive bash shell in the build container
 	$(ANDROID_TOOLS)/run-container --interactive -- bash
