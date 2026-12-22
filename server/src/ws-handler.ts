@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { firstPrompt } from './conversation-history.js';
-import { summarizeWorkspaceActivity } from './workspace-live-activity.js';
-import { isPimoteCommandEnvelope, isTaskResult, isTeamSessionId, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
+import { firstPrompt, listWorkspaceSessions } from './session-catalog.js';
+import { isPimoteCommandEnvelope, isTaskResult, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -41,7 +40,7 @@ import type {
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionResetShared, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
-import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
+import type { SessionSurfaceCommand, SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { validateTranscriptRequest } from './transcript-request.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import type { SnapshotProjection } from './session-resync.js';
@@ -50,6 +49,11 @@ import { fromClient, projectData } from './federation/frames.js';
 import { projectSnapshotContent } from './federation/session-content.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
+import { NATIVE_HARNESS_ID, NATIVE_SESSION_FEATURES } from './session-features.js';
+import { dispatchExternalCommand } from './external-session-surface.js';
+import type { ExternalSessions, ExternalSlot } from './external-sessions.js';
+import { prepareExternalWorkspace } from './external-workspace.js';
+import type { ExternalHarness } from '@pimote/sdk/pimote';
 import type { QueueLink, ServeQueue } from './federation/queue-link.js';
 import type { Topology } from './federation/topology.js';
 import type { Gateway } from './federation/gateway.js';
@@ -103,6 +107,9 @@ import { uiTheme } from './theme-preferences.js';
 import type { ThemePreferences } from './theme-preferences.js';
 import type { AppService } from './apps/index.js';
 import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
+import { summarizeWorkspaceActivity } from './workspace-live-activity.js';
+import type { WorkspaceLiveSession } from './workspace-live-activity.js';
+import type { StaticHostStore } from './static-host/store.js';
 import { findExternalPiProcesses, killExternalPiProcesses } from './takeover.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
@@ -493,10 +500,12 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
-  conversations?: Conversations;
+  getExternalHarnesses?: () => ReadonlyArray<ExternalHarness>;
+  externalSessionsDirectory?: string;
+  externalReportStore?: StaticHostStore;
   topology?: Topology;
   workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
-  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'unpark'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'dispatch'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
   taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'> & Partial<Pick<TaskWorkspaces, 'decorate'>>;
@@ -716,6 +725,7 @@ export class WsHandler {
     private readonly acceptsSessionInvites = false,
     federationRole?: { shareManager: boolean } | Federation,
     localId?: string,
+    private readonly externalSessions?: ExternalSessions,
   ) {
     this.clientId = clientId;
     const peer = federationRole && !('gateway' in federationRole) ? federationRole : undefined;
@@ -723,9 +733,7 @@ export class WsHandler {
     this.client = localId && !this.peer ? new ClientSocket(socket, localId) : undefined;
     this.ws = this.client ?? socket;
     if (peer && !peer.shareManager) {
-      this.hiddenManager = new ManagerPrivacy(managerRoot, (id) =>
-        id === agentSessionId(managerRoot) ? managerRoot : (sessionManager.getAgent?.(id)?.folder ?? sessionManager.getSession(id)?.workspacePath),
-      );
+      this.hiddenManager = new ManagerPrivacy(managerRoot, (id) => externalSessions?.getSummary(id)?.cwd ?? sessionManager.getSession(id)?.workspacePath);
     }
     if (federationRole && 'gateway' in federationRole) {
       this.gateway = federationRole.gateway(this.ws, clientId, user, acceptsSessionInvites, this, () => userProfiles?.autoAdvance(user) ?? true);
@@ -799,9 +807,9 @@ export class WsHandler {
 
   async viewSession(command: Extract<PimoteCommand, { type: 'view_session' }>) {
     this.viewedSessionId = command.sessionId;
-    const agent = this.sessionManager.agentActivity?.get(command.sessionId);
-    if (agent) {
-      agent.sessionState.needsAttention = false;
+    const external = this.externalSessions?.getLive(command.sessionId);
+    if (external?.isAttached(this)) {
+      external.markViewed();
     }
     const viewedSlot = this.sessionManager.getSession(command.sessionId);
     if (viewedSlot) {
@@ -1129,95 +1137,35 @@ export class WsHandler {
         }
 
         case 'list_sessions': {
-          const folder = await this.sessionManager.agentFolder?.(command.workspacePath);
-          if (folder && this.sessionManager.agentActivity) {
-            this.hiddenManager?.assertPath(folder);
-            const users = this.userProfiles?.openSessions().users(folder, agentSessionId(folder));
-            const workspace = await this.resolveWorkspaceInfo(folder);
-            const info = this.sessionManager.agentActivity.info(folder, workspace.agent?.name ?? basename(folder), users);
-            this.sendResponse(id, true, { sessions: [info] });
-            break;
-          }
-          const records = await this.sessionRecords.listSessionRecords(command.workspacePath);
-          const privacy = this.hiddenManager;
-          const sessions = privacy ? records.filter(({ cwd }) => !cwd || cwd === command.workspacePath || privacy.allows(cwd)) : records;
+          const { workspacePath } = command;
+          const entries = await listWorkspaceSessions(workspacePath, {
+            records: this.sessionRecords,
+            metadata: this.sessionMetadataStore,
+            live: () => this.sessionManager.getAllSessions(),
+            external: (path) => this.externalSessions?.list(path, true) ?? [],
+          });
           const open = this.userProfiles?.openSessions();
-          const archivedLookup = this.sessionMetadataStore.getArchivedLookup(sessions.map((s) => s.path));
-
-          // Build lookup from session ID to managed session for live-state enrichment
-          const activeSessions = this.sessionManager.getAllSessions();
-          const slotById = new Map<string, ManagedSlot>();
-          for (const s of activeSessions) {
-            slotById.set(s.sessionState.id, s);
-          }
-
-          // Enrich each session with live status and archived state
-          const diskSessionIds = new Set(sessions.map((s) => s.id));
-          const enriched = sessions
-            .map((s) => {
-              const sl = slotById.get(s.id);
-              return {
-                id: s.id,
-                features: NATIVE_SESSION_FEATURES,
-                name: s.name,
-                created: s.created.toISOString(),
-                modified: s.modified.toISOString(),
-                messageCount: s.messageCount,
-                firstMessage: s.firstMessage || undefined,
-                archived: archivedLookup.get(s.path) === true,
-                openUsers: open?.users(command.workspacePath, s.id),
-                liveStatus: sl ? sl.sessionState.status : null,
-                cwd: s.cwd !== command.workspacePath ? s.cwd : undefined,
-              };
-            })
-            .filter((s) => command.includeArchived || !s.archived);
-
-          // Include active in-memory sessions not yet persisted to disk
-          for (const slot of activeSessions) {
-            if (slot.workspacePath === command.workspacePath && !diskSessionIds.has(slot.sessionState.id)) {
-              const session = slot.session;
-              const now = new Date().toISOString();
-              enriched.push({
-                id: slot.sessionState.id,
-                features: NATIVE_SESSION_FEATURES,
-                name: session.sessionName ?? '',
-                created: now,
-                modified: now,
-                messageCount: session.messages.length,
-                firstMessage: firstPrompt(session) || undefined,
-                archived: false,
-                openUsers: open?.users(command.workspacePath, slot.sessionState.id),
-                liveStatus: slot.sessionState.status,
-                cwd: slot.workspacePath !== command.workspacePath ? slot.workspacePath : undefined,
-              });
-            }
-          }
-
-          const external = this.externalSessions?.list(command.folderPath, command.includeArchived === true) ?? [];
-          this.sendResponse(id, true, { sessions: [...enriched, ...external] });
+          const sessions = entries
+            .filter((row) => (command.includeArchived || !row.archived) && (!row.cwd || row.cwd === workspacePath || !this.hiddenManager || this.hiddenManager.allows(row.cwd)))
+            .map((row) => ({
+              ...row,
+              firstMessage: row.firstMessage || undefined,
+              cwd: row.cwd !== workspacePath || row.harnessId ? row.cwd : undefined,
+              openUsers: open?.users(workspacePath, row.id),
+            }));
+          this.sendResponse(id, true, { sessions });
           break;
         }
 
         case 'get_transcript_window':
         case 'get_entry_content': {
           validateTranscriptRequest(command);
-          if (isTeamSessionId(command.sessionId)) {
-            const board = this.readBoard(command.sessionId);
-            this.sendResponse(id, true, command.type === 'get_transcript_window' ? board.window(command.query) : board.content(command.entryIds, command.leafId));
-            break;
-          }
-          const agent = this.agentObservers.get(command.sessionId);
-          if (agent) {
-            this.assertCurrentConnection();
-            const { history } = agent.projection;
-            this.sendResponse(id, true, command.type === 'get_transcript_window' ? await history.window(command.query) : await history.content(command.entryIds, command.leafId));
-            break;
-          }
-          const slot = this.sessionManager.getSession(command.sessionId);
-          if (!slot?.sessionSurface || isSlotClosing(slot) || !this.isAttachedTo(slot)) {
+          const external = this.externalSessions?.getLive(command.sessionId);
+          const slot = external ? undefined : this.sessionManager.getSession(command.sessionId);
+          const history = external?.isAttached(this) ? external.history : slot && !isSlotClosing(slot) && this.isAttachedTo(slot) ? slot.sessionSurface?.history : undefined;
+          if (!history) {
             throw new Error('Open the session before reading its transcript');
           }
-          const history = slot.sessionSurface.history;
           const result = command.type === 'get_transcript_window' ? history.window(command.query) : history.content(command.entryIds, command.leafId);
           this.sendResponse(id, true, result);
           break;
@@ -1225,6 +1173,14 @@ export class WsHandler {
 
         case 'open_session': {
           validateTranscriptRequest(command);
+          if (command.sessionId && command.harnessId !== undefined) {
+            throw new Error('The harness is fixed when a session is created');
+          }
+          const externalRequested = command.harnessId !== undefined && command.harnessId !== NATIVE_HARNESS_ID;
+          if (externalRequested || (command.sessionId && this.externalSessions?.has(command.sessionId))) {
+            await this.openExternalSession(id, command);
+            break;
+          }
           // New session creation
           if (!command.sessionId) {
             if (!command.workspacePath) {
@@ -1315,7 +1271,7 @@ export class WsHandler {
               reopenedFromDisk = true;
             }
 
-            WsHandler.broadcastSidebarUpdate(sessionId, slot.workspacePath, this.sessionManager, this.clientRegistry);
+            this.broadcastNativeSidebar(sessionId, slot.workspacePath);
             await this.linkSessionForUser(sessionId, slot.workspacePath);
             this.sendResponse(id, true, {
               sessionId,
@@ -1507,12 +1463,16 @@ export class WsHandler {
           }
           let archivedCount = 0;
           for (const archiveSessionId of archiveSessionIds) {
-            if (this.externalSessions?.has(archiveSessionId)) {
-              if (await this.externalSessions.archive(archiveSessionId, archiveFolderPath, command.archived)) {
+            const external = this.externalSessions;
+            if (external?.has(archiveSessionId)) {
+              const update = () => external.archive(archiveSessionId, archiveWorkspacePath, command.archived, this.user, command.abort);
+              const found = command.archived ? await update() : await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, update);
+              if (found) {
                 if (command.archived) {
                   await this.unlinkExternalSession(archiveSessionId, 'archived');
                 }
-                this.broadcastSessionArchived(archiveSessionId, archiveFolderPath, command.archived);
+                this.globalSettings?.refreshRotation?.(archiveSessionId, archiveWorkspacePath);
+                this.broadcastSessionArchived(archiveSessionId, archiveWorkspacePath, command.archived);
                 archivedCount++;
               }
               continue;
@@ -1528,12 +1488,14 @@ export class WsHandler {
               }
 
               if (command.archived) {
-                this.globalSettings?.rotation?.assertManualArchive?.(archiveSessionId, this.user);
+                assertArchiveAllowed(
+                  this.globalSettings?.rotation,
+                  archiveSessionId,
+                  !command.abort && !!archiveSlot && this.sessionManager.canArchive?.(archiveSlot) === false,
+                  this.user,
+                );
                 if (command.abort && archiveSlot?.workspacePath !== archiveWorkspacePath) {
                   throw new Error('Session changed. Refresh and try again.');
-                }
-                if (!command.abort && archiveSlot && this.sessionManager.canArchive?.(archiveSlot) === false) {
-                  throw new Error('Session is busy; wait for idle before archiving.');
                 }
               }
               const transcriptPath = command.archived
@@ -1582,8 +1544,8 @@ export class WsHandler {
 
           const renameSlot = this.sessionManager.getSession(renameSessionId);
           if (this.externalSessions?.has(renameSessionId)) {
-            if (!(await this.externalSessions.rename(renameSessionId, renameFolderPath, renameName))) {
-              throw new Error(`Session not found in folder: ${renameSessionId}`);
+            if (!(await this.externalSessions.rename(renameSessionId, renameWorkspacePath, renameName))) {
+              throw new Error(`Session not found in workspace: ${renameSessionId}`);
             }
           } else if (renameSlot) {
             renameSlot.session.setSessionName(renameName);
@@ -1685,7 +1647,7 @@ export class WsHandler {
           }
           if (reopenResult?.reopened && reopenResult.slot) {
             // A dormant workspace's sidebar counts changed: the session is live again.
-            WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.workspacePath, this.sessionManager, this.clientRegistry);
+            this.broadcastNativeSidebar(command.sessionId, reopenResult.slot.workspacePath);
           }
           try {
             const bind: BindCallArgs = {
@@ -1775,6 +1737,7 @@ export class WsHandler {
             if (!external.answer(requestId, value)) {
               throw new Error('Invalid selection');
             }
+            this.unparkAfterSubmission(uiSessionId);
             this.sendResponse(id, true);
             break;
           }
@@ -2525,7 +2488,20 @@ export class WsHandler {
     });
   }
 
-  private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand, promptWireBytes?: number): Promise<SessionSurfaceCommandResult> {
+  private async dispatchRootSurfaceCommand(slot: ManagedSlot | ExternalSlot, command: PimoteCommand, promptWireBytes?: number): Promise<SessionSurfaceCommandResult> {
+    if (!isAddressedSessionSurfaceCommand(command)) {
+      throw new Error(`Unsupported session surface command: ${command.type}`);
+    }
+    const { sessionId, ...surfaceCommand } = command;
+    const result =
+      'sessionState' in slot ? await this.dispatchNativeCommand(slot, surfaceCommand, promptWireBytes) : await dispatchExternalCommand(slot, surfaceCommand, this, this.user);
+    if (['submit_chat_message', 'prompt', 'steer', 'follow_up', 'compact'].includes(surfaceCommand.type)) {
+      this.unparkAfterSubmission(sessionId);
+    }
+    return result;
+  }
+
+  private async dispatchNativeCommand(slot: ManagedSlot, surfaceCommand: SessionSurfaceCommand, promptWireBytes?: number): Promise<SessionSurfaceCommandResult> {
     const surface = slot.sessionSurface;
     if (!surface) {
       throw new Error('Session surface is not available');
@@ -2583,16 +2559,139 @@ export class WsHandler {
       }
     }
     const result = await surface.dispatch(surfaceCommand, caller);
-    if (surfaceCommand.type === 'compact') {
-      await this.globalSettings?.rotation?.unpark?.(this.user, slot.sessionState.id);
-    }
-    if (['submit_chat_message', 'prompt', 'steer', 'follow_up'].includes(surfaceCommand.type)) {
-      this.unparkAfterSubmission(slot.sessionState.id);
-    }
     if (['set_model', 'cycle_model', 'set_thinking_level', 'cycle_thinking_level', 'set_auto_compaction'].includes(surfaceCommand.type)) {
       this.sendSessionSettingsToObservers(slot.sessionState.id, slot);
     }
     return result;
+  }
+
+  private reopenExternalSession(sessions: ExternalSessions, sessionId: string, requestedPath?: string): Promise<ExternalSlot> {
+    const workspacePath = sessions.getSummary(sessionId)?.cwd;
+    if (!workspacePath) {
+      throw new Error('External session not found.');
+    }
+    const tasks = this.globalSettings?.taskWorkspaces;
+    if (requestedPath !== undefined && requestedPath !== workspacePath && (tasks?.getByPath(workspacePath) || tasks?.getByPath(requestedPath))) {
+      throw new Error('The session does not belong to this task workspace.');
+    }
+    return withWorkspaceOpen(tasks, workspacePath, () => sessions.reopen(sessionId));
+  }
+
+  private async openExternalSession(id: CommandId, command: OpenSessionCommand): Promise<void> {
+    const sessions = this.externalSessions;
+    if (!sessions) {
+      throw new Error('External harnesses are not available');
+    }
+    const existing = command.sessionId;
+    const wasLive = existing !== undefined && sessions.getLive(existing) !== undefined;
+    let slot: ExternalSlot;
+    if (existing) {
+      slot = await this.reopenExternalSession(sessions, existing, command.workspacePath);
+    } else {
+      const workspacePath = command.workspacePath;
+      const harnessId = command.harnessId;
+      if (!workspacePath || typeof harnessId !== 'string' || !harnessId) {
+        throw new Error('Choose a workspace and a registered harness');
+      }
+      const tasks = this.globalSettings?.taskWorkspaces;
+      slot = await withWorkspaceOpen(tasks, workspacePath, async () => {
+        await prepareExternalWorkspace(workspacePath, this.workspaceRegistry, this.repoIndex, tasks);
+        return sessions.create(workspacePath, harnessId);
+      });
+    }
+    const { id: sessionId, workspacePath } = slot;
+    const workspace = await this.resolveWorkspaceInfo(workspacePath);
+    await this.linkSessionForUser(sessionId, workspacePath);
+    this.attachExternalSlot(slot);
+    const restoreMode = existing || command.transcript ? this.syncExternalSlot(slot, wasLive, command) : undefined;
+    const snapshot = restoreMode ? undefined : slot.sync().snapshot;
+    this.sendResponse(id, true, {
+      sessionId,
+      workspacePath,
+      workspace,
+      meta: slot.meta(),
+      commands: [],
+      restoreMode: existing ? restoreMode : undefined,
+      initialSnapshot: snapshot && { ...snapshot, type: 'full_resync', sessionId },
+    });
+    if (!existing) {
+      WsHandler.broadcastExternalOpened(slot, workspace, this.clientRegistry, { user: this.user, excludeClientId: this.clientId });
+    }
+    this.sendExternalSupplementalState(slot);
+  }
+
+  private attachExternalSlot(slot: ExternalSlot): void {
+    this.assertCurrentConnection();
+    if (this.externalSessions?.getLive(slot.id) !== slot) {
+      throw new Error('The external runtime closed while opening');
+    }
+    slot.attach(this, (event) => this.sendEvent(event), this.user);
+    this.subscribedSessions.add(slot.id);
+  }
+
+  private syncExternalSlot(slot: ExternalSlot, wasLive: boolean, command?: OpenSessionCommand): RestoreMode {
+    const gate = new SessionEventGate((event) => this.sendEvent(event), this.projectSnapshot);
+    try {
+      return gate.synchronize(slot, this.clientId, command?.lastCursor, wasLive ? 'full_resync_no_cursor' : 'disk_full_resync', command?.lastReplayId, command?.transcript).mode;
+    } catch (error) {
+      slot.detach(this);
+      this.subscribedSessions.delete(slot.id);
+      throw error;
+    }
+  }
+
+  private sendExternalSupplementalState(slot: ExternalSlot): void {
+    for (const event of slot.deliverySnapshot()) {
+      this.sendEvent(event);
+    }
+    slot.restoreFollowUpDraft(this);
+    for (const dialog of slot.pendingDialogs()) {
+      this.sendEvent(dialog);
+    }
+  }
+
+  private async requireExternalSlot(sessions: ExternalSessions, sessionId: string, command: PimoteCommand): Promise<ExternalSlot> {
+    let slot = sessions.getLive(sessionId);
+    if (!slot?.isAttached(this) && this.subscribedSessions.has(sessionId) && command.type !== 'abort') {
+      const wasLive = slot !== undefined;
+      slot = await this.reopenExternalSession(sessions, sessionId);
+      if (!this.subscribedSessions.has(sessionId)) {
+        throw new Error('Open the external session before sending commands');
+      }
+      this.attachExternalSlot(slot);
+      this.syncExternalSlot(slot, wasLive);
+      this.sendExternalSupplementalState(slot);
+    }
+    if (!slot?.isAttached(this)) {
+      throw new Error('Open the external session before sending commands');
+    }
+    return slot;
+  }
+
+  private async unlinkExternalSession(sessionId: string, reason?: SessionClosedEvent['reason']): Promise<void> {
+    await WsHandler.unlinkExternalSessionForObservers(sessionId, this.clientRegistry, this.userProfiles, reason);
+  }
+
+  static async unlinkExternalSessionForObservers(sessionId: string, clients: ClientRegistry, profiles?: UserProfiles, reason?: SessionClosedEvent['reason']): Promise<void> {
+    for (const handler of clients.values()) {
+      if (handler.subscribedSessions.has(sessionId)) {
+        handler.sendSessionClosedEvent(sessionId, reason);
+      }
+    }
+    await WsHandler.unlinkSessionProfiles(sessionId, clients, profiles, reason);
+  }
+
+  private static async unlinkSessionProfiles(sessionId: string, clients: ClientRegistry, profiles?: UserProfiles, reason?: SessionClosedEvent['reason']): Promise<void> {
+    if (!profiles) {
+      return;
+    }
+    const archived = reason === 'archived';
+    for (const user of await profiles.unlinkAll(sessionId, archived ? 'archive' : undefined)) {
+      WsHandler.broadcastUserSessionsChanged(profiles, clients, user);
+      if (archived) {
+        WsHandler.sendToUser(clients, user, { type: 'rotation_changed' });
+      }
+    }
   }
 
   private async handleSessionCommand(command: PimoteCommand, id: CommandId, promptWireBytes?: number): Promise<void> {
@@ -2904,8 +3003,8 @@ export class WsHandler {
 
     if (isFirstObserver) {
       requestSlotPanelResync(slot, 'reset');
-      WsHandler.broadcastSidebarUpdate(oldId, workspacePath, this.sessionManager, this.clientRegistry);
-      WsHandler.broadcastSidebarUpdate(newId, workspacePath, this.sessionManager, this.clientRegistry);
+      this.broadcastNativeSidebar(oldId, workspacePath);
+      this.broadcastNativeSidebar(newId, workspacePath);
     }
   }
 
@@ -2946,7 +3045,10 @@ export class WsHandler {
     return slot;
   }
 
-  private async changeHistoryRoot(sessionId: string, recorder: SessionChangeRecorder, includeTranscript: boolean): Promise<TranscriptSource> {
+  private async authorizeChangeHistoryRoot(
+    sessionId: string,
+    recorder: SessionChangeRecorder,
+  ): Promise<(history: ChangeHistory) => ChangeTranscriptReader | LinearChangeTranscriptReader> {
     validateRootSessionId(sessionId);
     const externalSessions = this.externalSessions;
     if (externalSessions?.has(sessionId)) {
@@ -2954,7 +3056,7 @@ export class WsHandler {
     }
     const slot = this.sessionManager.getSession(sessionId);
     if (slot && slot.session.sessionId === sessionId) {
-      return includeTranscript ? liveTranscriptSource(slot) : { rootSessionFile: slot.session.sessionFile };
+      return (history) => new ChangeTranscriptReader(history, liveTranscriptSource(slot));
     }
     const record = await this.findSessionRecord(sessionId);
     if (record && (await matchesSessionFile(record.sessionFilePath, sessionId))) {
@@ -2981,6 +3083,18 @@ export class WsHandler {
     if (command.type === 'check_change_quotes') {
       const { sessionId, quotes } = command;
       const stale = { stale: quotes.map((_, index) => index) };
+      const external = this.externalSessions;
+      if (external?.has(sessionId)) {
+        const slot = external.getLive(sessionId);
+        const messages = external.savedTranscript(sessionId);
+        if (!slot || !messages) {
+          this.sendResponse(id, true, stale);
+          return;
+        }
+        const result = await checkChangeQuotes(recorder, review, (history) => new LinearChangeTranscriptReader(history, messages), command);
+        this.sendResponse(id, true, external.getLive(sessionId) === slot && external.savedTranscript(sessionId) === messages ? result : stale);
+        return;
+      }
       const slot = this.sessionManager.getSession(sessionId);
       const file = slot?.session.sessionFile;
       if (
@@ -2995,7 +3109,7 @@ export class WsHandler {
         return;
       }
       const source = liveTranscriptSource(slot);
-      const result = await checkChangeQuotes(recorder, review, source, command);
+      const result = await checkChangeQuotes(recorder, review, (history) => new ChangeTranscriptReader(history, source), command);
       const live = this.sessionManager.getSession(sessionId);
       const current =
         live &&
@@ -3007,7 +3121,7 @@ export class WsHandler {
       this.sendResponse(id, true, current ? result : stale);
       return;
     }
-    const source = await this.changeHistoryRoot(command.sessionId, recorder, command.type === 'get_change_history' || command.type === 'get_change_transcript');
+    const createTranscriptReader = await this.authorizeChangeHistoryRoot(command.sessionId, recorder);
     if (command.type === 'get_change_history_preview') {
       const preview = await recorder.branchPreview(command.sessionId, command.childSessionId, command.details);
       this.sendResponse(id, true, { preview });
@@ -3034,8 +3148,8 @@ export class WsHandler {
         if (!history?.points.length) {
           throw new Error('Unknown history');
         }
-        const data =
-          command.type === 'get_change_history' ? await readTimeline(review, history, source, command) : await new ChangeTranscriptReader(history, source).read(command.pointId);
+        const transcripts = createTranscriptReader(history);
+        const data = command.type === 'get_change_history' ? await readTimeline(review, history, transcripts, command) : await transcripts.read(command.pointId);
         this.sendResponse(id, true, data);
         return;
       }
@@ -3088,8 +3202,13 @@ export class WsHandler {
     return record;
   }
 
+  private broadcastNativeSidebar(sessionId: string, workspacePath: string): void {
+    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, this.sessionManager, this.clientRegistry, this.externalSessions?.workspaceActivity(workspacePath));
+  }
+
   private async resolveWorkspaceInfo(workspacePath: string): Promise<WorkspaceInfo> {
-    return resolveWorkspaceInfoForSession(workspacePath, this.sessionManager, this.workspaceRegistry, this.globalSettings?.taskWorkspaces);
+    const workspace = await resolveWorkspaceInfoForSession(workspacePath, this.sessionManager, this.workspaceRegistry, this.globalSettings?.taskWorkspaces);
+    return { ...workspace, activeSessionCount: workspace.activeSessionCount + (this.externalSessions?.workspaceActivity(workspacePath).length ?? 0) };
   }
 
   /** Share the saved view with every connection of the user, including the opener. */
@@ -3329,7 +3448,7 @@ export class WsHandler {
       this.globalSettings?.taskWorkspaces,
     );
     await this.linkSessionForUser(sessionId, newSlot.workspacePath);
-    WsHandler.broadcastSidebarUpdate(sessionId, newSlot.workspacePath, this.sessionManager, this.clientRegistry);
+    this.broadcastNativeSidebar(sessionId, newSlot.workspacePath);
     return {
       sessionId,
       workspacePath: newSlot.workspacePath,
@@ -3381,7 +3500,7 @@ export class WsHandler {
         if (handler.user !== user) {
           continue;
         }
-        this.externalSessions?.getLive(sessionId)?.detach(handler);
+        handler.externalSessions?.getLive(sessionId)?.detach(handler);
         if (detachSlot?.observers.has(handler.clientId)) {
           manager.detachObserver(sessionId, handler.clientId, handler.ws);
         }
@@ -3770,9 +3889,26 @@ export class WsHandler {
     taskWorkspaces?: Pick<TaskWorkspaces, 'getByPath'>,
   ): Promise<WorkspaceInfo> {
     const workspace = await resolveWorkspaceInfoForSession(workspacePath, sessionManager, workspaceRegistry, taskWorkspaces, true);
-    const event: PimoteEvent = { type: 'session_opened', sessionId, workspace };
+    const event: PimoteEvent = { type: 'session_opened', sessionId, workspace, features: NATIVE_SESSION_FEATURES };
     WsHandler.broadcastEvent(clientRegistry, event, audience ? (handler, clientId) => clientId !== audience.excludeClientId && handler.user === audience.user : undefined);
     return workspace;
+  }
+
+  private static broadcastExternalOpened(slot: ExternalSlot, workspace: WorkspaceInfo, clients: ClientRegistry, audience?: { user: string; excludeClientId: string }): void {
+    const { id: sessionId, harnessId, harnessLabel } = slot;
+    const event: PimoteEvent = { type: 'session_opened', sessionId, workspace, harnessId, harnessLabel, features: slot.summary().features };
+    WsHandler.broadcastEvent(clients, event, audience ? (handler, clientId) => clientId !== audience.excludeClientId && handler.user === audience.user : undefined);
+  }
+
+  static async announceManagedExternalSession(
+    slot: ExternalSlot,
+    sessionManager: WsSessionManager,
+    workspaceRegistry: WsWorkspaceRegistry | undefined,
+    clients: ClientRegistry,
+    externalCount: number,
+  ): Promise<void> {
+    const workspace = await resolveWorkspaceInfoForSession(slot.workspacePath, sessionManager, workspaceRegistry, undefined, true);
+    WsHandler.broadcastExternalOpened(slot, { ...workspace, activeSessionCount: workspace.activeSessionCount + externalCount }, clients);
   }
 
   /** Broadcast the `workspaces_changed` delta to ALL connected clients. Each
@@ -3889,13 +4025,16 @@ export class WsHandler {
     };
   }
 
-  static broadcastSidebarUpdate(sessionId: string, workspacePath: string, sessionManager: WsSessionManager, clientRegistry: ClientRegistry): void {
+  static broadcastSidebarUpdate(
+    sessionId: string,
+    workspacePath: string,
+    sessionManager: WsSessionManager,
+    clientRegistry: ClientRegistry,
+    external: ReadonlyArray<WorkspaceLiveSession> = [],
+  ): void {
     const slot = sessionManager.getSession(sessionId);
-
-    // Compute workspace aggregates
-    const agent = sessionManager.agentActivity?.get(sessionId);
-    const workspaceSessions = [...sessionManager.getAllSessions(), ...(sessionManager.agentActivity?.listLiveSessions() ?? [])].filter((s) => s.workspacePath === workspacePath);
-    const activity = summarizeWorkspaceActivity(workspaceSessions.map(({ sessionState }) => sessionState));
+    const workspaceSessions = sessionManager.getAllSessions().filter((s) => s.workspacePath === workspacePath);
+    const activity = summarizeWorkspaceActivity([...workspaceSessions.map(({ sessionState }) => sessionState), ...external]);
 
     // Extract session metadata for sidebar display
     let sessionName: string | undefined;
@@ -3906,12 +4045,13 @@ export class WsHandler {
       // Empty string explicitly clears a previously displayed session name.
       sessionName = session.sessionName ?? '';
       messageCount = session.messages.length;
-      firstMessage = firstPrompt(session)?.slice(0, 100);
+      firstMessage = firstPrompt(session).slice(0, 100) || undefined;
     }
 
     const event: SessionStateChangedEvent = {
       type: 'session_state_changed',
       sessionId,
+      features: NATIVE_SESSION_FEATURES,
       workspacePath,
       liveStatus: slot?.sessionState.status ?? agent?.sessionState.status ?? null,
       connectedClientId: null,

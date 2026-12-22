@@ -24,7 +24,7 @@ Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to compl
 
 Use **Fork from this message** on the final assistant reply to open a copy of the conversation. This requires an idle session and a harness that advertises forking. Earlier messages do not offer this action. The original stays open.
 
-During a turn, Antigravity can use `pimote_docs` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
+During a turn, Antigravity can use `pimote_docs`, `pimote_send_message` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
 
 Use **With next message** to add text or images to the next ordinary prompt without starting a turn. Pimote keeps staged messages across reopen. Harness slash commands run on their own and leave the staged messages waiting.
 
@@ -44,4 +44,4 @@ The adapter launches Antigravity over ACP v1. Pimote supplies `pimote_docs` over
 
 By default, the adapter starts `agy` with `--dangerously-skip-permissions`. Antigravity auto-approves tool requests with the service account's local permissions. ACP is not a sandbox. Use this mode only in folders you trust.
 
-To let Antigravity request approval, set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` in the service environment and restart Pimote. Pimote forwards requests in this mode, but Antigravity can still make direct workspace edits without asking. This adapter does not offer Pi extension UI, voice, steering, child controls, or native Android operation.
+To let Antigravity request approval, set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` in the service environment and restart Pimote. Pimote forwards requests in this mode, but Antigravity can still make direct workspace edits without asking. This adapter does not offer Pi extension UI, voice, steering or child controls. Incoming session messages wait as follow-ups while a turn runs.

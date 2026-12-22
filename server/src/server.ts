@@ -7,7 +7,7 @@ import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { PIMOTE_STATE_DIR } from './paths.js';
 import { serverId } from './federation/config.js';
-import { unqualify } from './federation/identity.js';
+import { qualifyId, unqualify } from './federation/identity.js';
 import { Federation } from './federation/server.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
@@ -29,7 +29,7 @@ import type { StaticHostRegistry } from './static-host/index.js';
 import { applyAppNameToHtml, applyAppNameToManifest, applyDefaultThemeColorsToManifest, resolveAppName } from './branding.js';
 import { serveFileDownloadRoute } from './file-download/index.js';
 import { notifyDownloadOffer } from './file-download/notification.js';
-import { summarizeFolderActivity } from './folder-live-activity.js';
+import { summarizeWorkspaceActivity } from './workspace-live-activity.js';
 import type { DownloadManager } from './file-download/index.js';
 import type { UserProfiles } from './user-profiles.js';
 import type { ThemeCatalog } from './theme-catalog.js';
@@ -384,10 +384,7 @@ export interface PimoteServer {
   wss: WebSocketServer;
   clientRegistry: ClientRegistry;
   start(port: number, host?: '127.0.0.1'): Promise<number>;
-  externalSessionSummaries?: () => ReturnType<ExternalSessions['summaries']>;
-  externalFolderActivity: ExternalSessions['folderActivity'];
   externalSessionManagement?: ReturnType<typeof createExternalSessionManagement>;
-  closeIdleExternalSessionsAt: ExternalSessions['closeIdleSessionsAt'];
   closeExternalSessions?(): Promise<void>;
   close(): Promise<void>;
 }
@@ -471,6 +468,15 @@ export async function createServer(
         res.writeHead(404, { 'Cache-Control': 'no-store' }).end();
         return;
       }
+      if (req.url === '/mcp') {
+        if (mcp) {
+          await mcp.handle(req, res);
+        } else {
+          res.writeHead(404).end();
+        }
+        return;
+      }
+
       if (await serveAsset(req, res)) {
         return;
       }
@@ -524,16 +530,11 @@ export async function createServer(
   // Wire up session manager callbacks for sidebar broadcasts. Status and close
   // callbacks also invalidate the workspace listing's session-derived metadata for
   // the affected workspace — session activity, so no workspace delta.
+  const publishNativeSidebar = (sessionId: string, workspacePath: string) =>
+    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry, externalWorkspaceActivity(workspacePath));
   sessionManager.onStatusChange = (sessionId, workspacePath) => {
     workspaceListing?.invalidateSessionMetadata([workspacePath]);
-    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
-  };
-  sessionManager.onSessionClosed = (sessionId, workspacePath) => {
-    workspaceListing?.invalidateSessionMetadata([workspacePath]);
-    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
-  };
-  sessionManager.onGitBranchChange = (sessionId, workspacePath) => {
-    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
+    publishNativeSidebar(sessionId, workspacePath);
   };
   sessionManager.onSessionClosed = sessionManager.onStatusChange;
   sessionManager.onGitBranchChange = publishNativeSidebar;
@@ -614,6 +615,7 @@ export async function createServer(
       invites,
       role,
       localId,
+      externalSessions,
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
     return handler;
@@ -649,7 +651,14 @@ export async function createServer(
   const reportStore = globalSettings?.externalReportStore;
   const mcp = globalSettings?.getExternalHarnesses
     ? await createPimoteMcpEndpoint(httpServer, {
+        serverId: localId,
         getAppService: currentAppService,
+        sendMessage:
+          sessionManager.delivery &&
+          ((scope, target, message) => {
+            const sender = { sessionId: qualifyId(localId, scope.sessionId), sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
+            return sessionManager.delivery.sendFrom(sender, target, message);
+          }),
         delivery: reportStore && {
           downloads: fileDownloads,
           registry: staticHostRegistry,
@@ -670,17 +679,20 @@ export async function createServer(
           registerMcp: (scope) => mcp.register(scope),
           changeHistoryRecorder: globalSettings.changeHistoryRecorder,
           notify: (payload) => pushNotificationService.notify(payload),
-          onStatusChange: (slot) => {
+          onStatusChange: (slot, activityChanged) => {
+            if (activityChanged) {
+              globalSettings.refreshRotation?.(slot.id, slot.workspacePath);
+            }
             const summary = slot.summary();
             const { gitBranch, gitScope } = slot.meta();
-            const native = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);
-            const activity = summarizeFolderActivity([...native.map(({ sessionState }) => sessionState), ...externalFolderActivity(slot.folderPath)]);
-            folderListing?.invalidateSessionMetadata([slot.folderPath]);
+            const native = sessionManager.getAllSessions().filter((live) => live.workspacePath === slot.workspacePath);
+            const activity = summarizeWorkspaceActivity([...native.map(({ sessionState }) => sessionState), ...externalWorkspaceActivity(slot.workspacePath)]);
+            workspaceListing?.invalidateSessionMetadata([slot.workspacePath]);
             for (const handler of clientRegistry.values()) {
               handler.sendToClient({
                 type: 'session_state_changed',
                 sessionId: slot.id,
-                folderPath: slot.folderPath,
+                workspacePath: slot.workspacePath,
                 harnessId: slot.harnessId,
                 harnessLabel: slot.harnessLabel,
                 features: summary.features,
@@ -697,19 +709,31 @@ export async function createServer(
           },
         })
       : undefined;
-  const externalFolderActivity = (folderPath: string) => externalSessions?.folderActivity(folderPath) ?? [];
+  const externalWorkspaceActivity = (workspacePath: string) => externalSessions?.workspaceActivity(workspacePath) ?? [];
   const externalSessionManagement =
     externalSessions &&
     createExternalSessionManagement(externalSessions, {
-      prepare: (folderPath) => prepareExternalWorkspace(folderPath, folderRegistry, repoIndex),
-      opened: (slot) => WsHandler.announceManagedExternalSession(slot, sessionManager, folderRegistry, clientRegistry, externalFolderActivity(slot.folderPath).length),
-      archived: async (sessionId, folderPath, archived) => {
+      beginOpen: (path) => globalSettings?.taskWorkspaces?.beginOpen(path),
+      prepare: async (workspacePath) => {
+        const tasks = globalSettings?.taskWorkspaces;
+        await tasks?.verify(workspacePath);
+        await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks);
+      },
+      opened: async (slot, username) => {
+        if (username === undefined) {
+          await WsHandler.announceManagedExternalSession(slot, sessionManager, workspaceRegistry, clientRegistry, externalWorkspaceActivity(slot.workspacePath).length);
+        } else if (userProfiles && (await userProfiles.link(username, { sessionId: slot.id, workspacePath: slot.workspacePath }))) {
+          WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, username);
+        }
+      },
+      archived: async (sessionId, workspacePath, archived) => {
         if (archived) {
           await WsHandler.unlinkExternalSessionForObservers(sessionId, clientRegistry, userProfiles, 'archived');
         }
-        folderListing?.invalidateSessionMetadata([folderPath]);
+        globalSettings?.refreshRotation?.(sessionId, workspacePath);
+        workspaceListing?.invalidateSessionMetadata([workspacePath]);
         for (const handler of clientRegistry.values()) {
-          handler.sendToClient({ type: 'session_archived', sessionId, folderPath, archived });
+          handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived });
         }
       },
     });
@@ -867,6 +891,7 @@ export async function createServer(
     httpServer,
     wss,
     clientRegistry,
+    externalSessionManagement,
     async start(port: number, host?: '127.0.0.1'): Promise<number> {
       await keys?.start();
       return new Promise((resolve, reject) => {

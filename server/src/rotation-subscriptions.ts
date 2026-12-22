@@ -1,7 +1,6 @@
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { rotationReady } from '../../shared/dist/index.js';
-import type { QuestionVote, RotationEvent, SessionMessageDetails } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, QuestionVote, RotationEvent, SessionInfo, SessionMessageDetails } from '../../shared/dist/index.js';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import { RemoteQueue } from './federation/queue.js';
 import type { QueueLink } from './federation/queue-link.js';
@@ -61,6 +60,72 @@ export function previewQueueRow(row: QueueRow) {
   return omitQuestions ? { ...preview, questions: [] } : preview;
 }
 
+interface ConversationMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+interface ExternalConversations {
+  getSummary(id: string): Pick<SessionInfo, 'cwd' | 'name' | 'archived'> | undefined;
+  savedTranscript(id: string): ReadonlyArray<PimoteAgentMessage> | undefined;
+}
+
+function externalText(message: PimoteAgentMessage) {
+  return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+}
+
+function externalSettlement(last?: PimoteAgentMessage) {
+  if (last?.role === 'assistant' && last.entryId && !last.aborted) {
+    return { anchor: last.entryId, message: externalText(last) || last.errorMessage };
+  }
+}
+
+function* externalMessagesNewestFirst(messages: ReadonlyArray<PimoteAgentMessage>): Generator<ConversationMessage> {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.role === 'user' || message.role === 'assistant') {
+      const text = externalText(message);
+      if (text) {
+        yield { role: message.role, text };
+      }
+    }
+  }
+}
+
+function* liveMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
+  const branch = slot.session.sessionManager.getBranch();
+  const entries = projectChatEntries(branch, branch);
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
+      continue;
+    }
+    const text = contentText(entry.message.content);
+    if (text) {
+      yield { role: entry.message.role, text };
+    }
+  }
+}
+
+function recentMessages(newestFirst: Iterable<ConversationMessage>, limit: number) {
+  const messages: Array<ConversationMessage> = [];
+  let remaining = 16 * 1024;
+  for (const { role, text } of newestFirst) {
+    if (messages.length >= limit || !remaining) {
+      return { messages, truncated: true };
+    }
+    const preview = truncateTail(text, { maxBytes: remaining, maxLines: remaining });
+    if (preview.content) {
+      messages.unshift({ role, text: preview.content });
+    }
+    if (preview.truncated) {
+      return { messages, truncated: true };
+    }
+    remaining -= preview.outputBytes;
+  }
+  return { messages, truncated: false };
+}
+
 /** A subscription belongs to a live root incarnation, not a saved session address. */
 export class RotationSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>();
@@ -103,6 +168,7 @@ export class RotationSubscriptions {
     private readonly facts: RotationFacts,
     private readonly sessions: PimoteSessionManager,
     private readonly records: Pick<SessionRecords, 'resolveSessionPath'>,
+    private readonly external?: () => ExternalConversations | undefined,
   ) {}
 
   private recipient({ root, username, interpreter }: Subscription) {
@@ -298,18 +364,30 @@ export class RotationSubscriptions {
         return [];
       }
       const slot = this.sessions.getSession(id);
-      const reply = !slot?.sessionState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting') ? this.facts.settlement(id) : undefined;
+      const external = slot ? undefined : this.external?.();
+      const summary = external?.getSummary(id);
+      if (summary && (summary.archived || summary.cwd !== workspacePath)) {
+        return [];
+      }
+      const sender = { sessionId: qualifyId(this.serverId, id), sessionName: slot?.session.sessionName ?? summary?.name, workspacePath };
+      const pending = slot ? questions(slot, username) : [];
+      const reply =
+        !slot?.sessionState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
+          ? summary
+            ? externalSettlement(external?.savedTranscript(id)?.at(-1))
+            : this.facts.settlement(id)
+          : undefined;
       return [
         {
-          sessionId: qualifyId(this.serverId, id),
-          name: teamName ?? slot?.session.sessionName,
+          sessionId: sender.sessionId,
+          name: sender.sessionName,
           workspacePath,
           phase,
           since,
           parked,
           locked: locks.has(id),
           message: reply?.message,
-          questions: slot ? questions(slot, username) : [],
+          questions: pending,
         },
       ];
     });
@@ -439,6 +517,15 @@ export class RotationSubscriptions {
         throw new Error('This session is unavailable.');
       }
       return { sessionId, ...recentConversationMessages(piConversationMessages(slot.session.sessionManager.getBranch(), 'newestFirst'), limit) };
+    }
+    const external = this.external?.();
+    const summary = external?.getSummary(id);
+    if (summary) {
+      const messages = external?.savedTranscript(id);
+      if (summary.archived || summary.cwd !== workspacePath || !messages) {
+        throw new Error('This session is unavailable.');
+      }
+      return { sessionId, ...recentMessages(externalMessagesNewestFirst(messages), limit) };
     }
     const file = await this.records.resolveSessionPath(workspacePath, id);
     signal?.throwIfAborted();

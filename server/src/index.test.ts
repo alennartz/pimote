@@ -16,6 +16,8 @@ import type * as SessionManagerModule from './session-manager.js';
 import type { PimoteResponse, PimoteCommand } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
 import { serverId } from './federation/config.js';
+import { ExternalSessions } from './external-sessions.js';
+import { createExternalSessionManagement } from './external-session-management.js';
 
 const testStateDir = await vi.hoisted(async () => {
   const { mkdtempSync } = await import('node:fs');
@@ -84,8 +86,6 @@ const mocks = vi.hoisted(() => {
   };
   const server = {
     clientRegistry: new Map(),
-    externalFolderActivity: () => [],
-    closeIdleExternalSessionsAt: async () => [],
     start: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
   };
@@ -1543,11 +1543,12 @@ describe('main — manager toolset port wiring', () => {
 
   it('routes manager actions on external conversations through the external session service', async () => {
     const sessionId = 'external-fixture';
-    const folderPath = alphaFolder.path;
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+    const workspacePath = alphaWorkspace.path;
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
     mocks.sessionRecords.listSessionRecords.mockResolvedValue([]);
     const external = {
       has: (id: string) => id === sessionId,
+      getSummary: (id: string) => (id === sessionId ? { id, cwd: workspacePath, harnessId: 'fixture' } : undefined),
       getAllSessions: () => [],
       listDiskSessions: () => [
         {
@@ -1564,18 +1565,74 @@ describe('main — manager toolset port wiring', () => {
       ],
       openSession: async () => sessionId,
       archiveSession: async () => ({ sessionId, outcome: 'archived' }),
-      resumeSession: async () => ({ sessionId, folderPath, outcome: 'resumed' }),
+      resumeSession: async () => ({ sessionId, workspacePath, outcome: 'resumed' }),
+      unarchiveSession: async () => ({ sessionId, workspacePath, changed: true }),
     };
     mocks.createServer.mockResolvedValue({ ...mocks.server, externalSessionManagement: external });
     const tools = await registeredManagerTools();
     const call = (name: string, args: Record<string, string | Array<string>>) => toolNamed(tools, name).execute('call', args, undefined, undefined, {});
     const found = await call('pimote_find_sessions', { query: 'External test' });
-    expect(found.structuredContent).toMatchObject({ sessions: [expect.objectContaining({ id: sessionId, harnessId: 'fixture' })] });
-    expect((await call('pimote_start_session', { folderPath, harnessId: 'fixture' })).structuredContent).toMatchObject({ sessionId });
-    expect((await call('pimote_archive_sessions', { sessionIds: [sessionId] })).structuredContent).toMatchObject({ results: [{ sessionId, outcome: 'archived' }] });
-    expect((await call('pimote_resume_session', { sessionId })).structuredContent).toMatchObject({ sessionId, outcome: 'resumed' });
+    const id = publicId(sessionId);
+    expect(found.structuredContent).toMatchObject({ sessions: [expect.objectContaining({ id, harnessId: 'fixture' })] });
+    expect((await call('pimote_start_session', { workspacePath, harnessId: 'fixture' })).structuredContent).toMatchObject({ sessionId: id });
+    expect((await call('pimote_archive_sessions', { sessionIds: [id] })).structuredContent).toMatchObject({ results: [{ sessionId: id, outcome: 'archived' }] });
+    expect((await call('pimote_unarchive_session', { sessionId: id })).structuredContent).toMatchObject({ sessionId: id, changed: true });
+    expect((await call('pimote_resume_session', { sessionId: id })).structuredContent).toMatchObject({ sessionId: id, outcome: 'resumed' });
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
     expect(mocks.sessionMetadataStore.setArchived).not.toHaveBeenCalled();
+  });
+
+  it('schedules a fresh external conversation and reopens the draft on the same harness when the source is archived', async ({ onTestFinished }) => {
+    const directory = await mkdtemp(join(testStateDir, 'follow-up-'));
+    const { UserProfiles } = await vi.importActual<typeof UserProfilesModule>('./user-profiles.js');
+    const profiles = new UserProfiles(join(testStateDir, 'follow-up-profiles.json'));
+    mocks.UserProfiles.mockImplementationOnce(function () {
+      return profiles;
+    });
+    const prompts: Array<string> = [];
+    const sessions = await ExternalSessions.load({
+      directory,
+      harnesses: () => [
+        {
+          id: 'fixture',
+          label: 'Fixture',
+          open: async ({ externalId = randomUUID() }) => ({
+            externalId,
+            async prompt(text) {
+              prompts.push(text);
+              return 'completed';
+            },
+            async cancel() {},
+            async dispose() {},
+          }),
+        },
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    onTestFinished(() => sessions.shutdown());
+    const management = createExternalSessionManagement(sessions, {
+      prepare: async () => {},
+      opened: async () => {},
+      archived: async (id) => {
+        await profiles.unlinkAll(id, 'archive');
+      },
+    });
+    mocks.createServer.mockResolvedValue({ ...mocks.server, externalSessionManagement: management });
+    const tools = await registeredManagerTools();
+    const source = await sessions.create(alphaWorkspace.path, 'fixture');
+    const username = 'Alice';
+    await profiles.link(username, { sessionId: source.id, workspacePath: alphaWorkspace.path });
+    const scheduled = await toolNamed(tools, 'pimote_schedule_follow_up').execute('schedule', { username, sessionId: publicId(source.id), message: 'Check the result' });
+    const next = profiles.get(username).find(({ sessionId }) => sessionId !== source.id)!;
+    expect(scheduled.structuredContent).toEqual({ sessionId: publicId(next.sessionId) });
+    expect(sessions.getSummary(next.sessionId)).toMatchObject({ harnessId: 'fixture', messageCount: 0 });
+    await sessions.close(next.sessionId);
+    expect(prompts).toEqual([]);
+    await toolNamed(tools, 'pimote_archive_sessions').execute('archive', { username, sessionIds: [publicId(source.id)] });
+    await expect.poll(() => prompts).toEqual(['Check the result']);
+    expect(sessions.getSummary(source.id)?.archived).toBe(true);
+    expect(sessions.getLive(next.sessionId)?.harnessId).toBe('fixture');
+    expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
   });
 
   it('returns already_open without reopening an unarchived live session', async () => {

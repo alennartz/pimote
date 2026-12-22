@@ -20,7 +20,7 @@ import { SessionRecords } from './session-records.js';
 import { respondToSlotUi } from './session-slot.js';
 import { UserProfiles } from './user-profiles.js';
 
-async function openQueue() {
+async function openQueue(external?: ConstructorParameters<typeof RotationSubscriptions>[6]) {
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-queue-'));
   const managerRoot = join(cwd, 'manager');
   await mkdir(managerRoot);
@@ -60,7 +60,7 @@ async function openQueue() {
         listUsers: () => profiles.summaries().map(({ name }) => ({ username: name, connected: true })),
       }),
   });
-  const subscriptions = new RotationSubscriptions('local', profiles, rotation, facts, sessions, new SessionRecords());
+  const subscriptions = new RotationSubscriptions('local', profiles, rotation, facts, sessions, new SessionRecords(), external);
   profiles.onOpenSessionsChange = () => subscriptions.refresh();
   onTestFinished(async () => {
     await sessions.dispose();
@@ -300,6 +300,28 @@ it('reads only subscribed queue text, without waking live or reaped sessions', a
   expect(sessions.getSession(id)).toBeUndefined();
   await profiles.unlink('Alice', id);
   expect((await read()).isError).toBe(true);
+});
+
+it('includes saved external replies in the queue and limits transcript access to the subscribed profile', async () => {
+  const id = 'external-example';
+  const { profiles, subscribe, call, sessions } = await openQueue(() => ({
+    getSummary: (target) => (target === id ? { cwd: '/project', name: 'Review', archived: false } : undefined),
+    savedTranscript: () => [
+      { role: 'user', content: [{ type: 'text', text: 'Review this' }] },
+      { role: 'assistant', entryId: 'reply', content: [{ type: 'text', text: 'Looks good' }] },
+    ],
+  }));
+  const args = { username: 'Alice', sessionId: `local~${id}`, limit: 1 };
+  await profiles.link('Alice', { sessionId: id, workspacePath: '/project' });
+  await subscribe();
+  expect((await call('read_session', args)).structuredContent).toEqual({
+    sessionId: args.sessionId,
+    messages: [{ role: 'assistant', text: 'Looks good' }],
+    truncated: true,
+  });
+  expect(sessions.getSession(id)).toBeUndefined();
+  await profiles.unlink('Alice', id);
+  expect((await call('read_session', args)).isError).toBe(true);
 });
 
 it('delivers to a private interpreter only during its call, including after a queue refresh', async () => {

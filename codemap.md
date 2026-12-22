@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pimote combines a Node.js server, a SvelteKit PWA and native Kotlin clients for working with remote pi sessions. Each conversation runs on its origin server. Participants share a Pi coding chat, an Agent’s direct chat or a persistent Team board. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
+Pimote combines a Node.js server, a SvelteKit PWA and native Kotlin clients for working with remote Pi and external harness sessions. Each session runs on its origin server, where multiple observers can share one conversation with independent replay cursors. The server embeds Pi directly, loads optional harness adapters through the SDK and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
 
 ```mermaid
 graph LR
@@ -32,6 +32,7 @@ graph LR
   Workspaces --> Protocol
   Workspaces --> SDK
   Protocol --> SDK
+  Adapters[External Harness Adapters] --> SDK
 ```
 
 ### Key Flows
@@ -111,7 +112,9 @@ Starts Pimote and routes client requests to local services or a federation gatew
 
 ### Sessions
 
-Manages persisted conversations, live Pi runtimes, persistent Agents and each user's session rotation.
+Manages persisted conversations, live Pi and external runtimes and each user's session rotation.
+
+`session-catalog.ts` combines saved conversations and live drafts for Manager, tasks and WebSocket listings. `session-features.ts` describes the harness catalog. `external-sessions.ts` manages external runtimes and persisted display history, while `external-session-surface.ts` translates validated commands. Both paths share session synchronization, archive admission, workspace activity and search projections. External chat uses `external-chat-kickoff.ts`, `external-staged-context.ts` and `follow-up-queue.ts`.
 
 **Responsibilities:** runtime lifecycle and observers (`session-manager.ts`, `session-slot.ts`), root and child commands (`session-surface.ts`), message delivery and background resume for local and federated roots (`session-message.ts`), replay, full resync and opt-in transcript windows (`session-resync.ts`, `transcript-*.ts`), shared chat kickoff and queue ownership, participant and affinity lookup, mention routing and per-user attention, Team membership and board history, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent my-pi subagent board subscriptions (`subagent-host.ts`), host extension contributions to independently loaded child runtimes (`session-manager.ts`, SDK subagent provider), presentation patches, session records and archive, Git capture and review (`session-change-history/`), shared work facts (`rotation-facts.ts`), per-user scheduling (`rotation.ts`, `user-profiles.ts`), per-subscription queue focus, automatic advancement and answering pending questions (`rotation-subscriptions.ts`)
 
@@ -122,8 +125,8 @@ Manages persisted conversations, live Pi runtimes, persistent Agents and each us
 - `server/src/agents/**` — one brain per Agent home, direct and guest contexts, native extensions, transcript paging, events and session activity
 - `server/src/conversations/**` — mention dispatch (`router.ts`), directory and affinity (`directory.ts`), Team board views, SQLite rosters, posts, invitations and delivery cursors (`records.ts`), guest inspection
 - `server/src/session-change-history/**`
-- `server/src/{session-,rotation,user-profiles,subagent-,transcript-}*.ts`
-- `server/src/{codemode-,conversation-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
+- `server/src/{session-,rotation,user-profiles,subagent-,transcript-,external-,follow-up-}*.ts`
+- `server/src/{codemode-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
 - `server/src/{extension-ui-,file-references,login-,panel-,shared-,takeover}*.ts`
 - `server/src/{pi-,sdk-}*.test.ts`
 - `server/scripts/**`
@@ -155,7 +158,7 @@ Combines trusted origin servers into one effective context without copying sessi
 
 ### Voice and Delivery
 
-Adds voice, publishing and content delivery to pi sessions through built-in Pi extensions and their backing services.
+Adds voice, publishing and content delivery through built-in Pi extensions. External sessions use the same Apps, report and download tools through session-scoped MCP grants.
 
 **Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), private per-profile Voice Interpreter runtimes (`voice/interpreter.ts`), direct and hands-free calls (`voice/call-prompt.ts`), utterance steering and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, tool schemas and results, shipped documentation index
 
@@ -164,7 +167,7 @@ Adds voice, publishing and content delivery to pi sessions through built-in Pi e
 **Files:**
 
 - `server/src/{apps,file-download,pimote-docs,static-host,voice}/**`
-- `server/src/{tool-,voice-}*.ts`
+- `server/src/{tool-,voice-,pimote-mcp,pimote-delivery-}*.ts`
 - `docs/shipped/**`
 
 ### Protocol
@@ -184,25 +187,13 @@ Defines the TypeScript contract shared by the server and PWA, built separately f
 
 Publishes `@pimote/sdk` for process-wide Pimote extensions and session-scoped Pi extensions.
 
-**Responsibilities:** global workspace source, settings and theme registrations, additional Pi extension path queries, archive and shutdown notifications, panel handles, activity polling, question contracts, subagent discovery, presenters, topology, leases, holds, optional subagent boards and child turn boundaries
+**Responsibilities:** external harness registration, runtime events, settings, questions and permission requests, global workspace source, settings and theme registrations, additional Pi extension path queries, archive and shutdown notifications, panel handles, activity polling, question contracts, subagent discovery, presenters, topology, leases, holds, optional team boards and child turn boundaries
 
 **Dependencies:** pi coding-agent types only. The external `my-pi` provider implements the subagent contracts.
 
 **Files:**
 
 - `packages/sdk/**`
-
-### Web Client
-
-Provides the SvelteKit client for browsers, installed PWAs and Trusted Web Activities.
-
-**Responsibilities:** shell and navigation (`routes/+layout.svelte`, `routes/AppShell.svelte`), standalone response reader (`routes/response/`, `lib/rich/response-window.ts`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), resizable navigation and team pane (`desktop-panes.svelte.ts`, `DesktopSidePane.svelte`, `DesktopTeamPane.svelte`), session actions and mobile navigation (`SessionControls.svelte`, `SessionActions.svelte`, `mobile-session-navigation.ts`), desktop and mobile work queue (`ActiveSessionBar.svelte`, `DesktopQueue.svelte`, `RotationGroups.svelte`, `RotationPanel.svelte`), workspace tree (`RotationRail.svelte`, `WorkspacePane.svelte`), Agent and Team directory, roster and affinity editing (`lib/agents/`, `lib/stores/conversations.svelte.ts`), client-only Manager draft (`ManagerDraft.svelte`, `lib/home/`), launcher and remote Manager destinations (`lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), file staging and large pastes (`lib/draft-files.svelte.ts`, `lib/components/FileTray.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), interactive recipes and local answer state (`lib/rich/interactive/`), extension editors and cards, inline reports (`InlineReport.svelte`), my-pi subagent boards and mentions (`TeamPane.svelte`, `team-boards.svelte.ts`), session subagent tree and controls (`AgentTree.svelte`, `SessionRotationControls.svelte`, `subagent-view-state.ts`, `SubagentDialogs.svelte`), Live overview (`RotationIdle.svelte`, `AgentTile.svelte`), timeline, patch and transcript review, diff quotes and freshness (`lib/change-history/`, `lib/rich/interactive/replies.ts`), shared browser input, security key requests and feedback (`lib/browser/`), browser and Android Voice Interpreter and direct session calls (`lib/stores/voice-call-controls.svelte.ts`, `voice-call.svelte.ts`), verified phone channel (`lib/phone.svelte.ts`), Apps, downloads, global settings (`GlobalSettingsDialog.svelte`, `lib/settings/` for the shared Pimote and Pi Configuration form, JSON editors, federation diagnostics, theme previews and profile preferences, `lib/stores/global-settings.svelte.ts` for per-file drafts), theme bootstrap and report bridge, service worker and notification reconciliation (`sw.ts`, `lib/notification-tray.ts`)
-
-**Dependencies:** Protocol for shared types and guards, Server for WebSocket and HTTP APIs. `client/src/roundtrip/` exercises Sessions directly against the client stores with a scripted pi model.
-
-**Files:**
-
-- `client/**`
 
 ### External Harness Adapters
 
@@ -217,6 +208,18 @@ Connect external runtimes to Pimote sessions. The harness owns conversation cont
 - `adapters/acp/**` (ACP v1 transport, prompt capabilities, slash-command discovery, model and thinking settings, context usage, and tool events)
 - `adapters/antigravity/**` (Antigravity executable selection and sign-in policy)
 - `adapters/claude/**` (Claude Agent extension, SDK worker using service-account Claude Code authentication and configuration by default or an isolated API key file and private home, conversation reservations, permissions, commands and skills, events, model and effort controls, offline CLI tests)
+
+### Web Client
+
+Provides the SvelteKit client for browsers, installed PWAs and Trusted Web Activities.
+
+**Responsibilities:** shell and navigation (`routes/+layout.svelte`, `routes/AppShell.svelte`), standalone response reader (`routes/response/`, `lib/rich/response-window.ts`), reconnect and streamed state (`lib/stores/connection.svelte.ts`, `session-registry.svelte.ts`), resizable navigation and team pane (`desktop-panes.svelte.ts`, `DesktopSidePane.svelte`, `DesktopTeamPane.svelte`), session actions and mobile navigation (`SessionControls.svelte`, `SessionActions.svelte`, `mobile-session-navigation.ts`), desktop and mobile work queue (`ActiveSessionBar.svelte`, `DesktopQueue.svelte`, `RotationGroups.svelte`, `RotationPanel.svelte`), workspace tree (`RotationRail.svelte`, `WorkspacePane.svelte`), client-only Manager draft (`ManagerDraft.svelte`, `lib/home/`), launcher and remote Manager destinations (`lib/launcher/`), tasks (`lib/workspaces/`), rotation and session routes, session capabilities and composer policy (`lib/session-harness.ts`, `lib/composer-policy.ts`), composer and transcript (`lib/components/InputBar.svelte`, `Message.svelte`), file staging and large pastes (`lib/draft-files.svelte.ts`, `lib/components/FileTray.svelte`), streaming Markdown and fenced visuals (`smd-renderer.ts`, `lib/rich/`), interactive recipes and local answer state (`lib/rich/interactive/`), extension editors and cards, inline reports (`InlineReport.svelte`), team boards and mentions (`TeamPane.svelte`, `team-boards.svelte.ts`), session subagent tree and controls (`AgentTree.svelte`, `SessionRotationControls.svelte`, `subagent-view-state.ts`, `SubagentDialogs.svelte`), Live overview (`RotationIdle.svelte`, `AgentTile.svelte`), timeline, patch and transcript review, diff quotes and freshness (`lib/change-history/`, `lib/rich/interactive/replies.ts`), shared browser input, security key requests and feedback (`lib/browser/`), browser and Android Voice Interpreter and direct session calls (`lib/stores/voice-call-controls.svelte.ts`, `voice-call.svelte.ts`), verified phone channel (`lib/phone.svelte.ts`), Apps, downloads, global settings (`GlobalSettingsDialog.svelte`, `lib/settings/` for the shared Pimote and Pi Configuration form, JSON editors, federation diagnostics, theme previews and profile preferences, `lib/stores/global-settings.svelte.ts` for per-file drafts), theme bootstrap and report bridge, service worker and notification reconciliation (`sw.ts`, `lib/notification-tray.ts`)
+
+**Dependencies:** Protocol for shared types and guards, Server for WebSocket and HTTP APIs. `client/src/roundtrip/` exercises Sessions directly against the client stores with a scripted pi model.
+
+**Files:**
+
+- `client/**`
 
 ### Android Client
 

@@ -4,6 +4,7 @@ import type { RotationAction, RotationRow, TaskWorkspace } from '../../shared/di
 import type { RotationFacts, WorkFact } from './rotation-facts.js';
 import { abortForArchive, readableTranscriptPath } from './session-archive.js';
 import { runSlotLifecycle } from './session-manager.js';
+import type { createExternalSessionManagement } from './external-session-management.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
 import type { SessionRecords } from './session-records.js';
@@ -13,6 +14,7 @@ type Archive = Extract<RotationAction, { op: 'archive' }>;
 
 interface Dependencies {
   tasks: TaskWorkspaces;
+  external?: Pick<ReturnType<typeof createExternalSessionManagement>, 'getSummary' | 'listDiskSessions' | 'requiresAbort' | 'archiveForRotation' | 'notifyArchived'>;
   records: Pick<SessionRecords, 'listSessionRecords' | 'resolveSessionPath'>;
   metadata: Pick<FileSessionMetadataStore, 'isArchived' | 'setArchivedMany'>;
   facts: Pick<RotationFacts, 'get' | 'landed'>;
@@ -24,9 +26,13 @@ interface Dependencies {
 
 interface Member {
   id: string;
-  file: string;
+  file?: string;
   archived: boolean;
   fact?: WorkFact;
+}
+
+function isPi(member: Member): member is Member & { file: string } {
+  return member.file !== undefined;
 }
 
 const stale = () => new Error('The session or task has changed. Review the archive options again.');
@@ -56,7 +62,7 @@ function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<
     name: task.name,
     remaining: remaining.length,
     taskGoalComplete: task.goal ? goalComplete(members, task.goalUpdatedAt) : undefined,
-    allDone: remaining.length > 0 && remaining.every((member) => member.fact?.phase === 'done'),
+    allDone: remaining.length > 0 && remaining.every((member) => isPi(member) && member.fact?.phase === 'done'),
     token: createHash('sha256')
       .update(JSON.stringify([task, membership]))
       .digest('base64url'),
@@ -88,12 +94,30 @@ export class RotationCleanup {
 
   async commit(workspacePath: string, action: Archive, admit?: () => void): Promise<void> {
     const { task, members, selected } = await this.decision(workspacePath, action);
+    // A task containing an unarchived external conversation cannot be all Done.
+    // Its session-only archive is committed by the owner of that record.
+    if (!selected.every(isPi)) {
+      const external = this.deps.external;
+      if (!external || action.scope !== 'session') {
+        throw stale();
+      }
+      const run = async () => {
+        await this.decision(workspacePath, action);
+        await external.archiveForRotation(action.sessionId, workspacePath, action.abort, () => {
+          this.requireArchivable(selected, action);
+          admit?.();
+        });
+      };
+      await (task ? this.deps.tasks.withSessionArchive(task, run) : run());
+      // Unlinking can start a scheduled follow-up in this checkout.
+      return external.notifyArchived(action.sessionId, workspacePath);
+    }
     const ids = new Set(selected.map(({ id }) => id));
     const files = selected.map(({ file }) => file);
     const { tasks, facts, metadata, closed, archived, recover } = this.deps;
     const stopped = new Map<string, ManagedSlot>();
     const run = (retire?: RetireTask) =>
-      this.withSessions(members, ids, stopped, async (close) => {
+      this.withSessions(members.filter(isPi), ids, stopped, async (close) => {
         let recorded = false;
         const archiveSessions = async () => {
           // Re-read the disk membership and all work revisions under admission,
@@ -193,10 +217,11 @@ export class RotationCleanup {
       if (facts.get(member.id)?.revision !== member.fact?.revision) {
         throw stale();
       }
-      if (action.abort && (action.scope !== 'session' || !slot)) {
+      const requiresAbort = !isPi(member) && this.deps.external?.requiresAbort(member.id);
+      if (action.abort && (action.scope !== 'session' || (!slot && !requiresAbort))) {
         throw stale();
       }
-      if (!action.abort && (member.fact?.phase === 'working' || (slot && !manager.canArchive(slot)))) {
+      if (!action.abort && (member.fact?.phase === 'working' || requiresAbort || (slot && !manager.canArchive(slot)))) {
         throw new Error('Session is still active. Try again once it is idle.');
       }
     }
@@ -204,6 +229,13 @@ export class RotationCleanup {
 
   private async primaryMember(path: string, id: string) {
     const { manager, records } = this.deps;
+    const external = this.deps.external?.getSummary(id);
+    if (external) {
+      if (external.cwd !== path) {
+        throw stale();
+      }
+      return { id, archived: !!external.archived, fact: this.deps.facts.get(id) };
+    }
     const file = manager.getSession(id)?.session.sessionFile ?? (await records.resolveSessionPath(path, id));
     if (!file) {
       throw stale();
@@ -228,8 +260,14 @@ export class RotationCleanup {
         throw stale();
       }
     }
-    const ordered = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return ordered.map(([id, file]) => this.member(task.path, id, file, committing?.has(id)));
+    const members = Array.from(files, ([id, file]) => this.member(task.path, id, file, committing?.has(id)));
+    for (const { id, archived } of this.deps.external?.listDiskSessions(task.path) ?? []) {
+      if (files.has(id)) {
+        throw stale();
+      }
+      members.push({ id, archived: archived === true, fact: this.deps.facts.get(id) });
+    }
+    return members.sort(({ id: a }, { id: b }) => (a < b ? -1 : a > b ? 1 : 0));
   }
 
   private member(path: string, id: string, file: string, committing = false): Member {
@@ -248,7 +286,12 @@ export class RotationCleanup {
 
   /** Lock in stable id order, including archived siblings that could be
    * unarchived. Admit every live close before the first metadata write. */
-  private withSessions(members: Array<Member>, selected: ReadonlySet<string>, stopped: Map<string, ManagedSlot>, run: (close: () => Promise<void>) => Promise<void>) {
+  private withSessions(
+    members: Array<Member & { file: string }>,
+    selected: ReadonlySet<string>,
+    stopped: Map<string, ManagedSlot>,
+    run: (close: () => Promise<void>) => Promise<void>,
+  ) {
     const { manager } = this.deps;
     const closes: Array<() => Promise<void>> = [];
     const lock = (index: number): Promise<void> => {

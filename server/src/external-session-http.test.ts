@@ -10,7 +10,11 @@ import { WebSocket } from 'ws';
 import type { PimoteCommand, PimoteEvent } from '../../shared/dist/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { FileStaticHostStore, InMemoryStaticHostRegistry } from './static-host/index.js';
-import type { FolderRegistry } from './folder-registry.js';
+import type { WorkspaceRegistry } from './workspace-registry.js';
+import { SessionDelivery } from './session-message.js';
+import { serverId } from './federation/config.js';
+import { PIMOTE_STATE_DIR } from './paths.js';
+import { qualifyId } from './federation/identity.js';
 import { createServer } from './server.js';
 
 async function browser(port: number) {
@@ -45,15 +49,15 @@ function onMessages(socket: WebSocket) {
   };
 }
 
-it('keeps both harnesses in the folder count across sidebar updates and clears viewed attention', async () => {
-  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-mixed-sidebar-'));
-  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
-  const native = { folderPath, sessionState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [] } };
+it('keeps both harnesses in the workspace count across sidebar updates and clears viewed attention', async () => {
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-mixed-sidebar-'));
+  const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const native = { workspacePath, sessionState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [] } };
   const manager = {
     getAllSessions: () => [native],
     getSession: (id: string) => (id === 'native' ? native : undefined),
     getLastKnownGitBranch: () => null,
-    onStatusChange: (_id: string, _folder: string) => {},
+    onStatusChange: (_id: string, _workspace: string) => {},
   };
   const harness: ExternalHarness = {
     id: 'fixture',
@@ -63,7 +67,7 @@ it('keeps both harnesses in the folder count across sidebar updates and clears v
     },
   };
   const server = await createServer(
-    { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
     manager as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
@@ -73,49 +77,58 @@ it('keeps both harnesses in the folder count across sidebar updates and clears v
     {} as any,
     undefined,
     undefined,
-    { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
+    { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
     undefined,
-    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state') },
+    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(workspacePath, 'state') },
   );
   let socket: WebSocket | undefined;
   try {
     const observer = await browser(await server.start(0, '127.0.0.1'));
     socket = observer.socket;
-    const opened = await observer.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
-    expect(opened).toMatchObject({ success: true, data: { folder: { activeSessionCount: 2 } } });
+    const opened = await observer.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
+    expect(opened).toMatchObject({ success: true, data: { workspace: { activeSessionCount: 2 } } });
     const sessionId = opened.data.sessionId;
     expect(await observer.send({ type: 'prompt', sessionId, message: 'Finish a turn' })).toMatchObject({ success: true });
-    expect(await observer.frame('session_state_changed', (event) => event.type === 'session_state_changed' && event.folderActiveStatus === 'attention')).toMatchObject({
+    expect(await observer.frame('session_state_changed', (event) => event.type === 'session_state_changed' && event.workspaceActiveStatus === 'attention')).toMatchObject({
       sessionId,
-      folderActiveSessionCount: 2,
+      workspaceActiveSessionCount: 2,
     });
-    manager.onStatusChange('native', folderPath);
-    expect(await observer.frame('session_state_changed', (event) => event.type === 'session_state_changed' && event.sessionId === 'native')).toMatchObject({
-      folderActiveSessionCount: 2,
-      folderActiveStatus: 'attention',
+    const nativeId = qualifyId((await observer.frame('server_capabilities')).serverId, 'native');
+    const listing = await observer.send({ type: 'list_sessions', workspacePath });
+    expect(listing.data.sessions).toHaveLength(2);
+    expect(listing.data.sessions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: nativeId, features: expect.arrayContaining(['voice']), liveStatus: 'idle' }),
+        expect.objectContaining({ id: sessionId, harnessId: 'fixture', features: expect.not.arrayContaining(['voice']), liveStatus: 'idle', firstMessage: 'Finish a turn' }),
+      ]),
+    );
+    manager.onStatusChange('native', workspacePath);
+    expect(await observer.frame('session_state_changed', (event) => event.type === 'session_state_changed' && event.sessionId === nativeId)).toMatchObject({
+      workspaceActiveSessionCount: 2,
+      workspaceActiveStatus: 'attention',
     });
 
-    expect(await observer.send({ type: 'view_session', sessionId, folderPath })).toMatchObject({ success: true });
+    expect(await observer.send({ type: 'view_session', sessionId, workspacePath })).toMatchObject({ success: true });
     expect(
       await observer.frame(
         'session_state_changed',
-        (event) => event.type === 'session_state_changed' && event.sessionId === sessionId && event.messageCount === 1 && event.folderActiveStatus === 'idle',
+        (event) => event.type === 'session_state_changed' && event.sessionId === sessionId && event.messageCount === 1 && event.workspaceActiveStatus === 'idle',
       ),
     ).toMatchObject({
-      folderActiveSessionCount: 2,
+      workspaceActiveSessionCount: 2,
     });
   } finally {
     socket?.terminate();
     await server.close();
-    await rm(folderPath, { recursive: true, force: true });
+    await rm(workspacePath, { recursive: true, force: true });
   }
 });
 
-function fixtureServer(workspacePath: string, harness: ExternalHarness) {
+function fixtureServer(workspacePath: string, harness: ExternalHarness, delivery?: SessionDelivery) {
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   return createServer(
     { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
-    { getAllSessions: () => [] } as any,
+    { getAllSessions: () => [], delivery } as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
     { getArchivedLookup: () => new Map() } as any,
@@ -129,6 +142,80 @@ function fixtureServer(workspacePath: string, harness: ExternalHarness) {
     { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(workspacePath, 'state') },
   );
 }
+
+it('delivers a scoped agent message after the active external turn without impersonating a user', async () => {
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-messages-'));
+  const release = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<Awaited<ReturnType<Client['callTool']>>>();
+  const received: Array<string> = [];
+  let target: string;
+  const delivery: SessionDelivery = new SessionDelivery(
+    serverId(PIMOTE_STATE_DIR),
+    () => {
+      throw new Error('Unexpected Pi lookup');
+    },
+    undefined,
+    undefined,
+    () => server.externalSessionManagement,
+  );
+  const server = await fixtureServer(
+    workspacePath,
+    {
+      id: 'fixture',
+      label: 'Fixture',
+      async open({ mcpServers }) {
+        return {
+          externalId: crypto.randomUUID(),
+          async prompt(text) {
+            if (text === 'Send') {
+              const client = await connectMcp(mcpServers[0]);
+              try {
+                result.resolve(await client.callTool({ name: 'pimote_send_message', arguments: { sessionId: target, message: 'Check status' } }));
+              } finally {
+                await client.close();
+              }
+            } else if (text === 'Work') {
+              await release.promise;
+            } else {
+              received.push(text);
+            }
+            return 'completed';
+          },
+          async cancel() {},
+          async dispose() {},
+        };
+      },
+    },
+    delivery,
+  );
+  const observer = await browser(await server.start(0, '127.0.0.1'));
+  try {
+    const open = async () => (await observer.send({ type: 'open_session', workspacePath, harnessId: 'fixture' })).data.sessionId;
+    target = await open();
+    const sender = await open();
+    expect(await observer.send({ type: 'prompt', sessionId: target, message: 'Work' })).toMatchObject({ success: true });
+    expect(await observer.send({ type: 'prompt', sessionId: sender, message: 'Send' })).toMatchObject({ success: true });
+    expect(await result.promise).toMatchObject({ structuredContent: { sessionId: target, outcome: 'queued' } });
+    expect(received).toEqual([]);
+    release.resolve();
+    await observer.frame('agent_settled', (event) => 'sessionId' in event && event.sessionId === target);
+    expect(received).toEqual([expect.stringContaining(sender)]);
+    const history = await observer.send({ type: 'get_messages', sessionId: target });
+    expect(history.data.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'custom',
+        customType: 'pimote:session-message',
+        details: expect.objectContaining({ sessionId: sender }),
+        content: [expect.anything(), { type: 'text', text: 'Check status' }],
+      }),
+    );
+  } finally {
+    release.resolve();
+    observer.socket.terminate();
+    await server.close();
+    await rm(workspacePath, { recursive: true, force: true });
+  }
+});
 
 it('replays live external selects to late observers and shares the first valid response', async () => {
   const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-dialogs-'));
@@ -198,8 +285,7 @@ it('replays live external selects to late observers and shares the first valid r
 });
 
 it('lets the manager start, archive, and resume the same external conversation on the normal session surface', async () => {
-  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-manager-external-'));
-  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-manager-external-'));
   const openedIds: Array<string | undefined> = [];
   const harness: ExternalHarness = {
     id: 'fixture',
@@ -217,21 +303,7 @@ it('lets the manager start, archive, and resume the same external conversation o
       };
     },
   };
-  const server = await createServer(
-    { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
-    { getAllSessions: () => [] } as any,
-    { listSessionRecords: async () => [] } as any,
-    { notify: async () => {} } as any,
-    { getArchivedLookup: () => new Map() } as any,
-    undefined,
-    {} as any,
-    {} as any,
-    undefined,
-    undefined,
-    { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
-    undefined,
-    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state') },
-  );
+  const server = await fixtureServer(workspacePath, harness);
   let socket: WebSocket | undefined;
   try {
     const observer = await browser(await server.start(0, '127.0.0.1'));
@@ -240,21 +312,29 @@ it('lets the manager start, archive, and resume the same external conversation o
     if (!manager) {
       throw new Error('Expected manager access to configured external sessions');
     }
-    const sessionId = await manager.openSession(folderPath, 'manager first prompt', 'fixture');
-    expect(await observer.frame('session_opened')).toMatchObject({ sessionId, harnessId: 'fixture', folder: { path: folderPath } });
+    const sessionId = await manager.openSession(workspacePath, 'manager first prompt', 'fixture');
+    const publicId = qualifyId((await observer.frame('server_capabilities')).serverId, sessionId);
+    expect(await observer.frame('session_opened')).toMatchObject({ sessionId: publicId, harnessId: 'fixture', workspace: { path: workspacePath } });
     expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
     expect(await observer.send({ type: 'call_bind', sessionId })).toMatchObject({ success: false, error: 'call_bind_failed_unsupported_session' });
-    await vi.waitFor(() => expect(manager.listDiskSessions(folderPath)).toContainEqual(expect.objectContaining({ id: sessionId, harnessId: 'fixture', messageCount: 2 })));
+    await vi.waitFor(() => expect(manager.listDiskSessions(workspacePath)).toContainEqual(expect.objectContaining({ id: sessionId, harnessId: 'fixture', messageCount: 2 })));
     expect(manager.getAllSessions()).toContainEqual(expect.objectContaining({ sessionId, status: 'idle' }));
     expect(await manager.archiveSession(sessionId)).toEqual({ sessionId, outcome: 'open_slot_evicted' });
-    expect(await observer.frame('session_closed')).toMatchObject({ sessionId, reason: 'archived' });
-    expect(manager.listDiskSessions(folderPath)).toContainEqual(expect.objectContaining({ id: sessionId, archived: true }));
+    expect(await observer.frame('session_closed')).toMatchObject({ sessionId: publicId, reason: 'archived' });
+    expect(manager.listDiskSessions(workspacePath)).toContainEqual(expect.objectContaining({ id: sessionId, archived: true }));
     expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: false, error: 'session_archived' });
 
-    expect(await manager.resumeSession(sessionId)).toEqual({ sessionId, folderPath, outcome: 'resumed' });
-    expect(await observer.frame('session_archived', (event) => event.type === 'session_archived' && !event.archived)).toMatchObject({ sessionId, archived: false });
-    expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
-    const messages = await observer.send({ type: 'get_messages', sessionId });
+    expect(await manager.resumeSession(sessionId)).toEqual({ sessionId, workspacePath, outcome: 'resumed' });
+    expect(await observer.frame('session_archived', (event) => event.type === 'session_archived' && !event.archived)).toMatchObject({ sessionId: publicId, archived: false });
+    const reopened = await observer.send({ type: 'open_session', sessionId: publicId, transcript: { initial: { anchor: { kind: 'previous', role: 'assistant' }, count: 1 } } });
+    expect(reopened).toMatchObject({ success: true, data: { sessionId: publicId, restoreMode: 'transcript_sync' } });
+    const { window } = await observer.frame('transcript_sync');
+    expect(window.entries).toMatchObject([{ message: { role: 'assistant' } }]);
+    const older = await observer.send({ type: 'get_transcript_window', sessionId: publicId, query: { anchor: { kind: 'before', entryId: window.entries[0].id }, count: 1 } });
+    expect(older.data.entries).toMatchObject([{ message: { role: 'user' } }]);
+    const content = await observer.send({ type: 'get_entry_content', sessionId: publicId, entryIds: [window.entries[0].id] });
+    expect(content.data.entries).toMatchObject([{ message: { content: [{ text: 'MANAGER FIRST PROMPT' }] } }]);
+    const messages = await observer.send({ type: 'get_messages', sessionId: publicId });
     expect(messages.data.messages).toMatchObject([
       { role: 'user', content: [{ text: 'manager first prompt' }] },
       { role: 'assistant', content: [{ text: 'MANAGER FIRST PROMPT' }] },
@@ -263,7 +343,7 @@ it('lets the manager start, archive, and resume the same external conversation o
   } finally {
     socket?.terminate();
     await server.close();
-    await rm(folderPath, { recursive: true, force: true });
+    await rm(workspacePath, { recursive: true, force: true });
   }
 });
 
@@ -275,8 +355,8 @@ async function connectMcp(grant: ExternalMcpServer): Promise<Client> {
 }
 
 it('keeps one MCP grant across observers and rotates it on cold reopen of the same conversation', async () => {
-  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-http-'));
-  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-http-'));
+  const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   const grants: Array<ExternalMcpServer> = [];
   const openedConversations: Array<string | undefined> = [];
   const exits: Array<(message: string) => void> = [];
@@ -301,7 +381,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
   };
   const start = () =>
     createServer(
-      { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+      { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
       { getAllSessions: () => [] } as any,
       { listSessionRecords: async () => [] } as any,
       {} as any,
@@ -311,9 +391,9 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
       {} as any,
       undefined,
       undefined,
-      { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
+      { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
       undefined,
-      { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state') },
+      { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(workspacePath, 'state') },
     );
   let server = await start();
   const sockets: Array<WebSocket> = [];
@@ -328,7 +408,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
         expect.objectContaining({ id: 'fixture', label: 'Fixture', features: expect.arrayContaining(['cancel', 'queuedPrompts', 'pimoteNewSession']) }),
       ]),
     });
-    const opened = await first.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
+    const opened = await first.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
     expect(opened).toMatchObject({ success: true, data: { initialSnapshot: { state: { harnessId: 'fixture', features: expect.arrayContaining(['cancel', 'queuedPrompts']) } } } });
     const sessionId = opened.data.sessionId;
     const [grant] = grants;
@@ -390,14 +470,14 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     }
     await mcp.close();
     await server.close();
-    await rm(folderPath, { recursive: true, force: true });
+    await rm(workspacePath, { recursive: true, force: true });
   }
 });
 
 it('publishes MCP reports and one-shot downloads on normal session surfaces and restores both without navigating', async () => {
-  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-delivery-'));
-  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
-  const report = join(folderPath, 'report');
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-delivery-'));
+  const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const report = join(workspacePath, 'report');
   const artifact = 'Test artifact bytes';
   const grants: Array<ExternalMcpServer> = [];
   const calls = Promise.withResolvers<Array<Awaited<ReturnType<Client['callTool']>>>>();
@@ -427,9 +507,9 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
     },
   };
   const start = async () => {
-    const downloads = await bootstrapFileDownloads({ storeDir: join(folderPath, 'downloads'), validSessionIds: null });
+    const downloads = await bootstrapFileDownloads({ storeDir: join(workspacePath, 'downloads'), validSessionIds: null });
     return createServer(
-      { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+      { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
       { getAllSessions: () => [] } as any,
       { listSessionRecords: async () => [] } as any,
       { notify: async () => {} } as any,
@@ -439,9 +519,13 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
       downloads.manager,
       undefined,
       undefined,
-      { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
+      { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
       undefined,
-      { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state'), externalReportStore: new FileStaticHostStore(join(folderPath, 'reports')) },
+      {
+        getExternalHarnesses: () => [harness],
+        externalSessionsDirectory: join(workspacePath, 'state'),
+        externalReportStore: new FileStaticHostStore(join(workspacePath, 'reports')),
+      },
     );
   };
   const sockets: Array<WebSocket> = [];
@@ -449,12 +533,12 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
   try {
     await mkdir(report);
     await writeFile(join(report, 'index.html'), '<h1>External report</h1>');
-    await writeFile(join(folderPath, 'artifact.txt'), artifact);
+    await writeFile(join(workspacePath, 'artifact.txt'), artifact);
     server = await start();
     const port = await server.start(0, '127.0.0.1');
     const observer = await browser(port);
     sockets.push(observer.socket);
-    const opened = await observer.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
+    const opened = await observer.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
     expect(opened.success).toBe(true);
     const sessionId = opened.data.sessionId;
     const idle = await connectMcp(grants[0]);
@@ -495,6 +579,6 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
       socket.terminate();
     }
     await server?.close();
-    await rm(folderPath, { recursive: true, force: true });
+    await rm(workspacePath, { recursive: true, force: true });
   }
 });

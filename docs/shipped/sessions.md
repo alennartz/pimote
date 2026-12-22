@@ -1,8 +1,14 @@
 # Sessions
 
-A session can be a Pi coding chat, an Agent's direct chat or a Team board. Several people can share the same conversation. See [Agents and Teams](agents.md) for inviting guests and choosing who replies.
+A session is one conversation with a harness. Pi is the default. Pimote groups records by workspace, holds open sessions in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, or archive a session.
 
 ## External harnesses
+
+If an operator installs an [adapter](../../packages/sdk/docs/external-harnesses.md), select its harness when you start a session. The choice belongs to that conversation and cannot change. Pimote stores the display history. The harness stores the context it needs to continue.
+
+Reopen the record from the same workspace after a browser disconnect or server restart. Pimote never resends an interrupted prompt or starts a replacement conversation. Archive closes the live slot and preserves the record and harness history. External sessions share workspace search, task history, the work queue, Git review and session messaging. The controls available in a conversation depend on its harness. See [Claude Agent](claude.md) and [Antigravity](antigravity.md) for details.
+
+## Pi records and slots
 
 A saved Pi session has a JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working directory path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
 
@@ -305,9 +311,7 @@ Give your agent the full ID of another root session. The same ID works locally a
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its session if it is shared with you. The icon uses the session’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy session ID**.
 
-A member Agent can also use `pimote_send_message` with a local Team ID. That adds an authored board post; include a member's `@handle` if you want to call them. Sending to a Team does not start a resident turn.
-
-If a saved chat was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a run, it steers the agent at the next opportunity without waiting for the run to finish. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived session fails. A discarded draft with no saved record cannot be resumed.
+If a saved session was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a Pi run, it steers the agent at the next opportunity. Claude Agent and Antigravity queue it as a follow-up instead. The message doesn’t consume context staged for the next user prompt. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived session fails. A discarded draft with no saved record cannot be resumed.
 
 ## Ask the Manager
 
