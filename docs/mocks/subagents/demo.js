@@ -138,7 +138,8 @@ function row(n) {
   const folded = collapsed.has(n.id);
   const nested = kids.length && !byStatus;
   const viewing = !live && chat === n.id;
-  const issues = kids.filter(needsHelp).length;
+  const held = kids.filter(pending).length;
+  const errors = kids.filter((child) => child.state === 'error').length;
   let detail = n.task;
   if (n.state === 'waiting' && n.waits) {
     detail = `Waiting on ${n.waits}`;
@@ -147,7 +148,9 @@ function row(n) {
     detail = n.activity;
   }
   if (nested && folded) {
-    detail = `${kids.length} subagents${issues ? ` · ${issues} ${issues === 1 ? 'needs' : 'need'} attention` : ''}`;
+    detail = [`${kids.length} ${kids.length === 1 ? 'subagent' : 'subagents'}`, held && `${held} held`, errors && `${errors} ${errors === 1 ? 'error' : 'errors'}`]
+      .filter(Boolean)
+      .join(' · ');
   }
   if (n.held && !pending(n)) {
     detail = `Holding results · ${detail}`;
@@ -157,8 +160,9 @@ function row(n) {
     <div class="row ${open ? 'picked' : ''}" data-row="${n.id}">
       ${nested ? tool('fold:' + n.id, `${folded ? 'Expand' : 'Collapse'} ${n.id} team`, folded ? 'square-plus' : 'square-minus', 'fold') : ''}
       <button class="summary" data-action="inspect:${n.id}" aria-label="Inspect ${path(n)}" aria-description="${states[pending(n) ? 'held' : n.state][0]}. ${detail}" ${split() ? `aria-pressed="${open}"` : `aria-expanded="${open}"`}>
-        <span class="line"><b>${info}${n.id}</b>${split() ? '' : icon(open ? 'chevron-up' : 'chevron-down')}${status(n)}</span>
+        <span class="line"><b>${info}${n.id}</b>${split() ? '' : icon(open ? 'chevron-up' : 'chevron-down')}</span>
         <span class="desc" title="${detail}">${detail}</span>
+        ${status(n)}
       </button>
       ${viewing ? `<span class="viewing">Viewing</span>` : button('chat:' + n.id, 'Chat', 'message-square-text', 'chat-link', `aria-label="Open ${n.id} chat"`)}
       ${open && !split() ? inspector(n) : ''}
@@ -168,7 +172,7 @@ function row(n) {
 }
 function roster() {
   const groups = [
-    ['Needs attention', nodes.filter(needsHelp)],
+    ['Held results & errors', nodes.filter(needsHelp)],
     ['Active', nodes.filter(active)],
     ['Inactive', nodes.filter((n) => !active(n) && !needsHelp(n))],
   ];

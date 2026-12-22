@@ -531,7 +531,9 @@ li {
   color: var(--blue);
 }
 .summary {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
   min-width: 0;
   padding: 10px 4px;
   white-space: normal;
@@ -547,8 +549,9 @@ li {
   height: 13px;
   color: var(--muted);
 }
-.line .state {
-  margin-left: auto;
+.summary .state {
+  grid-column: 2;
+  grid-row: 1 / 3;
 }
 .line b {
   font-size: 14px;
@@ -563,14 +566,16 @@ li {
   color: var(--muted);
 }
 .desc {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--muted);
   font-weight: 420;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  margin-top: 3px;
+  line-height: 1.35;
 }
 .state {
   font-size: 11.5px;
@@ -598,11 +603,20 @@ li {
 code.error {
   color: var(--red);
 }
-.chat-link {
+.chat-link,
+.detail-head button,
+.control button {
   font-size: 12px;
-  gap: 5px;
-  color: var(--fg);
-  padding: 6px 8px;
+  gap: 4px;
+  padding: 3px 7px;
+  min-height: 26px;
+  border-radius: 6px;
+}
+.chat-link svg,
+.detail-head button svg,
+.control button svg {
+  width: 13px;
+  height: 13px;
 }
 .row .chat-link,
 .row .viewing {
@@ -714,9 +728,6 @@ h4:not(:first-child) {
 }
 .actions button {
   font-size: 12px;
-}
-.split .actions button {
-  font-size: 13px;
 }
 h5 {
   margin: 16px 0 6px;
@@ -880,13 +891,20 @@ dialog::backdrop {
 .mobile summary {
   min-height: 44px;
 }
-.mobile .row .chat-link {
-  padding: 8px;
+.mobile aside .chat-link,
+.mobile .control button {
+  min-height: 30px;
+  position: relative;
+}
+.mobile .chat-link::after,
+.mobile .control button::after {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
 }
 .mobile .mode button,
 .mobile .desc,
-.mobile .control p,
-.mobile .actions button {
+.mobile .control p {
   font-size: 13px;
 }
 .mobile .summary {
