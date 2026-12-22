@@ -796,6 +796,12 @@
     gap: 4px;
   }
 
+  @media (hover: hover) and (pointer: fine) {
+    .message:not(:hover) > .assistant-actions:not(:has(:global(:focus-visible))) {
+      opacity: 0;
+    }
+  }
+
   .actions-trigger {
     display: grid;
     place-items: center;

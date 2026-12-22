@@ -288,7 +288,7 @@ To accept Done work, call `pimote_inspect_completion { sessionId }`. Review the 
 
 ## Read a response in a separate window
 
-Choose **…** at the bottom right of a finished assistant message, then **Pop out**. The response fills the new window. Resize it to give a diagram or table more room. The composer stays in the original window.
+Hover over a finished assistant message to reveal **…** at the bottom right. On touchscreens, **…** is always visible. Open it and choose **Pop out**. The response fills the new window. Resize it to give a diagram or table more room. The composer stays in the original window.
 
 Interactive blocks start with your selections. Changes in the new window stay there until you choose **Add to reply**, which stages an answer in the original conversation without sending it. Keep that conversation selected in the original window. You can keep reading after closing it, but you can no longer add answers or open file links.
 
