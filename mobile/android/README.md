@@ -51,7 +51,7 @@ Install the phone APK with the same signing key as Pimote Calls to keep its save
 
 **Appearance:** Save a [theme](../../docs/shipped/themes.md) in the web client under **Settings → User → Appearance**. The phone and watch follow the selected server and profile, including custom themes. Each keeps its last palette offline. The watch adjusts contrast against a black background.
 
-**Browser verification:** The browser must support Trusted Web Activities. Each site must serve `https://<host>/.well-known/assetlinks.json` as JSON over HTTPS without login or redirects. Allow that exact path through the proxy. Only the APK's matching signing certificate and package are trusted. An external sign-in page may show a toolbar; returning to the verified origin hides it.
+**Browser verification:** The browser must support Trusted Web Activities. Each site must serve `https://<host>/.well-known/assetlinks.json` as JSON over HTTPS without login or redirects. See [Hosting Pimote behind a reverse proxy](../../docs/shipped/hosting.md) for access rules and verification checks. Only the APK's matching signing certificate and package are trusted. An external sign-in page may show a toolbar; returning to the verified origin hides it.
 
 For local testing only, run `mobile/android/tools/android-debug-assetlinks` after building the debug APK. It writes `mobile/android/app/build/debug-site/.well-known/assetlinks.json`. Use it only on a disposable test site. The [bundled association](../../client/static/.well-known/assetlinks.json) trusts the Play app signing certificates, not the upload key. Never publish a debug signing identity with the web client.
 

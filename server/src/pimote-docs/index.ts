@@ -12,11 +12,11 @@ const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> = [
   {
     path: 'docs/shipped/markdown.md',
-    purpose: 'Rich chat Markdown: diagrams, charts, metrics, timelines, maps, diffs, equations, images, file links and interactive choices, rankings and what-ifs.',
+    purpose: 'Chat Markdown: diagrams, charts, metrics, timelines, maps, diffs, math, images, file links, interactive choices, rankings and what-ifs.',
   },
   {
     path: 'packages/sdk/docs/authoring.md',
-    purpose: 'Pimote extension host and factory contract: where modules load, package manifests, registrations, reload, and diagnostics.',
+    purpose: 'Pimote extension host, factories, manifests, loading, registration, reload and diagnostics.',
   },
   {
     path: 'packages/sdk/docs/themes.md',
@@ -73,6 +73,10 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   {
     path: 'docs/shipped/static-reports.md',
     purpose: 'Design HTML reports and mockups.',
+  },
+  {
+    path: 'docs/shipped/hosting.md',
+    purpose: 'Hosting, reverse proxies, PWA installation, Android verification and sign-in.',
   },
   {
     path: 'docs/shipped/apps.md',

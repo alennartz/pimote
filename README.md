@@ -43,7 +43,7 @@ Run `pimote init` to repeat setup. Use `pimote init --root ~/projects --root ~/w
 
 > The npm package name is `@pimote/pimote`, but the installed command is simply `pimote`.
 
-> **Note:** Pimote has no built-in authentication. If you expose it over the internet, front it with a reverse proxy that handles auth (e.g., Cloudflare Tunnel with Access, OAuth2 Proxy, Tailscale).
+> **Note:** Pimote has no built-in authentication. If you expose it over the internet, front it with a reverse proxy that handles auth (e.g., Cloudflare Tunnel with Access, OAuth2 Proxy, Tailscale). See [Hosting Pimote behind a reverse proxy](docs/shipped/hosting.md) for PWA installation, Android verification and sign-in.
 
 ## Why
 
