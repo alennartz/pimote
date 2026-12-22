@@ -1685,6 +1685,7 @@ export class SessionRegistry {
     root.sequence = event.sequence;
     root.ready = event.ready === true;
     root.rootCwd = event.rootCwd;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary index for matching the incoming snapshot
     const previous = new Map(root.nodes.map((node) => [subagentPathKey(node.path), node]));
     root.nodes = event.nodes.map((node) => copyNode(node, previous.get(subagentPathKey(node.path)), event.sequence));
     this.reconcileSubagentAttachments(root);

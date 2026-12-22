@@ -52,6 +52,7 @@ class RotationStore {
       return;
     }
     const now = Date.now();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch index for this rotation pass
     const unused = new Map<string, number>();
     for (const { sessionId, phase, park, locked, task } of this.snapshot.rows) {
       const session = sessionRegistry.sessions[sessionId];

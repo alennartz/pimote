@@ -36,6 +36,7 @@ function entry(file: File, paste?: Paste): DraftFile {
 
 function upload(item: DraftFile, signal: AbortSignal, sessionId?: string): Promise<string> {
   const { file, image } = item;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- one upload request
   const params = new URLSearchParams({ name: file.name });
   if (sessionId) {
     params.set('sessionId', sessionId);
@@ -106,6 +107,7 @@ export class DraftFiles {
       return;
     }
     event.preventDefault();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary lookup for a unique paste name
     const names = new Set(this.items.map((item) => item.file.name));
     let name = 'pasted.txt';
     for (let n = 2; names.has(name); n++) {

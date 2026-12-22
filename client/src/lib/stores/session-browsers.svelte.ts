@@ -10,6 +10,7 @@ export interface Directory {
 
 export function openBrowserSocket(directory: Directory, name: string, mode: 'viewer' | 'preview') {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- one WebSocket handshake
   const query = new URLSearchParams({ clientId: connection.clientId, sessionId: directory.sessionId, name, mode });
   return new WebSocket(`${protocol}//${location.host}/ws/browser?${query}`, directory.key);
 }

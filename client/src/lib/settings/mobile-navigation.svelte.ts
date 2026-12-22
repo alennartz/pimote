@@ -6,6 +6,7 @@ import type { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js'
 type Screen = App.PageState['mobileSettings'];
 
 function push(screen: NonNullable<Screen>) {
+  // eslint-disable-next-line svelte/no-navigation-without-resolve -- page.url already includes the base path
   void goto(page.url.href, { shallow: true, reset: false, state: { ...page.state, mobileSettings: screen } });
 }
 

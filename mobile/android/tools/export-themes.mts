@@ -14,6 +14,8 @@ const output = new URL('../client/src/main/resources/pimote/', import.meta.url);
 await mkdir(output, { recursive: true });
 for (const name of ['light', 'dark']) {
   const theme = themes.find((entry) => entry.id === `pimote/${name}`);
-  if (!theme) throw new Error(`Missing built-in ${name} theme`);
+  if (!theme) {
+    throw new Error(`Missing built-in ${name} theme`);
+  }
   await writeFile(new URL(`${name}.json`, output), JSON.stringify(uiTheme(theme), null, 2) + '\n');
 }

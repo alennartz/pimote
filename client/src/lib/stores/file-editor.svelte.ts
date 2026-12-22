@@ -134,6 +134,7 @@ export class FileEditorStore {
       if (!success || !isObject(data) || !('names' in data) || !Array.isArray(data.names) || !data.names.every(isInstructionVariantName)) {
         throw new Error('Invalid instruction variants');
       }
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- deduplicate this response only
       for (const variant of new Set(data.names)) {
         files.push(new EditorFile(`${root}/${variant}`, `${variant} — ${name}`, 'error'));
       }

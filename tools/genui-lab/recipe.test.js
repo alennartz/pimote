@@ -13,7 +13,7 @@ function interaction(id) {
   };
 }
 
-test('narrowing or reopening a decision cannot implicitly authorize new work', () => {
+await test('narrowing or reopening a decision cannot implicitly authorize new work', () => {
   const answer = interaction('overlap');
   const initial = answer();
   const narrowed = answer({ meanings: ['retire'] });
@@ -26,7 +26,7 @@ test('narrowing or reopening a decision cannot implicitly authorize new work', (
   assert.deepEqual(answer({ meanings: ['retire'] })['Start now'], []);
 });
 
-test('an intentional second send can be lost even when the delivery count looks correct', () => {
+await test('an intentional second send can be lost even when the delivery count looks correct', () => {
   const answer = interaction('splice');
   const original = answer();
   assert.deepEqual(original['Expected deliveries'], ['A']);
