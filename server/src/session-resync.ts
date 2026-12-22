@@ -183,7 +183,7 @@ export function sendFullResync(source: FullResyncEvent, send: SendFrame, project
   return true;
 }
 
-function sendSyncPayload(surface: SessionSurface, sync: SessionSurfaceSync, send: SendFrame, mode: RestoreMode, project?: SnapshotProjection): boolean {
+function sendSyncPayload(surface: Pick<SessionSurface, 'sessionId'>, sync: SessionSurfaceSync, send: SendFrame, mode: RestoreMode, project?: SnapshotProjection): boolean {
   const sessionId = surface.sessionId;
   if (!send({ type: 'session_restore', sessionId, mode, status: 'started' })) {
     return false;
@@ -244,7 +244,7 @@ export class SessionEventGate {
   }
 
   synchronize(
-    surface: SessionSurface,
+    surface: Pick<SessionSurface, 'sessionId' | 'sync'> & Partial<Pick<SessionSurface, 'restoreQueuedDrafts'>>,
     clientId: string,
     after?: number,
     noCursorMode: RestoreMode = 'full_resync_no_cursor',
@@ -270,7 +270,7 @@ export class SessionEventGate {
         this.send(event);
       }
     }
-    surface.restoreQueuedDrafts(clientId);
+    surface.restoreQueuedDrafts?.(clientId);
     return { mode, cursor: sync.cursor };
   }
 

@@ -12,7 +12,7 @@ import { GlobalSettingsCatalog } from './global-settings.js';
 import { createPimoteExtensionHost } from './pimote-extensions/index.js';
 import { closeSessionForObservers, WsHandler } from './ws-handler.js';
 import type { WsServerDependencies } from './ws-handler.js';
-import { archiveSessionRecord } from './session-archive.js';
+import { archiveSessionRecord, assertArchiveAllowed } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
 import { SessionDelivery } from './session-message.js';
@@ -786,10 +786,7 @@ export async function main(options: StartOptions = {}) {
                 return { sessionId, outcome: 'not_found' };
               }
 
-              rotation.assertManualArchive(sessionId);
-              if (slot && sessionManager.canArchive?.(slot) === false) {
-                throw new Error('Session is busy; wait for idle before archiving.');
-              }
+              assertArchiveAllowed(rotation, sessionId, !!slot && sessionManager.canArchive?.(slot) === false);
               const transcriptPath = await archiveSessionRecord(
                 resolved.sessionFilePath,
                 sessionMetadataStore,

@@ -13,6 +13,7 @@
  * metadata and orderings, never scan results.
  */
 import type {
+  SessionInfo,
   TaskIndexRequest,
   TaskIndex,
   TaskWorkspace,
@@ -28,14 +29,16 @@ import type {
 import { randomUUID } from 'node:crypto';
 import { agentSessionId } from './agents/id.js';
 import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
-import { launcherRanking, launcherResponse, launcherSessionWeight, launcherTaskRank } from './workspace-launcher.js';
+import { launcherActivityWeight, launcherRanking, launcherResponse, launcherSessionWeight, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
 import { rankTaskIndex } from './task-index.js';
+import type { TaskSessionSummary } from './task-index.js';
 import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, sessionRank, taskRank, workspacePage, workspaceRank } from './workspace-search.js';
 import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
 import { enrichActiveSessionCounts } from './workspace-registry.js';
+import { NATIVE_SESSION_FEATURES } from './session-features.js';
 
 /** Everything the listing needs from the live in-memory sessions. */
 export interface LiveSessionRef {
@@ -70,6 +73,7 @@ export interface WorkspaceListingDeps {
   /** Live in-memory sessions, folded into lastActivity at pin/query time and
    *  used for session-count enrichment on delta rows. */
   listLiveSessions(): ReadonlyArray<LiveSessionRef>;
+  listExternalSessions?(): ReadonlyArray<SessionInfo>;
 }
 
 /** A pinned order; referenced by window queries. */
@@ -185,7 +189,7 @@ export interface WorkspaceListingService {
 }
 
 interface SessionSearchEntry {
-  readonly summary: SessionSummary;
+  readonly summary: TaskSessionSummary;
   readonly nameLower: string;
   readonly firstMessageLower: string;
   readonly text: string;
@@ -225,32 +229,68 @@ interface ConnectionPin {
 const METADATA_TTL_MS = 30_000;
 const ORPHAN_PIN_TTL_MS = 30 * 60_000;
 
-function projectMetadata(
-  summaries: ReadonlyMap<string, Array<SessionSummary>>,
-  archivedLookup: (path: string) => boolean,
-  measuredAt: number,
-): ReadonlyMap<string, SessionMetadata> {
-  return new Map(
-    Array.from(summaries, ([path, sessions]) => {
-      let lastActivity = 0;
-      let weight = 0;
-      const unarchivedSessions: Array<SessionSearchEntry> = [];
-      const entries = sessions.map((summary) => {
-        const nameLower = (summary.name ?? '').toLowerCase();
-        const firstMessageLower = summary.firstMessage.toLowerCase();
-        const archived = archivedLookup(summary.path);
-        const modified = summary.modified.getTime();
-        lastActivity = Math.max(lastActivity, modified);
-        weight += launcherSessionWeight(modified, archived, measuredAt);
-        const entry = { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
-        if (!archived) {
-          unarchivedSessions.push(entry);
-        }
-        return entry;
-      });
-      return [path, { lastActivity, launcherActivity: { weight, measuredAt }, unarchivedSessions, sessions: entries }];
-    }),
-  );
+class SessionProjection implements SessionMetadata {
+  lastActivity: number;
+  readonly launcherActivity: { weight: number; measuredAt: number };
+  readonly sessions: Array<SessionSearchEntry>;
+  readonly unarchivedSessions: Array<SessionSearchEntry>;
+
+  constructor(measuredAt: number, cached?: SessionMetadata) {
+    this.lastActivity = cached?.lastActivity ?? 0;
+    this.launcherActivity = { weight: launcherActivityWeight(cached, measuredAt), measuredAt };
+    this.sessions = cached ? [...cached.sessions] : [];
+    this.unarchivedSessions = cached ? [...cached.unarchivedSessions] : [];
+  }
+
+  add(summary: TaskSessionSummary, archived: boolean): void {
+    const modified = summary.modified.getTime();
+    this.lastActivity = Math.max(this.lastActivity, modified);
+    this.launcherActivity.weight += launcherSessionWeight(modified, archived, this.launcherActivity.measuredAt);
+    const nameLower = (summary.name ?? '').toLowerCase();
+    const firstMessageLower = summary.firstMessage.toLowerCase();
+    const entry = { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
+    this.sessions.push(entry);
+    if (!archived) {
+      this.unarchivedSessions.push(entry);
+    }
+  }
+}
+
+function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, archived: ReadonlyMap<string, boolean>, measuredAt: number): ReadonlyMap<string, SessionMetadata> {
+  const projected = new Map<string, SessionMetadata>();
+  for (const [path, sessions] of summaries) {
+    const group = new SessionProjection(measuredAt);
+    for (const summary of sessions) {
+      group.add(summary, archived.get(summary.path) === true);
+    }
+    projected.set(path, group);
+  }
+  return projected;
+}
+
+function mergeExternalMetadata(base: ReadonlyMap<string, SessionMetadata>, external: ReadonlyArray<SessionInfo>): ReadonlyMap<string, SessionMetadata> {
+  if (external.length === 0) {
+    return base;
+  }
+  // Only copy buckets with external sessions; the cached Pi projection stays reusable.
+  const measuredAt = Date.now();
+  const groups = new Map<string, SessionProjection>();
+  for (const session of external) {
+    if (!session.cwd) {
+      continue;
+    }
+    let group = groups.get(session.cwd);
+    if (!group) {
+      group = new SessionProjection(measuredAt, base.get(session.cwd));
+      groups.set(session.cwd, group);
+    }
+    const { id, name, messageCount, harnessId, harnessLabel, features } = session;
+    group.add(
+      { id, name, messageCount, harnessId, harnessLabel, features, firstMessage: session.firstMessage ?? '', modified: new Date(Date.parse(session.modified) || 0) },
+      session.archived === true,
+    );
+  }
+  return new Map([...base, ...groups]);
 }
 
 function workspaceKey(row: WorkspaceInfo | LauncherTaskHit, rank: number, activity: number): OrderKey {
@@ -401,7 +441,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       currentRows = selected.rows;
       snapshot = this.pins.get(pin.token);
     }
-    const metadata = this.metadata;
+    const metadata = this.sessionMetadata();
     if (!currentRows) {
       currentRows = await this.deps.listRows();
       this.scheduleRefresh(currentRows);
@@ -449,12 +489,13 @@ export class WorkspaceListing implements WorkspaceListingService {
     const rows = await this.deps.listRows();
     const byPath = new Map(rows.map((row) => [row.path, row]));
     const touched = [...new Set([...changedPaths, ...removedPaths])];
+    const metadata = this.sessionMetadata();
     const changed = touched.flatMap((path) => {
       const row = byPath.get(path);
       if (!row) {
         return [];
       }
-      const activity = this.metadata.get(path)?.lastActivity;
+      const activity = metadata.get(path)?.lastActivity;
       const changedRow = { ...row };
       if (activity) {
         changedRow.lastActivity = activity;
@@ -504,7 +545,7 @@ export class WorkspaceListing implements WorkspaceListingService {
 
   private async createPin(connectionId: string | undefined, connection: ConnectionPin | undefined, generation: number): Promise<PinWithRows> {
     const epoch = this.epoch;
-    const metadata = this.metadata;
+    const metadata = this.sessionMetadata();
     const rows = await this.deps.listRows();
     this.scheduleRefresh(rows);
     const activity = activityLookup(metadata, this.deps.listLiveSessions());
@@ -566,7 +607,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     if (this.metadata.size === 0 || req.query?.trim()) {
       await this.refreshPending;
     }
-    return rankTaskIndex(req, window, rows, this.deps.listTasks?.() ?? [], this.metadata, this.deps.openSessions?.());
+    return rankTaskIndex(req, window, rows, this.deps.listTasks?.() ?? [], this.sessionMetadata(), this.deps.openSessions?.());
   }
 
   async searchLauncher(req: SearchLauncherRequest): Promise<SearchLauncherResult> {
@@ -600,7 +641,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     if (this.metadata.size === 0 && (!query || (scope !== 'workspaces' && !req.taskCapableOnly))) {
       await this.refreshPending;
     }
-    const metadata = this.metadata;
+    const metadata = this.sessionMetadata();
     const live = this.deps.listLiveSessions();
     const open = this.deps.openSessions?.();
     const rowsByPath = new Map(this.deps.launcherOnlyRows?.map((row) => [row.path, row]));
@@ -678,7 +719,7 @@ export class WorkspaceListing implements WorkspaceListingService {
           if (query && !rank && !ownerMatched) {
             continue;
           }
-          const { id, name, firstMessage, modified } = session.summary;
+          const { id, name, firstMessage, modified, features, harnessId, harnessLabel } = session.summary;
           const hit: LauncherSessionHit = {
             sessionId: id,
             ...('primary' in row && { taskId: row.id, primary: row.primary, taskArchived: row.state === 'archived' }),
@@ -687,6 +728,8 @@ export class WorkspaceListing implements WorkspaceListingService {
             firstMessage,
             modified: modified.getTime(),
             archived: session.archived,
+            features: features ?? NATIVE_SESSION_FEATURES,
+            ...(harnessId && { harnessId, harnessLabel }),
             ...(name !== undefined && { name }),
           };
           if (query) {
@@ -714,6 +757,10 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
 
     return { workspaces, tasks, sessions, ...(archivedTasks && { archivedTasks }) };
+  }
+
+  private sessionMetadata(): ReadonlyMap<string, SessionMetadata> {
+    return mergeExternalMetadata(this.metadata, this.deps.listExternalSessions?.() ?? []);
   }
 
   private sweepOrphans(): void {
@@ -759,7 +806,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       const summaries = await this.deps.sessionSummaries.listMany(paths);
       const sessionPaths = [...summaries.values()].flatMap((list) => list.map((session) => session.path));
       const archived = this.deps.archivedLookup(sessionPaths);
-      const projected = projectMetadata(summaries, (path) => archived.get(path) === true, Date.now());
+      const projected = projectMetadata(summaries, archived, Date.now());
       if (full) {
         this.metadata = projected;
       } else {

@@ -666,6 +666,7 @@ export async function createServer(
       ? await ExternalSessions.load({
           directory: globalSettings.externalSessionsDirectory,
           harnesses: globalSettings.getExternalHarnesses,
+          rotation: globalSettings.rotation,
           registerMcp: (scope) => mcp.register(scope),
           changeHistoryRecorder: globalSettings.changeHistoryRecorder,
           notify: (payload) => pushNotificationService.notify(payload),

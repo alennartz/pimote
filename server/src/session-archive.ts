@@ -4,6 +4,14 @@ import { runSlotLifecycle } from './session-manager.js';
 import type { ManagedSlot } from './session-manager.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
 
+/** Check shared ownership and activity under the session's operation lock, before closing any runtime. */
+export function assertArchiveAllowed(rotation: { assertManualArchive?(id: string, actor?: string): void } | undefined, id: string, busy: boolean, actor?: string): void {
+  rotation?.assertManualArchive?.(id, actor);
+  if (busy) {
+    throw new Error('Session is busy; wait for idle before archiving.');
+  }
+}
+
 /** Stop only after archive admission, while the close guard excludes new input. */
 export async function abortForArchive(slot: ManagedSlot | undefined): Promise<void> {
   const surface = slot?.sessionSurface;

@@ -37,9 +37,15 @@ function session(overrides: Partial<ExternalHarnessSession> = {}): ExternalHarne
   return { externalId, prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {}, ...overrides };
 }
 
-async function load(adapter: ExternalHarness, path = directory, pushes?: Array<PushNotificationPayload>): Promise<ExternalSessions> {
+async function load(
+  adapter: ExternalHarness,
+  path = directory,
+  pushes?: Array<PushNotificationPayload>,
+  rotation?: Parameters<typeof ExternalSessions.load>[0]['rotation'],
+): Promise<ExternalSessions> {
   const service = await ExternalSessions.load({
     directory: path,
+    rotation,
     harnesses: () => [adapter],
     registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
     notify: async (payload) => {
@@ -479,14 +485,21 @@ describe('external sessions', () => {
     expect(slot.sync().snapshot?.chat?.kickoff?.held).toBe(true);
     await service.shutdown();
 
-    const restarted = await load(adapter);
+    const dispatched: Array<ReadonlyArray<string>> = [];
+    const restarted = await load(adapter, directory, undefined, {
+      async dispatch(_id, users) {
+        dispatched.push(users);
+      },
+    });
     const reopened = await restarted.reopen(slot.id);
+    expect(dispatched).toEqual([]);
     expect(reopened.sync().snapshot?.chat?.kickoff?.held).toBe(true);
     expect(calls).toHaveLength(1);
     reopened.attach(ivo, () => true, 'Ivo');
     const settled = expectEvent(reopened, 'agent_settled');
     await reopened.runKickoff(ivo);
     await settled;
+    expect(dispatched.map((users) => [...users].sort())).toEqual([['Ivo', 'Mira']]);
     expect(reopened.sync().snapshot?.chat?.kickoff).toBeUndefined();
     expect(calls).toEqual([
       { text: '/compact', context: undefined },
@@ -680,7 +693,7 @@ describe('external sessions', () => {
     }
     const copied = await copying;
     expect(copied.sessionId).not.toBe(source.id);
-    expect(copied.folderPath).toBe(folder);
+    expect(copied.workspacePath).toBe(folder);
     expect(transcript(source)).toEqual(beforeFork);
     await send('no answer');
     await expect(service.forkConversation(source.id, tip ?? '')).rejects.toThrow('final assistant message');
@@ -1042,7 +1055,7 @@ describe('external sessions', () => {
     expect(reused?.slot).toBe(result?.slot);
     expect(opened).toEqual([undefined, externalId]);
     expect(service.getSummary(id)).toMatchObject({ archived: false, liveStatus: 'idle' });
-    expect(service.liveManagementSummaries()).toEqual([{ sessionId: id, folderPath: folder, status: 'idle', needsAttention: false }]);
+    expect(service.liveManagementSummaries()).toMatchObject([{ sessionId: id, workspacePath: folder, name: 'Original title', status: 'idle', needsAttention: false }]);
 
     title.current = 'Updated after resume';
     callbacks[1]({ type: 'title_changed' });
@@ -1118,10 +1131,26 @@ describe('external sessions', () => {
     } finally {
       release.resolve();
     }
-    expect(await archived).toEqual({ folderPath: folder, closedRuntime: true });
-    expect(await concurrent).toEqual({ folderPath: folder, closedRuntime: false });
+    expect(await archived).toEqual({ workspacePath: folder, closedRuntime: true });
+    expect(await concurrent).toEqual({ workspacePath: folder, closedRuntime: false });
     expect(await service.archiveForManager('unknown')).toBeUndefined();
     expect(service.getSummary(id)).toMatchObject({ archived: true, liveStatus: null });
+  });
+
+  it('prevents manual and Manager archives from interrupting an active conversation', async () => {
+    const finish = Promise.withResolvers<'completed'>();
+    const service = await load(harness(async () => session({ prompt: async () => finish.promise })));
+    const slot = await service.create(folder, harnessId);
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Continue working' });
+    try {
+      await expect(service.archive(slot.id, folder, true)).rejects.toThrow('busy');
+      await expect(service.archiveForManager(slot.id)).rejects.toThrow('busy');
+    } finally {
+      finish.resolve('completed');
+    }
+    await settled;
+    expect(await service.archive(slot.id, folder, true)).toBe(true);
   });
 
   it('denies a pending approval on cancel and does not dispatch a second prompt', async () => {

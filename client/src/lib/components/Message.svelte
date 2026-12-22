@@ -12,7 +12,7 @@
     StreamingMessage,
   } from '@pimote/shared';
   import { splitAttachments } from '@pimote/shared';
-  import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
+  import { decodeReply, type ReplyChip, type ShowPassage } from '#lib/rich/interactive/replies.js';
   import AttachmentChip from './AttachmentChip.svelte';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import TextBlock from './TextBlock.svelte';

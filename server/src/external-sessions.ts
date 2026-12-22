@@ -21,12 +21,15 @@ import type {
   PimoteMessageContent,
   PimoteTokenTotals,
   SessionChatSnapshot,
+  SessionMessageDetails,
   SessionFeature,
   SessionInfo,
   SessionMeta,
   SessionState,
+  TranscriptAttachment,
 } from '../../shared/dist/index.js';
-import { isPimoteTokenTotals } from '../../shared/dist/index.js';
+import { sessionMessageHeader } from './session-message.js';
+import { SESSION_MESSAGE_TYPE, isPimoteTokenTotals } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
@@ -39,14 +42,17 @@ import { addStagedPost, readStagedContext, stagedPrompt } from './external-stage
 import { ExternalChatKickoff } from './external-chat-kickoff.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
-import type { FolderLiveSession } from './folder-live-activity.js';
+import type { WorkspaceLiveSession } from './workspace-live-activity.js';
 import { FollowUpQueue } from './follow-up-queue.js';
 import type { FollowUp } from './follow-up-queue.js';
 import { MAX_CHAT_CONTENT_BYTES, PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 import type { PimoteMcpBinding } from './pimote-mcp.js';
 import type { DeliveryScope } from './pimote-delivery-session.js';
 import type { PushNotificationPayload } from './push-notification.js';
+import { assertArchiveAllowed } from './session-archive.js';
+import type { Rotation } from './rotation.js';
 import { EXTERNAL_BASE_FEATURES } from './session-features.js';
+import { externalTranscriptHistory, externalTranscriptSync } from './transcript-history.js';
 import type { SessionSurfaceSync } from './session-surface.js';
 import { getGitBranch } from './git-branch.js';
 import { linearTurnSource } from './session-change-history/linear-transcript.js';
@@ -54,6 +60,7 @@ import type { SessionChangeRecorder } from './session-change-history/recorder.js
 
 interface ExternalPrompt {
   text: string;
+  sender?: SessionMessageDetails;
   images?: ReadonlyArray<string>;
   clientMessageId?: string;
   username?: string;
@@ -66,19 +73,21 @@ interface ExternalObserver {
 export interface ExternalSlot {
   readonly id: string;
   readonly sessionId: string;
-  readonly folderPath: string;
+  readonly workspacePath: string;
   readonly harnessId: string;
   readonly harnessLabel: string;
   attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username?: string): void;
   detach(observer: ExternalObserver): void;
   isAttached(observer: ExternalObserver): boolean;
-  sync(after?: number, replayId?: string): SessionSurfaceSync;
+  readonly history: ReturnType<typeof externalTranscriptHistory>;
+  sync(after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync;
   meta(): SessionMeta;
   pendingDialogs(): Iterable<ExtensionUiRequestEvent>;
   deliverySnapshot(): Array<PimoteEvent>;
   markViewed(): void;
   answer(id: string, value: ExtensionUiResponseValue): boolean;
   prompt(prompt: ExternalPrompt): Promise<void>;
+  receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   holdKickoff(held: boolean): void;
@@ -97,18 +106,19 @@ export interface ExternalSlot {
 }
 
 interface ExternalSessionsOptions {
+  rotation?: Partial<Pick<Rotation, 'dispatch' | 'assertManualArchive'>>;
   directory: string;
   harnesses: () => ReadonlyArray<ExternalHarness>;
   registerMcp: (scope: DeliveryScope) => Promise<PimoteMcpBinding>;
   changeHistoryRecorder?: SessionChangeRecorder;
-  onStatusChange?: (slot: ExternalSlot) => void;
+  onStatusChange?: (slot: ExternalSlot, activityChanged: boolean) => void;
   notify?: (payload: PushNotificationPayload) => Promise<void>;
 }
 
-type SlotIdentity = Pick<ExternalSessionRecord, 'id' | 'folderPath' | 'harnessId' | 'harnessLabel'>;
+type SlotIdentity = Pick<ExternalSessionRecord, 'id' | 'workspacePath' | 'harnessId' | 'harnessLabel'>;
 type ResumeResult = { slot: ExternalSlot; alreadyOpen: boolean; wasArchived: boolean };
 type PrepareResume = (cwd: string) => Promise<void>;
-type ArchiveResult = { folderPath: string; closedRuntime: boolean };
+type ArchiveResult = { workspacePath: string; closedRuntime: boolean };
 type PreparedImages = Awaited<ReturnType<typeof prepareImageInputs>>;
 interface PreparedFollowUp {
   prompt: ExternalPrompt;
@@ -191,7 +201,20 @@ async function prepareImageInputs(images?: ReadonlyArray<string>, byteBudget?: n
   return { payloads, blocks };
 }
 
-function userMessage({ text, username }: ExternalPrompt, blocks: Array<PimoteMessageContent>, entryId = randomUUID()): PimoteAgentMessage {
+function userMessage({ text, username, sender }: ExternalPrompt, blocks: Array<PimoteMessageContent>, entryId = randomUUID()): PimoteAgentMessage {
+  if (sender) {
+    return {
+      role: 'custom',
+      customType: SESSION_MESSAGE_TYPE,
+      details: sender,
+      display: true,
+      entryId,
+      content: [
+        { type: 'text', text: sessionMessageHeader(sender.sessionId, sender.sessionName) },
+        { type: 'text', text },
+      ],
+    };
+  }
   return { role: 'user', entryId, username, content: text ? [{ type: 'text', text }, ...blocks] : blocks };
 }
 
@@ -212,7 +235,7 @@ function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveSta
     firstMessage: record.messages.find((row) => row.role === 'user')?.content.find((block) => block.type === 'text')?.text,
     archived: record.archived,
     liveStatus,
-    cwd: record.folderPath,
+    cwd: record.workspacePath,
   };
 }
 
@@ -223,7 +246,7 @@ function withHarnessTitle(record: ExternalSessionRecord, reported: string | null
 
 class LiveExternalSlot implements ExternalSlot {
   readonly id: string;
-  readonly folderPath: string;
+  readonly workspacePath: string;
   readonly harnessId: string;
   readonly harnessLabel: string;
   private readonly scope = new AbortController();
@@ -246,6 +269,7 @@ class LiveExternalSlot implements ExternalSlot {
   private ready = false;
   private turn?: ActiveTurn;
   private needsAttention = false;
+  private archiving = false;
   private changingSetting = false;
   private staging = false;
   private forking = false;
@@ -260,13 +284,14 @@ class LiveExternalSlot implements ExternalSlot {
     record: ExternalSessionRecord | undefined,
     private readonly save: (record: ExternalSessionRecord) => Promise<void>,
     private readonly registerMcp: ExternalSessionsOptions['registerMcp'],
-    private readonly statusChanged: (slot: ExternalSlot) => void,
+    private readonly statusChanged: (slot: ExternalSlot, activityChanged?: boolean) => void,
     private readonly retire: () => void,
     private readonly changeHistory?: { recorder: SessionChangeRecorder; recordPath: string },
     private readonly notify?: ExternalSessionsOptions['notify'],
+    private readonly rotation?: ExternalSessionsOptions['rotation'],
   ) {
     this.id = identity.id;
-    this.folderPath = identity.folderPath;
+    this.workspacePath = identity.workspacePath;
     this.harnessId = identity.harnessId;
     this.harnessLabel = identity.harnessLabel;
     this.record = record;
@@ -283,17 +308,32 @@ class LiveExternalSlot implements ExternalSlot {
     return this.isOpen && this.observers.size > 0;
   }
 
+  get busy(): boolean {
+    return !!this.turn || this.changingSetting || this.staging || this.forking || this.followUps.hasWaiting || !!this.kickoff.snapshot();
+  }
+
+  get requiresAbort(): boolean {
+    return this.isOpen && !!this.turn;
+  }
+
+  async abortForArchive(): Promise<void> {
+    if (!this.requiresAbort) {
+      throw new Error('Session changed. Refresh and try again.');
+    }
+    this.archiving = true;
+    try {
+      const { error } = await this.cancel();
+      if (error) {
+        throw new Error(error);
+      }
+      await this.stop();
+    } finally {
+      this.archiving = false;
+    }
+  }
+
   get isIdleAndObserverless(): boolean {
-    return (
-      this.isOpen &&
-      !this.turn &&
-      this.observers.size === 0 &&
-      !this.changingSetting &&
-      !this.staging &&
-      !this.forking &&
-      !this.followUps.hasWaiting &&
-      !this.record?.stagedContext?.length
-    );
+    return this.isOpen && this.observers.size === 0 && !this.busy && !this.record?.stagedContext?.length;
   }
 
   async open(harness: ExternalHarness): Promise<void> {
@@ -310,7 +350,7 @@ class LiveExternalSlot implements ExternalSlot {
     const externalId = this.record?.externalId;
     this.mcp = await this.registerMcp({
       sessionId: this.id,
-      cwd: this.folderPath,
+      cwd: this.workspacePath,
       signal,
       acceptsToolCalls: () => this.isOpen && this.turn?.phase === 'running' && this.turn.dispatched && !this.turn.cancelRequested,
       send: (event) => {
@@ -321,7 +361,7 @@ class LiveExternalSlot implements ExternalSlot {
     });
     signal.throwIfAborted();
     const runtime = await harness.open({
-      cwd: this.folderPath,
+      cwd: this.workspacePath,
       externalId,
       signal,
       mcpServers: [this.mcp.server],
@@ -340,7 +380,7 @@ class LiveExternalSlot implements ExternalSlot {
       const record: ExternalSessionRecord = {
         version: 1,
         id: this.id,
-        folderPath: this.folderPath,
+        workspacePath: this.workspacePath,
         harnessId: this.harnessId,
         harnessLabel: this.harnessLabel,
         externalId: runtime.externalId,
@@ -527,8 +567,8 @@ class LiveExternalSlot implements ExternalSlot {
     try {
       await this.notify({
         ...message,
-        projectName: this.folderPath.split('/').filter(Boolean).at(-1) ?? 'Unknown',
-        folderPath: this.folderPath,
+        workspaceName: this.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unknown',
+        workspacePath: this.workspacePath,
         sessionId: this.id,
         sessionName: name,
         firstMessage: firstMessage?.slice(0, 100),
@@ -593,7 +633,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!this.isOpen || !runtime) {
       throw new Error(CLOSED);
     }
-    if (this.changingSetting || this.forking) {
+    if (this.archiving || this.changingSetting || this.forking) {
       throw new Error('Wait for the setting change or fork to finish.');
     }
     if (this.staging) {
@@ -708,7 +748,15 @@ class LiveExternalSlot implements ExternalSlot {
     await this.startPrompt({ text: prompt.text, username: prompt.username }, { kickoff: { kickoff, user, images: prompt.images, context, staged: record.stagedContext } });
   }
 
-  async followUp(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
+  receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'> {
+    return this.admitFollowUp({ text: message, sender }, sender.sessionName ?? sender.sessionId);
+  }
+
+  followUp(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
+    return this.admitFollowUp(input, username, observer);
+  }
+
+  private async admitFollowUp(input: ExternalPrompt, username: string, observer?: ExternalObserver): Promise<'started' | 'queued'> {
     const { text: message, images, clientMessageId } = input;
     const bytes = promptInputBytes({ type: 'submit_chat_message', message, images, clientMessageId });
     const epoch = this.queueEpoch;
@@ -717,20 +765,20 @@ class LiveExternalSlot implements ExternalSlot {
       const textBytes = Buffer.byteLength(message);
       const prepared = await prepareImageInputs(images, MAX_CHAT_CONTENT_BYTES - textBytes);
       this.promptRuntime(input);
-      if (!this.isAttached(observer)) {
+      if (observer && !this.isAttached(observer)) {
         throw new Error('Open the session before sending a follow-up.');
       }
       if (epoch !== this.queueEpoch || this.turn?.cancelRequested) {
         throw new Error('The turn stopped before it could accept the follow-up.');
       }
       const refs = prepared.blocks.flatMap((block) => (block.type === 'image' && block.image.url ? [block.image.url] : []));
-      const prompt = { text: message, images: refs, clientMessageId, username };
+      const prompt = { ...input, images: refs, username };
       if (!this.turn && !this.followUps.hasWaiting) {
         await this.startPrompt(prompt, { prepared });
         return 'started';
       }
       this.followUps.add({
-        clientId: observer.clientId,
+        clientId: observer?.clientId,
         bytes: textBytes + imageBytes(prepared.payloads),
         input: { prompt, images: prepared },
         display: { submissionId: randomUUID(), username, message, delivery: 'followUp', images: refs.length ? refs : undefined },
@@ -811,7 +859,8 @@ class LiveExternalSlot implements ExternalSlot {
     };
     this.turn = turn;
     const admission = this.admitTurn(turn, input, options);
-    turn.done = this.runTurn(turn, runtime, input.text, admission);
+    const text = input.sender ? sessionMessageHeader(input.sender.sessionId, input.sender.sessionName) + input.text : input.text;
+    turn.done = this.runTurn(turn, runtime, text, admission);
     try {
       await admission;
     } catch (error) {
@@ -823,7 +872,7 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async prepareTurn(input: ExternalPrompt, prepared?: PreparedImages): Promise<AdmittedContext> {
     const record = this.savedRecord();
-    const usesStaged = this.runtime?.acceptsPromptContext === true && !record.kickoff && !input.text.trimStart().startsWith('/');
+    const usesStaged = !input.sender && this.runtime?.acceptsPromptContext === true && !record.kickoff && !input.text.trimStart().startsWith('/');
     const staged = usesStaged ? record.stagedContext : undefined;
     const { payloads, blocks } = prepared ?? (await prepareImageInputs(input.images));
     if (staged?.length && Buffer.byteLength(input.text) + imageBytes(payloads) > MAX_CHAT_CONTENT_BYTES) {
@@ -852,7 +901,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private publishUserMessage(message: PimoteAgentMessage, clientMessageId?: string): void {
-    this.publish({ type: 'message_start', role: 'user', clientMessageId });
+    this.publish({ type: 'message_start', role: message.role, clientMessageId });
     this.publish({ type: 'message_end', message, clientMessageId });
   }
 
@@ -929,7 +978,7 @@ class LiveExternalSlot implements ExternalSlot {
     try {
       signal.throwIfAborted();
       if (!turn.cancelRequested && this.changeHistory) {
-        await this.changeHistory.recorder.ensureBaseline(this.id, this.folderPath, this.changeHistory.recordPath);
+        await this.changeHistory.recorder.ensureBaseline(this.id, this.workspacePath, this.changeHistory.recordPath);
         signal.throwIfAborted();
       }
       if (turn.cancelRequested) {
@@ -944,7 +993,15 @@ class LiveExternalSlot implements ExternalSlot {
         }
       }
       turn.dispatched = true;
-      const outcome = await raceSignal(runtime.prompt(text, admitted.images, admitted.context), signal);
+      const pending = runtime.prompt(text, admitted.images, admitted.context);
+      const users = new Set(admitted.context?.map(({ username }) => username));
+      if (admitted.user.role === 'user' && admitted.user.username) {
+        users.add(admitted.user.username);
+      }
+      if (users.size) {
+        void this.rotation?.dispatch?.(this.id, [...users]).catch((error: unknown) => console.warn('[rotation] dispatch failed', error));
+      }
+      const outcome = await raceSignal(pending, signal);
       if (turn.cancel) {
         await turn.cancel.catch(() => undefined);
       }
@@ -991,14 +1048,14 @@ class LiveExternalSlot implements ExternalSlot {
     }
     const source = linearTurnSource(this.id, user, replies);
     if (source) {
-      await history.recorder.capture(this.id, source, { cwd: this.folderPath, sessionFilePath: history.recordPath });
+      await history.recorder.capture(this.id, source, { cwd: this.workspacePath, sessionFilePath: history.recordPath });
     }
     await this.refreshGitMeta();
   }
 
   async refreshObservedGit(): Promise<void> {
     if (this.isObserved && (await this.refreshGitMeta()) && this.isObserved) {
-      this.statusChanged(this);
+      this.statusChanged(this, false);
     }
   }
 
@@ -1016,11 +1073,11 @@ class LiveExternalSlot implements ExternalSlot {
     const signal = this.scope.signal;
     let git: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
     try {
-      const gitScope = await recorder.getGitScope(this.folderPath);
+      const gitScope = await recorder.getGitScope(this.workspacePath);
       if (signal.aborted) {
         return false;
       }
-      const gitBranch = gitScope === 'checkout' ? await getGitBranch(this.folderPath) : null;
+      const gitBranch = gitScope === 'checkout' ? await getGitBranch(this.workspacePath) : null;
       git = { gitScope, gitBranch };
     } catch {
       git = { gitScope: 'unavailable', gitBranch: null };
@@ -1053,7 +1110,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!this.isOpen || this.runtime?.acceptsFileReferences !== true) {
       throw new Error('This session does not offer file references.');
     }
-    return (await completeFileRefs({ prefix, cwd: this.folderPath })).items;
+    return (await completeFileRefs({ prefix, cwd: this.workspacePath })).items;
   }
 
   async selectModel(provider: string, modelId: string): Promise<SessionState['model']> {
@@ -1089,7 +1146,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (this.turn || this.changingSetting || this.forking || this.staging) {
+    if (this.archiving || this.turn || this.changingSetting || this.forking || this.staging) {
       throw new Error('Wait for the current session operation to finish.');
     }
     this.changingSetting = true;
@@ -1217,7 +1274,7 @@ class LiveExternalSlot implements ExternalSlot {
     try {
       await this.updateRecord((record) => withHarnessTitle(record, reported));
       if (reportStatus && this.isOpen) {
-        this.statusChanged(this);
+        this.statusChanged(this, false);
       }
     } catch (error) {
       console.warn('[ExternalSessions] Could not save the harness title:', error);
@@ -1247,34 +1304,43 @@ class LiveExternalSlot implements ExternalSlot {
   markViewed(): void {
     if (this.needsAttention) {
       this.needsAttention = false;
-      this.statusChanged(this);
+      this.statusChanged(this, false);
     }
   }
 
-  folderActivity(): FolderLiveSession | null {
+  workspaceActivity(): WorkspaceLiveSession | null {
     return this.isOpen ? { status: this.isStreaming ? 'working' : 'idle', needsAttention: this.needsAttention } : null;
   }
 
   summary(): SessionInfo {
-    return summary(this.savedRecord(), this.folderActivity()?.status ?? null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
+    return summary(this.savedRecord(), this.workspaceActivity()?.status ?? null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
   }
 
   private get isStreaming(): boolean {
     return this.turn !== undefined && this.turn.phase !== 'admitting';
   }
 
-  sync(after?: number, replayId?: string): SessionSurfaceSync {
+  private transcriptState() {
     const record = this.savedRecord();
     const transcript = this.isStreaming ? this.turn?.transcript : undefined;
     // While the turn settles, the durable write and the live projection can overlap.
     const messages = transcript && record.turnPending ? [...record.messages, ...transcript.messages] : [...record.messages];
+    return { record, transcript, messages };
+  }
+
+  get history() {
+    return externalTranscriptHistory(this.transcriptState().messages);
+  }
+
+  sync(after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync {
+    const { record, transcript, messages } = this.transcriptState();
     const promptCommands = this.currentPromptCommands();
     const state: SessionState = {
       harnessId: this.harnessId,
       harnessLabel: this.harnessLabel,
       sessionId: this.id,
       sessionFile: undefined,
-      cwd: this.folderPath,
+      cwd: this.workspacePath,
       sessionName: record.name ?? record.harnessTitle,
       contextUsage: this.contextUsage,
       tokenUsage: record.tokenUsage,
@@ -1299,7 +1365,8 @@ class LiveExternalSlot implements ExternalSlot {
       streamingMessage: transcript?.streamingMessage,
       runningToolCallIds: transcript?.runningToolCallIds,
     };
-    return { cursor, replayId: currentReplayId, state, snapshot };
+    const sync = { cursor, replayId: currentReplayId, state, snapshot };
+    return attachment ? externalTranscriptSync(sync, attachment) : sync;
   }
 }
 
@@ -1308,8 +1375,8 @@ interface ExternalSessionOperation {
   openingFolder?: string;
 }
 
-function containsFolder(base: string, folderPath: string): boolean {
-  const folder = resolve(folderPath);
+function containsFolder(base: string, workspacePath: string): boolean {
+  const folder = resolve(workspacePath);
   return folder === base || folder.startsWith(base.endsWith(sep) ? base : base + sep);
 }
 
@@ -1351,23 +1418,23 @@ export class ExternalSessions {
     return record && this.summaryFor(record);
   }
 
-  liveManagementSummaries(): Array<FolderLiveSession & { sessionId: string; folderPath: string }> {
+  liveManagementSummaries(): Array<WorkspaceLiveSession & { sessionId: string; workspacePath: string; name?: string }> {
     return [...this.slots.values()].flatMap((slot) => {
-      const activity = slot.folderActivity();
-      return activity ? [{ sessionId: slot.id, folderPath: slot.folderPath, ...activity }] : [];
+      const activity = slot.workspaceActivity();
+      return activity ? [{ sessionId: slot.id, workspacePath: slot.workspacePath, name: slot.summary().name, ...activity }] : [];
     });
   }
 
-  folderActivity(folderPath: string): Array<FolderLiveSession> {
+  workspaceActivity(workspacePath: string): Array<WorkspaceLiveSession> {
     return [...this.slots.values()].flatMap((slot) => {
-      const activity = slot.folderPath === folderPath ? slot.folderActivity() : null;
+      const activity = slot.workspacePath === workspacePath ? slot.workspaceActivity() : null;
       return activity ? [activity] : [];
     });
   }
 
-  list(folderPath: string, includeArchived: boolean): Array<SessionInfo> {
+  list(workspacePath: string, includeArchived: boolean): Array<SessionInfo> {
     return Array.from(this.records.values())
-      .filter((record) => record.folderPath === folderPath && (includeArchived || !record.archived))
+      .filter((record) => record.workspacePath === workspacePath && (includeArchived || !record.archived))
       .map((record) => this.summaryFor(record))
       .sort((a, b) => b.modified.localeCompare(a.modified));
   }
@@ -1376,16 +1443,16 @@ export class ExternalSessions {
     return this.getLive(record.id)?.summary() ?? summary(record);
   }
 
-  create(folderPath: string, harnessId: string): Promise<ExternalSlot> {
+  create(workspacePath: string, harnessId: string): Promise<ExternalSlot> {
     const id = `external-${randomUUID()}`;
     return this.serialize(
       id,
       async () => {
         this.assertRunning();
         const harness = this.findHarness(harnessId);
-        return this.open({ id, folderPath, harnessId, harnessLabel: harness.label }, harness);
+        return this.open({ id, workspacePath, harnessId, harnessLabel: harness.label }, harness);
       },
-      folderPath,
+      workspacePath,
     );
   }
 
@@ -1398,7 +1465,7 @@ export class ExternalSessions {
       }
       const record = await source.forkConversation(`external-${randomUUID()}`, entryId);
       await this.save(record);
-      return { sessionId: record.id, folderPath: record.folderPath };
+      return { sessionId: record.id, workspacePath: record.workspacePath };
     });
   }
 
@@ -1414,34 +1481,46 @@ export class ExternalSessions {
     return this.openExisting(id, { allowArchived: true, prepare });
   }
 
-  private openExisting(id: string, { allowArchived, prepare }: { allowArchived: boolean; prepare?: PrepareResume }): Promise<ResumeResult | undefined> {
+  withOpenSession<T>(id: string, prepare: PrepareResume, run: (slot: ExternalSlot) => Promise<T>): Promise<T> {
     return this.serialize(
       id,
       async () => {
-        this.assertRunning();
-        const record = this.records.get(id);
-        if (!record) {
-          return undefined;
+        const opened = await this.openRecord(id, false, prepare);
+        if (!opened) {
+          throw new Error('External session not found.');
         }
-        if (record.archived && !allowArchived) {
-          throw new Error('session_archived');
-        }
-        const live = this.getLive(id);
-        if (live) {
-          return { slot: live, alreadyOpen: true, wasArchived: false };
-        }
-        await this.retire(id);
-        this.assertRunning();
-        const saved = this.requireRecord(id);
-        if (prepare) {
-          await prepare(saved.folderPath);
-          this.assertRunning();
-        }
-        const slot = await this.open(saved, this.findHarness(saved.harnessId), saved);
-        return { slot, alreadyOpen: false, wasArchived: saved.archived };
+        return run(opened.slot);
       },
-      this.records.get(id)?.folderPath,
+      this.records.get(id)?.workspacePath,
     );
+  }
+
+  private openExisting(id: string, { allowArchived, prepare }: { allowArchived: boolean; prepare?: PrepareResume }): Promise<ResumeResult | undefined> {
+    return this.serialize(id, () => this.openRecord(id, allowArchived, prepare), this.records.get(id)?.workspacePath);
+  }
+
+  private async openRecord(id: string, allowArchived: boolean, prepare?: PrepareResume): Promise<ResumeResult | undefined> {
+    this.assertRunning();
+    const record = this.records.get(id);
+    if (!record) {
+      return undefined;
+    }
+    if (record.archived && !allowArchived) {
+      throw new Error('session_archived');
+    }
+    const live = this.getLive(id);
+    if (live) {
+      return { slot: live, alreadyOpen: true, wasArchived: false };
+    }
+    await this.retire(id);
+    this.assertRunning();
+    const saved = this.requireRecord(id);
+    if (prepare) {
+      await prepare(saved.workspacePath);
+      this.assertRunning();
+    }
+    const slot = await this.open(saved, this.findHarness(saved.harnessId), saved);
+    return { slot, alreadyOpen: false, wasArchived: saved.archived };
   }
 
   getLive(id: string): ExternalSlot | undefined {
@@ -1476,21 +1555,21 @@ export class ExternalSessions {
     return this.serialize(id, () => this.retire(id));
   }
 
-  async closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+  async closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
     const bases = paths.map((path) => resolve(path));
     const stillHosted = new Set(this.openingFolders());
-    const candidates = [...this.slots.values()].filter((slot) => bases.some((base) => containsFolder(base, slot.folderPath)));
+    const candidates = [...this.slots.values()].filter((slot) => !except?.has(slot.id) && bases.some((base) => containsFolder(base, slot.workspacePath)));
     await Promise.all(
       candidates.map(async (slot) => {
         if (!(await this.closeIdleSlot(slot))) {
-          stillHosted.add(slot.folderPath);
+          stillHosted.add(slot.workspacePath);
         }
       }),
     );
 
     // Opens can start while an unrelated slot is retiring.
-    const hosted = [...stillHosted, ...this.openingFolders(), ...Array.from(this.slots.values(), (slot) => slot.folderPath)];
-    return paths.filter((_, index) => hosted.some((folderPath) => containsFolder(bases[index], folderPath)));
+    const hosted = [...stillHosted, ...this.openingFolders(), ...[...this.slots.values()].flatMap((slot) => (except?.has(slot.id) ? [] : [slot.workspacePath]))];
+    return paths.filter((_, index) => hosted.some((workspacePath) => containsFolder(bases[index], workspacePath)));
   }
 
   private *openingFolders(): Iterable<string> {
@@ -1517,38 +1596,70 @@ export class ExternalSessions {
     return close.catch(() => false);
   }
 
-  async archive(id: string, folderPath: string, archived: boolean): Promise<boolean> {
-    return (await this.updateArchive(id, archived, folderPath)) !== undefined;
+  requiresAbort(id: string): boolean {
+    return this.slots.get(id)?.requiresAbort ?? false;
   }
 
-  archiveForManager(id: string): Promise<ArchiveResult | undefined> {
-    return this.updateArchive(id, true);
+  async archive(id: string, workspacePath: string, archived: boolean, actor?: string, abort?: true): Promise<boolean> {
+    return (await this.updateArchive(id, archived, { workspacePath, actor, abort })) !== undefined;
   }
 
-  private updateArchive(id: string, archived: boolean, folderPath?: string): Promise<ArchiveResult | undefined> {
+  async archiveForRotation(id: string, workspacePath: string, abort: true | undefined, admit: () => void): Promise<void> {
+    if (!(await this.updateArchive(id, true, { workspacePath, abort, admit }))) {
+      throw new Error('Session changed. Refresh and try again.');
+    }
+  }
+
+  async unarchiveForManager(id: string): Promise<{ workspacePath: string; changed: boolean }> {
+    const result = await this.updateArchive(id, false);
+    if (!result) {
+      throw new Error('External session not found.');
+    }
+    return { workspacePath: result.workspacePath, changed: result.changed };
+  }
+
+  async archiveForManager(id: string): Promise<ArchiveResult | undefined> {
+    const result = await this.updateArchive(id, true);
+    return result && { workspacePath: result.workspacePath, closedRuntime: result.closedRuntime };
+  }
+
+  private updateArchive(
+    id: string,
+    archived: boolean,
+    { workspacePath, actor, abort, admit }: { workspacePath?: string; actor?: string; abort?: true; admit?: () => void } = {},
+  ): Promise<(ArchiveResult & { changed: boolean }) | undefined> {
     return this.serialize(id, async () => {
       this.assertRunning();
       const record = this.records.get(id);
-      if (!record || (folderPath !== undefined && record.folderPath !== folderPath)) {
+      if (!record || (workspacePath !== undefined && record.workspacePath !== workspacePath) || (admit && record.archived)) {
         return undefined;
       }
       let closedRuntime = false;
       if (record.archived !== archived) {
         if (archived) {
-          closedRuntime = this.getLive(id) !== undefined;
+          const slot = this.slots.get(id);
+          closedRuntime = slot?.isOpen === true;
+          assertArchiveAllowed(admit ? undefined : this.options.rotation, id, !abort && closedRuntime && !!slot?.busy, actor);
+          admit?.();
+          if (abort) {
+            if (!slot) {
+              throw new Error('Session changed. Refresh and try again.');
+            }
+            await slot.abortForArchive();
+          }
           await this.retire(id);
         }
         await this.save({ ...this.requireRecord(id), archived });
       }
-      return { folderPath: record.folderPath, closedRuntime };
+      return { workspacePath: record.workspacePath, closedRuntime, changed: record.archived !== archived };
     });
   }
 
-  rename(id: string, folderPath: string, name: string): Promise<boolean> {
+  rename(id: string, workspacePath: string, name: string): Promise<boolean> {
     return this.serialize(id, async () => {
       this.assertRunning();
       const record = this.records.get(id);
-      if (!record || record.folderPath !== folderPath) {
+      if (!record || record.workspacePath !== workspacePath) {
         return false;
       }
       const slot = this.getLive(id);
@@ -1612,9 +1723,9 @@ export class ExternalSessions {
       record,
       (updated) => this.save(updated),
       this.options.registerMcp,
-      (changed) => {
+      (changed, activityChanged = true) => {
         try {
-          this.options.onStatusChange?.(changed);
+          this.options.onStatusChange?.(changed, activityChanged);
         } catch (error) {
           console.error('[ExternalSessions] Status handler failed:', error);
         }
@@ -1628,6 +1739,7 @@ export class ExternalSessions {
       },
       this.options.changeHistoryRecorder && { recorder: this.options.changeHistoryRecorder, recordPath: join(this.options.directory, `${identity.id}.json`) },
       this.options.notify,
+      this.options.rotation,
     );
     this.slots.set(identity.id, slot);
     try {

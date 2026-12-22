@@ -462,6 +462,29 @@ describe('WorkspaceListing', () => {
       expect(workspaceMatch.rows[0].matchedSessionIds).toBeUndefined();
     });
 
+    it('searches current external sessions alongside cached Pi sessions without retaining removed hits or activity', async () => {
+      const cwd = '/w/app';
+      const { deps } = fakeWorld({ rows: [row(cwd)], summaries: { [cwd]: [summary('pi', '2026-01-01', { name: 'Widgets' })] } });
+      const scans = vi.spyOn(deps.sessionSummaries, 'listMany');
+      const external = [
+        { id: 'active', cwd, created: '2026-01-02', modified: '2026-01-02', firstMessage: 'Build widgets', messageCount: 1 },
+        { id: 'hidden', cwd, created: '2026-01-03', modified: '2026-01-03', name: 'Widgets', messageCount: 0, archived: true },
+      ];
+      const service = new WorkspaceListing({ ...deps, listExternalSessions: () => external });
+      await warm(service);
+
+      const query = 'WIDGETS';
+      const first = await service.query({ query });
+      expect(first.rows).toMatchObject([{ matchedSessionIds: ['pi', 'active'], lastActivity: Date.parse('2026-01-03') }]);
+      const all = await service.query({ query, includeArchived: true, token: first.orderToken });
+      expect(all.rows[0].matchedSessionIds).toEqual(['pi', 'active', 'hidden']);
+
+      external.length = 0;
+      const remaining = await service.query({ query, includeArchived: true, token: first.orderToken });
+      expect(remaining.rows).toMatchObject([{ matchedSessionIds: ['pi'], lastActivity: Date.parse('2026-01-01') }]);
+      expect(scans).toHaveBeenCalledTimes(1);
+    });
+
     it('session tier respects the archive gate: archived sessions match only under includeArchived, while ordering still counts them', async () => {
       const { deps } = fakeWorld({
         rows: [row('/w/sess', { name: 'sess' })],

@@ -106,7 +106,7 @@ import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { findExternalPiProcesses, killExternalPiProcesses } from './takeover.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
-import { archiveSessionRecord } from './session-archive.js';
+import { archiveSessionRecord, assertArchiveAllowed } from './session-archive.js';
 import { makeSessionMeta } from './session-usage.js';
 import { listInstructionVariants, readEditableFile, writeEditableFile } from './file-edit.js';
 import type { BindCallArgs, EndCallArgs, VoiceOrchestrator } from './voice-orchestrator.js';
@@ -1550,11 +1550,8 @@ export class WsHandler {
               // user's connections (including any that archived) are told —
               // no exclusion, the archiving connection can belong to another
               // user. Unarchive does not relink; reopening links (open_session).
-              if (command.archived && this.userProfiles) {
-                for (const affectedUser of await this.userProfiles.unlinkAll(archiveSessionId, 'archive')) {
-                  WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
-                  WsHandler.sendToUser(this.clientRegistry, affectedUser, { type: 'rotation_changed' });
-                }
+              if (command.archived) {
+                await WsHandler.unlinkSessionProfiles(archiveSessionId, this.clientRegistry, this.userProfiles, 'archived');
               }
               this.globalSettings?.refreshRotation?.(archiveSessionId, archiveWorkspacePath);
               this.broadcastSessionArchived(archiveSessionId, archiveWorkspacePath, command.archived);
@@ -2533,10 +2530,6 @@ export class WsHandler {
     if (!surface) {
       throw new Error('Session surface is not available');
     }
-    if (!isAddressedSessionSurfaceCommand(command)) {
-      throw new Error(`Unsupported session surface command: ${command.type}`);
-    }
-    const { sessionId: _sessionId, ...surfaceCommand } = command;
     const caller: SessionSurfaceCallerContext = {
       clientId: this.clientId,
       username: this.user,
@@ -2608,7 +2601,15 @@ export class WsHandler {
       throw new Error('sessionId is required');
     }
     if (this.externalSessions?.has(sessionId)) {
-      await this.dispatchExternalSessionCommand(id, sessionId, command);
+      const external = await this.requireExternalSlot(this.externalSessions, sessionId, command);
+      if (command.type === 'fork_conversation') {
+        if (!isNonemptyString(command.entryId)) {
+          throw new Error('entryId is required');
+        }
+        this.sendResponse(id, true, await this.externalSessions.forkConversation(sessionId, command.entryId));
+        return;
+      }
+      this.sendSurfaceResponse(id, await this.dispatchRootSurfaceCommand(external, command, promptWireBytes));
       return;
     }
     const slot = this.sessionManager.getSession(sessionId);
