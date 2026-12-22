@@ -42,11 +42,13 @@ let scrollPosition: ScrollPosition;
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
 
+let frameTime: number;
 function paint(): void {
+  frameTime += 16;
   const callbacks = [...frames.values()];
   frames.clear();
   for (const callback of callbacks) {
-    callback(16);
+    callback(frameTime);
   }
   flushSync();
 }
@@ -118,6 +120,7 @@ async function readerScrollsToWindowTop(): Promise<{ top: number; height: number
 beforeEach(() => {
   frames = new Map();
   nextFrame = 0;
+  frameTime = performance.now();
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     frames.set(++nextFrame, callback);
     return nextFrame;
@@ -216,6 +219,59 @@ describe('MessageList rendered window', () => {
     // The rows above push the offset down by exactly the height they add, so
     // the line the reader was on does not move.
     expect(distanceFromStart() - before.top).toBe(container.scrollHeight - before.height);
+  });
+
+  it('glides only the requested wheel distance when an older page mounts between wheel notches', () => {
+    seedSession('s1', 200);
+    sessionRegistry.switchTo('s1');
+    mountList();
+    flushSync();
+    const height = container.scrollHeight;
+    scrollTo(NEAR_TOP_PX + 240, false);
+    const start = container.scrollTop;
+    const notch = () => {
+      const event = new WheelEvent('wheel', { deltaY: -120, cancelable: true });
+      container.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    notch();
+    paint();
+    container.dispatchEvent(new Event('scroll'));
+    notch();
+    paint();
+    expect(container.scrollHeight).toBeGreaterThan(height);
+    expect(start - container.scrollTop).toBeGreaterThan(0);
+    expect(start - container.scrollTop).toBeLessThan(240);
+
+    for (let i = 0; i < 60 && frames.size; i++) {
+      const previous = container.scrollTop;
+      paint();
+      expect(container.scrollTop).toBeLessThanOrEqual(previous);
+      expect(start - container.scrollTop).toBeLessThanOrEqual(240);
+    }
+    expect(start - container.scrollTop).toBe(240);
+  });
+
+  it('leaves a nested scroll region in control until it reaches its edge and cancels the glide on jump to latest', () => {
+    seedSession('s1', 200);
+    sessionRegistry.switchTo('s1');
+    mountList();
+    flushSync();
+    scrollTo(INSIDE_BUFFER_PX);
+    paint();
+    const panel = document.createElement('div');
+    panel.style.overflowY = 'auto';
+    Object.defineProperties(panel, { clientHeight: { value: 100 }, scrollHeight: { value: 600 } });
+    container.querySelector('.transcript-row')!.append(panel);
+    const notch = () => panel.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120 }));
+    panel.scrollTop = 100;
+    expect(notch()).toBe(true);
+    panel.scrollTop = 0;
+    expect(notch()).toBe(false);
+    paint();
+    target.querySelector<HTMLButtonElement>('button.scroll-to-bottom')!.click();
+    paint();
+    expect(container.scrollTop).toBe(0);
   });
 
   it('keeps the range fixed across native scroll frames, then pages at the final position', async () => {

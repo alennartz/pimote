@@ -12,6 +12,7 @@
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
   import { previousUserAbove, type PendingTranscriptJump, type UserMessagePosition } from '#lib/transcript-navigation.js';
   import { needsDraftPrompt, applyDraftChoice, type DraftChoice } from '#lib/draft-policy.js';
+  import { createTranscriptWheel } from '#lib/transcript-wheel.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import type { ReplyChip } from '#lib/rich/interactive/replies.js';
@@ -164,6 +165,7 @@
     if (session) void abortSession(session.sessionId);
   }
 
+  const wheel = createTranscriptWheel();
   let scrollContainer: HTMLDivElement | undefined = $state();
   let showJumpToLatest = $state(false);
 
@@ -327,6 +329,7 @@
 
   function scrollToEntry(key: string | null, target?: EntryTarget, jump?: PendingTranscriptJump): void {
     if (!key) return;
+    wheel.cancel();
     mountEntryPage(key);
     void tick().then(() => {
       if (jump && !jump.isCurrent()) {
@@ -481,6 +484,7 @@
   function onScroll() {
     showJumpToLatest = (scrollContainer?.scrollTop ?? 0) < -1;
     updateStickyTargets();
+    if (wheel.active) return resumePaging();
     scrolling = true;
     if (scrollContainer && !('onscrollend' in scrollContainer)) {
       clearTimeout(scrollEndTimer);
@@ -552,15 +556,13 @@
   // carries the view identity, so a view change needs no reset and a stale key
   // from the previous transcript cannot anchor the new one.
   const TRANSCRIPT_WINDOW_ROWS = 60;
-  /** One prepared page: small enough that building it never dominates a frame. */
   const TRANSCRIPT_PREPARE_ROWS = 40;
-  /** Mounted content kept above the reader, about two prepared pages. */
+  /** Leave time to paint each wheel frame even when rows contain rich output. */
+  const TRANSCRIPT_GLIDE_ROWS = 4;
+  /** Mounted content kept above the reader. */
   const TRANSCRIPT_PREPARE_BUFFER_PX = 2400;
   /** Depth at which to refill on the next frame rather than waiting for idle. */
   const TRANSCRIPT_EDGE_PX = 600;
-  /** Pages mounted at once when a gesture outruns the buffer anyway. One page
-   *  clears the edge by far, and stays under a frame's long-task budget. */
-  const TRANSCRIPT_CATCH_UP_PAGES = 1;
 
   let windowAnchor = $state<{ view: string; key: string } | null>(null);
 
@@ -589,9 +591,10 @@
     return previousUserAbove(positions, viewportTop, threshold) ?? virtualizedTarget;
   }
 
-  function prepareWindow(pages = 1): void {
+  function prepareWindow(): void {
     if (windowStart === 0) return;
-    const anchor = displayEntries[Math.max(0, windowStart - pages * TRANSCRIPT_PREPARE_ROWS)];
+    const rows = wheel.active ? TRANSCRIPT_GLIDE_ROWS : TRANSCRIPT_PREPARE_ROWS;
+    const anchor = displayEntries[Math.max(0, windowStart - rows)];
     if (anchor) windowAnchor = { view: windowViewKey, key: anchor.key };
   }
 
@@ -600,6 +603,7 @@
   let scrollbarPointer: number | null = null;
 
   function onPointerDown(event: PointerEvent): void {
+    wheel.cancel();
     const sc = scrollContainer;
     if (!sc || event.target !== sc || event.button !== 0 || event.pointerType === 'touch') return;
     // Overlay scrollbars target the scroller too, but have no measurable gutter.
@@ -660,7 +664,7 @@
     edgeFrame = requestAnimationFrame(() => {
       edgeFrame = null;
       if (!nearWindowStart(TRANSCRIPT_EDGE_PX)) return;
-      prepareWindow(TRANSCRIPT_CATCH_UP_PAGES);
+      prepareWindow();
       schedulePreparation();
     });
   }
@@ -684,6 +688,7 @@
   });
 
   function scrollToBottom() {
+    wheel.cancel();
     clearTimeout(scrollEndTimer);
     scrolling = false;
     cancelPreparation();
@@ -732,6 +737,7 @@
     now = Date.now();
   }, 15_000);
   onDestroy(() => {
+    wheel.cancel();
     clearInterval(activityInterval);
     clearTimeout(scrollEndTimer);
     if (stickyFrame !== null) cancelAnimationFrame(stickyFrame);
@@ -756,7 +762,7 @@
 <svelte:window onpointerup={releaseScrollbar} onpointercancel={releaseScrollbar} onblur={releaseScrollbar} />
 
 <div class="message-list-wrapper">
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus and scroll the transcript.) -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Keyboard scrolling takes over from the wheel in this focusable region.) -->
   <div
     class="message-list"
     role="region"
@@ -764,6 +770,8 @@
     tabindex="0"
     bind:this={scrollContainer}
     onpointerdown={onPointerDown}
+    onkeydown={wheel.cancel}
+    onwheel={wheel.onWheel}
     onscroll={onScroll}
     onscrollend={resumePaging}
   >
