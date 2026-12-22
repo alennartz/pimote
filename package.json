@@ -1,6 +1,6 @@
 {
   "name": "@pimote/pimote",
-  "version": "0.18.2",
+  "version": "0.18.3",
   "description": "Web client and embedded server for pi with multi-session browser access, streaming, and extension UI support",
   "type": "module",
   "license": "MIT",
@@ -98,7 +98,7 @@
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-schema": "^1.10.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
-    "@pimote/sdk": "0.18.2",
+    "@pimote/sdk": "0.18.3",
     "@streamparser/json": "^0.0.26",
     "colorjs.io": "^0.7.1",
     "csv-parse": "^7.0.3",
