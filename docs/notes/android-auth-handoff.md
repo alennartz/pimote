@@ -13,7 +13,7 @@ The [original plan](../plans/android-host.md) and implementation `daedba35` used
 
 ## Website verification
 
-Each origin must expose `/.well-known/assetlinks.json` over HTTPS, with JSON content type and no login or redirects. The release target is a static file shipped alongside the PWA manifest, not a login endpoint or proxy-specific implementation. **Release signing and the production association are deferred.** The [local debug tool](../../mobile/android/tools/android-debug-assetlinks) generates a matching statement in ignored build output for test sites only. Never publish the debug association with the PWA.
+Each origin must expose `/.well-known/assetlinks.json` over HTTPS, with JSON content type and no login or redirects. The web client ships a [static association](../../client/static/.well-known/assetlinks.json) for the Play-signed phone app. It includes both hybrid signing certificates for Android 17+ and the earlier classical certificate for older devices. When Play signing keys change, update the SHA-256 fingerprints from **App signing key** in Play Console, not **Upload key**. The [local debug tool](../../mobile/android/tools/android-debug-assetlinks) generates a matching statement in ignored build output for test sites only. Never publish the debug association with the PWA.
 
 The [isolated probe](../../mobile/android/twa-spike/README.md) on a Pixel 8 with Android 17 and Chrome 159 opened two previously unknown origins without a toolbar. Chrome rejected a third origin without a matching association. In a simulated HTTP 302 round trip the toolbar appeared at the external provider and disappeared automatically on return. Chrome can show a separate “Running in Chrome” disclosure.
 
