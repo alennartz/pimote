@@ -94,7 +94,7 @@ const button = (action, label, glyph, cls = '', attrs = '') => `<button data-act
 const tool = (action, label, glyph, cls = '') => button(action, '', glyph, `icon ${cls}`, `aria-label="${label}" title="${label}"`);
 const tab = (action, label, glyph, active) => button(action, label, glyph, '', `aria-pressed="${active}"`);
 let mobile = innerWidth < 680;
-let live = mobile;
+let live = false;
 let expanded = !mobile;
 let byStatus = false;
 let nodes, selected, chat, panel, confirmAction, collapsed;
@@ -134,7 +134,6 @@ const active = (n) => ['running', 'waiting'].includes(n.state);
 const pending = (n) => n.held && n.resultReady;
 const needsHelp = (n) => n.state === 'error' || pending(n);
 const children = (n) => nodes.filter((other) => parent(other) === n.id);
-const split = () => !mobile && live;
 const viewingChat = () => !live && !expanded;
 function status(n) {
   const key = pending(n) ? 'held' : n.state;
@@ -179,13 +178,13 @@ function row(n) {
   return `<li>
     <div class="row ${open ? 'picked' : ''}" data-row="${n.id}">
       ${nested ? tool('fold:' + n.id, `${folded ? 'Expand' : 'Collapse'} ${n.id} team`, folded ? 'square-plus' : 'square-minus', 'fold') : ''}
-      <button class="summary" data-action="inspect:${n.id}" aria-label="Inspect ${path(n)}" aria-description="${states[pending(n) ? 'held' : n.state][0]}. ${detail}" ${split() ? `aria-pressed="${open}"` : `aria-expanded="${open}"`}>
-        <span class="line"><b>${info}${n.id}</b>${split() ? '' : icon(open ? 'chevron-up' : 'chevron-down')}</span>
+      <button class="summary" data-action="inspect:${n.id}" aria-label="Inspect ${path(n)}" aria-description="${states[pending(n) ? 'held' : n.state][0]}. ${detail}" aria-expanded="${open}">
+        <span class="line"><b>${info}${n.id}</b>${icon(open ? 'chevron-up' : 'chevron-down')}</span>
         <span class="desc" title="${detail}">${detail}</span>
         ${status(n)}
       </button>
       ${viewing ? `<span class="viewing">Viewing</span>` : button('chat:' + n.id, 'Chat', 'message-square-text', 'chat-link', `aria-label="Open ${n.id} chat"`)}
-      ${open && !split() ? inspector(n) : ''}
+      ${open ? inspector(n) : ''}
     </div>
     ${nested && !folded ? `<ul>${kids.map(row).join('')}</ul>` : ''}
   </li>`;
@@ -212,7 +211,6 @@ function usage(n) {
 }
 function inspector(n) {
   const p = parent(n);
-  const wide = split();
   const activity = `<h5>${n.state === 'error' ? 'Last error' : 'Last activity'}</h5><code class="${n.state}">${n.activity}</code>`;
   const release = n.held ? button('hold:' + n.id, pending(n) ? `Release to ${p}` : 'Release hold', 'inbox', 'primary') : '';
   const hold = !n.held && n.state !== 'error' ? button('hold:' + n.id, 'Hold results', 'hand', 'outline') : '';
@@ -226,12 +224,10 @@ function inspector(n) {
         : '';
   const waits = n.waits && n.state === 'waiting' ? `<div class="wait">Waiting on ${button('jump:' + n.waits, n.waits + icon('arrow-up-right'), null, 'link')}</div>` : '';
   return `<section class="inspector" aria-label="${n.id} details">
-    ${wide ? `<div class="detail-head"><h2>${n.id}</h2>${status(n)}${button('chat:' + n.id, 'Open chat', 'message-square-text', 'outline')}</div>` : ''}
-    ${wide || n.waits || n.state === 'error' || (n.held && !pending(n)) || (!byStatus && collapsed.has(n.id)) ? `<p class="assignment">${n.task}</p>` : ''}
-    ${wide ? `<div class="parent">${icon('corner-down-right')}Assigned by ${button(p === 'root' ? 'chat:root' : 'jump:' + p, p === 'root' ? 'root session' : p, null, 'link')}</div>` : ''}
+    ${n.waits || n.state === 'error' || (n.held && !pending(n)) || (!byStatus && collapsed.has(n.id)) ? `<p class="assignment">${n.task}</p>` : ''}
     ${waits}
     ${hint ? `<div class="control ${n.held ? 'holding' : ''}">${pending(n) ? `<div class="result">${n.reply}</div>` : ''}<p>${hint}</p><div class="actions">${release}${hold}${interrupt}</div></div>` : ''}
-    ${wide ? activity + usage(n) : `<details class="more"><summary>Details · $${n.cost.toFixed(2)} · ${n.context}% context ${icon('chevron-down')}</summary>${activity}${usage(n)}</details>`}
+    <details class="more"><summary>Details · $${n.cost.toFixed(2)} · ${n.context}% context ${icon('chevron-down')}</summary>${activity}${usage(n)}</details>
     <div class="utilities">${button('copy:' + n.id, 'Copy session ID', 'copy')}${viewingChat() && chat === n.id ? button('chat:root', 'Close view', 'panel-right-close') : ''}${n.state !== 'error' ? button('remove:' + n.id, 'Remove', 'trash-2', 'danger') : ''}</div>
   </section>`;
 }
@@ -245,13 +241,8 @@ function teamHeader() {
   </header>`;
 }
 function agents() {
-  const wide = split();
-  const current = get(selected);
-  const title = live
-    ? `<header class="live-head">${mobile ? tool('close', 'Back to Live', 'arrow-left') : icon('network')}<h2>All subagents <span>${nodes.length}</span></h2>${!mobile ? tool('close', 'Back to Live', 'x') : ''}</header>`
-    : teamHeader();
-  const session = `<div class="root"><b>${rootTitle}</b>${!live && chat === 'root' ? '<span class="viewing">Viewing root</span>' : button('chat:root', 'Root chat', 'message-square-text', 'chat-link')}</div>`;
-  return `<aside class="${wide ? 'split' : ''}">${title}${expanded ? '' : session}<div class="body">${roster()}${wide && current !== root ? inspector(current) : ''}</div></aside>`;
+  const session = `<div class="root"><b>${rootTitle}</b>${chat === 'root' ? '<span class="viewing">Viewing root</span>' : button('chat:root', 'Root chat', 'message-square-text', 'chat-link')}</div>`;
+  return `<aside>${teamHeader()}${expanded ? '' : session}${roster()}</aside>`;
 }
 function chatView() {
   const current = get(chat);
@@ -329,9 +320,23 @@ function fillBoard(scroll) {
   log.scrollTop = scroll ?? log.scrollHeight;
 }
 function dashboard() {
-  return `<section class="dashboard"><header>${icon('circle-check')}<b>You’re caught up</b> · 2 sessions</header><div class="cards">
-    ${[rootTitle, 'Workspace shortcuts'].map((title, i) => `<article><header><b>${title}</b>${i ? '' : button('agents', `All ${nodes.length} subagents`, 'network', 'outline')}</header><p>${i ? 'Make recently used folders easier to find.' : 'Check the new sign-in flow, build packages and draft release notes.'}</p><div class="person">${icon('bot')}Pimote</div><p>${i ? 'I’m checking how the workspace list handles missing folders.' : root.reply}</p></article>`).join('')}
-  </div></section>`;
+  const count = `${nodes.length} ${nodes.length === 1 ? 'subagent' : 'subagents'}`;
+  return `<section class="dashboard"><header>${icon('circle-check')}<b>You’re caught up</b> · 1 session</header>
+    <div class="cards">
+      <article>
+        <header>${button('chat:root', rootTitle)}<span class="total">${count}</span></header>
+        <p>Check the new sign-in flow, build packages and draft release notes.</p>
+        <div class="person">${icon('bot')}Pimote</div><p>${root.reply}</p>
+      </article>
+      ${nodes
+        .filter(active)
+        .map(
+          (n) =>
+            `<article><header>${button('chat:' + n.id, path(n))}${status(n)}</header><p>${n.task}</p><div class="person">${icon('bot')}${n.id}</div><p>${n.reply}</p></article>`,
+        )
+        .join('')}
+    </div>
+  </section>`;
 }
 function confirmation() {
   const [action, id] = confirmAction.split(':');
@@ -352,18 +357,11 @@ function size() {
 function render(focus) {
   const scroll = focus === 'reset' ? 0 : frame.querySelector('.list')?.scrollTop || 0;
   const boardScroll = ['team', 'post', 'reset'].includes(focus) ? undefined : frame.querySelector('.posts')?.scrollTop;
-  const wide = split();
-  if (wide && !selected) {
-    selected = nodes[0]?.id;
-  }
   toolbar();
   frame.className = [mobile ? 'mobile' : 'desktop', live ? 'live' : 'pane', expanded ? 'expanded' : ''].join(' ');
-  const surface = expanded || panel === 'agents' ? agents() : panel === 'board' ? board() : '';
+  const surface = live ? '' : expanded || panel === 'agents' ? agents() : panel === 'board' ? board() : '';
   const main = expanded ? board() : live ? dashboard() : chatView();
-  frame.innerHTML = main + (surface && live ? `<div class="shade">${surface}</div>` : surface) + (confirmAction ? confirmation() : '');
-  if (surface && live) {
-    frame.firstElementChild.inert = true;
-  }
+  frame.innerHTML = main + surface + (confirmAction ? confirmation() : '');
   if (confirmAction) {
     for (const child of frame.children) {
       child.inert = child !== frame.lastElementChild;
@@ -490,13 +488,13 @@ async function act(key) {
       } else {
         collapsed.add(id);
         if (get(selected).parent === id) {
-          selected = split() ? id : null;
+          selected = null;
         }
       }
       break;
     case 'inspect':
     case 'jump':
-      selected = action === 'inspect' && selected === id && !split() ? null : id;
+      selected = action === 'inspect' && selected === id ? null : id;
       collapsed.delete(parent(n));
       break;
     case 'hold': {

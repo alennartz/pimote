@@ -143,11 +143,9 @@ header,
 .switch,
 .root,
 .line,
-.detail-head,
 .utilities,
 .person,
 .meter,
-.parent,
 .wait,
 .viewing,
 .state {
@@ -250,12 +248,11 @@ aside,
   border-bottom: 1px solid var(--line);
 }
 .chat header button:last-child,
-.cards header button,
 .live-head button:last-child {
   margin-left: auto;
 }
 .chat header b,
-.cards header b {
+.cards header button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -315,6 +312,7 @@ aside,
 }
 .cards {
   display: grid;
+  overflow: auto;
   grid-template-columns: repeat(2, 1fr);
   flex: 1;
   gap: 12px;
@@ -330,6 +328,20 @@ aside,
 .cards header {
   padding: 0;
   margin-bottom: 18px;
+  justify-content: space-between;
+}
+.cards header button {
+  font-weight: 610;
+  font-size: 14px;
+  padding-inline: 4px;
+}
+.cards header button:hover {
+  color: var(--blue);
+}
+.cards .total {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .cards p {
   max-width: 55ch;
@@ -492,15 +504,6 @@ aside {
   height: 100%;
   border: 0;
 }
-.split {
-  width: 826px;
-  height: min(95%, 656px);
-  border: 1px solid var(--rail);
-  border-radius: 15px;
-  overflow: hidden;
-  box-shadow: 0 18px 70px #0005;
-  background: var(--bg);
-}
 .team-head {
   gap: 6px;
   padding: 0 10px;
@@ -545,11 +548,6 @@ h4 span {
 .root b {
   font-size: 13px;
 }
-.split .root {
-  border-bottom: 1px solid var(--line);
-  padding: 4px 17px;
-  background: var(--side);
-}
 .viewing {
   color: var(--blue);
   font-size: 12px;
@@ -563,19 +561,9 @@ h4 span {
   border-radius: 50%;
   background: currentColor;
 }
-.body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
 .roster {
   flex: 1;
   background: var(--side);
-}
-.split .roster {
-  width: 367px;
-  flex: none;
-  border-right: 1px solid var(--line);
 }
 .mode {
   margin: 11px 12px 7px;
@@ -583,8 +571,7 @@ h4 span {
 .mode button {
   flex: 1;
 }
-.list,
-.split .inspector {
+.list {
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--rail) transparent;
@@ -742,7 +729,6 @@ code.error {
   color: var(--red);
 }
 .chat-link,
-.detail-head button,
 .control button {
   font-size: 12px;
   gap: 4px;
@@ -751,7 +737,6 @@ code.error {
   border-radius: 6px;
 }
 .chat-link svg,
-.detail-head button svg,
 .control button svg {
   width: 13px;
   height: 13px;
@@ -806,36 +791,9 @@ h4:not(:first-child) {
 .holding .result + p {
   font-size: 12px;
 }
-.split .inspector {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 20px 23px 12px;
-}
-.detail-head {
-  gap: 12px;
-}
-.detail-head h2 {
-  font-size: 20px;
-}
-.detail-head .state {
-  font-size: 13px;
-}
-.detail-head button {
-  margin-left: auto;
-}
 .assignment {
   font-size: 14px;
   margin-top: 7px;
-}
-.inspector .parent {
-  font-size: 12px;
-  color: var(--muted);
-  gap: 4px;
-  margin-top: 2px;
-}
-.parent svg {
-  width: 13px;
 }
 .wait {
   margin-top: 8px;
@@ -847,18 +805,11 @@ h4:not(:first-child) {
   background: var(--soft);
   margin: 8px 0;
 }
-.split .control {
-  margin: 17px 0 0;
-  padding: 13px;
-}
 .control.holding {
   background: color-mix(in srgb, var(--gold) 10%, var(--bg));
 }
 .control p {
   font-size: 12px;
-}
-.split .control p {
-  font-size: 13px;
 }
 .actions {
   margin-top: 10px;
@@ -968,10 +919,6 @@ dd {
 }
 .utilities svg {
   width: 13px;
-}
-.split .utilities button {
-  font-size: 12px;
-  padding: 6px;
 }
 .more {
   margin: 0 2px;
