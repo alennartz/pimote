@@ -13,7 +13,6 @@ interface Settings {
         val id: String = "",
         val label: String = "",
         val notifications: Boolean = false,
-        val signalingOrigin: String? = null,
         val oauth: Boolean = false,
     ) {
         fun hasRequiredGrant(signedIn: Map<String, Boolean>) = !oauth || signedIn[id] == true
@@ -56,6 +55,5 @@ internal fun Settings.Config.normalized(): Settings.Config {
         pimoteOrigin = origin,
         user = normalizeUserName(user),
         label = label.trim().ifEmpty { origin.substringAfter("://") },
-        signalingOrigin = signalingOrigin?.takeIf { it.isNotBlank() }?.let { canonicalOrigin(it) }?.takeUnless { it == origin },
     )
 }

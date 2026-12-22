@@ -80,7 +80,7 @@ class AppContainer(private val appContext: Context) {
         val callScope = CoroutineScope(applicationScope.coroutineContext + job)
         val controller = CallControllerImpl(
             wsClient = account.ws,
-            peerFactory = { newPeer(config) },
+            peerFactory = { signalUrl -> newPeer(config, signalUrl) },
             scope = callScope,
             audioRouter = callAudioRouter,
             signals = callController,
@@ -196,12 +196,12 @@ class AppContainer(private val appContext: Context) {
         return factory to adm
     }
 
-    private fun newPeer(config: Settings.Config): SpeechmuxPeer {
+    private fun newPeer(config: Settings.Config, signalUrl: String): SpeechmuxPeer {
         val (factory, adm) = newPeerConnectionFactoryAndAdm()
         return SpeechmuxPeerImpl(
             factory,
             adm,
-            httpClient = access.client(config, signaling = true),
+            httpClient = access.client(config, signalUrl),
             preferredInputDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 callAudioRouter?.preferredInputDevice
             } else {

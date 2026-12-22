@@ -13,10 +13,10 @@ import org.junit.jupiter.api.Test
 class AccessAuthInterceptorTest {
     @Test
     fun `only scoped native reads retry a rejected bearer with a refreshed grant`() {
-        val config = Settings.Config("https://pimote.test", id = "one", signalingOrigin = "https://voice.test", oauth = true)
+        val config = Settings.Config("https://pimote.test", id = "one", oauth = true)
         val attempts = mutableListOf<Pair<String, String?>>()
         val requests = mutableListOf<String?>()
-        fun client(voice: Boolean) = AccessAuthInterceptor.client(config, voice) { rejected ->
+        fun client(signalUrl: String? = null) = AccessAuthInterceptor.client(config, signalUrl) { rejected ->
             requests.add(rejected)
             if (rejected == null) "initial" else "refreshed"
         }.newBuilder().addInterceptor { chain ->
@@ -26,12 +26,18 @@ class AccessAuthInterceptorTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(if (token == "Bearer refreshed") 200 else 401).message("test").body("".toResponseBody()).build()
         }.build()
-        val push = client(false)
-        val signal = client(true)
+        val push = client()
+        val signal = client("wss://voice.test/signal")
         val socket = Request.Builder().url("wss://voice.test/signal").build()
         assertThrows(IOException::class.java) { push.newCall(socket).execute() }
         assertThrows(IOException::class.java) {
             signal.newCall(socket.newBuilder().url("wss://other.test/signal").build()).execute()
+        }
+        for (bad in listOf("wss://voice.test/other", "wss://voice.test:444/signal", "wss://voice.test/signal?changed")) {
+            assertThrows(IOException::class.java) { signal.newCall(socket.newBuilder().url(bad).build()).execute() }
+        }
+        for (bad in listOf("ws://voice.test/signal", "wss://user@voice.test/signal")) {
+            assertThrows(IOException::class.java) { client(bad).newCall(socket.newBuilder().url(bad).build()).execute() }
         }
         assertEquals(emptyList<String?>(), requests)
         signal.newCall(socket).execute().use { assertEquals(200, it.code) }
@@ -45,9 +51,9 @@ class AccessAuthInterceptorTest {
 
     @Test
     fun `direct connections never ask for credentials and never leave trusted origins`() {
-        val config = Settings.Config("https://one.test", signalingOrigin = "https://voice.test:444")
+        val config = Settings.Config("https://one.test")
         fun request(url: String, signaling: Boolean = false) {
-            val client = AccessAuthInterceptor.client(config, signaling) { error("Unexpected sign-in") }.newBuilder()
+            val client = AccessAuthInterceptor.client(config, url.takeIf { signaling }) { error("Unexpected sign-in") }.newBuilder()
                 .addInterceptor { chain ->
                     val request = chain.request()
                     assertEquals(null, request.header("Authorization"))

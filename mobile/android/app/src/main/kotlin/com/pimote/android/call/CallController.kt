@@ -92,7 +92,7 @@ class CallSignals {
 /** Owns the single voice call across screen, activity and projection lifetimes. */
 class CallControllerImpl(
     private val wsClient: WsClient,
-    private val peerFactory: () -> SpeechmuxPeer,
+    private val peerFactory: (signalUrl: String) -> SpeechmuxPeer,
     private val scope: CoroutineScope,
     private val audioRouter: CallAudioRouter? = null,
     private val onSessionOpened: ((sessionId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
@@ -183,7 +183,7 @@ class CallControllerImpl(
             finish(call, reason, remote = true)
         }
         val data = bind(call, id) ?: return@coroutineScope
-        val peer = peerFactory()
+        val peer = peerFactory(data.webrtcSignalUrl)
         synchronized(this@CallControllerImpl) {
             if (current !== call) {
                 peer.disconnect()

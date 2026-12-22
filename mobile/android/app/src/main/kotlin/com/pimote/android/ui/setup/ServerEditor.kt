@@ -57,7 +57,6 @@ internal fun ServerEditor(
 ) {
     // Credentials must not enter saved activity state.
     var draft by remember { mutableStateOf(saved ?: Settings.Config("", user = "")) }
-    var advanced by remember { mutableStateOf(saved?.signalingOrigin != null) }
     var removing by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var lookupError by remember { mutableStateOf<String?>(null) }
@@ -146,10 +145,6 @@ internal fun ServerEditor(
             }
             Hint(if (draft.oauth) "Sign in through your browser with a proxy that supports OAuth."
                 else "Use Network for a VPN or trusted network. Other servers may require sign-in.")
-            TextButton(onClick = { advanced = !advanced }) {
-                Text(if (advanced) "Hide voice settings" else "Voice settings")
-            }
-            if (advanced) NativeAccess(draft, enabled, ::changeCredentials)
         }
     }
     Button(
@@ -177,19 +172,6 @@ internal fun ServerEditor(
             dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
         )
     }
-}
-
-@Composable
-private fun NativeAccess(draft: Settings.Config, enabled: Boolean, update: (Settings.Config) -> Unit) {
-    PimoteOutlinedTextField(
-        value = draft.signalingOrigin.orEmpty(),
-        onValueChange = { update(draft.copy(signalingOrigin = it)) },
-        label = "Trusted voice server (optional)",
-        placeholder = "https://voice.example.com",
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        enabled = enabled,
-    )
-    Hint("This origin receives your credentials. Only trust a voice server in the same Access application.")
 }
 
 private suspend fun listProfiles(context: Context, config: Settings.Config): List<UserSummary> = withContext(Dispatchers.IO) {

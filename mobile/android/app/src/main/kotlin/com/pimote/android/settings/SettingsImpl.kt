@@ -132,7 +132,6 @@ class SettingsImpl internal constructor(
             pimoteOrigin = origin,
             user = normalizeUserName(prefs[keys.user]),
             label = prefs[keys.label] ?: origin.substringAfter("://"),
-            signalingOrigin = prefs[keys.signaling]?.let { canonicalOrigin(it) },
             notifications = prefs[keys.notifications] == true,
             oauth = prefs[keys.oauth] == true,
         )
@@ -208,8 +207,7 @@ class SettingsImpl internal constructor(
             prefs[keys.user] = account.user
             prefs[keys.label] = account.label
             prefs[keys.oauth] = account.oauth
-            if (account.signalingOrigin == null) prefs.remove(keys.signaling)
-            else prefs[keys.signaling] = account.signalingOrigin
+            prefs.remove(keys.signaling)
         }
         return requireServer(id)
     }

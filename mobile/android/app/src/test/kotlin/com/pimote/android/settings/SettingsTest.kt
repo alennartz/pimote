@@ -140,7 +140,6 @@ class SettingsTest {
             for (bad in listOf("http://work.example", "https://name@work.example", "https://work.example/path",
                 "https://work.example?token", "https://work.example#fragment", "https://work.example/../")) {
                 rejected { app.save(Settings.Config(bad)) }
-                rejected { app.save(saved.copy(signalingOrigin = bad)) }
             }
             rejected { app.save(Settings.Config("https://WORK.example:443/", user = " default ")) }
             rejected { app.save(saved.copy(pimoteOrigin = "https://other.example")) }

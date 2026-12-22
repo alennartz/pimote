@@ -73,7 +73,7 @@ For local testing only, run `mobile/android/tools/android-debug-assetlinks` afte
 
 - **Network**: if the network admits the clients already, no additional login is required. The watch needs network access too.
 - **Browser sign-in**: choose this when adding a server, or tap **Sign in** in Settings. Choose **Profile** for browser and sign-out options. Authorize Pimote in the system browser. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
-- **Voice settings**: if signaling uses another hostname, enter its trusted HTTPS origin here. Only approve a destination in the same authentication application: it receives your credentials.
+- **Voice calls**: the server supplies the secure signaling URL for each call. With browser sign-in, this endpoint receives the access token, so configure it under the same authentication application as Pimote.
 
 For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted Access application. Allow both exact callback URLs in addition to any existing clients:
 

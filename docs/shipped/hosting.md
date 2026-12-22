@@ -55,4 +55,4 @@ com.pimote.android:/oauth/callback
 https://wear.googleapis.com/3p_auth/com.pimote.android
 ```
 
-Use **Sign in** in the phone app's settings. The proxy must accept the native grant for HTTP and WebSocket upgrades. If voice signaling uses another hostname, only trust it when it belongs to the same authentication application.
+Use **Sign in** in the phone app's settings. The proxy must accept the native grant for HTTP and WebSocket upgrades. The Android app uses the voice signaling URL returned by Pimote for each call. With browser sign-in it sends the access token to that endpoint, so configure a secure WebSocket URL under the same authentication application.

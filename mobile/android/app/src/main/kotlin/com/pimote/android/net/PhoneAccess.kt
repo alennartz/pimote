@@ -59,8 +59,8 @@ internal class PhoneAccess(private val context: Context, private val settings: S
         grants.update { it + (id to false) }
     }
 
-    fun client(config: Settings.Config, signaling: Boolean = false): OkHttpClient =
-        AccessAuthInterceptor.client(config, signaling) { rejected ->
+    fun client(config: Settings.Config, signalUrl: String? = null): OkHttpClient =
+        AccessAuthInterceptor.client(config, signalUrl) { rejected ->
             val account = grant(config.id)
             val token = try {
                 if (rejected == null) account.accessToken() else account.refresh(rejected)
