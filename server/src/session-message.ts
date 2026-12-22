@@ -9,7 +9,10 @@ import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
 
 export function sessionMessageHeader(sessionId: string, name?: string): string {
-  return `Message from agent session${name ? ` ${JSON.stringify(name)}` : ''} (sessionId: ${sessionId}):\n\n`;
+  return `Message from agent session${name ? ` ${JSON.stringify(name)}` : ''} (sessionId: ${sessionId}).
+Your normal responses are visible to the user, not the sending agent. To reply to the sending agent, you must use pimote_send_message with the session ID above.
+
+`;
 }
 
 type Root = ExtensionContext['sessionManager'];

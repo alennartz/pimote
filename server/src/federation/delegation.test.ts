@@ -117,7 +117,9 @@ it.each([true, false])(
     const remoteId = `${remote}~${recipient.sessionState.id}`;
     expect(result).toMatchObject({ structuredContent: { sessionId: remoteId, url: `/sessions/${remoteId}` } });
     const address = `${local}~${id}`;
-    expect(laptop.requests).toEqual([expect.stringContaining(`(sessionId: ${address}):\n\nCheck disk usage.`)]);
+    expect(laptop.requests).toEqual([expect.stringContaining(`(sessionId: ${address})`)]);
+    expect(laptop.requests[0]).toContain('pimote_send_message');
+    expect(laptop.requests[0]).toContain('Check disk usage.');
     expect(laptop.topology.routes()).toEqual([]);
     const reply = recipient.session.state.tools.find((tool) => tool.name === 'pimote_send_message')!;
     faux.setResponses([fauxAssistantMessage('Thanks.')]);

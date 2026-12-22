@@ -133,7 +133,10 @@ it('starts and steers the original conversation, resuming it after close but nev
     await slot.session.waitForIdle();
   }
   expect(facts.get(id)?.phase).toBe('waiting');
-  const attribution = `Message from agent session "Review" (sessionId: ${senderId}):\n\n`;
+  const attribution = live[0].content[0].text;
+  expect(attribution).toContain(`Message from agent session "Review" (sessionId: ${senderId})`);
+  expect(attribution).toContain('visible to the user, not the sending agent');
+  expect(attribution).toContain('must use pimote_send_message');
   const first = ['Finish.', attribution + bodies[0]];
   expect(requests).toEqual([first, [...first, attribution + bodies[1]]]);
   const expected = bodies.map((body) => ({
