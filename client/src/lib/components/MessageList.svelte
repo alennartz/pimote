@@ -42,7 +42,7 @@
     anchorEntryId?: string | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
     child?: SubagentAttachmentState | null;
-    onAddToReply?: (sessionId: string, chip: ReplyChip) => void;
+    onAddToReply?: (sessionId: string, chip: ReplyChip, focus?: boolean) => boolean;
   }
   let { readOnly = false, source = null, anchorEntryId = null, child = null, onAddToReply }: Props = $props();
 
@@ -52,7 +52,7 @@
     const stage = onAddToReply;
     const sessionId = session?.sessionId;
     if (!stage || !sessionId || source || readOnly || sessionId !== sessionRegistry.viewedSurfaceSessionId) return;
-    return (chip: ReplyChip) => stage(sessionId, chip);
+    return (chip: ReplyChip, focus?: boolean) => stage(sessionId, chip, focus);
   });
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });

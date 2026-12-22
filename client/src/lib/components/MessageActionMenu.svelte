@@ -6,6 +6,7 @@
   import CopyButton from './CopyButton.svelte';
   import TtsButton from './TtsButton.svelte';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import ExternalLink from '@lucide/svelte/icons/external-link';
   import GitFork from '@lucide/svelte/icons/git-fork';
   import GitBranch from '@lucide/svelte/icons/git-branch';
 
@@ -23,6 +24,7 @@
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
     onClose?: () => void;
+    onPopOut?: () => void;
     copyText?: string;
     ttsText?: string;
     messageKey?: string;
@@ -43,6 +45,7 @@
     onRedo,
     onFork,
     onClose,
+    onPopOut,
     copyText,
     ttsText,
     messageKey = '',
@@ -149,6 +152,11 @@
     {#if copyText !== undefined}
       <CopyButton text={copyText} title="Copy message" />
     {/if}
+    {#if onPopOut}
+      <button type="button" role="menuitem" class="action-item" title="Pop out" aria-label="Pop out" onclick={onPopOut}>
+        <ExternalLink size={15} aria-hidden="true" />
+      </button>
+    {/if}
     {@render children?.()}
   </div>
 {/if}
@@ -171,11 +179,8 @@
 
 <style>
   .message-action-menu {
-    /* Own its layout: the parent's .tool-menu scoped rules never reach this
-       component's root (Svelte scoping). The speaker row sits above the body
-       at every width, so the actions flow as one horizontal row at every
-       width too. */
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
   }

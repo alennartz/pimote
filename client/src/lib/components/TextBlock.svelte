@@ -16,6 +16,7 @@
     decorate,
     rich = false,
     resolveVisual,
+    openFile = (path) => void fileEditorStore.openLinkedFile(path),
     addToReply,
     interactionKey,
     savedInteractionKey,
@@ -23,6 +24,7 @@
     cwd?: string | null;
     rich?: boolean;
     resolveVisual?: ResolveVisual;
+    openFile?: (path: string) => void;
     addToReply?: (chip: ReplyChip) => void;
     interactionKey?: string;
     savedInteractionKey?: string;
@@ -55,7 +57,7 @@
 
   function makeRenderer() {
     const openBlock = rich ? richBlocks(resolveVisual, { addToReply, key: interactionKey, savedKey: savedInteractionKey }) : undefined;
-    return createRenderer(container, { mountScrollArea, openBlock, mountImage, cwd, openFile: (path) => void fileEditorStore.openLinkedFile(path) });
+    return createRenderer(container, { mountScrollArea, openBlock, mountImage, cwd, openFile });
   }
 
   $effect(() => {

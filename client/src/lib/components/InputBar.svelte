@@ -823,16 +823,17 @@
     setSurfaceDraft(draftMessage);
   }
 
-  export function addToReply(sessionId: string, chip: ReplyChip): void {
-    if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey) return;
+  export function addToReply(sessionId: string, chip: ReplyChip, focus = true): boolean {
+    if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey) return false;
     if (/^[!/]/.test(inputText.trimStart())) {
       blockedReply = { sessionId, command: inputText };
-      return;
+      return false;
     }
     handleAutocompleteDismiss();
     const index = chips.findIndex((answer) => !answer.diff && answer.source === chip.source);
     updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
-    if (!isMobileViewport()) focusTextarea();
+    if (focus && !isMobileViewport()) focusTextarea();
+    return true;
   }
 
   function makePlainText(index: number) {

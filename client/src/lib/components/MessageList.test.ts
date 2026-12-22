@@ -73,7 +73,7 @@ describe('MessageList streaming menus', () => {
     session.messages = [{ role: 'assistant', entryId: 'call', content: [{ type: 'tool_call', toolCallId: 't1', toolName: 'read', args: {} }] }];
     session.messageKeys = ['m1'];
     flushSync();
-    target.querySelector<HTMLButtonElement>('button.assistant-icon')!.click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Assistant message actions"]')!.click();
     flushSync();
     const fork = target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]')!;
     expect(fork.disabled).toBe(true);
@@ -105,7 +105,7 @@ describe('MessageList streaming menus', () => {
     container.dispatchEvent(new Event('scroll'));
     flushSync();
 
-    for (const selector of ['.user-icon', '.assistant-icon']) {
+    for (const selector of ['.user-icon', '[aria-label="Assistant message actions"]']) {
       const icon = target.querySelector<HTMLButtonElement>(`button${selector}`)!;
       const message = icon.closest('.message')!;
       icon.click();

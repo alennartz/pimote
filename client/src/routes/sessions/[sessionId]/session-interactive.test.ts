@@ -7,6 +7,7 @@ import { connection } from '#lib/stores/connection.svelte.js';
 import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import SessionPage from './+page.svelte';
+import ResponsePage from '../../response/+page.svelte';
 
 vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' } } }));
 
@@ -32,6 +33,29 @@ afterEach(async () => {
   connection.ready = false;
   vi.restoreAllMocks();
 });
+
+function attachWorker() {
+  sessionRegistry.handleEvent({
+    type: 'subagent_view_snapshot',
+    sessionId: 'root',
+    childSessionId: 'child',
+    path: ['worker'],
+    incarnation: 'inc',
+    viewCursor: 0,
+    state: {
+      sessionId: 'child',
+      sessionFile: undefined,
+      model: null,
+      thinkingLevel: 'high',
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      autoCompactionEnabled: false,
+      messageCount: 1,
+    },
+    messages: [question],
+  });
+}
 
 function composer() {
   return document.querySelector<HTMLTextAreaElement>('#session-composer')!;
@@ -79,6 +103,69 @@ it('stages and removes a titled answer without steering a running agent or distu
   expect(editor.value).toBe('Please also bring milk.\n');
   expect(document.querySelector('img[alt="Staged"]')?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
   expect(connection.send).not.toHaveBeenCalled();
+});
+
+it('pops out only rich text and stages answers in the originating conversation, never the next one', async () => {
+  const root = sessionRegistry.viewed!;
+  const chart = '```chart\n{"ref":"abcdef123456"}\n```';
+  root.toolExecutions.plot = {
+    name: 'pimote_render',
+    status: 'completed',
+    args: {},
+    partialResult: '',
+    data: { ref: 'abcdef123456', visual: { type: 'bar', title: 'Orders', items: [{ label: 'Tea', value: 3 }] } },
+  };
+  root.messages = [
+    {
+      role: 'assistant',
+      entryId: 'orders',
+      content: [
+        { type: 'thinking', text: 'Private reasoning' },
+        { type: 'text', text: '## Menu\n\n' + chart },
+        { type: 'text', text },
+      ],
+    },
+  ];
+  const popup = { closed: false };
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as Window);
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await typeDraft('With milk.');
+  await click('Tea');
+  await click('Add to reply');
+  await click('Assistant message actions');
+  await click('Pop out');
+  const previous = location.href;
+  history.replaceState(null, '', String(open.mock.calls[0][0]));
+  const target = document.createElement('div');
+  document.body.append(target);
+  const reader = mount(ResponsePage, { target });
+  try {
+    await vi.waitFor(() => expect(target.querySelector('figure')?.textContent).toContain('Orders'));
+    expect(target.querySelector('h2')?.textContent).toBe('Menu');
+    expect(target.textContent).not.toContain('Private reasoning');
+    expect(target.querySelector('#session-composer')).toBeNull();
+    expect(target.textContent).toContain('Drinks: Tea');
+    await click('Coffee', 1);
+    await click('Add to reply', 1);
+    await vi.waitFor(() => expect(target.textContent).toContain('Added to reply'));
+    expect(composer().value).toBe('With milk.');
+    expect(control('Remove Drinks', 1)).toBeUndefined();
+    expect(root.draftText).toContain('Drinks: Tea, Coffee');
+
+    attachWorker();
+    sessionRegistry.selectSubagentView('root', ['worker']);
+    await tick();
+    expect(composer().value).toBe('');
+    await click('Add to reply', 1);
+    await vi.waitFor(() => expect(target.textContent).toContain('Couldn’t add to reply'));
+    expect(control('Remove Drinks')).toBeUndefined();
+  } finally {
+    popup.closed = true;
+    await unmount(reader);
+    target.remove();
+    history.replaceState(null, '', previous);
+  }
 });
 
 it('sends the answer separately from commentary and restores both on rejection', async () => {
@@ -154,26 +241,7 @@ it('keeps the same answer when the final message revises prose around a streamed
 });
 
 it('keeps answers and drafts with their original transcript across a subagent switch and remount', async () => {
-  sessionRegistry.handleEvent({
-    type: 'subagent_view_snapshot',
-    sessionId: 'root',
-    childSessionId: 'child',
-    path: ['worker'],
-    incarnation: 'inc',
-    viewCursor: 0,
-    state: {
-      sessionId: 'child',
-      sessionFile: undefined,
-      model: null,
-      thinkingLevel: 'high',
-      availableThinkingLevels: [],
-      isStreaming: false,
-      isCompacting: false,
-      autoCompactionEnabled: false,
-      messageCount: 1,
-    },
-    messages: [question],
-  });
+  attachWorker();
   page = mount(SessionPage, { target: document.body });
   await tick();
   await click('Tea');

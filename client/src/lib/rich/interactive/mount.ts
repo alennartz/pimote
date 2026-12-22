@@ -6,7 +6,18 @@ import type { Answers } from './recipe.js';
 import type { ReplyChip } from './replies.js';
 
 // Only edited or staged blocks need to survive transcript windowing.
-const drafts = new Map<string, { recipe: string; answers?: Answers; source: string }>();
+type Draft = { recipe: string; answers?: Answers; source: string };
+const drafts = new Map<string, Draft>();
+
+export function snapshotInteractions(keys: Array<string>) {
+  return [...drafts].filter(([id]) => keys.some((key) => id.startsWith(key + ':')));
+}
+
+export function restoreInteractions(entries: Array<[string, Draft]>) {
+  for (const [key, draft] of entries) {
+    drafts.set(key, draft);
+  }
+}
 
 function fenceSource(key: string, index: number) {
   // FNV-1a keeps the session and transcript keys out of the sent message.

@@ -286,6 +286,12 @@ Omit `username` to archive saved records outside the queue. This mode blocks ses
 
 To accept Done work, call `pimote_inspect_completion { sessionId }`. Review the remaining task sessions and choose an available scope. Pass that option’s `scope` (`session` or `task`) and `reviewToken` with `sessionId` to `pimote_accept_completion`. Task scope archives all remaining sessions and removes dedicated worktrees, including ignored files. If work changes, inspect again. Connected participants or pending shared archives require the session queue.
 
+## Read a response in a separate window
+
+Choose **…** at the bottom right of a finished assistant message, then **Pop out**. The response fills the new window. Resize it to give a diagram or table more room. The composer stays in the original window.
+
+Interactive blocks start with your selections. Changes in the new window stay there until you choose **Add to reply**, which stages an answer in the original conversation without sending it. Keep that conversation selected in the original window. You can keep reading after closing it, but you can no longer add answers or open file links.
+
 ## Fork from a message
 
 Choose **Fork from this message** in the message menu. Keep the current working directory or enter a different absolute path, then choose **Fork session**.

@@ -28,7 +28,7 @@ function render(readOnly = false) {
 }
 
 async function openForkDialog(target: HTMLElement, role: 'user' | 'assistant') {
-  target.querySelector<HTMLButtonElement>(`button.${role}-icon`)!.click();
+  target.querySelector<HTMLButtonElement>(role === 'user' ? 'button.user-icon' : 'button[aria-label="Assistant message actions"]')!.click();
   await tick();
   target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]')!.click();
   await tick();

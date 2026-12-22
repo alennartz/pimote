@@ -14,8 +14,8 @@
   import BoundedOutput from './BoundedOutput.svelte';
   import CollapsibleText from './CollapsibleText.svelte';
   import BashExecution, { type FinalBashExecutionMessage } from './BashExecution.svelte';
-  import TtsButton from './TtsButton.svelte';
-  import CopyButton from './CopyButton.svelte';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import { openResponseWindow } from '#lib/rich/response-window.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import User from '@lucide/svelte/icons/user';
@@ -95,7 +95,7 @@
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
-    addToReply?: (chip: ReplyChip) => void;
+    addToReply?: (chip: ReplyChip, focus?: boolean) => boolean;
     /** Tool executions for the selected surface, not the root registry by default. */
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
     detachedVisuals?: readonly MessageToolExecution[];
@@ -111,8 +111,31 @@
   // Reasoning bodies outlive the streaming handoff: key by block position so
   // open state survives even if a block is ever replaced.
   let thinkingOpen = $state<Record<number, boolean>>({});
-  let toolMenuOpen = $state(false);
-  let toolCompactionOpen = $state(false);
+  let actionsOpen = $state(false);
+  let compactionOpen = $state(false);
+  let popupBlocked = $state(false);
+  let actionsButton = $state<HTMLButtonElement>();
+
+  $effect(() => {
+    if (!actionsOpen) return;
+    function dismiss(event: Event) {
+      if (event.target instanceof Node && !actionsButton?.parentElement?.contains(event.target)) actionsOpen = false;
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      actionsOpen = false;
+      actionsButton?.focus();
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  });
 
   // Some models emit the answer twice (an extra message item repeating the
   // final answer); collapse the duplicate before rendering, copying, or
@@ -157,13 +180,31 @@
     return toolCallId && Object.hasOwn(toolExecutions, toolCallId) ? toolExecutions[toolCallId] : undefined;
   }
 
-  function resolveVisual(ref: string) {
+  function* embeddedVisuals() {
     for (const { name, status, isError, data } of detachedVisuals ?? Object.values(toolExecutions)) {
-      if (name === 'pimote_render' && status === 'completed' && !isError && isEmbeddedVisual(data) && data.ref === ref) return data.visual;
+      if (name === 'pimote_render' && status === 'completed' && !isError && isEmbeddedVisual(data)) yield data;
     }
   }
 
-  let hasSpeakableText = $derived(message.role === 'assistant' && !streaming && visibleContent.some((c) => c.type === 'text' && c.text));
+  function resolveVisual(ref: string) {
+    for (const data of embeddedVisuals()) {
+      if (data.ref === ref) return data.visual;
+    }
+  }
+
+  function interactionKeys(key: string, text?: string) {
+    return {
+      interactionKey: addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined,
+      savedInteractionKey: addToReply && entryId && text?.includes('interactive') ? JSON.stringify([sessionId, 'entry', entryId, key]) : undefined,
+    };
+  }
+
+  function popOut() {
+    const blocks = keyedContent.flatMap(({ block, key }) => (block.type === 'text' && block.text ? [{ text: block.text, ...interactionKeys(key, block.text) }] : []));
+    const visuals = [...embeddedVisuals()].filter(({ ref }) => textContent.includes(ref)).map(({ ref, visual }) => ({ ref, visual: $state.snapshot(visual) }));
+    popupBlocked = !openResponseWindow(blocks, cwd, visuals, addToReply);
+    actionsOpen = popupBlocked;
+  }
 
   let agentSpeakerPath = $derived(message.role === 'assistant' && agentPath && agentPath.length > 0 ? agentPath : null);
   const author = $derived(message.role === 'user' && 'username' in message ? message.username : undefined);
@@ -392,68 +433,59 @@
   </div>
 {:else if message.role === 'assistant'}
   {#snippet assistantActions()}
-    <div class={agentSpeakerPath ? 'assistant-icon-col speaker-col' : 'assistant-icon-col'}>
-      {#if hasAssistantMenu}
-        <button class={agentSpeakerPath ? 'speaker-chip-button speaker-assistant' : 'message-icon assistant-icon'} onclick={() => (toolMenuOpen = !toolMenuOpen)}>
-          {#if agentSpeakerPath}
-            <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
-          {:else}
-            <Bot size={16} />
-          {/if}
+    {#if hasAssistantMenu && !hideSpeaker}
+      <div class="assistant-actions">
+        <button
+          bind:this={actionsButton}
+          type="button"
+          class="actions-trigger"
+          aria-label="Assistant message actions"
+          aria-expanded={actionsOpen}
+          title="Message actions"
+          onclick={() => {
+            popupBlocked = false;
+            actionsOpen = !actionsOpen;
+          }}
+        >
+          <Ellipsis size={17} />
         </button>
-        {#if showNavigationMenu && entryId}
-          {#if toolMenuOpen || toolCompactionOpen}
-            <MessageActionMenu
-              open={toolMenuOpen}
-              bind:compactionOpen={toolCompactionOpen}
-              {entryId}
-              {sessionId}
-              {abandonedBranchCount}
-              {manager}
-              {readOnly}
-              {historyBusy}
-              forkBusy={forkBusy || message.content.some((block) => block.type === 'tool_call' && toolExecution(block.toolCallId)?.status !== 'completed')}
-              {store}
-              {onRedo}
-              {onFork}
-              onClose={() => (toolMenuOpen = false)}
-              copyText={textContent || undefined}
-              ttsText={hasSpeakableText ? textContent : undefined}
-              {messageKey}
-            />
-          {/if}
-        {:else if toolMenuOpen}
-          <div class="tool-menu">
-            {#if hasSpeakableText}
-              <TtsButton {messageKey} {textContent} />
-            {/if}
-            <CopyButton text={textContent} title="Copy message" />
-          </div>
+        {#if actionsOpen || compactionOpen}
+          <MessageActionMenu
+            open={actionsOpen}
+            bind:compactionOpen
+            entryId={entryId ?? ''}
+            {sessionId}
+            {abandonedBranchCount}
+            readOnly={!showNavigationMenu}
+            {historyBusy}
+            forkBusy={forkBusy || message.content.some((block) => block.type === 'tool_call' && toolExecution(block.toolCallId)?.status !== 'completed')}
+            {store}
+            {onRedo}
+            {onFork}
+            onClose={() => (actionsOpen = false)}
+            copyText={textContent || undefined}
+            ttsText={textContent || undefined}
+            onPopOut={textContent.trim() && typeof BroadcastChannel !== 'undefined' ? popOut : undefined}
+            {messageKey}
+          />
         {/if}
-      {:else}
-        <div class={agentSpeakerPath ? 'speaker-chip-button speaker-assistant' : 'message-icon assistant-icon'}>
-          {#if agentSpeakerPath}
-            <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
-          {:else}
-            <Bot size={16} />
-          {/if}
-        </div>
+      </div>
+      {#if actionsOpen && popupBlocked}
+        <p class="text-muted-foreground text-right text-xs" role="alert">Allow pop-ups for this site, then try again.</p>
       {/if}
-    </div>
+    {/if}
   {/snippet}
   {#if abortedIsEmpty}
     <!-- Empty aborted turn — compact "interrupted" indicator instead of a blank assistant bubble. -->
     <div class="message aborted-indicator text-muted-foreground flex items-center gap-2 px-2 py-1 text-xs italic">
       <CircleSlash size={12} />
       <span>interrupted</span>
-      {#if hasAssistantMenu}
-        {@render assistantActions()}
-      {/if}
       {#if assistantRowUsage}
         <div class="aborted-cost not-italic">
           <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Interrupted assistant response" />
         </div>
       {/if}
+      {@render assistantActions()}
     </div>
   {:else}
     <div class="message assistant-message {isAbortedAssistant ? 'aborted' : ''} {assistantError ? 'errored' : ''}">
@@ -464,7 +496,15 @@
               <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Assistant response" />
             </div>
           {/if}
-          {#if !hideSpeaker}{@render assistantActions()}{/if}
+          {#if !hideSpeaker}
+            {#if agentSpeakerPath}
+              <div class="speaker-col speaker-assistant">
+                <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
+              </div>
+            {:else}
+              <div class="message-icon assistant-icon"><Bot size={16} /></div>
+            {/if}
+          {/if}
           {#if boardPost}
             <span class="board-destination"><MessageSquare size={14} aria-hidden="true" />{boardPostLabel(boardPost)}</span>
           {/if}
@@ -495,16 +535,7 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock
-              {cwd}
-              text={block.text ?? ''}
-              streaming={blockStreaming}
-              rich={true}
-              {resolveVisual}
-              {addToReply}
-              interactionKey={addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined}
-              savedInteractionKey={addToReply && entryId && block.text?.includes('interactive') ? JSON.stringify([sessionId, 'entry', entryId, key]) : undefined}
-            />
+            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} {addToReply} {...interactionKeys(key, block.text)} />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}
@@ -538,6 +569,7 @@
           </div>
         {/if}
       </div>
+      {@render assistantActions()}
     </div>
   {/if}
 {:else if message.role === 'bashExecution'}
@@ -754,20 +786,40 @@
     color: var(--error-avatar-fg);
   }
 
-  button.assistant-icon {
-    border: none;
-    cursor: pointer;
-    transition: background-color 0.15s;
-  }
-
-  button.assistant-icon:active {
-    background: color-mix(in oklch, var(--secondary) 90%, white);
-  }
-
-  .assistant-icon-col {
+  .assistant-actions {
     display: flex;
+    flex-direction: row-reverse;
     align-items: center;
-    gap: 6px;
+    align-self: flex-end;
+    max-width: 100%;
+    margin-block: -3px -8px;
+    gap: 4px;
+  }
+
+  .actions-trigger {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 30px;
+    border-radius: 0.4rem;
+    cursor: pointer;
+    color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+    transition:
+      color 0.15s,
+      background-color 0.15s;
+  }
+
+  .actions-trigger:is(:hover, :focus-visible, [aria-expanded='true']) {
+    background: var(--secondary);
+    color: var(--foreground);
+  }
+
+  @media (pointer: coarse) {
+    .actions-trigger {
+      width: 44px;
+      height: 40px;
+    }
   }
 
   /* A speaker chip stands in for the round avatar when the row names its
@@ -802,12 +854,6 @@
     background: none;
     color: inherit;
     cursor: pointer;
-  }
-
-  .tool-menu {
-    display: flex;
-    align-items: center;
-    gap: 6px;
   }
 
   .message-body {
