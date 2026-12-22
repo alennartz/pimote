@@ -896,11 +896,18 @@ dialog::backdrop {
   min-height: 30px;
   position: relative;
 }
-.mobile .chat-link::after,
-.mobile .control button::after {
+.mobile :is(.chat-link, .control button)::before,
+.mobile :is(.chat-link, .control button)::after {
   content: '';
   position: absolute;
-  inset: -7px 0;
+  inset-inline: 0;
+  height: 8px;
+}
+.mobile :is(.chat-link, .control button)::before {
+  bottom: 100%;
+}
+.mobile :is(.chat-link, .control button)::after {
+  top: 100%;
 }
 .mobile .mode button,
 .mobile .desc,
