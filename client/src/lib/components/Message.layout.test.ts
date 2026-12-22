@@ -22,7 +22,7 @@ const rowUsage: AssistantRowUsage = {
 };
 
 describe('Message assistant cost layout', () => {
-  it('discloses the cost in the speaker row above the content', async () => {
+  it('places the cost breakdown after the message actions below the answer', async () => {
     const target = document.createElement('div');
     document.body.append(target);
     mounted.push(
@@ -36,10 +36,14 @@ describe('Message assistant cost layout', () => {
     );
     await tick();
 
-    const speakerRow = target.querySelector<HTMLElement>('.assistant-meta');
-    expect(speakerRow).not.toBeNull();
-    expect(speakerRow!.querySelector('.assistant-icon')).not.toBeNull();
-    expect(speakerRow!.querySelector('.assistant-cost')).not.toBeNull();
-    expect(target.querySelector('.message-body .assistant-cost')).toBeNull();
+    const answer = target.querySelector('.markdown-content')!;
+    const actions = target.querySelector('button[aria-label="Assistant message actions"]')!;
+    const cost = target.querySelector<HTMLButtonElement>('button[aria-label*="Show cost breakdown"]')!;
+    expect(answer.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(actions.compareDocumentPosition(cost) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cost.textContent).toContain('$0.13');
+    cost.click();
+    await tick();
+    expect(document.querySelector('[aria-label="Assistant response cost breakdown"]')).not.toBeNull();
   });
 });

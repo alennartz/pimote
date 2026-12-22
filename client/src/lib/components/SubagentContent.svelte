@@ -52,14 +52,12 @@
     durationMs = undefined,
     foldWhenOffscreen = false,
     readOnly = false,
-    boardLabelInHeader = false,
     embedded,
   }: {
     presentation: PimoteSubagentPresentation;
     rootSessionId?: string;
     durationMs?: number;
     readOnly?: boolean;
-    boardLabelInHeader?: boolean;
     /** Fold the settled card once it scrolls fully out of view. */
     foldWhenOffscreen?: boolean;
     embedded?: { expanded: boolean; onToggle: () => void };
@@ -320,9 +318,7 @@
   aria-label={data.operation === 'board_post' ? 'Board post' : data.operation === 'board_mention' ? 'Board mention' : `${title} subagent operation`}
 >
   {#if data.operation === 'board_post' && !embedded}
-    {#if !boardLabelInHeader}
-      <div class="board-post-meta" class:failed><MessageSquare size={13} aria-hidden="true" />{boardPostLabel(presentation)}</div>
-    {/if}
+    <div class="board-post-meta" class:failed><MessageSquare size={13} aria-hidden="true" />{boardPostLabel(presentation)}</div>
     {@render boardPost()}
     {@render errorNote()}
   {:else if data.operation === 'board_mention'}

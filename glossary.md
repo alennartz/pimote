@@ -190,7 +190,7 @@ A steer or follow-up waiting in pi's queue for the active run. In shared chat, i
 _Avoid_: pending steer
 
 **Assistant message row**:
-One assistant message as rendered in Pimote's transcript, normally with one bot icon. Its text, thinking, and tool calls belong to one provider response; matching tool-result usage contributes to its cost breakdown, while a later assistant response has its own row.
+One assistant message as rendered in Pimote's transcript. Its text, thinking, and tool calls belong to one provider response; matching tool-result usage contributes to its cost breakdown, while a later assistant response has its own row.
 _Avoid_: assistant turn (ambiguous with a complete agent run)
 
 **Transcript entry**:

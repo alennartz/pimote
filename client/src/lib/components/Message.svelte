@@ -19,7 +19,6 @@
   import MessageActionMenu from './MessageActionMenu.svelte';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import User from '@lucide/svelte/icons/user';
-  import Bot from '@lucide/svelte/icons/bot';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
@@ -29,9 +28,8 @@
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import SubagentContent from './SubagentContent.svelte';
-  import { hasSubagentRenderer, boardPostLabel } from '#lib/subagent-card.js';
+  import { hasSubagentRenderer } from '#lib/subagent-card.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
-  import MessageSquare from '@lucide/svelte/icons/message-square';
   import AgentChip from './AgentChip.svelte';
   import SessionSender, { readSessionMessage } from './SessionSender.svelte';
 
@@ -142,12 +140,6 @@
   // speaking it.
   let visibleContent = $derived(message.role === 'assistant' ? collapseDuplicateTextBlocks(message.content) : message.content);
 
-  const boardPost = $derived.by(() => {
-    if (visibleContent.length !== 1 || (hideSpeaker && !assistantRowUsage)) return;
-    const block = visibleContent[0];
-    if (block?.type === 'tool_call' && block.presentation?.kind === 'board_post') return block.presentation;
-  });
-
   // Stable per-block keys across the streaming -> message_end handoff.
   // Key tool calls by toolCallId (disambiguating duplicates) and other blocks
   // by (type, per-type ordinal) so TextBlock, ThinkingBlock, and ToolCall stay
@@ -206,7 +198,7 @@
     actionsOpen = popupBlocked;
   }
 
-  let agentSpeakerPath = $derived(message.role === 'assistant' && agentPath && agentPath.length > 0 ? agentPath : null);
+  const agentSpeakerPath = $derived(!hideSpeaker && agentPath?.length ? agentPath : null);
   const author = $derived(message.role === 'user' && 'username' in message ? message.username : undefined);
   const userSpeakerName = $derived(showUsernames ? author : undefined);
 
@@ -244,7 +236,7 @@
   // redo callback. Standalone Message instances retain their copy/TTS menu.
   let navigationConfigured = $derived(Boolean(entryId && (store || onRedo) && sessionId));
   let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly);
-  let hasAssistantMenu = $derived(message.role === 'assistant' && !streaming && (textContent.length > 0 || showNavigationMenu));
+  const hasAssistantMenu = $derived(!hideSpeaker && !streaming && (textContent.length > 0 || showNavigationMenu));
 
   function getUserText(msg: PimoteAgentMessage | StreamingMessage): string {
     return msg.content
@@ -432,84 +424,13 @@
     </div>
   </div>
 {:else if message.role === 'assistant'}
-  {#snippet assistantActions()}
-    {#if hasAssistantMenu && !hideSpeaker}
-      <div class="assistant-actions">
-        <button
-          bind:this={actionsButton}
-          type="button"
-          class="actions-trigger"
-          aria-label="Assistant message actions"
-          aria-expanded={actionsOpen}
-          title="Message actions"
-          onclick={() => {
-            popupBlocked = false;
-            actionsOpen = !actionsOpen;
-          }}
-        >
-          <Ellipsis size={17} />
-        </button>
-        {#if actionsOpen || compactionOpen}
-          <MessageActionMenu
-            open={actionsOpen}
-            bind:compactionOpen
-            entryId={entryId ?? ''}
-            {sessionId}
-            {abandonedBranchCount}
-            readOnly={!showNavigationMenu}
-            {historyBusy}
-            forkBusy={forkBusy || message.content.some((block) => block.type === 'tool_call' && toolExecution(block.toolCallId)?.status !== 'completed')}
-            {store}
-            {onRedo}
-            {onFork}
-            onClose={() => (actionsOpen = false)}
-            copyText={textContent || undefined}
-            ttsText={textContent || undefined}
-            onPopOut={textContent.trim() && typeof BroadcastChannel !== 'undefined' ? popOut : undefined}
-            {messageKey}
-          />
-        {/if}
+  <div class="message assistant-message">
+    {#if abortedIsEmpty}
+      <div class="text-muted-foreground flex items-center gap-2 text-xs italic">
+        <CircleSlash size={12} />
+        <span>interrupted</span>
       </div>
-      {#if actionsOpen && popupBlocked}
-        <p class="text-muted-foreground text-right text-xs" role="alert">Allow pop-ups for this site, then try again.</p>
-      {/if}
-    {/if}
-  {/snippet}
-  {#if abortedIsEmpty}
-    <!-- Empty aborted turn — compact "interrupted" indicator instead of a blank assistant bubble. -->
-    <div class="message aborted-indicator text-muted-foreground flex items-center gap-2 px-2 py-1 text-xs italic">
-      <CircleSlash size={12} />
-      <span>interrupted</span>
-      {#if assistantRowUsage}
-        <div class="aborted-cost not-italic">
-          <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Interrupted assistant response" />
-        </div>
-      {/if}
-      {@render assistantActions()}
-    </div>
-  {:else}
-    <div class="message assistant-message {isAbortedAssistant ? 'aborted' : ''} {assistantError ? 'errored' : ''}">
-      {#if assistantRowUsage || !hideSpeaker}
-        <div class="assistant-meta">
-          {#if assistantRowUsage}
-            <div class="assistant-cost">
-              <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Assistant response" />
-            </div>
-          {/if}
-          {#if !hideSpeaker}
-            {#if agentSpeakerPath}
-              <div class="speaker-col speaker-assistant">
-                <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
-              </div>
-            {:else}
-              <div class="message-icon assistant-icon"><Bot size={16} /></div>
-            {/if}
-          {/if}
-          {#if boardPost}
-            <span class="board-destination"><MessageSquare size={14} aria-hidden="true" />{boardPostLabel(boardPost)}</span>
-          {/if}
-        </div>
-      {/if}
+    {:else}
       <div class="message-body">
         {#if assistantError}
           <div class="assistant-error">
@@ -528,7 +449,6 @@
           {#if block.type === 'tool_call' && block.presentation && hasSubagentRenderer(block.presentation)}
             <SubagentContent
               presentation={block.presentation}
-              boardLabelInHeader={!!boardPost}
               rootSessionId={subagentRootSessionId}
               durationMs={toolExecution(block.toolCallId)?.durationMs}
               {readOnly}
@@ -569,9 +489,66 @@
           </div>
         {/if}
       </div>
-      {@render assistantActions()}
-    </div>
-  {/if}
+    {/if}
+    {#if hasAssistantMenu || assistantRowUsage || agentSpeakerPath}
+      <div class="assistant-actions">
+        {#if agentSpeakerPath}
+          <span class="text-muted-foreground truncate text-xs"><AgentChip appearance="mention" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} /></span>
+        {/if}
+        {#if hasAssistantMenu}
+          <div class="assistant-menu">
+            <button
+              bind:this={actionsButton}
+              type="button"
+              class="actions-trigger"
+              aria-label="Assistant message actions"
+              aria-expanded={actionsOpen}
+              title="Message actions"
+              onclick={() => {
+                popupBlocked = false;
+                actionsOpen = !actionsOpen;
+              }}
+            >
+              <Ellipsis size={17} />
+            </button>
+            {#if actionsOpen || compactionOpen}
+              <MessageActionMenu
+                open={actionsOpen}
+                bind:compactionOpen
+                entryId={entryId ?? ''}
+                {sessionId}
+                {abandonedBranchCount}
+                readOnly={!showNavigationMenu}
+                {historyBusy}
+                forkBusy={forkBusy || message.content.some((block) => block.type === 'tool_call' && toolExecution(block.toolCallId)?.status !== 'completed')}
+                {store}
+                {onRedo}
+                {onFork}
+                onClose={() => (actionsOpen = false)}
+                copyText={textContent || undefined}
+                ttsText={textContent || undefined}
+                onPopOut={textContent.trim() && typeof BroadcastChannel !== 'undefined' ? popOut : undefined}
+                {messageKey}
+              />
+            {/if}
+          </div>
+        {/if}
+        {#if assistantRowUsage}
+          <div class="assistant-cost">
+            <CostBreakdownPopover
+              totalCostUsd={assistantRowUsage.totalCostUsd}
+              breakdown={assistantRowUsage.breakdown}
+              contextLabel={abortedIsEmpty ? 'Interrupted assistant response' : 'Assistant response'}
+              align="end"
+            />
+          </div>
+        {/if}
+      </div>
+      {#if actionsOpen && popupBlocked}
+        <p class="text-muted-foreground text-right text-xs" role="alert">Allow pop-ups for this site, then try again.</p>
+      {/if}
+    {/if}
+  </div>
 {:else if message.role === 'bashExecution'}
   <BashExecution execution={message as FinalBashExecutionMessage} />
 {:else if message.role === 'custom'}
@@ -684,7 +661,6 @@
 {/if}
 
 <style>
-  /* One column at every width: the speaker row sits above the content. */
   .message {
     --transcript-indent: 20px;
     display: flex;
@@ -751,49 +727,32 @@
     gap: 6px;
   }
 
-  .assistant-meta {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .assistant-cost {
-    order: 1;
-    flex-shrink: 0;
-  }
-
-  .board-destination {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    order: 2;
-    margin-inline-start: 6px;
-    color: color-mix(in srgb, var(--foreground) 68%, transparent);
-    font-size: 0.75rem;
-  }
-
-  .aborted-cost {
-    margin-left: auto;
-  }
-
-  .assistant-icon {
-    background: var(--secondary);
-    color: var(--foreground);
-  }
-
-  .assistant-message.errored .assistant-icon {
-    background: color-mix(in oklch, var(--error-accent) 50%, black);
-    color: var(--error-avatar-fg);
+  .assistant-message {
+    padding-block: 2px;
+    gap: 0;
   }
 
   .assistant-actions {
     display: flex;
-    flex-direction: row-reverse;
     align-items: center;
     align-self: flex-end;
     max-width: 100%;
-    margin-block: -3px -8px;
     gap: 4px;
+  }
+
+  .assistant-menu {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .assistant-cost {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: 28px;
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -807,7 +766,7 @@
     place-items: center;
     flex: none;
     width: 34px;
-    height: 30px;
+    height: 28px;
     border-radius: 0.4rem;
     cursor: pointer;
     color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
@@ -828,8 +787,6 @@
     }
   }
 
-  /* A speaker chip stands in for the round avatar when the row names its
-   * speaker: the child agent on a subagent turn, the user when named. */
   .speaker-col {
     min-width: 0;
     max-width: 100%;
@@ -838,16 +795,6 @@
   .speaker-user {
     --speaker-bg: var(--avatar-bg);
     --speaker-fg: var(--avatar-fg);
-  }
-
-  .speaker-assistant {
-    --speaker-bg: var(--secondary);
-    --speaker-fg: var(--foreground);
-  }
-
-  .assistant-message.errored .speaker-assistant {
-    --speaker-bg: color-mix(in oklch, var(--error-accent) 50%, black);
-    --speaker-fg: var(--error-avatar-fg);
   }
 
   .speaker-chip-button {

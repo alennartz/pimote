@@ -310,14 +310,12 @@ describe('subagent cards on tool calls', () => {
     expect(card(bareTarget, 'delegation').querySelector('.subagent-failure-note')?.textContent).toContain('failed without an error message');
   });
 
-  it('names the child agent in the assistant avatar slot', async () => {
+  it('keeps the child name in the message footer', async () => {
     const { target } = await renderToolCard(presentation({ operation: 'board_read', parameters: {}, result: { posts: [] } }), {
       rootSessionId: 'root-session',
       agentPath: ['team', 'worker'],
     });
-    const chips = [...target.querySelectorAll<HTMLElement>('[data-agent-leading="bot"]')];
-    expect(chips).toHaveLength(1);
-    expect(chips[0].dataset.agentPath).toBe('team/worker');
+    expect(target.querySelector('[data-agent-path="team/worker"]')?.textContent).toContain('worker');
   });
 
   it('keeps a settled card folded when a presentation update replaces its block', async () => {
