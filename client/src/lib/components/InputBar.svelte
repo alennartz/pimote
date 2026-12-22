@@ -12,6 +12,8 @@
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { compactSession, doneRevision } from './rotation-view.js';
+  import SessionReferences from './SessionReferences.svelte';
+  import { projectReferences } from '#lib/session-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
   import { extractFileRefPrefix, resolveFileRefSelection } from '#lib/file-ref-prefix.js';
@@ -38,6 +40,9 @@
 
   let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
   let inputText = $state('');
+  const editor = $derived(projectReferences(inputText));
+  let mirror: HTMLDivElement | undefined = $state();
+  let sessionQuery = $state('');
   let chips = $state.raw<ReplyChip[]>([]);
   let recalledFiles = $state.raw<FileAttachment[]>([]);
   const draftMessage = $derived(withAttachments(encodeReply(chips, inputText), recalledFiles));
@@ -89,7 +94,7 @@
 
   // Autocomplete state
   let autocompleteVisible = $state(false);
-  let autocompleteMode: 'command' | 'args' | 'fileRefs' = $state('command');
+  let autocompleteMode: 'command' | 'args' | 'fileRefs' | 'sessions' = $state('command');
   let selectedCommand: CommandInfo | null = $state(null);
   let fileRefPrefix: string | null = $state(null);
 
@@ -189,6 +194,7 @@
 
   const autocompleteQuery = $derived.by(() => {
     if (!autocompleteVisible) return '';
+    if (autocompleteMode === 'sessions') return sessionQuery;
     if (autocompleteMode === 'fileRefs') return fileRefPrefix ?? '';
     const text = inputText;
     if (!text.startsWith('/')) return '';
@@ -321,6 +327,44 @@
     return images.map((image) => (image.startsWith('data:') ? uploaded[index++] : image));
   }
 
+  function copyReferences(e: ClipboardEvent) {
+    const field = messageTextareaEl;
+    if (!field || !editor.hasReferences || !e.clipboardData) return;
+    const { selectionStart: start, selectionEnd: end } = field;
+    if (start === end) return;
+    e.clipboardData.setData('text/plain', editor.slice(start, end));
+    e.preventDefault();
+    if (e.type === 'cut') {
+      field.setRangeText('', start, end, 'start');
+      editMessage(field);
+    }
+  }
+
+  function deleteReference(event: InputEvent & { currentTarget: HTMLTextAreaElement }) {
+    if (!editor.hasReferences || event.isComposing || !event.cancelable) return;
+    const field = event.currentTarget;
+    if (field.selectionStart !== field.selectionEnd) return;
+    const backward = event.inputType === 'deleteContentBackward';
+    if (!backward && event.inputType !== 'deleteContentForward') return;
+    const part = editor.parts.find((p) => p.id && p.start + (backward ? p.text.length : 0) === field.selectionStart);
+    if (!part) return;
+    event.preventDefault();
+    field.setRangeText('', part.start, part.start + part.text.length, 'start');
+    editMessage(field);
+  }
+
+  function editMessage(field: HTMLTextAreaElement, event?: Event) {
+    const caret = field.selectionStart;
+    const value = field.value;
+    inputText = editor.edit(value, caret);
+    if (editor.text !== value) {
+      const position = caret + editor.text.length - value.length;
+      field.value = editor.text;
+      field.setSelectionRange(position, position);
+    }
+    handleInput(event);
+  }
+
   function handlePaste(e: ClipboardEvent) {
     if (textareaEl) files?.paste(e, textareaEl);
   }
@@ -355,7 +399,15 @@
 
     // `@`-file-path completion takes priority and works mid-line, so it is
     // checked before the slash gate and is cursor-relative.
-    const textBeforeCursor = inputText.slice(0, textareaEl.selectionStart);
+    const textBeforeCursor = isBangCommand ? inputText.slice(0, textareaEl.selectionStart) : editor.slice(0, textareaEl.selectionStart);
+    const session = !isBangCommand && /(?:^|\s)#([\p{L}\p{N}_~-]*)$/u.exec(textBeforeCursor);
+    if (session) {
+      autocompleteVisible = true;
+      autocompleteMode = 'sessions';
+      sessionQuery = session[1];
+      selectedCommand = null;
+      return;
+    }
     const at = extractFileRefPrefix(textBeforeCursor);
     if (at !== null) {
       autocompleteVisible = true;
@@ -752,14 +804,21 @@
           textareaEl.selectionStart = textareaEl.selectionEnd = cursorPos;
         }
       });
-    } else if (autocompleteMode === 'fileRefs') {
-      // FileRefs mode — replace the @-token immediately before the cursor
-      const cursor = textareaEl?.selectionStart ?? inputText.length;
-      const tokenStart = cursor - (fileRefPrefix?.length ?? 0);
+    } else if (autocompleteMode === 'fileRefs' || autocompleteMode === 'sessions') {
+      const session = autocompleteMode === 'sessions';
+      const cursor = textareaEl?.selectionStart ?? editor.text.length;
+      const tokenStart = cursor - (session ? sessionQuery.length + 1 : (fileRefPrefix?.length ?? 0));
+      if (session && editor.text.slice(tokenStart, cursor) !== '#' + sessionQuery) {
+        handleAutocompleteDismiss();
+        return;
+      }
       const value = item.value ?? item.name;
-      const selection = resolveFileRefSelection(value);
-      inputText = inputText.slice(0, tokenStart) + selection.insertedText + inputText.slice(cursor);
-      const cursorPos = tokenStart + selection.insertedText.length;
+      const selection = session
+        ? { insertedText: value + (/^[\s.,;:!?]/.test(editor.text.slice(cursor)) ? '' : ' '), isDirectory: false, nextPrefix: null }
+        : resolveFileRefSelection(value);
+      const slice = isBangCommand ? inputText.slice.bind(inputText) : editor.slice;
+      inputText = slice(0, tokenStart) + selection.insertedText + slice(cursor);
+      const cursorPos = tokenStart + (session ? projectReferences(selection.insertedText).text.length : selection.insertedText.length);
       if (selection.isDirectory) {
         // Directory — keep the menu open so the user can drill in
         autocompleteVisible = true;
@@ -771,6 +830,7 @@
       tick().then(() => {
         if (textareaEl) {
           textareaEl.selectionStart = textareaEl.selectionEnd = cursorPos;
+          autoResize();
         }
       });
     } else {
@@ -778,7 +838,7 @@
       const commandName = selectedCommand?.name ?? '';
       const prefix = '/' + commandName + ' ';
       const cursor = textareaEl?.selectionStart ?? inputText.length;
-      const rest = cursor < inputText.length ? inputText.slice(cursor) : '';
+      const rest = editor.slice(cursor);
       const argValue = item.value ?? item.name;
       inputText = prefix + argValue + rest;
       const cursorPos = prefix.length + argValue.length;
@@ -804,9 +864,9 @@
     if (!textareaEl) return;
     const start = textareaEl.selectionStart ?? inputText.length;
     const end = textareaEl.selectionEnd ?? start;
-    const after = inputText.slice(end);
+    const after = editor.slice(end);
     const needsSpace = start === 0 && after.length > 0 && after[0] !== ' ';
-    inputText = inputText.slice(0, start) + '/' + (needsSpace ? ' ' : '') + after;
+    inputText = editor.slice(0, start) + '/' + (needsSpace ? ' ' : '') + after;
     const cursorPos = start + 1;
     handleInput();
     autoResize();
@@ -850,8 +910,8 @@
     const command = token.startsWith('/');
     const start = command ? 0 : textareaEl.selectionStart;
     const end = command ? (inputText.match(/^\/\S*/)?.[0].length ?? 0) : textareaEl.selectionEnd;
-    const before = inputText.slice(0, start);
-    const after = inputText.slice(end);
+    const before = editor.slice(0, start);
+    const after = editor.slice(end);
     const insertion = (before && !/\s$/.test(before) ? ' ' : '') + token + (/^\s/.test(after) ? '' : ' ');
     inputText = before + insertion + after;
     selectedCommand = command ? (commandItems.find((item) => item.name === token.slice(1)) ?? null) : null;
@@ -1000,7 +1060,7 @@
     // the stashed draft (or empty) — and leaves history mode. Caret elsewhere
     // keeps the native jump to line end. Mod+End sticks the transcript to the
     // bottom globally.
-    if (e.key === 'End' && historyStash !== null && textareaEl && textareaEl.selectionStart === inputText.length) {
+    if (e.key === 'End' && historyStash !== null && textareaEl && textareaEl.selectionStart === textareaEl.value.length) {
       restoreHistoryStash();
       e.preventDefault();
       return;
@@ -1155,26 +1215,41 @@
         </div>
       {/if}
 
-      <textarea
-        bind:this={messageTextareaEl}
-        bind:value={inputText}
-        id={isBangCommand ? undefined : 'session-composer'}
-        oninput={handleInput}
-        onkeydown={handleKeydown}
-        onclick={updateAutocomplete}
-        onpaste={handlePaste}
-        disabled={noSession}
-        tabindex={isBangCommand ? -1 : 0}
-        aria-hidden={isBangCommand}
-        rows={1}
-        {placeholder}
-        autocapitalize="sentences"
-        spellcheck={!isMobileViewport()}
-        aria-label="Message"
-        class="{textareaClass}
+      <div class:relative={!isBangCommand}>
+        {#if editor.hasReferences && !isBangCommand}
+          <div
+            bind:this={mirror}
+            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent!"
+          >
+            <SessionReferences projection={editor} />
+          </div>
+        {/if}
+        <textarea
+          bind:this={messageTextareaEl}
+          value={editor.text}
+          id={isBangCommand ? undefined : 'session-composer'}
+          onbeforeinput={deleteReference}
+          oncopy={copyReferences}
+          oncut={copyReferences}
+          onscroll={(event) => {
+            if (mirror) mirror.scrollTop = event.currentTarget.scrollTop;
+          }}
+          oninput={(event) => editMessage(event.currentTarget, event)}
+          onkeydown={handleKeydown}
+          onclick={updateAutocomplete}
+          onpaste={handlePaste}
+          disabled={noSession}
+          tabindex={isBangCommand ? -1 : 0}
+          aria-hidden={isBangCommand}
+          rows={1}
+          {placeholder}
+          autocapitalize="sentences"
+          spellcheck={!isMobileViewport()}
+          aria-label="Message"
+          class="{textareaClass}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
-
+      </div>
       <textarea
         bind:this={bashTextareaEl}
         bind:value={inputText}

@@ -21,6 +21,17 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+it.each(['user', 'assistant'] as const)('links inline session references in %s messages', async (role) => {
+  const target = document.createElement('div');
+  document.body.append(target);
+  const message: PimoteAgentMessage = { role, content: [{ type: 'text', text: 'Ask [#Auth migration](session:office~abc-123).' }] };
+  const component = mount(Message, { target, props: { message } });
+  destroy = () => unmount(component);
+  await tick();
+  expect(target.querySelector('a[href="/sessions/office~abc-123"]')?.textContent).toBe('#Auth migration');
+  expect(target.textContent).not.toContain('office~abc-123');
+});
+
 describe('custom messages', () => {
   it('links an incoming session message to its sender and copies the ID from the context menu', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);

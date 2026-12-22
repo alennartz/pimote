@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SessionReferences from './SessionReferences.svelte';
+  import { projectReferences } from '#lib/session-reference.js';
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
   import { isEmbeddedVisual } from '@pimote/shared';
   import type { ReplyChip } from '#lib/rich/interactive/replies.js';
@@ -361,7 +363,7 @@
       {#if userReply?.chips.length}
         <div class="user-body">
           <ReplyChips chips={userReply.chips} />
-          {#if userText}<div class="user-text">{userText}</div>{/if}
+          {#if userText}<div class="user-text"><SessionReferences projection={projectReferences(userText)} /></div>{/if}
         </div>
       {:else if skillBlock}
         <!-- Skill-expanded user message: collapsible skill block + optional user text -->
@@ -389,12 +391,12 @@
         </div>
         {#if skillBlock.after}
           <div class="user-body skill-after">
-            <div class="user-text">{skillBlock.after}</div>
+            <div class="user-text"><SessionReferences projection={projectReferences(skillBlock.after)} /></div>
           </div>
         {/if}
       {:else if browserFeedback}
         <div class="user-body">
-          <div class="user-text">{browserFeedback.message}</div>
+          <div class="user-text"><SessionReferences projection={projectReferences(browserFeedback.message)} /></div>
           <details class="text-muted-foreground mt-2 text-xs">
             <summary class="cursor-pointer">Browser context</summary>
             <div class="mt-1 font-mono wrap-anywhere whitespace-pre-wrap">{browserFeedback.context}</div>
@@ -402,7 +404,7 @@
         </div>
       {:else if userText}
         <div class="user-body">
-          <div class="user-text">{userText}</div>
+          <div class="user-text"><SessionReferences projection={projectReferences(userText)} /></div>
         </div>
       {/if}
       {#if attached?.files.length}

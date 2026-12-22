@@ -330,6 +330,47 @@ describe('desktop composer controls', () => {
 });
 
 describe('composer autocomplete keyboard behavior', () => {
+  it('keeps the selected session ID through edits, copying and delivery', async () => {
+    setupSession('office~abc-123');
+    sessionRegistry.sessions['office~abc-123'].sessionName = 'Auth migration';
+    setupSession();
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
+    const target = await render();
+    const field = await enter(target, 'Ask #amig');
+    expect(keydown(field, 'Enter').defaultPrevented).toBe(true);
+    await settle();
+    expect(field.value).toBe('Ask #Auth migration ');
+    expect(target.querySelector('a[href="/sessions/office~abc-123"]')?.textContent).toBe('#Auth migration');
+    await enter(target, field.value + 'about login');
+    sessionRegistry.switchTo('office~abc-123');
+    await settle();
+    sessionRegistry.sessions['office~abc-123'].sessionName = 'Login';
+    sessionRegistry.switchTo('s1');
+    await settle();
+    expect(field.value).toBe('Ask #Auth migration about login');
+    field.select();
+    const copy = new Event('copy', { bubbles: true, cancelable: true });
+    const setData = vi.fn();
+    Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+    field.dispatchEvent(copy);
+    const message = 'Ask [#Auth migration](session:office~abc-123) about login';
+    expect(setData).toHaveBeenCalledWith('text/plain', message);
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message })));
+  });
+
+  it('pastes two identically named references and removes only the first destination', async () => {
+    setupSession();
+    const target = await render();
+    const field = await enter(target, 'Ask [#Review](session:one) and [#Review](session:two)');
+    expect(field.value).toBe('Ask #Review and #Review');
+    field.setSelectionRange(11, 11);
+    field.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }));
+    await settle();
+    expect(field.value).toBe('Ask  and #Review');
+    expect(sessionRegistry.viewed?.draftText).toBe('Ask  and [#Review](session:two)');
+  });
+
   it('closes an empty draft on Escape but ignores composition and held keys', async () => {
     const { rotation } = await import('#lib/stores/rotation.svelte.js');
     const close = vi.spyOn(rotation, 'close').mockImplementation(() => {});

@@ -1,9 +1,13 @@
 <script lang="ts">
-  import type { CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { LauncherSessionHit, CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import Folder from '@lucide/svelte/icons/folder';
   import Slash from '@lucide/svelte/icons/slash';
+  import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
+  import { shortSessionId } from '#lib/session-summary.js';
+  import { sessionReference } from '#lib/session-reference.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
@@ -11,7 +15,7 @@
     items: CommandInfo[];
     query: string;
     visible: boolean;
-    mode: 'command' | 'args' | 'fileRefs';
+    mode: 'command' | 'args' | 'fileRefs' | 'sessions';
     sessionId: string;
     commandName: string;
     onselect: (item: { name: string; value?: string; label?: string; description?: string }) => void;
@@ -25,6 +29,28 @@
     if (mode !== 'command') return [];
     if (pickerId) return fuzzyFilter(items, query, (item) => `${item.name} ${item.description ?? ''}`);
     return fuzzyFilter(items, query, (item) => item.name).slice(0, 10);
+  });
+
+  let matches = $state<LauncherSessionHit[]>([]);
+  let searchingSessions = $state(false);
+  $effect(() => {
+    matches = [];
+    const search = mode === 'sessions' && visible;
+    searchingSessions = search;
+    if (!search) return;
+    const term = query;
+    const signal = getAbortSignal();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await createWsLauncherTransport().search({ scope: 'sessions', query: term, limit: 10 });
+        if (!signal.aborted) matches = result.sessions;
+      } catch {
+        // Open sessions remain searchable offline.
+      } finally {
+        if (!signal.aborted) searchingSessions = false;
+      }
+    }, 120);
+    return () => clearTimeout(timer);
   });
 
   let serverItems: AutocompleteResponseItem[] = $state([]);
@@ -71,6 +97,41 @@
   });
 
   let displayItems = $derived.by(() => {
+    if (mode === 'sessions') {
+      if (!visible) return [];
+      const path = sessionRegistry.sessions[sessionId]?.workspacePath;
+      const recent = new Map(rotation.snapshot.rows.map((row) => [row.sessionId, row.since]));
+      const active = sessionRegistry.activeSessions
+        .filter((s) => s.sessionId !== sessionId)
+        .map((s) => ({
+          id: s.sessionId,
+          name: s.sessionName?.trim() || 'Session ' + shortSessionId(s.sessionId),
+          workspace: s.workspaceName,
+          local: s.workspacePath === path,
+          since: recent.get(s.sessionId) ?? 0,
+        }));
+      const closed = matches
+        .filter((s) => !s.archived && !s.taskArchived && s.sessionId !== sessionId && !sessionRegistry.isActiveSession(s.sessionId))
+        .map((s) => ({
+          id: s.sessionId,
+          name: s.name?.trim() || 'Session ' + shortSessionId(s.sessionId),
+          workspace: s.workspaceName,
+          local: s.workspacePath === path,
+          since: s.modified,
+        }));
+      // Late search results must not move the open session under the cursor.
+      const ranked = (sessions: typeof active) =>
+        fuzzyFilter(
+          sessions.sort((a, b) => Number(b.local) - Number(a.local) || b.since - a.since),
+          query,
+          (s) => s.name,
+        );
+      return [...ranked(active), ...ranked(closed)].slice(0, 10).map((s) => ({
+        name: '#' + s.name,
+        value: sessionReference(s.name, s.id),
+        description: s.workspace + ' · ' + shortSessionId(s.id),
+      }));
+    }
     if (mode === 'command') {
       return filteredCommands.map((c) => ({
         name: c.name,
@@ -87,7 +148,12 @@
 
   let highlightIndex = $state(0);
   $effect(() => {
-    displayItems;
+    if (mode === 'sessions') {
+      query;
+      visible;
+    } else {
+      displayItems;
+    }
     highlightIndex = 0;
   });
 
@@ -113,13 +179,13 @@
 
   export function accept(): boolean {
     const item = displayItems[highlightIndex];
-    if (!item) return false;
+    if (!item) return mode === 'sessions' && searchingSessions;
     onselect(item);
     return true;
   }
 
   export function dismiss(): boolean {
-    const wasVisible = visible && displayItems.length > 0;
+    const wasVisible = visible && (mode === 'sessions' || displayItems.length > 0);
     ondismiss?.();
     return wasVisible;
   }
@@ -164,6 +230,10 @@
   {#if !displayItems.length}
     <p role="status" class="text-foreground/80 px-2.5 py-4">{loading && mode === 'fileRefs' ? 'Searching…' : 'No matches'}</p>
   {/if}
+{:else if visible && mode === 'sessions' && !displayItems.length}
+  <div role="status" class="bg-popover text-muted-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 rounded-lg border px-3 py-2 text-sm shadow-md">
+    {searchingSessions ? 'Searching sessions…' : 'No matching sessions'}
+  </div>
 {:else if visible && displayItems.length > 0}
   <div
     class="bg-popover text-popover-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 max-h-64 overflow-y-auto rounded-lg border shadow-md md:max-h-[min(16rem,var(--completion-space,16rem))]"
@@ -178,7 +248,7 @@
           accept();
         }}
       >
-        <span class="shrink-0 font-medium">{item.name}</span>
+        <span class="max-w-2/3 truncate font-medium">{item.name}</span>
         {#if item.description}
           <span class="text-muted-foreground truncate text-xs">{item.description}</span>
         {/if}

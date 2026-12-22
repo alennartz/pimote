@@ -1,3 +1,5 @@
+import { resolve } from '$app/paths';
+
 /**
  * Custom streaming-markdown renderer with code highlighting.
  *
@@ -221,6 +223,13 @@ export function createRenderer(
         value = '/api/images/file?' + new URLSearchParams({ url: value.trim() });
       }
       const node = data.nodes[data.index];
+      if (type === Attr.Href && /^session:[\w~-]+$/.test(value) && node.textContent?.startsWith('#')) {
+        const id = value.slice('session:'.length);
+        node.setAttribute('href', resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(id) }));
+        node.setAttribute('title', id);
+        node.classList.add('rounded', 'bg-(--link)/15');
+        return;
+      }
       if (type === Attr.Href && openFile) {
         const path = linkedFilePath(value.trim(), cwd);
         if (path) {

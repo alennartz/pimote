@@ -231,6 +231,8 @@ Your messages sit on the right; teammates and the agent appear on the left. Sele
 
 On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
 
+**Reference another session.** Type `#` at the start of a word and search by session name. Choose a result with ↑/↓ and Enter or Tab, or press Escape to keep typing. The label opens the session. The agent receives the full session ID alongside the name, so you can ask it to coordinate with that session. Inserting a reference doesn't notify anyone.
+
 **Attach files** selects one or more files from your device. You can also drag files onto the composer or paste them. On phones that support sharing to installed web apps, choose **Share → Pimote** and open the session you want to send them to. Check the draft before sending.
 
 Pasting more than 4,000 characters or 50 lines into a message creates a `pasted.txt` attachment. Select its name to preview it or **Paste inline** to put the text in the message instead. Small pastes and pastes into a command stay inline.
