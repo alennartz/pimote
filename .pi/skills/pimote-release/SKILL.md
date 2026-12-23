@@ -94,7 +94,7 @@ npm run test:versions && npm run build --workspace=@pimote/sdk && npm run test -
 
 ## Land the release
 
-Commit any version changes on a task branch and follow the [merge policy](../../../CONTRIBUTING.md). A version bump requires a PR just like any other change. Merge only when authorized. Wait for the PR to land before tagging.
+Commit any version changes on a task branch and follow the [GitHub workflow](../../../AGENTS.md#github-workflow). A version bump requires a PR just like any other change. Merge only when authorized. Wait for the PR to land before tagging.
 
 Fetch `origin/main` and identify the **squash commit** on it, not the PR head. Verify the selected commit is on main and contains the requested version in both the root and SDK manifests. If the tree changed since validation, validate the merged tree again.
 
