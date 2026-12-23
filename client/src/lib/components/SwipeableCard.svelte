@@ -51,9 +51,8 @@
     children: Snippet;
   }
 
-  // NOTE: children are rendered on top of the trays, so they must paint an
-  // opaque, full-width surface (e.g. `bg-card w-full`) or the trays will show
-  // through when the card is at rest.
+  // Below the desktop breakpoint, children must paint an opaque, full-width
+  // surface to cover the swipe trays at rest.
 
   let { actionLeft, actionRight, contextMenu = true, children }: Props = $props();
 
@@ -314,7 +313,7 @@
   <div bind:this={cellEl} class="relative overflow-hidden" out:slide={{ duration: 150 }}>
     {#if actionLeft}
       <div
-        class="bg-destructive absolute inset-y-0 right-0 flex w-[80px] items-stretch justify-center rounded-r-xl"
+        class="bg-destructive absolute inset-y-0 right-0 flex w-[80px] items-stretch justify-center rounded-r-xl md:hidden"
         style={`background-color: color-mix(in oklab, var(--destructive) ${armedSide === 'left' ? '82%' : '100%'}, black)`}
         aria-hidden={!isOpen || dx >= 0}
       >
@@ -329,7 +328,7 @@
     {/if}
     {#if actionRight}
       <div
-        class="bg-status-connected absolute inset-y-0 left-0 flex w-[80px] items-stretch justify-center rounded-l-xl"
+        class="bg-status-connected absolute inset-y-0 left-0 flex w-[80px] items-stretch justify-center rounded-l-xl md:hidden"
         style={`background-color: color-mix(in oklab, var(--status-connected) ${armedSide === 'right' ? '82%' : '100%'}, black)`}
         aria-hidden={!isOpen || dx <= 0}
       >

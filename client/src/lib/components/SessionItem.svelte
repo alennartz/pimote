@@ -240,12 +240,10 @@
         onAction: swipeArchive,
       }}
     >
-      <div class="bg-background flex w-full items-center gap-0.5">
+      <div class="bg-background hover:bg-accent md:hover:bg-accent flex w-full items-center gap-0.5 md:rounded-lg md:bg-transparent">
         <button
           {...control}
-          class="hover:bg-accent flex min-h-11 min-w-0 flex-1 cursor-pointer items-center rounded-lg py-1.5 text-left select-none {compact
-            ? 'gap-1.5 px-1 text-[13px]'
-            : 'gap-2.5 px-2 text-sm'}"
+          class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center rounded-lg py-1.5 text-left select-none {compact ? 'gap-1.5 px-1 text-[13px]' : 'gap-2.5 px-2 text-sm'}"
           data-home-result
           onclick={openSession}
           {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
@@ -273,7 +271,7 @@
           </span>
         </button>
         <ActionMenu
-          class={compact ? 'size-8 max-md:h-11 max-md:w-9' : undefined}
+          class="hover:bg-transparent {compact ? 'size-8 max-md:h-11 max-md:w-9' : ''}"
           bind:this={rowActions}
           bind:visible={menuVisible}
           label="Options for {displayName()}"
