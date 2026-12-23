@@ -83,10 +83,6 @@
     void editorHost.answer(workspace.key, 'cancel');
   }
 
-  function handleEditorInteractOutside(workspace: EditorWorkspaceRecord): void {
-    if (workspace.status === 'pending' && !workspace.dirty) void editorHost.answer(workspace.key, 'cancel');
-  }
-
   function handleEditorSave(workspace: EditorWorkspaceRecord): void {
     if (workspace.status === 'pending') void editorHost.answer(workspace.key, 'save');
   }
@@ -115,7 +111,6 @@
     bind:value={() => editorHost.getValue(workspace.key) ?? '', (value: string) => editorHost.setValue(workspace.key, value)}
     onminimize={() => editorHost.setMinimized(workspace.key, true)}
     onclose={() => handleEditorClose(workspace)}
-    oninteractoutside={() => handleEditorInteractOutside(workspace)}
     onsave={() => handleEditorSave(workspace)}
   />
 {/each}
