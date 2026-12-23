@@ -22,6 +22,8 @@ const modelRuntime = new Proxy(
     getAllAvailable: async () => [],
     getModels: () => [],
     getAllModels: () => [],
+    getProviders: () => [],
+    dispose: async () => undefined,
     getError: () => undefined,
     hasConfiguredAuth: () => false,
   },
