@@ -4,11 +4,9 @@
   import { voiceCallStore } from '#lib/stores/voice-call-store.js';
   import { Button } from './ui/button/index.js';
 
-  let { variant, dismiss }: { variant: 'home' | 'queue' | 'inline' | 'icon'; dismiss?: () => void } = $props();
+  let { variant, dismiss }: { variant: 'inline' | 'icon'; dismiss?: () => void } = $props();
 
   const styles = {
-    home: 'mx-auto my-3 flex min-h-11 rounded-full border border-status-connected/30 bg-status-connected/10 px-4 hover:bg-status-connected/20 md:min-h-10',
-    queue: 'h-11 w-full justify-start md:h-9',
     inline: 'h-11 flex-1 justify-start',
     icon: 'size-10',
   };

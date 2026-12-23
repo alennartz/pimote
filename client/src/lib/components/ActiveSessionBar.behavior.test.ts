@@ -112,9 +112,11 @@ describe('session rotation', () => {
     const open = Promise.withResolvers<PimoteResponse>();
     vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'open_voice_interpreter' ? open.promise : { id: 'test', success: true }));
 
+    expect(document.querySelector('[aria-label="Call"]')).toBeNull();
     if (isMobile) {
-      expect(document.querySelector('[aria-label="Call"]')).toBeNull();
       await swipe('New session', 0, -50);
+    } else {
+      await render(RotationRail);
     }
     await click('Call');
     expect(document.querySelector('[aria-label="Voice call"]')?.textContent).toContain('Work queue');

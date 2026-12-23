@@ -6,7 +6,6 @@
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import CallInterpreterButton from './CallInterpreterButton.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
 
   let { children }: { children?: Snippet } = $props();
@@ -81,7 +80,6 @@
         <ChatDeliveryButton {disabled} streaming={false} draft={draft.text} attachmentCount={draft.files.items.length} onsubmit={() => void draft.submit()} />
       </div>
     </div>
-    {#if !isMobileViewport()}<CallInterpreterButton variant="home" />{/if}
   </section>
   {#if children}
     <div class="-mx-1 flex min-h-12 flex-[1.4] items-end gap-3 pb-3 has-[nav]:min-h-40">

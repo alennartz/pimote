@@ -101,7 +101,7 @@ A child chat keeps the root’s outputs. Run settings and diagnostics follow the
 
 ## Voice calls
 
-To talk about multiple sessions on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, choose **Call** on Home or in the work queue. You can move between conversations while the call stays connected. On Android, use **Calls**, **Drive**, or the first row in Android Auto.
+To talk about multiple sessions on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, click the phone icon at the top of the left sidebar. You can move between conversations while the call stays connected. On Android, use **Calls**, **Drive**, or the first row in Android Auto.
 
 The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with a fresh view of your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Replies and questions from unparked sessions come through automatically. The interpreter can read recent messages when it needs context, without waking the other agent or following its live transcript. Try:
 
