@@ -1,6 +1,7 @@
 import type { ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { obj, oneOf, str } from '@earendil-works/pi-schema';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
+import type { QueuePeers } from './federation/queue-link.js';
 import type { Dispatch, Reply } from './federation/wire.js';
 import { matchesSessionFile } from './session-file.js';
 import type { PimoteSessionManager } from './session-manager.js';
@@ -32,6 +33,7 @@ export class SessionDelivery {
     {
       recipient: Pick<SessionSurface, 'receiveSessionMessage'>;
       includes: (id: string) => boolean;
+      peers?: QueuePeers;
       signal: AbortSignal;
     }
   >();
@@ -48,10 +50,10 @@ export class SessionDelivery {
   }
 
   /** Private calls can exchange messages with the caller's open roots without becoming public slots. */
-  connectPrivateRoot(root: Root, recipient: Pick<SessionSurface, 'receiveSessionMessage'>, includes: (id: string) => boolean) {
+  connectPrivateRoot(root: Root, recipient: Pick<SessionSurface, 'receiveSessionMessage'>, includes: (id: string) => boolean, peers?: QueuePeers) {
     const id = root.getSessionId();
     const controller = new AbortController();
-    this.privateRecipients.set(id, { recipient, includes, signal: controller.signal });
+    this.privateRecipients.set(id, { recipient, includes, peers, signal: controller.signal });
     return () => {
       controller.abort();
       this.privateRecipients.delete(id);
@@ -66,14 +68,25 @@ export class SessionDelivery {
     const sender = this.sender(root, workspacePath);
     const origin = originOf(target) || this.serverId;
     const sessionId = qualifyId(origin, localSessionId(origin, target));
-    const privateSender = this.privateRecipients.get(root.getSessionId());
-    if (scope === 'queue' && (origin !== this.serverId || !privateSender?.includes(localSessionId(origin, target)))) {
-      throw new Error('Resume the session in the caller’s local work queue before messaging it.');
-    }
     if (sessionId === sender.sessionId) {
       throw new Error('Cannot send a message to your own session.');
     }
-    const data = await this.dispatch(origin, { type: 'sendMessage', sessionId, sender, message });
+    const request = { type: 'sendMessage' as const, sessionId, sender, message };
+    let data: unknown;
+    if (scope === 'server') {
+      data = await this.dispatch(origin, request);
+    } else {
+      const call = this.privateRecipients.get(root.getSessionId());
+      if (!call) {
+        throw new Error('No active interpreter call.');
+      }
+      if (origin === this.serverId) {
+        const id = localSessionId(origin, target);
+        data = this.unwrap(await this.receive(request, () => !call.signal.aborted && call.includes(id)));
+      } else {
+        data = this.unwrap(await call.peers?.request(origin, { type: 'message', sessionId, message }));
+      }
+    }
     if (!data || typeof data !== 'object' || !('outcome' in data) || (data.outcome !== 'started' && data.outcome !== 'queued')) {
       throw new Error('Missing session message acknowledgement');
     }
@@ -90,13 +103,17 @@ export class SessionDelivery {
 
   private async dispatch(origin: string, request: Dispatch) {
     const reply = origin === this.serverId ? await this.receive(request) : await this.remote?.(origin, request);
+    return this.unwrap(reply);
+  }
+
+  private unwrap(reply: Reply | undefined) {
     if (!reply?.success) {
       throw new Error(reply?.error ?? 'Origin server is unavailable');
     }
     return reply.data;
   }
 
-  async receive(request: Dispatch): Promise<Reply> {
+  async receive(request: Dispatch, allowed?: () => boolean): Promise<Reply> {
     const { sender, message } = request;
     if (request.type === 'askManager') {
       if (!this.startManager) {
@@ -109,9 +126,15 @@ export class SessionDelivery {
     const sessions = this.sessions();
     // Keep the archive check, any reopen, and turn admission together with respect to idle reaping and archiving.
     return sessions.withSessionOperation(id, async () => {
+      if (allowed && !allowed()) {
+        return { success: false, error: 'Session unavailable.' };
+      }
       const call = this.privateRecipients.get(id);
       if (call) {
-        if (!call.includes(localSessionId(this.serverId, sender.sessionId))) {
+        const origin = originOf(sender.sessionId);
+        const remote = origin && origin !== this.serverId;
+        const member = remote ? await call.peers?.request(origin, { type: 'member', sessionId: sender.sessionId }) : undefined;
+        if (remote ? !member?.success || member.data !== true : !call.includes(localSessionId(this.serverId, sender.sessionId))) {
           return { success: false, error: 'Session unavailable.' };
         }
         const outcome = await call.recipient.receiveSessionMessage(sender, message, call.signal);
@@ -128,6 +151,9 @@ export class SessionDelivery {
           return { success: false, error: `Session not found: ${request.sessionId}` };
         }
         await this.records?.prepareWorkspace?.(saved.workspacePath);
+        if (allowed && !allowed()) {
+          return { success: false, error: 'Session unavailable.' };
+        }
         const opened = await sessions.openSession(saved.workspacePath, saved.sessionFilePath);
         if (opened !== id) {
           await sessions.closeSession(opened);
@@ -135,7 +161,7 @@ export class SessionDelivery {
         }
       }
       const recipient = sessions.messageRecipient(id);
-      if (!recipient) {
+      if (!recipient || (allowed && !allowed())) {
         return { success: false, error: `Session unavailable: ${request.sessionId}` };
       }
       const outcome = await recipient.receiveSessionMessage(sender, message);
@@ -155,10 +181,10 @@ export function createSessionMessageExtension(root: Root, workspacePath: string,
       promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
       description:
         scope === 'queue'
-          ? 'Sends text to another session in the caller’s local work queue. Returns sessionId and outcome (started or queued), not the reply.'
+          ? 'Sends text to another open session in the caller’s work queue, including federated sessions where messaging is allowed. Returns sessionId and outcome (started or queued), not the reply.'
           : 'Sends text with your session name and ID, resuming a closed session unless archived. Returns sessionId and outcome: started a turn or queued a steering message for the active run. Does not wait for a reply.',
       parameters: toolObject({
-        sessionId: str({ minLength: 1, description: scope === 'queue' ? 'ID of an open root in the caller’s local queue.' : 'ID of another root session, local or federated.' }),
+        sessionId: str({ minLength: 1, description: scope === 'queue' ? 'ID of an open root in the caller’s queue.' : 'ID of another root session, local or federated.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
       }),
       outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued']) }),

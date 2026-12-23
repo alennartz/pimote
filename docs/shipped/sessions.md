@@ -103,12 +103,14 @@ A child chat keeps the root’s outputs. Run settings and diagnostics follow the
 
 Choose **Call Voice Interpreter** on Home or in the work queue to talk about multiple sessions. You can move between conversations while the call stays connected. On Android, use **Calls**, **Drive**, or the first row in Android Auto.
 
-The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with a fresh view of your local work queue. Replies and questions from unparked sessions come through automatically. Try:
+The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with a fresh view of your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Replies and questions from unparked sessions come through automatically. The interpreter can read recent messages when it needs context, without waking the other agent or following its live transcript. Try:
 
 - “What needs my attention?”
 - “Read me the last exchange on the deployment task.”
 - “Choose the second option and tell them to keep the backup.”
 - “Start a new session in the website project and ask it to check the mobile layout.”
+
+You can answer a pending question with a listed choice, a choice with a note, or your own answer. The session’s server checks that the original question is still open. If someone has already resolved it, your answer won’t be applied to a replacement question.
 
 The interpreter sends work to sessions, not local subagents. It can create tasks, manage your queue and accept completed work. Check the scope before confirming an archive: accepting an entire task can remove its checkouts. Hanging up stops the interpreter and its queue subscription, not work already sent to other sessions.
 

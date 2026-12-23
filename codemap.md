@@ -143,9 +143,9 @@ Discovers and curates primary workspaces, manages task checkouts and exposes the
 
 Combines trusted origin servers into one effective context without copying sessions.
 
-**Responsibilities:** authenticated peer links (`transport.ts`) and bidirectional streams (`streams.ts`), directed sharing, independent message routes and failover (`topology.ts`), origin names and observer-local aliases (`config.ts`, `names.ts`), agent dispatch (`control.ts`), Manager access filtering (`manager-privacy.ts`), origin-side user projection, per-tab watches and observer recovery, local and remote command routing (`gateway.ts`), merged workspace windows and rotation, stable public session IDs (`identity.ts`, `frames.ts`, `client-socket.ts`) and transcript projection before chunking, browser and content forwarding (`surfaces.ts`), route diagnostics for Settings
+**Responsibilities:** authenticated peer links (`transport.ts`) and bidirectional streams (`streams.ts`), directed sharing, independent message routes and failover (`topology.ts`), origin names and observer-local aliases (`config.ts`, `names.ts`), agent dispatch (`control.ts`), call-scoped work queue watches, actions and history reads (`queue*.ts`, `../manager/queue-actions.ts`), Manager access filtering (`manager-privacy.ts`), origin-side user projection, per-tab watches and observer recovery, local and remote command routing (`gateway.ts`), merged workspace windows and rotation, stable public session IDs (`identity.ts`, `frames.ts`, `client-socket.ts`) and transcript projection before chunking, browser and content forwarding (`surfaces.ts`), route diagnostics for Settings
 
-**Dependencies:** Server for native handlers and HTTP upgrades, Workspaces and Sessions for local contributions, Protocol for client envelopes. Apps, voice, global settings and provider login stay local. See [federation](docs/shipped/federation.md).
+**Dependencies:** Server for native handlers and HTTP upgrades, Workspaces and Sessions for local contributions, Protocol for client envelopes. Apps, voice audio, global settings and provider login stay local. See [federation](docs/shipped/federation.md).
 
 **Files:**
 
@@ -157,7 +157,7 @@ Adds voice, publishing and content delivery to pi sessions through built-in Pi e
 
 **Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), private per-profile Voice Interpreter runtimes (`voice/interpreter.ts`), direct and hands-free calls (`voice/call-prompt.ts`), utterance steering and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, inline visual snapshots, tool schemas and results, shipped documentation index
 
-**Dependencies:** Sessions for lifecycle, EventBus and JSON storage, Server for HTTP routes and configuration, Protocol for payloads. Clients negotiate WebRTC directly with speechmux via `speechmuxSignalUrl`; the Voice Interpreter uses Workspaces for orchestration tools and Sessions for live queue subscriptions and messaging. `voice/speechmux-client.ts` uses the separate `speechmuxLlmWsUrl`.
+**Dependencies:** Sessions for lifecycle, EventBus and JSON storage, Server for HTTP routes and configuration, Protocol for payloads. Clients negotiate WebRTC directly with speechmux via `speechmuxSignalUrl`; the Voice Interpreter uses Workspaces for orchestration tools, Sessions for live queue subscriptions and messaging, and Federation for remote queue entries. `voice/speechmux-client.ts` uses the separate `speechmuxLlmWsUrl`.
 
 **Files:**
 

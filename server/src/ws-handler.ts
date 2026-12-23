@@ -47,6 +47,7 @@ import { fromClient, projectData } from './federation/frames.js';
 import { projectSnapshotContent } from './federation/session-content.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
+import type { QueueLink, ServeQueue } from './federation/queue-link.js';
 import type { Topology } from './federation/topology.js';
 import type { Gateway } from './federation/gateway.js';
 import type { Federation } from './federation/server.js';
@@ -477,6 +478,7 @@ export interface WsVoiceOrchestrator {
 
 export interface WsServerDependencies {
   topology?: Topology;
+  workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
   rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;

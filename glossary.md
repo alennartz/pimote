@@ -228,7 +228,7 @@ A persisted session marked as archived. Archiving closes its live runtime and ob
 _Avoid_: deleted session
 
 **Voice Interpreter**:
-The persistent switchboard persona that coordinates root sessions for a caller. Each username has a separate conversation outside session rotation, subscribed to its local work queue during a call.
+The persistent switchboard persona that coordinates root sessions for a caller. Each username has a separate conversation outside session rotation, subscribed to the caller’s work queue across connected servers during a call.
 _Avoid_: voice mode, Manager
 
 **Direct call**:

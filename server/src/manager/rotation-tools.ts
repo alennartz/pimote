@@ -133,6 +133,7 @@ export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, '
         obj({
           sessionId,
           name: opt(str()),
+          serverName: opt(str()),
           workspacePath: str(),
           phase,
           since: int(),

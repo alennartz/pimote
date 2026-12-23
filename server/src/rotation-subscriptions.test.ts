@@ -136,7 +136,7 @@ it('delivers to a private interpreter only during its call, including after a qu
   const first = ask(source);
   await subscribe();
   expect(() => subscriptions.subscribe(root, 'Alice')).toThrow();
-  const snapshot = subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
+  const snapshot = await subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
   expect(snapshot).toMatchObject([{ sessionId, questions: [{ requestId: first.requestId }] }]);
   expect(() => subscriptions.subscribe(root, 'Bob')).toThrow();
   expect(() => subscriptions.refreshInterpreter(root, 'Bob')).toThrow();
@@ -144,7 +144,7 @@ it('delivers to a private interpreter only during its call, including after a qu
   await expect(subscriptions.answer(root, 'Alice', elsewhere.session.sessionId, other.requestId, { optionIndex: 0 })).rejects.toThrow();
   await subscriptions.answer(root, 'Alice', sessionId, first.requestId, { optionIndex: 0 });
   await expect(first.response).resolves.toBe('A');
-  expect(subscriptions.refreshInterpreter(root, 'Alice')).toMatchObject([{ sessionId, questions: [] }]);
+  expect(await subscriptions.refreshInterpreter(root, 'Alice')).toMatchObject([{ sessionId, questions: [] }]);
 
   const next = ask(source, 'A new question');
   await sessions.withSessionOperation(root.getSessionId(), async () => {});
@@ -219,20 +219,19 @@ it('answers only live voting requests on open roots and preserves shared votes, 
   const vote = { optionIndex: 1 };
   expect((await answer(requestId, vote)).isError).toBe(true);
   const snapshot = await subscribe();
-  expect(snapshot.structuredContent).toMatchObject({ rows: [{ sessionId, questions: [{ title: 'Choose', options: ['A', 'B'], requestId, allowCustomAnswer: false }] }] });
+  expect(snapshot.structuredContent).toMatchObject({ rows: [{ sessionId, questions: [{ title: 'Choose', options: ['A', 'B'], requestId }] }] });
   const dialog = createExtensionUIBridge(source).confirm('OK?', 'Confirm');
   const ordinary = [...source.sessionState.pendingUiResponses.keys()].at(-1)!;
   for (const rejected of [
     answer(ordinary, vote),
-    answer(requestId, { customAnswer: 'Other' }),
     answer(requestId, { optionIndex: 2 }),
     answer(requestId, vote, { sessionId: 'remote~x' }),
     answer(requestId, vote, { sessionId: manager.session.sessionId }),
   ]) {
     expect((await rejected).isError).toBe(true);
   }
-  expect((await answer(requestId, vote)).structuredContent).toMatchObject({ outcome: 'answered', sessionId, requestId });
-  await expect(response).resolves.toBe('B');
+  expect((await answer(requestId, { customAnswer: 'Other' })).structuredContent).toMatchObject({ outcome: 'answered', sessionId, requestId });
+  await expect(response).resolves.toBe('Other');
   expect((await answer(requestId, vote)).isError).toBe(true);
   respondToSlotUi(source, { type: 'extension_ui_response', requestId: ordinary, confirmed: true }, 'alice', 'Alice');
   await expect(dialog).resolves.toBe(true);

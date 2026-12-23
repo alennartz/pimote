@@ -239,7 +239,7 @@ calls retain the session’s own model, tools and instructions.
 Choose **Call Voice Interpreter** from Home or the work queue to coordinate
 open sessions without interrupting their work. The interpreter is a dedicated
 persona with orchestration tools, not a coding agent. It subscribes to the
-caller’s local work queue during the call. See [Voice calls](docs/shipped/sessions.md#voice-calls).
+caller’s work queue across connected servers during the call. See [Voice calls](docs/shipped/sessions.md#voice-calls).
 
 On first use, Pimote seeds `$XDG_STATE_HOME/pimote/voice-interpreter/AGENTS.md`
 (default `~/.local/state/pimote/voice-interpreter/AGENTS.md`) without replacing

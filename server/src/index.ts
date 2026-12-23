@@ -16,6 +16,7 @@ import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
 import { SessionDelivery } from './session-message.js';
+import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
@@ -733,6 +734,14 @@ export async function main(options: StartOptions = {}) {
   };
   managerContextBinding.bind(managerContext);
 
+  const interpreterTools = (username: string): ManagerToolContext => ({
+    ...managerContext,
+    sessions: {
+      ...managerContext.sessions,
+      openSession: (path, message) => startSession(path, message, username),
+      resumeSession: (id) => resumeSession(id, username),
+    },
+  });
   const interpreters = new VoiceInterpreters({
     root: interpreterRoot,
     config: () => configRuntime.snapshot(),
@@ -740,14 +749,7 @@ export async function main(options: StartOptions = {}) {
     subscriptions,
     delivery,
     hasOpenSession: (username, id) => userProfiles.hasOpenSession(username, id),
-    tools: (username) => ({
-      ...managerContext,
-      sessions: {
-        ...managerContext.sessions,
-        openSession: (path, message) => startSession(path, message, username),
-        resumeSession: (id) => resumeSession(id, username),
-      },
-    }),
+    tools: interpreterTools,
   });
 
   // Build the voice orchestrator before createServer so each WsHandler can be
@@ -816,6 +818,7 @@ export async function main(options: StartOptions = {}) {
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
     topology,
+    workQueue: { serve: serveWorkQueue(subscriptions, interpreterTools, delivery), connect: (link) => subscriptions.connect(link) },
     rotation,
     onSessionDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),

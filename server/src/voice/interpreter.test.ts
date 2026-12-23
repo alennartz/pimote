@@ -1,14 +1,21 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
+import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { parseConfig } from '../config.js';
 import { createExtensionUIBridge } from '../extension-ui-bridge.js';
+import { serverId } from '../federation/config.js';
+import { Control } from '../federation/control.js';
+import { QueueLink } from '../federation/queue-link.js';
+import { serveWorkQueue } from '../federation/queue.js';
+import { Topology } from '../federation/topology.js';
 import { Rotation } from '../rotation.js';
 import { RotationFacts } from '../rotation-facts.js';
 import { RotationSubscriptions } from '../rotation-subscriptions.js';
@@ -20,6 +27,57 @@ import { PimoteSessionManager } from '../session-manager.js';
 import { SessionDelivery } from '../session-message.js';
 import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { VoiceInterpreters } from './interpreter.js';
+
+async function queue(dir: string, id: string, config: ReturnType<typeof parseConfig>, model: Parameters<AgentSession['setModel']>[0]) {
+  const profiles = new UserProfiles(join(dir, 'profiles.json'));
+  const facts = new RotationFacts(join(dir, 'rotation.json'), (id) => rotation.changed(id));
+  const rotation = new Rotation({
+    profiles,
+    facts,
+    tasks: () => [],
+    participants: () => [],
+    emit: (user, event) => {
+      if (event.type === 'rotation_changed') {
+        subscriptions.refresh(user);
+      }
+    },
+    cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
+  });
+  const manager = await PimoteSessionManager.create(config, { notify: async () => {} } as unknown as PushNotificationService, { rotationFacts: facts });
+  const delivery = new SessionDelivery(id, () => manager);
+  const subscriptions = new RotationSubscriptions(id, profiles, rotation, facts, manager, new SessionRecords());
+  const taskPath = join(dir, 'task');
+  const tasks = {
+    primaryFor: (path: string) => (path === taskPath ? dir : undefined),
+    request: async ({ primary, name }: { primary: string; name: string }) => {
+      await mkdir(taskPath);
+      return { task: { id: 'task', primary, path: taskPath, name, state: 'active', createdAt: Date.now(), checkouts: [] } };
+    },
+  };
+  const tools = (user: string) =>
+    ({
+      config,
+      serverId: id,
+      queue: { subscriptions, rotation },
+      sessions: {
+        getAllSessions: () => manager.getAllSessions().map((slot) => ({ sessionId: slot.session.sessionId, name: slot.session.sessionName })),
+        openSession: async (path: string) => (await open(user, path)).session.sessionId,
+      },
+      taskWorkspaces: tasks,
+      taskIndex: vi.fn(),
+      completion: {},
+    }) as unknown as ManagerToolContext;
+  async function open(username: string, workspacePath = dir) {
+    const sessionId = await manager.openSession(workspacePath);
+    const slot = manager.getSession(sessionId)!;
+    await slot.session.setModel(model);
+    slot.session.setSessionName(username + ' queue item');
+    await profiles.link(username, { sessionId, workspacePath });
+    return slot;
+  }
+  profiles.onOpenSessionsChange = () => subscriptions.refresh();
+  return { dir, id, profiles, rotation, manager, delivery, subscriptions, tools, open };
+}
 
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), 'pimote-interpreter-'));
@@ -46,33 +104,8 @@ async function setup() {
       voice: { speechmuxSignalUrl: 'https://signal.test', speechmuxLlmWsUrl: `ws://127.0.0.1:${address.port}` },
     }),
   );
-  const profiles = new UserProfiles(join(dir, 'profiles.json'));
-  const facts = new RotationFacts(join(dir, 'rotation.json'), (id) => rotation.changed(id));
-  const rotation = new Rotation({
-    profiles,
-    facts,
-    tasks: () => [],
-    participants: () => [],
-    emit: (user, event) => {
-      if (event.type === 'rotation_changed') {
-        subscriptions.refresh(user);
-      }
-    },
-    cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
-  });
-  const manager = await PimoteSessionManager.create(config, { notify: async () => {} } as unknown as PushNotificationService, { rotationFacts: facts });
-  const delivery = new SessionDelivery('local', () => manager);
-  const subscriptions = new RotationSubscriptions('local', profiles, rotation, facts, manager, new SessionRecords());
-  const tools = () =>
-    ({ config, serverId: 'local', queue: { subscriptions, rotation }, sessions: {}, taskWorkspaces: {}, taskIndex: vi.fn(), completion: {} }) as unknown as ManagerToolContext;
-  async function open(username: string) {
-    const sessionId = await manager.openSession(dir);
-    const slot = manager.getSession(sessionId)!;
-    await slot.session.setModel(model);
-    slot.session.setSessionName(username + ' queue item');
-    await profiles.link(username, { sessionId, workspacePath: dir });
-    return slot;
-  }
+  const local = await queue(dir, serverId(dir), config, model);
+  const { manager, delivery, subscriptions, tools, open, profiles, rotation } = local;
   const alice = await open('Alice');
   await open('Bob');
   function boot() {
@@ -129,10 +162,10 @@ async function setup() {
     return { sessionId, messages: requests[0].messages, audio, peer: [...speech.clients].at(-1)! };
   }
   return {
+    ...local,
     call,
     alice,
-    delivery,
-    dir,
+    model,
     faux,
     root,
     get voice() {
@@ -145,9 +178,126 @@ async function setup() {
   };
 }
 
-it('passes a spoken request to a queued session and receives its settled response without polling', async () => {
-  const { call, alice, faux } = await setup();
-  const { audio, peer } = await call('Alice', 'Ready');
+async function federate(local: Awaited<ReturnType<typeof setup>>) {
+  const dir = join(local.dir, 'remote');
+  const id = serverId(dir);
+  const remote = await queue(dir, id, parseConfig(JSON.stringify({ roots: [dir], managerRoot: join(dir, 'manager') })), local.model);
+  const listener = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(listener, 'listening');
+  const address = listener.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Expected federation endpoint');
+  }
+  const url = `http://127.0.0.1:${address.port}`;
+  const token = randomUUID();
+  const front = new Topology({ peers: [{ id, token, import: true, name: 'Office laptop' }] }, local.dir);
+  const back = new Topology({ peers: [{ id: local.id, token, url, share: 'local' }], users: { [local.id]: { Alice: 'Laptop' } } }, dir);
+  const home = new Control(
+    front,
+    () => undefined,
+    () => {},
+    (request) => local.delivery.receive(request),
+  );
+  const owner = new Control(
+    back,
+    () => undefined,
+    () => {},
+    (request) => remote.delivery.receive(request),
+    serveWorkQueue(remote.subscriptions, remote.tools, remote.delivery),
+  );
+  local.subscriptions.connect(new QueueLink(front, home));
+  listener.on('connection', (ws) => home.transport.accept(ws));
+  owner.transport.start();
+  onTestFinished(async () => {
+    owner.transport.close();
+    home.transport.close();
+    listener.close();
+    remote.rotation.dispose();
+    await remote.manager.dispose();
+  });
+  await expect.poll(() => front.queueRoute(id)).toEqual([local.id, id]);
+  return remote;
+}
+
+it('uses the mapped peer queue for a call, reads only on request, and answers the exact open question at its origin', async () => {
+  const local = await setup();
+  const remote = await federate(local);
+  const source = await remote.open('Laptop');
+  const hidden = await remote.open('Alice');
+  const privateManager = randomUUID();
+  await remote.profiles.link('Laptop', { sessionId: privateManager, workspacePath: join(remote.dir, 'manager') });
+  const sessionId = `${remote.id}~${source.session.sessionId}`;
+  local.faux.setResponses([fauxAssistantMessage('Finished the comparison.')]);
+  await source.session.prompt('Compare the SQLite migrations.');
+  await source.session.waitForIdle();
+  const { audio, messages, peer, sessionId: interpreter } = await local.call('Alice', 'Ready');
+  const snapshot = JSON.stringify(messages);
+  expect(snapshot).toContain(sessionId);
+  expect(snapshot).toContain('Office laptop');
+  expect(snapshot).toContain('Finished the comparison.');
+  expect(snapshot).not.toContain('SQLite migrations');
+  expect(snapshot).not.toContain(hidden.session.sessionId);
+  expect(snapshot).not.toContain(privateManager);
+  const contexts: Array<string> = [];
+  const capture = (context: TranscriptContext) => {
+    contexts.push(JSON.stringify(context.messages));
+    return fauxAssistantMessage('');
+  };
+  local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_read_session', { sessionId })), capture]);
+  peer.send(JSON.stringify({ type: 'user', text: 'What did I ask it?' }));
+  await vi.waitFor(() => expect(contexts[0]).toContain('SQLite migrations'));
+  local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_set_session_lock', { sessionId, locked: true })), capture]);
+  peer.send(JSON.stringify({ type: 'user', text: 'Lock the session' }));
+  await vi.waitFor(() => expect(contexts[1]).toContain('locked'));
+  expect(remote.profiles.schedule('Laptop')).toContainEqual(expect.objectContaining({ sessionId: source.session.sessionId, locked: true }));
+  local.faux.setResponses([fauxAssistantMessage(fauxToolCall('speak', { text: 'Which migration?' })), capture]);
+  const dialog = createExtensionUIBridge(source);
+  const first = dialog.select('Which migration?', ['A', 'B'], { collectVotes: true });
+  const requestId = [...source.sessionState.pendingUiResponses.keys()][0];
+  await vi.waitFor(() => expect(contexts[2]).toContain(requestId));
+  expect(audio.join('')).toContain('Which migration?');
+  local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_answer_question', { sessionId, requestId, vote: { customAnswer: 'Neither' } })), capture]);
+  peer.send(JSON.stringify({ type: 'user', text: 'Neither' }));
+  await vi.waitFor(() => expect(contexts[3]).toContain('answered'));
+  await expect(first).resolves.toBe('Neither');
+  local.faux.setResponses([capture]);
+  void dialog.select('A different question', ['C', 'D'], { collectVotes: true });
+  await vi.waitFor(() => expect(contexts[4]).toContain('A different question'));
+  local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_answer_question', { sessionId, requestId, vote: { optionIndex: 0 } })), capture]);
+  peer.send(JSON.stringify({ type: 'user', text: 'Actually use A' }));
+  await vi.waitFor(() => expect(contexts[5]).toContain('no longer pending'));
+  expect(source.sessionState.pendingUiResponses.size).toBe(1);
+  await local.voice.endCall({ sessionId: interpreter, reason: 'user_hangup' });
+});
+
+it('creates a task in a queued remote project under the mapped profile, not on the voice server', async () => {
+  const local = await setup();
+  const remote = await federate(local);
+  await remote.open('Laptop');
+  const { peer } = await local.call('Alice', 'Hello');
+  const primary = `/.pimote/${remote.id}${remote.dir}`;
+  const results: Array<string> = [];
+  local.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('pimote_create_task', { primary, name: 'Follow up' })),
+    ({ messages }) => {
+      results.push(JSON.stringify(messages));
+      return fauxAssistantMessage('');
+    },
+  ]);
+  peer.send(JSON.stringify({ type: 'user', text: 'Start a separate task on the laptop' }));
+  await vi.waitFor(() => expect(results[0]).toContain(`${remote.id}~task`));
+  const target = remote.profiles.get('Laptop').find((ref) => ref.workspacePath === join(remote.dir, 'task'));
+  expect(target).toBeDefined();
+  expect(results[0]).toContain(`${remote.id}~${target!.sessionId}`);
+  expect(local.profiles.get('Alice')).toHaveLength(1);
+});
+
+it.each(['local', 'remote'])('passes a spoken request to a %s queued session and receives its settled response without polling', async (origin) => {
+  const local = await setup();
+  const owner = origin === 'local' ? local : await federate(local);
+  const target = origin === 'local' ? local.alice : await owner.open('Laptop');
+  const sessionId = `${owner.id}~${target.session.sessionId}`;
+  const { audio, peer } = await local.call('Alice', 'Ready');
   const workerInputs: Array<string> = [];
   let relayed = false;
   const respond = ({ messages }: TranscriptContext) => {
@@ -162,21 +312,14 @@ it('passes a spoken request to a queued session and receives its settled respons
     }
     return fauxAssistantMessage('');
   };
-  faux.setResponses([
-    fauxAssistantMessage(fauxToolCall('pimote_send_message', { sessionId: 'local~' + alice.session.sessionId, message: 'Run the checks.' })),
-    respond,
-    respond,
-    respond,
-    respond,
-  ]);
+  local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_send_message', { sessionId, message: 'Run the checks.' })), respond, respond, respond, respond]);
   peer.send(JSON.stringify({ type: 'user', text: 'Ask the project to verify it' }));
   await vi.waitFor(() => expect(audio.join('')).toContain('All checks passed.'));
-  expect(workerInputs).toHaveLength(1);
-  expect(workerInputs[0]).toContain('Run the checks.');
+  expect(workerInputs).toEqual([expect.stringContaining('Run the checks.')]);
 });
 
 it('receives a live question and submits the spoken choice to the original session', async () => {
-  const { call, alice, faux } = await setup();
+  const { call, alice, faux, id } = await setup();
   const { audio, peer } = await call('Alice', 'Hello');
   const inputs: Array<string> = [];
   faux.setResponses([
@@ -195,7 +338,7 @@ it('receives a live question and submits the spoken choice to the original sessi
       inputs.push(JSON.stringify(context.messages));
       return fauxAssistantMessage(
         fauxToolCall('pimote_answer_question', {
-          sessionId: 'local~' + alice.session.sessionId,
+          sessionId: id + '~' + alice.session.sessionId,
           requestId,
           vote: { optionIndex: 1 },
         }),
@@ -224,8 +367,8 @@ it('calls a private, restricted interpreter and resumes only the same caller’s
   const reply = (senderId: string) =>
     delivery.receive({
       type: 'sendMessage',
-      sessionId: 'local~' + first.sessionId,
-      sender: { sessionId: 'local~' + senderId, workspacePath: dir },
+      sessionId: state.id + '~' + first.sessionId,
+      sender: { sessionId: state.id + '~' + senderId, workspacePath: dir },
       message: 'Work has finished.',
     });
   await expect(reply('someone-else')).resolves.toMatchObject({ success: false });

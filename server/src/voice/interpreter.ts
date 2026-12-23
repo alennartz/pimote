@@ -50,7 +50,7 @@ interface Options {
   config: () => PimoteConfig;
   manager: Pick<PimoteSessionManager, 'serializeModelRuntimeStartup' | 'getModelRuntime'>;
   tools: (username: string) => ManagerToolContext;
-  subscriptions: Pick<RotationSubscriptions, 'subscribeInterpreter' | 'unsubscribe'>;
+  subscriptions: Pick<RotationSubscriptions, 'subscribeInterpreter' | 'unsubscribe' | 'peers'>;
   delivery: SessionDelivery;
   hasOpenSession: (username: string, sessionId: string) => boolean;
 }
@@ -153,11 +153,22 @@ export class VoiceInterpreters {
     const record = SessionManager.continueRecent(root, directory);
     const modelRuntime = manager.getModelRuntime();
     const bus = createEventBus();
+    const context = this.options.tools(username);
+    const tools = {
+      ...context,
+      queue: context.queue && {
+        ...context.queue,
+        get peers() {
+          return subscriptions.peers(record);
+        },
+      },
+    };
     let disconnect: (() => void) | undefined;
     const voice = createVoiceExtensionForSession(this.options.config(), modelRuntime, () => session, {
-      start: () => {
-        const rows = subscriptions.subscribeInterpreter(record, username, surface);
-        disconnect = delivery.connectPrivateRoot(record, surface, (id) => this.options.hasOpenSession(username, id));
+      start: async () => {
+        const snapshotRows = subscriptions.subscribeInterpreter(record, username, surface);
+        disconnect = delivery.connectPrivateRoot(record, surface, (id) => this.options.hasOpenSession(username, id), subscriptions.peers(record));
+        const rows = await snapshotRows;
         const snapshot = truncateHead(
           rows
             .map(({ message, ...row }) =>
@@ -187,7 +198,7 @@ export class VoiceInterpreters {
         noThemes: true,
         systemPrompt: instructions,
         appendSystemPrompt: [],
-        extensionFactories: [voice, createInterpreterExtension(this.options.tools(username), username), createSessionMessageExtension(record, root, delivery, 'queue')],
+        extensionFactories: [voice, createInterpreterExtension(tools, username), createSessionMessageExtension(record, root, delivery, 'queue')],
       },
     });
     const { session } = await createAgentSessionFromServices({

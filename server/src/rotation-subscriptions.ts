@@ -2,7 +2,10 @@ import { contentText } from '@earendil-works/pi-ai';
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { QuestionVote, SessionMessageDetails } from '../../shared/dist/index.js';
-import { localSessionId, qualifyId } from './federation/identity.js';
+import { localSessionId, originOf, qualifyId } from './federation/identity.js';
+import { RemoteQueue } from './federation/queue.js';
+import type { QueueLink } from './federation/queue-link.js';
+import { compareRotationRows } from './rotation.js';
 import type { Rotation } from './rotation.js';
 import type { RotationFacts } from './rotation-facts.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
@@ -16,12 +19,20 @@ import type { UserProfiles } from './user-profiles.js';
 
 type Root = ExtensionContext['sessionManager'];
 type InterpreterRecipient = Pick<SessionSurface, 'receiveSessionMessage'>;
-interface Subscription {
+interface Subscription extends Feed {
   root: Root;
   interpreter?: InterpreterRecipient;
+  remote?: RemoteQueue;
+}
+interface Feed {
   username: string;
   notices: Map<string, AbortController>;
   lastReplies: Map<string, string>;
+}
+
+interface PeerFeed extends Feed {
+  visible: (workspacePath: string) => boolean;
+  publish: (key: string, sender: SessionMessageDetails, phase: string, body: string, signal: AbortSignal) => void;
 }
 
 function questions(slot: ManagedSlot, username: string) {
@@ -30,7 +41,7 @@ function questions(slot: ManagedSlot, username: string) {
       return [];
     }
     const { voteCount, ownVote } = question.snapshot(username);
-    return [{ requestId, title: event.title, options: event.options, allowCustomAnswer: !!event.allowCustomAnswer, voteCount, ownVote }];
+    return [{ requestId, title: event.title, options: event.options, voteCount, ownVote }];
   });
 }
 
@@ -76,6 +87,38 @@ function recentMessages(newestFirst: Iterable<ConversationMessage>, limit: numbe
 /** A subscription belongs to a live root incarnation, not a saved session address. */
 export class RotationSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>();
+  private readonly peerFeeds = new Set<PeerFeed>();
+  private link?: QueueLink;
+
+  connect(link: QueueLink) {
+    this.link = link;
+  }
+
+  peers(root: Root) {
+    const subscription = this.subscriptions.get(root.getSessionId());
+    return subscription?.root === root ? subscription.remote?.peers : undefined;
+  }
+
+  openPath(username: string, id: string) {
+    return this.profiles.get(username).find((row) => row.sessionId === id)?.workspacePath;
+  }
+
+  follow(username: string, visible: PeerFeed['visible'], publish: PeerFeed['publish']) {
+    const feed: PeerFeed = { username, visible, publish, notices: new Map(), lastReplies: new Map() };
+    this.peerFeeds.add(feed);
+    this.reconcile(feed, true);
+    return {
+      snapshot: () => this.reconcile(feed, true),
+      read: (id: string, limit: number) => this.readLocal(feed, id, limit),
+      answer: (id: string, requestId: string, vote: QuestionVote) => this.answerLocal(feed, id, requestId, vote),
+      close: () => {
+        this.peerFeeds.delete(feed);
+        for (const notice of feed.notices.values()) {
+          notice.abort();
+        }
+      },
+    };
+  }
 
   constructor(
     private readonly serverId: string,
@@ -107,7 +150,12 @@ export class RotationSubscriptions {
   }
 
   subscribeInterpreter(root: Root, username: string, recipient: InterpreterRecipient) {
-    return this.start({ root, username, interpreter: recipient, notices: new Map(), lastReplies: new Map() });
+    const subscription: Subscription = { root, username, interpreter: recipient, notices: new Map(), lastReplies: new Map() };
+    const local = this.start(subscription);
+    if (this.link) {
+      subscription.remote = new RemoteQueue(this.link, username, root.getSessionId(), (sender, phase, body, signal) => this.deliver(subscription, sender, phase, body, signal));
+    }
+    return this.aggregate(subscription, local);
   }
 
   refreshInterpreter(root: Root, username: string) {
@@ -115,7 +163,15 @@ export class RotationSubscriptions {
     if (!subscription?.interpreter || subscription.root !== root || subscription.username !== username) {
       throw new Error('This call is no longer subscribed.');
     }
-    return this.reconcile(subscription, true);
+    return this.aggregate(subscription, this.reconcile(subscription, true));
+  }
+
+  private async aggregate(subscription: Subscription, local: ReturnType<RotationSubscriptions['reconcile']>) {
+    if (!subscription.remote) {
+      return local;
+    }
+    const remote = await subscription.remote.snapshot();
+    return [...local, ...remote].sort(compareRotationRows);
   }
 
   private start(subscription: Subscription) {
@@ -139,6 +195,7 @@ export class RotationSubscriptions {
       return false;
     }
     this.subscriptions.delete(root.getSessionId());
+    subscription.remote?.close();
     for (const notice of subscription.notices.values()) {
       notice.abort();
     }
@@ -146,7 +203,7 @@ export class RotationSubscriptions {
   }
 
   refresh(username?: string) {
-    for (const subscription of this.subscriptions.values()) {
+    for (const subscription of [...this.subscriptions.values(), ...this.peerFeeds]) {
       if (username === undefined || subscription.username === username) {
         this.reconcile(subscription, false);
       }
@@ -175,10 +232,10 @@ export class RotationSubscriptions {
     }
   }
 
-  private reconcile(subscription: Subscription, initial: boolean) {
-    const { username, root, notices, lastReplies } = subscription;
-    if (!this.recipient(subscription)) {
-      this.unsubscribe(root);
+  private reconcile(subscription: Subscription | PeerFeed, initial: boolean) {
+    const { username, notices, lastReplies } = subscription;
+    if ('root' in subscription && !this.recipient(subscription)) {
+      this.unsubscribe(subscription.root);
       return [];
     }
     const current = new Set<string>();
@@ -189,8 +246,8 @@ export class RotationSubscriptions {
         lastReplies.delete(id);
       }
     }
-    const rows = work.flatMap(({ sessionId: id, workspacePath, phase, parked }) => {
-      if (this.subscriptions.has(id)) {
+    const rows = work.flatMap(({ sessionId: id, workspacePath, phase, since, parked }) => {
+      if (this.subscriptions.has(id) || ('visible' in subscription && !subscription.visible(workspacePath))) {
         return [];
       }
       const slot = this.sessions.getSession(id);
@@ -205,7 +262,11 @@ export class RotationSubscriptions {
         const cancellation = new AbortController();
         notices.set(key, cancellation);
         if (!initial) {
-          void this.deliver(subscription, sender, phase, body, cancellation.signal);
+          if ('publish' in subscription) {
+            subscription.publish(key, sender, phase, body, cancellation.signal);
+          } else {
+            void this.deliver(subscription, sender, phase, body, cancellation.signal);
+          }
         }
       };
       if (!parked) {
@@ -219,7 +280,7 @@ export class RotationSubscriptions {
           lastReplies.set(id, reply.anchor);
         }
       }
-      return [{ sessionId: sender.sessionId, name: sender.sessionName, workspacePath, phase, parked, message: reply?.message, questions: pending }];
+      return [{ sessionId: sender.sessionId, name: sender.sessionName, workspacePath, phase, since, parked, message: reply?.message, questions: pending }];
     });
     for (const [key, notice] of notices) {
       if (!current.has(key)) {
@@ -230,22 +291,42 @@ export class RotationSubscriptions {
     return rows;
   }
 
-  private subscribedTarget(root: Root, username: string, target: string) {
+  private current(root: Root, username: string) {
     const subscription = this.subscriptions.get(root.getSessionId());
     if (!subscription || subscription.root !== root || subscription.username !== username || !this.recipient(subscription)) {
       throw new Error('Subscribe to this user’s work queue first.');
     }
+    return subscription;
+  }
+
+  private target(subscription: Subscription | PeerFeed, target: string) {
+    if ('root' in subscription) {
+      if (this.current(subscription.root, subscription.username) !== subscription) {
+        throw new Error('The queue subscription changed.');
+      }
+    } else if (!this.peerFeeds.has(subscription)) {
+      throw new Error('The call has ended.');
+    }
     const id = localSessionId(this.serverId, target);
-    const ref = this.profiles.get(username).find((row) => row.sessionId === id);
-    if (!ref || this.subscriptions.has(id)) {
+    const workspacePath = this.openPath(subscription.username, id);
+    if (!workspacePath || this.subscriptions.has(id) || ('visible' in subscription && !subscription.visible(workspacePath))) {
       throw new Error('Expected another open root in this user’s work queue.');
     }
-    return { subscription, id, workspacePath: ref.workspacePath };
+    return { id, workspacePath };
   }
 
   async readSession(root: Root, username: string, target: string, limit: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
-    const { subscription, id, workspacePath } = this.subscribedTarget(root, username, target);
+    const subscription = this.current(root, username);
+    const origin = originOf(target);
+    if (origin && origin !== this.serverId && subscription.remote) {
+      return subscription.remote.read(origin, target, limit);
+    }
+    return this.readLocal(subscription, target, limit, signal);
+  }
+
+  private async readLocal(subscription: Subscription | PeerFeed, target: string, limit: number, signal?: AbortSignal) {
+    const { id, workspacePath } = this.target(subscription, target);
     const sessionId = qualifyId(this.serverId, id);
     const slot = this.sessions.getSession(id);
     if (slot) {
@@ -261,28 +342,34 @@ export class RotationSubscriptions {
     }
     const rows = await readTaskTranscript(file, workspacePath, id);
     signal?.throwIfAborted();
-    const current = this.subscribedTarget(root, username, target);
-    if (current.subscription !== subscription || current.workspacePath !== workspacePath) {
+    if (this.target(subscription, target).workspacePath !== workspacePath) {
       throw new Error('The queue changed while reading this session.');
     }
     return { sessionId, ...recentMessages(rows.reverse(), limit) };
   }
 
   async answer(root: Root, username: string, target: string, requestId: string, vote: QuestionVote) {
-    const { id } = this.subscribedTarget(root, username, target);
+    const subscription = this.current(root, username);
+    const origin = originOf(target);
+    if (origin && origin !== this.serverId && subscription.remote) {
+      return subscription.remote.answer(origin, target, requestId, vote);
+    }
+    return this.answerLocal(subscription, target, requestId, vote);
+  }
+
+  private async answerLocal(subscription: Subscription | PeerFeed, target: string, requestId: string, vote: QuestionVote) {
+    const { username } = subscription;
+    const { id } = this.target(subscription, target);
     const slot = this.sessions.getSession(id);
     const pending = slot?.sessionState.pendingUiResponses.get(requestId);
     if (!slot || !this.sessions.messageRecipient(id) || !pending?.question || pending.event.type !== 'extension_ui_request' || pending.event.method !== 'select') {
       throw new Error('This question is no longer pending.');
     }
-    if (!pending.event.allowCustomAnswer && ('customAnswer' in vote || vote.annotation !== undefined)) {
-      throw new Error('This question accepts only a listed option.');
-    }
     const anchor = slot.session.sessionManager.getLeafId();
     const accepted = pending.question.respond({ type: 'extension_ui_response', sessionId: id, requestId, vote }, username);
     const voting = slot.sessionState.pendingUiResponses.has(requestId);
     if (!accepted && !voting) {
-      throw new Error('Voting has already ended.');
+      throw new Error('This question is no longer pending.');
     }
     if (accepted) {
       void this.rotation.messageSent(username, id).catch((error: unknown) => console.warn('[rotation] Could not unpark after answer:', error));

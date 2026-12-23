@@ -4,7 +4,8 @@ import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { toolObject } from '../tool-parameters.js';
-import { localSessionId, qualifyId } from '../federation/identity.js';
+import { startQueueSession } from '../federation/queue-workspaces.js';
+import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -448,7 +449,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
           description:
             boundUsername === undefined
               ? 'Absolute canonical primary path or active task path.'
-              : `Absolute canonical primary path, active task path, or ${JSON.stringify(context.config.managerRoot)} to delegate administration to the Manager.`,
+              : `Primary or active task path (use the full queue path for remote work), or ${JSON.stringify(context.config.managerRoot)} for the local Manager.`,
         }),
         firstMessage: opt(str({ description: 'Initial user message dispatched in the background, omitted or blank for no dispatch.' })),
       }),
@@ -459,6 +460,11 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       }),
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
+        const firstMessage = params.firstMessage?.trim() || undefined;
+        if (boundUsername !== undefined && originOf(params.workspacePath)) {
+          const sessionId = await startQueueSession(context.queue?.peers, params.workspacePath, firstMessage);
+          return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
+        }
         if (boundUsername === undefined || params.workspacePath !== context.config.managerRoot) {
           const workspaces = await listWorkspaceRows(context, signal);
           signal?.throwIfAborted();
@@ -467,7 +473,6 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
             return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
           }
         }
-        const firstMessage = params.firstMessage?.trim() || undefined;
         const sessionId = await context.sessions.openSession(params.workspacePath, firstMessage);
         return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
       },
@@ -550,7 +555,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
     });
 
     if (context.taskWorkspaces) {
-      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId);
+      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
     }
     registerRotationTools(pi, context, boundUsername);
     registerCompletionTools(pi, context, boundUsername);

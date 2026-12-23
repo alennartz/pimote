@@ -24,6 +24,10 @@ export class QueueLink {
     private readonly control: Control,
   ) {}
 
+  displayName(origin: string) {
+    return this.topology.displayName(origin);
+  }
+
   follow(user: string, interpreterId: string, changed: (origin: string, event: unknown) => void): QueuePeers {
     if (!Value.Check(interpreterIdSchema, interpreterId)) {
       throw new Error('Expected a native interpreter session ID');

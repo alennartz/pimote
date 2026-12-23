@@ -33,7 +33,8 @@ interface Pending {
 }
 const grace = 15_000;
 const priority = { done: 0, waiting: 1, working: 2, draft: 3 };
-export function compareRotationRows(a: RotationRow, b: RotationRow) {
+type QueuePosition = Pick<RotationRow, 'phase' | 'since' | 'sessionId'>;
+export function compareRotationRows(a: QueuePosition, b: QueuePosition) {
   return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
 }
 function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {

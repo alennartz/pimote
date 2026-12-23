@@ -130,7 +130,7 @@ export { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 export interface CreateVoiceExtensionOptions {
   /** Private interpreter calls only. Start returns the initial work queue for the greeting.
    * Stop releases the subscription and session, even if activation failed before start. */
-  interpreter?: { start: () => string; stop: () => void };
+  interpreter?: { start: () => string | Promise<string>; stop: () => void };
   /** Interpreter model ref. Empty leaves the session model to pi. */
   defaultInterpreterModel: string;
   /** Resolve a full model ref — provider, id, `:level` suffix — via pi's reference parser. */
@@ -147,12 +147,23 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
   return (pi: ExtensionAPI) => {
     // ---- Per-extension-instance state (per pimote session) ---------------
     let state: RuntimeState = initialState();
-    let queueSnapshot: string | undefined;
+    let queueSnapshot: Promise<string | undefined> | undefined;
     const failInterpreterCall = () => {
       if (opts.interpreter && state.lifecycle.kind !== 'dormant') {
         pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: state.lifecycle.sessionId });
       }
     };
+    async function startQueue(generation: number) {
+      try {
+        return await opts.interpreter?.start();
+      } catch (error) {
+        if (generation === callGeneration) {
+          console.warn('[voice] interpreter subscription failed', error);
+          failInterpreterCall();
+        }
+        return undefined;
+      }
+    }
     const utterances = new VoiceUtteranceQueue(
       opts.getSession,
       (error) => {
@@ -161,11 +172,8 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       },
       () => void dispatch({ type: 'sdk:voice_input_delivered' }),
       () => {
-        try {
-          queueSnapshot = opts.interpreter?.start();
-        } catch (error) {
-          console.warn('[voice] interpreter subscription failed', error);
-          failInterpreterCall();
+        if (opts.interpreter) {
+          queueSnapshot = startQueue(callGeneration);
         }
       },
     );
@@ -545,8 +553,10 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     if (opts.interpreter) {
       // Project the snapshot next to this call's greeting, never into stored
       // history. A resumed interpreter should see only the new queue.
-      pi.on('context', ({ messages }) => {
-        if (!queueSnapshot) {
+      pi.on('context', async ({ messages }) => {
+        const pending = queueSnapshot;
+        const snapshot = await pending;
+        if (!snapshot || pending !== queueSnapshot) {
           return;
         }
         for (let i = messages.length - 1; i >= 0; i--) {
@@ -559,7 +569,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
             typeof content === 'string' ? content === VOICE_CALL_STARTED_SENTINEL : content.some((block) => block.type === 'text' && block.text === VOICE_CALL_STARTED_SENTINEL);
           if (greeting) {
             const projected = messages.slice();
-            projected.splice(i + 1, 0, { role: 'user', content: queueSnapshot, timestamp: message.timestamp });
+            projected.splice(i + 1, 0, { role: 'user', content: snapshot, timestamp: message.timestamp });
             return { messages: projected };
           }
         }

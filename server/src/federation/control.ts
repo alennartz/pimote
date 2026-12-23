@@ -24,7 +24,12 @@ type Link = { requests: Requests; watches: Map<string, Publish> };
 type Served = { spec: Watch | QueueWatch; subscription: Subscription | QueueSubscription };
 
 function isMessage(command: unknown) {
-  return !!command && typeof command === 'object' && 'type' in command && command.type === 'message';
+  return (
+    !!command &&
+    typeof command === 'object' &&
+    'type' in command &&
+    (command.type === 'message' || (command.type === 'start' && 'firstMessage' in command && !!command.firstMessage))
+  );
 }
 
 function isRead(value: unknown): value is Read {
