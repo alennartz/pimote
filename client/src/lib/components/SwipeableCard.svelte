@@ -96,7 +96,6 @@
   }
 
   const isOpen = $derived(phase === 'idle' && dx !== 0);
-  const transition = $derived(phase === 'dragging' ? 'none' : 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)');
 
   function actionFor(side: SwipeSide): SwipeActionDef | undefined {
     return side === 'left' ? actionLeft : actionRight;
@@ -310,10 +309,10 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- overflow-hidden masks the surface as it slides past the row's own
        bounds (rows sit close to the viewport edge on mobile). -->
-  <div bind:this={cellEl} class="relative overflow-hidden" out:slide={{ duration: 150 }}>
+  <div bind:this={cellEl} class="swipe-cell relative overflow-hidden" class:resting={dx === 0} out:slide={{ duration: 150 }}>
     {#if actionLeft}
       <div
-        class="bg-destructive absolute inset-y-0 right-0 flex w-[80px] items-stretch justify-center rounded-r-xl md:hidden"
+        class="swipe-tray bg-destructive absolute inset-y-0 right-0 flex w-[80px] items-stretch justify-center rounded-r-xl md:hidden"
         style={`background-color: color-mix(in oklab, var(--destructive) ${armedSide === 'left' ? '82%' : '100%'}, black)`}
         aria-hidden={!isOpen || dx >= 0}
       >
@@ -328,7 +327,7 @@
     {/if}
     {#if actionRight}
       <div
-        class="bg-status-connected absolute inset-y-0 left-0 flex w-[80px] items-stretch justify-center rounded-l-xl md:hidden"
+        class="swipe-tray bg-status-connected absolute inset-y-0 left-0 flex w-[80px] items-stretch justify-center rounded-l-xl md:hidden"
         style={`background-color: color-mix(in oklab, var(--status-connected) ${armedSide === 'right' ? '82%' : '100%'}, black)`}
         aria-hidden={!isOpen || dx <= 0}
       >
@@ -351,9 +350,9 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={surfaceEl}
-      class="relative touch-pan-y {phase === 'dragging' ? 'select-none' : ''}"
+      class="swipe-surface relative touch-pan-y"
+      class:select-none={phase === 'dragging'}
       style:transform={`translateX(${dx}px)`}
-      style:transition
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
@@ -402,3 +401,18 @@
 {:else}
   {@render cell()}
 {/if}
+
+<style>
+  .swipe-cell {
+    --swipe-settle-duration: 180ms;
+  }
+
+  .resting > .swipe-tray {
+    visibility: hidden;
+    transition: visibility 0s var(--swipe-settle-duration);
+  }
+
+  .swipe-surface:not(.select-none) {
+    transition: transform var(--swipe-settle-duration) cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+</style>
