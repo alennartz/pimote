@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import { serverId } from './federation/config.js';
 import { discoverServer } from './registry.js';
 
 const bunAvailable = spawnSync('bun', ['--version']).status === 0;
@@ -200,7 +201,9 @@ it.skipIf(!bunAvailable)(
       }
       await withDesktop(home, async (ws) => {
         expect(await request(ws, 'get_onboarding_status')).toEqual({ pending: false, managerReady: false });
-        expect(await request(ws, 'get_rotation')).toMatchObject({ rows: [{ ...session, ...fact, park: { kind: 'manual' } }] });
+        expect(await request(ws, 'get_rotation')).toMatchObject({
+          rows: [{ ...session, sessionId: `${serverId(state)}~${session.sessionId}`, ...fact, park: { kind: 'manual' } }],
+        });
       });
       for (const store of ['file-downloads', 'static-host']) {
         expect(await readFile(join(state, store, 'parked.json'), 'utf8')).toBe('{}');
