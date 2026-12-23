@@ -30,7 +30,9 @@ endif
 start-installed:
 	node $(CURRENT_PACKAGE_DIR)/bin/pimote.js start $(if $(PORT),--port $(PORT),)
 
-install-local: build
+install-local:
+	npm ci --include=dev
+	$(MAKE) build
 	node ./scripts/install-local-package.mjs
 
 install-service:

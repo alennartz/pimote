@@ -188,8 +188,11 @@ cp Makefile.local.example Makefile.local
 make deploy
 ```
 
+If you already have a `Makefile.local`, update its `install-local` rule from the template while keeping your local settings.
+
 This will:
 
+- install build dependencies from `package-lock.json`
 - build the app
 - pack the npm package
 - install it under the configured release root
