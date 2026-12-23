@@ -104,7 +104,7 @@ afterEach(async () => {
 });
 
 describe('session rotation', () => {
-  it.each([true, false])('can call the interpreter from Home without any sessions and cancel from the global bar (mobile: %s)', async (isMobile) => {
+  it.each([true, false])('can start a queue call without any sessions and cancel from the global bar (mobile: %s)', async (isMobile) => {
     mobile.mockReturnValue(isMobile);
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     await render((await import('../../routes/+page.svelte')).default);
@@ -112,14 +112,21 @@ describe('session rotation', () => {
     const open = Promise.withResolvers<PimoteResponse>();
     vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'open_voice_interpreter' ? open.promise : { id: 'test', success: true }));
 
-    await click('Call Voice Interpreter');
-    expect(document.querySelector('[aria-label="Voice call"]')?.textContent).toContain('Voice Interpreter');
+    if (isMobile) {
+      expect(document.querySelector('[aria-label="Call"]')).toBeNull();
+      await swipe('New session', 0, -50);
+    }
+    await click('Call');
+    expect(document.querySelector('[aria-label="Voice call"]')?.textContent).toContain('Work queue');
     await click('Mute microphone');
     expect(button('Unmute microphone')).toBeDefined();
     await click('Hang up');
     open.resolve({ id: 'test', success: true, data: { sessionId: 'private' } });
     await tick();
-    expect(button('Call Voice Interpreter')).toBeDefined();
+    if (isMobile) {
+      await swipe('New session', 0, -50);
+    }
+    expect(button('Call')).toBeDefined();
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_voice_interpreter' }));
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'private' }));
     expect(sessionRegistry.viewedSessionId).toBeNull();

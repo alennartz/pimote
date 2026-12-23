@@ -12,10 +12,10 @@
   import { Button } from './ui/button/index.js';
 
   const call = $derived(voiceCallStore.state);
-  const name = $derived(call.interpreter ? 'Voice Interpreter' : (getSessionDisplayName(call.sessionId ? sessionRegistry.sessions[call.sessionId] : null) ?? 'Voice call'));
+  const name = $derived(call.interpreter ? 'Work queue' : (getSessionDisplayName(call.sessionId ? sessionRegistry.sessions[call.sessionId] : null) ?? 'Voice call'));
   const ending = $derived(call.phase === 'ending');
   const mute = $derived(call.micMuted ? 'Unmute microphone' : 'Mute microphone');
-  const abort = $derived(call.interpreter ? 'Abort interpreter work' : 'Abort session work');
+  const abort = $derived(call.interpreter ? 'Abort current response' : 'Abort session work');
   let now = $state(Date.now());
   $effect(() => {
     if (call.startedAt === null) return;
@@ -39,7 +39,7 @@
       case 'call_abort_failed':
         return 'Could not stop the agent. Try aborting again.';
       case 'open_voice_interpreter_failed':
-        return 'Could not open the Voice Interpreter. Try again.';
+        return 'Could not start the call. Try again.';
       case 'call_ended_error':
         return 'The voice call ended unexpectedly.';
       default:
