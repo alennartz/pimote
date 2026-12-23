@@ -155,6 +155,9 @@
                     aria-label={choice.label}
                     aria-haspopup={swipe ? 'dialog' : undefined}
                     aria-describedby={swipe ? archiveHint : undefined}
+                    onkeydown={(event) => {
+                      if (event.key === ' ') event.preventDefault();
+                    }}
                     onclick={() => void rotation.act(choice.action)}
                     {@attach swipe ? rotationGesture('action', () => archiveMenu?.open()) : undefined}
                   >
