@@ -41,7 +41,6 @@
     portalProps = undefined,
     onclose,
     onminimize,
-    oninteractoutside = null,
     onsave,
     onkeydowncapture = null,
   }: {
@@ -81,8 +80,6 @@
     /** Every explicit close affordance and unhandled Escape route here; the consumer owns veto and confirm semantics. */
     onclose: () => void;
     onminimize?: () => void;
-    /** Outside interaction policy. Defaults to the explicit close policy. */
-    oninteractoutside?: (() => void) | null;
     onsave: () => void;
     /** Capture-phase keydown listener on the dialog, ahead of CodeMirror's own bindings. */
     onkeydowncapture?: ((event: KeyboardEvent) => void) | null;
@@ -120,33 +117,6 @@
     return () => el.removeEventListener('keydown', handler, { capture: true });
   });
 
-  // Session surfaces ignore Bits UI's global outside-dismiss path so a
-  // navigation chip can receive its pointer event. Preserve the normal
-  // outside policy with a small active-surface listener instead.
-  $effect(() => {
-    const el = contentEl;
-    if (!sessionSurface || !open || !el || typeof document === 'undefined') return;
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node) || el.contains(target)) return;
-      const targetElement = target instanceof Element ? target : target.parentElement;
-      if (!targetElement) return;
-      if (
-        targetElement.closest(
-          '[data-session-navigation], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="dialog-overlay"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]',
-        )
-      )
-        return;
-      const foregroundModal = document.querySelector<HTMLElement>(
-        '[role="dialog"][aria-modal="true"][data-state="open"], [role="alertdialog"][aria-modal="true"][data-state="open"]',
-      );
-      if (foregroundModal && !foregroundModal.contains(target)) return;
-      onInteractOutside(event);
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  });
-
   // A force-mounted editor can become visible after its host was hidden. Ask
   // CodeMirror to measure against the restored viewport instead of retaining
   // the hidden surface's zero-sized measurements.
@@ -164,12 +134,6 @@
   function onDismissAttempt(event: Event): void {
     event.preventDefault();
     onclose();
-  }
-
-  /** Outside interaction has a separate policy from explicit close affordances. */
-  function onInteractOutside(event: Event): void {
-    event.preventDefault();
-    (oninteractoutside ?? onclose)();
   }
 
   function onOpenChange(next: boolean): void {
@@ -194,7 +158,7 @@
       editorView.focus();
     }}
     onEscapeKeydown={onDismissAttempt}
-    {onInteractOutside}
+    onInteractOutside={sessionSurface ? undefined : onDismissAttempt}
     {portalProps}
     class="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 {sessionSurface
       ? flow

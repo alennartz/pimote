@@ -169,20 +169,21 @@ describe('ExtensionDialog editor close policy', () => {
     expect(state.send).not.toHaveBeenCalled();
   });
 
-  it('does not cancel when session navigation is clicked outside the surface', async () => {
-    await openEditor();
+  it('keeps a clean editor pending when an outside click switches sessions', async () => {
+    const view = await openEditor('original');
     const navigation = document.createElement('button');
-    navigation.setAttribute('data-session-navigation', '');
+    navigation.addEventListener('click', () => void switchViewedSession('s2'));
     document.body.append(navigation);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20);
-    });
 
     navigation.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    navigation.click();
     await tick();
 
+    expect(editorDialog()?.hasAttribute('hidden')).toBe(true);
+    await switchViewedSession('s1');
     expect(state.send).not.toHaveBeenCalled();
     expect(editorDialog()?.getAttribute('data-state')).toBe('open');
+    expect(view.state.doc.toString()).toBe('original');
   });
 
   it('does not cancel when a foreground menu receives a pointer event', async () => {
@@ -321,11 +322,13 @@ describe('ExtensionDialog editor close policy', () => {
     expect(state.send).not.toHaveBeenCalled();
   });
 
-  it('cancels on outside interaction while clean', async () => {
+  it('ignores outside interaction while clean', async () => {
     await openEditor();
     await clickOutside();
+    await tick();
 
-    await vi.waitFor(() => expect(state.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'extension_ui_response', cancelled: true })));
+    expect(editorDialog()?.getAttribute('data-state')).toBe('open');
+    expect(state.send).not.toHaveBeenCalled();
   });
 
   it('lets CodeMirror close its search panel without dismissing the editor', async () => {
