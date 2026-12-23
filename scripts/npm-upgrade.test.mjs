@@ -13,7 +13,7 @@ const { PIMOTE_TARBALL, PIMOTE_PREVIOUS_VERSION, PIMOTE_PORTABLE } = process.env
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 // Simulate a service installed with npm on a Unix host that has Node but no Bun.
-void test('upgrade an existing npm server without changing its runtime, command or state', { timeout: 480_000 }, async (t) => {
+void test('upgrade an existing npm server without changing its runtime, command or state', { timeout: 600_000 }, async (t) => {
   assert.ok(PIMOTE_TARBALL && PIMOTE_PREVIOUS_VERSION, 'Set PIMOTE_TARBALL and PIMOTE_PREVIOUS_VERSION');
   const home = mkdtempSync(join(tmpdir(), 'pimote npm upgrade '));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -29,14 +29,17 @@ void test('upgrade an existing npm server without changing its runtime, command 
   const session = await seedSession(join(env.PI_CODING_AGENT_DIR, 'sessions'), workspacePath, 'Before upgrading', 'Hello');
   const port = await freePort();
   const run = (...args) => execFileSync(executable, args, { env, cwd: home, timeout: 20_000, encoding: 'utf8' }).trim();
-  function install(pkg) {
-    execFileSync('npm', ['install', '--prefix', home, '--global', '--no-audit', '--no-fund', '--ignore-scripts', '--engine-strict', pkg], { cwd: home, timeout: 150_000 });
+  function install(pkg, ...options) {
+    execFileSync('npm', ['install', '--prefix', home, '--global', '--no-audit', '--no-fund', '--ignore-scripts', '--engine-strict', ...options, pkg], { cwd: home, timeout: 240_000 });
   }
   async function checkHistory(url) {
     const socket = new WebSocket(`${url}/ws`);
     const signal = AbortSignal.timeout(10_000);
     try {
-      await once(socket, 'open', { signal });
+      const [initial] = await once(socket, 'message', { signal });
+      const capabilities = JSON.parse(initial.data);
+      assert.equal(capabilities.type, 'server_capabilities');
+      const expectedId = capabilities.serverId ? `${capabilities.serverId}~${session}` : session;
       // The public 0.17.x protocol called this field folderPath.
       socket.send(JSON.stringify({ id: 'history', type: 'list_sessions', workspacePath, folderPath: workspacePath }));
       while (true) {
@@ -46,7 +49,7 @@ void test('upgrade an existing npm server without changing its runtime, command 
           continue;
         }
         assert.ok(response.success, response.error);
-        assert.ok(response.data.sessions.some((row) => row.id === session && row.firstMessage === 'Before upgrading'));
+        assert.ok(response.data.sessions.some((row) => row.id === expectedId && row.firstMessage === 'Before upgrading'));
         break;
       }
     } finally {
@@ -79,7 +82,14 @@ void test('upgrade an existing npm server without changing its runtime, command 
       await exit;
     }
   }
-  install(`@pimote/pimote@${PIMOTE_PREVIOUS_VERSION}`);
+  const previousPackage = `@pimote/pimote@${PIMOTE_PREVIOUS_VERSION}`;
+  if (PIMOTE_PREVIOUS_VERSION === '0.18.3') {
+    // Recreate the working Pi 1.10 dependency tree. Resolving 1.11 against the old bundle leaves an empty nested pi-schema.
+    const archive = execFileSync('npm', ['pack', '--silent', '--ignore-scripts', previousPackage], { cwd: home, encoding: 'utf8' }).trim();
+    install(join(home, archive), '--before=2026-12-21T18:00:00Z');
+  } else {
+    install(previousPackage);
+  }
   assert.equal(run('version'), PIMOTE_PREVIOUS_VERSION);
   run('init', '--root', projects, '--port', String(port));
   await boot(process.execPath, [cli, 'start', '--loopback']);

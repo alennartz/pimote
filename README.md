@@ -36,7 +36,7 @@ Closing a local window stops its embedded server. Pimote warns before interrupti
 
 ### Headless npm CLI
 
-The npm package contains the server and PWA, with no bundled runtime. The `pimote` command uses Node.js 22.19.0 or newer. To use your own Bun instead, run `bun "$(npm root -g)/@pimote/pimote/bin/pimote.js" start` after global installation.
+The npm package contains the server and PWA, with no bundled runtime. Use Node.js 22.19.0 or newer and npm 11.21.3 or newer. Node 22 ships with npm 10, which can fail when replacing bundled dependencies during an upgrade. To use your own Bun instead, run `bun "$(npm root -g)/@pimote/pimote/bin/pimote.js" start` after global installation.
 
 #### Install globally
 
