@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
+import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, StaticObject } from '@earendil-works/pi-schema';
 import { raceSignal } from '../concurrency.js';
-import { localSessionId, qualifyId } from '../federation/identity.js';
+import { qualifyId, qualifyPath } from '../federation/identity.js';
+import type { QueuePeers } from '../federation/queue-link.js';
+import { queueTarget, requestAction } from './queue-actions.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { ManagerToolContext } from './types.js';
@@ -21,6 +23,9 @@ const inspection = obj({
 const accepted = obj({ sessionId: str(), scope, archivedCount: int(), taskId: opt(str()) });
 const unarchived = obj({ sessionId: str(), workspacePath: str(), changed: bool() });
 
+const inspectionResponse = compile(inspection);
+const acceptedResponse = compile(accepted);
+
 export interface CompletionPort {
   inspect(id: string, signal?: AbortSignal): Promise<Static<typeof inspection>>;
   accept(request: StaticObject<typeof acceptFields>, signal?: AbortSignal): Promise<Static<typeof accepted>>;
@@ -31,15 +36,19 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion, queue, s
   if (!completion) {
     return;
   }
-  async function run(id: string, signal: AbortSignal | undefined, operation: (localId: string) => Promise<{ sessionId: string }>) {
+  async function run(id: string, signal: AbortSignal | undefined, operation: (sessionId: string, remote: string, peers?: QueuePeers) => Promise<{ sessionId: string }>) {
     signal?.throwIfAborted();
     try {
-      const target = localSessionId(serverId, id);
-      if (boundUsername !== undefined && !queue?.rotation.workRows(boundUsername).some((row) => row.sessionId === target)) {
+      const peers = boundUsername === undefined ? undefined : queue?.peers;
+      const { sessionId, remote } = queueTarget(serverId, peers, id);
+      if (!remote && boundUsername !== undefined && !queue?.rotation.workRows(boundUsername).some((row) => row.sessionId === sessionId)) {
         return errorToolResult('Open this session in the caller’s queue first.');
       }
-      const result = await operation(target);
-      return jsonToolResult({ ...result, sessionId: qualifyId(serverId, result.sessionId) });
+      const result = await operation(sessionId, remote, peers);
+      if (remote && result.sessionId !== sessionId) {
+        throw new Error('The completion response is for a different session.');
+      }
+      return jsonToolResult({ ...result, sessionId: qualifyId(remote || serverId, result.sessionId) });
     } catch (error) {
       signal?.throwIfAborted();
       return errorToolResult(error instanceof Error ? error.message : String(error));
@@ -56,9 +65,10 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion, queue, s
     outputSchema: inspection,
     annotations: { readOnlyHint: true },
     execute: (_id, params, signal) =>
-      run(params.sessionId, signal, (id) => {
-        const read = completion.inspect(id, signal);
-        return signal ? raceSignal(read, signal) : read;
+      run(params.sessionId, signal, async (sessionId, remote, peers) => {
+        const read = remote ? requestAction(peers, remote, { action: 'inspect', sessionId }, inspectionResponse) : completion.inspect(sessionId, signal);
+        const result = await (signal ? raceSignal(read, signal) : read);
+        return { ...result, workspacePath: qualifyPath(remote, result.workspacePath), task: result.task && { ...result.task, id: qualifyId(remote, result.task.id) } };
       }),
   });
   pi.registerTool({
@@ -73,7 +83,14 @@ export function registerCompletionTools(pi: ExtensionAPI, { completion, queue, s
     parameters: toolObject(acceptFields),
     outputSchema: accepted,
     annotations: { destructiveHint: true },
-    execute: (_id, params, signal) => run(params.sessionId, signal, (id) => completion.accept({ ...params, sessionId: id }, signal)),
+    execute: (_id, params, signal) =>
+      run(params.sessionId, signal, async (sessionId, remote, peers) => {
+        if (!remote) {
+          return completion.accept({ ...params, sessionId }, signal);
+        }
+        const result = await requestAction(peers, remote, { action: 'accept', sessionId, scope: params.scope, reviewToken: params.reviewToken }, acceptedResponse);
+        return { ...result, taskId: result.taskId && qualifyId(remote, result.taskId) };
+      }),
   });
   if (boundUsername !== undefined) {
     return;
