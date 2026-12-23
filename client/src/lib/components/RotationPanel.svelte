@@ -103,7 +103,6 @@
 
 {#snippet contents()}
   {#if panel?.kind === 'queue'}
-    <CallInterpreterButton variant="queue" {dismiss} />
     <div class="border-border flex items-center border-b pb-1.5">
       <Button
         class="h-11 flex-1 justify-start"
@@ -115,6 +114,7 @@
       >
         <Plus /> New…
       </Button>
+      <CallInterpreterButton variant="inline" {dismiss} />
       {#if view.current}
         {@const current = view.current}
         <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
