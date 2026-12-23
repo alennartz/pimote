@@ -31,7 +31,7 @@ patch-dependencies: ## Apply checked-in dependency patches
 
 build: patch-dependencies build-sdk build-shared build-server build-client ## Build shared, SDK, server, then client
 
-build-shared: patch-dependencies ## Build shared types only
+build-shared: build-sdk ## Build shared types and their SDK dependency
 	npm run build:shared
 
 build-sdk: patch-dependencies ## Build the SDK package
