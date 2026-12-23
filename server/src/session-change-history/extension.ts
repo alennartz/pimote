@@ -108,11 +108,18 @@ export function createChangeHistoryRuntime(recorder: Recorder, session: RuntimeS
     pi.on('session_shutdown', () => {
       state.draining = true;
     });
-    pi.on('turn_start', async () => {
+    pi.on('turn_start', async (_event, ctx) => {
+      if (ctx.signal?.aborted) {
+        return;
+      }
       const { rootId, root } = getIdentity();
       await record(() => recorder.ensureBaseline(rootId, root.cwd, root.sessionFilePath));
     });
-    pi.on('turn_end', async (event) => {
+    pi.on('turn_end', async (event, ctx) => {
+      // Pi can end both the cancelled wait and a final tool-free turn on the same abort.
+      if (ctx.signal?.aborted && event.toolResults.every((result) => result.toolName === 'wait')) {
+        return;
+      }
       const { rootId, root } = getIdentity();
       const source = { sessionId: rootId, messageEntryId: event.messageEntryId, turnEndEntryId: session.getLeafId() ?? undefined };
       const persistedSource = root.sessionFilePath ? { ...source, sessionFile: root.sessionFilePath } : source;
