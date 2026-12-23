@@ -12,7 +12,7 @@ To build the IDE of the future.
 
 ## GitHub workflow
 
-Follow [CONTRIBUTING.md](CONTRIBUTING.md). Work on a task branch, never directly on `main`. Commit locally; when asked to land or close out the work, open or update its PR, resolve failures and squash-merge through GitHub. No second reviewer is required. Do not bypass the rules or publish as part of a merge.
+Work on a task branch, never directly on `main`. Commit locally; when asked to land or close out the work, open or update its PR, resolve failures and squash-merge through GitHub. No second reviewer is required. Do not bypass the rules or publish as part of a merge.
 
 ## Product manager
 
