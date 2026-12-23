@@ -1,0 +1,122 @@
+diff --git a/node_modules/@earendil-works/pi-agent-core/dist/agent.d.ts b/node_modules/@earendil-works/pi-agent-core/dist/agent.d.ts
+index 0147d05..51ab05e 100644
+--- a/node_modules/@earendil-works/pi-agent-core/dist/agent.d.ts
++++ b/node_modules/@earendil-works/pi-agent-core/dist/agent.d.ts
+@@ -56,6 +56,8 @@ export declare class Agent {
+     prepareRequest?: PrepareRequest;
+     prepareNextTurn?: (signal?: AbortSignal) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
+     prepareNextTurnWithContext?: (context: PrepareNextTurnContext, signal?: AbortSignal) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
++    /** Observe messages after the native queue removes them for delivery. */
++    onQueuedMessagesTaken?: (messages: readonly AgentMessage[]) => void;
+     private activeRun?;
+     /** Session identifier forwarded to providers for cache-aware backends. */
+     sessionId?: string;
+@@ -97,6 +99,9 @@ export declare class Agent {
+     steer(message: AgentMessage): void;
+     /** Queue a message to run only after the agent would otherwise stop. */
+     followUp(message: AgentMessage): void;
++    /** Remove an exact message still in either queue. */
++    removeQueuedMessage(message: AgentMessage): boolean;
++    private drainQueue;
+     /** Remove all queued steering messages. */
+     clearSteeringQueue(): void;
+     /** Remove all queued follow-up messages. */
+@@ -120,7 +125,10 @@ export declare class Agent {
+     /** Clear conversation state and queues while retaining the replayed prompt/tool baseline. */
+     reset(): void;
+     /** Start a new prompt from text, a single message, or a batch of messages. */
+-    prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
++    prompt(message: AgentMessage | AgentMessage[], options?: {
++        /** Defer steering until after the first assistant turn. */
++        skipInitialSteeringPoll?: boolean;
++    }): Promise<void>;
+     prompt(input: string, images?: ImageContent[]): Promise<void>;
+     /** Continue from the current transcript. The last message must be a user or tool-result message. */
+     continue(): Promise<void>;
+diff --git a/node_modules/@earendil-works/pi-agent-core/dist/agent.js b/node_modules/@earendil-works/pi-agent-core/dist/agent.js
+index e34d91a..9e644ba 100644
+--- a/node_modules/@earendil-works/pi-agent-core/dist/agent.js
++++ b/node_modules/@earendil-works/pi-agent-core/dist/agent.js
+@@ -80,6 +80,13 @@ class PendingMessageQueue {
+         this.messages = this.messages.slice(drained.length);
+         return drained;
+     }
++    remove(message) {
++        const index = this.messages.indexOf(message);
++        if (index === -1)
++            return false;
++        this.messages.splice(index, 1);
++        return true;
++    }
+     clear() {
+         this.messages = [];
+     }
+@@ -108,6 +115,7 @@ export class Agent {
+     prepareRequest;
+     prepareNextTurn;
+     prepareNextTurnWithContext;
++    onQueuedMessagesTaken;
+     activeRun;
+     /** Session identifier forwarded to providers for cache-aware backends. */
+     sessionId;
+@@ -191,6 +199,16 @@ export class Agent {
+     followUp(message) {
+         this.followUpQueue.enqueue(message);
+     }
++    /** Remove an exact message still in either queue. */
++    removeQueuedMessage(message) {
++        return this.steeringQueue.remove(message) || this.followUpQueue.remove(message);
++    }
++    drainQueue(queue) {
++        const messages = queue.drain();
++        if (messages.length > 0)
++            this.onQueuedMessagesTaken?.(messages);
++        return messages;
++    }
+     /** Remove all queued steering messages. */
+     clearSteeringQueue() {
+         this.steeringQueue.clear();
+@@ -243,12 +261,13 @@ export class Agent {
+         this.clearFollowUpQueue();
+         this.clearSteeringQueue();
+     }
+-    async prompt(input, images) {
++    async prompt(input, imagesOrOptions) {
+         if (this.activeRun) {
+             throw new Error("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.");
+         }
+-        const messages = this.normalizePromptInput(input, images);
+-        await this.runPromptMessages(messages);
++        const messages = this.normalizePromptInput(input, typeof input === "string" ? imagesOrOptions : undefined);
++        const options = typeof input === "string" ? undefined : imagesOrOptions;
++        await this.runPromptMessages(messages, options);
+     }
+     /** Continue from the current transcript. The last message must be a user or tool-result message. */
+     async continue() {
+@@ -260,12 +279,12 @@ export class Agent {
+             throw new Error("No messages to continue from");
+         }
+         if (lastMessage.role === "assistant") {
+-            const queuedSteering = this.steeringQueue.drain();
++            const queuedSteering = this.drainQueue(this.steeringQueue);
+             if (queuedSteering.length > 0) {
+                 await this.runPromptMessages(queuedSteering, { skipInitialSteeringPoll: true });
+                 return;
+             }
+-            const queuedFollowUps = this.followUpQueue.drain();
++            const queuedFollowUps = this.drainQueue(this.followUpQueue);
+             if (queuedFollowUps.length > 0) {
+                 await this.runPromptMessages(queuedFollowUps);
+                 return;
+@@ -337,9 +356,9 @@ export class Agent {
+                     skipInitialSteeringPoll = false;
+                     return [];
+                 }
+-                return this.steeringQueue.drain();
++                return this.drainQueue(this.steeringQueue);
+             },
+-            getFollowUpMessages: async () => this.followUpQueue.drain(),
++            getFollowUpMessages: async () => this.drainQueue(this.followUpQueue),
+         };
+     }
+     async runWithLifecycle(executor) {
