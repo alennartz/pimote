@@ -263,7 +263,7 @@ it('opens desktop session actions with outputs and details but no duplicate comp
   const actions = dialog()!;
   expect(actions.textContent).toContain('Report');
   expect(button('Edit workspace AGENTS.md', actions)).toBeDefined();
-  expect(button('Git branch info: main', actions)).toBeDefined();
+  expect(actions.querySelector('[aria-label="Git branch info: main"]')).toBeNull();
   expect(button('Copy session id', actions)).toBeDefined();
   expect(actions.textContent).not.toContain('Run settings');
   expect(actions.textContent).not.toContain('Workspace');

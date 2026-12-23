@@ -13,8 +13,9 @@
     label: string;
     desktop?: boolean;
     workspace?: string;
+    changes?: { badge: string; summary: string };
   }
-  let { sessionId, childSessionId, label, desktop = false, workspace }: Props = $props();
+  let { sessionId, childSessionId, label, desktop = false, workspace, changes }: Props = $props();
   let open = $state(false);
   const history = watchBranchPreview(
     () => ({ sessionId, childSessionId, ...(desktop && { details: true }) }),
@@ -22,6 +23,7 @@
   );
   const preview = $derived(history.preview);
   const message = $derived(history.message);
+  const name = $derived(label === 'Git branch info' ? label : `Git branch info: ${label}`);
   const hub = $derived((preview?.repositories.length ?? 0) > 1);
   const trigger = $derived(desktop && label === 'Git branch info' ? (hub ? `${preview?.repositories.length} repos` : 'Repos') : label);
 </script>
@@ -33,11 +35,12 @@
         {...props}
         type="button"
         class:desktop
-        title={trigger}
+        title={changes ? `${trigger} · ${changes.summary}` : trigger}
         class="branch-trigger text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50"
-        aria-label={label === 'Git branch info' ? label : `Git branch info: ${label}`}
+        aria-label={changes ? `${name} · ${changes.summary}` : name}
       >
         <GitBranch class="size-3.5 shrink-0" aria-hidden="true" /><span class="max-w-[8rem] truncate">{trigger}</span>
+        {#if changes}<span class="bg-muted text-foreground shrink-0 rounded px-1.5 text-xs tabular-nums">{changes.badge}</span>{/if}
       </button>
     {/snippet}
   </Popover.Trigger>

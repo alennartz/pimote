@@ -26,16 +26,28 @@
   import { buttonVariants } from '#lib/components/ui/button/index.js';
   import { previewReviewPath } from './route.js';
 
-  let { labeled = false }: { labeled?: boolean } = $props();
+  import GitBranchInfo from './GitBranchInfo.svelte';
+
+  let { labeled = false, desktop = false, branch, workspace }: { labeled?: boolean; desktop?: boolean; branch?: string | null; workspace?: string } = $props();
   const sessionId = $derived(sessionRegistry.viewedSessionId);
   const preview = $derived($changes?.preview);
+  const files = $derived(preview?.repositories.reduce((total, repo) => total + fileCount(repo), 0) ?? 0);
+  const partial = $derived(preview?.repositories.some(({ counts }) => !counts || counts.unknownContents));
+  const count = $derived(files.toLocaleString());
+  const badge = $derived(partial ? (files ? `${count}+` : '?') : count);
+  const summary = $derived(partial && !files ? 'File count unavailable' : `${count} ${files === 1 ? 'file' : 'files'}${partial ? ' · Partial capture' : ''}`);
 </script>
 
-{#if sessionId && preview?.repositories.length}
-  {@const files = preview.repositories.reduce((total, repo) => total + fileCount(repo), 0)}
-  {@const partial = preview.repositories.some(({ counts }) => !counts || counts.unknownContents)}
-  {@const count = files.toLocaleString()}
-  {@const summary = partial && !files ? 'File count unavailable' : `${count} ${files === 1 ? 'file' : 'files'}${partial ? ' · Partial capture' : ''}`}
+{#if desktop && sessionId && (branch || preview?.repositories.length)}
+  <GitBranchInfo
+    desktop
+    {sessionId}
+    childSessionId={sessionRegistry.viewedSubagentAttachment?.sessionId}
+    label={branch ?? 'Git branch info'}
+    {workspace}
+    changes={preview?.repositories.length ? { badge, summary } : undefined}
+  />
+{:else if sessionId && preview?.repositories.length}
   {@const label = `Review session changes · ${summary}`}
   <a
     class={labeled
@@ -46,6 +58,6 @@
     href={resolve(previewReviewPath(sessionId, preview))}
     data-sveltekit-preload-data="off"
   >
-    <GitCompareArrows size={17} aria-hidden="true" />{#if labeled}<span class="max-md:sr-only">Review changes</span>{:else}{partial ? (files ? `${count}+` : '?') : count}{/if}
+    <GitCompareArrows size={17} aria-hidden="true" />{#if labeled}<span class="max-md:sr-only">Review changes</span>{:else}{badge}{/if}
   </a>
 {/if}

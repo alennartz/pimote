@@ -53,6 +53,27 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('keeps the desktop branch visible without history and opens details before review when files change', async () => {
+  const events = vi.spyOn(connection, 'onEvent');
+  const send = vi
+    .spyOn(connection, 'send')
+    .mockResolvedValueOnce(response(null))
+    .mockResolvedValue(response({ historyId: 'root', repositories: [{ label: '.', branch: 'feature', counts: { ...empty, modifiedFiles: 2 } }] }));
+  component = mount(SessionChangesButton, { target: document.body, props: { desktop: true, branch: 'feature' } });
+  await tick();
+  const trigger = document.querySelector('button')!;
+  expect(trigger.textContent?.trim()).toBe('feature');
+  for (const [listener] of events.mock.calls) {
+    listener({ type: 'change_history_changed', sessionId: 'root', historyId: 'root' });
+  }
+  await vi.waitFor(() => expect(trigger.getAttribute('aria-label')).toBe('Git branch info: feature · 2 files'));
+  expect(link()).toBeNull();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ details: true }));
+  trigger.click();
+  await vi.waitFor(() => expect(link()?.getAttribute('href')).toBe('/change-history/root/root'));
+  expect(document.body.textContent).toContain('2 modified');
+});
+
 it('links directly to the recorded hub timeline and refreshes compact file counts even from zero', async () => {
   const events = vi.spyOn(connection, 'onEvent');
   const send = vi
