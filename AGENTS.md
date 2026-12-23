@@ -10,6 +10,10 @@ To build the IDE of the future.
 - **Glossary**: [glossary.md](glossary.md) — the project's domain language — use its terms in code, docs, and conversation
 - **Deployment**: [Deployment.md](Deployment.md) — local hosting setup, systemd service, make targets (gitignored)
 
+## GitHub workflow
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md). Work on a task branch, never directly on `main`. Commit locally; when asked to land or close out the work, open or update its PR, resolve failures and squash-merge through GitHub. No second reviewer is required. Do not bypass the rules or publish as part of a merge.
+
 ## Maintenance Instructions
 
 If `codemap.md` is missing or feels stale relative to what you find, say so — don't silently work around it.

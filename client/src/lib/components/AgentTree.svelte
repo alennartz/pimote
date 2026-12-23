@@ -419,7 +419,7 @@
     background: var(--background);
     color: var(--foreground);
     box-shadow:
-      0 1px 4px #0002,
+      0 1px 4px var(--shadow-color),
       inset 0 0 0 1px var(--border);
   }
   .switch :global(svg) {

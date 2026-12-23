@@ -33,6 +33,7 @@ let queue = $state<Array<DialogRequest>>([]);
 export type AnswerEdit = { kind: 'other' } | { kind: 'note'; label: string; value: string; optionIndex: number };
 export type AnswerDraft = AnswerEdit & { text: string };
 const editorDrafts = $state<Record<string, string | AnswerDraft>>({});
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request deduplication, not rendered state
 const dismissedQuestions = new Map<string, { request: DialogRequest }>();
 let _initialized = false;
 

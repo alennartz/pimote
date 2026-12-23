@@ -12,7 +12,7 @@ Use it when the user wants to:
 - decide the next release version
 - publish `@pimote/pimote`
 - publish `@pimote/sdk`
-- retag and retry a failed publish
+- recover from a failed publish
 - verify a GitHub Actions publish run
 
 ## Release targets
@@ -92,14 +92,17 @@ For **sdk releases** run:
 npm run test:versions && npm run build --workspace=@pimote/sdk && npm run test --workspace=@pimote/sdk -- --run
 ```
 
-## Commit flow
+## Land the release
 
-If a version bump or synchronization repair was required, review and commit the changed version files after validation and before tagging.
+Commit any version changes on a task branch and follow the [merge policy](../../../CONTRIBUTING.md). A version bump requires a PR just like any other change. Merge only when authorized. Wait for the PR to land before tagging.
+
+Fetch `origin/main` and identify the **squash commit** on it, not the PR head. Verify the selected commit is on main and contains the requested version in both the root and SDK manifests. If the tree changed since validation, validate the merged tree again.
 
 ```bash
-git add package.json package-lock.json server/package.json client/package.json packages/sdk/package.json
-git commit -m "Bump package versions to X.Y.Z"
-git push origin main
+git fetch origin main --tags
+git merge-base --is-ancestor <release-commit> origin/main
+git show <release-commit>:package.json
+git show <release-commit>:packages/sdk/package.json
 ```
 
 ## Tag patterns
@@ -124,12 +127,7 @@ The running server shows an update banner whose **View release** button links to
 `server/src/update-check.ts`). So the tag suffix must be **exactly** the published version — no
 `-retry`, `-hotfix`, or other decoration.
 
-The workflow trigger is `pimote-v*`, which enforces the prefix but **not** the suffix: a tag like
-`pimote-v0.12.0-retry` on a `0.12.0` tree publishes normally and leaves every user's banner pointing
-at a page that does not exist. Nothing in CI catches this.
-
-To retry a failed publish, move the existing tag (see _Retagging after a failed run_) rather than
-creating a decorated variant.
+The release workflow checks the tag against the manifest version and requires the commit to be on `main`. Release tags are immutable. Check for an existing tag before creating one and follow the recovery procedure below if it already exists.
 
 If the tag convention ever changes, update the URL template in `server/src/update-check.ts` in the
 same change. A GitHub Release object is not required — GitHub renders the tag page with its commit
@@ -188,31 +186,11 @@ For the SDK:
 npm view @pimote/sdk@X.Y.Z version
 ```
 
-## Retagging after a failed run
+## Recover from a failed publish
 
-If a publish attempt failed because the tagged commit needed a fix:
+Check the registry first. If the requested version is already published, verify it and do not republish. If the failure was transient, rerun the failed jobs for the same tag with `gh run rerun <run-id> --failed`. If the artifact expired, rerun the entire workflow on that same tag.
 
-1. fix the issue on `main`
-2. commit and push the fix
-3. move the tag to the new commit
-
-App example:
-
-```bash
-git tag -d pimote-v0.1.0
-git push origin :refs/tags/pimote-v0.1.0
-git tag pimote-v0.1.0
-git push origin pimote-v0.1.0
-```
-
-SDK example:
-
-```bash
-git tag -d sdk-v0.1.0
-git push origin :refs/tags/sdk-v0.1.0
-git tag sdk-v0.1.0
-git push origin sdk-v0.1.0
-```
+If source, packaging or workflow changes are needed, land them through a PR, agree a new version with the user and release that version. Never move, delete or decorate a release tag.
 
 ## Notes specific to this repo
 
@@ -233,9 +211,9 @@ When using this skill:
 
 1. identify whether the release target is **app** or **sdk**
 2. determine the requested version; ask before choosing a bump
-3. if a bump is required, run the root npm version command
+3. if a bump is required, run the root npm version command on a task branch
 4. validate and repair synchronization if needed
-5. if bumped or repaired, commit and push the version files
+5. if bumped or repaired, land the version files through a PR
 6. create and push the target tag on the release commit
 7. check the target Actions run
 8. confirm the target npm version once published

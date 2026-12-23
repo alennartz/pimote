@@ -2,120 +2,34 @@ name: Publish @pimote/pimote
 
 on:
   push:
-    tags:
-      - 'pimote-v*'
+    tags: ['pimote-v*']
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
+  prepare:
+    uses: ./.github/workflows/packages.yml
+
   publish:
+    needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: ${{ needs.prepare.outputs.node }}
           registry-url: https://registry.npmjs.org
-          scope: '@pimote'
           package-manager-cache: false
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Test
-        run: make test
-
-      - name: Pack dry run
-        run: npm pack --ignore-scripts --dry-run
-
-      - name: Pack release
-        run: echo "PIMOTE_TARBALL=$(npm pack --ignore-scripts --silent)" >> "$GITHUB_ENV"
-
-      - name: Smoke test packed install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Publish verified tarball
         run: |
-          TMPDIR=$(mktemp -d)
-          cp "$PIMOTE_TARBALL" "$TMPDIR/"
-          cd "$TMPDIR"
-          npm init -y >/dev/null
-          npm install --ignore-scripts "./$PIMOTE_TARBALL"
-          npx pimote help
-          node --input-type=module - "$TMPDIR" <<'NODE'
-          import { readFile, readdir } from 'node:fs/promises';
-          import { join } from 'node:path';
-
-          const root = process.argv[2];
-          const packageRoot = join(root, 'node_modules', '@pimote', 'pimote');
-          const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
-          if (manifest.scripts?.postinstall) {
-            throw new Error('Pimote still declares a postinstall script');
-          }
-
-          const piPath = join(packageRoot, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'core', 'agent-session.js');
-          const piSource = await readFile(piPath, 'utf8');
-          for (const marker of [
-            'try {\n            this._activeAgentRun = undefined;\n            this._cacheWarmer?.onAgentSettled();',
-            'finally {\n            this._resolveIdleWaitIfIdle();',
-            'catch (error) {\n                try {\n                    await this._emitAgentSettled();',
-          ]) {
-            if (!piSource.includes(marker)) {
-              throw new Error(`Bundled Pi is not patched: ${marker}`);
-            }
-          }
-
-          const promptPath = join(packageRoot, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'core', 'system-prompt.js');
-          const promptSource = await readFile(promptPath, 'utf8');
-          for (const marker of [
-            'customSections.preamble ??',
-            'if (!SYSTEM_PROMPT_SECTION_NAME.test(name)) {',
-            'if (content && name !== "preamble")',
-          ]) {
-            if (!promptSource.includes(marker)) {
-              throw new Error(`Bundled Pi preamble override is not patched: ${marker}`);
-            }
-          }
-          if (promptSource.includes('|| name === "preamble"')) {
-            throw new Error('Bundled Pi still rejects the preamble section');
-          }
-
-          const bundleDirectory = join(packageRoot, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'chunks');
-          const promptBundles = [];
-          for (const entry of await readdir(bundleDirectory, { withFileTypes: true })) {
-            if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
-            const bundlePath = join(bundleDirectory, entry.name);
-            const bundleSource = await readFile(bundlePath, 'utf8');
-            const start = bundleSource.indexOf('function buildSystemPromptSections(');
-            if (start === -1) continue;
-            const end = bundleSource.indexOf('function buildSystemPromptState(', start);
-            if (end === -1) continue;
-            promptBundles.push({ path: bundlePath, source: bundleSource.slice(start, end) });
-          }
-
-          if (promptBundles.length !== 1) {
-            throw new Error(`Could not find one bundled Pi prompt builder under ${bundleDirectory}`);
-          }
-
-          const [promptBundle] = promptBundles;
-          const bundleMarkers = [
-            'if(!SYSTEM_PROMPT_SECTION_NAME.test(name))throw new Error',
-            'promptSections.preamble=customSections.preamble??',
-            'content&&name!=="preamble"&&(promptSections[name]=content);',
-          ];
-          if (bundleMarkers.some((marker) => !promptBundle.source.includes(marker)) || promptBundle.source.includes('name==="preamble"')) {
-            throw new Error(`Bundled Pi CLI preamble override is not patched: ${promptBundle.path}`);
-          }
-          NODE
-
-      - name: Publish
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [[ "$VERSION" == *-* ]]; then
-            npm publish "$PIMOTE_TARBALL" --tag next
-          else
-            npm publish "$PIMOTE_TARBALL"
-          fi
+          dist_tag=latest
+          if [[ "${GITHUB_REF_NAME#pimote-v}" == *-* ]]; then dist_tag=next; fi
+          npm publish ./release.tgz --ignore-scripts --access public --tag "$dist_tag"
