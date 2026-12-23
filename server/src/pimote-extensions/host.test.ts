@@ -62,7 +62,11 @@ describe('Pimote extension discovery', () => {
     await writeExtension(
       join(extensionDirectory, 'sdk-probe.ts'),
       [
+        `import '@pimote/sdk';`,
         `import { answerActivity } from '@pimote/sdk/activity';`,
+        `import '@pimote/sdk/panels';`,
+        `import '@pimote/sdk/pimote';`,
+        `import '@pimote/sdk/workspaces';`,
         `export default (context) => { context.workspaces.registerSource({ id: typeof answerActivity, list: async () => [] }); };`,
       ].join('\n'),
     );
