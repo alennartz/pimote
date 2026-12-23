@@ -20,6 +20,13 @@ export XDG_DATA_HOME XDG_CONFIG_HOME
 export PIMOTE_INSTALL_ROOT PIMOTE_PACKAGE_NAME PIMOTE_SERVICE_NAME
 export PIMOTE_SYSTEMD_UNIT_PATH PIMOTE_ENV_FILE PIMOTE_KEEP_RELEASES
 
+# A running service can pass its old Node version back to the next deploy.
+NVM_DIR ?= $(HOME)/.nvm
+DEPLOY_NODE_BIN := $(NVM_DIR)/versions/node/v$(strip $(file <.nvmrc))/bin
+ifneq ($(wildcard $(DEPLOY_NODE_BIN)/node),)
+start-installed install-local install-service: export PATH := $(DEPLOY_NODE_BIN):$(PATH)
+endif
+
 start-installed:
 	node $(CURRENT_PACKAGE_DIR)/bin/pimote.js start $(if $(PORT),--port $(PORT),)
 
