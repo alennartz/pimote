@@ -23,7 +23,7 @@
 
 {#if serverCapabilities.voice && voiceCallStore.state.phase === 'idle'}
   <Button variant="ghost" class="cursor-pointer {styles[variant]}" aria-label="Call" title="Call about your work queue" onclick={() => void call()}>
-    <Phone class="text-status-connected size-4" aria-hidden="true" />
+    <Phone class="size-4" aria-hidden="true" />
     {#if variant !== 'icon'}Call{/if}
   </Button>
 {/if}
