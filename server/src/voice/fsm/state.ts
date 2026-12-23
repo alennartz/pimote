@@ -14,7 +14,7 @@
 import type { OutgoingFrame } from '../speechmux-client.js';
 import type { TextExtractor } from './text-extractor.js';
 
-// ---- Concern A: Lifecycle -------------------------------------------------
+// Concern A: Lifecycle
 
 /**
  * Lifecycle of a single voice call from this extension's perspective.
@@ -39,7 +39,7 @@ export type LifecycleState =
     }
   | { kind: 'active'; sessionId: string; car?: boolean };
 
-// ---- Concern B: Outbound speak streaming ----------------------------------
+// Concern B: Outbound speak streaming
 
 /**
  * Per-content-block streaming state inside an in-flight assistant message.
@@ -88,7 +88,7 @@ export interface MessageStreamState {
   interrupted: boolean;
 }
 
-// ---- Concern C: Walkback --------------------------------------------------
+// Concern C: Walkback
 
 /**
  * Walkback state machine.
@@ -114,7 +114,7 @@ export interface MessageStreamState {
  */
 export type WalkbackState = { kind: 'idle' } | { kind: 'pending'; heardText: string; targetSpeakToolCallId: string };
 
-// ---- Combined runtime state -----------------------------------------------
+// Combined runtime state
 
 export interface RuntimeState {
   lifecycle: LifecycleState;

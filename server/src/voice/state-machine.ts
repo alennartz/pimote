@@ -1,8 +1,6 @@
 // Voice extension activation state machine.
 //
-// Defined in docs/plans/voice-mode.md — "Voice extension" section under
-// "Interfaces". The state machine is driven by EventBus messages from the
-// server-side VoiceOrchestrator.
+// Driven by EventBus messages from the server-side VoiceOrchestrator.
 
 /**
  * Runtime state of the voice extension instance.

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { PimoteCommand, TaskWorkspace, WorkspaceInfo, WorkspacesChangedEvent } from '../../../shared/dist/index.js';
+import type { ListWorkspacesResponseData, PimoteCommand, TaskWorkspace, WorkspaceInfo, WorkspacesChangedEvent } from '../../../shared/dist/index.js';
 import { WorkspaceListing } from '../workspace-listing.js';
 import { isCatalogRead, catalogReader, readCatalog } from './catalog.js';
 import { qualifyId, qualifyPath } from './identity.js';
@@ -90,6 +90,20 @@ it('merges pinned windows over identical paths, honors fresh facts without movin
   expect(await service.command({ type: 'list_workspaces', limit: 1 })).toMatchObject({ data: { workspaces: [{ path: path('/work/a'), favorite: false }] } });
   expect(await service.command({ type: 'list_workspaces', offset: 206, limit: 20 })).toMatchObject({ data: { more: false, workspaces: [{ path: path('/work/repo-204') }] } });
   expect(await service.command({ type: 'list_workspaces', repin: true, limit: 1 })).toMatchObject({ data: { workspaces: [{ path: '/work/a' }] } });
+});
+
+it('restarts a checked window when the same native path from another origin replaces its prefix', async () => {
+  const local = row('a');
+  const remote = row('a', { archived: true });
+  const { service } = browser(listing([local, row('b')]), listing([remote]));
+  const first = await service.command({ type: 'list_workspaces', limit: 1, prefixToken: '' });
+  expect(first).toMatchObject({ success: true, data: { total: 2, workspaces: [{ path: local.path }], window: { offset: 0, prefixToken: expect.any(String) } } });
+  const data = first?.data as ListWorkspacesResponseData;
+  local.archived = true;
+  remote.archived = false;
+
+  const second = await service.command({ type: 'list_workspaces', limit: 1, offset: 1, orderToken: data.orderToken, prefixToken: data.window!.prefixToken });
+  expect(second).toMatchObject({ success: true, data: { total: 2, more: true, orderToken: data.orderToken, workspaces: [{ path: path(remote.path) }], window: { offset: 0 } } });
 });
 
 it('qualifies only the remote navigation root on listing windows and deltas', async () => {

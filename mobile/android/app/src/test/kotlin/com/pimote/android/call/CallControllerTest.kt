@@ -47,7 +47,33 @@ class CallControllerTest {
         allowTakeover = true,
     )
 
-    // -------------------------------------------------------------- happy paths
+    private data class ActiveCall(
+        val controller: CallControllerImpl,
+        val ws: FakeWsClient,
+        val peer: FakeSpeechmuxPeer,
+        val connection: FakeCallConnection,
+    )
+
+    private suspend fun TestScope.startActiveCall(): ActiveCall {
+        val ws = FakeWsClient()
+        val peer = FakeSpeechmuxPeer()
+        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
+        val conn = FakeCallConnection()
+
+        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        advanceUntilIdle()
+        val bind = ws.sent.filterIsInstance<CallBindCommand>().single()
+        ws.respondNext(
+            TypedResponse(bind.id, success = true, data = CallBindResponseData("S1", "wss://m"), error = null),
+        )
+        advanceUntilIdle()
+        ws.emit(CallReadyEvent("S1"))
+        advanceUntilIdle()
+        assertEquals(CallState.Active("S1"), cc.state.value)
+        return ActiveCall(cc, ws, peer, conn)
+    }
+
+    // happy paths
 
     @Test
     fun `existing-session call drives Idle to Active in order`() = runTest {
@@ -117,7 +143,7 @@ class CallControllerTest {
         assertEquals(CallState.Active("S2"), cc.state.value)
     }
 
-    // -------------------------------------------------------------- bind failures
+    // bind failures
 
     @Test
     fun `call_bind_failed_owned retries once with force=true`() = runTest {
@@ -217,7 +243,7 @@ class CallControllerTest {
         assertTrue(ws.sent.none { it is CallBindCommand })
     }
 
-    // -------------------------------------------------------------- in-call failures
+    // in-call failures
 
     @Test
     fun `peer connect failure ends with PEER_FAILED and best-effort call_end`() = runTest {
@@ -243,21 +269,7 @@ class CallControllerTest {
 
     @Test
     fun `server call_ended while Active triggers disconnectAsRemoteEnded and peer disconnect`() = runTest {
-        val ws = FakeWsClient()
-        val peer = FakeSpeechmuxPeer()
-        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
-        val conn = FakeCallConnection()
-
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
-        advanceUntilIdle()
-        val bind = ws.sent.last { it is CallBindCommand } as CallBindCommand
-        ws.respondNext(
-            TypedResponse(bind.id, success = true, data = CallBindResponseData("S1", "wss://m"), error = null),
-        )
-        advanceUntilIdle()
-        ws.emit(CallReadyEvent("S1"))
-        advanceUntilIdle()
-        assertTrue(cc.state.value is CallState.Active)
+        val (cc, ws, peer, conn) = startActiveCall()
 
         ws.emit(CallEndedEvent("S1", reason = CallEndReasonWire.SERVER_ENDED))
         advanceUntilIdle()
@@ -270,20 +282,7 @@ class CallControllerTest {
 
     @Test
     fun `peer state transitions to Failed during Active triggers PEER_FAILED`() = runTest {
-        val ws = FakeWsClient()
-        val peer = FakeSpeechmuxPeer()
-        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
-        val conn = FakeCallConnection()
-
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
-        advanceUntilIdle()
-        val bind = ws.sent.last { it is CallBindCommand } as CallBindCommand
-        ws.respondNext(
-            TypedResponse(bind.id, success = true, data = CallBindResponseData("S1", "wss://m"), error = null),
-        )
-        advanceUntilIdle()
-        ws.emit(CallReadyEvent("S1"))
-        advanceUntilIdle()
+        val (cc, ws, peer) = startActiveCall()
 
         // Now the peer fails mid-call.
         peer.state.value = PeerState.Failed("ice disconnected")
@@ -296,21 +295,7 @@ class CallControllerTest {
 
     @Test
     fun `endCurrentCall sends CallEnd best-effort and ends with USER_HANGUP`() = runTest {
-        val ws = FakeWsClient()
-        val peer = FakeSpeechmuxPeer()
-        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
-        val conn = FakeCallConnection()
-
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
-        advanceUntilIdle()
-        val bind = ws.sent.last { it is CallBindCommand } as CallBindCommand
-        ws.respondNext(
-            TypedResponse(bind.id, success = true, data = CallBindResponseData("S1", "wss://m"), error = null),
-        )
-        advanceUntilIdle()
-        ws.emit(CallReadyEvent("S1"))
-        advanceUntilIdle()
-        assertTrue(cc.state.value is CallState.Active)
+        val (cc, ws, peer, conn) = startActiveCall()
 
         cc.endCurrentCall()
         advanceUntilIdle()
@@ -328,24 +313,11 @@ class CallControllerTest {
         )
     }
 
-    // -------------------------------------------------------------- event filtering
+    // event filtering
 
     @Test
     fun `events for a different sessionId are ignored while Active`() = runTest {
-        val ws = FakeWsClient()
-        val peer = FakeSpeechmuxPeer()
-        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
-        val conn = FakeCallConnection()
-
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
-        advanceUntilIdle()
-        val bind = ws.sent.last { it is CallBindCommand } as CallBindCommand
-        ws.respondNext(
-            TypedResponse(bind.id, success = true, data = CallBindResponseData("S1", "wss://m"), error = null),
-        )
-        advanceUntilIdle()
-        ws.emit(CallReadyEvent("S1"))
-        advanceUntilIdle()
+        val (cc, ws, peer) = startActiveCall()
 
         // call_ended for a stranger session — must be ignored.
         ws.emit(CallEndedEvent("OTHER", reason = CallEndReasonWire.SERVER_ENDED))
@@ -386,34 +358,16 @@ class CallControllerTest {
 
     @Test
     fun `server call_ended maps wire user_hangup to USER_HANGUP`() = runTest {
-        assertWireReasonMaps(CallEndReasonWire.USER_HANGUP, CallEndReason.USER_HANGUP, testScheduler)
+        assertWireReasonMaps(CallEndReasonWire.USER_HANGUP, CallEndReason.USER_HANGUP)
     }
 
     @Test
     fun `server call_ended maps wire displaced to DISPLACED`() = runTest {
-        assertWireReasonMaps(CallEndReasonWire.DISPLACED, CallEndReason.DISPLACED, testScheduler)
+        assertWireReasonMaps(CallEndReasonWire.DISPLACED, CallEndReason.DISPLACED)
     }
 
-    private suspend fun kotlinx.coroutines.test.TestScope.assertWireReasonMaps(
-        wire: CallEndReasonWire,
-        expected: CallEndReason,
-        scheduler: kotlinx.coroutines.test.TestCoroutineScheduler,
-    ) {
-        val ws = FakeWsClient()
-        val peer = FakeSpeechmuxPeer()
-        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(scheduler)))
-        val conn = FakeCallConnection()
-
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
-        advanceUntilIdle()
-        val bind = ws.sent.last { it is CallBindCommand } as CallBindCommand
-        ws.respondNext(
-            TypedResponse(bind.id, success = true, data = CallBindResponseData("S1", "wss://m"), error = null),
-        )
-        advanceUntilIdle()
-        ws.emit(CallReadyEvent("S1"))
-        advanceUntilIdle()
-
+    private suspend fun TestScope.assertWireReasonMaps(wire: CallEndReasonWire, expected: CallEndReason) {
+        val (cc, ws) = startActiveCall()
         ws.emit(CallEndedEvent("S1", reason = wire))
         advanceUntilIdle()
 

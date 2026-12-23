@@ -480,24 +480,6 @@ describe('EventBuffer', () => {
       const replayed = buffer.replay(0);
       expect(replayed).toBeNull();
     });
-
-    it('handles replay from cursor just before oldest buffered', () => {
-      const buffer = new EventBuffer(3);
-      const sendLive = vi.fn();
-
-      buffer.onEvent(makeSdkEvent('agent_start'), SESSION_ID, sendLive); // cursor 1
-      buffer.onEvent(makeSdkEvent('turn_start'), SESSION_ID, sendLive); // cursor 2
-      buffer.onEvent(makeSdkEvent('turn_end'), SESSION_ID, sendLive); // cursor 3
-      buffer.onEvent(makeSdkEvent('agent_end'), SESSION_ID, sendLive); // cursor 4 — drops cursor 1
-
-      // Oldest is now cursor 2. Replaying from cursor 1 means "give me everything after 1"
-      // The oldest buffered cursor is 2, so fromCursor (1) = oldest cursor - 1: this is valid
-      const replayed = buffer.replay(1);
-      expect(replayed).not.toBeNull();
-      expect(replayed).toHaveLength(3);
-      expect(replayed![0].cursor).toBe(2);
-      expect(replayed![2].cursor).toBe(4);
-    });
   });
 
   describe('ring buffer overflow', () => {

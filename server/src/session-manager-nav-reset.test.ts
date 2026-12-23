@@ -82,8 +82,6 @@ describe('applySessionReset — unchanged session (tree navigation)', () => {
         return this.runtime.session;
       },
     };
-    const sessions = (manager as any).sessions as Map<string, ManagedSlot>;
-    sessions.set(id, slot);
 
     const resetOutcomes: Array<string> = [];
     const observer: SessionObserver = {

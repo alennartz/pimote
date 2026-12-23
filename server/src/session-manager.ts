@@ -187,8 +187,10 @@ export interface SessionState {
   interaction: SessionInteractionState;
 }
 
+type SlotRuntime = Pick<AgentSessionRuntime, 'session' | 'setRebindSession' | 'newSession' | 'fork' | 'switchSession' | 'importFromJsonl' | 'dispose'>;
+
 export interface ManagedSlot {
-  runtime: AgentSessionRuntime;
+  runtime: SlotRuntime;
   workspacePath: string;
   eventBusRef: { current: EventBusController | null };
   observers: Map<string, SessionObserver>;
@@ -501,14 +503,10 @@ function markRuntimeReplacementApplied(slot: ManagedSlot): void {
   markCurrentRuntimePhase(slot, 'binding');
 }
 
-/**
- * Wrap runtime replacement methods at the slot boundary. Pi's runtime has no
- * admission serialization, so every dynamic call must pass this proxy before
- * it can tear down the current session or start a factory.
- */
-function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onResetFailure: (slot: ManagedSlot) => Promise<void>): AgentSessionRuntime {
+function guardSlotRuntime(getSlot: () => ManagedSlot, runtime: AgentSessionRuntime, onResetFailure: (slot: ManagedSlot) => Promise<void>): SlotRuntime {
   const hasInvalidationHook = typeof runtime.setBeforeSessionInvalidate === 'function';
   runtime.setBeforeSessionInvalidate?.(() => {
+    const slot = getSlot();
     const state = lifecycleStateFor(slot);
     if (state.active?.kind === 'reset') {
       markCurrentRuntimePhase(slot, 'preparing');
@@ -516,43 +514,43 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
     }
   });
 
-  const resetMethods = new Set(['newSession', 'fork', 'switchSession', 'importFromJsonl']);
-  const closeMethods = new Set(['dispose']);
-  return new Proxy(runtime, {
-    get(target, property, receiver) {
-      // Preserve the proxy receiver while wrapping dynamically selected runtime methods.
-      // oxlint-disable-next-line quality/no-reflect-get -- required by the transparent runtime proxy.
-      const value: unknown = Reflect.get(target, property, receiver);
-      if (typeof value !== 'function' || typeof property !== 'string' || (!resetMethods.has(property) && !closeMethods.has(property))) {
-        return value;
+  function reset<T>(operation: () => Promise<T>): Promise<T> {
+    const slot = getSlot();
+    return runSlotRuntime(slot, 'reset', async () => {
+      const state = lifecycleStateFor(slot);
+      if (!hasInvalidationHook) {
+        state.resetStarted = true;
       }
-      const kind: SlotLifecycleKind = closeMethods.has(property) ? 'close' : 'reset';
-      return (...args: Array<unknown>) =>
-        runSlotRuntime(slot, kind, async () => {
-          const state = lifecycleStateFor(slot);
-          if (kind === 'reset' && !hasInvalidationHook) {
-            state.resetStarted = true;
-          }
+      try {
+        return await operation();
+      } catch (error) {
+        if (state.resetStarted) {
           try {
-            // oxlint-disable-next-line quality/no-reflect-apply, typescript/no-unsafe-return -- preserve the selected Pi runtime method's receiver, arguments, and result.
-            return await Reflect.apply(value, target, args);
-          } catch (error) {
-            if (kind === 'reset' && state.resetStarted) {
-              try {
-                await waitForLifecycleChildren(slotLifecycleContext.getStore()?.frame);
-                await onResetFailure(slot);
-              } catch (cleanupError) {
-                throw new AggregateError([error, cleanupError], 'Session reset and cleanup failed', { cause: cleanupError });
-              }
-            }
-            throw error;
+            await waitForLifecycleChildren(slotLifecycleContext.getStore()?.frame);
+            await onResetFailure(slot);
+          } catch (cleanupError) {
+            throw new AggregateError([error, cleanupError], 'Session reset and cleanup failed', { cause: cleanupError });
           }
-        });
+        }
+        throw error;
+      }
+    });
+  }
+
+  return {
+    get session() {
+      return runtime.session;
     },
-  });
+    setRebindSession: (...args) => runtime.setRebindSession(...args),
+    newSession: (...args) => reset(() => runtime.newSession(...args)),
+    fork: (...args) => reset(() => runtime.fork(...args)),
+    switchSession: (...args) => reset(() => runtime.switchSession(...args)),
+    importFromJsonl: (...args) => reset(() => runtime.importFromJsonl(...args)),
+    dispose: () => runSlotRuntime(getSlot(), 'close', () => runtime.dispose()),
+  };
 }
 
-// ---- Slot-based helpers (operate on ManagedSlot) ----
+// Slot-based helpers (operate on ManagedSlot)
 
 /** Dependencies for routing one extension download update to its owning client. */
 export interface DownloadEventBus {
@@ -731,7 +729,7 @@ export function createCommandContextActions(slot: ManagedSlot, sessionManager: P
   };
 }
 
-// ---- Slot-based session state lifecycle helpers ----
+// Slot-based session state lifecycle helpers
 
 /** Construct a SessionState from an AgentSession and EventBus.
  *  Subscribes to session events and sets up panel listeners. */
@@ -1724,8 +1722,12 @@ export class PimoteSessionManager {
           effectiveWorkspacePath,
         );
 
-        createdSlot = {
-          runtime,
+        const slot: ManagedSlot = {
+          runtime: guardSlotRuntime(
+            () => slot,
+            runtime,
+            (failedSlot) => this.cleanupFailedReset(failedSlot),
+          ),
           workspacePath: effectiveWorkspacePath,
           eventBusRef,
           observers: new Map(),
@@ -1735,7 +1737,7 @@ export class PimoteSessionManager {
             return this.runtime.session;
           },
         };
-        createdSlot.runtime = guardSlotRuntime(createdSlot, runtime, (failedSlot) => this.cleanupFailedReset(failedSlot));
+        createdSlot = slot;
         slotRef.slot = createdSlot;
         this.ensureRootSessionSurface(createdSlot);
       } catch (error) {
@@ -1756,7 +1758,7 @@ export class PimoteSessionManager {
       // the same runtime disposal path as an ordinary close.
       this.sessions.set(sessionId, createdSlot);
       try {
-        runtime.setRebindSession(async () => {
+        createdSlot.runtime.setRebindSession(async () => {
           await this.handleRuntimeSessionReplacement(createdSlot);
         });
         await this.ensureExtensionsBound(createdSlot);

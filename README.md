@@ -57,28 +57,11 @@ Phone/Browser ←→ Pimote Server
                 AgentSession (pi SDK)
 ```
 
-Pimote is published as the app package `@pimote/pimote` at the repo root, backed by an npm workspace monorepo:
-
-| Package              | Path            | Description                                                                 |
-| -------------------- | --------------- | --------------------------------------------------------------------------- |
-| **`@pimote/pimote`** | `./`            | Publishable app package and `pimote` CLI                                    |
-| **`@pimote/server`** | `server/`       | Node.js HTTP + WebSocket server hosting pi sessions                         |
-| **client**           | `client/`       | SvelteKit PWA (Svelte 5, Tailwind CSS, shadcn-svelte)                       |
-| **`@pimote/sdk`**    | `packages/sdk/` | Extensibility SDK: Pi session bridges plus the global Pimote extension host |
-
-The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host and file-download extensions deliver content to the browser. Open global Settings from the left pane on desktop or the Home toolbar on mobile.
+See the [codemap](codemap.md) for the repository layout and component responsibilities.
 
 The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed sessions from your watch. It inherits the server and profile from the Android phone app, then connects directly to Pimote.
 
-[Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
-
-### Server
-
-Node.js process that embeds pi `AgentSession` instances directly via the SDK. Manages session lifecycles, discovers your workspaces (sparse scan of the configured roots) and curates them, brokers WebSocket connections, buffers events for reconnect replay, bridges extension UI calls, detects conflicting processes, hosts the persisted manager persona, and delivers push notifications.
-
-### Client
-
-Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, a cross-workspace session queue, a searchable workspace tree and Manager composer, extension UI, push notifications, and a desktop session header with total cost and Git changes. The desktop composer includes model, thinking and context controls. Assistant responses also show their own cost breakdowns. Settings → User → Appearance previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
+[Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto.
 
 ## Pi documentation
 
@@ -128,7 +111,7 @@ Once in a session, you can:
 - **Steer** the agent while it's working — messages queue and deliver when the agent is ready
 - **Abort** a running agent turn
 - **Switch models** and **thinking levels** on the fly
-- See **session context usage** and Pi's complete-session cost breakdown in the desktop status bar or mobile usage chip
+- See **session context usage** in the desktop composer and Pi’s complete-session cost breakdown in the desktop status bar; on mobile, use the usage chip
 - See each **assistant response's cost breakdown**, including matching tool-result usage, in the transcript
 - Costs use Pi's configured model prices, not provider invoice totals
 - **Compact** the conversation to manage context window usage (also supports auto-compaction)
@@ -182,74 +165,17 @@ npm start
 
 ## Configuration
 
-Pimote reads its native config from `$XDG_CONFIG_HOME/pimote/config.json`, or `~/.config/pimote/config.json` by default. The first-run wizard creates this file. You can also edit it through Settings or directly. Ordinary file saves use last-write-wins without conflict detection. See [Settings and configuration](docs/shipped/settings.md) and [Themes](docs/shipped/themes.md).
-
-Set `roots` to parent directories that contain your workspaces. See the [workspace model](docs/shipped/workspaces.md) for discovery rules. Global Pimote extensions live in `$XDG_CONFIG_HOME/pimote/extensions/` (default `~/.config/pimote/extensions/`). See [Authoring a Pimote extension](packages/sdk/docs/authoring.md).
-
-Example config:
-
-```json
-{
-  "roots": ["/home/you/projects", "/home/you/work"],
-  "managerRoot": "/home/you/.local/state/pimote/manager",
-  "port": 3000
-}
-```
+The first-run wizard creates the native config. Use Settings to change it later, or edit the file directly. See [Settings and configuration](docs/shipped/settings.md) for fields, defaults, validation and reload timing, and [Themes](docs/shipped/themes.md) for appearance.
 
 ### Server federation (experimental)
 
 [Connect trusted Pimote servers](docs/shipped/federation.md) to browse workspaces, open sessions and advance through one rotation from a single client. Sessions still execute on their original machines. Federation is disabled unless `federation.json` exists beside `config.json` at startup. Peers authenticate with a pairing token. User authentication remains external.
 
-### Native config reference
+### Voice mode
 
-See [Settings and configuration](docs/shipped/settings.md) for the native
-config fields, defaults, validation rules, and reload timing.
+Connect an externally managed speechmux instance using the [voice settings](docs/shipped/settings.md#native-config). Use the phone icon in the desktop sidebar or **Call** in the mobile work queue to coordinate open sessions, or place a direct call from a session. See [Voice calls](docs/shipped/sessions.md#voice-calls).
 
-#### Voice mode
-
-Voice mode is optional. When the `voice` section is absent from the config
-(or its URLs are unset), the feature stays fully dormant: no voice extension
-is loaded into sessions, no orchestrator is wired up, and the server behaves
-exactly as it would without voice support.
-
-To enable it, point pimote at an externally managed speechmux instance
-(systemd, container, remote host — pimote does not spawn the sidecar):
-
-```json
-{
-  "roots": ["/home/you/projects"],
-  "defaultInterpreterModel": { "provider": "anthropic", "modelId": "claude-sonnet-4-5" },
-  "voice": {
-    "speechmuxSignalUrl": "wss://speechmux.example.com/signal",
-    "speechmuxLlmWsUrl": "ws://127.0.0.1:6789"
-  }
-}
-```
-
-Both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` are required to
-enable voice. `defaultInterpreterModel` accepts either a
-provider/model slug string such as `anthropic/claude-sonnet-4-5` or an object
-with `provider` and `modelId` fields. The slug form carries an optional
-thinking-level suffix, `provider/model:level` — for example
-`genetec/gpt-6-luna:low` — with levels `off`, `minimal`, `low`, `medium`,
-`high`, `xhigh`, and `max`; the interpreter applies it after the model switch.
-This reference is optional and applies only to the Voice Interpreter. Direct
-calls retain the session’s own model, tools and instructions.
-
-Use the phone icon in the desktop sidebar or **Call** in the mobile work queue to coordinate
-open sessions without interrupting their work. The interpreter is a dedicated
-persona with orchestration tools, not a coding agent. It subscribes to the
-caller’s work queue across connected servers during the call. See [Voice calls](docs/shipped/sessions.md#voice-calls).
-
-On first use, Pimote seeds `$XDG_STATE_HOME/pimote/voice-interpreter/AGENTS.md`
-(default `~/.local/state/pimote/voice-interpreter/AGENTS.md`) without replacing
-an existing prompt. Each username’s conversation is saved separately under
-that directory’s `sessions/`. Usernames are profile labels, not authentication;
-protect the server and its state directory accordingly.
-
-When `updateCheck` is enabled (the default), the server checks npm for a newer `@pimote/pimote` release using a six-hour cache. Connected clients receive an update notification with the release link; dismissing it leaves a persistent ambient marker so the notice can be revisited. Set `"updateCheck": false` to disable registry checks and update indicators.
-
-VAPID keys for push notifications are auto-generated on first run and written back to the config file. Session metadata, push subscriptions, and workspace curation (favorites, archive state, and tags) live under `~/.local/state/pimote` (or `$XDG_STATE_HOME/pimote`). Hub membership comes from on-disk symlinks and Git-verified nested worktrees; the curation store keeps no hub list.
+Usernames are profile labels, not authentication. Protect the server and its state directory accordingly.
 
 ## Running
 

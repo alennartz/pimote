@@ -48,34 +48,14 @@ CT_SHOTS=/tmp/client-themes-shots node tools/manual-test/client-themes-smoke/cli
 
 ### voice-mock-smoke
 
-**Purpose:** Exercise the pimote-side voice-mode pipeline end-to-end
-without a real speechmux binary. Covers the `VoiceOrchestrator`
-lifecycle, `bindCall` / `endCall` wire round-trip, displacement with
-`force: true`, UI-bridge `isVoiceModeActive` predicate behaviour, and
-the pure extension-runtime reducers' handling of synthetic speechmux
-frames (user / abort / rollback). Drives journey 8 in `PLAN.md`.
-
-**Location:** `scripts/voice-mock-smoke.mjs`
-
-> Location note: this script predates the `tools/manual-test/`
-> convention. Future voice-specific manual-test tooling should live
-> under `tools/manual-test/<tool>/`; the existing script is left
-> in-place to keep the plan-step deliverable references stable.
-
-**Invocation:**
+Exercises Pimote’s server-side voice lifecycle with fake speechmux and Pi ports. See [Journey 8](PLAN.md#8-voice-call--bind-in-call-hangup) for browser and live audio checks.
 
 ```bash
-# Build the workspaces first so dist/ artifacts exist.
 npm run build
 node scripts/voice-mock-smoke.mjs
 ```
 
-**Inputs:** none (all seams injected as fakes).
-
-**Outputs:** stdout assertions; non-zero exit code on any failure.
-
-**Prerequisites:** workspaces built (`server/dist`, `packages/voice/dist`,
-`shared/dist`). No real speechmux, browser, or network required.
+Requires built `server/dist` and `shared/dist` artifacts. No real speechmux, browser, or network is needed. The script prints assertions and exits non-zero on failure.
 
 ### static-host-smoke
 
@@ -323,78 +303,9 @@ and writable `os.tmpdir()`. The voice phase is environment-bounded when the
 host lacks a local `jetson` model catalog. No live LLM or speechmux is needed.
 Tracks and kills only the server and synthetic external process it starts.
 
-**Purpose:** Exercise the workspace-management dashboard end-to-end (the
-`project-management` topic, workspace-model vocabulary). Boots a real pimote
-server in an isolated HOME against a fabricated two-root workspace tree (nested
-entries at arbitrary depth beneath a _skipped_ wrapper — never inside
-included git repos, a dirty repo, named branches, two personas via
-`AGENTS.md` marker front matter, a shortcut-linked external repo via a
-top-level out-of-tree symlink, a fabricated pi session), plus a Pimote
-extension fixture module (a workspace source registered through the extension
-host's `registerSource` seam: a missing repo entry provisioned by its
-`onWorkspaceOpen` hook and an unopened hub entry). Seeds a local model via
-`PI_CODING_AGENT_DIR` for the manager LLM, and drives the real PWA via
-`agent-browser` plus a second WebSocket probe client. Covers: sparse discovery shape (no depth bound,
-skipped wrappers collapse into reach paths), WorkspaceInfo defaults
-(nature/persona/shortcutCount/missing/repo?/repos?/userTags?) and the four row icon
-variants (code, hub, persona, team), `update_workspace` /
-epoch-stamped `workspaces_changed` delta sync (`changed` / `removedPaths`, both
-directions), complete comparisons accumulated from small protocol windows
-under each adopted token, explicit `includeArchived` probes and fresh-order
-repins after discovery mutations, hub create round-trips in both layouts —
-symlink mode (on-disk symlinks + `git init` + root-anchored `.gitignore` +
-`AGENTS.md`) and worktree mode via `create_hub` with `memberRepresentation:
-'worktree'` (the minimal `.pimote-hub.json` marker, detached code checkouts
-at source HEAD, persona symlinks, member `representation`/`worktreePath` row
-facts, nested-checkout repo facts under canonical source identity) — and hub
-member management in both layouts ("Manage members…" add/remove round-trips:
-the layout-appropriate member materialization and the exact seeded `AGENTS.md`
-line appearing and disappearing),
-source-contributed tags and the `onWorkspaceOpen`
-provisioning hook, favorites (favorites-first ordering), archive/show-
-archived, the four-kind creation wizard (code / persona / hub /
-team flows: seeded `AGENTS.md` / `memory.md` / member materialization
-per the chosen layout and nature-worded link lines, each ending in an opened
-session; the code flow skips the text step and still seeds the `AGENTS.md`
-stub; the hub flow offers the Symlinks/Detached worktrees choice and the
-worktree choice detaches code members on disk), row-menu "Archive
-project" / "Restore project" (workspace curation only — session records stay
-unarchived), wire probes for `create_persona_workspace` / `add_hub_member` /
-`remove_hub_member` (duplicate-name rejection, `workspaces_changed` carrying
-`members`), resume of an existing session,
-the active-session dot, virtualized row lookup through dashboard scrolling,
-server-authoritative dashboard search and picker search (persona display names
-included), the manager chat (streamed reply, `pimote_find_workspaces` calls including the
-nature-filtered team view, abort, persisted transcript across reload
-reconnect, disconnect-mid-run persistence, history reopening behind the
-`Previous sessions` click, a persisted manager session record on disk, and
-the workspace tools `pimote_create_workspace` (kind persona) → `workspaces_changed` →
-dashboard row plus the `pimote_find_workspaces` nature-filtered team view), the
-missing-member warning chip, the unscanned-cwd `classifyWorkspace` session
-fallback (list/open in cwds outside the scan roots never lists or curates
-them), legacy `multiRepo` registry read-compat (loads unchanged; the next
-write persists curation only, not hub membership), and the mobile
-manager affordance. Tool-call and
-assistant-reply detection is role-scoped (`.tool-block .tool-name`,
-`.assistant-message`) so user prompt text cannot false-positive it. Manager
-workspace-count comparisons include archived rows and accumulate all windows.
-The manager tool itself stays complete and unwindowed. Dashboard DOM rows
-remain bounded, and session lists load only for rendered rows. Open/bound chat
-session restoration stays independent of window fetches.
+### project-management-smoke
 
-Guarded worktree-hub disband coverage, wire and dashboard: `disband_hub`
-closes idle, observerless sessions in the hub subtree first, then rejects a
-dirty checkout (uncommitted changes), a session still working or observed
-(in use), and a detached HEAD no local or remote-tracking branch ref
-reaches; each rejection keeps the hub on disk. Naming the detached commit
-with a user-created branch (branch creation stays user-owned) lets disband
-succeed: the response lists the removed checkout path, `workspaces_changed`
-drops the hub via `removedPaths`, the hub directory disappears, and the
-source repository stays on its branch, clean, with no stale worktree
-registration and the user branch preserved. The dashboard dialog journey
-repeats the dirty and observed-session rejections with the blocking state
-kept visible, then disbands after the hub session closes; symlink hub rows
-offer no disband item.
+Browser and WebSocket driver for [Journey 12](PLAN.md#12-dashboard-workspaces-hubs-and-manager).
 
 **Location:** `tools/manual-test/project-management-smoke/project-management-smoke.mjs`
 (shared boot/probe/browser helpers from `tools/manual-test/lib/`).
@@ -477,43 +388,9 @@ failure the sandbox and server log are preserved.
 `PATH`, writable `os.tmpdir()`. Tracks and kills only the child PID it
 spawns. No real LLM, network, or push subscription required.
 
-**Purpose:** Deterministic probe for the manager's pimote toolset (the
-`workspace-model-foundation` topic, extended by `hub-member-representation`).
-Registers the shipped `createManagerExtension` toolset against a capture-only
-stub pi `ExtensionAPI`, then executes the tools through a real
-`ManagerToolContext`: real `scanWorkspaceModel` over a fixture tree, a real
-`WorkspaceRegistry` over a temp store with the production Git worktree adapter
-and activity guard, and hubs built by the real `createHub` (symlink hub:
-mkdir + absolute member symlinks + `git init` + root-anchored `.gitignore` +
-generated `AGENTS.md`). Asserts, without any LLM: the registered names include
-the workspace and session tools, including `pimote_disband_hub`, plus deferred theme assignment and model-only preview
-(no `*_projects`, no retired
-persona/search/repo/tree names), `pimote_find_workspaces` returns complete
-WorkspaceInfo rows with schema defaults (hub rows carry their member repos and
-hub facts), `pimote_find_workspaces` nature-filtered rows serve the persona team
-view, and `pimote_create_workspace` (kind persona) materializes the persona
-workspace (parseable front matter, caller prompt folded in, memory stub, leaf-rule
-hint on collisions) and publishes it exactly on success (discovery
-invalidation + `workspaces_changed` pairing — failed creations publish nothing
-and leave no disk effects). The worktree-hub lifecycle runs through the
-manager seams: `pimote_create_workspace` (kind hub with `memberRepresentation: 'worktree'`)
-materializes detached code checkouts at source HEAD plus the minimal
-`.pimote-hub.json` marker and the worktree row facts; `pimote_update_hub_members`
-adds persona members as symlinks and code members as detached worktrees and
-rejects dirty worktree removal; `pimote_disband_hub` rejects a symlink hub,
-a working or observed session in the hub subtree, a dirty checkout, and a
-detached HEAD unreachable from any branch ref (each rejection keeps the hub
-on disk); an idle observerless session closes during the guard, so disband
-proceeds to the worktree checks, then succeeds once the user names the
-detached commit with a branch: the response lists the removed checkout, the
-hub directory disappears, and the source repository keeps its branches with
-no stale worktree registration. The final direct-registry phase also edits
-ignored generated hub files and adds an unrelated child, verifying that both
-are rejected without following persona links or deleting source user files.
-A wrapper injects one removal failure after an earlier checkout is removed,
-then retries through the same registry seam and verifies the remaining shape
-and Git metadata. Complements the LLM-driven manager-chat phase of
-`project-management-smoke`, which cannot force tool choice.
+### manager-tools-smoke
+
+Deterministic manager-tool driver for [Journey 12](PLAN.md#12-dashboard-workspaces-hubs-and-manager), without relying on a model to choose the tools.
 
 **Location:** `tools/manual-test/manager-tools-smoke/manager-tools-smoke.mjs`
 
@@ -651,50 +528,8 @@ child PID it spawns. No real LLM, network, or push subscription required.
 Tests subagent cards across Pimote and my-pi with a scripted model. See the
 [driver instructions](subagents/README.md) for setup and journeys.
 
-### agent-browser (cross-repo skill)
+### agent-browser
 
-**Purpose:** Drive PWA user journeys end-to-end via a headless-Chromium
-CLI — `open`, `snapshot -i`, `click @ref`, `fill`, `eval`, `console`,
-`screenshot`. The manual-testing skill's mandatory-reuse table lists it
-as the default driver for browser / PWA journeys; this repo uses it to
-drive journey 8's PWA half (Call button, full-screen calling-mode
-surface, gesture-driven mute/hangup/abort).
+Install the `agent-browser` CLI on `PATH` to drive the browser journeys. Run `agent-browser --help` for commands to inspect controls, record screenshots, and check console output.
 
-**Location:** external skill at `~/.agents/skills/agent-browser/` — not
-vendored into this repo. Installed globally as the `agent-browser` CLI.
-
-**Invocation (journey 8 PWA half):**
-
-```bash
-# 1. Build + start pimote with a sandboxed XDG_CONFIG_HOME and a stub
-#    voice block and the getUserMedia shim.
-npm run build
-XDG_CONFIG_HOME=... XDG_STATE_HOME=... node bin/pimote.js --port <free>
-
-# 2. Drive the UI.
-agent-browser open http://localhost:<free>/
-agent-browser snapshot -i                     # find @refs
-agent-browser click @<new-session-button>
-agent-browser eval "$(cat patch-getusermedia.js)"  # real MediaStream shim
-agent-browser click @<call-button>
-agent-browser snapshot -i                     # expect calling-mode surface
-                                              # (header + transcript + gesture zone)
-# In-call interactions are gesture-driven: tap = mute toggle,
-# swipe-up = hang up, swipe-down = abort. There is no inline
-# `End call` button; drive hangup via a synthetic swipe-up
-# pointer sequence on the gesture zone, or via
-# `agent-browser eval 'window.__voiceCallStore?.endCall()'`
-# when wired for tests.
-agent-browser snapshot -i                     # calling mode gone, chat returns
-```
-
-**Inputs:** pimote server URL + session refs from each snapshot.
-
-**Outputs:** snapshot diffs, screenshots (`agent-browser screenshot`),
-console log (`agent-browser console`).
-
-**Prerequisites:** `agent-browser` on PATH; pimote server running
-locally; for voice-mode, a `getUserMedia` shim injected via
-`agent-browser eval` because headless Chromium has no microphone and
-`agent-browser` doesn't currently expose Chromium's
-`--use-fake-device-for-media-stream` flag.
+For the browser half of [Journey 8](PLAN.md#8-voice-call--bind-in-call-hangup), use a [voice-enabled server](../../docs/shipped/settings.md#native-config) and a browser that has permission to use a microphone. Run the desktop and mobile direct-call checks separately; the desktop call bar and the mobile gesture zone do not use the same controls.

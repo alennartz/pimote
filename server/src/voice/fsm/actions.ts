@@ -9,7 +9,7 @@ import type { OutgoingFrame } from '../speechmux-client.js';
 import type { VoiceInterruptEntryData } from '../../../../shared/dist/index.js';
 
 export type Action =
-  // ---- Lifecycle side effects ----
+  // Lifecycle side effects
   | { kind: 'set_interpreter_model'; modelSlug: string }
   | { kind: 'start_voice_run'; text: string }
   | { kind: 'send_user_message'; text: string }
@@ -24,17 +24,17 @@ export type Action =
   | { kind: 'close_ws' }
   | { kind: 'emit_deactivate_request'; sessionId: string; reason?: 'user_hangup' }
 
-  // ---- Outbound to speechmux ----
+  // Outbound to speechmux
   // Only emitted when the lifecycle is `active` (or as a flush-on-open
   // action emitted during the `activating → active` transition). The
   // shell unconditionally forwards these to the WS client and crashes
   // loudly if the client is missing — by construction it should never be.
   | { kind: 'send_frame'; frame: OutgoingFrame }
 
-  // ---- Agent control ----
+  // Agent control
   | { kind: 'append_custom_entry'; customType: string; data: VoiceInterruptEntryData }
 
-  // ---- Context rewrite ----
+  // Context rewrite
   // Returned via the `context` hook's `{ messages }` return value. The
   // shell stashes the rewritten messages in a slot the hook reads.
   | { kind: 'rewrite_context'; messages: Array<AgentMessage> };

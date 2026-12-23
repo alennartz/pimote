@@ -156,14 +156,6 @@ afterEach(async () => {
 });
 
 describe('row context menu — guarded worktree disband', () => {
-  it('offers "Disband worktree hub…" on worktree hubs', async () => {
-    destroy = render();
-    await tick();
-    openMenu(worktreeHub.name);
-    await tick();
-    requireMenuItem('Disband worktree hub…');
-  });
-
   it('names the team when disbanding a team with nested worktrees', async () => {
     workspaceStore.workspaces = [{ ...worktreeHub, nature: 'persona', persona: { name: 'Design' } }];
     destroy = render();

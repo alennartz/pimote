@@ -15,7 +15,7 @@ void self.skipWaiting().catch((error: unknown) => {
 clientsClaim();
 const tray = new NotificationTray(self.registration);
 
-// --- Client focus tracking (Windows workaround) ---
+// Client focus tracking (Windows workaround)
 // On desktop Chrome (Windows), WindowClient.focused is unreliable in push
 // event handlers — it returns false even when the tab is active and focused.
 // The client sends focus_state messages on focus/blur/visibilitychange so the
@@ -60,7 +60,7 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// --- Web Share Target ---
+// Web Share Target
 // When the OS shares files to Pimote, it POSTs to /_share.
 // Deliver Files directly to an open window or cache the multipart share until launch.
 
@@ -220,7 +220,7 @@ async function handleShareTarget(request: Request): Promise<Response> {
   return Response.redirect(app, 303);
 }
 
-// --- Push notifications ---
+// Push notifications
 
 /** Runtime check for the download-only push payload the server sends. */
 function isDownloadPushPayload(value: PushNotificationData): value is DownloadPushPayload {

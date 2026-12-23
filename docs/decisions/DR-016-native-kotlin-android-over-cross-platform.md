@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Following DR-013, the Android client is the v2 voice surface — required to stay in a call across screen lock and to integrate with Android Auto. Both capabilities live behind Android's telephony stack (`SelfManagedConnectionService`, `ConnectionService`, `PhoneAccount`, `TelecomManager`, `CallAudioState`).
+The Android client needs to stay in a call across screen lock and integrate with Android Auto. Both capabilities depend on Android’s Telecom APIs.
 
 The natural question at architect time was whether to use a cross-platform framework — Flutter, React Native, KMP, or .NET MAUI — to keep a future iOS client cheap. iOS / CarPlay is out of scope for v1.
 
@@ -20,7 +20,7 @@ Rejected alternatives:
 
 - **Flutter, React Native, MAUI.** Buy nothing on the telephony layer (still need a native Android plugin); add a second language and a second debugger to a problem space (Telecom + WebRTC + OEM quirks) that already requires deep Android-specific debugging.
 - **Kotlin Multiplatform.** Genuine sharing only pays off if iOS happens. Until it does, KMP adds module structure and Gradle complexity for no win. The protocol/state-machine layer can be lifted to shared Kotlin at the point iOS actually starts.
-- **A WebView-hosted PWA wrapper.** Cannot drive `SelfManagedConnectionService` and cannot hold the mic open through screen lock — defeats both reasons the native client exists.
+- **A WebView-hosted PWA wrapper.** A web wrapper alone cannot manage the Android Telecom call lifecycle or keep the microphone open through screen lock. The native app now handles calls while a Trusted Web Activity handles the web client.
 
 ## Consequences
 

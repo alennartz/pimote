@@ -5,7 +5,7 @@
         android-image android-build android-test android-connect android-install android-run android-uninstall android-shell \
         android-gradle android-clean android-tooling-test
 
-# ── Config ────────────────────────────────────────────────────────────────────
+# ── Config
 
 # Optional machine-local overrides live in Makefile.local (gitignored).
 -include Makefile.local
@@ -15,16 +15,16 @@
 
 ARTIFACTS_DIR ?= .artifacts
 
-# ── Default ───────────────────────────────────────────────────────────────────
+# ── Default
 
 all: build
 
-# ── Install ───────────────────────────────────────────────────────────────────
+# ── Install
 
 install: ## Install workspace dependencies
 	npm install
 
-# ── Build ─────────────────────────────────────────────────────────────────────
+# ── Build
 
 patch-dependencies: ## Apply checked-in dependency patches
 	npm run patch:dependencies
@@ -50,7 +50,7 @@ package: build ## Create a publishable npm tarball in .artifacts
 version: ## Bump the release version everywhere (needs VERSION=x.y.z)
 	npm version $(VERSION) --no-git-tag-version
 
-# ── Dev (hot-reload) ──────────────────────────────────────────────────────────
+# ── Dev (hot-reload)
 
 dev: ## Show how to run the dev servers
 	@echo "Run these in two separate terminals:"
@@ -63,12 +63,12 @@ dev-server: ## Run the server with hot reload (tsx watch)
 dev-client: ## Run the Vite dev server (proxies /ws to localhost:PORT)
 	npm run dev --workspace=client
 
-# ── Production start ──────────────────────────────────────────────────────────
+# ── Production start
 
 start: ## Run the production app from the repo checkout (optional PORT=)
 	node ./bin/pimote.js start $(if $(PORT),--port $(PORT),)
 
-# ── Lint & Format ─────────────────────────────────────────────────────────────
+# ── Lint & Format
 
 format: ## Format all files with Prettier (writes changes)
 	npm run format
@@ -82,7 +82,7 @@ lint: ## Run ESLint on all files
 check: ## Run type checking (svelte-check + tsc)
 	npm run check
 
-# ── Test ──────────────────────────────────────────────────────────────────────
+# ── Test
 
 test: patch-dependencies ## Run server, client, patch, and version tests
 	npm run test --workspace=@pimote/server -- --run
@@ -90,7 +90,7 @@ test: patch-dependencies ## Run server, client, patch, and version tests
 	npm run test:patches
 	npm run test:versions
 
-# ── Clean ─────────────────────────────────────────────────────────────────────
+# ── Clean
 
 clean: ## Remove build artifacts
 	rm -rf shared/dist
@@ -101,7 +101,7 @@ clean: ## Remove build artifacts
 	rm -rf client/build
 	rm -rf $(ARTIFACTS_DIR)
 
-# ── Android client (mobile/android) ───────────────────────────────────────────
+# ── Android client (mobile/android)
 
 ANDROID_TOOLS := mobile/android/tools
 ANDROID_IMAGE ?= pimote-android-builder:local
@@ -140,7 +140,7 @@ android-clean: ## gradle clean in the build container
 android-tooling-test: ## Test host device selection (no Docker or phone)
 	bash mobile/android/tests/discovery.test.sh
 
-# ── Help ──────────────────────────────────────────────────────────────────────
+# ── Help
 
 help: ## Show this help
 	@echo ""

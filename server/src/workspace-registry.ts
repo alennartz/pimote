@@ -207,12 +207,6 @@ interface ScanRow {
 }
 
 /**
- * Unique canonical entries across the whole occurrence tree (code and persona
- * alike) with their first-discovery immediate shortcut children. The
- * pre-order walk meets each entry first at its discovery occurrence (leaf
- * back-references come later), so first-seen children are the discovery ones.
- */
-/**
  * Nature per discovered workspace-model entry — the one owner of the rule.
  * Scan entries decide their own nature; source-listed persona homes outside
  * the scan tree are personas; an undiscovered path has no entry (absent).
@@ -230,6 +224,8 @@ function discoveredEntryNatures(scanned: Map<string, ScanRow>, sourcePersonas: M
   return natures;
 }
 
+// Pre-order visits each entry at its discovery occurrence before any leaf
+// back-reference, so the first occurrence owns its immediate shortcut count.
 function collectScanEntries(tree: SparseTree): Map<string, ScanRow> {
   const byPath = new Map<string, ScanRow>();
   for (const occurrence of walkWorkspaces(tree)) {
@@ -531,8 +527,7 @@ const HUB_PROBE_CONCURRENCY = 4;
 const HUB_WORKSPACE_PROBE_CONCURRENCY = 8;
 
 /**
- * The combined hub shape probe for each given path (plan:
- * hub-member-representation). Symlink members follow the symlink rules above;
+ * Symlink members follow the symlink rules above;
  * real child directories count as members only when
  * `HubWorktreePort.recognize` verifies them as nested Git worktrees —
  * ordinary directories and independent repositories (a `.git` directory)
@@ -910,15 +905,6 @@ async function resolveAbsentPaths(repos: Array<RepoInfo>, hubPaths: Iterable<str
   return absent;
 }
 
-/**
- * The persistent user-owned curation layer over workspace discovery: overrides
- * (favorite / archived / tags) keyed by canonical workspace path, hub creation
- * (mkdir + symlinks + generated AGENTS.md + git init), membership mutations,
- * and change notifications. Hub facts follow the workspace's shape — the symlink
- * inventory — not an ownership record (DR-064). Merges its state over the
- * scan's entries, the repo index, and registered sources. Persists as JSON
- * following the session-json-store pattern.
- */
 /** The registry's workspace-model seam: the sparse-tree report its views are
  *  built over. No manager tool reads the tree directly (DR-062 ruling:
  *  rows carry identity and membership). */
@@ -1360,7 +1346,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
   }
 
   /**
-   * Disband a worktree hub (plan: hub-member-representation): validate the
+   * Disband a worktree hub: validate the
    * marker, activity, content, clean-state, and detached-`HEAD` guards,
    * remove every nested worktree through Git, then delete the hub directory.
    * Only a hub carrying the `.pimote-hub.json` marker accepts it — shape-
@@ -1568,9 +1554,8 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
   }
 
   /**
-   * Add a hub member (plan: 0.15-2 dashboard workspace UX, representation-aware
-   * per hub-member-representation). `memberPath` must be a discovered
-   * workspace-model entry (any nature); a duplicate basename is rejected. Adds
+   * `memberPath` must be a discovered workspace-model entry (any nature);
+   * a duplicate basename is rejected. Adds
    * the member per the hub representation — persona members always symlink;
    * code members detach in a worktree hub and symlink otherwise — and
    * injects the member's exact seeded link line into the hub AGENTS.md
@@ -1709,10 +1694,8 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
   }
 
   /**
-   * Remove a hub member (plan: 0.15-2 dashboard workspace UX,
-   * representation-aware per hub-member-representation). The member must be
-   * in the current combined inventory by canonical source path: live links
-   * resolve to known workspace identities, dangling links need an exact managed
+   * The member must be in the current inventory by canonical source path. Live
+   * links resolve to known workspace identities; dangling links need an exact managed
    * seed line, and code members can be Git-verified nested worktrees. A
    * dirty worktree rejects before any disk change; a clean one is removed
    * through Git while the source repository and its branches stay untouched.

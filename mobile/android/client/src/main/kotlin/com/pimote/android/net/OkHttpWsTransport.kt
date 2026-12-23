@@ -33,7 +33,7 @@ private class OkHttpConnection(
         // the channel fills, blocking the OkHttp listener thread applies
         // backpressure rather than silently dropping frames — dropped frames
         // include command responses, which would surface as spurious
-        // WsRequestTimeouts. OkHttp listener threads tolerate blocking. (L4)
+        // WsRequestTimeouts. OkHttp listener threads tolerate blocking.
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 trySendBlocking(WsTransport.Event.Open)

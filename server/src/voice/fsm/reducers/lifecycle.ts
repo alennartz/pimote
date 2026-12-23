@@ -133,7 +133,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       }
       // Drop any buffered frames; the shell will rebuild from scratch
       // on the next activate. Carry the sessionId on the action from the
-      // pre-transition state — after this we're dormant. (M1)
+      // pre-transition state — after this we're dormant.
       return {
         next: { kind: 'dormant' },
         interpreterAppliedNow: false,
@@ -145,7 +145,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       if (prev.kind === 'dormant') {
         return { next: prev, interpreterAppliedNow: false, actions: [] };
       }
-      // prev is activating|active here — both carry sessionId. (M1)
+      // prev is activating|active here — both carry sessionId.
       return {
         next: { kind: 'dormant' },
         interpreterAppliedNow: false,

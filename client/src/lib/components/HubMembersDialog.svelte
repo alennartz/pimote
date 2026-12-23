@@ -7,7 +7,7 @@
   import X from '@lucide/svelte/icons/x';
 
   /**
-   * Hub member management dialog body (plan: 0.15-2 dashboard workspace UX).
+   * Hub member management dialog body.
    * The host owns `Dialog.Root`/`Dialog.Content`. Current members get remove
    * buttons; a shared `MemberPicker` over discovered workspaces minus current
    * members adds on toggle. The store's `workspaces_changed` delta refreshes

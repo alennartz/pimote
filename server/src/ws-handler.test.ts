@@ -3,9 +3,10 @@ import { VoiceOrchestrator } from './voice-orchestrator.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
+import { mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
 import type { ClientRegistry, WsWorkspaceRegistry, WsRepoIndex, WsServerDependencies, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
-import { PimoteSessionManager, sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import { PimoteSessionManager, createCommandContextActions, sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import { findExternalPiProcesses } from './takeover.js';
 import { publishSubagentEvent, sendObserverEvent } from './session-slot.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import { WorkspaceListing } from './workspace-listing.js';
@@ -34,6 +35,8 @@ import type {
   TaskResult,
   TaskWorkspace,
 } from '../../shared/dist/index.js';
+
+vi.mock(import('./takeover.js'), { spy: true });
 
 type TestSessionTreeNode = Parameters<typeof mapTreeNodes>[0][number];
 
@@ -64,7 +67,7 @@ describe('extension command context actions', () => {
   });
 });
 
-// --- Mock factories ---
+// Mock factories
 
 class MockEventBuffer extends EventBuffer {
   private readonly replayResult: Array<PimoteSessionEvent> | null | undefined;
@@ -1496,8 +1499,6 @@ describe('observer-targeted push', () => {
   });
 });
 
-// --- Helpers ---
-
 function findResponse(sent: Array<PimoteEvent | PimoteResponse>, id: string): PimoteResponse | undefined {
   return sent.find((event): event is PimoteResponse => 'id' in event && event.id === id);
 }
@@ -1623,8 +1624,6 @@ function flushPromises(): Promise<void> {
     setTimeout(resolve, 0);
   });
 }
-
-// --- Tests ---
 
 describe('observer command boundary', () => {
   function pair(firstUser?: string, secondUser?: string, rotation?: WsServerDependencies['rotation']) {
@@ -2844,42 +2843,37 @@ describe('WsHandler', () => {
     });
   });
 
+  function stubDiskReopen(
+    sessionManager: WsSessionManager,
+    sessions: Map<string, ManagedSlot>,
+    options: { workspace: string; file: string; sessionId: string; messages?: MockSessionFixture['messages'] },
+  ): void {
+    const { workspace, file, sessionId, messages = [] } = options;
+    mockSessionManagerFixture(sessionManager).openSession = async (workspacePath, sessionFilePath) => {
+      expect(workspacePath).toBe(workspace);
+      expect(sessionFilePath).toBe(file);
+      const reopened = createMockSlot({
+        id: sessionId,
+        workspacePath,
+        session: { messages, thinkingLevel: 'off', sessionFile: sessionFilePath },
+      });
+      sessions.set(sessionId, reopened);
+      return sessionId;
+    };
+  }
+
   describe('open_session — disk-backed reopen', () => {
     it('loads a persisted session from disk and sends full_resync when it is not live in memory', async () => {
       const sessions = new Map<string, ManagedSlot>();
       const sessionManager = createMockSessionManager(sessions);
       const reopenedSessionId = 'session-1';
 
-      mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
-        expect(workspacePath).toBe('/home/user/project');
-        expect(sessionFilePath).toBe('/tmp/session-1.jsonl');
-        const reopened = createMockSlot({
-          id: reopenedSessionId,
-          session: {
-            subscribe: () => () => {},
-            dispose: () => {},
-            messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
-            model: null,
-            thinkingLevel: 'off',
-            getAvailableThinkingLevels: () => [],
-            isStreaming: false,
-            state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-            isCompacting: false,
-            sessionFile: sessionFilePath,
-            sessionId: reopenedSessionId,
-            sessionName: undefined,
-            autoCompactionEnabled: false,
-            resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }) },
-            promptTemplates: [],
-            bindExtensions: async () => {},
-            modelRuntime: { getAvailable: async () => [] },
-            clearQueue: () => ({ steering: [], followUp: [] }),
-            sessionManager: { buildContextEntries: () => [], getBranch: () => [], getEntries: () => [] },
-          },
-        });
-        sessions.set(reopenedSessionId, reopened);
-        return reopenedSessionId;
-      };
+      stubDiskReopen(sessionManager, sessions, {
+        workspace: '/home/user/project',
+        file: '/tmp/session-1.jsonl',
+        sessionId: reopenedSessionId,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      });
 
       const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async (_workspacePath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
@@ -2922,37 +2916,7 @@ describe('WsHandler', () => {
         }),
         workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/projects/hub', { shortcutCount: 3 })] }),
       });
-      mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
-        expect(workspacePath).toBe('/home/user/projects/hub');
-        expect(sessionFilePath).toBe('/tmp/session-1.jsonl');
-        const reopened = createMockSlot({
-          id: reopenedSessionId,
-          workspacePath: '/home/user/projects/hub',
-          session: {
-            subscribe: () => () => {},
-            dispose: () => {},
-            messages: [],
-            model: null,
-            thinkingLevel: 'off',
-            getAvailableThinkingLevels: () => [],
-            isStreaming: false,
-            state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-            isCompacting: false,
-            sessionFile: sessionFilePath,
-            sessionId: reopenedSessionId,
-            sessionName: undefined,
-            autoCompactionEnabled: false,
-            resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }) },
-            promptTemplates: [],
-            bindExtensions: async () => {},
-            modelRuntime: { getAvailable: async () => [] },
-            clearQueue: () => ({ steering: [], followUp: [] }),
-            sessionManager: { buildContextEntries: () => [], getBranch: () => [], getEntries: () => [] },
-          },
-        });
-        sessions.set(reopenedSessionId, reopened);
-        return reopenedSessionId;
-      };
+      stubDiskReopen(sessionManager, sessions, { workspace: '/home/user/projects/hub', file: '/tmp/session-1.jsonl', sessionId: reopenedSessionId });
 
       await handler.handleMessage(
         JSON.stringify({
@@ -2973,39 +2937,13 @@ describe('WsHandler', () => {
   });
 
   describe('open_session — ID-only deep-link reopen', () => {
-    /** Slot stub rich enough for syncSessionToClient's disk_full_resync path. */
-    function stubDiskReopen(sessionManager: WsSessionManager, sessions: Map<string, ManagedSlot>, expectWorkspace: string, expectFile: string): void {
-      mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
-        expect(workspacePath).toBe(expectWorkspace);
-        expect(sessionFilePath).toBe(expectFile);
-        const reopened = createMockSlot({
-          id: 'session-deep',
-          workspacePath: expectWorkspace,
-          session: {
-            subscribe: () => () => {},
-            dispose: () => {},
-            messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
-            model: null,
-            thinkingLevel: 'off',
-            getAvailableThinkingLevels: () => [],
-            isStreaming: false,
-            state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-            isCompacting: false,
-            sessionFile: sessionFilePath,
-            sessionId: 'session-deep',
-            sessionName: undefined,
-            autoCompactionEnabled: false,
-            resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }) },
-            promptTemplates: [],
-            bindExtensions: async () => {},
-            modelRuntime: { getAvailable: async () => [] },
-            clearQueue: () => ({ steering: [], followUp: [] }),
-            sessionManager: { buildContextEntries: () => [], getBranch: () => [], getEntries: () => [] },
-          },
-        });
-        sessions.set('session-deep', reopened);
-        return 'session-deep';
-      };
+    function stubDeepLinkReopen(sessionManager: WsSessionManager, sessions: Map<string, ManagedSlot>, workspace: string, file: string): void {
+      stubDiskReopen(sessionManager, sessions, {
+        workspace,
+        file,
+        sessionId: 'session-deep',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      });
     }
 
     it('finds sessions by ID in task workspaces outside discovery', async () => {
@@ -3021,7 +2959,7 @@ describe('WsHandler', () => {
         }),
         sessionRecords: createMockSessionRecords({ resolveSessionPath: async (workspace, id) => (workspace === path && id === 'session-deep' ? file : undefined) }),
       });
-      stubDiskReopen(sessionManager, sessions, path, file);
+      stubDeepLinkReopen(sessionManager, sessions, path, file);
       await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-deep', id: 'task-open' }));
       expect(findResponse(sent, 'task-open')).toMatchObject({
         success: true,
@@ -3040,7 +2978,7 @@ describe('WsHandler', () => {
         taskWorkspaces: taskService(path),
         sessionRecords: createMockSessionRecords({ resolveSessionPath: async (workspace) => (workspace === path ? file : undefined) }),
       });
-      stubDiskReopen(sessionManager, sessions, path, file);
+      stubDeepLinkReopen(sessionManager, sessions, path, file);
       await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'requested', id: 'task-open' }));
       expect(findResponse(sent, 'task-open')).toMatchObject({ success: false });
       expect(findEvents(sent, 'full_resync')).toEqual([]);
@@ -3049,7 +2987,7 @@ describe('WsHandler', () => {
     it('resolves the workspace but rejects an archived session without unarchiving', async () => {
       const sessions = new Map<string, ManagedSlot>();
       const sessionManager = createMockSessionManager(sessions);
-      stubDiskReopen(sessionManager, sessions, '/home/user/beta', '/tmp/session-deep.jsonl');
+      stubDeepLinkReopen(sessionManager, sessions, '/home/user/beta', '/tmp/session-deep.jsonl');
 
       const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async (workspacePath: string, sessionId: string) =>
@@ -3345,21 +3283,23 @@ describe('WsHandler', () => {
       }
     });
 
-    it('marks active sessions with liveStatus for the requesting client', async () => {
-      const mySession = createMockSlot({
-        id: 'session-a',
-        connectedClientId: 'my-client',
-        status: 'working',
-      });
-
-      const sessions = new Map([['session-a', mySession]]);
-
+    it.each([
+      { scenario: 'working for the requesting client', connectedClientId: 'my-client', status: 'working' },
+      { scenario: 'idle for another client', connectedClientId: 'other-client', status: 'idle' },
+      { scenario: 'not live in memory', connectedClientId: null, status: null },
+    ] as const)('lists liveStatus when a session is $scenario', async ({ connectedClientId, status }) => {
+      const workspacePath = '/home/user/project';
+      const sessionId = 'session-a';
+      const sessions = new Map<string, ManagedSlot>();
+      if (status !== null) {
+        sessions.set(sessionId, createMockSlot({ id: sessionId, workspacePath, connectedClientId, status }));
+      }
       const sessionRecords = mockSessionRecords({
         listSessionRecords: async () => [
           {
             path: '/tmp/session-a.jsonl',
-            id: 'session-a',
-            cwd: '/home/user/project',
+            id: sessionId,
+            cwd: workspacePath,
             name: undefined,
             created: new Date('2025-01-01T00:00:00.000Z'),
             modified: new Date('2025-01-02T00:00:00.000Z'),
@@ -3369,112 +3309,13 @@ describe('WsHandler', () => {
           },
         ],
       });
+      const { handler, sent } = createTestHandler('my-client', { sessions, sessionRecords });
 
-      const clientRegistry: ClientRegistry = new Map();
-      const { handler, sent } = createTestHandler('my-client', {
-        sessions,
-        clientRegistry,
-        sessionRecords,
-      });
+      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', workspacePath, id: 'req-list' }));
 
-      await handler.handleMessage(
-        JSON.stringify({
-          type: 'list_sessions',
-          workspacePath: '/home/user/project',
-          id: 'req-list-mine',
-        }),
-      );
-
-      const resp = findResponse(sent, 'req-list-mine');
-      const listedSessions = sessionListFromResponseData(resp!.data);
-      expect(listedSessions).toHaveLength(1);
-      expect(listedSessions[0].liveStatus).toBe('working');
-    });
-
-    it('marks active sessions with liveStatus for another client', async () => {
-      const otherSession = createMockSlot({
-        id: 'session-b',
-        connectedClientId: 'other-client',
-        status: 'idle',
-      });
-
-      const sessions = new Map([['session-b', otherSession]]);
-
-      const sessionRecords = mockSessionRecords({
-        listSessionRecords: async () => [
-          {
-            path: '/tmp/session-b.jsonl',
-            id: 'session-b',
-            cwd: '/home/user/project',
-            name: undefined,
-            created: new Date('2025-01-01T00:00:00.000Z'),
-            modified: new Date('2025-01-02T00:00:00.000Z'),
-            messageCount: 3,
-            firstMessage: '',
-            allMessagesText: '',
-          },
-        ],
-      });
-
-      const clientRegistry: ClientRegistry = new Map();
-      const { handler, sent } = createTestHandler('my-client', {
-        sessions,
-        clientRegistry,
-        sessionRecords,
-      });
-
-      await handler.handleMessage(
-        JSON.stringify({
-          type: 'list_sessions',
-          workspacePath: '/home/user/project',
-          id: 'req-list-other',
-        }),
-      );
-
-      const resp = findResponse(sent, 'req-list-other');
-      const listedSessions = sessionListFromResponseData(resp!.data);
-      expect(listedSessions).toHaveLength(1);
-      expect(listedSessions[0].liveStatus).toBe('idle');
-    });
-
-    it('returns liveStatus=null for sessions that are not active in memory', async () => {
-      const sessions = new Map<string, ManagedSlot>();
-
-      const sessionRecords = mockSessionRecords({
-        listSessionRecords: async () => [
-          {
-            path: '/tmp/c.jsonl',
-            id: 'c',
-            cwd: '/home/user/project',
-            name: undefined,
-            created: new Date('2025-01-01T00:00:00.000Z'),
-            modified: new Date('2025-01-02T00:00:00.000Z'),
-            messageCount: 1,
-            firstMessage: '',
-            allMessagesText: '',
-          },
-        ],
-      });
-
-      const clientRegistry: ClientRegistry = new Map();
-      const { handler, sent } = createTestHandler('my-client', {
-        sessions,
-        clientRegistry,
-        sessionRecords,
-      });
-
-      await handler.handleMessage(
-        JSON.stringify({
-          type: 'list_sessions',
-          workspacePath: '/home/user/project',
-          id: 'req-list-inactive',
-        }),
-      );
-
-      const resp = findResponse(sent, 'req-list-inactive');
-      const listedSessions = sessionListFromResponseData(resp!.data);
-      expect(listedSessions).toHaveLength(1);
-      expect(listedSessions[0].liveStatus).toBeNull();
+      const resp = findResponse(sent, 'req-list');
+      expect(resp).toMatchObject({ success: true });
+      expect(sessionListFromResponseData(resp!.data)).toMatchObject([{ id: sessionId, liveStatus: status }]);
     });
   });
 
@@ -4682,32 +4523,7 @@ describe('WsHandler', () => {
         // Real EventBuffer (not the no-op mock) so tree_navigation lifecycle events
         // flow through the production mapEvent path, not a test-only fallback.
         eventBuffer: new EventBuffer(100),
-        session: {
-          subscribe: () => () => {},
-          dispose: () => {},
-          messages: [],
-          model: null,
-          thinkingLevel: 'default',
-          getAvailableThinkingLevels: () => [],
-          isStreaming: false,
-          state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-          isCompacting: false,
-          sessionFile: undefined,
-          sessionId: 'session-tree-nav',
-          sessionName: undefined,
-          autoCompactionEnabled: false,
-          bindExtensions: async () => {},
-          modelRuntime: { getAvailable: async () => [] },
-          clearQueue: () => ({ steering: [], followUp: [] }),
-          navigateTree,
-          sessionManager: {
-            appendLabelChange: vi.fn(),
-            getTree: () => [],
-            getLeafId: () => null,
-            getBranch: () => [],
-            buildContextEntries: () => [],
-          },
-        },
+        session: { navigateTree },
       });
 
       const sessions = new Map([['session-tree-nav', session]]);
@@ -4788,23 +4604,7 @@ describe('WsHandler', () => {
         id: 'session-tree-reconnect',
         eventBuffer: new EventBuffer(100),
         session: {
-          subscribe: () => () => {},
-          dispose: () => {},
           messages: [oldEntry.message],
-          model: null,
-          thinkingLevel: 'default',
-          getAvailableThinkingLevels: () => [],
-          isStreaming: false,
-          state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-          isCompacting: false,
-          sessionFile: undefined,
-          sessionId: 'session-tree-reconnect',
-          autoCompactionEnabled: false,
-          resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }) },
-          promptTemplates: [],
-          bindExtensions: async () => {},
-          modelRuntime: { getAvailable: async () => [] },
-          clearQueue: () => ({ steering: [], followUp: [] }),
           navigateTree: vi.fn(async () => {
             branchEntries = [currentEntry];
             session.session.messages = [currentEntry.message];
@@ -4814,7 +4614,6 @@ describe('WsHandler', () => {
             buildContextEntries: () => branchEntries,
             getBranch: () => branchEntries,
             getEntries: () => branchEntries,
-            getCwd: () => '/home/user/project',
           },
         },
       });
@@ -4878,7 +4677,6 @@ describe('WsHandler', () => {
       );
 
       const restoreEvents = findEvents(reconnect.sent, 'session_restore');
-      expect(restoreEvents).toHaveLength(2);
       expect(restoreEvents).toEqual([
         expect.objectContaining({ mode: 'full_resync_cursor_stale', status: 'started' }),
         expect.objectContaining({ mode: 'full_resync_cursor_stale', status: 'completed' }),
@@ -4914,32 +4712,7 @@ describe('WsHandler', () => {
         id: 'session-tree-cancel',
         connectedClientId: 'client-1',
         eventBuffer: new EventBuffer(100),
-        session: {
-          subscribe: () => () => {},
-          dispose: () => {},
-          messages: [],
-          model: null,
-          thinkingLevel: 'default',
-          getAvailableThinkingLevels: () => [],
-          isStreaming: false,
-          state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-          isCompacting: false,
-          sessionFile: undefined,
-          sessionId: 'session-tree-cancel',
-          sessionName: undefined,
-          autoCompactionEnabled: false,
-          bindExtensions: async () => {},
-          modelRuntime: { getAvailable: async () => [] },
-          clearQueue: () => ({ steering: [], followUp: [] }),
-          navigateTree,
-          sessionManager: {
-            appendLabelChange: vi.fn(),
-            getTree: () => [],
-            getLeafId: () => null,
-            getBranch: () => [],
-            buildContextEntries: () => [],
-          },
-        },
+        session: { navigateTree },
       });
 
       refs.slot = slot;
@@ -4999,32 +4772,7 @@ describe('WsHandler', () => {
         id: 'session-tree-surface',
         connectedClientId: 'client-1',
         eventBuffer: new EventBuffer(100),
-        session: {
-          subscribe: () => () => {},
-          dispose: () => {},
-          messages: [],
-          model: null,
-          thinkingLevel: 'default',
-          getAvailableThinkingLevels: () => [],
-          isStreaming: false,
-          state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-          isCompacting: false,
-          sessionFile: undefined,
-          sessionId: 'session-tree-surface',
-          sessionName: undefined,
-          autoCompactionEnabled: false,
-          bindExtensions: async () => {},
-          modelRuntime: { getAvailable: async () => [] },
-          clearQueue: () => ({ steering: [], followUp: [] }),
-          navigateTree,
-          sessionManager: {
-            appendLabelChange: vi.fn(),
-            getTree: () => [],
-            getLeafId: () => null,
-            getBranch: () => [],
-            buildContextEntries: () => [],
-          },
-        },
+        session: { navigateTree },
       });
 
       refs.slot = slot;
@@ -5076,32 +4824,7 @@ describe('WsHandler', () => {
         id: 'session-tree-overlap',
         connectedClientId: 'client-1',
         eventBuffer: new EventBuffer(100),
-        session: {
-          subscribe: () => () => {},
-          dispose: () => {},
-          messages: [],
-          model: null,
-          thinkingLevel: 'default',
-          getAvailableThinkingLevels: () => [],
-          isStreaming: false,
-          state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-          isCompacting: false,
-          sessionFile: undefined,
-          sessionId: 'session-tree-overlap',
-          sessionName: undefined,
-          autoCompactionEnabled: false,
-          bindExtensions: async () => {},
-          modelRuntime: { getAvailable: async () => [] },
-          clearQueue: () => ({ steering: [], followUp: [] }),
-          navigateTree,
-          sessionManager: {
-            appendLabelChange: vi.fn(),
-            getTree: () => [],
-            getLeafId: () => null,
-            getBranch: () => [],
-            buildContextEntries: () => [],
-          },
-        },
+        session: { navigateTree },
       });
 
       const sessions = new Map([['session-tree-overlap', session]]);
@@ -5346,27 +5069,7 @@ describe('WsHandler', () => {
   describe('rename_session', () => {
     it('renames an active session via the live AgentSession', async () => {
       const setSessionName = vi.fn();
-      const session = createMockSlot({
-        id: 'session-1',
-        session: {
-          subscribe: () => () => {},
-          setSessionName,
-          messages: [],
-          model: null,
-          thinkingLevel: 'default',
-          getAvailableThinkingLevels: () => [],
-          isStreaming: false,
-          state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-          isCompacting: false,
-          sessionFile: undefined,
-          sessionId: 'session-1',
-          sessionName: undefined,
-          autoCompactionEnabled: false,
-          bindExtensions: async () => {},
-          modelRuntime: { getAvailable: async () => [] },
-          clearQueue: () => ({ steering: [], followUp: [] }),
-        },
-      });
+      const session = createMockSlot({ id: 'session-1', session: { setSessionName } });
       const sessions = new Map([['session-1', session]]);
       const { handler, sent } = createTestHandler('client-1', { sessions });
 
@@ -6467,34 +6170,23 @@ describe('WsHandler', () => {
       });
     });
 
-    it('sends the new-session response before a conflict push', async () => {
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
-      const { handler, ws, sent } = createTestHandler('client-1', { sessions });
-      const order: Array<string> = [];
-      const send = ws.send.bind(ws);
-      ws.send = (raw: string) => {
-        const parsed: unknown = JSON.parse(raw);
-        const id = isRecord(parsed) && typeof parsed.id === 'string' ? parsed.id : undefined;
-        const type = isRecord(parsed) && typeof parsed.type === 'string' ? parsed.type : undefined;
-        order.push(id ? 'response' : (type ?? 'unknown'));
-        send(raw);
-      };
-      (handler as any).sendConflictEventIfNeeded = async (sessionId: string) => {
-        order.push('conflict-start');
-        handler.sendToClient({
-          type: 'session_conflict',
-          sessionId,
-          processes: [{ pid: 1234, command: 'pi' }],
-        });
-      };
+    it('sends the new-session response before a conflict push', async ({ onTestFinished }) => {
+      const workspacePath = '/home/user/projects/agent';
+      const sessionId = 'new-session-id';
+      const sessions = new Map([[sessionId, createMockSlot({ id: sessionId, workspacePath })]]);
+      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const findProcesses = vi.mocked(findExternalPiProcesses).mockResolvedValueOnce([1234]);
+      onTestFinished(() => {
+        findProcesses.mockRestore();
+      });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/agent', id: 'req-open-conflict' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath, id: 'req-open-conflict' }));
 
-      expect(order.indexOf('response')).toBeGreaterThanOrEqual(0);
-      expect(order.indexOf('conflict-start')).toBeGreaterThanOrEqual(0);
-      expect(order.indexOf('response')).toBeLessThan(order.indexOf('conflict-start'));
-      expect(findResponse(sent, 'req-open-conflict')).toMatchObject({ success: true, data: { sessionId: 'new-session-id' } });
-      expect(findEvents(sent, 'session_conflict')).toContainEqual(expect.objectContaining({ sessionId: 'new-session-id', processes: [{ pid: 1234, command: 'pi' }] }));
+      const response = findResponse(sent, 'req-open-conflict');
+      const [conflict] = findEvents(sent, 'session_conflict');
+      expect(response).toMatchObject({ success: true, data: { sessionId } });
+      expect(conflict).toMatchObject({ sessionId, processes: [{ pid: 1234, command: 'pi' }] });
+      expect(sent.indexOf(response!)).toBeLessThan(sent.indexOf(conflict));
     });
 
     it('classifies an unlisted cwd on the fly and never lists or curates it', async () => {

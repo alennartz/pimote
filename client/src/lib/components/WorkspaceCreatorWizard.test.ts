@@ -202,6 +202,75 @@ describe('WorkspaceCreatorWizard — steps composed by kind', () => {
   });
 });
 
+async function openMembersStep(): Promise<void> {
+  await startCreation('hub');
+  fillName('platform');
+  button('Next').click();
+  await tick();
+}
+
+async function createHub(): Promise<void> {
+  checkboxRow('alpha').click();
+  await tick();
+  button('Next').click();
+  await tick();
+  button('Create').click();
+}
+
+describe('WorkspaceCreatorWizard — code member layout choice', () => {
+  it('explains the code and persona layouts in the choice helper', async () => {
+    destroy = render();
+    await openMembersStep();
+    expect(document.body.textContent).toContain('Persona members always use symlinks.');
+
+    button('Detached worktrees').click();
+    await tick();
+    expect(document.body.textContent).toContain('code members will use nested detached worktrees.');
+    expect(document.body.textContent).toContain('Persona members remain symlinked.');
+  });
+
+  it('creates a symlink hub by default and opens a session in the returned workspace', async () => {
+    destroy = render();
+    await openMembersStep();
+    let finishCreation!: (response: any) => void;
+    vi.mocked(connection.send).mockImplementation(async (command: any) => {
+      if (command.type === 'create_hub') {
+        return new Promise((resolve) => {
+          finishCreation = resolve;
+        });
+      }
+      return { id: '1', success: false, error: 'session_open_cancelled' };
+    });
+    await createHub();
+
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_hub', name: 'platform', memberPaths: ['/roots/alpha'] })));
+    const command = vi
+      .mocked(connection.send)
+      .mock.calls.map(([request]) => request)
+      .find((request) => request.type === 'create_hub');
+    expect(command?.type === 'create_hub' && (command.memberRepresentation === undefined || command.memberRepresentation === 'symlink')).toBe(true);
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    finishCreation({ id: '1', success: true, data: { workspacePath: '/canonical/platform' } });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/canonical/platform' })));
+  });
+
+  it('sends create_hub with detached-worktree representation when that layout is chosen', async () => {
+    destroy = render();
+    await openMembersStep();
+
+    button('Detached worktrees').click();
+    await tick();
+    await createHub();
+
+    await vi.waitFor(() =>
+      expect(connection.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'create_hub', name: 'platform', memberPaths: ['/roots/alpha'], memberRepresentation: 'worktree' }),
+      ),
+    );
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/platform' })));
+  });
+});
+
 describe('WorkspaceCreatorWizard — boundaries and failures', () => {
   it('offers workspaces that are not on disk yet as hub members and sends them on create', async () => {
     const virtual = makeWorkspace({ path: '/roots/virtual', name: 'virtual', missing: true });
@@ -212,7 +281,6 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
     fillName('beta');
     button('Next').click();
     await tick();
-    expect(checkboxRow('virtual')).toBeTruthy();
 
     checkboxRow('virtual').click();
     button('Next').click();
@@ -227,15 +295,9 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
     workspaceStore.roots = ['/roots', '/other'];
     destroy = render();
     await startCreation('repository');
-    const root = [...document.querySelectorAll('button, option')].find((el) => el.textContent?.trim() === '/other');
-    if (root instanceof HTMLOptionElement) {
-      const select = root.parentElement as HTMLSelectElement;
-      select.value = root.value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    } else {
-      expect(root).toBeTruthy();
-      (root as HTMLElement).click();
-    }
+    const location = document.querySelector('select')!;
+    location.value = '/other';
+    location.dispatchEvent(new Event('change', { bubbles: true }));
     fillName('beta');
     button('Next').click();
     await tick();

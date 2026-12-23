@@ -1,131 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import type { Dirent, Stats } from 'node:fs';
 import { includedWorkspaces, scanWorkspaceModel, walkWorkspaces } from './index.js';
 import type { WorkspaceFs, WorkspaceScanWarning, SparseTree } from './index.js';
 import { parsePersonaFrontMatter } from './marker.js';
-
-// ---------------------------------------------------------------------------
-// Failure-injecting WorkspaceFs fake for the scanner's failure-path behavior. The
-// canonical 43 cases live in workspace-model.test.ts (immutable); this suite pins
-// the failure and bounds behavior around them.
-// ---------------------------------------------------------------------------
-
-interface FsDirectoryEntries {
-  [name: string]: FsNode;
-}
-
-interface FakeFsCalls {
-  readdir: Array<string>;
-  readFile: Array<string>;
-}
-
-type FsNode = { kind: 'dir'; children: FsDirectoryEntries } | { kind: 'file'; content: string } | { kind: 'symlink'; target: string };
-
-const dir = (children: FsDirectoryEntries = {}): FsNode => ({ kind: 'dir', children });
-const file = (content = ''): FsNode => ({ kind: 'file', content });
-const link = (target: string): FsNode => ({ kind: 'symlink', target });
-const repo = (): FsNode => dir({ '.git': dir() });
-const persona = (name: string): FsNode => file(`---\nkind: persona\nname: ${name}\n---\nprompt body`);
-
-function join(parent: string, name: string): string {
-  return parent === '/' ? `/${name}` : `${parent}/${name}`;
-}
-
-interface FakeFs extends WorkspaceFs {
-  calls: FakeFsCalls;
-}
-
-function memFs(tree: FsDirectoryEntries): FakeFs {
-  const nodes = new Map<string, FsNode>();
-  const add = (path: string, node: FsNode): void => {
-    nodes.set(path, node);
-    if (node.kind === 'dir') {
-      for (const [name, child] of Object.entries(node.children)) {
-        add(join(path, name), child);
-      }
-    }
-  };
-  for (const [path, node] of Object.entries(tree)) {
-    add(path, node);
-  }
-
-  const resolve = (p: string, followFinal: boolean): string => {
-    const segs = p.split('/').filter(Boolean);
-    const out: Array<string> = [];
-    let hops = 0;
-    while (segs.length > 0) {
-      const seg = segs.shift()!;
-      out.push(seg);
-      const cur = `/${out.join('/')}`;
-      const node = nodes.get(cur);
-      const isFinal = segs.length === 0;
-      if (node?.kind === 'symlink' && (followFinal || !isFinal)) {
-        if (++hops > 50) {
-          throw new Error(`ELOOP: ${p}`);
-        }
-        const targetSegs = node.target.split('/').filter(Boolean);
-        if (node.target.startsWith('/')) {
-          out.length = 0;
-        } else {
-          out.pop();
-        }
-        segs.unshift(...targetSegs);
-      }
-    }
-    return `/${out.join('/')}`;
-  };
-
-  const asDirent = (name: string, node: FsNode): Dirent =>
-    ({
-      name,
-      isFile: () => node.kind === 'file',
-      isDirectory: () => node.kind === 'dir',
-      isSymbolicLink: () => node.kind === 'symlink',
-    }) as unknown as Dirent;
-
-  const asStats = (node: FsNode): Stats =>
-    ({
-      isFile: () => node.kind === 'file',
-      isDirectory: () => node.kind === 'dir',
-      isSymbolicLink: () => node.kind === 'symlink',
-    }) as unknown as Stats;
-
-  const calls: FakeFsCalls = { readdir: [], readFile: [] };
-
-  return {
-    calls,
-    readdir: async (p) => {
-      calls.readdir.push(p);
-      const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'dir') {
-        throw new Error(`ENOTDIR: ${p}`);
-      }
-      return Object.entries(node.children).map(([name, child]) => asDirent(name, child));
-    },
-    lstat: async (p) => {
-      const node = nodes.get(resolve(p, false));
-      if (!node) {
-        throw new Error(`ENOENT: ${p}`);
-      }
-      return asStats(node);
-    },
-    realpath: async (p) => {
-      const resolved = resolve(p, true);
-      if (!nodes.has(resolved)) {
-        throw new Error(`ENOENT: ${p}`);
-      }
-      return resolved;
-    },
-    readFile: async (p) => {
-      calls.readFile.push(p);
-      const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'file') {
-        throw new Error(`ENOENT: ${p}`);
-      }
-      return node.content;
-    },
-  };
-}
+import { dir, file, link, marker, memFs, repo } from './workspace-fs.test-fixture.js';
+import type { FsDirectoryEntries } from './workspace-fs.test-fixture.js';
 
 function entries(tree: SparseTree): Array<string> {
   return Array.from(walkWorkspaces(tree), (occ) => occ.entry.path);
@@ -135,7 +13,7 @@ describe('scanWorkspaceModel — identity checked before I/O (transient re-read 
   it('references the shared entry on a later reach when the marker read fails transiently', async () => {
     const base = memFs({
       '/root': dir({ '.git': dir(), l1: link('/ext/b'), l2: link('/ext/b') }),
-      '/ext/b': dir({ 'AGENTS.md': persona('Bee'), inner: repo() }),
+      '/ext/b': dir({ 'AGENTS.md': marker('Bee'), inner: repo() }),
     });
     // The marker reads fine on first discovery and fails on every later reach —
     // without identity-first reuse the second encounter re-classifies `b` as

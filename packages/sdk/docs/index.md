@@ -34,38 +34,7 @@ npm install @pimote/sdk
 
 Pimote resolves `@pimote/sdk` and its subpaths to its own installation, so an extension loaded by Pimote does not need its own copy.
 
-## Example
-
-A session extension that pushes one card:
-
-```ts
-import { detect } from '@pimote/sdk/panels';
-import type { PanelHandle } from '@pimote/sdk/panels';
-import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-
-const extension: ExtensionFactory = (pi) => {
-  let panels: PanelHandle | null = null;
-  const paint = () =>
-    panels?.updateCards([
-      {
-        id: 'build',
-        color: 'success',
-        header: { title: 'Build', tag: 'passed' },
-        body: [{ content: 'All 42 tests passed', style: 'text' }],
-      },
-    ]);
-
-  pi.events.on('pimote:panels:sync', paint);
-  pi.on('session_start', () => {
-    panels = detect(pi, 'build-status');
-    paint();
-  });
-};
-
-export default extension;
-```
-
-Call `detect()` from `session_start` or later, after Pimote installs its EventBus listeners. Repaint when Pimote requests it on `pimote:panels:sync` after a client claim or session reset. In a pi terminal, `detect()` returns `null` and the extension does nothing.
+See [Panels → Detect Pimote](panels.md#detect-pimote) for a complete session extension that publishes a card.
 
 ## Question results in the transcript
 
@@ -95,7 +64,7 @@ Every channel is per session. A message never crosses into another session.
 
 ## Breaking changes
 
-### Unreleased (0.x breaking)
+### 0.18.0 (0.x breaking)
 
 Import `WorkspaceSource` from `@pimote/sdk/workspaces` and register it with `context.workspaces.registerSource(source)`. Use `onWorkspaceOpen(workspacePath)` for provisioning. Navigation directories are `FolderSourceEntry` objects with `kind: 'folder'`. Repository and hub entries keep `kind: 'repo'` and `kind: 'hub'`.
 

@@ -2,32 +2,6 @@ import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { codeWorkspaceAgentsMd, MEMORY_STUB, personaAgentsMd } from '../workspace-seeding.js';
 
-/**
- * Boot seeding of the manager root and the persona/code seeding seams
- * (plans: manager-lifecycle, 0.15-2 dashboard workspace UX).
- *
- * The manager-root contract (`seedManagerRoot(config.managerRoot)`, run after
- * config load, before or independent of first session):
- * - `AGENTS.md` absent  -> write the shipped seed template
- * - `AGENTS.md` present -> untouched (no merge, ever)
- * - `memory.md` absent  -> write a stub
- * - `memory.md` present -> untouched
- *
- * The seed template is a code constant in the server package: identity and
- * vision only. It points to no documentation. The `pimote-docs` section lists
- * the shipped docs in every session. YAML front matter has `kind: persona`,
- * `name: manager`, and a one-line description, so the workspace model classifies
- * the seed as a persona. Filesystem errors propagate.
- *
- * The seeding seams below compose the shared renderers from
- * `workspace-seeding.ts` — the one owner of the seeded text — so the workspace and
- * hub paths cannot drift.
- */
-
-// Re-exported for callers pinned to this module (plan: 0.15-2 Interface
-// Files name `manager/seed.ts` as the seam's home).
-export { MEMORY_STUB } from '../workspace-seeding.js';
-
 /** The maintain-`memory.md` instruction shared by every shipped persona
  *  prompt: the manager seed and persona creation fold it into their bodies. */
 export const MEMORY_MAINTENANCE_INSTRUCTION = 'Keep your long-term notes up to date in memory.md: record decisions, durable context, and anything worth remembering there.';
@@ -73,11 +47,8 @@ export async function seedManagerRoot(managerRoot: string): Promise<void> {
 }
 
 /**
- * The persona-workspace seeding seam (plan: 0.15-2 dashboard workspace UX). Called
- * by the `create_persona_workspace` handler and the manager's
- * `pimote_create_persona` tool.
+ * Seed a persona workspace with its marker and memory file.
  *
- * Contract:
  * - Creates the workspace under `root` named `name`, then writes `AGENTS.md`
  *   (front matter: `kind: persona`, `name`, `description`; body:
  *   `personaText`) and the `memory.md` stub.

@@ -54,6 +54,4 @@ only. So paste-back is the _only_ path those two providers offer.
 - If pi ever adds device-code grants for Anthropic/OpenAI, the paste-back path
   for those two could be replaced wholesale with the device-code shape the modal
   already renders for Copilot — the client UI is already general over both.
-- Android is excluded from this feature partly because of this: it's voice-first
-  with no real paste affordance, so the paste-back step makes no sense there (see
-  DR-013 for the PWA-first stance).
+- Provider sign-in belongs to the web client, including when the phone app opens it in a Trusted Web Activity. Native app sign-in authorizes access to the Pimote deployment; it does not configure Pi providers.

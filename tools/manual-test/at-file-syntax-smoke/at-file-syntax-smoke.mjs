@@ -12,7 +12,6 @@
 //     - `@src/ind`       scoped query → `@src/index.ts`
 //     - `@"my d`         quoted token with a space → `@"my dir/"`
 //     - `@"my dir/`      quoted-directory drill-in → `@"my dir/note.txt"`
-//                        (review finding #2 regression guard)
 //
 //   Phase A2 — fd-missing degradation: a second pimote booted with `fd`/`fdfind`
 //     stripped from PATH. `complete_file_refs` returns `items: []` and emits
@@ -214,7 +213,7 @@ async function inputValue() {
   }
 }
 
-// ---- pi session fabrication ----------------------------------------------
+// pi session fabrication
 
 function fabricateSession({ cwd }) {
   const sessionId = randomUUID();
@@ -275,7 +274,7 @@ async function buildWorkspaceTree(workspaceDir) {
   await writeFile(join(workspaceDir, 'top.txt'), 'top\n');
 }
 
-// ---- WS helpers -----------------------------------------------------------
+// WS helpers
 
 function openWs(port, version, clientId) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${encodeURIComponent(clientId)}&version=${encodeURIComponent(version)}`);
@@ -387,9 +386,7 @@ async function main() {
     await waitForListening(child, port, logPath);
     log('pimote listening');
 
-    // =================================================================
     section('Phase A — complete_file_refs over WebSocket');
-    // =================================================================
     const ws = await openWs(port, version, 'at-smoke');
     const sid = await openSession(ws, workspaceDir, fab.sessionId);
     log('opened session', sid);
@@ -437,7 +434,7 @@ async function main() {
       assert(v.includes('@"my dir/"'), `@"my d → quoted dir "@"my dir/"" (got ${JSON.stringify(v)})`);
     }
 
-    // quoted-directory drill-in → children quoted (review finding #2 guard).
+    // Quoted-directory drill-in keeps child paths quoted.
     {
       const { items } = await completeFileRefs(ws, sid, '@"my dir/');
       const v = values(items);
@@ -446,9 +443,7 @@ async function main() {
 
     ws.close();
 
-    // =================================================================
     section('Phase A2 — fd missing → empty items + one-time warning');
-    // =================================================================
     // Boot a second pimote whose PATH excludes fd / fdfind. Use a free port and
     // a fresh sandbox-state dir but the same fabricated session tree.
     const fdMissingPort = await getFreePort();
@@ -507,9 +502,7 @@ async function main() {
       fdMissingChild = undefined;
     }
 
-    // =================================================================
     section('Phase B — InputBar interaction via agent-browser');
-    // =================================================================
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
@@ -559,7 +552,7 @@ async function main() {
       assert(false, 'could not click "src/" dropdown row');
     }
 
-    // 3b) Quoted-directory drill-in (review finding #2 guard, UI level): a
+    // 3b) Quoted-directory drill-in: a
     //     directory reached through a spaced/quoted scope inserts the quoted
     //     token AND keeps the menu open to drill in. The closing quote sits
     //     after the trailing slash (`@"my dir/"`), so naive `endsWith('/')`

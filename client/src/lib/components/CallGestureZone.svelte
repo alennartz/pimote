@@ -29,7 +29,7 @@
   let activePointerId = $state<number | null>(null);
   // Element that received setPointerCapture on pointerdown. We must release
   // capture on *that* element — not on a later event's target (which can be a
-  // different child under the gesture zone). (review finding #3)
+  // different child under the gesture zone).
   let captureTarget: Element | null = null;
   let startSample: PointerSample | null = null;
   let dragDy = $state(0);

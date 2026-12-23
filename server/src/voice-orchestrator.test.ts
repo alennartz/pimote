@@ -5,8 +5,6 @@ import type { PimoteConfig } from './config.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
 
-// --- Helpers ------------------------------------------------------------------
-
 function fakeConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
   return {
     roots: ['/tmp'],
@@ -52,8 +50,6 @@ function fakeSlot(id: string): ManagedSlot {
   return { sessionState: { id } } as unknown as ManagedSlot;
 }
 
-// --- Setup --------------------------------------------------------------------
-
 function makeOrchestrator(options?: {
   slotLookup?: Map<string, ManagedSlot>;
   busLookup?: Map<string, ReturnType<typeof fakeBus>>;
@@ -77,8 +73,6 @@ function makeOrchestrator(options?: {
 
   return { orchestrator, buses, slots };
 }
-
-// =============================================================================
 
 describe('VoiceOrchestrator lifecycle', () => {
   it('stop() clears active-call state and is idempotent', async () => {

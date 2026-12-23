@@ -5,8 +5,6 @@ import { WorkspaceListing } from './workspace-listing.js';
 import type { WorkspaceListingDeps, WorkspaceQueryResult, LiveSessionRef } from './workspace-listing.js';
 import type { SessionSummary } from './session-summaries.js';
 
-// --- Test doubles -----------------------------------------------------------
-
 function row(path: string, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
   return {
     path,
@@ -320,6 +318,32 @@ describe('WorkspaceListing', () => {
       expect(result.rows).toHaveLength(100);
       expect(result.total).toBe(150);
       expect(result.more).toBe(true);
+    });
+
+    it('restarts a checked search when session changes replace a match without changing the total', async () => {
+      const match = (id: string) => summary(id, '2026-03-01T00:00:00Z', { name: 'needle' });
+      const a = row('/w/a');
+      const b = row('/w/b');
+      const c = row('/w/c');
+      const { deps, state } = fakeWorld({ rows: [a, b, c], summaries: { [a.path]: [match('a')], [b.path]: [match('b')] } });
+      const service = new WorkspaceListing(deps);
+      await warm(service);
+      const request = { query: 'needle', limit: 1, connectionId: 'browser' };
+      const first = await service.query({ ...request, prefixToken: '' });
+      expect(paths(first)).toEqual([a.path]);
+      expect(first).toMatchObject({ total: 2, more: true, window: { offset: 0, prefixToken: expect.any(String) } });
+
+      state.summaries.delete(a.path);
+      state.summaries.set(c.path, [match('c')]);
+      service.invalidateSessionMetadata([a.path, c.path]);
+      await flushMicrotasks();
+
+      const checked = await service.query({ ...request, token: first.orderToken, offset: 1, prefixToken: first.window!.prefixToken });
+      expect(paths(checked)).toEqual([b.path]);
+      expect(checked).toMatchObject({ total: 2, more: true, orderToken: first.orderToken, window: { offset: 0 } });
+      const last = await service.query({ ...request, token: checked.orderToken, offset: 1, prefixToken: checked.window!.prefixToken });
+      expect(paths(last)).toEqual([c.path]);
+      expect(last).toMatchObject({ total: 2, more: false, window: { offset: 1 } });
     });
 
     it('clamps limit to [1, 200]', async () => {

@@ -1,3 +1,4 @@
+import { initTheme } from '@earendil-works/pi-coding-agent';
 import type { QuestionOutcome, QuestionSelectOptions } from '@pimote/sdk';
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionWidgetOptions } from '@earendil-works/pi-coding-agent';
 import type { ExtensionUiRequestEvent, ExtensionUiResponseValue } from '../../shared/dist/index.js';
@@ -55,13 +56,16 @@ function voiceDisabledError(): Error {
   return new Error(UI_BRIDGE_DISABLED_IN_VOICE_MODE);
 }
 
+let piThemeInitialized = false;
+
 /**
  * Creates an ExtensionUIContext implementation that bridges pi extension UI calls
  * to WebSocket messages sent to the remote client.
  *
  * Dialog methods (select, confirm, input, editor) send a request event and wait
  * for the client to respond. Fire-and-forget methods (notify, setStatus, etc.)
- * send an event without waiting. TUI-only methods are no-ops.
+ * send an event without waiting. TUI-only setters are no-ops; custom
+ * components are unsupported.
  *
  * The bridge references the ManagedSlot directly — no closures over transient
  * handler instances. When the handler changes (reconnect), the slot's connection
@@ -236,9 +240,8 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       sendRequest(requestId, { method: 'setEditorText', text });
     },
 
-    custom() {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The remote bridge resolves unsupported calls with undefined.
-      return Promise.resolve(undefined as never);
+    async custom() {
+      throw new Error('Custom terminal UI is not available in Pimote');
     },
 
     setWorkingMessage(): void {},
@@ -272,8 +275,11 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     pasteToEditor(): void {},
 
     get theme() {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- The bridge does not provide the theme Pi requires.
-      return null!;
+      if (!piThemeInitialized) {
+        initTheme();
+        piThemeInitialized = true;
+      }
+      return slot.session.extensionRunner.getUIContext().theme;
     },
 
     getAllThemes(): Array<{ name: string; path: string | undefined }> {

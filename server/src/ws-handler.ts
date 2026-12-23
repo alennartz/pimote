@@ -57,7 +57,6 @@ import { ManagerPrivacy } from './federation/manager-privacy.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
-  createCommandContextActions,
   isSlotClosing,
   makeDownloadSnapshot,
   replaySlotPendingUiRequests,
@@ -589,9 +588,6 @@ async function resolveContainingWorkspace(filePath: string): Promise<string> {
   }
 }
 
-/** Keep the legacy ws-handler import path for command-context tests and consumers. */
-export { createCommandContextActions };
-
 /** Client ID → WsHandler lookup for targeted cross-client notifications. */
 export type ClientRegistry = Map<string, WsHandler>;
 
@@ -857,7 +853,7 @@ export class WsHandler {
           }
           break;
         }
-        // ---- Server-level commands ----
+        // Server-level commands
         case 'task_workspace': {
           this.assertCurrentConnection();
           const tasks = this.globalSettings?.taskWorkspaces;
@@ -902,6 +898,7 @@ export class WsHandler {
             limit: command.limit,
             query: command.query,
             includeArchived: command.includeArchived,
+            ...(command.prefixToken !== undefined && { prefixToken: command.prefixToken }),
           });
           this.sendResponse(id, true, {
             workspaces: result.rows,
@@ -911,6 +908,7 @@ export class WsHandler {
             orderToken: result.orderToken,
             more: result.more,
             epoch: result.epoch,
+            ...(result.window && { window: result.window }),
           });
           break;
         }
@@ -1473,7 +1471,7 @@ export class WsHandler {
           break;
         }
 
-        // ---- Voice call control ----
+        // Voice call control
         case 'open_voice_interpreter': {
           const interpreters = this.resolveVoiceOrchestrator()?.interpreters;
           if (this.peer || !interpreters || (this.globalSettings?.capabilities && !this.globalSettings.capabilities().voice)) {
@@ -1584,7 +1582,7 @@ export class WsHandler {
           break;
         }
 
-        // ---- Client diagnostic logs (voice/call tracing) ----
+        // Client diagnostic logs (voice/call tracing)
         case 'client_log': {
           // Forward to the server's logger so client-side traces interleave
           // with the server-side voice extension logs in the same journal.
@@ -1603,7 +1601,7 @@ export class WsHandler {
           break;
         }
 
-        // ---- Extension UI ----
+        // Extension UI
         case 'extension_ui_response': {
           const uiSessionId = command.sessionId;
           const uiSlot = uiSessionId ? this.sessionManager.getSession(uiSessionId) : undefined;
@@ -1625,7 +1623,7 @@ export class WsHandler {
           break;
         }
 
-        // ---- Multi-session & push commands ----
+        // Multi-session & push commands
         case 'view_session': {
           await this.viewSession(command);
           this.sendResponse(id, true);
@@ -1905,7 +1903,7 @@ export class WsHandler {
           break;
         }
 
-        // ---- Session control commands ----
+        // Session control commands
         case 'submit_chat_message':
         case 'prompt':
         case 'steer':
@@ -2723,19 +2721,6 @@ export class WsHandler {
     });
   }
 
-  /** The workspace row for a session's working directory, for session events
-   *  (open, takeover, replacement). Listed paths serve the registry's WorkspaceInfo
-   *  row so persona metadata and curation survive; unlisted arbitrary cwds are
-   *  classified on the fly and served as a synthetic row — opening a session
-   *  there never lists or curates the workspace. Live session counts come from the
-   *  same enrichment every serve path uses. */
-  /**
-   * Locate a session's record on disk. With a workspace, only that workspace is
-   * searched. A ID-only deep link searches every known workspace, including
-   * archived workspaces, plus the manager root (`resolveSessionAcrossWorkspaces`
-   * owns that rule). The caller checks the archived flag before opening.
-   * Returns undefined when no workspace holds the session.
-   */
   /** Reopen a dormant session on behalf of an incoming `call_bind`. Returns
    *  the fresh slot, or null when no session record exists or the record is
    *  archived — both definitive, reported as `call_bind_failed_session_not_found`.
@@ -3507,7 +3492,6 @@ export class WsHandler {
     return { repoIndex: this.repoIndex, workspaceRegistry: this.workspaceRegistry, workspaceListing: this.workspaceListing };
   }
 
-  /** Broadcast a session_state_changed event to ALL connected clients. */
   /** Push the user's current profile set to their connections, excluding the
    *  given client id (no echo) or every client a predicate rejects. */
   static broadcastUserSessionsChanged(

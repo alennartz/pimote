@@ -1,7 +1,6 @@
 // LoginStore — client-side interactive provider-login state machine.
 //
-// See docs/plans/provider-login.md → "Client LoginStore". Backs the global
-// LoginDialog. Owns the reactive flow state, the provider list, and the current
+// Backs the global LoginDialog. Owns the flow state, provider list, and current
 // LoginStep. Uses constructor-injected seams so tests can substitute an
 // in-memory command bus without a real WebSocket.
 //

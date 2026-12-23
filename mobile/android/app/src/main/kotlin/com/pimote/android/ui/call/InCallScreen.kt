@@ -41,6 +41,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pimote.android.R
 import com.pimote.android.app.AppContainer
 import com.pimote.android.app.pimoteContainer
@@ -61,10 +63,7 @@ import kotlinx.coroutines.launch
 class CallViewModel internal constructor(private val container: AppContainer, private val call: com.pimote.android.telephony.CallPresentation) : ViewModel() {
     companion object {
         internal fun factory(container: AppContainer, call: com.pimote.android.telephony.CallPresentation): androidx.lifecycle.ViewModelProvider.Factory =
-            object : androidx.lifecycle.ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = CallViewModel(container, call) as T
-            }
+            viewModelFactory { initializer { CallViewModel(container, call) } }
     }
 
     val state: StateFlow<CallState> = container.callController.state

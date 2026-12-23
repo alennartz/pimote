@@ -126,9 +126,7 @@ async function main() {
   log('sandbox HOME =', sandboxHome);
 
   try {
-    // ============================================================
     section('1 — fresh boot seeds the default manager root');
-    // ============================================================
     child = await boot({ ...base, configPath, logPath: nextLog() });
     const agentsSeeded = await fileOrNull(join(managerRoot, 'AGENTS.md'));
     const memorySeeded = await fileOrNull(join(managerRoot, 'memory.md'));
@@ -141,17 +139,13 @@ async function main() {
     assert(!/pimote_/.test(agentsSeeded ?? ''), 'seed AGENTS.md lists no pimote tools (tools are injected)');
     assert((memorySeeded ?? '').trim().length > 0, 'memory.md stub is nonempty');
 
-    // ============================================================
     section('2 — restart reseeds nothing');
-    // ============================================================
     await stopPimote(child);
     child = await boot({ ...base, configPath, logPath: nextLog() });
     assert((await fileOrNull(join(managerRoot, 'AGENTS.md'))) === agentsSeeded, 'AGENTS.md byte-identical after restart');
     assert((await fileOrNull(join(managerRoot, 'memory.md'))) === memorySeeded, 'memory.md byte-identical after restart');
 
-    // ============================================================
     section('3 — user files are never touched across restarts');
-    // ============================================================
     await writeFile(join(managerRoot, 'AGENTS.md'), USER_AGENTS, 'utf8');
     await writeFile(join(managerRoot, 'memory.md'), USER_MEMORY, 'utf8');
     await stopPimote(child);
@@ -159,9 +153,7 @@ async function main() {
     assert((await fileOrNull(join(managerRoot, 'AGENTS.md'))) === USER_AGENTS, 'user AGENTS.md survives restart byte-identical (no merge, no overwrite)');
     assert((await fileOrNull(join(managerRoot, 'memory.md'))) === USER_MEMORY, 'user memory.md survives restart byte-identical');
 
-    // ============================================================
     section('4 — persisted manager sessions: list, ID-only open, replay');
-    // ============================================================
     const sessionsRoot = join(agentDir, 'sessions');
     const seededId = await seedSession(sessionsRoot, managerRoot, 'Seeded question for the manager', 'Seeded manager answer.');
     const probeA = new WsProbe(port, 'ml-probe-a');
@@ -179,8 +171,7 @@ async function main() {
       'list_sessions lists the manager-root session record (source of the old-sessions click)',
     );
 
-    // --- the open-new path behind the dashboard submission: a new session
-    // --- at the manager root classifies the workspace as the manager persona ---
+    // A new session at the manager root uses the manager persona.
     // The acting connection applies its own open locally: classification
     // arrives in the command response's `workspace` (session_opened goes to
     // other clients only).
@@ -198,7 +189,6 @@ async function main() {
     const transcript = JSON.stringify(resync?.messages ?? []);
     assert(transcript.includes('Seeded manager answer.'), 'full resync replays the persisted transcript');
 
-    // --- live session work generates replayable events (native bash) ---
     await probeA.send({ type: 'view_session', sessionId: seededId });
     const bash = await probeA.send({ type: 'bash', sessionId: seededId, command: 'echo MLS-BASH-MARKER' });
     assert(
@@ -206,9 +196,7 @@ async function main() {
       `native bash runs in the manager session (got ${JSON.stringify(bash.data?.result ?? bash)})`,
     );
 
-    // ============================================================
     section('5 — disconnect mid-run: processing continues; reconnect replays from the cursor');
-    // ============================================================
     // Start a slow run, then drop the viewer while it is in flight.
     const continuedOutputPath = join(sandboxHome, 'manager-run-continued.txt');
     const command = `sleep 4; printf '%s' MLS-CONTINUED-MARKER > ${shellQuote(continuedOutputPath)}`;
@@ -259,9 +247,7 @@ async function main() {
     );
     probeB.close();
 
-    // ============================================================
     section('6 — full server restart: manager sessions stay resumable');
-    // ============================================================
     await stopPimote(child);
     child = await boot({ ...base, configPath, logPath: nextLog() });
     const probeC = new WsProbe(port, 'ml-probe-c');
@@ -276,17 +262,13 @@ async function main() {
     await stopPimote(child);
     child = null;
 
-    // ============================================================
     section('7 — placement guard: home manager roots fail boot');
-    // ============================================================
     await writeConfig({ roots: [scanRoot], managerRoot: '~' });
     await expectBootFailure({ ...base, configPath, logPath: nextLog() }, 'managerRoot "~"');
     await writeConfig({ roots: [scanRoot], managerRoot: dirname(sandboxHome) });
     await expectBootFailure({ ...base, configPath, logPath: nextLog() }, 'managerRoot containing home');
 
-    // ============================================================
     section('8 — nested manager root boots and is excluded from listings');
-    // ============================================================
     const nestedScan = join(sandboxHome, 'nested-scan');
     const nestedKeep = join(nestedScan, 'keep');
     const nestedMgr = join(nestedScan, 'mgr');

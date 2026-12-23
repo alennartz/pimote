@@ -1017,6 +1017,8 @@ export interface ListWorkspacesCommand extends CommandBase {
   orderToken?: string;
   /** Explicit refresh: replace this connection's pinned order. */
   repin?: boolean;
+  /** Request a checked window: empty at offset 0, otherwise the preceding page's prefix token. */
+  prefixToken?: string;
 }
 
 /** List the discovery index (repos), used by multi-repo configuration and creation flows. resp: ListReposResponseData */
@@ -1079,6 +1081,12 @@ export interface ListWorkspacesResponseData {
   /** Token this window was served under (client adopts it). */
   orderToken: string;
   more: boolean;
+  /** Present for checked windows. Unrecognized prefixes restart the window at offset 0. */
+  window?: {
+    offset: number;
+    /** Opaque token covering the ordered paths through the end of this page. */
+    prefixToken: string;
+  };
 }
 
 export interface ListReposResponseData {
@@ -1670,7 +1678,7 @@ export type SubagentResurrectResponseData = SubagentResurrectResult;
 /** Response data returned by a guarded subagent_teardown command. */
 export type SubagentTeardownResponseData = SubagentTeardownResult;
 
-// ---- Global durable Apps ----
+// Global durable Apps
 
 export interface AppInfo {
   slug: string;
@@ -2521,7 +2529,6 @@ export interface SubagentBoardPostEvent extends SessionEventBase {
   post: SubagentBoardPost;
 }
 
-/** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
 /** A live preview without replay cursors or child-view state. */
 export interface SubagentStepEvent {
   type: 'subagent_step';
@@ -2537,6 +2544,7 @@ export interface SubagentStepEvent {
   } | null;
 }
 
+/** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
 export type SubagentSnapshotEvent = { type: 'subagent_snapshot'; sessionId: string } & SubagentTopologySnapshot;
 
 /**

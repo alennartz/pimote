@@ -3,10 +3,8 @@ import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 /**
- * The hub worktree Git adapter (plan: hub-member-representation). A deep
- * server module that owns the Git CLI seam for detached worktree creation,
- * nested-worktree recognition, status/reachability validation, and removal
- * for worktree hubs.
+ * Git CLI adapter for recognizing, validating, creating, and removing
+ * detached worktrees in hubs.
  *
  * Contract:
  * - It never creates, names, attaches, merges, deletes, or fetches branches.

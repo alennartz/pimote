@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { reconcileUserSessions, ConnectionStore } from './connection.svelte.js';
-
-// --- Fixtures ----------------------------------------------------------------
+import { createFakeWebSocket } from '../../test/fake-websocket.js';
+import { createMockStorage } from '../../test/storage-fixtures.js';
 
 const local = {
   held: { sessionId: 'held', workspacePath: '/repos/held' },
@@ -56,57 +56,8 @@ describe('reconcileUserSessions', () => {
   });
 });
 
-// --- One-time local mirror clear ---------------------------------------------
-// Node v25 ships a localStorage that is non-functional without
-// --localstorage-file, so provide a Map-backed stub like persistence.test.ts.
-
-function createMockStorage(): Storage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      map.set(key, String(value));
-    },
-    removeItem: (key: string) => {
-      map.delete(key);
-    },
-    clear: () => {
-      map.clear();
-    },
-    get length() {
-      return map.size;
-    },
-    key: (index: number) => [...map.keys()][index] ?? null,
-  };
-}
-
-// --- Fake WebSocket (same shape as connection.svelte.test.ts) ----------------
-
-const instances: Array<FakeWebSocket> = [];
-
-class FakeWebSocket {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-
-  readyState = FakeWebSocket.CONNECTING;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  sent: Array<string> = [];
-
-  constructor(public url: string) {
-    instances.push(this);
-  }
-  send(data: string): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.readyState = FakeWebSocket.CLOSING;
-  }
-}
+const FakeWebSocket = createFakeWebSocket();
+const { instances } = FakeWebSocket;
 
 beforeEach(() => {
   instances.length = 0;

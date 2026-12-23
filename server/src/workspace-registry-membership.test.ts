@@ -11,11 +11,10 @@ import { scanWorkspaceModel } from './workspace-model/index.js';
 import type { WorkspaceModelPort } from './manager/types.js';
 import { injectMemberLine, seededMemberLine } from './hub-agents-md.js';
 import { parsePersonaFrontMatter } from './workspace-model/marker.js';
-import { MEMORY_STUB } from './manager/seed.js';
+import { MEMORY_STUB } from './workspace-seeding.js';
 
 const execFileAsync = promisify(execFile);
 
-// The managed-block markers (plan: 0.15-2 dashboard workspace UX).
 const OPEN = '<!-- pimote:members (managed block) -->';
 const CLOSE = '<!-- /pimote:members -->';
 

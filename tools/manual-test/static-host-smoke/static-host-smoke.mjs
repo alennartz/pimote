@@ -39,7 +39,7 @@ function section(name) {
 async function main() {
   console.log('[smoke] static-host server-side smoke');
 
-  // ---- temp dirs ----
+  // temp dirs
   const root = await mkdtemp(join(tmpdir(), 'static-host-smoke-'));
   const storeDir = join(root, 'store');
   const bundleDir = join(root, 'bundle');
@@ -54,7 +54,7 @@ async function main() {
   const registry = new InMemoryStaticHostRegistry();
   const store = new FileStaticHostStore(storeDir);
 
-  // ---- live HTTP server using the shipped handler ----
+  // live HTTP server using the shipped handler
   const emitted = [];
   const sessionA = 'sess-A';
   const sessionB = 'sess-B';
@@ -85,9 +85,7 @@ async function main() {
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // ============================================================
     section('register tool — happy path');
-    // ============================================================
     emitted.length = 0;
     const depsA = {
       registry,
@@ -111,9 +109,7 @@ async function main() {
       'persisted cardMetadata shape ok',
     );
 
-    // ============================================================
     section('HTTP route — happy paths');
-    // ============================================================
     {
       const r = await fetch(`${base}/s/demo/`);
       const text = await r.text();
@@ -137,9 +133,7 @@ async function main() {
       assert(text.includes('<p>nested</p>'), 'subdirectory serves its index.html');
     }
 
-    // ============================================================
     section('HTTP route — error paths');
-    // ============================================================
     {
       const r = await fetch(`${base}/s/no-such/`);
       assert(r.status === 404, 'unknown slug -> 404');
@@ -162,9 +156,7 @@ async function main() {
       assert(r.headers.get('x-pimote-smoke') === 'spa-fallback', 'non-prefix path falls through to SPA fallback');
     }
 
-    // ============================================================
     section('collision resolution');
-    // ============================================================
     {
       const sessionC = 'sess-C';
       const collisionBundleDir = join(root, 'bundle-collision');
@@ -187,9 +179,7 @@ async function main() {
       await store.remove(sessionC);
     }
 
-    // ============================================================
     section('validation failures do not mutate state');
-    // ============================================================
     {
       const before = registry.listForSession(sessionA).map((r) => r.slug);
       const emitsBefore = emitted.length;
@@ -230,9 +220,7 @@ async function main() {
       assert(threw, 'folder without index.html throws');
     }
 
-    // ============================================================
     section('session evict drops registrations');
-    // ============================================================
     registry.unregisterAllForSession(sessionA);
     {
       const r = await fetch(`${base}/s/demo/`);
@@ -242,9 +230,7 @@ async function main() {
     const fileAAfterEvict = await store.read(sessionA);
     assert(fileAAfterEvict && fileAAfterEvict.entries.length === 1, 'persistence file survives evict');
 
-    // ============================================================
     section('session rehydrate replays from disk');
-    // ============================================================
     emitted.length = 0;
     const replayCards = [];
     {
@@ -274,9 +260,7 @@ async function main() {
       assert(r.status === 200, 'after rehydrate, /s/demo/ serves again');
     }
 
-    // ============================================================
     section('boot-time GC');
-    // ============================================================
     // sessionA file already exists. Add an orphan and an unrelated non-json file.
     await store.write('orphan-session', { version: 1, entries: [] });
     await writeFile(join(storeDir, 'not-a-session.txt'), 'leave-me-alone\n');
@@ -301,9 +285,7 @@ async function main() {
       assert(!threw, 'GC on missing dir is a no-op');
     }
 
-    // ============================================================
     section('remove tool tears down route + card');
-    // ============================================================
     emitted.length = 0;
     const rm1 = await executeRemoveTool({ slug: 'demo' }, depsA);
     assert(rm1.removed === true, 'remove tool reports removed=true');

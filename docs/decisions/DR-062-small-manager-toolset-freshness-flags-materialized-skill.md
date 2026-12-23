@@ -22,5 +22,5 @@ The manager could not perform several workspace operations available in the dash
 
 ## Consequences
 
-- The management tools attach only to manager sessions, as specified in [DR-059](DR-059-manager-as-persona-workspace-with-persisted-sessions.md).
+- The full workspace-management toolset is for the manager persona. The Voice Interpreter shares a bounded orchestration subset, including workspace and session search, but not workspace creation or hub management. See [DR-059](DR-059-manager-as-persona-workspace-with-persisted-sessions.md).
 - Manager reads do not expose the discovery walk's structure. If discovery diagnosis becomes a recurring need, add a read rather than infer the structure from rows.

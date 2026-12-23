@@ -1,117 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import type { Dirent, Stats } from 'node:fs';
 import { includedWorkspaces, scanWorkspaceModel } from './index.js';
-import type { WorkspaceFs, WorkspaceOccurrence, SparseTree } from './index.js';
-
-// ---------------------------------------------------------------------------
-// In-memory WorkspaceFs fake. Declarative node tree; symlink targets are absolute
-// paths. Deterministic readdir order (insertion order) — tests never assert on
-// traversal order.
-// ---------------------------------------------------------------------------
-
-type FsNode = { kind: 'dir'; children: Record<string, FsNode> } | { kind: 'file'; content: string } | { kind: 'symlink'; target: string };
-
-const dir = (children: Record<string, FsNode> = {}): FsNode => ({ kind: 'dir', children });
-const file = (content = ''): FsNode => ({ kind: 'file', content });
-const link = (target: string): FsNode => ({ kind: 'symlink', target });
-const repo = (): FsNode => dir({ '.git': dir() });
-const marker = (name: string, description?: string): FsNode =>
-  file(['---', 'kind: persona', `name: ${name}`, ...(description ? [`description: ${description}`] : []), '---', 'prompt body'].join('\n'));
-
-function memFs(tree: Record<string, FsNode>): WorkspaceFs {
-  const nodes = new Map<string, FsNode>();
-  const add = (path: string, node: FsNode): void => {
-    nodes.set(path, node);
-    if (node.kind === 'dir') {
-      for (const [name, child] of Object.entries(node.children)) {
-        add(`${path}/${name}`, child);
-      }
-    }
-  };
-  for (const [path, node] of Object.entries(tree)) {
-    add(path, node);
-  }
-
-  const resolve = (p: string, followFinal: boolean): string => {
-    const segs = p.split('/').filter(Boolean);
-    const out: Array<string> = [];
-    let hops = 0;
-    while (segs.length > 0) {
-      const seg = segs.shift()!;
-      out.push(seg);
-      const cur = `/${out.join('/')}`;
-      const node = nodes.get(cur);
-      const isFinal = segs.length === 0;
-      if (node?.kind === 'symlink' && (followFinal || !isFinal)) {
-        if (++hops > 50) {
-          throw new Error(`ELOOP: ${p}`);
-        }
-        const targetSegs = node.target.split('/').filter(Boolean);
-        if (node.target.startsWith('/')) {
-          out.length = 0;
-        } else {
-          out.pop();
-        }
-        segs.unshift(...targetSegs);
-      }
-    }
-    return `/${out.join('/')}`;
-  };
-
-  const asDirent = (name: string, node: FsNode): Dirent =>
-    ({
-      name,
-      isFile: () => node.kind === 'file',
-      isDirectory: () => node.kind === 'dir',
-      isSymbolicLink: () => node.kind === 'symlink',
-      isBlockDevice: () => false,
-      isCharacterDevice: () => false,
-      isFIFO: () => false,
-      isSocket: () => false,
-    }) as unknown as Dirent;
-
-  const asStats = (node: FsNode): Stats =>
-    ({
-      isFile: () => node.kind === 'file',
-      isDirectory: () => node.kind === 'dir',
-      isSymbolicLink: () => node.kind === 'symlink',
-      isBlockDevice: () => false,
-      isCharacterDevice: () => false,
-      isFIFO: () => false,
-      isSocket: () => false,
-    }) as unknown as Stats;
-
-  return {
-    readdir: async (p) => {
-      const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'dir') {
-        throw new Error(`ENOTDIR: ${p}`);
-      }
-      return Object.entries(node.children).map(([name, child]) => asDirent(name, child));
-    },
-    lstat: async (p) => {
-      const node = nodes.get(resolve(p, false));
-      if (!node) {
-        throw new Error(`ENOENT: ${p}`);
-      }
-      return asStats(node);
-    },
-    realpath: async (p) => {
-      const resolved = resolve(p, true);
-      if (!nodes.has(resolved)) {
-        throw new Error(`ENOENT: ${p}`);
-      }
-      return resolved;
-    },
-    readFile: async (p) => {
-      const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'file') {
-        throw new Error(`ENOENT: ${p}`);
-      }
-      return node.content;
-    },
-  };
-}
+import type { WorkspaceOccurrence, SparseTree } from './index.js';
+import { dir, file, link, marker, memFs, repo } from './workspace-fs.test-fixture.js';
+import type { FsDirectoryEntries } from './workspace-fs.test-fixture.js';
 
 /** Order-free projection of an occurrence for compact assertions. */
 function shape(occ: WorkspaceOccurrence) {
@@ -122,11 +13,9 @@ function paths(occs: Array<WorkspaceOccurrence>): Array<string> {
   return occs.map((o) => o.path);
 }
 
-function scan(roots: Array<string>, tree: Record<string, FsNode>): Promise<SparseTree> {
+function scan(roots: Array<string>, tree: FsDirectoryEntries): Promise<SparseTree> {
   return scanWorkspaceModel({ roots, fs: memFs(tree) });
 }
-
-// ---------------------------------------------------------------------------
 
 describe('scanWorkspaceModel — classification', () => {
   it('classifies a workspace with agent-definition front matter as a persona', async () => {

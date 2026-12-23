@@ -1,4 +1,4 @@
-# DR-088: Chip order and session selection are per-user profile state
+# DR-088: Open-session order and selection are per-user profile state
 
 ## Status
 
@@ -12,7 +12,7 @@ The per-user open-session pull moved `pimote:activeSessions` into the server: `U
 
 **Selection was per connection.** `view_session` set `viewedSessionId` on the socket and cleared `needsAttention` on the slot. Two connections of one user could sit on different sessions, and the user had no way to say "this is the session I am on" once and have both follow.
 
-The profile mutations were deliberately per-session operations that commute, so two connections could open and close sessions concurrently without dropping each other's changes. A chip order does not commute: it is one fact about the whole sequence.
+The profile mutations were deliberately per-session operations that commute, so two connections could open and close sessions concurrently without dropping each other's changes. A whole-list order does not commute: it is one fact about the whole sequence.
 
 ## Decision
 
@@ -24,7 +24,7 @@ Selection is one fact per user. `view_session` sets it, and `user_sessions_chang
 
 A connection receiving a selection it does not show navigates there. The follow is a navigation, not a prompt: the receiving view changes even mid-task, the pending run continues, and unsent text and open dialogs are kept for the return. A connection that reconnects lands on the user's selected session from the connect burst, so missed follows are never replayed one by one.
 
-Two reorder mechanics ship, and the mobile tray decides which one is live: with the tray closed a hold lifts a chip and the drag shows an insert-line marker; with the tray open the selected chip pins at the rail centre and the other chips flow around it, one pass per swipe step. Both mechanisms issue the same whole-order write. Desktop keeps pointer drag with the marker.
+The versioned order remains part of the profile protocol. The current work queue uses rotation ordering rather than a draggable session-chip rail.
 
 We rejected reusing per-session commuting ops for order (a move operation against an implicit order leaves two connections disagreeing about what the sequence was), requiring the client to send move offsets, and merging per-client order fragments: the first is not expressible as a commuting op, and the other two buy correctness for a case — two reorders inside one round trip — that costs more than the loss it prevents.
 
@@ -36,7 +36,6 @@ We rejected keeping selection per connection and syncing it as a hint. The user'
 
 - A reorder is a rare write next to open and close, and its loser loses only the order. This is the first deliberate departure from the commuting-ops convention; a second whole-set mutation elsewhere would end that convention rather than extend it.
 - Every selection change re-delivers the full profile event to every connection of the user, and each of them navigates. That is the accepted cost of one code path.
-- The bar's order survives a reload, a restart, and a second device. Order is per user, not per device: a phone and a desktop of one user share chip order while showing different widths.
 - A connection can have its view replaced by another connection's selection. This is a real daily-UX change: the pending run is untouched, and drafts are preserved, but the view moves.
-- Missing entries append to the order when a session is linked, so a new session lands at the end and no re-sort ever runs.
+- When a session is linked, its ID appends to the stored order. This does not dictate where a new session appears in the work queue.
 - The stored order and the stored selection are normalized on load and on every set mutation, so a session dropped by close, archive, delete, rekey, or the boot sweep leaves no stale id behind.

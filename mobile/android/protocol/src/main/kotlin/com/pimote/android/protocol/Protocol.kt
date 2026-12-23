@@ -18,9 +18,7 @@ private const val MAX_USER_NAME_LENGTH = 64
 fun normalizeUserName(raw: String?): String =
     raw?.trim().orEmpty().ifEmpty { DEFAULT_USER }.take(MAX_USER_NAME_LENGTH)
 
-// ---------------------------------------------------------------------------
 // Shared data types
-// ---------------------------------------------------------------------------
 
 @Serializable
 data class PersonaInfo(
@@ -65,9 +63,7 @@ data class SessionInfo(
     val cwd: String? = null,
 )
 
-// ---------------------------------------------------------------------------
 // Commands (client → server)
-// ---------------------------------------------------------------------------
 
 @Serializable
 sealed interface PimoteCommand {
@@ -163,9 +159,7 @@ data class CallEndCommand(
     override val type: String = "call_end",
 ) : PimoteCommand
 
-// ---------------------------------------------------------------------------
 // Response payloads
-// ---------------------------------------------------------------------------
 
 /** Wire envelope for a request/response (matches PimoteResponse<T> on the TS side). */
 @Serializable
@@ -218,9 +212,7 @@ object CallBindErrorCodes {
     const val INTERNAL = "call_bind_failed_internal"
 }
 
-// ---------------------------------------------------------------------------
 // Events (server → client)
-// ---------------------------------------------------------------------------
 
 @Serializable(with = PimoteEventSerializer::class)
 sealed interface PimoteEvent {
@@ -394,9 +386,7 @@ class UnknownPimoteEventTypeException(val eventType: String?) :
     override fun fillInStackTrace(): Throwable = this
 }
 
-// ---------------------------------------------------------------------------
 // Polymorphic deserializer keyed by `type`
-// ---------------------------------------------------------------------------
 
 object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(PimoteEvent::class) {
     fun serializerForType(type: String?): KSerializer<out PimoteEvent>? =

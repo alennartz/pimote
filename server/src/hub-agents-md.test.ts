@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { seededMemberLine, injectMemberLine, managedMemberNature, removeMemberLine } from './hub-agents-md.js';
 
-// The managed-block markers the mutator owns (plan: 0.15-2 dashboard workspace UX).
 const OPEN = '<!-- pimote:members (managed block) -->';
 const CLOSE = '<!-- /pimote:members -->';
 

@@ -148,7 +148,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     await browser(['find', 'role', 'button', 'click', '--name', 'Close session', '--exact']);
   }
 
-  // ------------------------------------------------------ workspace-list helpers
+  // workspace-list helpers
 
   /**
    * Scroll the dashboard until a virtualized row enters the rendered range.
@@ -302,7 +302,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     })()`);
   }
 
-  // --------------------------------------------------- socket instrumentation
+  // socket instrumentation
 
   /**
    * Wrap WebSocket.prototype.send to record every outbound protocol message

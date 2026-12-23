@@ -25,10 +25,6 @@ export const PIMOTE_APPS_PATH = join(PIMOTE_STATE_DIR, 'apps.json');
 
 /** Directory scanned for user Pimote extension modules. */
 export const PIMOTE_EXTENSIONS_DIR = join(PIMOTE_CONFIG_DIR, 'extensions');
-/** Directory scanned for user workspace-source modules (legacy source-only loader). */
-export const PIMOTE_WORKSPACE_SOURCES_DIR = join(PIMOTE_CONFIG_DIR, 'workspace-sources');
-/** Deprecated legacy sources dir — read-compat fallback when PIMOTE_WORKSPACE_SOURCES_DIR is absent (will be retired). */
-export const LEGACY_PIMOTE_PROJECT_SOURCES_DIR = join(PIMOTE_CONFIG_DIR, 'project-sources');
 
 /**
  * Directory holding the workspace registry store (`registry.json`). The physical

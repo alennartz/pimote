@@ -33,22 +33,22 @@ export interface ToolCallEnded {
 }
 
 export type Event =
-  // ---- EventBus ----
+  // EventBus
   | { type: 'eb:activate'; msg: VoiceActivateMessage }
   | { type: 'eb:deactivate'; msg: VoiceDeactivateMessage }
 
-  // ---- Interpreter model setup ----
+  // Interpreter model setup
   | { type: 'interpreter_model_applied' }
 
-  // ---- WS lifecycle ----
+  // WS lifecycle
   | { type: 'ws:opened' }
   | { type: 'ws:open_failed'; error: unknown }
   | { type: 'ws:disconnected' }
 
-  // ---- WS frames from speechmux ----
+  // WS frames from speechmux
   | { type: 'ws:incoming'; frame: IncomingFrame }
 
-  // ---- SDK message lifecycle ----
+  // SDK message lifecycle
   | { type: 'sdk:voice_input_delivered' }
   // We only need `message_start` to reset per-message streaming state.
   // The previous design also captured every `message_update` for use as
@@ -56,19 +56,19 @@ export type Event =
   // on the messages array passed to `sdk:context`.
   | { type: 'sdk:message_start'; message: AgentMessage }
 
-  // ---- SDK assistantMessageEvent (only the toolcall_* subset matters) ----
+  // SDK assistantMessageEvent (only the toolcall_* subset matters)
   | { type: 'sdk:toolcall_start'; contentIndex: number; partial: PartialAssistantMessage }
   | { type: 'sdk:toolcall_delta'; contentIndex: number; delta: string; partial: PartialAssistantMessage }
   | { type: 'sdk:toolcall_end'; contentIndex: number; toolCall: ToolCallEnded }
 
-  // ---- SDK turn / agent lifecycle ----
+  // SDK turn / agent lifecycle
   // Routed through the FSM (rather than sent directly from the shell) so the
   // floor-release / error frames go through the same activating-phase buffer
   // as token/end frames. `lastSpeakToolCallId` is null when the turn spoke but
   // the speak result carried no id; the shell only dispatches turn_end when a
-  // speak result existed. (M2)
+  // speak result existed.
   | { type: 'sdk:turn_end'; lastSpeakToolCallId: string | null }
   | { type: 'sdk:agent_end'; error: string | null }
 
-  // ---- SDK context rewrite hook ----
+  // SDK context rewrite hook
   | { type: 'sdk:context'; messages: Array<AgentMessage> };

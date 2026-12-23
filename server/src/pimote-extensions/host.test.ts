@@ -58,6 +58,28 @@ describe('Pimote extension discovery', () => {
     await host.shutdown();
   });
 
+  it('resolves SDK imports in a user extension from the Pimote runtime', async () => {
+    await writeExtension(
+      join(extensionDirectory, 'sdk-probe.ts'),
+      [
+        `import '@pimote/sdk';`,
+        `import { answerActivity } from '@pimote/sdk/activity';`,
+        `import '@pimote/sdk/panels';`,
+        `import '@pimote/sdk/pimote';`,
+        `import '@pimote/sdk/workspaces';`,
+        `export default (context) => { context.workspaces.registerSource({ id: typeof answerActivity, list: async () => [] }); };`,
+      ].join('\n'),
+    );
+
+    const host = createPimoteExtensionHost({ extensionDirectory });
+    try {
+      const registry = await host.start();
+      expect(registry.sources.map((source) => source.id)).toEqual(['function']);
+    } finally {
+      await host.shutdown();
+    }
+  });
+
   it('keeps a registered missing settings file in the runtime registry', async () => {
     await writeExtension(join(extensionDirectory, 'missing.mjs'), sourceCode('missing', './not-created.md'));
 

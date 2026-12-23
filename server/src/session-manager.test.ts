@@ -24,8 +24,6 @@ import { EventBuffer } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { PushNotificationService } from './push-notification.js';
 
-// --- Helpers ---
-
 function createMockPushService(): PushNotificationService {
   const service: PushNotificationService = Object.create(Object.prototype);
   return Object.assign(service, {
@@ -154,8 +152,6 @@ function createFakeSlot(
 
   return slot;
 }
-
-// --- Tests ---
 
 describe('session replay after buffer recreation', () => {
   it('rejects cursors from another buffer for the same session', () => {
@@ -676,7 +672,7 @@ describe('PimoteSessionManager — idle reaper', () => {
     manager.stopIdleCheck();
   });
 
-  // --- Background-activity poll (DR-054) ---
+  // Background-activity poll (DR-054)
 
   function createMockEventBus(): MockTestEventBus {
     const handlers = new Map<string, Set<(data: unknown) => void>>();

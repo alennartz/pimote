@@ -26,7 +26,7 @@ class ShortcutsSyncTest {
             lastModified = lastModified,
         )
 
-    // ----------------------------------------------- computeDesiredShortcuts
+    // computeDesiredShortcuts
 
     @Test
     fun `result always contains the fallback shortcut at rank 0`() {
@@ -108,7 +108,7 @@ class ShortcutsSyncTest {
         assertEquals(ShortcutsSync.FALLBACK_SHORTCUT_ID, out.single().shortcutId)
     }
 
-    // ------------------------------------------------------------- synonymsFor
+    // synonymsFor
 
     @Test
     fun `synonymsFor includes the bare workspace name`() {
@@ -154,7 +154,7 @@ class ShortcutsSyncTest {
         assertEquals("pimote:session:id", opened.assistantTarget(ShortcutsSync.FALLBACK_PARAMETER)?.uri)
     }
 
-    // -------------------------------------------------------------------- diff
+    // diff
 
     private fun shortcut(
         id: String,

@@ -40,8 +40,6 @@ import type { Event as FsmEvent } from './fsm/events.js';
 import type { Action as FsmAction } from './fsm/actions.js';
 import { reduce } from './fsm/reducer.js';
 
-// ---- Diagnostic helpers ---------------------------------------------------
-
 /** Verbose per-delta / per-frame voice tracing is opt-in to avoid hot-path
  *  JSON.stringify + console.log overhead during streaming and dormant sessions. */
 function isVoiceTraceEnabled(): boolean {
@@ -106,26 +104,12 @@ function blockKind(b: BlockState): string {
   return b.kind;
 }
 
-// ---- Interpreter model resolution -----------------------------------------
-
 /** A model ref resolved through pi's reference parser (`resolveCliModel`). */
 export interface ResolvedInterpreterModel {
   model: Parameters<ExtensionAPI['setModel']>[0];
   /** Thinking level parsed from a `:level` ref suffix, when present. */
   thinkingLevel?: Parameters<ExtensionAPI['setThinkingLevel']>[0];
 }
-
-// ---- Re-exports kept for back-compat with callers/tests -------------------
-
-export { walkBack, isAbortedEmptyAssistant } from './walk-back.js';
-export type { WalkBackInput, ContentBlock, SpeakToolUseBlock, OtherBlock } from './walk-back.js';
-export type { VoiceExtensionState, VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
-export { VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
-export { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
-export type { SpeechmuxClient, SpeechmuxClientFactory, IncomingFrame, OutgoingFrame, SpeechmuxClientFactoryOptions } from './speechmux-client.js';
-export { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
-
-// ---- Public factory -------------------------------------------------------
 
 export interface CreateVoiceExtensionOptions {
   /** Private interpreter calls only. Start returns the initial work queue for the greeting.
@@ -145,7 +129,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
   const clientFactory = opts.speechmuxClientFactory ?? createDefaultSpeechmuxClientFactory();
 
   return (pi: ExtensionAPI) => {
-    // ---- Per-extension-instance state (per pimote session) ---------------
+    // Per-extension-instance state (per pimote session)
     let state: RuntimeState = initialState();
     let queueSnapshot: Promise<string | undefined> | undefined;
     const failInterpreterCall = () => {
@@ -184,7 +168,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     // Monotonic generation tag for the speechmux client. Bumped on every
     // open_ws and close_ws so a discarded client's late callbacks (frame /
     // disconnect) and an in-flight connect that the call already abandoned
-    // can detect they are stale and no-op. See voice lifecycle review (H1/H2).
+    // can detect they are stale and no-op.
     let clientGeneration = 0;
     // Detaches the current client's onFrame/onDisconnect listeners. Captured
     // on open so we can unsubscribe when discarding the client.
@@ -200,11 +184,11 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       pi.setActiveTools(next);
     };
 
-    // ---- Reducer driver --------------------------------------------------
+    // Reducer driver
     // Synchronous core: reduce + write back state + trace. Returns the actions
     // to execute. Split out from `dispatch` so the `context` hook can run a
     // reduction and read the resulting rewrite synchronously — pi's context
-    // hook must return the rewritten messages inline, and `dispatch` is async. (M5)
+    // hook must return the rewritten messages inline, and `dispatch` is async.
     const reduceAndApply = (event: FsmEvent): Array<FsmAction> => {
       const lifecycleBefore = state.lifecycle.kind;
       const { next, actions } = reduce(state, event, {
@@ -359,7 +343,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           try {
             const client = await clientFactory({ wsUrl: action.url });
             // If the call ended (or another open started) while we were
-            // connecting, this client is stale — close it and bail. (H2)
+            // connecting, this client is stale — close it and bail.
             if (gen !== clientGeneration) {
               try {
                 client.close();
@@ -456,7 +440,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       }
     };
 
-    // ---- EventBus listeners ---------------------------------------------
+    // EventBus listeners
     // Bus payloads are untyped; guard before dispatching so a malformed
     // event is dropped (with a warning) instead of flowing into the FSM.
     pi.events.on('pimote:voice:activate', (data) => {
@@ -477,8 +461,6 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     // the call. Barge-in does not use this event: it retains the next utterance.
     pi.events.on('pimote:voice:cancel-pending', () => utterances.beforeAbort());
 
-    // ---- speak() tool ---------------------------------------------------
-    //
     // The streaming reducer is the sole emitter of speak `token`/`end`
     // frames. The `execute` here only returns the synthetic success
     // result so the agent loop progresses.
@@ -512,7 +494,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       },
     });
 
-    // ---- SDK hooks ------------------------------------------------------
+    // SDK hooks
 
     // Runtime replacement first aborts the outgoing session, then emits
     // shutdown. Cancel before that abort can release a pending utterance.
@@ -626,7 +608,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       }
       // Route through the FSM so the floor_released frame is buffered when the
       // greeting turn ends before the WS handshake completes, instead of being
-      // dropped. Only dispatch when the turn actually spoke. (M2)
+      // dropped. Only dispatch when the turn actually spoke.
       let lastSpeakResult: TurnEndEvent['toolResults'][number] | undefined;
       for (let i = event.toolResults.length - 1; i >= 0; i--) {
         if (event.toolResults[i].toolName === 'speak') {
@@ -647,7 +629,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       if (state.lifecycle.kind === 'dormant') {
         return;
       }
-      // Route through the FSM (same buffering rationale as turn_end). (M2)
+      // Route through the FSM (same buffering rationale as turn_end).
       // The extension agent_end event carries only { messages } — no error
       // field — so there is never error text to forward here (a failed turn's
       // error surfaces via the assistant message instead).
@@ -666,7 +648,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       }
       // The walkback reducer runs walkBack and emits `rewrite_context` only
       // when the messages array actually changed. Drive the reduction
-      // synchronously and read the rewrite straight off the returned actions. (M5)
+      // synchronously and read the rewrite straight off the returned actions.
       const actions = reduceAndApply({ type: 'sdk:context', messages: event.messages });
       let rewritten: Array<AgentMessage> | undefined;
       for (const action of actions) {

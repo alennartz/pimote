@@ -106,7 +106,7 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
       }
       // Release the floor for the turn's last spoken utterance. Routed as a
       // frame so the lifecycle layer buffers it during `activating` and passes
-      // it during `active` — the same discipline as token/end frames. (M2)
+      // it during `active` — the same discipline as token/end frames.
       return {
         next: prev,
         frames: [event.lastSpeakToolCallId ? { type: 'floor_released', speak_id: event.lastSpeakToolCallId } : { type: 'floor_released' }],
@@ -119,7 +119,7 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
       if (prev.interrupted) {
         return noFrames(prev);
       }
-      // Surface a harness-side error to speechmux. (M2)
+      // Surface a harness-side error to speechmux.
       return event.error ? { next: prev, frames: [{ type: 'error', message: event.error }], endedSpeakIds: [] } : noFrames(prev);
 
     default:
@@ -127,18 +127,12 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
   }
 }
 
-// ---------------------------------------------------------------------------
-// Per-event helpers
-// ---------------------------------------------------------------------------
-
 function reduceDelta(prev: MessageStreamState, idx: number, delta: string, partial: PartialAssistantMessage): StreamingResult {
-  // Step 1: locate / synthesize / promote the block.
   let entry = prev.blocks.get(idx) ?? blockFromPartial(idx, partial);
   if (entry.kind === 'unknown') {
     entry = promoteUnknown(entry, idx, partial);
   }
 
-  // Step 2: feed the extractor (only meaningful for speak_streaming).
   if (entry.kind !== 'speak_streaming') {
     return noFrames(setBlock(prev, idx, entry));
   }
@@ -146,7 +140,6 @@ function reduceDelta(prev: MessageStreamState, idx: number, delta: string, parti
   // the reducer treats the extractor reference as opaque.
   entry.extractor.write(delta);
 
-  // Step 3: harvest any newly-revealed prefix and emit one fragment.
   const text = entry.extractor.currentText();
   if (text.length <= entry.emittedLength) {
     // No growth — keep the existing block reference (the extractor
@@ -226,10 +219,6 @@ function reduceEnd(prev: MessageStreamState, idx: number, tc: ToolCallEnded): St
     endedSpeakIds: resolvedId !== null && emitted > 0 ? [resolvedId] : [],
   };
 }
-
-// ---------------------------------------------------------------------------
-// Pure helpers
-// ---------------------------------------------------------------------------
 
 /** Construct an outgoing `token` frame, attaching speak_id when known. */
 function tokenFrame(text: string, toolCallId: string | null): OutgoingFrame {

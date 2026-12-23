@@ -9,7 +9,7 @@ import type { StaticHostStore } from './store.js';
 import { createStaticHostExtension } from './index.js';
 import type { Card } from '../../../shared/dist/index.js';
 
-// --- Fake ExtensionAPI ----------------------------------------------------
+// Fake ExtensionAPI
 //
 // Enough surface for the static-host extension: `registerTool`, `on(...)`,
 // `events.emit`. Each `on(event, handler)` records the handler so the test

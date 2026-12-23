@@ -23,7 +23,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,9 +30,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -258,8 +258,7 @@ class WsClientImpl(
 
     /**
      * The connection loop. [attempt] is a local rather than a controller
-     * field — nothing outside the loop reads it. Wake-on-network is a child
-     * coroutine of the retry delay, not a separate top-level coroutine.
+     * field — nothing outside the loop reads it.
      *
      * Reads [Session.activeSocket] via the session passed in; never reaches
      * for a controller field. Cancellation of [Session.scope] terminates
@@ -339,28 +338,10 @@ class WsClientImpl(
         } else {
             setState(target, WsState.Reconnecting(next, d))
         }
-        var wokeByNetwork = false
-        coroutineScope {
-            val delayJob = launch { delay(d) }
-            val wakeJob = launch {
-                // Wake early on a false→true edge so we don't sit on a long
-                // backoff while connectivity has been restored.
-                var prev: Boolean? = null
-                networkMonitor.available
-                    .filter { cur -> (prev == false && cur).also { prev = cur } }
-                    .first()
-                wokeByNetwork = true
-                delayJob.cancel()
-            }
-            delayJob.join()
-            wakeJob.cancel()
+        val recovered = withTimeoutOrNull(d) {
+            networkMonitor.available.dropWhile { it }.first { it }
         }
-        // A network-availability wake means connectivity was just restored, so
-        // restart the backoff schedule (return attempt 0) per the documented
-        // contract — otherwise a single post-wake failure would jump straight to
-        // the 30s cap instead of the base delay. A normal delay expiry keeps
-        // incrementing. (M4)
-        return if (wokeByNetwork) 0 else next
+        return if (recovered == true) 0 else next
     }
 
     private suspend fun handleMessage(target: Session, payload: String) {

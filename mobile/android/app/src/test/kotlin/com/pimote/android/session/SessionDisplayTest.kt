@@ -32,7 +32,7 @@ class SessionDisplayTest {
         cwd = cwd,
     )
 
-    // ------------------------------------------------ sessionDisplayName
+    // sessionDisplayName
 
     @Test
     fun `display name uses name when non-blank`() {
@@ -69,7 +69,7 @@ class SessionDisplayTest {
         assertEquals("Session ab", sessionDisplayName(meta(sessionId = "ab")))
     }
 
-    // -------------------------------------------------------- shortenCwd
+    // shortenCwd
 
     @Test
     fun `shortenCwd returns input unchanged for short paths`() {
@@ -94,7 +94,7 @@ class SessionDisplayTest {
         assertEquals("", shortenCwd(""))
     }
 
-    // -------------------------------------------------------- cwdLabelFor
+    // cwdLabelFor
 
     @Test
     fun `cwdLabelFor returns null when cwd is null`() {
@@ -124,7 +124,7 @@ class SessionDisplayTest {
         assertEquals("/other", cwdLabelFor(meta(cwd = "/other"), "/work/repo"))
     }
 
-    // -------------------------------------------------- formatRelativeTime
+    // formatRelativeTime
 
     private val now = 1_712_400_000_000L  // arbitrary fixed "now"
 

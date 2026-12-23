@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// PWA-side smoke for the static-resources topic.
-//
-// Drives the client-side behaviours that the test review (`docs/reviews/
-// static-resources-tests.md`) deferred to manual testing:
+// Browser smoke for static-host reports:
 //   - Session actions renders Card.href as a clickable <a>.
 //   - Service worker passes /s/* through to the network unmodified.
 //   - Desktop opens a new tab. On mobile, Back returns to the session.
@@ -109,7 +106,7 @@ function abCmd(args, { timeoutMs = 20_000, ...options } = {}) {
 async function main() {
   console.log('[pwa-smoke] static-host PWA-side smoke');
 
-  // ---- sandbox ----
+  // sandbox
   const sandboxHome = await mkdtemp(join(tmpdir(), 'static-host-pwa-smoke-'));
   const xdgConfig = join(sandboxHome, '.config');
   const xdgState = join(sandboxHome, '.local', 'state');
@@ -154,9 +151,7 @@ async function main() {
 
   let child;
   try {
-    // ============================================================
     section('Fabricate a pi session jsonl on disk');
-    // ============================================================
     // Bypass the WS open-then-close dance: pi only persists a session
     // jsonl once it has content, but `SessionManager.list` (used by
     // WorkspaceIndex) discovers sessions purely by reading jsonl files on
@@ -182,9 +177,7 @@ async function main() {
     );
     assert(true, `seeded pi session ${sessionPath}`);
 
-    // ============================================================
     section('Seed static-host store for the session');
-    // ============================================================
     await mkdir(storeDir, { recursive: true });
     const slug = 'static-host-pwa-smoke-bundle';
     const storeFile = join(storeDir, `${sessionId}.json`);
@@ -207,16 +200,12 @@ async function main() {
     );
     assert(true, `seeded ${storeFile}`);
 
-    // ============================================================
     section('Boot pimote');
-    // ============================================================
     child = startPimote({ port, sandboxHome, logPath });
     await waitForListening(child, port, logPath);
     log('pimote listening');
 
-    // ============================================================
     section('Drive the PWA via agent-browser');
-    // ============================================================
     const baseUrl = `http://127.0.0.1:${port}`;
 
     await abCmd(['close'], { allowFailure: true }); // make sure no stale browser
@@ -229,11 +218,9 @@ async function main() {
     await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, '0 msgs')]);
     await abCmd(['wait', '3000']);
 
-    // ============================================================
     section('Verify Session actions renders <a href> for the card');
     await abCmd(['click', 'button[aria-label="Session actions"]']);
     await abCmd(['wait', '[role="dialog"] a[href^="/s/"]']);
-    // ============================================================
     const expectedHref = `/s/${slug}/`;
     // Use a snapshot to find the panel anchor by accessible name (a link's
     // accessible name includes the card title + tag).
@@ -249,9 +236,7 @@ async function main() {
       console.log(sessionSnap.slice(0, 4000));
     }
 
-    // ============================================================
     section('Open the card on mobile → bundle served from /s/<slug>/');
-    // ============================================================
     if (hasAnchor) {
       const desktopTarget = (await abCmd(['get', 'attr', 'a[href^="/s/"]', 'target'])).stdout.trim();
       assert(desktopTarget === '_blank', 'desktop opens the report in a new tab');
@@ -286,9 +271,7 @@ async function main() {
       assert(parsedHeaders && parsedHeaders.status === 200, `fetch /s/<slug>/ from page context -> 200 (got ${JSON.stringify(parsedHeaders)})`);
       assert(parsedHeaders && /no-cache/i.test(parsedHeaders.cc || ''), 'response cache-control from server (no-cache) — proves SW did not synthesize an SPA-shell response');
 
-      // ========================================================
       section('Browser-back returns to the session view');
-      // ========================================================
       await abCmd(['back']);
       await abCmd(['wait', '3000']);
       const backUrl = (await abCmd(['get', 'url'])).stdout.trim();

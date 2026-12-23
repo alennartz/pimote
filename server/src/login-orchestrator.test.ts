@@ -3,8 +3,6 @@ import { LoginBusyError, LoginOrchestrator } from './login-orchestrator.js';
 import type { LoginInteraction, LoginModelRuntime, LoginTransport } from './login-orchestrator.js';
 import type { LoginStep } from '../../shared/dist/index.js';
 
-// --- Fakes -------------------------------------------------------------------
-
 interface FakeRuntimeOptions {
   providers?: Array<{ id: string; name: string; oauth?: boolean }>;
   auth?: Record<string, 'api_key' | 'oauth' | undefined>;
@@ -83,10 +81,6 @@ function lastStep(transport: { emitted: Array<LoginStep> }): LoginStep | undefin
   return transport.emitted.at(-1);
 }
 
-// =============================================================================
-// listProviders
-// =============================================================================
-
 describe('LoginOrchestrator.listProviders', () => {
   it('returns only OAuth-capable providers with their id and name', async () => {
     const runtime = fakeModelRuntime({
@@ -121,10 +115,6 @@ describe('LoginOrchestrator.listProviders', () => {
     await expect(new LoginOrchestrator(runtime).listProviders()).resolves.toEqual([]);
   });
 });
-
-// =============================================================================
-// isBusy / single-flight
-// =============================================================================
 
 describe('LoginOrchestrator in-flight guard', () => {
   it('is not busy before a login starts', () => {
@@ -169,10 +159,6 @@ describe('LoginOrchestrator in-flight guard', () => {
   });
 });
 
-// =============================================================================
-// logout
-// =============================================================================
-
 describe('LoginOrchestrator.logout', () => {
   it('removes the requested credential and refreshes the shared runtime', async () => {
     const runtime = fakeModelRuntime({ auth: { anthropic: 'oauth' } });
@@ -216,10 +202,6 @@ describe('LoginOrchestrator.logout', () => {
     await running;
   });
 });
-
-// =============================================================================
-// runLogin — success and interaction mapping
-// =============================================================================
 
 describe('LoginOrchestrator.runLogin success', () => {
   it('starts the provider-owned OAuth flow for the requested provider', async () => {
@@ -306,10 +288,6 @@ describe('LoginOrchestrator.runLogin success', () => {
     expect(signal).toBe(transport.signal);
   });
 });
-
-// =============================================================================
-// runLogin — failure and cancellation
-// =============================================================================
 
 describe('LoginOrchestrator.runLogin failure', () => {
   it('rejects a cancelled select prompt instead of passing an empty value to Pi', async () => {

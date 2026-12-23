@@ -423,11 +423,14 @@ describe('createExtensionUIBridge', () => {
     });
   });
 
-  describe('no-op methods', () => {
-    it('custom() should resolve to undefined', async () => {
+  describe('TUI-only methods', () => {
+    it('rejects custom components without invoking the factory', async () => {
       const ui = createExtensionUIBridge(slot);
-      const result = await ui.custom((() => ({})) as any);
-      expect(result).toBeUndefined();
+      const factory = vi.fn(() => {
+        throw new Error('unexpected factory call');
+      });
+      await expect(ui.custom(factory)).rejects.toThrow('Custom terminal UI is not available in Pimote');
+      expect(factory).not.toHaveBeenCalled();
     });
 
     it('onTerminalInput() should return an unsubscribe function', () => {
@@ -440,11 +443,6 @@ describe('createExtensionUIBridge', () => {
     it('getEditorText() should return empty string', () => {
       const ui = createExtensionUIBridge(slot);
       expect(ui.getEditorText()).toBe('');
-    });
-
-    it('theme should be null', () => {
-      const ui = createExtensionUIBridge(slot);
-      expect(ui.theme).toBeNull();
     });
 
     it('getAllThemes() should return empty array', () => {
@@ -612,14 +610,8 @@ describe('createExtensionUIBridge', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Voice-mode gating (docs/plans/voice-mode.md — "UI bridge" rejection).
-  // While a voice call owns the session, dialog methods (select / confirm /
-  // input / editor) reject with a standard error whose message is the
-  // `ui_bridge_disabled_in_voice_mode` reason code. Fire-and-forget methods
-  // (notify / setStatus / setWidget / setTitle / setEditorText) remain
-  // unaffected per plan scope.
-  // --------------------------------------------------------------------------
+  // While a voice call owns the session, dialogs reject with
+  // `ui_bridge_disabled_in_voice_mode`; fire-and-forget methods remain unaffected.
   describe('voice-mode gating', () => {
     it('rejects select() with ui_bridge_disabled_in_voice_mode when a voice call owns the session', async () => {
       const ui = createExtensionUIBridge(slot, undefined, { isVoiceModeActive: () => true });

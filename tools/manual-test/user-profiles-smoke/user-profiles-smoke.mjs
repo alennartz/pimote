@@ -189,9 +189,7 @@ async function main() {
     const defaultProbe = track(new WsProbe(port, `up-default-${Math.random().toString(36).slice(2, 8)}`));
     await defaultProbe.open();
 
-    // ============================================================
     section('W — wire contract: burst, no-echo broadcast, user-level detach');
-    // ============================================================
     const probeA1 = track(new WsProbe(port, `up-alice-burst-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeA1.open();
     const aliceBurst = await probeA1.waitForEvent('user_sessions_changed', () => true, 8000);
@@ -237,9 +235,7 @@ async function main() {
     await sleep(400);
     assert((await summaryFor(defaultProbe, 'bob'))?.sessionCount === bobCountBeforeClose, 'socket death leaves profile entries untouched');
 
-    // ============================================================
     section('B — two browsers on one user share one set');
-    // ============================================================
     await claimUser(browserA, baseUrl, 'alice');
     await claimUser(browserB, baseUrl, 'alice');
     const mirrorA = await browserA.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
@@ -252,9 +248,7 @@ async function main() {
     const midBurst = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 1 && e.sessions[0].sessionId === sharedId, 8000);
     assert(midBurst.sessions[0].sessionId === sharedId, 'the browser open reached the profile store (probe sees the new set)');
 
-    // ============================================================
     section('D — detach from one device drops it from the others, not from other users');
-    // ============================================================
     await openSharedChat(browserB, workspaceDir);
     assert(await browserB.evalBrowser(`location.pathname === '/sessions/${sharedId}'`), 'the second device navigates into the shared session');
 
@@ -275,9 +269,7 @@ async function main() {
     assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, `bob's profile still holds the session`);
     assert(burstsSince(probeB2, beforeBrowserDetach).length === 0, `bob's live connection received nothing during alice's detach`);
 
-    // ============================================================
     section('S — settings User pane: adopt a profile chip (desktop)');
-    // ============================================================
     if (await browserA.evalBrowser("location.pathname === '/sessions'")) {
       await browserA.browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     }
@@ -349,9 +341,7 @@ async function main() {
     await browserA.browser(['wait', MANAGER_INPUT]);
     await openSettings(browserA);
 
-    // ============================================================
     section('S — rename to a brand-new user starts empty');
-    // ============================================================
     await browserA.browser(['click', 'button[aria-label="User"]']);
     await browserA.wait(400);
     const filled = await browserA.fillSelector('input[aria-label="User name"]', 'carol');
@@ -372,9 +362,7 @@ async function main() {
     users = await summaries(defaultProbe);
     assert(!users.some((u) => u.name === 'carol'), 'a switched-to profile with no opens creates no server key');
 
-    // ============================================================
     section('S — mobile header Save switches profiles below the mobile breakpoint');
-    // ============================================================
     await browserM.browser(['set', 'viewport', '390', '760']);
     await claimUser(browserM, baseUrl, 'alice');
     await openSettings(browserM);
@@ -393,18 +381,14 @@ async function main() {
     );
     assert(sharedStatus, "the reconnect loads bob's set on the mobile device");
 
-    // ============================================================
     section("M — migration: a fresh profile adopts the device's local set");
-    // ============================================================
     await claimUser(browserB, baseUrl, 'dave', [{ sessionId: adoptId, workspacePath: workspaceDir }]);
     assert(await inRotation(browserB, T_ADOPT), 'the pre-existing local session is opened into the fresh profile');
     assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, `list_users: the adopted session landed in dave's profile`);
     const adoptMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(adoptMirror === null, 'the local mirror clears after adoption');
 
-    // ============================================================
     section('M — a stale second browser drops extras instead of resurrecting');
-    // ============================================================
     // dave opens then detaches the stale-extra session server-side, so the
     // profile truth is [adoptId] while the second device still seeds both.
     const probeD1 = track(new WsProbe(port, `up-dave-cycle-${Math.random().toString(36).slice(2, 8)}`, 'dave'));
@@ -425,9 +409,7 @@ async function main() {
     const staleMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(staleMirror === null, 'the stale mirror still clears');
 
-    // ============================================================
     section('N — New… opens alongside the shared session; closing the old one syncs everywhere');
-    // ============================================================
     // nia views the shared session; her second connection watches the
     // profile; bob holds the same session live as another user.
     await claimUser(browserN, baseUrl, 'nia');
@@ -485,9 +467,7 @@ async function main() {
     const bobBroadcasts = burstsSince(probeBob3, beforeControl).map((entry) => entry.event);
     assert(bobBroadcasts.length === 0, `bob received no nia broadcast (got ${JSON.stringify(bobBroadcasts)})`);
 
-    // ============================================================
     section('N — composer /new is intercepted locally and never dispatches');
-    // ============================================================
     await browserN.evalBrowser(`(() => { const ta = document.querySelector('textarea[aria-label="Message"]'); ta?.focus(); return Boolean(ta); })()`);
     await browserN.fillSelector('textarea[aria-label="Message"]', '/');
     await browserN.wait(500);
@@ -528,9 +508,7 @@ async function main() {
     assert(Boolean(niaMove2), `nia's profile follows the composer flow to the second fresh session`);
     assert((await summaryFor(defaultProbe, 'nia'))?.sessionCount === 1, 'list_users: nia holds exactly the second fresh session');
 
-    // ============================================================
     section('N — a forwarded /new prompt hits the server guard, not pi');
-    // ============================================================
     const probeFrank = track(new WsProbe(port, `up-frank-${Math.random().toString(36).slice(2, 8)}`, 'frank'));
     await probeFrank.open();
     await probeFrank.waitForEvent('user_sessions_changed', () => true, 8000);
@@ -554,9 +532,7 @@ async function main() {
     const bobMeta3 = await probeBob3.send({ type: 'get_session_meta', sessionId: sharedId });
     assert(bobMeta3.success === true, 'the old conversation stays live for its other holder after the guard');
 
-    // ============================================================
     section('R — restart survival and boot GC of dead entries');
-    // ============================================================
     const probeGc = track(new WsProbe(port, `up-gc-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeGc.open();
     const gcOpen = await probeGc.send({ type: 'open_session', sessionId: gcId, workspacePath: workspaceDir });
@@ -588,9 +564,7 @@ async function main() {
     assert(!users.some((u) => u.name === 'default'), 'the default key still does not exist after restart');
     assert(!users.some((u) => u.name === 'carol'), 'carol still has no key after restart');
 
-    // ============================================================
     section('E — shared rekey relink: every holder follows, watcher or not');
-    // ============================================================
     // erin holds a profile link to the shared session and disconnects; a
     // bob connection then rekeys the slot (new_session — pi's /new runtime
     // path). The rekey is shared: holders with no live observer follow to

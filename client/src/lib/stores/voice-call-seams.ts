@@ -1,6 +1,5 @@
 // Browser-backed VoiceCallSeams — RTCPeerConnection, getUserMedia, and the
 // speechmux /signal WebSocket wired through the pimote connection store.
-// See docs/plans/voice-mode.md → Step 8.
 //
 // Kept in a separate module from `voice-call.svelte.ts` so the store stays
 // testable with in-memory fakes and doesn't transitively import browser
@@ -38,10 +37,6 @@ export interface BrowserVoicePeerConnection extends VoicePeerConnection {
   /** Expose the underlying RTCPeerConnection for the signalling handshake. */
   readonly raw: RTCPeerConnection;
 }
-
-// ---------------------------------------------------------------------------
-// Speechmux signalling envelope helpers.
-// ---------------------------------------------------------------------------
 
 /** Current wire-protocol version accepted by speechmux. */
 const SIGNAL_PROTOCOL_VERSION = 1;
@@ -126,7 +121,6 @@ function isClientLogObject(value: unknown): value is ClientLogData {
 }
 
 function parseClientLogJson(value: string): ClientLogData | undefined {
-  // oxlint-disable-next-line quality/no-known-value-widening -- validate parsed media diagnostics before inserting them into the client-log contract.
   const parsed: unknown = JSON.parse(value);
   return isClientLogObject(parsed) ? parsed : undefined;
 }
@@ -189,8 +183,7 @@ interface EndOfCandidatesSignal {
  *
  * Wires `RTCPeerConnection.iceConnectionState === 'connected'` into a
  * synthetic `call_ready` via `onPeerReady` so the store can transition
- * `connecting → connected` without waiting for a server round-trip (Step 7
- * plan shortcut).
+ * `connecting → connected` without waiting for a server round-trip.
  */
 export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions): Omit<VoiceCallSeams, 'sendCommand'> {
   // The store invokes `createPeerConnection` before `openSignaling`; we
@@ -208,7 +201,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
   // Track of the currently-attached track and its 'ended' listener so we can
   // remove the listener when the analyser is replaced/torn down. Without this,
   // a stale listener registered on an old track will fire after renegotiation
-  // and tear down the *new* analyser. (review finding #1)
+  // and tear down the *new* analyser.
   let levelTrack: MediaStreamTrack | null = null;
   let levelTrackEndedListener: (() => void) | null = null;
 
@@ -292,11 +285,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
 
   return {
     createPeerConnection(): BrowserVoicePeerConnection {
-      // TURN credentials are delivered by speechmux in its `/signal`
-      // `session` response. We construct the peer with no iceServers here;
-      // host / srflx candidates are sufficient for the common case, and
-      // wiring speechmux's iceServers into `pc.setConfiguration` is a
-      // future enhancement (see DR-012).
+      // Apply ICE servers once speechmux sends them in the `/signal` session response.
       const pc = new RTCPeerConnection();
       const audioTracks: Array<MediaStreamTrack> = [];
 
@@ -581,7 +570,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
             /* ignore */
           }
           // Stop the periodic stats poll deterministically; it otherwise only
-          // self-cancels by polling pc.connectionState. (review finding #2)
+          // self-cancels by polling pc.connectionState.
           clearInterval(statsInterval);
           stopPlayheadReporter();
           try {
@@ -591,7 +580,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           }
           controlChannel = null;
           teardownLevelAnalyser();
-          // Avoid leaking a closed peer into a future openSignaling. (review finding #5)
+          // Avoid leaking a closed peer into a future openSignaling.
           if (currentPeer === wrapped) {
             currentPeer = null;
           }
@@ -888,7 +877,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                   // its drain and is mid-`await` before flipping
                   // `remoteDescriptionSet = true`, while this handler
                   // queues. Re-check after the queue push so we don't strand
-                  // a candidate. (review finding #6)
+                  // a candidate.
                   if (remoteDescriptionSet) {
                     await flushInboundIce();
                   }

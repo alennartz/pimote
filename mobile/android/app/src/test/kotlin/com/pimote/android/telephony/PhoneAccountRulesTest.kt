@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test
  */
 class PhoneAccountRulesTest {
 
-    // ---------------------------------------------------------------- sanitize
+    // sanitize
 
     @Test
     fun `sanitize trims leading and trailing whitespace`() {
@@ -54,7 +54,7 @@ class PhoneAccountRulesTest {
         assertNull(PhoneAccountRules.sanitize("\u0000\u0001\u0002"))
     }
 
-    // ----------------------------------------------- disambiguateWorkspaceLabels
+    // disambiguateWorkspaceLabels
 
     @Test
     fun `non-colliding paths use just the basename`() {
@@ -86,7 +86,7 @@ class PhoneAccountRulesTest {
         assertEquals("lone", out["/lone"])
     }
 
-    // ------------------------------------------------- source-id encoding
+    // source-id encoding
 
     @Test
     fun `sessionHandleId is session colon id`() {
@@ -118,7 +118,7 @@ class PhoneAccountRulesTest {
         assertTrue(a != b)
     }
 
-    // ----------------------------------------------------------- parseDialUri
+    // parseDialUri
 
     @Test
     fun `parseDialUri decodes a session URI`() {
@@ -165,7 +165,7 @@ class PhoneAccountRulesTest {
         assertNull(PhoneAccountRules.parseDialUri("pimote:project:!!!not-base64!!!"))
     }
 
-    // ---------------------------------------------------------- rootSegmentOf
+    // rootSegmentOf
 
     @Test
     fun `rootSegmentOf returns parent's last segment for absolute path`() {

@@ -90,9 +90,7 @@ export interface StartOptions {
 export async function main(options: StartOptions = {}) {
   let config = await loadConfig();
   config = await ensureVapidKeys(config);
-  // Manager-root boot contract (plan: manager-lifecycle; review finding 1):
-  // create the manager persona when absent, canonicalize it, guard its
-  // placement, then seed. The guard rejects a manager root that is or contains
+  // The placement guard rejects a manager root that is or contains
   // the home directory — the seeded persona AGENTS.md would load there as
   // ancestor context for every pi session below it. A manager root inside a
   // scan root is legal: the repo index keeps its entry out of listings.
@@ -252,7 +250,7 @@ export async function main(options: StartOptions = {}) {
     },
     changed: (primary) => {
       void rotationRef.current?.tasksChanged().catch((error: unknown) => console.error('[rotation] Could not save task returns', error));
-      WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], managerClientRegistryRef.current);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], clientRegistryRef.current);
     },
   });
 
@@ -271,7 +269,7 @@ export async function main(options: StartOptions = {}) {
   const userProfiles = new UserProfiles(PIMOTE_USER_PROFILES_PATH, (paths) => {
     workspaceListing.invalidateSessionMetadata(paths);
     const primaries = new Set(paths.map((path) => taskWorkspaces.getByPath(path)?.primary ?? path));
-    WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], managerClientRegistryRef.current);
+    WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], clientRegistryRef.current);
   });
   await userProfiles.load();
   if (validSessionIds) {
@@ -364,7 +362,7 @@ export async function main(options: StartOptions = {}) {
   // The workspace registry is constructed after the session manager so the hub
   // disband guard can close idle hub sessions through the manager's canonical
   // close lifecycle without the registry ever holding the session manager
-  // itself (plan: hub-member-representation Step 2).
+  // itself.
   const workspaceRegistry = new WorkspaceRegistry(repoIndex, PIMOTE_REGISTRY_STORE_DIR, workspaceTree, new HubWorktrees(defaultWorktreeGitRunner), activity);
   workspaceRegistryRef.current = workspaceRegistry;
   if (validSessionIds) {
@@ -408,14 +406,14 @@ export async function main(options: StartOptions = {}) {
   // exactly like the ws-handler archive_session flow; the client registry is
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
-  const managerClientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
+  const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   const archived = async (sessionId: string, workspacePath: string, transcriptPath?: string) => {
     for (const user of await userProfiles.unlinkAll(sessionId, 'archive')) {
-      WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user);
-      WsHandler.sendToUser(managerClientRegistryRef.current, user, { type: 'rotation_changed' });
+      WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user);
+      WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_changed' });
     }
     workspaceListing.invalidateSessionMetadata([workspacePath]);
-    for (const handler of managerClientRegistryRef.current.values()) {
+    for (const handler of clientRegistryRef.current.values()) {
       handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: true });
     }
     if (transcriptPath) {
@@ -438,7 +436,7 @@ export async function main(options: StartOptions = {}) {
         await sessionManager.closeSession(sessionId);
         throw error;
       }
-      WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user);
+      WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user);
       return sessionId;
     },
     facts: rotationFacts,
@@ -447,10 +445,10 @@ export async function main(options: StartOptions = {}) {
       const slot = sessionManager.getSession(id);
       return !!slot && sessionManager.requiresAbort(slot);
     },
-    participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
-    hasPeer: (user) => WsHandler.hasPeer(managerClientRegistryRef.current, user),
+    participants: (ids) => WsHandler.rotationParticipants(clientRegistryRef.current, ids),
+    hasPeer: (user) => WsHandler.hasPeer(clientRegistryRef.current, user),
     emit: (user, event) => {
-      WsHandler.sendToUser(managerClientRegistryRef.current, user, event);
+      WsHandler.sendToUser(clientRegistryRef.current, user, event);
       if (event.type === 'rotation_changed') {
         subscriptions.refresh(user);
       }
@@ -461,8 +459,8 @@ export async function main(options: StartOptions = {}) {
       records: sessionRecords,
       metadata: sessionMetadataStore,
       facts: rotationFacts,
-      closed: (id, slot) => WsHandler.finishRetirement(managerClientRegistryRef.current, id, slot, true),
-      recover: async (id, slot) => WsHandler.finishRetirement(managerClientRegistryRef.current, id, slot, false),
+      closed: (id, slot) => WsHandler.finishRetirement(clientRegistryRef.current, id, slot, true),
+      recover: async (id, slot) => WsHandler.finishRetirement(clientRegistryRef.current, id, slot, false),
       archived,
     }),
   });
@@ -497,15 +495,15 @@ export async function main(options: StartOptions = {}) {
     if (taskWorkspaces.getByPath(workspacePath)) {
       rotation.changed(sessionId, workspacePath);
     }
-    for (const handler of managerClientRegistryRef.current.values()) {
+    for (const handler of clientRegistryRef.current.values()) {
       handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: false });
     }
   };
   async function announceSession(sessionId: string, workspacePath: string, username?: string) {
     if (username === undefined) {
-      await WsHandler.broadcastSessionOpened(sessionId, workspacePath, sessionManager, workspaceRegistry, managerClientRegistryRef.current, undefined, taskWorkspaces);
+      await WsHandler.broadcastSessionOpened(sessionId, workspacePath, sessionManager, workspaceRegistry, clientRegistryRef.current, undefined, taskWorkspaces);
     } else if (await userProfiles.link(username, { sessionId, workspacePath })) {
-      WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, username);
+      WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, username);
     }
   }
   async function startSession(workspacePath: string, firstMessage?: string, username?: string) {
@@ -563,7 +561,7 @@ export async function main(options: StartOptions = {}) {
           const failedSlot = sessionManager.getSession(sessionId);
           if (failedSlot) {
             try {
-              await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, failedSlot, archived ? 'archived' : undefined);
+              await closeSessionForObservers(sessionManager, clientRegistryRef.current, sessionId, failedSlot, archived ? 'archived' : undefined);
             } catch (cleanupError) {
               throw new AggregateError([error, cleanupError], 'Session resume opening and cleanup failed', { cause: cleanupError });
             }
@@ -594,7 +592,7 @@ export async function main(options: StartOptions = {}) {
           // Close the runtime without replacing its archivedAt timestamp.
           if (slot) {
             try {
-              await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, openedId, slot, 'archived');
+              await closeSessionForObservers(sessionManager, clientRegistryRef.current, openedId, slot, 'archived');
             } catch (cleanupError) {
               throw new AggregateError([error, cleanupError], 'Session resume metadata and cleanup failed', { cause: cleanupError });
             }
@@ -605,7 +603,7 @@ export async function main(options: StartOptions = {}) {
       }
       if (slot) {
         await announceSession(openedId, workspacePath, username);
-        WsHandler.broadcastSidebarUpdate(openedId, workspacePath, sessionManager, managerClientRegistryRef.current);
+        WsHandler.broadcastSidebarUpdate(openedId, workspacePath, sessionManager, clientRegistryRef.current);
       }
       return { sessionId, workspacePath, outcome: 'resumed' };
     });
@@ -615,8 +613,8 @@ export async function main(options: StartOptions = {}) {
     taskIndex: (request) => workspaceListing.taskIndex(request),
     queue: {
       subscriptions,
-      listUsers: () => WsHandler.listUsers(userProfiles, managerClientRegistryRef.current),
-      close: (user, id) => WsHandler.closeForUser(sessionManager, managerClientRegistryRef.current, userProfiles, user, id),
+      listUsers: () => WsHandler.listUsers(userProfiles, clientRegistryRef.current),
+      close: (user, id) => WsHandler.closeForUser(sessionManager, clientRegistryRef.current, userProfiles, user, id),
       rotation,
     },
     completion: {
@@ -689,7 +687,7 @@ export async function main(options: StartOptions = {}) {
               const transcriptPath = await archiveSessionRecord(
                 resolved.sessionFilePath,
                 sessionMetadataStore,
-                slot && { slot, close: () => closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, slot, 'archived') },
+                slot && { slot, close: () => closeSessionForObservers(sessionManager, clientRegistryRef.current, sessionId, slot, 'archived') },
               );
               await archived(sessionId, resolved.workspacePath, transcriptPath);
               return { sessionId, outcome: slot ? 'open_slot_evicted' : 'archived' };
@@ -719,14 +717,12 @@ export async function main(options: StartOptions = {}) {
     themes: createManagerThemePort({
       profiles: userProfiles,
       preferences: managerThemePreferences,
-      broadcastUserThemeChanged: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user),
+      broadcastUserThemeChanged: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user),
       prepareDemo: (themeFile, signal) => themeDemoBuilder.prepare(themeFile, signal),
     }),
-    // Workspace-change fan-out for manager workspace creations (`pimote_create_persona`):
-    // the same delta channel the ws-handler `create_workspace` flow uses. The tool
-    // pairs it with `repos.invalidateListing()` so the delta carries the new row.
+    // The workspace creation tool invalidates the listing before sending this delta.
     notifyWorkspacesChanged: (changedPaths) => {
-      WsHandler.broadcastWorkspacesChanged(workspaceListing, changedPaths, [], managerClientRegistryRef.current);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, changedPaths, [], clientRegistryRef.current);
     },
     get config() {
       return configRuntime.snapshot();
@@ -752,12 +748,7 @@ export async function main(options: StartOptions = {}) {
     tools: interpreterTools,
   });
 
-  // Build the voice orchestrator before createServer so each WsHandler can be
-  // handed a reference. The orchestrator needs a client-registry lookup, but
-  // the real registry is created inside createServer below — so we hand it a
-  // small forwarding shim whose backing map is swapped in after createServer
-  // returns (see review finding 6: previously a Proxy-over-Map).
-  const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
+  // WsHandler needs the orchestrator before createServer supplies the live registry.
   const voiceBoot = buildVoiceOrchestrator({
     interpreters,
     config,
@@ -848,7 +839,6 @@ export async function main(options: StartOptions = {}) {
     userProfiles,
   );
   clientRegistryRef.current = server.clientRegistry;
-  managerClientRegistryRef.current = server.clientRegistry;
 
   const wireVoiceOrchestrator = (orchestrator: VoiceOrchestrator): void => {
     // Suppress push notifications for sessions currently in a voice call.
@@ -1014,7 +1004,7 @@ export async function main(options: StartOptions = {}) {
       .then((session) => session.prompt(message))
       .catch((error: unknown) => {
         console.error('[rotation] Follow-up failed', error);
-        WsHandler.sendToUser(managerClientRegistryRef.current, user, { type: 'rotation_error', message: 'Could not start follow-up: ' + message.slice(0, 80) });
+        WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_error', message: 'Could not start follow-up: ' + message.slice(0, 80) });
       });
   };
   // Recreate fileless drafts before clients try to restore their open sessions.

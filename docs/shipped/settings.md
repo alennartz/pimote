@@ -52,6 +52,8 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
 
+To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
+
 `defaultInterpreterModel` applies only to the [Voice Interpreter](sessions.md#voice-calls). A direct voice call keeps the session’s current model. Sessions started by the interpreter use their own workspace defaults. The former `defaultWorkerModel` setting is ignored.
 
 ### Validation
@@ -61,6 +63,7 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - the JSON does not parse, or is not an object;
 - `roots` is not a non-empty array of strings;
 - `managerRoot` is set and is not a non-empty string;
+- `sessionDoneCriteria` is set and is not a string with non-whitespace text;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
 - `settingsFiles` is not an array of strings;
 - `personaExtensions` is not an array of non-blank path strings.

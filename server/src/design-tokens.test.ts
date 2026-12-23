@@ -143,7 +143,6 @@ describe('theme profile', () => {
   it('reports a zero count for every depth a namespace does not reach', () => {
     const profile = themeProfile(anchorValues({ 'ui.accent-surface': '#303030' }));
 
-    expect(profile.histogram.ui).toHaveLength(5);
     expect(profile.histogram.ui).toEqual([uiAnchors, 0, 0, 0, 1]);
   });
 

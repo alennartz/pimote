@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createCallAudioCues } from './call-audio-cues.js';
 
-// --- Minimal AudioContext fake ----------------------------------------------
+// Minimal AudioContext fake
 
 interface OscRecord {
   frequencyHz: number;
@@ -76,8 +76,6 @@ function fakeAudioContext(): FakeContext & AudioContext {
   };
   return ctx;
 }
-
-// --- Tests ------------------------------------------------------------------
 
 describe('createCallAudioCues', () => {
   it('lazy-creates the AudioContext only on the first cue', () => {

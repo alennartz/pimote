@@ -272,7 +272,7 @@ After a session reopens from its file, the call summaries remain. The individual
 
 ## Message another session
 
-Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. Any root session, including the Manager, can use `pimote_send_message { sessionId, message }`. Only the Manager can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
+Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. Any root session, including the Manager, can use `pimote_send_message { sessionId, message }`. The Manager and the Voice Interpreter can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its session if it is shared with you. The icon uses the session’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy session ID**.
 

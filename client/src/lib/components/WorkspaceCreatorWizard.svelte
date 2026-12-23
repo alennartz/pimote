@@ -73,7 +73,7 @@
   import MemberPicker from './MemberPicker.svelte';
 
   /**
-   * Four-kind workspace creation wizard (plan: 0.15-2 dashboard workspace UX):
+   * Four-kind workspace creation wizard:
    * kind icon row plus composable steps — identity (name, parent) always, a
    * member picker for the hub variants, and a skippable text step titled
    * "Vision" (repositories and hubs) or "Persona" (personas and teams). Every flow ends in

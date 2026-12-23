@@ -72,10 +72,6 @@ function readSessionDrafts(): Record<string, SessionDraft> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Client ID (per tab — sessionStorage)
-// ---------------------------------------------------------------------------
-
 /** This tab's client id. sessionStorage, not localStorage: two tabs must not
  *  share an identity (the server treats a repeat id as a stale-connection
  *  takeover and closes the live socket, so two tabs evict each other in a
@@ -97,9 +93,7 @@ export function setClientId(id: string): void {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Session drafts (per tab — sessionStorage)
-// ---------------------------------------------------------------------------
 
 export function getSessionDraft(sessionId: string, serverId?: string): SessionDraft {
   const drafts = readSessionDrafts();
@@ -142,9 +136,7 @@ export function clearSessionDraft(sessionId: string): void {
   setSessionDraft(sessionId, emptySessionDraft());
 }
 
-// ---------------------------------------------------------------------------
 // Team board read positions (per tab)
-// ---------------------------------------------------------------------------
 
 function boardKey(sessionId: string, boardId: string): string {
   return 'pimote:boardRead:' + JSON.stringify([getUser()?.trim() || 'default', sessionId, boardId]);
@@ -166,10 +158,6 @@ export function setBoardReadPosition(sessionId: string, boardId: string, sequenc
     // best-effort
   }
 }
-
-// ---------------------------------------------------------------------------
-// Active Sessions
-// ---------------------------------------------------------------------------
 
 export function getActiveSessions(): Array<PersistedSession> {
   try {
@@ -209,9 +197,7 @@ export function clearActiveSessions(): void {
   }
 }
 
-// ---------------------------------------------------------------------------
 // User (this device's identity on the server)
-// ---------------------------------------------------------------------------
 
 /** This device's user name, or null when never set — the connection omits the
  *  parameter and the server falls back to its default profile. Stored under
@@ -234,9 +220,7 @@ export function setUser(name: string): void {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Sidebar preferences
-// ---------------------------------------------------------------------------
 
 export const getNavigationExpanded = () => readFlag(KEY_NAVIGATION_EXPANDED);
 export const setNavigationExpanded = (expanded: boolean) => writeFlag(KEY_NAVIGATION_EXPANDED, expanded);
@@ -260,10 +244,6 @@ function writeFlag(key: string, value: boolean): void {
     // best-effort
   }
 }
-
-// ---------------------------------------------------------------------------
-// Update notification
-// ---------------------------------------------------------------------------
 
 export function getDismissedUpdateVersion(): string | null {
   try {

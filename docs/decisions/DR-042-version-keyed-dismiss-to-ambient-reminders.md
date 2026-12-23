@@ -22,9 +22,7 @@ height.
 
 Show one interrupting banner for the currently available version. Dismissing
 it stores that exact latest-version string in local storage, hides only the
-banner, and leaves an ambient reminder: a dot on the session settings gear and
-a detail row in `SessionSettingsDialog` on mobile, plus a compact `StatusBar`
-item on desktop. The ambient surfaces depend only on update status, not on the
+banner, and leaves an ambient reminder: a marker on **Session actions** and a release row inside it. The ambient reminder depends only on update status, not on the
 dismissed value. When a later event carries a different latest version, the
 banner becomes eligible again automatically.
 
@@ -39,7 +37,7 @@ its existing protocol reader safely skips unknown event types.
 - The reminder remains revisitable after dismissal, but local storage is
   device-local and best-effort; storage failure cannot prevent the current
   session from displaying its status.
-- The settings gear exists only while a session is open, so the sessionless
+- Session actions are available only while a session is open, so the sessionless
   dashboard has no ambient marker and relies on the banner. This is
   an accepted trade for introducing no new persistent landing-screen chrome.
 - The error-only runtime-status strip stays unchanged, and the Android client

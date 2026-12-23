@@ -1,7 +1,3 @@
-// Pure helpers for the calling-mode UI. Extracted from the Svelte components
-// so they can be unit-tested without mounting Svelte. See
-// docs/plans/voice-call-fullscreen-ui.md → Architecture → Interfaces.
-
 /** Discrete agent state surfaced in the call header pulse. */
 export type AgentState = 'listening' | 'thinking' | 'speaking';
 

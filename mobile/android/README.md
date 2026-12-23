@@ -75,22 +75,15 @@ For local testing only, run `mobile/android/tools/android-debug-assetlinks` afte
 - **Browser sign-in**: choose this when adding a server, or tap **Sign in** in Settings. Choose **Profile** for browser and sign-out options. Authorize Pimote in the system browser. **Sign out** clears native authorization for that connection and turns off its phone alerts. It does not clear browser cookies.
 - **Voice calls**: the server supplies the secure signaling URL for each call. With browser sign-in, this endpoint receives the access token, so configure it under the same authentication application as Pimote.
 
-For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted Access application. Allow both exact callback URLs in addition to any existing clients:
+See [Hosting Pimote behind a reverse proxy](../../docs/shipped/hosting.md#match-the-symptom) for production callbacks and proxy requirements. The phone and watch each authorize through the phone browser, but do not share tokens or use the browser’s cookies.
 
-```text
-com.pimote.android:/oauth/callback
-https://wear.googleapis.com/3p_auth/com.pimote.android
-```
+For native sign-in with **Pimote Dev**, allow `com.pimote.android.debug:/oauth/callback` and, if testing the watch, `https://wear.googleapis.com/3p_auth/com.pimote.android.debug` on your test authentication application.
 
-For native sign-in with **Pimote Dev**, also allow `com.pimote.android.debug:/oauth/callback` and, if testing the watch, `https://wear.googleapis.com/3p_auth/com.pimote.android.debug` on your test authentication application. The Play callbacks stay unchanged.
-
-The proxy must accept the grant for Pimote HTTP requests, WebSocket upgrades and the trusted signaling origin. The phone and watch each authorize through the phone browser. Neither shares its tokens or uses the browser’s cookies. A cookie-only proxy can still serve the web UI without admitting native clients.
-
-To verify the site independently of OAuth, check `/.well-known/assetlinks.json` without cookies. If using Cloudflare Access public path overrides and Cloudflare Tunnel JWT validation, allow the exact public file at **both** layers. Keep authentication on everything else, including `/ws` and the API. A tunnel route for this file must precede the general authenticated route.
+For device acceptance, verify browser sign-in and return to the original page, then test the phone and watch grants independently, including refresh, expiry and sign-out. Switch servers during a call: the call must stay on the original server, subsequent Drive calls must use the new selection, and a stale action for the first server must not affect the second. Switch back to check grant reuse. Verify watch counts, locked-phone alert delivery, exact watch handoff, voice signaling and car audio while parked. Receiving an already-registered push does not require a live Pimote connection.
 
 ## Wear OS
 
-The paired app receives the phone selection over the Wear Data Layer, then connects directly to Pimote using [windowed transcripts](../../docs/windowed-transcripts.md). Phone and watch must have the same application ID and signing certificate. Pair Play with Play, or Dev with Dev built using the same debug keystore. The Dev phone won't sync its selection to a Play watch. If you're upgrading from the old `com.pimote.wear` app, install the new app and add its Tile and complication before removing the old one.
+The paired app receives the phone selection over the Wear Data Layer, then connects directly to Pimote. Phone and watch must have the same application ID and signing certificate. Pair Play with Play, or Dev with Dev built using the same debug keystore. The Dev phone won't sync its selection to a Play watch. If you're upgrading from the old `com.pimote.wear` app, install the new app and add its Tile and complication before removing the old one.
 
 Only for watch development, build and install **Pimote Dev** from the repository root with the **watch** connected to ADB:
 

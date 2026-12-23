@@ -905,7 +905,7 @@
     font-style: italic;
   }
 
-  /* ---- Skill block (inside user messages) ---- */
+  /* Skill block (inside user messages) */
 
   .skill-body {
     border-left: 3px solid var(--skill-accent);
@@ -956,7 +956,7 @@
     margin-top: 6px;
   }
 
-  /* ---- Custom messages ---- */
+  /* Custom messages */
 
   .custom-message {
     flex-direction: column;

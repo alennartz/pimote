@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { seedManagerRoot } from './seed.js';
 import { classifyWorkspace, nodeWorkspaceFs } from '../workspace-model/index.js';
 
-// Boot seeding of the manager root (plan: manager-lifecycle):
+// Boot seeding of the manager root:
 // AGENTS.md absent -> shipped identity template, present -> untouched (no
 // merge, ever); memory.md absent -> stub, present -> untouched. The template
 // points to no documentation: the `pimote-docs` section carries that.

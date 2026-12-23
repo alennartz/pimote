@@ -31,12 +31,6 @@ describe('Persistence — dismissed update version', () => {
     expect(getDismissedUpdateVersion()).toBeNull();
   });
 
-  it('round-trips the dismissed version through localStorage', () => {
-    setDismissedUpdateVersion('1.2.0');
-
-    expect(getDismissedUpdateVersion()).toBe('1.2.0');
-  });
-
   it('overwrites an older dismissed version with the latest dismissal', () => {
     setDismissedUpdateVersion('1.1.0');
     setDismissedUpdateVersion('1.2.0');

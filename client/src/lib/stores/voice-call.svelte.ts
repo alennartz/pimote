@@ -1,9 +1,7 @@
 // VoiceCallStore — client-side call-control state machine.
 //
-// See docs/plans/voice-mode.md → "Client voice-call controller". Owns the
-// RTCPeerConnection, getUserMedia stream, speechmux /signal WS client, and
-// the reactive call state. Uses constructor-injected seams so tests can
-// substitute in-memory fakes for WebRTC / getUserMedia / the signalling WS.
+// Owns the call state, peer connection, media stream, and signaling socket.
+// Constructor-injected seams let tests substitute in-memory fakes.
 
 import type { CallBindResponse, CallReadyEvent, CallEndedEvent, CallStatusEvent, PimoteCommand, PimoteResponse } from '@pimote/shared';
 import { voiceTrace } from './voice-trace.js';
@@ -43,8 +41,6 @@ function isCallBindResponseData(value: unknown, sessionId: string): value is Omi
   );
 }
 
-// --- Public state shape -------------------------------------------------------
-
 export type VoiceCallPhase = 'idle' | 'binding' | 'connecting' | 'connected' | 'ending';
 
 export interface VoiceCallState {
@@ -57,7 +53,7 @@ export interface VoiceCallState {
   startedAt: number | null;
 }
 
-// --- Injectable seams (tests replace these) ----------------------------------
+// Injectable seams (tests replace these)
 
 /** Abstraction over `RTCPeerConnection` — only the methods the store uses. */
 export interface VoicePeerConnection {
@@ -105,8 +101,6 @@ export interface VoiceCallSeams {
    */
   now?: () => number;
 }
-
-// --- Store --------------------------------------------------------------------
 
 function idleState(lastError: string | null = null): VoiceCallState {
   return { phase: 'idle', sessionId: null, interpreter: false, micMuted: false, lastError, startedAt: null };

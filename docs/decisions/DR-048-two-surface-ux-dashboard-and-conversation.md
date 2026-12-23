@@ -1,30 +1,17 @@
-# DR-048: Two-surface UX — dashboard and conversation, no per-workspace screens
+# DR-048: Keep workspace browsing and conversation in one shell
 
 ## Status
 
-Accepted
+Accepted. Desktop navigation now stays visible alongside the conversation; mobile still presents Home and chat separately.
 
 ## Context
 
-The dashboard redesign had to replace the sidebar, which had become load-bearing: workspace search, new-session picking, workspace creation, archive controls. The natural next step most redesigns take — per-workspace detail screens, pushed navigation, hybrids of list-and-detail — was proposed and rejected by the user twice: "there is no other screen, there's the dashboard and then there's the sessions and that's it for now."
+The workspace navigation redesign needed to retain search, creation, archive controls and session selection. Dedicated workspace pages would add a level of navigation to operations that already fit in the workspace tree.
 
 ## Decision
 
-The product has exactly two surfaces:
-
-1. **Dashboard** — the global home, replacing the sidebar entirely. Desktop shows the workspace list beside the manager; mobile shows the list full screen with the manager in a sheet. Workspace rows expand inline for depth: sessions (doubling as the activity feed), repo chips with branch/dirty state, and manage actions behind row menus. All former sidebar features (search, workspace creation, archive-all, show-archived) are preserved here, plus favorites, ordering, and hub management.
-2. **Conversation** — unchanged in role: opening a session replaces the view; back returns to the dashboard.
-
-No per-workspace screens, no pushed navigation beyond these two. Fast session switching is covered by the existing ActiveSessionBar — which is what allowed the sidebar to die without losing quick access to running sessions.
-
-Rejected alternatives:
-
-- **Per-workspace detail screens.** Rejected by the user twice; expandable rows carry the same depth without a navigation layer.
-- **Sidebar evolution (keep list + add a dashboard).** Rejected: two homes compete; the dashboard subsumes the sidebar's duties.
+Keep workspace details, session lists and management actions in expandable rows and dialogs rather than requiring a separate workspace page. Desktop shows the workspace pane beside the conversation and keeps the work queue independently accessible. Mobile keeps a full-screen Home with the workspace tree and opens a conversation from there.
 
 ## Consequences
 
-- Future proposals that add a third surface or per-workspace screens contradict a settled product decision and need explicit user reversal, not incremental drift.
-- Workspace details belong in rows and dialogs (including the Workspaces browser); a feature that genuinely needs a full screen (e.g. a commit feed) would force reopening this decision.
-- The dashboard is now the landing surface — its load path, empty states, and mobile layout are first-class product concerns.
-- ActiveSessionBar remains the fast-switch surface between conversations; it inherits the navigation weight the sidebar used to carry.
+The tree must support common workspace operations without a detour to another page. A feature that genuinely needs a dedicated workspace page would have to justify that extra navigation.

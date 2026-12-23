@@ -82,28 +82,7 @@ Use `color` for state, not decoration:
 
 ## Repaint when the client asks
 
-Cards live in server memory for the session. A claim does not discard them, and a reconnecting client receives the current snapshot. Pimote emits `pimote:panels:sync` with `{reason: 'claim'}` when a client claims a session. It can also request a repaint after a session reset with `{reason: 'reset'}`. Emit your current cards again when you see either request:
-
-```ts
-import { detect } from '@pimote/sdk/panels';
-import type { PanelHandle } from '@pimote/sdk/panels';
-import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-
-const extension: ExtensionFactory = (pi) => {
-  let panels: PanelHandle | null = null;
-  const paint = () => panels?.updateCards([{ id: 'status', header: { title: 'Ready' } }]);
-
-  pi.events.on('pimote:panels:sync', paint);
-  pi.on('session_start', () => {
-    panels = detect(pi, 'my-extension');
-    paint();
-  });
-};
-
-export default extension;
-```
-
-This example sends a fixed card. Build the snapshot from your extension's live state. Repainting restores the current cards if the server snapshot is empty or stale.
+Cards live in server memory for the session. A claim does not discard them, and a reconnecting client receives the current snapshot. Pimote emits `pimote:panels:sync` with `{reason: 'claim'}` when a client claims a session. It can also request a repaint after a session reset with `{reason: 'reset'}`. Emit a snapshot of your extension’s live card state for either request, as in [Detect Pimote](#detect-pimote). This restores the cards if the server snapshot is empty or stale.
 
 ## Validation
 
