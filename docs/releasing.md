@@ -4,13 +4,13 @@ One `pimote-v<version>` tag releases the portable app and `@pimote/pimote` from 
 
 ## Desktop previews
 
-Push the tested commit to `origin/electrobun` to run **Electrobun preview**. The [workflow](../.github/workflows/electrobun-preview.yml) publishes the three portable archives and `SHA256SUMS` as a GitHub prerelease tagged `electrobun-preview-<short-sha>` only after the native smoke tests pass. The tag points to the branch commit, not main. This does not bump versions, publish to npm, sign an update manifest or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
+Use the PR run's `release-<OS>-<architecture>` artifacts for development builds. Pushing a branch does not publish anything. To publish a public preview with maintainer authorization, run [Electrobun preview](../.github/workflows/electrobun-preview.yml) manually on `main`. It runs the package, native and upgrade checks and creates the prerelease `electrobun-preview-<short-sha>` with the three archives and `SHA256SUMS`. It does not bump versions, publish to npm, sign an update manifest or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
 
 On macOS the packager ad-hoc signs the finished app. The Mac runner verifies the extracted bundle with `codesign --verify --deep --strict` and opens it via Launch Services against a local test page. This checks integrity and native WebView startup, not Gatekeeper approval of a browser download. Developer ID signing and notarization are separate from the updater's release signature.
 
 ## Signing setup
 
-Before the first app release, restrict creation of `pimote-v*` tags to release maintainers. Create a GitHub Actions environment named `release`, restrict deployments to those tags, and require approval. Configure npm trusted publishing for `@pimote/pimote` with `publish-pimote.yml`. The npm job uses OIDC, not the signing environment.
+Before the first app release, restrict creation of `pimote-v*` tags to release maintainers. Create a GitHub Actions environment named `release`, restrict deployments to those tags, and require approval. Restrict the `npm` environment to `pimote-v*` and `sdk-v*` tags. Configure npm trusted publishing for `@pimote/pimote` with `publish-pimote.yml` and the `npm` environment. The signing job has read-only repository access. GitHub release creation and npm OIDC publishing run in separate jobs without checking out source.
 
 Generate an Ed25519 key pair **once**, in a private directory outside the checkout. Use an authenticated GitHub CLI with the intended repository selected explicitly:
 
@@ -26,10 +26,19 @@ Keep the unencrypted PKCS#8 private key in secure backup storage; never commit i
 
 ## Validate and publish
 
-1. Synchronize versions from the repository root with `npm version <version> --no-git-tag-version`. Review and commit the manifests and lockfile together. Keep the migration guidance in `docs/shipped/updates.md` current.
-2. Run **Publish @pimote/pimote** manually on the release commit for a build-only rehearsal. It runs the signing contract with temporary test keys, tests the packed npm installation and the upgrade from npm `latest` without Bun, and builds and smoke-tests the native archives on Linux x64, macOS arm64 and Windows x64. **Desktop packages** can also run alone. Neither manual runs nor pull requests publish.
-3. Push exactly `pimote-v<version>` on that commit. Review the build results and the commit before approving the `release` environment. The workflow checks each archive's version, target and pinned key, signs the release manifest, and verifies it before creating a GitHub Release. It downloads the public assets again and verifies them before publishing the exact tested npm tarball. A prerelease such as `1.2.3-rc.1` becomes a GitHub prerelease and npm `next`; a stable version becomes GitHub Latest and npm `latest`.
-4. Check the GitHub Release and `npm view @pimote/pimote dist-tags`. If only npm publication failed, confirm the version isn't already on npm, fix the publishing configuration, then re-run `verify` and its dependent jobs on the original run to recheck the existing GitHub assets and release channel. If an upload left a draft, inspect and resolve it before retrying. Never move a published tag or replace public assets. Fix source changes in a new version.
+1. Agree the version and release target with the maintainer. Synchronize versions from the repository root with `npm version <version> --no-git-tag-version`. Land the manifests and lockfile together through a PR after all required checks pass. Verify the squash commit on `origin/main` and confirm the release before tagging.
+2. Run **Publish @pimote/pimote** manually on the release commit for a build-only rehearsal. It tests signing with temporary keys, builds and smoke-tests Linux x64, macOS arm64 and Windows x64 archives, and upgrades a Node-only service to the tested npm package and then the Linux archive. Node 22 starts with 0.17.1, the last stable release before the Node 26 requirement. The repository's pinned Node runs the upgrade from npm `latest`. **Desktop packages** can also run alone. Neither rehearsal publishes.
+3. Push exactly `pimote-v<version>` on that commit. Review the builds and the commit before approving the `release` environment. The workflow verifies the tag, main ancestry and archive metadata, signs the release manifest and creates a GitHub Release. It downloads the public assets, compares the manifest with the one signed in this run and verifies the signature and each archive before publishing the npm tarball. A prerelease such as `1.2.3-rc.1` becomes a GitHub prerelease and npm `next`; a stable version becomes GitHub Latest and npm `latest`.
+4. Check the GitHub Release and `npm view @pimote/pimote dist-tags`. Never move a release tag or replace public assets. Fix source or workflow changes in a new version.
+
+### Retry a failed release
+
+Inspect GitHub (including drafts) and npm before retrying. If the version is already published, verify it instead of publishing again. Use the original run and tag:
+
+- Before a GitHub Release exists, resolve any partial draft. Re-run the failed build jobs or, if the builds succeeded, re-run `sign` and its dependent jobs. If the build artifacts have expired, re-run the full workflow.
+- Once the GitHub Release is public, re-run **only** `verify` and its dependent jobs. This fetches the existing signed assets and checks the distribution channel again. Do not re-run `publish` alone.
+
+Publication jobs only accept artifacts created in the same run attempt as their preceding signature or verification check.
 
 ## Verify a release
 

@@ -42,7 +42,8 @@
     "tools/theme-demo/index.html"
   ],
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.19.0",
+    "npm": ">=11.21.3"
   },
   "workspaces": [
     "server",
@@ -95,7 +96,7 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",
-    "@earendil-works/pi-schema": "^1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@pimote/sdk": "0.18.3",
     "@streamparser/json": "^0.0.26",

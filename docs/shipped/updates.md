@@ -24,7 +24,7 @@ An update stages a separate release. `./pimote rollback` cancels a pending chang
 
 ## Keep npm
 
-For a standard global npm install, use the same account and npm prefix as before. Check the candidate's Node requirements first:
+For a standard global npm install, use the same account and npm prefix as before. Check the candidate’s Node and npm requirements first. For Node 22 installations with npm 10, upgrade npm to 11.21.3 before upgrading Pimote. npm 10 can fail with `ENOTEMPTY` when replacing bundled dependencies.
 
 ```sh
 npm view @pimote/pimote@latest engines

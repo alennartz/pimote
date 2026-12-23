@@ -10,6 +10,8 @@ permissions:
 jobs:
   prepare:
     uses: ./.github/workflows/packages.yml
+    with:
+      target: sdk
 
   publish:
     needs: prepare
