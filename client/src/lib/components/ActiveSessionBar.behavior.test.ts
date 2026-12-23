@@ -667,6 +667,17 @@ describe('session rotation', () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it('blocks native Space activation but leaves Enter active on the Done Archive session button', async () => {
+    mobile.mockReturnValue(false);
+    add('Finished', 'done', 4);
+    sessionRegistry.switchTo('Finished');
+    await render();
+    button('Archive session').focus();
+
+    expect(press(' ')).toBe(false);
+    expect(press('Enter')).toBe(true);
+  });
+
   it('tabs through Done actions to the composer and jumps there with Down from any action', async ({ onTestFinished }) => {
     mobile.mockReturnValue(false);
     connection.ready = true;
