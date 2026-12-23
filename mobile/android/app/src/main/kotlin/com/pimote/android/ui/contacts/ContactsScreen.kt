@@ -33,6 +33,7 @@ import com.pimote.android.app.AppContainer
 import com.pimote.android.call.CallEndReason
 import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
+import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.CallRotation
 import com.pimote.android.session.CallRow
 import com.pimote.android.session.NativeAccount
@@ -40,6 +41,7 @@ import com.pimote.android.session.callQueue
 import com.pimote.android.session.callRotation
 import com.pimote.android.session.openSessionRows
 import com.pimote.android.settings.Settings
+import com.pimote.android.telephony.PhoneAccountRules
 import com.pimote.android.ui.components.PimoteSnackbarHost
 import com.pimote.android.ui.components.PimoteSnackbarVariant
 import com.pimote.android.ui.components.StatusPill
@@ -95,19 +97,26 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
         }
     }
 
-    fun dial(row: CallRow, queued: Boolean = false, takeover: Boolean = false) {
+    fun place(uri: String, takeover: Boolean = false, available: (CallDirectory) -> Boolean = { true }) {
         scope.launch {
-            val placed = container.dialer.placeCall(account.calls, row.dialUri, allowTakeover = takeover) {
+            val placed = container.dialer.placeCall(account.calls, uri, allowTakeover = takeover) {
                 val latest = account.repository.directory.value
                 container.settings.current.value == account.config && account.ws.state.value == WsState.Connected &&
-                    latest.voiceSupported == true && when {
-                        row.sessionId == null -> latest.workspacesLoaded && latest.workspaces.any { it.workspacePath == row.workspacePath }
-                        !latest.profileLoaded -> false
-                        queued -> latest.callQueue(rotation.snapshot?.rows.orEmpty()).any { it.sessionId == row.sessionId }
-                        else -> latest.openSessions.any { it.sessionId == row.sessionId && it.workspacePath == row.workspacePath }
-                    }
+                    account.config.hasRequiredGrant(container.access.signedIn.value) &&
+                    latest.voiceSupported == true && available(latest)
             }
             if (!placed) snackbar.showSnackbar("Couldn’t place call")
+        }
+    }
+
+    fun dial(row: CallRow, queued: Boolean = false, takeover: Boolean = false) {
+        place(row.dialUri, takeover) { latest ->
+            when {
+                row.sessionId == null -> latest.workspacesLoaded && latest.workspaces.any { it.workspacePath == row.workspacePath }
+                !latest.profileLoaded -> false
+                queued -> latest.callQueue(rotation.snapshot?.rows.orEmpty()).any { it.sessionId == row.sessionId }
+                else -> latest.openSessions.any { it.sessionId == row.sessionId && it.workspacePath == row.workspacePath }
+            }
         }
     }
     val colors = PimoteTheme.colors
@@ -163,6 +172,7 @@ private fun Contacts(container: AppContainer, account: NativeAccount, onOpenDriv
                 directory.voiceSupported == false -> Text("Voice calls are not enabled on this server",
                     Modifier.padding(16.dp), color = colors.inkSecondary)
                 else -> CallPicker(directory, rotation, refreshing, ::refresh,
+                    callInterpreter = { place(PhoneAccountRules.INTERPRETER_URI) },
                     callQueued = { dial(it, queued = true) }, callResult = { dial(it) })
             }
         }

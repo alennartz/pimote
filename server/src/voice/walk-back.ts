@@ -28,9 +28,8 @@
 //          (whole utterance was heard).
 //        - Otherwise: replace the block's text with `heardText` and
 //          drop the paired tool_result.
-//      Then drop blocks AFTER the target in the same message, and drop
-//      any subsequent assistant/tool_result messages — none of those
-//      could have been heard if the user interrupted at the target.
+//      Remove later speech and its results, preserving other tool calls
+//      and their results, including work completed during an interruption.
 //
 //   3. If the target is not found in messages (e.g. compacted away),
 //      walkback is a no-op beyond step 1.
@@ -69,7 +68,7 @@ export interface WalkBackInput {
   messages: Array<AgentMessage>;
   /**
    * If non-null, a rollback is pending: rewrite the targeted speak
-   * block's text to `heardText` and drop everything after.
+   * block's text to `heardText` and remove later speech.
    */
   rollback: {
     heardText: string;

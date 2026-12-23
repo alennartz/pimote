@@ -16,6 +16,7 @@ import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
 import { SessionDelivery } from './session-message.js';
+import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
@@ -34,6 +35,7 @@ import { taskSession } from './task-index.js';
 import { TaskWorkspaces } from './task-workspaces.js';
 import { readTaskTranscript } from './task-runtime.js';
 import { Rotation } from './rotation.js';
+import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { RotationFacts } from './rotation-facts.js';
 import { RotationCleanup } from './rotation-cleanup.js';
 import { taskHistoryWorkspace } from './task-sessions.js';
@@ -61,6 +63,7 @@ import {
   PIMOTE_STATE_DIR,
 } from './paths.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
+import { VoiceInterpreters } from './voice/interpreter.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
@@ -147,7 +150,8 @@ export async function main(options: StartOptions = {}) {
   // Exclude the manager root from discovered listings and workspace trees.
   const taskDirectory = join(PIMOTE_STATE_DIR, 'tasks');
   await mkdir(taskDirectory, { recursive: true, mode: 0o700 });
-  const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot, await realpath(taskDirectory)] });
+  const interpreterRoot = join(await realpath(PIMOTE_STATE_DIR), 'voice-interpreter');
+  const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot, interpreterRoot, await realpath(taskDirectory)] });
   const initialPimoteRegistry = await pimoteExtensionHost.start();
   for (const diagnostic of initialPimoteRegistry.diagnostics) {
     console.warn(`[pimote-extensions] ${diagnostic.path}: ${diagnostic.message}`);
@@ -445,7 +449,12 @@ export async function main(options: StartOptions = {}) {
     },
     participants: (ids) => WsHandler.rotationParticipants(managerClientRegistryRef.current, ids),
     hasPeer: (user) => WsHandler.hasPeer(managerClientRegistryRef.current, user),
-    emit: (user, event) => WsHandler.sendToUser(managerClientRegistryRef.current, user, event),
+    emit: (user, event) => {
+      WsHandler.sendToUser(managerClientRegistryRef.current, user, event);
+      if (event.type === 'rotation_changed') {
+        subscriptions.refresh(user);
+      }
+    },
     cleanup: new RotationCleanup({
       tasks: taskWorkspaces,
       manager: sessionManager,
@@ -457,6 +466,8 @@ export async function main(options: StartOptions = {}) {
       archived,
     }),
   });
+  const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, sessionManager, sessionRecords);
+  userProfiles.onOpenSessionsChange = () => subscriptions.refresh();
   rotationRef.current = rotation;
   sessionManager.onArchiveAfterReply = (by, id, path) => rotation.archiveAfterReply(by, id, path);
   /** Manager mutations share the session manager's lifecycle lock with the
@@ -490,11 +501,120 @@ export async function main(options: StartOptions = {}) {
       handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: false });
     }
   };
+  async function announceSession(sessionId: string, workspacePath: string, username?: string) {
+    if (username === undefined) {
+      await WsHandler.broadcastSessionOpened(sessionId, workspacePath, sessionManager, workspaceRegistry, managerClientRegistryRef.current, undefined, taskWorkspaces);
+    } else if (await userProfiles.link(username, { sessionId, workspacePath })) {
+      WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, username);
+    }
+  }
+  async function startSession(workspacePath: string, firstMessage?: string, username?: string) {
+    const release = taskWorkspaces.beginOpen(workspacePath);
+    try {
+      if (!taskWorkspaces.getByPath(workspacePath)) {
+        await repoIndex.runOpenHooks(workspacePath);
+      }
+      const sessionId = await sessionManager.openSession(workspacePath);
+      const slot = sessionManager.getSession(sessionId);
+      await announceSession(sessionId, slot?.workspacePath ?? workspacePath, username);
+      const message = firstMessage?.trim();
+      if (message) {
+        const target = sessionManager.getSession(sessionId);
+        if (!target) {
+          throw new Error('Session closed before the first message could be sent.');
+        }
+        target.session.prompt(message).catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
+      }
+      return sessionId;
+    } finally {
+      release();
+    }
+  }
+  const resumeSession = async (sessionId: string, username?: string): Promise<SessionResumeOutcome> =>
+    runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
+      const existing = sessionManager.getSession(sessionId);
+      if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
+        throw new Error('Task workspace is busy');
+      }
+      if (existing && !existing.session.sessionFile) {
+        await announceSession(sessionId, existing.workspacePath, username);
+        return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
+      }
+      const resolved = existing?.session.sessionFile ? { workspacePath: existing.workspacePath, sessionFilePath: existing.session.sessionFile } : await findSavedSession(sessionId);
+      if (!resolved) {
+        return { sessionId, outcome: 'not_found' };
+      }
+
+      const archived = sessionMetadataStore.isArchived(resolved.sessionFilePath);
+      if (existing && !archived) {
+        await announceSession(sessionId, existing.workspacePath, username);
+        return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
+      }
+
+      let openedId = sessionId;
+      let slot = existing;
+      if (!slot) {
+        if (!taskWorkspaces.getByPath(resolved.workspacePath)) {
+          await repoIndex.runOpenHooks(resolved.workspacePath);
+        }
+        try {
+          openedId = await sessionManager.openSession(resolved.workspacePath, resolved.sessionFilePath);
+        } catch (error) {
+          const failedSlot = sessionManager.getSession(sessionId);
+          if (failedSlot) {
+            try {
+              await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, failedSlot, archived ? 'archived' : undefined);
+            } catch (cleanupError) {
+              throw new AggregateError([error, cleanupError], 'Session resume opening and cleanup failed', { cause: cleanupError });
+            }
+          }
+          throw error;
+        }
+        if (openedId !== sessionId) {
+          const error = new Error(`session resume changed the session id from ${sessionId} to ${openedId}`);
+          try {
+            await sessionManager.closeSession(openedId);
+          } catch (cleanupError) {
+            throw new AggregateError([error, cleanupError], 'Session resume validation and cleanup failed', { cause: cleanupError });
+          }
+          throw error;
+        }
+        slot = sessionManager.getSession(openedId);
+        if (!slot) {
+          throw new Error(`session resume did not produce a live slot for ${sessionId}`);
+        }
+      }
+
+      const workspacePath = slot?.workspacePath ?? resolved.workspacePath;
+      if (archived) {
+        try {
+          await sessionMetadataStore.setArchived(resolved.sessionFilePath, false);
+        } catch (error) {
+          // A rejected metadata transaction preserves the original archived entry.
+          // Close the runtime without replacing its archivedAt timestamp.
+          if (slot) {
+            try {
+              await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, openedId, slot, 'archived');
+            } catch (cleanupError) {
+              throw new AggregateError([error, cleanupError], 'Session resume metadata and cleanup failed', { cause: cleanupError });
+            }
+          }
+          throw error;
+        }
+        notifyUnarchived(sessionId, workspacePath, resolved.workspacePath);
+      }
+      if (slot) {
+        await announceSession(openedId, workspacePath, username);
+        WsHandler.broadcastSidebarUpdate(openedId, workspacePath, sessionManager, managerClientRegistryRef.current);
+      }
+      return { sessionId, workspacePath, outcome: 'resumed' };
+    });
   const managerContext: ManagerToolContext = {
     serverId: localId,
     taskWorkspaces,
     taskIndex: (request) => workspaceListing.taskIndex(request),
     queue: {
+      subscriptions,
       listUsers: () => WsHandler.listUsers(userProfiles, managerClientRegistryRef.current),
       close: (user, id) => WsHandler.closeForUser(sessionManager, managerClientRegistryRef.current, userProfiles, user, id),
       rotation,
@@ -546,38 +666,7 @@ export async function main(options: StartOptions = {}) {
       },
       // The same open path the open_session WS command uses; a firstMessage is
       // prompted immediately and its agent run continues in the background.
-      openSession: async (workspacePath, firstMessage) => {
-        const release = taskWorkspaces.beginOpen(workspacePath);
-        try {
-          if (!taskWorkspaces.getByPath(workspacePath)) {
-            await repoIndex.runOpenHooks(workspacePath);
-          }
-          const sessionId = await sessionManager.openSession(workspacePath);
-          const slot = sessionManager.getSession(sessionId);
-          // Publish availability before dispatching the optional prompt. Every
-          // connected client can attach while the first run is still starting.
-          await WsHandler.broadcastSessionOpened(
-            sessionId,
-            slot?.workspacePath ?? workspacePath,
-            sessionManager,
-            workspaceRegistry,
-            managerClientRegistryRef.current,
-            undefined,
-            taskWorkspaces,
-          );
-          const message = firstMessage?.trim();
-          if (message) {
-            const target = sessionManager.getSession(sessionId);
-            if (!target) {
-              throw new Error('Session closed before the first message could be sent.');
-            }
-            target.session.prompt(message).catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
-          }
-          return sessionId;
-        } finally {
-          release();
-        }
-      },
+      openSession: startSession,
       archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
         const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
         return Promise.all(
@@ -618,103 +707,7 @@ export async function main(options: StartOptions = {}) {
        *  concurrent ordinary open cannot attach to it halfway through the
        *  transition. The flag is cleared only after the original runtime is
        *  live; a failure therefore leaves the record archived and closed. */
-      resumeSession: async (sessionId: string): Promise<SessionResumeOutcome> =>
-        runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
-          const existing = sessionManager.getSession(sessionId);
-          if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
-            throw new Error('Task workspace is busy');
-          }
-          if (existing && !existing.session.sessionFile) {
-            await WsHandler.broadcastSessionOpened(
-              sessionId,
-              existing.workspacePath,
-              sessionManager,
-              workspaceRegistry,
-              managerClientRegistryRef.current,
-              undefined,
-              taskWorkspaces,
-            );
-            return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
-          }
-          const resolved = existing?.session.sessionFile
-            ? { workspacePath: existing.workspacePath, sessionFilePath: existing.session.sessionFile }
-            : await findSavedSession(sessionId);
-          if (!resolved) {
-            return { sessionId, outcome: 'not_found' };
-          }
-
-          const archived = sessionMetadataStore.isArchived(resolved.sessionFilePath);
-          if (existing && !archived) {
-            await WsHandler.broadcastSessionOpened(
-              sessionId,
-              existing.workspacePath,
-              sessionManager,
-              workspaceRegistry,
-              managerClientRegistryRef.current,
-              undefined,
-              taskWorkspaces,
-            );
-            return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
-          }
-
-          let openedId = sessionId;
-          let slot = existing;
-          if (!slot) {
-            if (!taskWorkspaces.getByPath(resolved.workspacePath)) {
-              await repoIndex.runOpenHooks(resolved.workspacePath);
-            }
-            try {
-              openedId = await sessionManager.openSession(resolved.workspacePath, resolved.sessionFilePath);
-            } catch (error) {
-              const failedSlot = sessionManager.getSession(sessionId);
-              if (failedSlot) {
-                try {
-                  await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, failedSlot, archived ? 'archived' : undefined);
-                } catch (cleanupError) {
-                  throw new AggregateError([error, cleanupError], 'Session resume opening and cleanup failed', { cause: cleanupError });
-                }
-              }
-              throw error;
-            }
-            if (openedId !== sessionId) {
-              const error = new Error(`session resume changed the session id from ${sessionId} to ${openedId}`);
-              try {
-                await sessionManager.closeSession(openedId);
-              } catch (cleanupError) {
-                throw new AggregateError([error, cleanupError], 'Session resume validation and cleanup failed', { cause: cleanupError });
-              }
-              throw error;
-            }
-            slot = sessionManager.getSession(openedId);
-            if (!slot) {
-              throw new Error(`session resume did not produce a live slot for ${sessionId}`);
-            }
-          }
-
-          const workspacePath = slot?.workspacePath ?? resolved.workspacePath;
-          if (archived) {
-            try {
-              await sessionMetadataStore.setArchived(resolved.sessionFilePath, false);
-            } catch (error) {
-              // A rejected metadata transaction preserves the original archived entry.
-              // Close the runtime without replacing its archivedAt timestamp.
-              if (slot) {
-                try {
-                  await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, openedId, slot, 'archived');
-                } catch (cleanupError) {
-                  throw new AggregateError([error, cleanupError], 'Session resume metadata and cleanup failed', { cause: cleanupError });
-                }
-              }
-              throw error;
-            }
-            notifyUnarchived(sessionId, workspacePath, resolved.workspacePath);
-          }
-          if (slot) {
-            await WsHandler.broadcastSessionOpened(openedId, workspacePath, sessionManager, workspaceRegistry, managerClientRegistryRef.current, undefined, taskWorkspaces);
-            WsHandler.broadcastSidebarUpdate(openedId, workspacePath, sessionManager, managerClientRegistryRef.current);
-          }
-          return { sessionId, workspacePath, outcome: 'resumed' };
-        }),
+      resumeSession,
     },
     workspaces: workspaceRegistry,
     repos: repoIndex,
@@ -741,6 +734,24 @@ export async function main(options: StartOptions = {}) {
   };
   managerContextBinding.bind(managerContext);
 
+  const interpreterTools = (username: string): ManagerToolContext => ({
+    ...managerContext,
+    sessions: {
+      ...managerContext.sessions,
+      openSession: (path, message) => startSession(path, message, username),
+      resumeSession: (id) => resumeSession(id, username),
+    },
+  });
+  const interpreters = new VoiceInterpreters({
+    root: interpreterRoot,
+    config: () => configRuntime.snapshot(),
+    manager: sessionManager,
+    subscriptions,
+    delivery,
+    hasOpenSession: (username, id) => userProfiles.hasOpenSession(username, id),
+    tools: interpreterTools,
+  });
+
   // Build the voice orchestrator before createServer so each WsHandler can be
   // handed a reference. The orchestrator needs a client-registry lookup, but
   // the real registry is created inside createServer below — so we hand it a
@@ -748,6 +759,7 @@ export async function main(options: StartOptions = {}) {
   // returns (see review finding 6: previously a Proxy-over-Map).
   const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   const voiceBoot = buildVoiceOrchestrator({
+    interpreters,
     config,
     configSupplier: () => configRuntime.snapshot(),
     sessionManager,
@@ -806,6 +818,7 @@ export async function main(options: StartOptions = {}) {
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
     topology,
+    workQueue: { serve: serveWorkQueue(subscriptions, interpreterTools, delivery), connect: (link) => subscriptions.connect(link) },
     rotation,
     onSessionDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),
@@ -926,6 +939,7 @@ export async function main(options: StartOptions = {}) {
 
     if (isVoiceConfigured(current) && !voiceOrchestratorRef.current) {
       const nextVoiceBoot = buildVoiceOrchestrator({
+        interpreters,
         config: current,
         configSupplier: () => configRuntime.snapshot(),
         sessionManager,

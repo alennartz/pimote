@@ -1,19 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureIdleWithImplicitAbort, waitUnlessCancelled } from './wait-for-idle.js';
-import type { VoiceSessionControl } from './wait-for-idle.js';
+import type { InterruptibleSession } from './wait-for-idle.js';
 
 function probe(initiallyIdle: boolean) {
   const state = { idle: initiallyIdle, resolveIdle: (): void => {} };
   const idle = new Promise<void>((resolve) => {
     state.resolveIdle = resolve;
   });
-  const session: VoiceSessionControl = {
+  const session: InterruptibleSession = {
     get isIdle() {
       return state.idle;
     },
     abort: vi.fn(() => idle),
     waitForIdle: vi.fn(() => (state.idle ? Promise.resolve() : idle)),
-    sendUserMessage: vi.fn(async () => {}),
   };
   return {
     session,

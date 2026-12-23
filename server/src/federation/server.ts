@@ -8,6 +8,8 @@ import { OriginObserver } from './observer.js';
 import type { Register } from './observer.js';
 import type { ClientRegistry, WsHandler } from '../ws-handler.js';
 import type { WebSocketHeartbeat } from '../ws-heartbeat.js';
+import { QueueLink } from './queue-link.js';
+import type { ServeQueue } from './queue-link.js';
 import { Control, controlPath } from './control.js';
 import { Gateway } from './gateway.js';
 import { ProfileStore } from './profile.js';
@@ -32,6 +34,7 @@ export class Federation {
     clients: ClientRegistry,
     register: Register,
     delivery: SessionDelivery,
+    workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void },
   ) {
     if (topology.aggregates) {
       this.profiles = new ProfileStore(join(topology.stateDir, 'federation-profiles.json'));
@@ -52,7 +55,11 @@ export class Federation {
           this.internal.emit('connection', stream);
         }),
       (request) => delivery.receive(request),
+      workQueue?.serve,
     );
+    if (topology.aggregates) {
+      workQueue?.connect(new QueueLink(topology, this.control));
+    }
     delivery.connect((origin, request) => this.control.dispatch(origin, request));
     this.surfaces = new Surfaces(topology, this.control);
   }

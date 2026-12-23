@@ -1,5 +1,6 @@
 package com.pimote.android.car
 
+import com.pimote.android.call.SessionTarget
 import com.pimote.android.protocol.RotationRow
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.callQueue
@@ -10,7 +11,11 @@ import com.pimote.android.session.workspacesInCallOrder
 import com.pimote.android.session.sessionsInCallOrder
 import com.pimote.android.telephony.PhoneAccountRules
 
-internal enum class Destination { CURRENT, SESSION, MANAGER, WORKSPACE }
+internal enum class Destination { INTERPRETER, CURRENT, SESSION, MANAGER, WORKSPACE }
+
+internal val interpreter = CarTarget(
+    PhoneAccountRules.INTERPRETER_URI, SessionTarget.VoiceInterpreter.NAME, "Manage your work queue by voice", Destination.INTERPRETER,
+)
 
 internal data class CarTarget(
     val uri: String,
@@ -64,6 +69,7 @@ internal class VoiceDirectory(
     fun find(uri: String): CarTarget? = when {
         manager?.target?.uri == uri -> manager.target
         else -> when (val parsed = PhoneAccountRules.parseDialUri(uri)) {
+            PhoneAccountRules.ParsedDial.VoiceInterpreter -> interpreter
             is PhoneAccountRules.ParsedDial.Session -> byId[parsed.sessionId]?.target
             is PhoneAccountRules.ParsedDial.Workspace -> workspaceChoices.firstOrNull { it.target.uri == uri }?.target
             null -> null
@@ -85,6 +91,10 @@ internal class VoiceDirectory(
         when (query) {
             "redial" -> return show(listOfNotNull(last), last)
             "resume", "continue", "resume current" -> return if (current != null) show(listOf(current), current) else show(byId.values)
+            "call voice interpreter", "voice interpreter" -> {
+                val entry = Entry(interpreter)
+                return show(listOf(entry), entry.takeIf { query.startsWith("call ") })
+            }
             "call manager" -> return show(listOfNotNull(manager), manager)
             "" -> return show(if (workspaces) workspaceChoices else searchEntries)
         }

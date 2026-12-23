@@ -96,6 +96,8 @@ const commandTypeList = [
   'kill_conflicting_processes',
   'kill_conflicting_sessions',
   'extension_ui_response',
+  'open_voice_interpreter',
+  'call_abort',
   'call_bind',
   'call_end',
   'login_list',

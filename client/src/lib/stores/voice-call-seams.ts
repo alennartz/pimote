@@ -23,22 +23,13 @@
 // The scaffolding below follows that contract but has not been exercised
 // end-to-end against a live speechmux.
 
-import type { ClientLogCommand, PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type { ClientLogCommand } from '@pimote/shared';
 import type { VoiceCallSeams, VoicePeerConnection, VoiceSignalingSocket } from './voice-call.svelte.js';
 import { voiceTrace } from './voice-trace.js';
 
-/** Minimal shape of the pimote connection store used by the voice seams. */
-export interface VoiceCallConnectionLike {
-  send(cmd: PimoteCommand): Promise<PimoteResponse<unknown>>;
-}
-
 export interface BrowserVoiceCallSeamsOptions {
-  /** Pimote WS connection store (usually the singleton `connection`). */
-  connection: VoiceCallConnectionLike;
-  /** Return the session id the store currently has a call on (or null). */
-  getSessionId: () => string | null;
-  /** Fired when the WebRTC peer is locally ready (iceConnectionState 'connected' or 'completed'). */
-  onPeerReady: (sessionId: string) => void;
+  onPeerReady: () => void;
+  onPeerFailure: () => void;
 }
 
 export interface BrowserVoicePeerConnection extends VoicePeerConnection {
@@ -201,7 +192,7 @@ interface EndOfCandidatesSignal {
  * `connecting → connected` without waiting for a server round-trip (Step 7
  * plan shortcut).
  */
-export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions): VoiceCallSeams {
+export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions): Omit<VoiceCallSeams, 'sendCommand'> {
   // The store invokes `createPeerConnection` before `openSignaling`; we
   // stash the most-recent peer here so the signalling seam can bridge
   // offer/answer/ice directly into it.
@@ -300,10 +291,6 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
   };
 
   return {
-    async sendCommand(cmd: PimoteCommand): Promise<PimoteResponse<unknown>> {
-      return opts.connection.send(cmd);
-    },
-
     createPeerConnection(): BrowserVoicePeerConnection {
       // TURN credentials are delivered by speechmux in its `/signal`
       // `session` response. We construct the peer with no iceServers here;
@@ -521,16 +508,16 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         });
       });
 
-      // Bind the session id at peer-creation time so a delayed
-      // `connected`/`completed` transition after a session swap can't
-      // synthesize a `call_ready` for the wrong session. (review finding #4)
-      const boundSessionId = opts.getSessionId();
       pc.addEventListener('iceconnectionstatechange', () => {
         voiceTrace('webrtc', 'iceconnectionstatechange', { data: { state: pc.iceConnectionState } });
+        if (currentPeer?.raw !== pc) {
+          return;
+        }
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
-          if (boundSessionId) {
-            opts.onPeerReady(boundSessionId);
-          }
+          opts.onPeerReady();
+        }
+        if (pc.iceConnectionState === 'failed') {
+          opts.onPeerFailure();
         }
       });
 
@@ -795,7 +782,12 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       });
 
       ws.addEventListener('open', () => voiceTrace('signaling', 'ws_open', { data: { url } }));
-      ws.addEventListener('close', (ev) => voiceTrace('signaling', 'ws_close', { data: { code: ev.code, reason: ev.reason, wasClean: ev.wasClean } }));
+      ws.addEventListener('close', (ev) => {
+        voiceTrace('signaling', 'ws_close', { data: { code: ev.code, reason: ev.reason, wasClean: ev.wasClean } });
+        if (peer && currentPeer === peer) {
+          opts.onPeerFailure();
+        }
+      });
       ws.addEventListener('error', () => voiceTrace('signaling', 'ws_error', { level: 'warn' }));
 
       ws.addEventListener('message', (ev) => {
@@ -929,6 +921,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
             }
           } catch (error) {
             console.warn('[voice] signaling handler failed', env.type, error);
+            if (currentPeer === peer) {
+              opts.onPeerFailure();
+            }
           }
         })();
       });

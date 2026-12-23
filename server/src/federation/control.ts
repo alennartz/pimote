@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Value } from 'typebox/value';
 import { WebSocket } from 'ws';
 import type { Duplex } from 'node:stream';
@@ -11,12 +13,24 @@ import { validTree } from './topology.js';
 import type { Topology } from './topology.js';
 import { Transport } from './transport.js';
 import { originOf } from './identity.js';
-import { dispatchSchema, watchSchema } from './wire.js';
-import type { Dispatch, Notice, Notify, Read, ReceiveDispatch, Reply, Subscription, Watch } from './wire.js';
+import type { ServeQueue } from './queue-link.js';
+import { dispatchSchema, queueWatchSchema, watchSchema } from './wire.js';
+import type { Dispatch, Notice, Notify, QueueNotice, QueueSubscription, QueueWatch, Read, ReceiveDispatch, Reply, Subscription, Watch } from './wire.js';
 
 export { controlPath } from './transport.js';
-type Link = { requests: Requests; watches: Map<string, Notify> };
-type Served = { spec: Watch; subscription: Subscription };
+type Frame = Notice | QueueNotice;
+type Publish = (frame: Frame) => void;
+type Link = { requests: Requests; watches: Map<string, Publish> };
+type Served = { spec: Watch | QueueWatch; subscription: Subscription | QueueSubscription };
+
+function isMessage(command: unknown) {
+  return (
+    !!command &&
+    typeof command === 'object' &&
+    'type' in command &&
+    (command.type === 'message' || (command.type === 'start' && 'firstMessage' in command && !!command.firstMessage))
+  );
+}
 
 function isRead(value: unknown): value is Read {
   return (
@@ -25,13 +39,15 @@ function isRead(value: unknown): value is Read {
   );
 }
 
-function isNotice(value: unknown): value is Notice & { watch: string } {
+function isNotice(value: unknown): value is Frame & { watch: string } {
   return (
     !!value &&
     typeof value === 'object' &&
     'watch' in value &&
     typeof value.watch === 'string' &&
-    (('event' in value && typeof value.event === 'string') || ('status' in value && (value.status === 'ready' || value.status === 'active' || value.status === 'closed')))
+    ('queueEvent' in value ||
+      ('event' in value && typeof value.event === 'string') ||
+      ('status' in value && (value.status === 'ready' || value.status === 'active' || value.status === 'closed')))
   );
 }
 
@@ -46,6 +62,7 @@ export class Control {
     private readonly local: (spec: Watch, notify: Notify) => Subscription | undefined,
     incoming: (peer: Peer, stream: Duplex, path: ReadonlyArray<string>) => void,
     private readonly receive?: ReceiveDispatch,
+    private readonly serveQueue?: ServeQueue,
   ) {
     this.transport = new Transport(topology, (peer, socket) => this.connect(peer, socket), incoming);
   }
@@ -54,7 +71,7 @@ export class Control {
     return this.transport.open(peer, path);
   }
 
-  watch(spec: Watch, notify: Notify): Subscription | undefined {
+  private subscribe(spec: Watch | QueueWatch, notify: Publish) {
     const { origin, watch } = spec;
     const next = this.topology.next(origin);
     const link = next && this.connections.get(next);
@@ -65,10 +82,57 @@ export class Control {
     watches.set(watch, notify);
     requests.socket.send(JSON.stringify(spec));
     return {
-      read: (read) => requests.send({ watch, read }),
+      requests,
       close: () => {
         if (watches.delete(watch) && requests.socket.readyState === WebSocket.OPEN) {
           requests.socket.send(JSON.stringify({ watch, close: true }));
+        }
+      },
+    };
+  }
+
+  watch(spec: Watch, notify: Notify): Subscription | undefined {
+    const link = this.subscribe(spec, (frame) => {
+      if (!('queueEvent' in frame)) {
+        notify(frame);
+      }
+    });
+    return link && { read: (read) => link.requests.send({ watch: spec.watch, read }), close: link.close };
+  }
+
+  watchQueue(spec: QueueWatch, notify: (notice: QueueNotice) => void): QueueSubscription | undefined {
+    const path = this.topology.queueRoute(spec.origin);
+    if (!path) {
+      return;
+    }
+    const link = this.subscribe(spec, (frame) => {
+      if ('queueEvent' in frame) {
+        notify(frame);
+      } else if ('status' in frame && frame.status === 'closed') {
+        notify({ status: 'closed' });
+      }
+    });
+    if (!link) {
+      return;
+    }
+    const pending = new Set<string>();
+    return {
+      request: async (command) => {
+        if (isMessage(command) && !isDeepStrictEqual(path, this.topology.messageRoute(spec.origin)?.path)) {
+          return offline;
+        }
+        const id = randomUUID();
+        pending.add(id);
+        try {
+          return await link.requests.send({ watch: spec.watch, command: command ?? null }, id);
+        } finally {
+          pending.delete(id);
+        }
+      },
+      close: () => {
+        link.close();
+        for (const id of pending) {
+          link.requests.receive({ ...offline, id });
         }
       },
     };
@@ -101,14 +165,21 @@ export class Control {
     return this.receive?.(request) ?? offline;
   }
 
-  private serve(peer: Peer, spec: Watch, notify: Notify) {
-    const { path, origin, clientId, user } = spec;
-    if (
-      path.at(-1) !== origin ||
-      !this.topology.accept(peer, path, spec.shareManager ? 'manager' : 'data') ||
-      !clientId.startsWith(`${path[0]}:`) ||
-      resolveUserName(user) !== user
-    ) {
+  private serve(peer: Peer, spec: Watch | QueueWatch, notify: Publish) {
+    const { path, origin, user } = spec;
+    if (path.at(-1) !== origin || !this.topology.accept(peer, path, spec.shareManager ? 'manager' : 'data') || resolveUserName(user) !== user) {
+      return;
+    }
+    if ('interpreterId' in spec) {
+      if (origin !== this.topology.id) {
+        return this.watchQueue(spec, notify);
+      }
+      return this.serveQueue?.(
+        { user: projectUser(this.topology.users, path[0], user), origin: path[0], interpreterId: spec.interpreterId, shareManager: spec.shareManager },
+        (event) => notify({ queueEvent: event ?? null }),
+      );
+    }
+    if (!spec.clientId.startsWith(`${path[0]}:`)) {
       return;
     }
     if (origin !== this.topology.id) {
@@ -119,7 +190,7 @@ export class Control {
 
   private connect(peer: Peer, socket: WebSocket) {
     const served = new Map<string, Served>();
-    const watches = new Map<string, Notify>();
+    const watches = new Map<string, Publish>();
     const requests = new Requests(socket, 15_000);
     this.connections.set(peer, { requests, watches });
     const send = (message: unknown) => {
@@ -133,9 +204,10 @@ export class Control {
       entry?.subscription.close();
     };
     const publish = () => {
-      send(this.topology.advertise(peer));
+      send(this.topology.advertise(peer, !!this.serveQueue));
       for (const [watch, { spec }] of served) {
-        if (!this.topology.accept(peer, spec.path, spec.shareManager ? 'manager' : 'data')) {
+        const lostQueue = 'interpreterId' in spec && spec.origin !== this.topology.id && !this.topology.queueRoute(spec.origin);
+        if (lostQueue || !this.topology.accept(peer, spec.path, spec.shareManager ? 'manager' : 'data')) {
           release(watch);
           send({ watch, status: 'closed' });
         }
@@ -191,16 +263,39 @@ export class Control {
           release(watch);
           return;
         }
-        if ('id' in message && typeof message.id === 'string' && 'read' in message && isRead(message.read)) {
-          const result = served.get(watch)?.subscription.read(message.read) ?? offline;
-          void Promise.resolve(result).then((reply) => send({ ...reply, id: message.id }));
-          return;
+        if ('id' in message && typeof message.id === 'string') {
+          const entry = served.get(watch);
+          if ('command' in message) {
+            const { command, id } = message;
+            if (!entry || !('request' in entry.subscription) || (isMessage(command) && !this.topology.accept(peer, entry.spec.path, 'messages'))) {
+              send({ ...offline, id });
+              return;
+            }
+            void entry.subscription.request(command).then(
+              (reply) => send({ ...reply, id }),
+              () => send({ success: false, id, error: 'Remote queue request failed' }),
+            );
+            return;
+          }
+          if ('read' in message && isRead(message.read)) {
+            const result = entry && 'read' in entry.subscription ? entry.subscription.read(message.read) : offline;
+            void Promise.resolve(result).then((reply) => send({ ...reply, id: message.id }));
+            return;
+          }
         }
-        if (!Value.Check(watchSchema, message) || served.has(watch)) {
+        if ((!Value.Check(watchSchema, message) && !Value.Check(queueWatchSchema, message)) || served.has(watch)) {
           socket.close(1008);
           return;
         }
-        const notify: Notify = (notice) => {
+        const notify: Publish = (notice) => {
+          if ('queueEvent' in notice) {
+            queueMicrotask(() => {
+              if (served.get(watch)?.spec === message) {
+                send({ watch, queueEvent: notice.queueEvent });
+              }
+            });
+            return;
+          }
           if ('status' in notice && notice.status === 'closed') {
             if (!served.has(watch)) {
               return;

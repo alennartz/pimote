@@ -4,7 +4,8 @@ import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { toolObject } from '../tool-parameters.js';
-import { localSessionId, qualifyId } from '../federation/identity.js';
+import { startQueueSession } from '../federation/queue-workspaces.js';
+import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -17,7 +18,7 @@ import { registerManagerThemeTools } from './theme-tools.js';
 import { registerManagerTaskTools } from './task-tools.js';
 import { registerTaskLifecycle } from './task-lifecycle.js';
 import { registerCompletionTools } from './completion-tools.js';
-import { queueBatch, registerRotationTools } from './rotation-tools.js';
+import { archiveFromQueue, registerRotationTools } from './rotation-tools.js';
 
 /** Excerpt length for firstMessage in list rows. */
 const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
@@ -251,7 +252,38 @@ const FindSessionsParametersSchema = toolObject({
   includeArchived: opt(bool({ description: 'Include archived sessions, default false.' })),
 });
 
-export function createManagerExtension(context: ManagerToolContext): ExtensionFactory {
+export const interpreterToolNames = [
+  'pimote_find_workspaces',
+  'pimote_find_sessions',
+  'pimote_start_session',
+  'pimote_resume_session',
+  'pimote_archive_sessions',
+  'pimote_search_tasks',
+  'pimote_find_tasks',
+  'pimote_task_transcript',
+  'pimote_task_choices',
+  'pimote_create_task',
+  'pimote_subscribe_work_queue',
+  'pimote_read_session',
+  'pimote_answer_question',
+  'pimote_get_rotation',
+  'pimote_close_sessions',
+  'pimote_park_sessions',
+  'pimote_unpark_sessions',
+  'pimote_set_session_lock',
+  'pimote_schedule_follow_up',
+  'pimote_inspect_completion',
+  'pimote_accept_completion',
+] as const;
+
+export function createInterpreterExtension(context: ManagerToolContext, username: string): ExtensionFactory {
+  if (!username?.trim()) {
+    throw new Error('The interpreter requires a caller.');
+  }
+  return orchestrationExtension(context, username);
+}
+
+function orchestrationExtension(context: ManagerToolContext, boundUsername?: string) {
   const { serverId = '' } = context;
   return (pi: ExtensionAPI) => {
     pi.registerTool({
@@ -402,35 +434,6 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     });
 
     pi.registerTool({
-      name: 'pimote_touch_workspace',
-      label: 'Touch workspace',
-      exposure: 'direct',
-      executionMode: 'sequential',
-      promptSnippet: 'Run workspace open hooks for a virtual workspace without starting a session.',
-      description:
-        'Creates a missing promised hub, then awaits workspace sources’ onWorkspaceOpen hooks for the primary workspace, even if it already exists. ' +
-        'Returns workspacePath when the hooks finish, even if the directory remains absent.',
-      parameters: toolObject({
-        workspacePath: str({ minLength: 1, description: 'Canonical primary path from pimote_find_workspaces, not a task or folder.' }),
-      }),
-      outputSchema: WorkspacePathResultSchema,
-      execute: async (_callId, { workspacePath }, signal): Promise<JsonToolResult> => {
-        signal?.throwIfAborted();
-        const workspaces = await listWorkspaceRows(context, signal);
-        signal?.throwIfAborted();
-        if (!workspaces.some((workspace) => workspace.path === workspacePath) || context.taskWorkspaces?.paths().includes(workspacePath)) {
-          return errorToolResult(`unknown primary workspace: ${workspacePath} — use pimote_find_workspaces to see known workspaces`);
-        }
-        try {
-          await context.repos.runOpenHooks(workspacePath);
-        } catch (error) {
-          return errorToolResult(`failed to touch workspace: ${errorMessage(error)}`);
-        }
-        return jsonToolResult({ workspacePath });
-      },
-    });
-
-    pi.registerTool({
       name: 'pimote_start_session',
       label: 'Start session',
       exposure: 'direct',
@@ -441,7 +444,13 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         'Creates a session in a primary workspace or an active task, returning sessionId, workspacePath, and firstMessageSent. ' +
         'firstMessageSent confirms a nonblank message dispatch was requested, not that the background run completed.',
       parameters: toolObject({
-        workspacePath: str({ minLength: 1, description: 'Absolute canonical primary path or active task path.' }),
+        workspacePath: str({
+          minLength: 1,
+          description:
+            boundUsername === undefined
+              ? 'Absolute canonical primary path or active task path.'
+              : `Primary or active task path (use the full queue path for remote work), or ${JSON.stringify(context.config.managerRoot)} for the local Manager.`,
+        }),
         firstMessage: opt(str({ description: 'Initial user message dispatched in the background, omitted or blank for no dispatch.' })),
       }),
       outputSchema: obj({
@@ -451,13 +460,19 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       }),
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
-        const workspaces = await listWorkspaceRows(context, signal);
-        signal?.throwIfAborted();
-        const primary = context.taskWorkspaces?.primaryFor(params.workspacePath);
-        if (!workspaces.some((workspace) => workspace.path === (primary ?? params.workspacePath))) {
-          return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
-        }
         const firstMessage = params.firstMessage?.trim() || undefined;
+        if (boundUsername !== undefined && originOf(params.workspacePath)) {
+          const sessionId = await startQueueSession(context.queue?.peers, params.workspacePath, firstMessage);
+          return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
+        }
+        if (boundUsername === undefined || params.workspacePath !== context.config.managerRoot) {
+          const workspaces = await listWorkspaceRows(context, signal);
+          signal?.throwIfAborted();
+          const primary = context.taskWorkspaces?.primaryFor(params.workspacePath);
+          if (!workspaces.some((workspace) => workspace.path === (primary ?? params.workspacePath))) {
+            return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
+          }
+        }
         const sessionId = await context.sessions.openSession(params.workspacePath, firstMessage);
         return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
       },
@@ -491,6 +506,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       },
     });
 
+    const archiveFields = { sessionIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more session identifiers to archive.' }) };
     pi.registerTool({
       name: 'pimote_archive_sessions',
       label: 'Archive sessions',
@@ -499,12 +515,17 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       annotations: { destructiveHint: false },
       promptSnippet: 'Hide unwanted conversations without deleting their saved history.',
       description:
-        'Archives idle sessions for everyone without retiring task checkouts. With username, only sessions in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. ' +
+        (boundUsername === undefined
+          ? 'Archives idle sessions for everyone without retiring task checkouts. With username, only sessions in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. '
+          : 'Archives idle sessions from the caller’s queue for everyone without retiring task checkouts. Other connected participants get the shared countdown. ') +
         'Returns results with sessionId and outcome (archived, pending with archiveId, open_slot_evicted, not_found, or error with a reason).',
-      parameters: toolObject({
-        username: opt(str({ minLength: 1, description: 'Username initiating a queue archive; omit for saved records outside a user queue.' })),
-        sessionIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more session identifiers to archive.' }),
-      }),
+      parameters:
+        boundUsername === undefined
+          ? toolObject({
+              ...archiveFields,
+              username: opt(str({ minLength: 1, description: 'Username initiating a queue archive; omit for saved records outside a user queue.' })),
+            })
+          : toolObject(archiveFields),
       outputSchema: obj({
         results: arr(SessionArchiveOutcomeSchema),
       }),
@@ -513,16 +534,12 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (params.sessionIds.length === 0) {
           return errorToolResult('sessionIds is required — pass one or more session identifiers to archive');
         }
-        if (params.username !== undefined) {
-          const { username } = params;
+        if (boundUsername !== undefined || ('username' in params && params.username !== undefined)) {
           const { queue } = context;
           if (!queue) {
             return errorToolResult('Session rotation is unavailable.');
           }
-          return queueBatch('pimote_archive_sessions', queue, serverId, { username, sessionIds: params.sessionIds }, signal, async (id) => {
-            const archiveId = await queue.rotation.archiveOpenSession(username, id);
-            return archiveId ? { outcome: 'pending', archiveId } : { outcome: 'archived' };
-          });
+          return archiveFromQueue(queue, serverId, params, signal, boundUsername);
         }
         let ids: Array<string>;
         try {
@@ -534,6 +551,48 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         const results = outcomes.map((row) => ({ ...row, sessionId: qualifyId(serverId, row.sessionId) }));
         const response = await rowResult('pimote_archive_sessions', 'results', results);
         return results.some((row) => row.outcome === 'error') ? { ...response, isError: true } : response;
+      },
+    });
+
+    if (context.taskWorkspaces) {
+      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
+    }
+    registerRotationTools(pi, context, boundUsername);
+    registerCompletionTools(pi, context, boundUsername);
+  };
+}
+
+export function createManagerExtension(context: ManagerToolContext): ExtensionFactory {
+  const registerOrchestration = orchestrationExtension(context);
+  return (pi) => {
+    registerOrchestration(pi);
+
+    pi.registerTool({
+      name: 'pimote_touch_workspace',
+      label: 'Touch workspace',
+      exposure: 'direct',
+      executionMode: 'sequential',
+      promptSnippet: 'Run workspace open hooks for a virtual workspace without starting a session.',
+      description:
+        'Creates a missing promised hub, then awaits workspace sources’ onWorkspaceOpen hooks for the primary workspace, even if it already exists. ' +
+        'Returns workspacePath when the hooks finish, even if the directory remains absent.',
+      parameters: toolObject({
+        workspacePath: str({ minLength: 1, description: 'Canonical primary path from pimote_find_workspaces, not a task or folder.' }),
+      }),
+      outputSchema: WorkspacePathResultSchema,
+      execute: async (_callId, { workspacePath }, signal): Promise<JsonToolResult> => {
+        signal?.throwIfAborted();
+        const workspaces = await listWorkspaceRows(context, signal);
+        signal?.throwIfAborted();
+        if (!workspaces.some((workspace) => workspace.path === workspacePath) || context.taskWorkspaces?.paths().includes(workspacePath)) {
+          return errorToolResult(`unknown primary workspace: ${workspacePath} — use pimote_find_workspaces to see known workspaces`);
+        }
+        try {
+          await context.repos.runOpenHooks(workspacePath);
+        } catch (error) {
+          return errorToolResult(`failed to touch workspace: ${errorMessage(error)}`);
+        }
+        return jsonToolResult({ workspacePath });
       },
     });
 
@@ -796,11 +855,8 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     });
 
     if (context.taskWorkspaces) {
-      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId);
       registerTaskLifecycle(pi, context.taskWorkspaces);
     }
-    registerRotationTools(pi, context);
-    registerCompletionTools(pi, context);
     registerManagerThemeTools(pi, context);
   };
 }

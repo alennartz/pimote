@@ -1,14 +1,6 @@
-// Voice owns interruption and submission. User utterances are retained here
-// until the session's abort/idle promise settles, not sent into the SDK queue
-// while an aborted run is still tearing down.
+import type { AgentSession } from '@earendil-works/pi-coding-agent';
 
-export interface VoiceSessionControl {
-  readonly isIdle: boolean;
-  abort(): Promise<void>;
-  waitForIdle(): Promise<void>;
-  /** Resolves when the submitted run ends (or a steering message is accepted). */
-  sendUserMessage(text: string): Promise<void>;
-}
+export type InterruptibleSession = Pick<AgentSession, 'isIdle' | 'abort' | 'waitForIdle'>;
 
 /** Wait for a session operation without retaining voice work after cancellation. */
 export function waitUnlessCancelled(operation: Promise<void>, signal: AbortSignal): Promise<boolean> {
@@ -41,7 +33,7 @@ export function waitUnlessCancelled(operation: Promise<void>, signal: AbortSigna
  * no teardown deadline: a slow tool must not cause a spoken request to vanish.
  * Only the owner ending/cancelling the call may discard its pending utterance.
  */
-export async function ensureIdleWithImplicitAbort(session: VoiceSessionControl, signal: AbortSignal): Promise<boolean> {
+export async function ensureIdleWithImplicitAbort(session: InterruptibleSession, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) {
     return false;
   }

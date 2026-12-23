@@ -108,6 +108,8 @@ For example, a laptop Manager can reply to a VPS Manager while the VPS shares no
 
 The origin maps the **first server the user connected to** and the original username to a local profile. Intermediate servers do not rename the user. For the chain above, put Home’s ID in Laptop’s `users` map even though Laptop connects only to VPS. Use `{"default":"default"}` for the default profile on both machines. Unmapped names get separate stable identities derived from the requesting server’s ID and username. A mapping is not an access policy.
 
+The Voice Interpreter stays on the server you call. During a call it follows your combined work queue, using the same user mappings and Manager visibility as the web app. Peers must support voice queue sharing; they don’t need Speechmux. Only new questions and settled replies from unparked sessions come through automatically. The interpreter can request recent conversation text, answer a pending question, manage a queue entry, or start a session or task in a queued project on its own server. Sending an agent message requires messaging permission along the queue route.
+
 Open membership, participation, locks and parking live at the origin. The server you connect to keeps combined order and selection in `federation-profiles.json` and supplies rotation preferences. A session ID is always `<origin-server-uuid>~<session-id>`, even on the origin itself and with federation disabled. Copy the full ID unchanged between machines. Existing bare IDs in local bookmarks still refer to local sessions. Preserve `federation-id` when moving the installation. Remote paths carry their origin UUID. `/.pimote/<uuid>/…` paths are client addresses, not local directories.
 
 ## Routes, outages and diagnosis
@@ -119,7 +121,7 @@ Open **Settings → Federation** and choose **Refresh** to inspect peer connecti
 - Without a route, the origin’s rows leave the live view until it returns. **Commands in flight are never replayed.** If the connection dropped after you sent a command, check the session before retrying. A browser stream or download may need to be reopened.
 - If a peer is offline, check the IDs, tokens and which side has a URL. Check that the proxy allows WebSocket upgrades on `/_federation/control/v4`. The dialer retries after two seconds by default (`retryMs` at the top level). An online peer with no visible origins may need `import` here or `share` there.
 
-All federation traffic, including session interaction, browser video and input, images, reports and downloads, runs over the peer connection. Do not expose a separate tunnel endpoint. Use relative asset links in reports. Apps, voice, global settings and provider logins stay local. Hubs, task checkouts and parking dependencies cannot span servers.
+All federation traffic, including session interaction, browser video and input, images, reports and downloads, runs over the peer connection. Do not expose a separate tunnel endpoint. Use relative asset links in reports. Apps, voice audio, global settings and provider logins stay local. Hubs, task checkouts and parking dependencies cannot span servers.
 
 ## Proxy credentials
 

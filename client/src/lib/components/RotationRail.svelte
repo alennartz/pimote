@@ -2,6 +2,7 @@
   import { getAppName } from '#lib/branding.js';
   import { showManager } from '#lib/home/navigation.svelte.js';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
+  import CallInterpreterButton from './CallInterpreterButton.svelte';
   import PaneToggle from './PaneToggle.svelte';
   import NewMenu from './NewMenu.svelte';
   import QueueDrawer from './QueueDrawer.svelte';
@@ -36,6 +37,7 @@
           <LayoutGrid />
         </Button>
       {/if}
+      <CallInterpreterButton variant="icon" />
       <NewMenu />
       <Button
         variant="ghost"

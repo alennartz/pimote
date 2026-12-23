@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CallInterpreterButton from './CallInterpreterButton.svelte';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
   import { queuePhases, type Panel, type View } from './rotation-view.js';
@@ -50,6 +51,7 @@
   class:flex-col-reverse={!highestAtTop}
 >
   <div class="min-w-0 shrink-0">
+    <CallInterpreterButton variant="queue" {dismiss} />
     <RotationGroups {view} groups={[...queuePhases, 'working', 'parked']} {dismiss} menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
   </div>
 </div>

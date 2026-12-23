@@ -233,11 +233,19 @@ with `provider` and `modelId` fields. The slug form carries an optional
 thinking-level suffix, `provider/model:level` — for example
 `genetec/gpt-6-luna:low` — with levels `off`, `minimal`, `low`, `medium`,
 `high`, `xhigh`, and `max`; the interpreter applies it after the model switch.
-This reference is optional. Unset, the interpreter keeps the session's current
-model. The interpreter chooses a suitable worker model or follows the user's
-request. When unsure, it is instructed to use Pi's configured default for the
-worker's context and pass that model explicitly. Text-mode subagent inheritance
-is unchanged. The former `defaultWorkerModel` setting is ignored.
+This reference is optional and applies only to the Voice Interpreter. Direct
+calls retain the session’s own model, tools and instructions.
+
+Choose **Call Voice Interpreter** from Home or the work queue to coordinate
+open sessions without interrupting their work. The interpreter is a dedicated
+persona with orchestration tools, not a coding agent. It subscribes to the
+caller’s work queue across connected servers during the call. See [Voice calls](docs/shipped/sessions.md#voice-calls).
+
+On first use, Pimote seeds `$XDG_STATE_HOME/pimote/voice-interpreter/AGENTS.md`
+(default `~/.local/state/pimote/voice-interpreter/AGENTS.md`) without replacing
+an existing prompt. Each username’s conversation is saved separately under
+that directory’s `sessions/`. Usernames are profile labels, not authentication;
+protect the server and its state directory accordingly.
 
 When `updateCheck` is enabled (the default), the server checks npm for a newer `@pimote/pimote` release using a six-hour cache. Connected clients receive an update notification with the release link; dismissing it leaves a persistent ambient marker so the notice can be revisited. Set `"updateCheck": false` to disable registry checks and update indicators.
 

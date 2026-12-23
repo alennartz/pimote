@@ -95,11 +95,28 @@ Switching tabs keeps your edits. **Save all** writes only the changed files. If 
 
 Choose **Session actions** (…) in the chat header on desktop or mobile. **Outputs** appears when the session has reports, pending downloads or extension cards. **Session details** shows participants, branch and diagnostics. You can copy the session ID, working directory and session file here.
 
-On desktop, use the composer to change the model and thinking level or check usage. When voice is available, click the microphone to start a call without leaving the conversation. Click it again to hang up.
-
-On mobile, use **Session actions** → **Run settings** for model, thinking and usage, and **Session details** for full-screen voice calls.
+On desktop, use the composer to change the model and thinking level or check usage. On mobile, use **Session actions** → **Run settings**.
 
 A child chat keeps the root’s outputs. Run settings and diagnostics follow the conversation you’re viewing.
+
+## Voice calls
+
+Choose **Call Voice Interpreter** on Home or in the work queue to talk about multiple sessions. You can move between conversations while the call stays connected. On Android, use **Calls**, **Drive**, or the first row in Android Auto.
+
+The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with a fresh view of your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Replies and questions from unparked sessions come through automatically. The interpreter can read recent messages when it needs context, without waking the other agent or following its live transcript. Try:
+
+- “What needs my attention?”
+- “Read me the last exchange on the deployment task.”
+- “Choose the second option and tell them to keep the backup.”
+- “Start a new session in the website project and ask it to check the mobile layout.”
+
+You can answer a pending question with a listed choice, a choice with a note, or your own answer. The session’s server checks that the original question is still open. If someone has already resolved it, your answer won’t be applied to a replacement question.
+
+The interpreter sends work to sessions, not local subagents. It can create tasks, manage your queue and accept completed work. Check the scope before confirming an archive: accepting an entire task can remove its checkouts. Hanging up stops the interpreter and its queue subscription, not work already sent to other sessions.
+
+To **call a session directly**, use the microphone in the desktop composer or **Session details** on mobile. Starting a direct call interrupts the current run. The agent keeps its role, model and tools. A direct call to the Manager does not automatically subscribe it to your queue.
+
+During either kind of call, talking over the agent stops its speech, not its work. If it’s busy, your words steer it after the current turn and its tool calls. Use the abort control to stop the speaking agent’s work. On Android Auto, say “Pimote, hang up” on its own to disconnect.
 
 ## Shared browser
 
@@ -277,6 +294,21 @@ Ask the Manager “What’s waiting for me?” or “Park my review until the mi
 - `pimote_park_sessions { username, sessionIds }` parks until manually unparked. Specify `until` (Unix milliseconds) for a deadline, or `afterSessionIds` and/or `afterTaskIds` to wait for all selected items to be archived.
 - `pimote_schedule_follow_up { username, sessionId, message }` returns the new draft’s ID. Use `pimote_unpark_sessions { username, sessionIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
 - `pimote_set_session_lock { username, sessionId, locked }` keeps that user on the conversation or releases the lock.
+
+### Follow the queue from one Manager
+
+Try “Watch Alice’s work queue and bring me replies and questions here.” Only Alice can have this Manager conversation open.
+
+`pimote_subscribe_work_queue { username }` returns a snapshot of the other open root sessions on this server, excluding other subscribers. Live sessions can include the latest settled reply and pending questions. The Manager doesn’t reopen reaped sessions to read their history. Subscribe again to refresh the snapshot, including the full text of a shortened update.
+
+While subscribed, use `pimote_read_session { username, sessionId, limit }` to read recent user and assistant text from another session in the queue without waking it. The default is 10 messages, up to 30 and 16 KiB of text.
+
+When an unparked session settles or raises a [voting question](#shared-questions), the Manager receives its ID, phase and reply or question. An idle Manager starts a turn; a busy one gets a steer. This can use model credits even when you’re away. Working status, queue settings and other people’s votes don’t start turns. Parked sessions stay quiet until they return to rotation.
+
+- Say “Choose the second option for the migration, with a note to keep the backup.” `pimote_answer_question { username, sessionId, requestId, vote }` accepts `vote: { optionIndex: 1, annotation: "Keep the backup" }` (zero-based) or `vote: { customAnswer: "…" }`. Notes and custom answers require `allowCustomAnswer`. The question must still be pending in that user’s queue. Normal voting and unparking apply, including a shared countdown when another user is connected to the target. Ordinary dialogs aren’t supported.
+- For [interactive Markdown](markdown.md#interactive-blocks), the Manager sees the text but cannot operate the controls. Ask it to reply in words with `pimote_send_message`.
+
+Say “Stop watching” (`pimote_unsubscribe_work_queue {}`). The subscription also ends if this Manager leaves your queue, another user opens it, you navigate its session tree, or its runtime closes, resets or restarts. It’s not restored automatically. Updates already received remain in the Manager transcript, so anyone you later share it with can read them.
 
 ## Start, resume, archive
 

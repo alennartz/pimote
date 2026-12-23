@@ -1,9 +1,11 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
+import type { TaskRequest } from '../../../shared/dist/index.js';
 import { MAX_TASK_GOAL_LENGTH } from '../../../shared/dist/index.js';
 import { omitBlank } from './arguments.js';
 import { raceSignal } from '../concurrency.js';
-import { localSessionId, qualifyId } from '../federation/identity.js';
+import { requestQueueTask, startQueueSession } from '../federation/queue-workspaces.js';
+import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
@@ -107,7 +109,10 @@ export function registerManagerTaskTools(
   sessions: Pick<SessionManagerPort, 'openSession'>,
   taskIndex?: ManagerToolContext['taskIndex'],
   serverId = '',
+  queue?: ManagerToolContext['queue'],
 ): void {
+  const requestTask = (request: Extract<TaskRequest, { op: 'choices' | 'create' }>) =>
+    queue && originOf(request.primary) ? requestQueueTask(queue.peers, request) : tasks.request(request);
   if (taskIndex) {
     pi.registerTool({
       name: 'pimote_search_tasks',
@@ -222,7 +227,7 @@ export function registerManagerTaskTools(
     execute: (_id, params, signal) =>
       readTasks(
         signal,
-        () => tasks.request({ op: 'choices', primary: params.primary, basedOn: params.basedOn?.trim() || undefined, rootBranch: params.rootBranch?.trim() || undefined }),
+        () => requestTask({ op: 'choices', primary: params.primary, basedOn: params.basedOn?.trim() || undefined, rootBranch: params.rootBranch?.trim() || undefined }),
         (result) => rowResult('pimote_task_choices', 'choices', result.choices, signal),
       ),
   });
@@ -250,8 +255,9 @@ export function registerManagerTaskTools(
       signal?.throwIfAborted();
       const { primary, name, goal, basedOn, overrides, firstMessage } = params;
       try {
-        const { task } = await tasks.request({ op: 'create', primary, name, goal, basedOn: basedOn?.trim() || undefined, overrides: overrides ?? [] });
-        if (!task || task.primary !== primary || tasks.primaryFor(task.path) !== primary) {
+        const remote = queue && originOf(primary);
+        const { task } = await requestTask({ op: 'create', primary, name, goal, basedOn: basedOn?.trim() || undefined, overrides: overrides ?? [] });
+        if (!task || task.primary !== primary || (remote ? originOf(task.path) !== remote : tasks.primaryFor(task.path) !== primary)) {
           return errorToolResult('The created task is unavailable.');
         }
         signal?.throwIfAborted();
@@ -260,8 +266,8 @@ export function registerManagerTaskTools(
         signal?.throwIfAborted();
         const modelTask = { ...task, checkouts: view.rows };
         try {
-          const sessionId = await sessions.openSession(task.path, message);
-          const opened = { sessionId: qualifyId(serverId, sessionId), firstMessageSent: message !== undefined };
+          const sessionId = remote ? await startQueueSession(queue.peers, task.path, message) : qualifyId(serverId, await sessions.openSession(task.path, message));
+          const opened = { sessionId, firstMessageSent: message !== undefined };
           return jsonToolResult({ task, ...opened }, { modelView: { task: modelTask, ...opened, spill: view.spill, warning: view.warning } });
         } catch (error) {
           const reason = `Task created, but session opening failed: ${failure(error)}`;

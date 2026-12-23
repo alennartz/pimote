@@ -47,6 +47,7 @@ import { fromClient, projectData } from './federation/frames.js';
 import { projectSnapshotContent } from './federation/session-content.js';
 import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { Rotation } from './rotation.js';
+import type { QueueLink, ServeQueue } from './federation/queue-link.js';
 import type { Topology } from './federation/topology.js';
 import type { Gateway } from './federation/gateway.js';
 import type { Federation } from './federation/server.js';
@@ -469,6 +470,7 @@ export interface WsRepoIndex {
 }
 
 export interface WsVoiceOrchestrator {
+  interpreters?: VoiceOrchestrator['interpreters'];
   bindCall: VoiceOrchestrator['bindCall'];
   callHolder: VoiceOrchestrator['callHolder'];
   endCall: VoiceOrchestrator['endCall'];
@@ -476,6 +478,7 @@ export interface WsVoiceOrchestrator {
 
 export interface WsServerDependencies {
   topology?: Topology;
+  workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
   rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
@@ -1471,38 +1474,67 @@ export class WsHandler {
         }
 
         // ---- Voice call control ----
+        case 'open_voice_interpreter': {
+          const interpreters = this.resolveVoiceOrchestrator()?.interpreters;
+          if (this.peer || !interpreters || (this.globalSettings?.capabilities && !this.globalSettings.capabilities().voice)) {
+            this.sendResponse(id, false, undefined, 'voice_disabled');
+            break;
+          }
+          const sessionId = await interpreters.open(this.user);
+          this.sendResponse(id, true, { sessionId });
+          break;
+        }
+
+        case 'call_abort': {
+          const voice = this.resolveVoiceOrchestrator();
+          if (this.peer || !voice?.interpreters || voice.callHolder.get(command.sessionId) !== this.clientId) {
+            this.sendResponse(id, false, undefined, 'not_call_holder');
+            break;
+          }
+          await voice.interpreters.abort(command.sessionId, this.user);
+          this.sendResponse(id, true);
+          break;
+        }
+
         case 'call_bind': {
           const voiceOrchestrator = this.resolveVoiceOrchestrator();
           if (!voiceOrchestrator) {
             this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
             break;
           }
-          const reopenResult = await this.sessionManager
-            .withSessionOperation(command.sessionId, async () => {
-              const existingSlot = this.sessionManager.getSlot(command.sessionId);
-              if (existingSlot) {
-                return { slot: existingSlot, reopened: false };
-              }
-              // A voice call needs a holder, not an observer: reopen a dormant
-              // (idle-reaped or never-opened) session from its disk record so
-              // thin clients can call sessions they are not viewing. No observer
-              // attaches and no transcript syncs — the call-holder reap guard
-              // holds the session for the call, then idle reaping reclaims it.
-              return { slot: await this.attemptCallReopen(command.sessionId), reopened: true };
-            })
-            .catch((error: unknown) => {
-              console.warn('[voice] call_bind reopen failed:', error instanceof Error ? error.message : error);
-              return { error: true as const };
-            });
-          if ('error' in reopenResult) {
-            this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
-            break;
-          }
-          if (!reopenResult.slot) {
+          const privateCall = voiceOrchestrator.interpreters?.has(command.sessionId);
+          if (privateCall && this.peer) {
             this.sendResponse(id, false, undefined, 'call_bind_failed_session_not_found');
             break;
           }
-          if (reopenResult.reopened) {
+          const reopenResult = privateCall
+            ? undefined
+            : await this.sessionManager
+                .withSessionOperation(command.sessionId, async () => {
+                  const existingSlot = this.sessionManager.getSlot(command.sessionId);
+                  if (existingSlot) {
+                    return { slot: existingSlot, reopened: false };
+                  }
+                  // A voice call needs a holder, not an observer: reopen a dormant
+                  // (idle-reaped or never-opened) session from its disk record so
+                  // thin clients can call sessions they are not viewing. No observer
+                  // attaches and no transcript syncs — the call-holder reap guard
+                  // holds the session for the call, then idle reaping reclaims it.
+                  return { slot: await this.attemptCallReopen(command.sessionId), reopened: true };
+                })
+                .catch((error: unknown) => {
+                  console.warn('[voice] call_bind reopen failed:', error instanceof Error ? error.message : error);
+                  return { error: true as const };
+                });
+          if (reopenResult && 'error' in reopenResult) {
+            this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
+            break;
+          }
+          if (reopenResult && !reopenResult.slot) {
+            this.sendResponse(id, false, undefined, 'call_bind_failed_session_not_found');
+            break;
+          }
+          if (reopenResult?.reopened && reopenResult.slot) {
             // A dormant workspace's sidebar counts changed: the session is live again.
             WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.workspacePath, this.sessionManager, this.clientRegistry);
           }
@@ -1510,13 +1542,16 @@ export class WsHandler {
             const bind: BindCallArgs = {
               sessionId: command.sessionId,
               clientId: this.clientId,
+              username: this.user,
               force: command.force ?? false,
             };
             if (command.car === true) {
               bind.car = true;
               bind.bindId = command.id;
             }
-            const data = await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, reopenResult.slot.workspacePath, () => voiceOrchestrator.bindCall(bind));
+            const data = reopenResult?.slot
+              ? await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, reopenResult.slot.workspacePath, () => voiceOrchestrator.bindCall(bind))
+              : await voiceOrchestrator.bindCall(bind);
             this.sendResponse(id, true, data);
             this.sendEvent({ type: 'call_status', sessionId: command.sessionId, status: 'binding' });
           } catch (error) {
@@ -1533,6 +1568,10 @@ export class WsHandler {
         case 'call_end': {
           const voiceOrchestrator = this.resolveVoiceOrchestrator();
           const holder = voiceOrchestrator?.callHolder.get(command.sessionId);
+          if (voiceOrchestrator?.interpreters?.has(command.sessionId) && holder !== this.clientId) {
+            this.sendResponse(id, true);
+            break;
+          }
           const end: EndCallArgs = { sessionId: command.sessionId, reason: 'user_hangup' };
           if (command.bindId !== undefined) {
             end.ifBound = { clientId: this.clientId, bindId: command.bindId };
@@ -3599,6 +3638,14 @@ export class WsHandler {
 
   cleanup(): void {
     this.gateway?.close();
+    const voice = this.resolveVoiceOrchestrator();
+    if (voice?.interpreters) {
+      for (const [sessionId, holder] of voice.callHolder) {
+        if (holder === this.clientId && voice.interpreters.has(sessionId)) {
+          void voice.endCall({ sessionId, reason: 'server_ended' });
+        }
+      }
+    }
     // If this connection had a login flow in flight, abort it and settle any
     // dangling input promises (mirror of `login_cancel`). The LoginOrchestrator
     // is single-flight and server-wide, so leaving it busy would wedge logins

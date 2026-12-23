@@ -23,13 +23,13 @@ import { str } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import { toolObject } from '../tool-parameters.js';
 
-import { carInterpreterPrompt, INTERPRETER_PROMPT } from './interpreter-prompt.js';
+import { callPrompt } from './call-prompt.js';
 import { applyVoicePromptSection } from './prompt-section.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
-import type { VoiceSessionControl } from './wait-for-idle.js';
+import type { VoiceSessionControl } from './utterance-queue.js';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
-import { isVoiceActivateMessage, isVoiceDeactivateMessage } from './state-machine.js';
+import { isVoiceActivateMessage, isVoiceDeactivateMessage, VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
 import type { VoiceDeactivateMessage } from './state-machine.js';
 
 import { isAbortedEmptyAssistant } from './walk-back.js';
@@ -122,13 +122,15 @@ export type { WalkBackInput, ContentBlock, SpeakToolUseBlock, OtherBlock } from 
 export type { VoiceExtensionState, VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
 export { VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
 export { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
-export { INTERPRETER_PROMPT } from './interpreter-prompt.js';
 export type { SpeechmuxClient, SpeechmuxClientFactory, IncomingFrame, OutgoingFrame, SpeechmuxClientFactoryOptions } from './speechmux-client.js';
 export { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 
 // ---- Public factory -------------------------------------------------------
 
 export interface CreateVoiceExtensionOptions {
+  /** Private interpreter calls only. Start returns the initial work queue for the greeting.
+   * Stop releases the subscription and session, even if activation failed before start. */
+  interpreter?: { start: () => string | Promise<string>; stop: () => void };
   /** Interpreter model ref. Empty leaves the session model to pi. */
   defaultInterpreterModel: string;
   /** Resolve a full model ref — provider, id, `:level` suffix — via pi's reference parser. */
@@ -145,9 +147,36 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
   return (pi: ExtensionAPI) => {
     // ---- Per-extension-instance state (per pimote session) ---------------
     let state: RuntimeState = initialState();
-    const utterances = new VoiceUtteranceQueue(opts.getSession, (error) => {
-      console.warn('[voice] user message submission failed', error);
-    });
+    let queueSnapshot: Promise<string | undefined> | undefined;
+    const failInterpreterCall = () => {
+      if (opts.interpreter && state.lifecycle.kind !== 'dormant') {
+        pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: state.lifecycle.sessionId });
+      }
+    };
+    async function startQueue(generation: number) {
+      try {
+        return await opts.interpreter?.start();
+      } catch (error) {
+        if (generation === callGeneration) {
+          console.warn('[voice] interpreter subscription failed', error);
+          failInterpreterCall();
+        }
+        return undefined;
+      }
+    }
+    const utterances = new VoiceUtteranceQueue(
+      opts.getSession,
+      (error) => {
+        console.warn('[voice] user message submission failed', error);
+        failInterpreterCall();
+      },
+      () => void dispatch({ type: 'sdk:voice_input_delivered' }),
+      () => {
+        if (opts.interpreter) {
+          queueSnapshot = startQueue(callGeneration);
+        }
+      },
+    );
     // Invalidates an activation's remaining actions when teardown overtakes
     // async model setup. Client generation below protects WS callbacks too.
     let callGeneration = 0;
@@ -179,15 +208,26 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     const reduceAndApply = (event: FsmEvent): Array<FsmAction> => {
       const lifecycleBefore = state.lifecycle.kind;
       const { next, actions } = reduce(state, event, {
-        config: { defaultInterpreterModel: opts.defaultInterpreterModel },
+        config: { defaultInterpreterModel: opts.interpreter ? opts.defaultInterpreterModel : '' },
       });
       state = next;
       const wasDormant = lifecycleBefore === 'dormant';
       const isDormant = state.lifecycle.kind === 'dormant';
       if (wasDormant !== isDormant) {
         callGeneration++;
-        utterances.cancelPending();
-        setSpeakToolActive(!isDormant);
+        if (event.type === 'eb:activate') {
+          utterances.beginCall(event.msg.username ?? 'default');
+          setSpeakToolActive(true);
+        } else {
+          queueSnapshot = undefined;
+          utterances.endCall();
+          setSpeakToolActive(false);
+          try {
+            opts.interpreter?.stop();
+          } catch (error) {
+            console.warn('[voice] interpreter cleanup failed', error);
+          }
+        }
       }
       const lifecycleChanged = lifecycleBefore !== state.lifecycle.kind;
       const isLifecycleOrError =
@@ -248,6 +288,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           // Resolution goes through pi's reference parser (exact id first,
           // then a trailing `:level`), so this side never re-implements
           // ref syntax.
+          const generation = callGeneration;
           let resolved: ResolvedInterpreterModel | undefined;
           try {
             resolved = await opts.resolveModelRef(action.modelSlug);
@@ -255,11 +296,17 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
             console.warn(`[voice] set_interpreter_model: resolution failed for ${action.modelSlug}`, error);
             return;
           }
+          if (generation !== callGeneration) {
+            return;
+          }
           if (!resolved) {
             console.warn(`[voice] set_interpreter_model: no model ${action.modelSlug}`);
             return;
           }
           const applied = await pi.setModel(resolved.model);
+          if (generation !== callGeneration) {
+            return;
+          }
           if (!applied) {
             console.warn(`[voice] set_interpreter_model: pi.setModel returned false for ${action.modelSlug}`);
             return;
@@ -271,18 +318,13 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           return;
         }
 
-        case 'send_user_message': {
-          if (state.lifecycle.kind === 'dormant') {
-            return;
-          }
-          // Every submission — including the call-start sentinel — goes
-          // through the queue's abort → settlement → submission, so the
-          // greeting run always starts on the post-activation loadout. Do
-          // not await a whole agent run here: WS/lifecycle events must
-          // remain responsive while the voice-owned queue waits.
+        case 'start_voice_run':
+          utterances.greet(action.text);
+          return;
+
+        case 'send_user_message':
           utterances.submit(action.text);
           return;
-        }
 
         case 'inject_silent_user_message': {
           // sendMessage() with a `custom` role + triggerTurn:false appends
@@ -388,15 +430,8 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           return;
         }
 
-        case 'abort_agent': {
-          void opts
-            .getSession()
-            .abort()
-            .catch((error: unknown) => console.warn('[voice] abort failed', error));
-          return;
-        }
-
         case 'append_custom_entry': {
+          utterances.interruptPlayback();
           pi.appendEntry(action.customType, action.data);
           return;
         }
@@ -440,7 +475,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     });
     // Explicit server abort cancels voice-owned pending work without ending
     // the call. Barge-in does not use this event: it retains the next utterance.
-    pi.events.on('pimote:voice:cancel-pending', () => utterances.cancelPending());
+    pi.events.on('pimote:voice:cancel-pending', () => utterances.beforeAbort());
 
     // ---- speak() tool ---------------------------------------------------
     //
@@ -479,7 +514,6 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
 
     // ---- SDK hooks ------------------------------------------------------
 
-    pi.on('agent_start', () => utterances.agentStarted());
     // Runtime replacement first aborts the outgoing session, then emits
     // shutdown. Cancel before that abort can release a pending utterance.
     pi.on('session_before_switch', () => utterances.cancelPending());
@@ -505,16 +539,48 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     });
 
     pi.on('before_agent_start', (event: BeforeAgentStartEvent, ctx) => {
-      // Carry the interpreter prompt as a named prompt section (pi 0.87+).
+      // Carry the call prompt as a named prompt section (pi 0.87+).
       // pi diffs the desired sections against the transcript-replayed ones and
       // persists a SystemMessage delta, so voice-mode prompt state survives
       // resume and branch navigation. Dormant replaces the section with an
       // explicit end state because prompt mutations are append-only for cache
       // preservation.
       const { lifecycle } = state;
-      const prompt = lifecycle.kind !== 'dormant' && lifecycle.car ? carInterpreterPrompt(ctx.cwd) : INTERPRETER_PROMPT;
+      const prompt = callPrompt({ car: lifecycle.kind !== 'dormant' && !!lifecycle.car, cwd: ctx.cwd, interpreter: !!opts.interpreter });
       applyVoicePromptSection(event.systemPromptOptions.sections, lifecycle.kind, prompt);
     });
+
+    if (opts.interpreter) {
+      // Project the snapshot next to this call's greeting, never into stored
+      // history. A resumed interpreter should see only the new queue.
+      pi.on('context', async ({ messages }) => {
+        const pending = queueSnapshot;
+        const snapshot = await pending;
+        if (!snapshot || pending !== queueSnapshot) {
+          return;
+        }
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const message = messages[i];
+          if (message.role !== 'user') {
+            continue;
+          }
+          const { content } = message;
+          const greeting =
+            typeof content === 'string' ? content === VOICE_CALL_STARTED_SENTINEL : content.some((block) => block.type === 'text' && block.text === VOICE_CALL_STARTED_SENTINEL);
+          if (greeting) {
+            const projected = messages.slice();
+            projected.splice(i + 1, 0, { role: 'user', content: snapshot, timestamp: message.timestamp });
+            return { messages: projected };
+          }
+        }
+        return undefined;
+      });
+      pi.on('agent_before_settle', (event) => {
+        if (event.outcome === 'error') {
+          failInterpreterCall();
+        }
+      });
+    }
 
     // The `tool_call` hook is intentionally NOT registered. The streaming
     // reducer is the sole emitter of speak frames; bulk-emission via

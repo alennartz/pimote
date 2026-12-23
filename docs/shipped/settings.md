@@ -52,7 +52,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
 
-The voice interpreter chooses worker models or follows the user's requested model. When unsure, its prompt directs it to Pi's configured default for the worker's context. It passes that choice explicitly instead of inheriting the interpreter's current model. Text-mode subagent inheritance is unchanged. The former `defaultWorkerModel` setting is ignored.
+`defaultInterpreterModel` applies only to the [Voice Interpreter](sessions.md#voice-calls). A direct voice call keeps the session’s current model. Sessions started by the interpreter use their own workspace defaults. The former `defaultWorkerModel` setting is ignored.
 
 ### Validation
 
@@ -83,7 +83,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
 | `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
 | `personaExtensions`                               | When Pimote creates a session runtime, including when it reopens, resets, or forks a session.                  |
-| `defaultInterpreterModel`                         | Snapshotted per session on the next voice extension build.                                                     |
+| `defaultInterpreterModel`                         | Applies when the Voice Interpreter runtime is next created.                                                    |
 | `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
 | `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
 | `port`, `managerRoot`                             | Only at restart.                                                                                               |

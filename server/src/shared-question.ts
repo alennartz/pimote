@@ -88,7 +88,7 @@ export class SharedQuestion {
           throw new Error('Invalid question control');
       }
     }
-    const shared = countdown !== undefined || new Set(this.connectedUsers()).size > 1;
+    const shared = countdown !== undefined || new Set([...this.connectedUsers(), username]).size > 1;
     if (command.cancelled) {
       if (!shared) {
         this.finish(undefined, []);

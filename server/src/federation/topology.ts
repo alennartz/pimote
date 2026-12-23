@@ -20,12 +20,13 @@ const offer = T.Object({
   path: T.Array(uuid, { minItems: 1, maxItems: maxServers - 1 }),
   allowReshare: T.Boolean(),
   shareManager: T.Optional(T.Boolean()),
+  queue: T.Optional(T.Boolean()),
 });
 const advertisement = T.Object({ id: uuid, routes: T.Array(T.Unknown()), messages: T.Optional(T.Array(T.Unknown())) }, { additionalProperties: false });
 
 export type Tree = Static<typeof advertisement>;
 type Offer = Static<typeof offer>;
-type Route = { peer: Peer; name?: string; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean };
+type Route = { peer: Peer; name?: string; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean; queue: boolean };
 type Link = { routes: Map<string, Route>; messages: Map<string, Route>; issues: Set<string> };
 
 // Validate offers individually: one bad path must not withdraw its siblings.
@@ -67,7 +68,7 @@ function validatedRoutes(self: string, peer: Peer, offers: Array<unknown>, issue
       issues.add(`Rejected duplicate routes to ${id}.`);
     } else {
       seen.add(id);
-      routes.set(id, { peer, name: name?.trim() || undefined, path: [self, ...path], allowReshare, shareManager: item.shareManager === true });
+      routes.set(id, { peer, name: name?.trim() || undefined, path: [self, ...path], allowReshare, shareManager: item.shareManager === true, queue: item.queue === true });
     }
   }
   return routes;
@@ -157,6 +158,11 @@ export class Topology {
     return this.candidates.get(origin)?.[0]?.path;
   }
 
+  queueRoute(origin: string): ReadonlyArray<string> | undefined {
+    const route = this.candidates.get(origin)?.[0];
+    return route?.queue ? route.path : undefined;
+  }
+
   sharesManager(origin: string): boolean {
     return this.candidates.get(origin)?.[0]?.shareManager === true;
   }
@@ -178,16 +184,16 @@ export class Topology {
     return this.messages.get(origin);
   }
 
-  advertise(peer: Peer) {
+  advertise(peer: Peer, queue = false) {
     const routes: Array<Offer> = [];
     if (peer.share !== 'none') {
-      routes.push({ id: this.id, name: this.appName, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager });
+      routes.push({ id: this.id, name: this.appName, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager, queue });
     }
     if (peer.share === 'everything') {
       for (const id of this.routes()) {
         const route = this.candidates.get(id)?.[0];
         if (route && canForward(peer, route)) {
-          routes.push({ id, name: route.name, path: [...route.path], allowReshare: peer.allowReshare, shareManager: peer.shareManager && route.shareManager });
+          routes.push({ id, name: route.name, path: [...route.path], allowReshare: peer.allowReshare, shareManager: peer.shareManager && route.shareManager, queue: route.queue });
         }
       }
     }
@@ -300,7 +306,7 @@ export class Topology {
         routes[0] = { ...after, path: samePath && before ? before.path : [...after.path] };
       }
       this.candidates.set(id, routes);
-      changed ||= !samePath || before?.allowReshare !== after?.allowReshare || before?.name !== after?.name;
+      changed ||= !samePath || before?.allowReshare !== after?.allowReshare || before?.name !== after?.name || before?.queue !== after?.queue;
     }
     if (changed) {
       this.publishChange();

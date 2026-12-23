@@ -118,7 +118,11 @@
   });
 
   const mobileCallActive = $derived(
-    isMobileViewport() && !sessionRegistry.viewedSubagentAttachment && voiceCallStore.state.phase !== 'idle' && voiceCallStore.state.sessionId === sessionRegistry.viewedSessionId,
+    isMobileViewport() &&
+      !sessionRegistry.viewedSubagentAttachment &&
+      !voiceCallStore.state.interpreter &&
+      voiceCallStore.state.phase !== 'idle' &&
+      voiceCallStore.state.sessionId === sessionRegistry.viewedSessionId,
   );
 
   const editorHost = getExtensionEditorHost();

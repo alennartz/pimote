@@ -617,6 +617,7 @@ export async function createServer(
         return handler;
       },
       sessionManager.delivery,
+      globalSettings?.workQueue,
     );
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };

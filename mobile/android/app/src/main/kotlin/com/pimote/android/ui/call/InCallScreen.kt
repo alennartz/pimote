@@ -75,11 +75,11 @@ class CallViewModel internal constructor(private val container: AppContainer, pr
     val audioRoute: StateFlow<AudioRouteSnapshot?> = container.callController.audioRoute
     val isSpeakerphoneOn: StateFlow<Boolean> = container.callController.isSpeakerphoneOn
 
-    val sessionDisplayName: StateFlow<String?> = combine(
+    val sessionDisplayName: StateFlow<String> = combine(
         container.callController.state,
         call.directory,
-        ::callDisplayName,
-    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    ) { state, directory -> callDisplayName(state, directory) ?: call.displayName }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), call.displayName)
 
     fun endCall() {
         container.endCall(call.serverId, call.id)
@@ -106,7 +106,7 @@ fun InCallScreen(
     val route by viewModel.audioRoute.collectAsState()
     val speakerOnState by viewModel.isSpeakerphoneOn.collectAsState()
     CallPanel(
-        state, sessionName ?: "Pimote", viewModel.server, muted, held, viewModel.handsFree,
+        state, sessionName, viewModel.server, muted, held, viewModel.handsFree,
         systemMuted = route?.isMuted == true,
         speaker = speakerOnState.takeIf { route?.supportedRoutes?.contains(AudioRoute.SPEAKER) == true },
         toggleMute = { viewModel.setMicMuted(!muted) }, toggleSpeaker = viewModel::toggleSpeaker,

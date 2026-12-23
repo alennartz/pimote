@@ -1,4 +1,6 @@
 import type { WorkspaceInfo, HubMemberRepresentation, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
+import type { QueuePeers } from '../federation/queue-link.js';
+import type { RotationSubscriptions } from '../rotation-subscriptions.js';
 import type { Rotation } from '../rotation.js';
 import type { CompletionPort } from './completion-tools.js';
 import type { WorkspaceListingService } from '../workspace-listing.js';
@@ -210,9 +212,11 @@ export interface ManagerToolContext {
   sessions: SessionManagerPort;
   completion?: CompletionPort;
   queue?: {
+    peers?: QueuePeers;
+    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'refreshInterpreter' | 'unsubscribe' | 'readSession' | 'answer'>;
     listUsers(): Array<{ username: string; connected: boolean }>;
     close(username: string, sessionId: string): Promise<boolean>;
-    rotation: Pick<Rotation, 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;
+    rotation: Pick<Rotation, 'workRows' | 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;
   };
   taskIndex?: WorkspaceListingService['taskIndex'];
   taskWorkspaces?: Pick<TaskWorkspaces, 'paths' | 'primaryFor' | 'request' | 'decorate'>;

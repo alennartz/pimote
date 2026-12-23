@@ -9,6 +9,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import InviteToChatDialog from './InviteToChatDialog.svelte';
+  import CallInterpreterButton from './CallInterpreterButton.svelte';
   import RotationActions from './RotationActions.svelte';
   import ScheduleFollowUp from './ScheduleFollowUp.svelte';
   import RotationGroups from './RotationGroups.svelte';
@@ -102,6 +103,7 @@
 
 {#snippet contents()}
   {#if panel?.kind === 'queue'}
+    <CallInterpreterButton variant="queue" {dismiss} />
     <div class="border-border flex items-center border-b pb-1.5">
       <Button
         class="h-11 flex-1 justify-start"

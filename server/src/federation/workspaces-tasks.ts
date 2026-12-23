@@ -1,5 +1,5 @@
 import { isTaskResult } from '../../../shared/dist/index.js';
-import type { TaskIndexRequest, TaskIndexRow, TaskResult, TaskSession, TaskWorkspace, TaskWorkspaceCommand } from '../../../shared/dist/index.js';
+import type { TaskIndexRequest, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace, TaskWorkspaceCommand } from '../../../shared/dist/index.js';
 import { normalizeWindow } from '../workspace-search.js';
 import { aggregate, merge } from './catalog.js';
 import type { ReadCatalog } from './catalog.js';
@@ -79,6 +79,10 @@ export function tasks(request: Request, origins: Array<Origin>, command: TaskWor
   if (params.op === 'index') {
     return index(read, origins, params);
   }
+  return routeTask(request, params, command.id);
+}
+
+export function routeTask(request: Request, params: Exclude<TaskRequest, { op: 'index' }>, id?: string): Promise<Reply> | undefined {
   const origin = originOf('primary' in params ? params.primary : params.id);
   const native = { ...params };
   const refs = [
@@ -108,7 +112,7 @@ export function tasks(request: Request, origins: Array<Origin>, command: TaskWor
   if (native.op === 'archive') {
     native.ids = native.ids.map((id) => unqualify(origin, id));
   }
-  return request(origin, { ...command, request: native }).then((reply) => {
+  return request(origin, { type: 'task_workspace', id, request: native }).then((reply) => {
     if (!reply.success) {
       return reply;
     }

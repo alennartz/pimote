@@ -26,7 +26,7 @@ import type { TextExtractor } from './text-extractor.js';
  *                in this state queue up in `pendingFrames` and get flushed
  *                once `ws:opened` fires.
  * `active` — WS open, frames flow directly. Incoming frames from speechmux
- *            are dispatched to the walkback / sendUserMessage machinery.
+ *            are dispatched to walkback and the utterance queue.
  */
 export type LifecycleState =
   | { kind: 'dormant' }
@@ -80,10 +80,10 @@ export type BlockState =
 export interface MessageStreamState {
   blocks: Map<number, BlockState>;
   /**
-   * Set when a barge-in (speechmux `abort`/`rollback`) is received mid-turn.
+   * Set when speechmux interrupts playback or delivers a new utterance.
    * While set, the streaming reducer suppresses further outbound `token`/`end`
    * frames — speechmux has stopped playback for this utterance and isn't
-   * expecting more tokens. Reset on the next `message_start` (new turn).
+   * expecting more tokens. Reset when the session takes the caller's input.
    */
   interrupted: boolean;
 }
@@ -96,8 +96,8 @@ export interface MessageStreamState {
  * `idle` — no rewrite pending. The walkback reducer still strips
  * trailing aborted-empty assistants on every `sdk:context` event.
  *
- * `pending` — a rollback or abort has been received; the next
- * `sdk:context` will rewrite the messages array. `targetSpeakToolCallId`
+ * `pending` — a rollback or abort has been received; the first context
+ * after the caller's input arrives will rewrite the messages array. `targetSpeakToolCallId`
  * identifies which `speak()` block (by its toolCallId) the heardText
  * applies to. Speechmux supplies it on the wire frame; if the wire
  * frame omits speak_id we fall back to the runtime-tracked

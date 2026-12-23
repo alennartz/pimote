@@ -14,8 +14,7 @@
   import InstallBanner from '#lib/components/InstallBanner.svelte';
   import NotificationBanner from '#lib/components/NotificationBanner.svelte';
   import UpdateBanner from '#lib/components/UpdateBanner.svelte';
-  // Side-effect import: subscribes the voice-call store to server events at app boot.
-  import '#lib/stores/voice-call-store.js';
+  import VoiceCallBar from '#lib/components/VoiceCallBar.svelte';
   // Side-effect import: subscribes the login store to `login_step` events at app boot.
   import '#lib/stores/login-store.js';
   import '#lib/stores/apps-store.svelte.js';
@@ -378,10 +377,14 @@
     style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}
   >
     {#if browserRoute}
-      <main class="h-full w-full overflow-hidden">{@render children()}</main>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <VoiceCallBar />
+        <main class="min-h-0 flex-1 overflow-hidden">{@render children()}</main>
+      </div>
     {:else}
       <!-- Main content -->
       <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
+        <VoiceCallBar />
         {#if !isHistoryReview}<NotificationBanner />{/if}
         {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
         <UpdateBanner />

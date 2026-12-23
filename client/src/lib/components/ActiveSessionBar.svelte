@@ -7,10 +7,11 @@
   import { rotationGesture } from './rotation-gesture.js';
   import { elapsed, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
   import RotationDecision from './RotationDecision.svelte';
+  import CallInterpreterButton from './CallInterpreterButton.svelte';
   import DesktopQueue from './DesktopQueue.svelte';
   import RotationPanel from './RotationPanel.svelte';
 
-  let { desktopQueue = 'auto' }: { desktopQueue?: 'auto' | 'draft' } = $props();
+  let { desktopQueue = 'auto', home = false }: { desktopQueue?: 'auto' | 'draft'; home?: boolean } = $props();
   const id = $props.id();
   const view = $derived(rotationView());
   const queue = $derived.by(() => {
@@ -37,6 +38,7 @@
 <RotationDecision {view} />
 {#if isMobileViewport()}
   <nav aria-label="Sessions" data-rotation-bar class="border-border flex shrink-0 items-center gap-px border-y px-1.5 py-px text-sm font-medium">
+    {#if !home}<CallInterpreterButton variant="icon" dismiss={() => (panel = null)} />{/if}
     <button
       type="button"
       class="text-status-active"

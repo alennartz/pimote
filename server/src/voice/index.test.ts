@@ -1,11 +1,12 @@
 import { createEventBus } from '@earendil-works/pi-coding-agent';
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
+import type { AgentSessionEvent, ExtensionAPI, ExtensionContext, ExtensionToolContext, PromptOptions } from '@earendil-works/pi-coding-agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from 'typebox/value';
 import type { PimoteConfig } from '../config.js';
 import type { ManagedSlot, PimoteSessionManager } from '../session-manager.js';
 import { VoiceOrchestrator } from '../voice-orchestrator.js';
-import { createVoiceExtension, INTERPRETER_PROMPT } from './index.js';
+import { createVoiceExtension } from './index.js';
+import { callPrompt } from './call-prompt.js';
 import { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
 import type { IncomingFrame, SpeechmuxClient } from './speechmux-client.js';
 import { VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
@@ -24,7 +25,14 @@ async function flush() {
   }
 }
 
-function harness(options: { cwd?: string; defaultInterpreterModel?: string; speechmuxClientFactory?: () => Promise<SpeechmuxClient> } = {}) {
+interface HarnessOptions {
+  cwd?: string;
+  defaultInterpreterModel?: string;
+  speechmuxClientFactory?: () => Promise<SpeechmuxClient>;
+  interpreter?: { start: () => string; stop: () => void };
+}
+
+function harness(options: HarnessOptions = {}) {
   type Handler = (event: any, ctx: ExtensionContext) => void | Promise<void>;
   const handlers = new Map<string, Set<Handler>>();
   const bus = createEventBus();
@@ -32,7 +40,8 @@ function harness(options: { cwd?: string; defaultInterpreterModel?: string; spee
   const disconnectListeners = new Set<() => void>();
   const idleWaiters = new Set<() => void>();
   const pendingRuns = new Set<ReturnType<typeof deferred>>();
-  const calls: Array<{ text: string; options: unknown; start: () => Promise<void> }> = [];
+  const calls: Array<{ text: string; options: PromptOptions; start: () => Promise<void> }> = [];
+  const subscribers = new Set<(event: AgentSessionEvent) => void>();
   const activeTools = ['read', 'bash', 'edit', 'write'];
   const status = { idle: true };
   // Fake of pi's reference parser (resolveCliModel): exact `provider/id`,
@@ -68,7 +77,7 @@ function harness(options: { cwd?: string; defaultInterpreterModel?: string; spee
   const emit = async (name: string, event: unknown = {}) => {
     let lastResult: unknown;
     for (const handler of Array.from(handlers.get(name) ?? [])) {
-      lastResult = await handler(event, ctx);
+      lastResult = (await handler(event, ctx)) ?? lastResult;
     }
     return lastResult;
   };
@@ -84,17 +93,35 @@ function harness(options: { cwd?: string; defaultInterpreterModel?: string; spee
           }),
     ),
     abort: vi.fn(() => session.waitForIdle()),
-    sendUserMessage: vi.fn((text: string, options?: { deliverAs?: 'steer' | 'followUp' }) => {
+    isCompacting: false,
+    subscribe: (listener: (event: AgentSessionEvent) => void) => {
+      subscribers.add(listener);
+      return () => subscribers.delete(listener);
+    },
+    recallUserMessage: vi.fn(() => true),
+    prompt: vi.fn((text: string, options: PromptOptions) => {
       const run = deferred();
+      const queued = !status.idle;
       calls.push({
         text,
         options,
         start: async () => {
-          status.idle = false;
-          pendingRuns.add(run);
-          await emit('agent_start');
+          if (!queued) {
+            status.idle = false;
+            pendingRuns.add(run);
+            await emit('before_agent_start', { messageType: 'user', prompt: text, systemPromptOptions: { sections: {} } });
+            options.preflightResult?.('started');
+            await emit('agent_start');
+          }
+          for (const listener of subscribers) {
+            listener({ type: 'message_start', submission: options.submission, message: { role: 'user', content: text, timestamp: Date.now() } });
+          }
         },
       });
+      if (queued) {
+        options.preflightResult?.('queued');
+        return Promise.resolve();
+      }
       return run.promise;
     }),
   };
@@ -133,13 +160,11 @@ function harness(options: { cwd?: string; defaultInterpreterModel?: string; spee
     setThinkingLevel: vi.fn(),
     sendMessage: vi.fn(),
     appendEntry: vi.fn(),
-    sendUserMessage: (text: string, options?: { deliverAs?: 'steer' | 'followUp' }) => {
-      void session.sendUserMessage(text, options);
-    },
   } as unknown as ExtensionAPI;
   const defaultClientFactory = vi.fn(async () => client);
   const clientFactory = options.speechmuxClientFactory ?? defaultClientFactory;
   void createVoiceExtension({
+    interpreter: options.interpreter,
     defaultInterpreterModel: options.defaultInterpreterModel ?? 'test/voice',
     speechmuxClientFactory: clientFactory,
     getSession: () => session,
@@ -201,6 +226,11 @@ function harness(options: { cwd?: string; defaultInterpreterModel?: string; spee
       session.waitForIdle.mockClear();
     },
   };
+}
+
+function interpreterHarness(options: HarnessOptions = {}) {
+  const interpreter = { start: vi.fn(() => 'current queue'), stop: vi.fn() };
+  return { ...harness({ ...options, interpreter }), interpreter };
 }
 
 function registeredSpeak(h: ReturnType<typeof harness>) {
@@ -268,16 +298,20 @@ describe('speak tool contract', () => {
   });
 
   it('accepts an activating call without confirming or producing audio', async () => {
-    const h = harness();
-    const modelSetup = deferred();
-    vi.mocked(h.pi.setModel).mockImplementation(() => modelSetup.promise.then(() => true));
+    const connecting = deferred();
+    const h = harness({
+      speechmuxClientFactory: async () => {
+        await connecting.promise;
+        return h.client;
+      },
+    });
     await h.activate();
     const result = await executeSpeak(h);
     expect(result.structuredContent).toEqual({ spoken: true });
     expect(result.isError).not.toBe(true);
     expect(h.client.send).not.toHaveBeenCalled();
     h.deactivate();
-    modelSetup.resolve();
+    connecting.resolve();
     await flush();
   });
 
@@ -329,7 +363,7 @@ describe('speak tool contract', () => {
     await h.emit('before_agent_start', event);
     expect(sections).toEqual({
       other: 'base instructions',
-      [VOICE_PROMPT_SECTION]: INTERPRETER_PROMPT,
+      [VOICE_PROMPT_SECTION]: callPrompt({ car: false, cwd: '/tmp', interpreter: false }),
     });
     h.deactivate();
     await flush();
@@ -368,11 +402,11 @@ describe('hands-free car calls', () => {
     expect(prompt).toContain('connected to Orchard');
     expect(prompt).not.toContain('/private');
     expect(prompt).toContain('Android Auto');
-    expect(h.session.sendUserMessage).toHaveBeenCalledWith(VOICE_CALL_STARTED_SENTINEL);
+    expect(h.session.prompt).toHaveBeenCalledWith(VOICE_CALL_STARTED_SENTINEL, expect.anything());
 
     await h.bind('web');
     expect(h.ended).toHaveBeenCalledWith('driver', { type: 'call_ended', sessionId: 'session', reason: 'displaced' });
-    expect(await h.prompt()).toBe(INTERPRETER_PROMPT);
+    expect(await h.prompt()).toBe(callPrompt({ car: false, cwd: '/tmp', interpreter: false }));
     h.frame({ type: 'user', text: 'Pimote, hang up.' });
     await flush();
     expect(h.calls.map((call) => call.text)).toEqual(['Pimote, hang up.']);
@@ -411,9 +445,106 @@ describe('hands-free car calls', () => {
   });
 });
 
+describe('direct calls', () => {
+  it('keeps the current session model, thinking level and tools, adding only speech', async () => {
+    const h = harness({ defaultInterpreterModel: 'test/voice:low' });
+    const original = [...h.activeTools];
+    await h.ready();
+    expect(h.resolveModelRef).not.toHaveBeenCalled();
+    expect(h.pi.setModel).not.toHaveBeenCalled();
+    expect(h.pi.setThinkingLevel).not.toHaveBeenCalled();
+    expect(h.activeTools).toEqual([...original, 'speak']);
+    h.status.idle = false;
+    h.deactivate();
+    expect(h.session.abort).not.toHaveBeenCalled();
+    expect(h.activeTools).toEqual(original);
+  });
+});
+
+describe('private interpreter subscriptions', () => {
+  it('attaches one model-only queue snapshot to each greeting, never an extra turn', async () => {
+    const h = interpreterHarness();
+    await h.activate();
+    expect(h.calls.map(({ text }) => text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
+    await h.calls[0].start();
+    const greeting = { role: 'user', content: [{ type: 'text', text: VOICE_CALL_STARTED_SENTINEL }], timestamp: 1 };
+    const messages = [greeting];
+    expect(await h.emit('context', { messages })).toEqual({
+      messages: [greeting, { role: 'user', content: 'current queue', timestamp: 1 }],
+    });
+    expect(messages).toEqual([greeting]);
+    const sections: PromptSections = { persona: 'role from the workspace' };
+    const update = await h.emit('before_agent_start', { messageType: 'custom', systemPromptOptions: { sections } });
+    expect(update).toBeUndefined();
+    expect(sections.persona).toBe('role from the workspace');
+    expect(sections.voice).toContain('Voice Interpreter');
+    expect(h.interpreter.start).toHaveBeenCalledOnce();
+    await h.settle();
+    h.deactivate();
+    expect(h.interpreter.stop).toHaveBeenCalledOnce();
+    h.interpreter.start.mockReturnValue('refreshed queue');
+    await h.activate();
+    expect(await h.emit('context', { messages })).toBeUndefined();
+    await h.calls[1].start();
+    const redial = { ...greeting, timestamp: 2 };
+    expect(await h.emit('context', { messages: [greeting, redial] })).toEqual({
+      messages: [greeting, redial, { role: 'user', content: 'refreshed queue', timestamp: 2 }],
+    });
+    expect(h.interpreter.start).toHaveBeenCalledTimes(2);
+    h.deactivate();
+  });
+
+  it.each(['disconnect', 'session_shutdown', 'agent failure'])('ends the subscription exactly once on %s', async (reason) => {
+    const h = interpreterHarness();
+    await h.ready();
+    if (reason === 'disconnect') {
+      h.disconnect();
+    } else if (reason === 'session_shutdown') {
+      await h.emit('session_shutdown');
+    } else {
+      await h.emit('agent_before_settle', { outcome: 'error' });
+    }
+    expect(h.interpreter.stop).toHaveBeenCalledOnce();
+    expect(h.activeTools).not.toContain('speak');
+    h.deactivate();
+    expect(h.interpreter.stop).toHaveBeenCalledOnce();
+  });
+
+  it('releases the private session if the connection fails before the greeting', async () => {
+    const h = interpreterHarness({
+      speechmuxClientFactory: async () => {
+        throw new Error('offline');
+      },
+    });
+    await h.activate();
+    expect(h.calls).toEqual([]);
+    expect(h.interpreter.start).not.toHaveBeenCalled();
+    expect(h.interpreter.stop).toHaveBeenCalledOnce();
+  });
+
+  it('releases the private session on a rejected greeting', async () => {
+    const h = interpreterHarness();
+    h.session.prompt.mockRejectedValueOnce(new Error('no auth'));
+    await h.activate();
+    expect(h.interpreter.stop).toHaveBeenCalledOnce();
+    expect(h.client.close).toHaveBeenCalledOnce();
+  });
+
+  it('tears down the call if the subscription fails', async () => {
+    const h = interpreterHarness();
+    h.interpreter.start.mockImplementationOnce(() => {
+      throw new Error('subscription unavailable');
+    });
+    await h.activate();
+    await h.calls[0].start();
+    expect(h.interpreter.stop).toHaveBeenCalledOnce();
+    expect(h.client.close).toHaveBeenCalledOnce();
+  });
+});
+
 describe('interpreter model lifecycle', () => {
   it.each(['new', 'resume', 'fork'])('resolves the ref through the parser on activation (%s)', async (reason) => {
-    const h = harness();
+    const h = interpreterHarness();
     await h.sessionStart(reason);
     await h.activate(false);
     expect(h.pi.setModel).toHaveBeenCalledTimes(1);
@@ -422,7 +553,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('preserves model ids containing slashes after the provider separator', async () => {
-    const h = harness({ defaultInterpreterModel: 'test/model/with/slashes' });
+    const h = interpreterHarness({ defaultInterpreterModel: 'test/model/with/slashes' });
     await h.sessionStart('new');
     await h.activate(false);
     expect(h.resolveModelRef).toHaveBeenCalledWith('test/model/with/slashes');
@@ -431,7 +562,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('applies the thinking level parsed from the ref suffix after the model', async () => {
-    const h = harness({ defaultInterpreterModel: 'test/voice:low' });
+    const h = interpreterHarness({ defaultInterpreterModel: 'test/voice:low' });
     await h.sessionStart('new');
     await h.activate(false);
     expect(h.resolveModelRef).toHaveBeenCalledWith('test/voice:low');
@@ -442,7 +573,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('keeps refs whose colon segment is not a thinking level intact', async () => {
-    const h = harness({ defaultInterpreterModel: 'test/voice:weird' });
+    const h = interpreterHarness({ defaultInterpreterModel: 'test/voice:weird' });
     await h.sessionStart('new');
     await h.activate(false);
     expect(h.resolveModelRef).toHaveBeenCalledWith('test/voice:weird');
@@ -452,7 +583,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('does not set a thinking level when the ref carries no suffix', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     await h.sessionStart('new');
     await h.activate(false);
     expect(h.pi.setThinkingLevel).not.toHaveBeenCalled();
@@ -460,7 +591,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('does not set a thinking level when the model application fails', async () => {
-    const h = harness({ defaultInterpreterModel: 'test/voice:low' });
+    const h = interpreterHarness({ defaultInterpreterModel: 'test/voice:low' });
     vi.mocked(h.pi.setModel).mockResolvedValueOnce(false);
     await h.activate();
     expect(h.pi.setThinkingLevel).not.toHaveBeenCalled();
@@ -468,7 +599,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('leaves the session model untouched when no interpreter model is configured', async () => {
-    const h = harness({ defaultInterpreterModel: '' });
+    const h = interpreterHarness({ defaultInterpreterModel: '' });
     await h.sessionStart('new');
     await h.activate(false);
     expect(h.resolveModelRef).not.toHaveBeenCalled();
@@ -479,7 +610,7 @@ describe('interpreter model lifecycle', () => {
 
   it('rejects model refs the parser cannot resolve', async () => {
     for (const modelRef of ['test/', '/voice', 'test/:low']) {
-      const h = harness({ defaultInterpreterModel: modelRef });
+      const h = interpreterHarness({ defaultInterpreterModel: modelRef });
       await h.sessionStart('new');
       await h.activate(false);
       expect(h.resolveModelRef).toHaveBeenCalledWith(modelRef);
@@ -490,7 +621,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('retries model application after a false result on the next call', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     vi.mocked(h.pi.setModel).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await h.activate();
     expect(h.pi.setModel).toHaveBeenCalledTimes(1);
@@ -502,7 +633,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('retries model application after a thrown error on the next call', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     vi.mocked(h.pi.setModel).mockRejectedValueOnce(new Error('missing auth')).mockResolvedValueOnce(true);
     await h.activate();
     expect(h.pi.setModel).toHaveBeenCalledTimes(1);
@@ -514,7 +645,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('retries when the configured model cannot be resolved', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     h.resolveModelRef.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ model: { provider: 'test', id: 'voice' }, thinkingLevel: undefined });
     await h.activate();
     expect(h.pi.setModel).not.toHaveBeenCalled();
@@ -526,7 +657,7 @@ describe('interpreter model lifecycle', () => {
   });
 
   it('does not overwrite an intentional model change on a later bind', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     await h.activate();
     expect(h.pi.setModel).toHaveBeenCalledTimes(1);
     await h.pi.setModel({ provider: 'test', id: 'worker' });
@@ -539,33 +670,52 @@ describe('interpreter model lifecycle', () => {
 });
 
 describe('voice-owned utterance submission', () => {
-  it('retains an utterance across an abort teardown longer than two seconds', async () => {
-    vi.useFakeTimers();
+  it.each([
+    { type: 'abort', reason: 'barge_in' },
+    { type: 'rollback', heard_text: 'Hello' },
+  ] as const)('silences old replies on $type until the session takes the new steer, without aborting work', async (frame) => {
     const h = harness();
     await h.ready();
     h.status.idle = false;
-    h.frame({ type: 'user', text: 'do not lose this' });
-    await vi.advanceTimersByTimeAsync(2500);
-    expect(h.calls).toEqual([]);
-    await h.settle();
-    expect(h.calls.map((call) => call.text)).toEqual(['do not lose this']);
+    const speak = async (text: string) => {
+      await h.emit('message_start', { message: { role: 'assistant' } });
+      await h.emit('message_update', {
+        assistantMessageEvent: { type: 'toolcall_end', contentIndex: 0, toolCall: { id: text, name: 'speak', arguments: { text } } },
+      });
+    };
+    await speak('Hello world');
+    vi.mocked(h.client.send).mockClear();
+    h.frame(frame);
+    await speak('before transcription');
+    h.frame({ type: 'user', text: 'new request' });
+    await flush();
+    expect(h.calls[0].options.streamingBehavior).toBe('steer');
+    await speak('before delivery');
+    expect(h.client.send).not.toHaveBeenCalled();
+    await h.calls[0].start();
+    await speak('new reply');
+    expect(h.client.send).toHaveBeenCalledWith({ type: 'token', text: 'new reply', speak_id: 'new reply' });
+    expect(h.session.abort).not.toHaveBeenCalled();
     h.deactivate();
   });
 
-  it('submits repeated utterances in FIFO order, aborting between their runs', async () => {
+  it('keeps completed work and corrects what was heard on the request that consumes the steer', async () => {
     const h = harness();
     await h.ready();
     h.status.idle = false;
-    h.frame({ type: 'abort', reason: 'barge_in' });
-    h.frame({ type: 'user', text: 'first' });
-    h.frame({ type: 'user', text: 'second' });
-    await h.settle();
-    expect(h.calls.map((call) => call.text)).toEqual(['first']);
-    const aborts = h.session.abort.mock.calls.length;
+    const speech = { type: 'toolCall', name: 'speak', id: 'greeting', arguments: { text: 'Hello world' } };
+    const dispatch = { type: 'toolCall', name: 'pimote_send_message', id: 'work', arguments: {} };
+    const result = { role: 'toolResult', toolCallId: 'work', content: [{ type: 'text', text: 'started' }] };
+    const messages = [{ role: 'assistant', content: [speech, dispatch] }, result];
+    h.frame({ type: 'rollback', heard_text: 'Hello', speak_id: 'greeting' });
+    await h.emit('context', { messages });
+    h.frame({ type: 'user', text: 'and the watch' });
+    await flush();
     await h.calls[0].start();
-    expect(h.session.abort.mock.calls.length).toBeGreaterThan(aborts);
-    await h.settle();
-    expect(h.calls.map((call) => call.text)).toEqual(['first', 'second']);
+    const user = { role: 'user', content: 'and the watch' };
+    expect(await h.emit('context', { messages: [...messages, user] })).toEqual({
+      messages: [{ role: 'assistant', content: [{ ...speech, arguments: { text: 'Hello' } }, dispatch] }, result, user],
+    });
     h.deactivate();
   });
 
@@ -578,11 +728,11 @@ describe('voice-owned utterance submission', () => {
     h.frame({ type: 'user', text: 'second' });
     await flush();
     expect(h.calls.map((call) => call.text)).toEqual(['first']);
-    const aborts = h.session.abort.mock.calls.length;
     await h.calls[0].start();
-    expect(h.session.abort.mock.calls.length).toBeGreaterThan(aborts);
-    await h.settle();
+    await flush();
     expect(h.calls.map((call) => call.text)).toEqual(['first', 'second']);
+    expect(h.session.abort).not.toHaveBeenCalled();
+    await h.settle();
     h.deactivate();
   });
 
@@ -671,7 +821,7 @@ describe('voice-owned utterance submission', () => {
     expect(h.calls).toEqual([]);
     await h.settle();
     expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
-    expect(h.calls[0].options).toBeUndefined();
+    expect(h.calls[0].options.submission).toBeUndefined();
     h.deactivate();
   });
 
@@ -689,13 +839,31 @@ describe('voice-owned utterance submission', () => {
     expect(h.calls.map((call) => call.text)).toEqual(['running reply']);
     await h.settle();
     expect(h.calls.map((call) => call.text)).toEqual(['running reply', VOICE_CALL_STARTED_SENTINEL]);
-    expect(h.calls[1].options).toBeUndefined();
+    expect(h.calls[1].options.submission).toBeUndefined();
     h.deactivate();
     await h.settle();
   });
 
+  it('steers speech that arrives during model setup into the fresh greeting run', async () => {
+    const h = interpreterHarness();
+    const modelSetup = deferred();
+    vi.mocked(h.pi.setModel).mockImplementation(() => modelSetup.promise.then(() => true));
+    await h.activate();
+    h.frame({ type: 'user', text: 'early request' });
+    await flush();
+    expect(h.calls).toEqual([]);
+    modelSetup.resolve();
+    await flush();
+    expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
+    await h.calls[0].start();
+    await flush();
+    expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL, 'early request']);
+    expect(h.session.abort).not.toHaveBeenCalled();
+    h.deactivate();
+  });
+
   it('does not start a stale activation after deactivation overtakes model setup', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     const modelSetup = deferred();
     vi.mocked(h.pi.setModel).mockImplementation(() => modelSetup.promise.then(() => true));
     await h.activate();
@@ -709,7 +877,7 @@ describe('voice-owned utterance submission', () => {
   });
 
   it('starts speechmux WS connection concurrently with interpreter model setup', async () => {
-    const h = harness();
+    const h = interpreterHarness();
     const modelSetup = deferred();
     vi.mocked(h.pi.setModel).mockImplementation(() => modelSetup.promise.then(() => true));
 

@@ -20,6 +20,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pimote.android.R
 import com.pimote.android.call.CallEndReason
 import com.pimote.android.call.CallState
+import com.pimote.android.call.SessionTarget
 import com.pimote.android.net.WsState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -97,7 +98,7 @@ internal class CallPickerScreen(
         admissionFailed = false
         invalidate()
         val state = calls.status.value
-        if (!state.ready || state.inCall || pending?.isActive == true) return
+        if (!state.voiceReady || state.inCall || pending?.isActive == true) return
         val requested = confirmation
         if (requested != null && searchText.trim().equals("interrupt", ignoreCase = true)) {
             dial(requested.target, requested.account, confirmed = true)
@@ -112,14 +113,16 @@ internal class CallPickerScreen(
     }
 
     private fun CarStatus.choices() = if (!workspaces && query.isBlank()) {
-        CarChoices(queue.take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
+        val rows = if (ready) queue else emptyList()
+        CarChoices((listOf(interpreter) + rows).take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
     } else contacts.choices(query, workspaces, limit)
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
         val state = calls.status.value
         if (pending != null || state.inCall || state.otherServerBusy ||
             (confirmed && (request != confirmation?.target || account != confirmation?.account))) return
-        if (!state.ready || account == null || state.account != account || calls.missingPermission() != null) {
+        val ready = if (request == interpreter) state.voiceReady else state.ready
+        if (!ready || account == null || state.account != account || calls.missingPermission() != null) {
             invalidate()
             return
         }
@@ -186,6 +189,7 @@ internal class CallPickerScreen(
             if (retry) action("Retry") { if (state.account == calls.status.value.account) calls.retry() }
         }
         val busy = confirmation?.takeIf { it.account == state.account }?.target
+        val home = !workspaces && query.isBlank() && busy == null
         when {
             state.otherServerBusy -> notice("Already on a call", "Use the phone to manage it.")
             state.inCall -> {
@@ -201,8 +205,8 @@ internal class CallPickerScreen(
                 }
                 val name = if (active) {
                     val session = book.openSessions.find { it.sessionId == state.call.sessionId }
-                    session?.name?.ifBlank { null } ?: session?.workspaceName ?: "Pimote"
-                } else "Pimote"
+                    session?.name?.ifBlank { null } ?: session?.workspaceName ?: state.callName ?: "Pimote"
+                } else state.callName ?: "Pimote"
                 val info = row(name, status, R.drawable.ic_car_voice, CarColor.PRIMARY)
                 items.addItem(info.build())
                 if (active && !state.systemMuted && !state.held && limit > 1) {
@@ -223,10 +227,7 @@ internal class CallPickerScreen(
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")
             workspaces && book.workspaceLoadFailed -> notice("Workspaces unavailable", "Check the server connection and try again.", retry = true)
-            state.ready && !workspaces && query.isBlank() && busy == null && state.rotationFailed ->
-                notice("Work queue unavailable", "Try again or search by name.", retry = true)
-            !state.ready || (workspaces && !book.workspacesLoaded) ||
-                (!workspaces && query.isBlank() && busy == null && state.rotation == null) -> {
+            !state.voiceReady || (!home && !book.profileLoaded) || (workspaces && !book.workspacesLoaded) -> {
                 if (stalled) notice("Still connecting", "Check your connection or try again.", retry = true)
                 else {
                     hint(if (state.connection == WsState.Connected) "Loading destinations…" else "Connecting to Pimote…")
@@ -242,17 +243,27 @@ internal class CallPickerScreen(
             else -> {
                 val result = state.choices()
                 val failure = if (admissionFailed) "Call failed · Try again" else (state.call as? CallState.Ended)?.reason?.message()
-                hint(failure ?: if (workspaces) "Say “new in” and a workspace" else "Work queue · Search by name")
-                if (!workspaces) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
+                val retry = home && (state.rotationFailed || (!book.profileLoaded && stalled))
+                hint(failure ?: when {
+                    retry -> "Work queue unavailable · Search by name"
+                    home && (!book.profileLoaded || state.rotation == null) -> "Loading work queue…"
+                    home && state.queue.isEmpty() -> "You’re caught up · Search by name"
+                    workspaces -> "Say “new in” and a workspace"
+                    else -> "Work queue · Search by name"
+                })
+                if (retry) action("Retry") { if (state.account == calls.status.value.account) calls.retry() }
+                else if (!workspaces) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {
                     val (image, tint) = when (target.destination) {
+                        Destination.INTERPRETER -> R.drawable.ic_call_outlined to CarColor.PRIMARY
                         Destination.CURRENT -> R.drawable.ic_car_voice to CarColor.PRIMARY
                         Destination.SESSION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
                         Destination.MANAGER -> R.drawable.ic_dashboard_outlined to CarColor.SECONDARY
                         Destination.WORKSPACE -> R.drawable.ic_car_new to CarColor.PRIMARY
                     }
-                    items.addItem(row(target.title, target.detail, image, tint)
+                    val title = if (target == interpreter) SessionTarget.VoiceInterpreter.ACTION else target.title
+                    items.addItem(row(title, target.detail, image, tint)
                         .setOnClickListener { dial(target, state.account) }.build())
                 }
             }

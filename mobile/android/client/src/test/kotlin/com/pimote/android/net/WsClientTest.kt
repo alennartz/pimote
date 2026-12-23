@@ -3,6 +3,8 @@ package com.pimote.android.net
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallReadyEvent
+import com.pimote.android.protocol.OpenVoiceInterpreterCommand
+import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.UserSessionsChangedEvent
 import com.pimote.android.theme.UiTheme
@@ -120,6 +122,25 @@ class WsClientTest {
         val resp = deferred.await()
         assertEquals(true, resp.success)
         assertEquals("S", resp.data?.sessionId)
+    }
+
+    @Test
+    fun `opening the interpreter requires no workspace or attached session`() = runTest {
+        val transport = FakeWsTransport()
+        val conn = transport.nextConnection()
+        val client = WsClientImpl(transport, FakeNetworkMonitor().apply { emit(true) }, backgroundScope)
+        client.connect("https://example.org", "alice")
+        runCurrent()
+        conn.emit(WsTransport.Event.Open)
+        runCurrent()
+        val opening = async {
+            client.request(OpenVoiceInterpreterCommand("open"), OpenVoiceInterpreterResponseData.serializer())
+        }
+        runCurrent()
+        assertEquals(Json.parseToJsonElement("""{"type":"open_voice_interpreter","id":"open"}"""),
+            Json.parseToJsonElement(conn.sent.single()))
+        conn.emit(WsTransport.Event.TextMessage("""{"id":"open","success":true,"data":{"sessionId":"private"}}"""))
+        assertEquals("private", opening.await().data?.sessionId)
     }
 
     @Test
