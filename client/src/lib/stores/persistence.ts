@@ -1,12 +1,11 @@
 // Persistence — browser-storage helpers for client session state.
 // Per-tab state lives in sessionStorage and survives a page reload. Shared
-// preferences, Android drafts and the migration seed live in localStorage.
+// preferences and the migration seed live in localStorage.
 // All setters silently swallow errors (quota exceeded, private browsing, etc.).
 // Getters return null / empty values on missing or corrupted data.
 
 const KEY_CLIENT_ID = 'pimote:clientId';
 const KEY_SESSION_DRAFTS = 'pimote:sessionDrafts';
-const KEY_ANDROID_LAUNCH = 'pimote:androidLaunch';
 const KEY_ACTIVE_SESSIONS = 'pimote:activeSessions';
 const KEY_USER = 'pimote:user';
 const KEY_NAVIGATION_EXPANDED = 'pimote:navigationExpanded';
@@ -20,7 +19,8 @@ export interface PersistedSession {
   workspacePath: string;
 }
 
-/** Client-owned composer state for one session. */
+/** Client-owned composer state for one session. It stays per tab so two tabs
+ *  can edit the same server session without sharing unsent text. */
 export interface SessionDraft {
   text: string;
 }
@@ -50,26 +50,9 @@ function sessionDraftKey(sessionId: string): string {
   return `${user?.trim() || 'default'}\u0000${sessionId}`;
 }
 
-// Android opens a fresh Trusted Web Activity on relaunch. Remember the launch
-// across in-tab navigation and reloads, but never share the socket client ID.
-export function rememberDraftLaunch(params: URLSearchParams): void {
-  if (params.get('pimoteLaunch') !== 'android') {
-    return;
-  }
-  try {
-    sessionStorage.setItem(KEY_ANDROID_LAUNCH, '1');
-  } catch {
-    // Storage is best-effort.
-  }
-}
-
-function draftStorage(): Storage {
-  return sessionStorage.getItem(KEY_ANDROID_LAUNCH) === '1' ? localStorage : sessionStorage;
-}
-
 function readSessionDrafts(): Record<string, SessionDraft> {
   try {
-    const raw = draftStorage().getItem(KEY_SESSION_DRAFTS);
+    const raw = sessionStorage.getItem(KEY_SESSION_DRAFTS);
     if (raw === null) {
       return emptyDraftMap();
     }
@@ -110,7 +93,7 @@ export function setClientId(id: string): void {
   }
 }
 
-// Session drafts are isolated per browser tab except across Android launches.
+// Session drafts (per tab — sessionStorage)
 
 export function getSessionDraft(sessionId: string, serverId?: string): SessionDraft {
   const drafts = readSessionDrafts();
@@ -121,7 +104,7 @@ export function getSessionDraft(sessionId: string, serverId?: string): SessionDr
       drafts[key] ??= drafts[legacyKey];
       delete drafts[legacyKey];
       try {
-        draftStorage().setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+        sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
       } catch {
         // The draft can still be restored in memory.
       }
@@ -140,9 +123,9 @@ export function setSessionDraft(sessionId: string, draft: SessionDraft): void {
       drafts[key] = { text: draft.text };
     }
     if (Object.keys(drafts).length === 0) {
-      draftStorage().removeItem(KEY_SESSION_DRAFTS);
+      sessionStorage.removeItem(KEY_SESSION_DRAFTS);
     } else {
-      draftStorage().setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+      sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
     }
   } catch {
     // best-effort

@@ -35,7 +35,6 @@ const {
   setUser,
   getShowArchived,
   setShowArchived,
-  rememberDraftLaunch,
   getSessionDraft,
   setSessionDraft,
   clearSessionDraft,
@@ -181,28 +180,6 @@ describe('Persistence — Session drafts', () => {
 
     expect(getSessionDraft('s1')).toEqual({ text: 'unsent prompt' });
     expect(mockLocalStorage.getItem('pimote:sessionDrafts')).toBeNull();
-  });
-
-  it('restores Android drafts across fresh tabs without sharing socket identity or ordinary browser drafts', () => {
-    const launchAndroid = () => {
-      vi.stubGlobal('sessionStorage', createMockStorage());
-      rememberDraftLaunch(new URLSearchParams('sessionId=s1&pimoteLaunch=android'));
-    };
-    launchAndroid();
-    setClientId('first');
-    setSessionDraft('s1', { text: 'phone draft' });
-
-    vi.stubGlobal('sessionStorage', createMockStorage());
-    expect(getSessionDraft('s1').text).toBe('');
-    setSessionDraft('s1', { text: 'browser draft' });
-
-    launchAndroid();
-    rememberDraftLaunch(new URLSearchParams());
-    expect(getClientId()).toBeNull();
-    expect(getSessionDraft('s1').text).toBe('phone draft');
-    clearSessionDraft('s1');
-    launchAndroid();
-    expect(getSessionDraft('s1').text).toBe('');
   });
 
   it('keeps drafts isolated by session id and user profile', () => {

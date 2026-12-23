@@ -45,7 +45,6 @@
   import { getAppName } from '#lib/branding.js';
   import X from '@lucide/svelte/icons/x';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { rememberDraftLaunch } from '#lib/stores/persistence.js';
   import { syncThemeConnection } from '#lib/stores/theme-store-runtime.svelte.js';
   import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
@@ -170,7 +169,6 @@
     // /sessions/<id> and drops them naturally, and a reload before adoption
     // completes re-reads them instead of losing the click.
     const urlParams = new URLSearchParams(window.location.search);
-    rememberDraftLaunch(urlParams);
     const notificationSessionId = urlParams.get('sessionId');
     const notificationWorkspacePath = urlParams.get('workspacePath');
     const openDownloads = urlParams.get('openDownloads') === 'true';

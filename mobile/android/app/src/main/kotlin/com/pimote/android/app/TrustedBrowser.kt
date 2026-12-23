@@ -36,8 +36,7 @@ internal suspend fun ComponentActivity.openVerified(url: Uri): Boolean {
         try {
             val session = withTimeoutOrNull(10_000) { connection.verified.await() } ?: return false
             lifecycle.withResumed {
-                val launchUrl = url.buildUpon().appendQueryParameter("pimoteLaunch", "android").build()
-                TrustedWebActivityIntentBuilder(launchUrl).build(session).launchTrustedWebActivity(this)
+                TrustedWebActivityIntentBuilder(url).build(session).launchTrustedWebActivity(this)
             }
             return true
         } finally {
