@@ -19,6 +19,21 @@ export const watchSchema = T.Object(
 );
 export type Watch = Static<typeof watchSchema>;
 const text = T.String({ minLength: 1 });
+export const interpreterIdSchema = T.String({ pattern: '^[A-Za-z0-9_-]{1,128}$' });
+export const queueWatchSchema = T.Object(
+  {
+    watch: text,
+    origin: text,
+    user: text,
+    interpreterId: interpreterIdSchema,
+    shareManager: T.Boolean(),
+    path: T.Array(text, { minItems: 2, maxItems: 128 }),
+  },
+  { additionalProperties: false },
+);
+export type QueueWatch = Static<typeof queueWatchSchema>;
+export type QueueNotice = { queueEvent: unknown } | { status: 'closed' };
+export type QueueSubscription = { request: (command: unknown) => Promise<Reply>; close: () => void };
 const sender = T.Object({ sessionId: text, sessionName: T.Optional(T.String()), workspacePath: text }, { additionalProperties: false });
 export const dispatchSchema = T.Object(
   {
@@ -33,7 +48,7 @@ export const dispatchSchema = T.Object(
 );
 export type Dispatch = Static<typeof dispatchSchema>['dispatch'];
 export type ReceiveDispatch = (request: Dispatch) => Promise<Reply>;
-export type Query = { watch: string; read: Read } | { path: ReadonlyArray<string>; dispatch: Dispatch };
+export type Query = { watch: string; read: Read } | { watch: string; command: unknown } | { path: ReadonlyArray<string>; dispatch: Dispatch };
 export type Notice = { event: string } | { status: 'ready' | 'active' | 'closed' };
 export type Notify = (notice: Notice) => void;
 export type Subscription = { read: (read: Read) => Promise<Reply>; close: () => void };
