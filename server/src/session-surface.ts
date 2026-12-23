@@ -751,6 +751,8 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const appendCustomEntry = manager?.appendCustomEntry?.bind(manager);
   const recall = native.recallUserMessage?.bind(native);
   const nativeQueueIds = native.getQueuedUserMessageIds?.bind(native);
+  // A stopping run is still busy, but new posts belong to the next run.
+  let stopping = false;
   const chat =
     options.kind === 'root' && typeof manager?.getBranch === 'function' && appendCustomEntry && recall && nativeQueueIds && native.clearQueuedUserMessages
       ? new SessionChat({
@@ -759,7 +761,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           doneRevision: options.doneRevision,
           rotationPending: options.rotationPending,
           busy: () => Boolean(native.isStreaming || native.isCompacting || navigation.inProgress),
-          streaming: () => Boolean(native.isStreaming),
+          streaming: () => Boolean(native.isStreaming && !stopping),
           admit,
           readBranch: () => manager.getBranch(),
           savePost: (post) => appendCustomEntry(CHAT_POST, post, { persist: true }),
@@ -1345,6 +1347,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         const drafts = drainQueues(caller?.clientId ?? '', true);
         let watchdog: ReturnType<typeof setTimeout> | undefined;
         try {
+          stopping = true;
           const stop = options.stop
             ? options.stop({ path: options.path ?? [], incarnation: options.incarnation ?? '', expectedSessionId: session.sessionId })
             : (native.abort?.() ?? Promise.reject(new Error('Stop is not available on this surface')));
@@ -1359,6 +1362,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         } catch (error) {
           throw new SessionAbortError(error, drafts);
         } finally {
+          stopping = false;
           if (watchdog !== undefined) {
             clearTimeout(watchdog);
           }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { obj } from '@earendil-works/pi-schema';
 import { registerProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import type { PimoteConfig } from '../config.js';
@@ -242,6 +243,44 @@ describe('session change history runtime bindings', () => {
     await expect(slot.session.prompt('Continue.')).resolves.toBeUndefined();
     expect(slot.session.getLastAssistantText()).toBe('Still working.');
   }, 30_000);
+
+  it.each([false, true])('skips a cancelled wait snapshot without losing edits from the same turn (write: %s)', async (write) => {
+    const root = await initRepo('root');
+    const waiting = Promise.withResolvers<void>();
+    const { manager, recorder, faux } = await createHarness({
+      extension: (pi) => {
+        pi.registerTool({
+          name: 'wait',
+          label: 'Wait',
+          description: 'Wait for a child to finish.',
+          exposure: 'model-only',
+          executionMode: 'sequential',
+          parameters: obj({}),
+          execute: async (_id, _args, signal) => {
+            waiting.resolve();
+            return new Promise<never>((_, reject) => {
+              signal?.throwIfAborted();
+              signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+            });
+          },
+        });
+      },
+    });
+    const id = await manager.openSession(root);
+    const { session } = manager.getSlot(id)!;
+    await session.setModel(faux.getModel());
+    const calls = write ? [fauxToolCall('write', { path: join(root, 'file.txt'), content: 'edited' })] : [];
+    faux.setResponses([fauxAssistantMessage([...calls, fauxToolCall('wait', {})], { stopReason: 'toolUse' })]);
+    const run = session.prompt('Wait for the child.');
+    await waiting.promise;
+    await session.abort();
+    await run;
+
+    const history = (await recorder.read(id))!;
+    expect(history.points).toHaveLength(write ? 2 : 1);
+    const last = history.points.at(-1)!;
+    expect(await treeFile(root, last.observations[history.scope[0].id])).toBe(write ? 'edited' : 'before\n');
+  });
 
   it('binds an unobserved child before startup work and awaits the outside baseline', async () => {
     const root = await initRepo('root');

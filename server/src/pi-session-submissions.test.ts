@@ -763,6 +763,52 @@ it('settles normally if recall removes the last item before Pi selects it', asyn
   }
 });
 
+it.each(['agent_end', 'agent_before_settle'] as const)('accepts a new post during Stop at %s and starts it once the old run settles', async (boundary) => {
+  const finishing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const { session, faux } = await openPi(undefined, (pi) => {
+    const hold = () => {
+      finishing.resolve();
+      return release.promise;
+    };
+    if (boundary === 'agent_end') {
+      pi.on('agent_end', hold);
+    } else {
+      pi.on('agent_before_settle', hold);
+    }
+  });
+  const surface = await openChatSurface(session, ['Alice']);
+  const caller = { username: 'Alice', clientId: 'browser' };
+  const restarted = Promise.withResolvers<void>();
+  faux.setResponses([
+    fauxAssistantMessage('First reply.'),
+    () => {
+      restarted.resolve();
+      return fauxAssistantMessage('Second reply.');
+    },
+  ]);
+  const run = session.prompt('First.');
+  await finishing.promise;
+  const stop = surface.dispatch({ type: 'abort' }, caller);
+  try {
+    await surface.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'Second.' }, caller);
+    expect(
+      surface
+        .snapshot()
+        .messages.filter((message) => message.role === 'user')
+        .map((message) => contentText(message.content)),
+    ).toEqual(['First.', 'Second.']);
+    expect(faux.state.callCount).toBe(1);
+  } finally {
+    release.resolve();
+    await Promise.all([run, stop]);
+  }
+  await restarted.promise;
+  await session.waitForIdle();
+  expect(session.messages.filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual(['First.', 'Second.']);
+  expect(faux.state.callCount).toBe(2);
+});
+
 it('rejects attributed queue admission before or during preflight when the original run is aborted', async () => {
   const settling = Promise.withResolvers<void>();
   const finishRun = Promise.withResolvers<void>();
