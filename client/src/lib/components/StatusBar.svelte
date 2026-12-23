@@ -7,6 +7,7 @@
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
   import { sessionPrice } from '#lib/session-price.js';
   import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
+  import { gitLabel } from '#lib/change-history/git-label.js';
   import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
   import DesktopSessionTitle from './DesktopSessionTitle.svelte';
@@ -115,7 +116,11 @@
         {/if}
       </span>
     {/if}
-    <SessionChangesButton />
+    {#if !selectedChildPath || activeChild}
+      {#key conversation?.sessionId}
+        <SessionChangesButton desktop branch={gitLabel(conversation?.gitBranch, conversation?.gitScope)} workspace={directoryName ?? undefined} />
+      {/key}
+    {/if}
     {#if !browserPreview}<BrowserLink />{/if}
     {#key rootId}<SessionControls />{/key}
   </div>

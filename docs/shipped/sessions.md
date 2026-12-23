@@ -61,7 +61,12 @@ The review compares observed working trees, not commits. It shows net changes an
 
 A root history covers the root checkout and direct Git members of its hub. A child working in that scope appears in the root history. A child working in a Git checkout outside that scope gets a separate history owned by the root session. Managed children that use the same outside checkout share that history. Child turns are recorded without opening a child view. A child outside any Git checkout still triggers a root capture when the root has a Git scope.
 
-Session change review is available in the web client, including when opened from the Android phone app. For an active session, select the changed-file count in the chat header to open **Review session changes**. The count comes from recorded changes, not the staging area. For a preview, open **Session actions** (…), then select the branch under **Session details**. In a hub, expand a repository in the desktop preview to see its changed files. For a saved or archived session, choose **View session changes** from its session actions. This opens a read-only review and does not reopen the session. A child with a recorded history opens its matching checkout and hub-member filter.
+Session change review is available in the web client, including when opened from the Android phone app. The changed-file count comes from recorded changes, not the staging area.
+
+- **Desktop:** Select the branch in the top right of the chat header to preview changes. In a hub, expand a repository to see its changed files. Choose **View session changes** to open the full review.
+- **Mobile:** Tap the changed-file count in the chat header to open the review directly. For a preview, open **Session actions** (…), then select the branch under **Session details**.
+
+For a saved or archived session, choose **View session changes** from its session actions. This opens a read-only review and does not reopen the session. A child with a recorded history opens its matching checkout and hub-member filter.
 
 The review opens with the net difference from session start to the latest snapshot. Choose a file on the left, or tap the filename on a phone to search the changed files. Desktop offers **Unified** and **Split** views. Open the session name to filter repositories without moving a pinned range.
 
@@ -93,7 +98,7 @@ Switching tabs keeps your edits. **Save all** writes only the changed files. If 
 
 ## Session actions
 
-Choose **Session actions** (…) in the chat header on desktop or mobile. **Outputs** appears when the session has reports, pending downloads or extension cards. **Session details** shows participants, branch and diagnostics. You can copy the session ID, working directory and session file here.
+Choose **Session actions** (…) in the chat header on desktop or mobile. **Outputs** appears when the session has reports, pending downloads or extension cards. **Session details** shows participants and diagnostics. On mobile, it also shows the Git branch. You can copy the session ID, working directory and session file here.
 
 On desktop, use the composer to change the model and thinking level or check usage. On mobile, use **Session actions** → **Run settings**.
 

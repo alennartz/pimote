@@ -151,7 +151,7 @@
           <dd title={session?.workspacePath}>{workspace}</dd>
         </div>
       {/if}
-      {#if rootId && branch}
+      {#if !desktop && rootId && branch}
         <div>
           <dt>Branch</dt>
           <dd><GitBranchInfo desktop sessionId={rootId} childSessionId={child?.sessionId} label={branch} workspace={workspace ?? undefined} /></dd>
