@@ -1,6 +1,6 @@
 # Durable Apps
 
-Durable **Apps** expose long-lived web applications on dedicated subdomains (for example `https://<slug>.apps.example.com`). Unlike session-scoped static hosts (`/s/<slug>/`), an App outlives the session that registered it. Open **Apps** on Home to see the registered tiles, or search by title or slug in **Workspaces** or in **Mod+K**. Apps open in new tabs. Use **Settings → Apps** to add, edit, and remove them. The Apps button appears only when there are registered Apps.
+Durable **Apps** expose long-lived web applications on dedicated subdomains (for example `https://<slug>.apps.example.com`). Unlike session-scoped static hosts (`/s/<slug>/`), an App outlives the session that registered it. Open **Apps** on Home to see the registered tiles, or search by title or slug in **Workspaces** or in **Mod+K**. Apps open in new tabs. On mobile, use **Settings → Apps** to add, edit, and remove them. The Apps button appears only when there are registered Apps.
 
 ## Architecture
 
@@ -76,5 +76,5 @@ Pimote does not poll upstream targets for health. It reports only Caddy route sy
 - Pimote stores Caddy identities in `$XDG_STATE_HOME/pimote/app-gateways.json`. Keep it with the App catalog. If this file is unavailable, or predates an already removed configuration, cleanup after restart is not guaranteed.
 - Pimote syncs the identity file and syncs its directory where supported. On Windows and filesystems without directory sync, power loss can lose the latest rename. A process restart alone preserves it.
 - Caddy must support `ETag` and `If-Match`. Pimote keeps a closed server's inert configuration to fence delayed writes. Do not remove it. Older Pimote versions and other clients that omit `If-Match` can bypass the fence.
-- If the catalog cannot be read, Pimote retries without applying routes or accepting catalog changes. **Resync** in Settings → Apps also retries while Apps are enabled.
+- If the catalog cannot be read, Pimote retries without applying routes or accepting catalog changes. On mobile, **Resync** in **Settings → Apps** also retries while Apps are enabled.
 - Caddy reloads can close active WebSockets after its grace period. Unmatched hostnames on an active App server receive HTTP `404` (`Unknown Pimote app`).

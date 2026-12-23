@@ -18,23 +18,9 @@ items that must be exercised each run even if only by a human.
 
 ### 1. Connect and open a session
 
-**What:** PWA connects to the pimote server; the **dashboard** (the landing
-surface since the `project-management` topic removed the sidebar) lists
-discovered workspaces (`list_workspaces` windows over a connection-owned pinned
-order, with code and persona rows over the sparse workspace model), the user starts a new session from a workspace row (or
-creates/resumes one), session metadata appears in the active-session bar, and
-closing the viewed session returns to the dashboard. Sessions may also open
-and list in cwds outside the scanned workspaces: the server serves a synthetic
-classified workspace row for them (the `classifyWorkspace` fallback) without
-listing or curating the cwd.
+**What:** Connect to Pimote, expand a workspace, and start a session. On desktop the workspace tree remains beside the conversation; on mobile Home gives way to chat. Verify the open session appears in the work queue. Close it, then reopen the saved conversation from the workspace row. A session in a directory outside the scanned workspaces can still open without adding that directory to discovery or curation.
 
-**Why:** Entry point for every other journey. If this breaks, everything
-breaks.
-
-**Driver:** `tools/manual-test/project-management-smoke/` drives the dashboard
-half end-to-end (render, new session, resume of a fabricated session, back
-navigation, active-session dot); the prompt/streaming half remains
-manual-browser plus journey 2's drivers.
+**Driver:** `tools/manual-test/project-management-smoke/` covers workspace navigation, new and saved sessions, and the unscanned-directory case. Use Journey 2 for prompting and streaming.
 
 ### 2. Prompt → streamed assistant response
 
@@ -124,9 +110,9 @@ generated summary.
 ### 6. Panel cards from extensions
 
 **What:** An extension pushes cards via `@pimote/sdk` detect. The PWA
-renders them in the desktop side panel or the mobile Session pane's
-**Files & panels** section. Extension updates re-render the cards, and
-session switches swap the contents.
+shows them under **Session actions → Outputs** on desktop and mobile.
+Verify an extension update repaints the cards and switching sessions
+changes which session’s cards are shown.
 
 **Why:** Panels are how extensions surface structured state.
 
@@ -145,36 +131,14 @@ pimote usable as a phone client.
 
 ### 8. Voice call — bind, in-call, hangup
 
-**What:** On a session, the user starts a call (mobile: via the
-`Voice call` row in the session-details dialog; desktop: via the
-inline `Start voice call` button in the status bar); `call_bind` round-
-trips; a full-screen **calling-mode** surface replaces the chat with
-three regions — header (project label + duration + mic state +
-listening / thinking / speaking pulse), read-only transcript, and a
-bottom gesture zone with three gestures: **swipe up = hang up**, **tap
-= mute toggle (with audio cue)**, **swipe down = abort current run
-(with audio cue, call stays connected)**. On call end (hangup,
-server-side end, displacement, or network drop) calling mode auto-
-returns to the normal chat surface for the same session. While a call
-is active, extension UI bridge dialogs reject with
-`ui_bridge_disabled_in_voice_mode`. Displacement of the voice call
-holder surfaces `call_ended { reason: 'displaced' }` to the old client. There
-is no `CallBanner` strip and no inline phone button in the mobile
-header — calling mode is the only in-call UI.
+**What:** Start a direct call from the desktop composer or from **Session actions** on mobile. Desktop keeps the chat open with the call bar. Mobile direct calls use a full-screen read-only transcript with a bottom zone: tap to toggle mute, swipe up to hang up, and swipe down to abort the current run without hanging up. A call end leaves the session open. Verify the client reports an unexpected end or displacement to the caller, and extension dialogs reject during a direct call.
 
-**Why:** The voice modality (v1) added in the `voice-mode` topic.
-Covers the pimote-side seam — the real WebRTC / STT / TTS path lives
-in speechmux and is exercised separately.
+Also start a Voice Interpreter call from the desktop sidebar or mobile work queue. Its call bar stays available while switching sessions; hanging up leaves your queue and sessions in place.
 
-**Driver:**
+**Drivers:**
 
-- `scripts/voice-mock-smoke.mjs` (mock-speechmux, orchestrator +
-  extension-runtime layer) for server-side behaviour.
-- `agent-browser` skill for the PWA UI — Call button renders, click
-  emits `call_bind`, full-screen calling-mode surface mounts (header +
-  read-only transcript + bottom gesture zone), the three gestures
-  (tap=mute, swipe-up=hangup, swipe-down=abort) drive their respective
-  actions, and hangup tears down back to the chat surface. Real-speechmux end-to-end remains blocked on speechmux-repo work.
+- `scripts/voice-mock-smoke.mjs` verifies the server-side call lifecycle and speech event handling without speechmux.
+- Use the browser against a voice-enabled Pimote deployment with a working microphone to check both layouts, mute, abort, hangup and audio. Exercise mobile gestures separately from desktop buttons.
 
 ### 9. Android — phone Drive, Android Auto and Assistant calls
 
@@ -246,90 +210,24 @@ environment-bounded in headless Chromium.
 
 ## 12. Dashboard: workspaces, hubs, and manager
 
-**What:** The dashboard is the product home (the `project-management`
-topic): the workspaces list accumulates pinned windows and renders a bounded
-virtualized range. Scroll fetches continuation windows under the adopted token.
-Search matches workspaces and session text server-side, including unfetched rows.
-Discovery is sparse with no depth bound (nested entries under skipped wrappers
-surface at any depth; included workspaces stop descent). Rows carry a
-code/persona nature icon in
-four variants (code, hub, persona, team by nature and the `hub`
-row fact), favorites, archive/show-archived, inline expansion of
-per-workspace sessions loaded only for rendered rows, and repo status chips
-(branch + dirty dot) from plain-row `repo` facts and hub-member `repos`; the New Session dialog hosts the four-kind creation
-wizard (kind icon row above the workspace picker; identity → members? →
-skippable text step; every flow ends in `open_session` in the new workspace; code
-kinds seed `AGENTS.md`, persona kinds seed persona-marker `AGENTS.md` +
-`memory.md`, hub kinds materialize members per the chosen layout and seed
-nature-worded link lines in
-the `AGENTS.md` managed block); hub rows manage members ("Manage members…":
-add/remove per the hub layout — symlink members as hub-side symlinks, worktree
-members as nested detached Git worktrees — plus exact seeded `AGENTS.md` lines;
-Git updates the source repository's worktree registrations) and every row
-archives/restores ("Archive project" / "Restore project": workspace curation only, session records never
-archive); worktree hub rows add the guarded "Disband worktree hub…" action
-(a valid worktree marker is required; the server closes idle, observerless
-sessions in the hub subtree first, then rejects sessions still working or
-observed, external pi processes, dirty checkout or hub content, edited
-generated metadata, unexpected children, and detached HEADs unreachable from
-a local or remote-tracking branch ref; it removes the worktrees and the hub
-without merging, committing, stashing, or deleting branches); epoch-stamped `workspaces_changed` deltas merge `changed`
-rows and drop `removedPaths` in both clients. Archived-row probes explicitly
-set `includeArchived`. Fresh discovery comparisons explicitly repin. Workspace sources contribute repo/hub entries (missing ones
-provision via `onWorkspaceOpen` at open time); the manager is a persisted
-persona at `managerRoot` (default `~/.local/state/pimote/manager`,
-boot-seeded with a persona-marker `AGENTS.md` + `memory.md`, user files
-never overwritten; a manager root that is or contains home fails boot with
-guidance). The dashboard text box opens or continues ordinary persisted
-manager sessions: submission creates a session on the ordinary
-conversation surface, old sessions resume behind the `Previous sessions`
-click and across full server restarts, a disconnect keeps runs processing
-server-side, and reconnect replays from the client's cursor. The
-manager-exclusive pimote toolset (`pimote_find_workspaces`,
-`pimote_create_workspace`, `pimote_update_workspace`, `pimote_update_hub_members`,
-`pimote_disband_hub`, …)
-answers over real server APIs; `pimote_create_workspace` publishes new persona
-workspaces via `workspaces_changed`. Manager workspace listings remain complete,
-unwindowed reads with curation, membership, and git facts on each row.
+**What:** Use the workspace tree on Home or alongside a desktop conversation. Search for a workspace and a saved session beyond the first window. Scroll to load more rows and verify workspace updates do not duplicate or lose rows. Expand a workspace to open its sessions. Favorite a workspace, then use **Archive workspace** and **Restore workspace**; workspace curation does not archive session records.
 
-**Why:** This replaced the sidebar as the primary navigation surface; hubs
-are the multi-repo model; the manager is the dashboard's second half.
+Choose **+ → Create workspace** and exercise the repository, persona, hub and team flows. Verify **Create in** offers scan roots and navigation folders. Create both hub layouts, then use **Manage members…** to add and remove code and persona members. A source entry that is not yet on disk can provision on open. For worktree hubs, check that **Disband worktree hub…** rejects dirty checkouts, working or observed sessions, and unreachable detached commits; it must close idle, unobserved sessions before a successful disband and preserve the source branches. See [Hubs](../../docs/shipped/hubs.md).
 
-**Driver:** `tools/manual-test/project-management-smoke/` (real sandboxed
-server + `agent-browser` + a second WebSocket probe client, including the
-four-kind creation wizard with the detached-worktree hub layout (wizard
-representation choice, detached checkouts, marker, member representation and
-checkout paths), hub member add/remove with `WorkspaceInfo.members` deltas in
-both layouts, guarded worktree-hub disband at the wire (dirty,
-observed-session, and detached-HEAD reachability rejections, then a
-successful disband that closes the idle observerless hub session itself and
-preserves branches) and through the dashboard dialog after closing the hub
-session, workspace archive/restore, the
-unscanned-cwd session fallback and legacy `multiRepo` registry read-compat
-probes);
-`tools/manual-test/manager-tools-smoke/` drives the manager toolset
-deterministically (registration of workspace, session, and theme tools + execution against real
-ports, no LLM; worktree creation, representation-aware membership edits, and
-the guarded disband rejections and success run in an isolated fixture, so the
-tree stays intact when `MTMS_ROOT` is set) to
-backstop the LLM-dependent tool-choice assertions in the chat phase;
-`tools/manual-test/manager-lifecycle-smoke/` drives the manager persona-root
-boot lifecycle at the wire level (seeding and user-file preservation,
-placement guard, nested-root listing exclusion, persisted manager sessions
-across a full server restart, disconnect-mid-run with cursor replay — no
-browser or LLM); `tools/manual-test/workspace-paging-smoke/` drives the windowed-listing
-behaviors at scale over a ~250-row fixture — window continuity under deep
-scroll (including curation edits mid-scroll), two-tier server search with
-`matchedSessionIds` narrowing and debounced typing bursts, `workspaces_changed`
-delta delivery (curation, hub create, file_put, discovery
-additions), refresh/reconnect cache-replace, the archive toggle × session
-lists interplay, and rendered-row-only session loading.
+Open **Ask Manager** on mobile or start from the Manager composer on desktop. Send a prompt, then search for “Manager” to reopen the conversation. Verify that the transcript survives a server restart and that a run survives a disconnected browser. Ask the Manager to find and create a workspace and confirm the workspace tree updates.
+
+**Drivers:**
+
+- `tools/manual-test/project-management-smoke/` covers workspace discovery, curation, creation, membership, guarded disband, and the browser Manager flow.
+- `tools/manual-test/manager-tools-smoke/` checks the tools with real workspace operations and no model.
+- `tools/manual-test/manager-lifecycle-smoke/` covers persona seeding, root placement, persisted conversations and replay after disconnect.
+- `tools/manual-test/workspace-paging-smoke/` covers paging, search and reconnect at scale.
 
 ## 13. Global Settings and workspace instructions
 
-The home page shows the desktop Settings gear at bottom-left and an in-flow Settings button at the left of the mobile header. The app name sits immediately to its right on mobile. The button exists only on the dashboard. Opening it requests one server-resolved manifest containing effective Pi files, native Pimote config, configured files, and Pimote extension registrations. Tabs load lazily and retain independent drafts, dirty markers, missing-file creation hints, and per-file saves. Markdown tabs show the validated capability tag palette. Desktop actions stay in the footer. Mobile actions stay in the header. Close with dirty tabs asks once to keep editing or discard.
+Open **Settings** on desktop and mobile. Check server-resolved paths and labels and keep the manifest stable until the next open. Under **Configuration**, make edits in the form and advanced JSON editors, and confirm they share drafts. Check that **Save** writes the edited files on the page and **Revert** restores their saved values. Confirm other pages retain their drafts and closing with unsaved edits asks whether to discard them. Exercise missing-file creation, invalid native-config rejection, and symlink writes from two clients. Check when changes apply and how they affect other connected clients against the [settings reload rules](../../docs/shipped/settings.md#when-a-change-applies).
 
-Verify both breakpoints, server-resolved paths and labels, manifest stability until reopen, missing-file creation, and multi-client capability broadcasts. Verify invalid native-config rejection and symlink writes from two clients. Check dynamic consumer policies against the [settings reload rules](../../docs/shipped/settings.md#when-a-change-applies). Exercise extension reload diagnostics with valid, broken, user-package, project-package, and Pi-only entries. Verify workspace-row AGENTS.md editing remains available. Use the existing manual-test harness and browser driver. The User tab is the device's connection identity: name field, profile chips with session counts from `list_users`, click-to-adopt, deliberate-switch consequence copy, and Save (desktop footer / mobile header) that persists `pimote:user` and reconnects.
+Exercise extension reload diagnostics with valid, broken, user-package, project-package and Pi-only entries. Verify workspace-row `AGENTS.md` editing still works. Under **User**, switch profiles using a name or an existing profile, save, and verify the connection reconnects with the chosen identity. Check **User → Appearance** on both layouts.
 
 ## 14. One user, many devices: the shared open-session set
 
@@ -358,18 +256,7 @@ settings User pane).
 
 ### 15. Inspect and chat with a live subagent view
 
-**What:** The desktop Panels host shows the root-relative subagent
-hierarchy with state, persona, context, cost, channels, and wait metadata.
-Inspecting a row shows its details within the row without switching the
-transcript or showing the initial task preview. On mobile, the Session pane
-shows the hierarchy and opens subagent details in a separate view. An explicit
-Open action borrows the live child session, shows its saved transcript, and
-lets the user chat with identity-preserving controls. Users can switch among
-open descendants, close a child view without stopping its runtime, and return
-to the root. The mobile Session pane closes when a child or the root opens.
-Teardown requires confirmation. Removal closes the view and leaves a notice
-with the saved-session resurrection path. Generic SDK cards appear in the
-desktop panel and in the mobile **Files & panels** section.
+**What:** Open **Team board → Agents** (or **All subagents** when no team board is available) on desktop and mobile. Inspect the root-relative hierarchy, including agent status, context usage, cost, wait metadata and the initial **Assignment**. Use **Open** to attach a view to the existing child runtime and interact with it. Closing a child view does not stop the runtime. Switch among open descendants and return to the root. Verify teardown requires confirmation, and removing a child closes its view with a notice about the saved session.
 
 **Why:** This is the topic's headline path. A broken hierarchy, borrowed
 transcript, or attachment lifecycle either hides active delegated work or
@@ -382,15 +269,9 @@ provider discovery, host, wire, and client surfaces.
 
 **Regression checks:**
 
-- On a narrow screen, focus the composer and enter a draft. Open the Session
-  pane in one activation. The keyboard closes, the pane stays open, and the
-  draft remains.
-- Open a child view, reopen the Session pane, and select the root row. Repeat
-  with the composer focused. Root and child drafts survive. Browser logs
-  contain no `state_unsafe_mutation` errors during view changes.
-- On desktop, inspect each tree node. Keep descendants visible and show one
-  details section in the selected row. Do not show the initial task preview.
-  On mobile, inspect a row and return to the Session pane's hierarchy.
+- On a narrow screen, focus the composer and enter a draft. Open the team or agent pane in one activation. The keyboard closes and the draft remains.
+- Open a child view, then reopen the agent hierarchy and select the root. Root and child drafts survive even with the composer focused.
+- Inspect a row without opening the child transcript. On desktop descendants stay visible, with one details section in the inspected row. On mobile open the agent details, check **Assignment**, and return to the hierarchy.
 - Reload root and child conversations. Semantic blocks keep their native
   positions. Each assistant response keeps its bot icon. Successful waits use
   success styling. Sent headers show the destination and a reply-expectation

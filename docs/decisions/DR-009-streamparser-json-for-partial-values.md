@@ -26,6 +26,6 @@ Both `emitPartialValues` **and** `emitPartialTokens` are required: `emitPartialV
 ## Consequences
 
 - One more small runtime dependency in the client bundle. No dependencies of its own, browser-safe.
-- The path filter (`$.edits.*.oldText`, `$.edits.*.newText`) tightly couples the parser to the current edit-args shape. If the edit tool's args schema changes (e.g., a different field name, or a new nested structure), the path list has to be updated in lockstep. Caught at test time by `edit-diff.test.ts`'s byte-identity assertion between streaming and finalized output.
+- The path filter (`$.edits.*.oldText`, `$.edits.*.newText`) tightly couples the parser to the current edit-args shape. If the edit tool's args schema changes (e.g., a different field name, or a new nested structure), the path list has to be updated in lockstep. Tests compare streamed entries with the finalized contents.
 - If we ever want a similar streaming transform for another tool (`write`, `bash`, etc.), the same library and pattern apply — the choice is not edit-specific.
-- Parser errors (malformed JSON mid-stream — shouldn't happen for well-formed model output) are swallowed: `markdown` stops advancing and the component falls back to the finalized-args view at `message_end`. We deliberately do not surface these to the user.
+- Parser errors (malformed JSON mid-stream — shouldn't happen for well-formed model output) are swallowed: the partial entries stop advancing and the component falls back to the finalized-args view at `message_end`. We deliberately do not surface these to the user.
