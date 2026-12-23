@@ -107,6 +107,8 @@ function makeHarness() {
         getModel: () => model,
         getModels: () => [model],
         getAllModels: () => [model],
+        getProviders: () => [],
+        dispose: async () => undefined,
         getAvailableSnapshot: () => [model],
         getAvailable: async () => [model],
         getAllAvailable: async () => [model],
