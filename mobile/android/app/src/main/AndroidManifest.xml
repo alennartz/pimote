@@ -31,11 +31,12 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <!-- A launcher tap must resume the browser above the native menu, not pop it. -->
         <activity
             android:name=".app.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize"
-            android:launchMode="singleTask">
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -85,9 +86,14 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <activity
+            android:name=".app.DriveActivity"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.drive"
+            android:excludeFromRecents="true" />
         <activity-alias
             android:name="${applicationId}.car.DriveLauncher"
-            android:targetActivity=".app.MainActivity"
+            android:targetActivity=".app.DriveActivity"
             android:enabled="false"
             android:exported="true"
             android:label="@string/drive_launcher">

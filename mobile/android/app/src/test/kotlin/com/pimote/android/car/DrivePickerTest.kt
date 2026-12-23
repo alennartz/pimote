@@ -17,7 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.pimote.android.app.MainActivity
+import com.pimote.android.app.DriveActivity
 import com.pimote.android.app.PimoteApp
 import com.pimote.android.call.CallState
 import com.pimote.android.call.SessionTarget
@@ -238,9 +238,9 @@ class DrivePickerTest {
         manager.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(alias)
         val launcher = checkNotNull(manager.resolveActivity(intent, 0)).activityInfo
-        assertEquals(MainActivity::class.java.name, launcher.targetActivity)
+        assertEquals(DriveActivity::class.java.name, launcher.targetActivity)
 
-        activity = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
+        activity = Robolectric.buildActivity(DriveActivity::class.java, intent).setup()
         compose.onNodeWithText("Choose a destination").assertExists()
         assertNoDirectCallAction()
         assertEquals(CallState.Idle, app.container.callController.state.value)

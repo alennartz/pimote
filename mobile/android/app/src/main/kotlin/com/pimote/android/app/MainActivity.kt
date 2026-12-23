@@ -37,7 +37,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.pimote.android.car.DriveSheet
-import com.pimote.android.car.driveLauncher
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.setup.PhoneMenu
 import com.pimote.android.ui.theme.PhoneTheme
@@ -63,7 +62,6 @@ class MainActivity : ComponentActivity() {
     private val settings get() = app.settings
     private var contacts by mutableStateOf(false)
     private var drive by mutableStateOf(false)
-    private var coldDrive = false
     private var web by mutableStateOf<WebLaunch?>(null)
     private var opening: Job? = null
     private val callPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -74,10 +72,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            coldDrive = intent.opensDrive()
-            receiveIntent(intent)
+            openWeb()
         } else {
-            coldDrive = savedInstanceState.getBoolean("coldDrive")
             drive = savedInstanceState.getBoolean("drive")
             contacts = savedInstanceState.getBoolean("contacts")
             val server = savedInstanceState.getString("server")
@@ -86,7 +82,7 @@ class MainActivity : ComponentActivity() {
                 val target = PhoneTarget(server, Uri.parse(url))
                 if (savedInstanceState.getBoolean("failed")) web = WebLaunch.Failed(target)
                 else openWeb(target)
-            } else if (savedInstanceState.getBoolean("resolving")) receiveIntent(intent)
+            } else if (savedInstanceState.getBoolean("resolving")) openWeb()
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -114,7 +110,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("coldDrive", coldDrive)
         outState.putBoolean("drive", drive)
         outState.putBoolean("contacts", contacts)
         outState.putBoolean("resolving", web == WebLaunch.Resolving)
@@ -130,17 +125,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        receiveIntent(intent)
-    }
-
-    private fun Intent.opensDrive() = component == driveLauncher() && action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
-
-    private fun receiveIntent(intent: Intent) {
-        if (intent.opensDrive()) {
-            cancelOpening()
-            drive = true
-            return
-        }
         openWeb()
     }
 
@@ -171,7 +155,6 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             drive = false
-            coldDrive = false
             contacts = false
             web = WebLaunch.Verifying(target)
             web = if (openVerified(target.url)) WebLaunch.Launched else WebLaunch.Failed(target)
@@ -212,7 +195,7 @@ class MainActivity : ComponentActivity() {
                     if (slow && launch != WebLaunch.Launched) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     return@Box
                 }
-                if (loaded && !coldDrive) {
+                if (loaded) {
                     PhoneMenu(
                         app = app,
                         callsOpen = contacts && current?.hasRequiredGrant(grants) == true,
@@ -229,7 +212,7 @@ class MainActivity : ComponentActivity() {
                         onExit = ::finish,
                     )
                 }
-                if (drive) DriveSheet(app, onClose = { drive = false; if (coldDrive) finish() })
+                if (drive) DriveSheet(app, onClose = { drive = false })
                 if (launch is WebLaunch.Failed) {
                     val servers by settings.servers.collectAsState()
                     servers.find { it.id == launch.target.serverId }?.let { VerificationError(it, launch.target) }
