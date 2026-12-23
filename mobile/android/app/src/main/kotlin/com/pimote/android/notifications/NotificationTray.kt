@@ -199,6 +199,7 @@ class NotificationTray(context: Context) {
     private fun notification(card: AlertCard, silent: Boolean): Notification {
         val target = card.latest.destination
         val phone = Intent(app, MainActivity::class.java).setAction(OPEN).setData(target)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val members = card.members.map { it.token }.toTypedArray()
         val swipe = Intent(app, NotificationDismissReceiver::class.java)
             .setData(Uri.fromParts("dismiss", members.joinToString().encodeUtf8().sha256().hex(), null))

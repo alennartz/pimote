@@ -79,7 +79,9 @@ See [Hosting Pimote behind a reverse proxy](../../docs/shipped/hosting.md#match-
 
 For native sign-in with **Pimote Dev**, allow `com.pimote.android.debug:/oauth/callback` and, if testing the watch, `https://wear.googleapis.com/3p_auth/com.pimote.android.debug` on your test authentication application.
 
-For device acceptance, verify browser sign-in and return to the original page, then test the phone and watch grants independently, including refresh, expiry and sign-out. Switch servers during a call: the call must stay on the original server, subsequent Drive calls must use the new selection, and a stale action for the first server must not affect the second. Switch back to check grant reuse. Verify watch counts, locked-phone alert delivery, exact watch handoff, voice signaling and car audio while parked. Receiving an already-registered push does not require a live Pimote connection.
+For device acceptance, leave unsent text in a session, scroll up in the transcript and press Home. Tap the Pimote launcher icon, not Recents. The same session, draft and scroll position should still be there. Repeat after a WebSocket reconnect and after opening and dismissing the separate Pimote Drive shortcut. Tap a session alert and check that it opens its own destination instead.
+
+Verify browser sign-in and return to the original page, then test the phone and watch grants independently, including refresh, expiry and sign-out. Switch servers during a call: the call must stay on the original server, subsequent Drive calls must use the new selection, and a stale action for the first server must not affect the second. Switch back to check grant reuse. Verify watch counts, locked-phone alert delivery, exact watch handoff, voice signaling and car audio while parked. Receiving an already-registered push does not require a live Pimote connection.
 
 ## Wear OS
 
