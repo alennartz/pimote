@@ -1,24 +1,3 @@
-// Top-level voice FSM reducer.
-//
-// Folds the three sub-reducers (lifecycle, streaming, walkback) into a
-// single transition. Every event is fanned out to the sub-reducers
-// that care about it; results are merged.
-//
-// The sub-reducers don't know about each other. Two cross-cutting bits
-// are handled here:
-//
-// 1. Frame buffering. The streaming reducer emits raw `OutgoingFrame`
-//    values; we route each through `bufferOrPassFrame` against the
-//    current lifecycle state to either forward (Active) or buffer
-//    (Activating). The buffered case mutates the lifecycle slice; the
-//    forwarded case becomes a `send_frame` action.
-//
-// 2. An active call's `user` frame becomes a user message unless it
-//    is a hands-free hangup on a car call. (The walkback
-//    reducer intentionally ignores user frames; this is the right
-//    place to handle them because it lives at the boundary between
-//    "do we even have a connection" and "what should the agent do".)
-
 import { reduceLifecycle, applyLifecycleResult, bufferOrPassFrame } from './reducers/lifecycle.js';
 import type { LifecycleConfig } from './reducers/lifecycle.js';
 import { reduceStreaming, currentStreamingSpeakId } from './reducers/streaming.js';
@@ -40,7 +19,6 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   let state = prev;
   const actions: Array<Action> = [];
 
-  // ---- Lifecycle ---------------------------------------------------------
   const life = reduceLifecycle(state.lifecycle, event, {
     interpreterApplied: state.interpreterApplied,
     config: reducers.config,
@@ -48,7 +26,6 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   state = applyLifecycleResult(state, life);
   actions.push(...life.actions);
 
-  // ---- Streaming ---------------------------------------------------------
   // Only meaningful when activating or active. Dormant means we can't
   // emit frames anywhere, so skip the work and any accidental frames.
   if (state.lifecycle.kind !== 'dormant') {
@@ -70,7 +47,6 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
     }
   }
 
-  // ---- Walkback ----------------------------------------------------------
   // Pass:
   //  - lifecycle kind, so abort/rollback frames arriving when no call is active
   //    are dropped (e.g. in flight during teardown) — a stray abort would
@@ -94,7 +70,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
     state = { ...state, lastEmittedSpeakId: null };
   }
 
-  // ---- Cross-cutting: incoming `user` frame → prompt or steer ------------
+  // Cross-cutting: incoming `user` frame → prompt or steer
   if (event.type === 'ws:incoming' && event.frame.type === 'user') {
     if (state.lifecycle.kind === 'active') {
       if (state.lifecycle.car && isHangup(event.frame.text)) {

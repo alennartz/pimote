@@ -8,7 +8,7 @@ import type {
   SearchLauncherCommand,
   WorkspaceInfo,
 } from '../../../shared/dist/index.js';
-import { launcherLimits, normalizeWindow } from '../workspace-search.js';
+import { launcherLimits, normalizeWindow, workspacePage } from '../workspace-search.js';
 import { launcherResponse } from '../workspace-launcher.js';
 import { aggregate, merge, mergeRanked } from './catalog.js';
 import type { ReadCatalog } from './catalog.js';
@@ -215,7 +215,18 @@ export class Workspaces {
           limit: window.offset + window.limit,
         }),
       (parts) => {
-        const workspaces = merge(parts, (data) => data.rows, window, qualifyWorkspace);
+        const prefixToken = command.prefixToken;
+        const checked =
+          typeof prefixToken === 'string'
+            ? workspacePage(
+                merge(parts, (data) => data.rows, { offset: 0, limit: window.offset + window.limit }, qualifyWorkspace),
+                (row) => row.path,
+                window,
+                prefixToken,
+              )
+            : undefined;
+        const workspaces = checked?.rows ?? merge(parts, (data) => data.rows, window, qualifyWorkspace);
+        const offset = checked?.window.offset ?? window.offset;
         if (epoch === this.epoch) {
           for (const row of workspaces) {
             this.known.get(originOf(row.path))?.add(row.path);
@@ -233,7 +244,8 @@ export class Workspaces {
           epoch,
           total,
           orderToken: token,
-          more: window.offset + workspaces.length < total,
+          more: offset + workspaces.length < total,
+          ...(checked && { window: checked.window }),
         } satisfies ListWorkspacesResponseData;
       },
     );

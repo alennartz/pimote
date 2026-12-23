@@ -1,5 +1,4 @@
 // Voice orchestrator — owns per-call bind dispatch.
-// See docs/plans/voice-mode.md → "Voice orchestrator".
 //
 // Speechmux is treated as an externally managed service (systemd, container,
 // remote host, etc.). This orchestrator is only constructed when voice config

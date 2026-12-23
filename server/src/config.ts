@@ -28,12 +28,9 @@ export interface PimoteConfig {
    * from workspace listings and trees, so it never renders as a workspace row even when it sits inside a
    * scan root. Default `~/.local/state/pimote/manager` (the state-local manager directory); a
    * leading `~`/`~/` is expanded to the home directory at load. Never the home directory or one of
-   * its ancestors: pi loads an AGENTS.md into every session below it as ancestor context (review
-   * finding 1).
+   * its ancestors: pi loads an AGENTS.md into every session below it as ancestor context.
    */
   managerRoot: string;
-  /** Legacy source-loader path retained for configuration compatibility; the production host ignores it. */
-  workspaceSourcesDir?: string;
   idleTimeout: number;
   bufferSize: number;
   port: number;
@@ -74,8 +71,6 @@ const DEFAULT_MANAGER_ROOT = join(PIMOTE_STATE_DIR, 'manager');
 interface PimoteConfigInput {
   roots?: unknown;
   managerRoot?: unknown;
-  workspaceSourcesDir?: unknown;
-  projectSourcesDir?: unknown;
   idleTimeout?: unknown;
   bufferSize?: unknown;
   port?: unknown;
@@ -133,9 +128,8 @@ function isWithin(path: string, dir: string): boolean {
 }
 
 /**
- * Placement guard for the manager root (owner ruling on review findings 1 and
- * 10, split by harm). The boot seeds a persona AGENTS.md there, and pi loads
- * an AGENTS.md into every session at or below its workspace as ancestor context.
+ * Placement guard for the manager root. Boot seeds a persona AGENTS.md there,
+ * and pi loads it as context into every session at or below that directory.
  * A manager root that is or contains the home directory would silently steer
  * every pi session on the machine toward the manager persona — boot refuses
  * it. Paths must already be canonical.
@@ -200,7 +194,6 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
   return {
     roots: [...obj.roots],
     managerRoot: expandHomePath(typeof obj.managerRoot === 'string' ? obj.managerRoot : DEFAULT_MANAGER_ROOT, home),
-    workspaceSourcesDir: typeof obj.workspaceSourcesDir === 'string' ? obj.workspaceSourcesDir : typeof obj.projectSourcesDir === 'string' ? obj.projectSourcesDir : undefined,
     idleTimeout: typeof obj.idleTimeout === 'number' ? obj.idleTimeout : DEFAULTS.idleTimeout,
     bufferSize: typeof obj.bufferSize === 'number' ? obj.bufferSize : DEFAULTS.bufferSize,
     port: typeof obj.port === 'number' ? obj.port : DEFAULTS.port,

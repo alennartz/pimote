@@ -99,7 +99,7 @@ class SpeechmuxPeerImpl(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     /** Gate so the per-call native teardown runs exactly once even under a
-     *  concurrent disconnect() race (terminate vs the connect() error path). (M2) */
+     *  concurrent disconnect() race (terminate vs the connect() error path). */
     private val closed = AtomicBoolean(false)
     /** Pending grace timer for a transient ICE DISCONNECTED, if any. (M1) */
     private var iceDisconnectGraceJob: Job? = null
@@ -110,12 +110,12 @@ class SpeechmuxPeerImpl(
     private var audioTrack: AudioTrack? = null
     private var audioSender: org.webrtc.RtpSender? = null
 
-    // ----- Control DataChannel (`speechmux-control`) -----
+    // Control DataChannel (`speechmux-control`)
     // Created locally before `createOffer` so the m=application section is
     // in the SDP. Carries client→server `playhead` (~20 Hz, jitter-buffer
     // emitted-sample count at 48 kHz) plus `turn_ready`, and server→client
     // `interrupt` plus `prepare_turn` frames. Protocol reference:
-    // speechmux/docs/webrtc-protocol.md, Phase 3.
+    // speechmux/docs/webrtc-protocol.md.
     private var controlChannel: DataChannel? = null
     private var playheadJob: Job? = null
     private var audioStatsJob: Job? = null
@@ -139,10 +139,8 @@ class SpeechmuxPeerImpl(
     private var offerSent = false
     private var remoteDescriptionSet = false
 
-    // -------------------------------------------------------------------
     // Envelope helpers — mirror client/src/lib/stores/voice-call-seams.ts
     // (`encodeSignal`/`decodeSignal`, `SIGNAL_PROTOCOL_VERSION = 1`).
-    // -------------------------------------------------------------------
 
     private fun encodeEnvelope(type: String, payload: JsonObject = EMPTY_PAYLOAD): String =
         buildJsonObject {
@@ -204,7 +202,7 @@ class SpeechmuxPeerImpl(
                         PeerConnection.IceConnectionState.CONNECTED,
                         PeerConnection.IceConnectionState.COMPLETED -> {
                             // Recovered (or first connect) — cancel any pending
-                            // ICE-disconnect grace timer. (M1)
+                            // ICE-disconnect grace timer.
                             iceDisconnectGraceJob?.cancel()
                             iceDisconnectGraceJob = null
                             _state.value = PeerState.Connected
@@ -220,7 +218,7 @@ class SpeechmuxPeerImpl(
                             // DISCONNECTED is usually transient (Wi-Fi↔cellular
                             // handoff, brief RF loss); libwebrtc often recovers to
                             // CONNECTED on its own. Hold the call and only fail if
-                            // it hasn't recovered within the grace window. (M1)
+                            // it hasn't recovered within the grace window.
                             if (iceDisconnectGraceJob == null) {
                                 iceDisconnectGraceJob = scope.launch {
                                     delay(ICE_DISCONNECT_GRACE_MS)
@@ -649,7 +647,7 @@ class SpeechmuxPeerImpl(
         // Only the first caller runs teardown. A concurrent second disconnect()
         // (e.g. connect()'s error path racing terminate's snapshot.peer.disconnect())
         // would otherwise double-dispose the native peer/factory/ADM and SIGSEGV
-        // — which the try/catch wrappers below cannot catch. (M2)
+        // — which the try/catch wrappers below cannot catch.
         if (!closed.compareAndSet(false, true)) return
         // Snapshot and null out fields up-front so a second disconnect() is a no-op.
         val peerToClose = peer
@@ -738,13 +736,11 @@ class SpeechmuxPeerImpl(
         inboundAudioReceiver?.track()?.setEnabled(!paused && interruptTail == null)
     }
 
-    // -------------------------------------------------------------------
     // speechmux-control DataChannel — protocol details in
-    // speechmux/docs/webrtc-protocol.md (Phase 3).
+    // speechmux/docs/webrtc-protocol.md.
     //
     // Note: control-DC frames use a flat envelope `{v, type, ...fields}`,
     // unlike the signaling-WS envelopes which wrap fields in `payload`.
-    // -------------------------------------------------------------------
 
     /**
      * Periodically poll `pc.getStats()` for the inbound-rtp audio stat's
@@ -999,7 +995,7 @@ class SpeechmuxPeerImpl(
         const val SIGNAL_PROTOCOL_VERSION = 1
         val EMPTY_PAYLOAD: JsonObject = JsonObject(emptyMap())
         /** Grace period for a transient ICE DISCONNECTED before declaring the
-         *  peer failed. (M1) */
+         *  peer failed. */
         const val ICE_DISCONNECT_GRACE_MS = 5_000L
         /** Overall deadline for signaling + ICE negotiation in connect(). (M1) */
         const val NEGOTIATION_TIMEOUT_MS = 15_000L

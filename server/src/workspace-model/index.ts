@@ -91,7 +91,7 @@ export function* walkWorkspaces(tree: SparseTree): Generator<WorkspaceOccurrence
 /** The only fs operations the scanner performs; injectable for tests. */
 export interface WorkspaceFs {
   readdir(path: string): Promise<Array<Dirent>>;
-  lstat(path: string): Promise<Stats>;
+  lstat(path: string): Promise<Pick<Stats, 'isDirectory' | 'isSymbolicLink'>>;
   realpath(path: string): Promise<string>;
   /** UTF-8 file contents — needed for AGENTS.md marker inspection. */
   readFile(path: string): Promise<string>;

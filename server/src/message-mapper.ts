@@ -98,8 +98,6 @@ function mapImageContent(item: AgentImageContent): PimoteImageContent | undefine
   return mapped ?? undefined;
 }
 
-/** Limit image payloads in a live tool result before buffering or sending it. */
-// oxlint-disable-next-line quality/no-unknown-returns -- tool results are extension-defined Pi payloads.
 function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
   return Array.isArray(value);
 }
@@ -225,7 +223,6 @@ export function mapCustomEntry(entry: Extract<SessionEntry, { type: 'custom' }>)
   return mapped;
 }
 
-/** Convert raw pi SDK AgentMessage objects to PimoteAgentMessage format. */
 /**
  * Map a message array, omitting the session's leading system message (the full
  * base prompt — pure noise in a chat UI). Later system messages are pi 0.87+

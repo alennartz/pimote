@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ListWorkspacesCommand, SearchLauncherCommand, TaskIndexRequest, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
 
 export type CatalogRead = ListWorkspacesCommand | SearchLauncherCommand | { type: 'task_workspace'; request: TaskIndexRequest };
@@ -34,6 +35,25 @@ export function normalizeWindow({ offset, limit }: { offset?: number; limit?: nu
     offset: typeof offset === 'number' && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0,
     limit: typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(maxSize, Math.trunc(limit))) : 100,
   };
+}
+
+export function workspacePage<T>(ordered: ReadonlyArray<T>, pathOf: (item: T) => string, { offset, limit }: { offset: number; limit: number }, prefixToken: string) {
+  let hash = createHash('sha256');
+  const append = (start: number, end: number) => {
+    for (let i = start; i < Math.min(end, ordered.length); i++) {
+      hash.update(JSON.stringify(pathOf(ordered[i])));
+    }
+  };
+  if (offset > 0) {
+    append(0, offset);
+    if (offset > ordered.length || hash.copy().digest('hex') !== prefixToken) {
+      offset = 0;
+      hash = createHash('sha256');
+    }
+  }
+  const rows = ordered.slice(offset, offset + limit);
+  append(offset, offset + rows.length);
+  return { rows, window: { offset, prefixToken: hash.digest('hex') } };
 }
 
 export const pathRank = 1;

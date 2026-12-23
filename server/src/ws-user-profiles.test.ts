@@ -23,7 +23,7 @@ import type { SessionRecords } from './session-records.js';
 import { PushNotificationService } from './push-notification.js';
 import { FilePushSubscriptionStore } from './push-infrastructure.js';
 
-// --- Harness (mirrors ws-handler.test.ts's handler/registry pair construction) ---
+// Harness (mirrors ws-handler.test.ts's handler/registry pair construction)
 
 interface UserSessionsTestEvent {
   type: 'user_sessions_changed';
@@ -339,8 +339,6 @@ function makeDownloads(): DownloadManagerShape {
   };
 }
 type DownloadManagerShape = ReturnType<typeof makeDownloads>;
-
-// --- Shared state ---
 
 let tempDir: string;
 

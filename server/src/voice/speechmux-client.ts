@@ -60,10 +60,6 @@ export interface SpeechmuxClientFactoryOptions {
  *  inject a fake factory that returns an in-memory SpeechmuxClient. */
 export type SpeechmuxClientFactory = (opts: SpeechmuxClientFactoryOptions) => Promise<SpeechmuxClient>;
 
-// ---------------------------------------------------------------------------
-// Default `ws`-backed implementation.
-// ---------------------------------------------------------------------------
-
 /**
  * Default `SpeechmuxClient` factory backed by the `ws` package. Opens a
  * WebSocket to `wsUrl` and routes incoming JSON text frames to registered
@@ -88,16 +84,13 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
     const ws = new WsCtor(wsUrl);
     const listeners = new Set<(frame: IncomingFrame) => void>();
     const disconnectListeners = new Set<() => void>();
-    // Buffer frames that arrive after `hello` but before the caller has had a
-    // chance to attach an `onFrame` listener. Drained on the first attach.
     const pending: Array<IncomingFrame> = [];
     let closed = false;
     let opened = false;
     let disconnectNotified = false;
 
     // Install the message handler before resolving so frames sent between
-    // open and the caller's onFrame attach are buffered instead of dropped.
-    // See review finding 5 (speechmux-client race).
+    // open and the caller's first onFrame attach are buffered instead of dropped.
     ws.on('message', (raw: Buffer | ArrayBuffer | Array<Buffer>, isBinary: boolean) => {
       if (isBinary) {
         return;

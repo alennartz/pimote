@@ -23,11 +23,6 @@ describe('CommandStore', () => {
   });
 
   describe('setCommands / getCommands', () => {
-    it('stores and retrieves commands for a session', () => {
-      store.setCommands('session-1', sampleCommands);
-      expect(store.getCommands('session-1')).toEqual(sampleCommands);
-    });
-
     it('keeps commands separate per session', () => {
       const otherCommands: Array<CommandInfo> = [{ name: 'test', description: 'Run tests', hasArgCompletions: false }];
 

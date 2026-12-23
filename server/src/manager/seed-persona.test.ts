@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { seedPersonaWorkspace, MEMORY_STUB } from './seed.js';
+import { seedPersonaWorkspace } from './seed.js';
+import { MEMORY_STUB } from '../workspace-seeding.js';
 import { parsePersonaFrontMatter } from '../workspace-model/marker.js';
 
 let tempDir: string;

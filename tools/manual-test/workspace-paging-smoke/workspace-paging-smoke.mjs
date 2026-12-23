@@ -68,7 +68,7 @@ async function inBatches(items, size, fn) {
   }
 }
 
-// ------------------------------------------------------------ coverage pass
+// coverage pass
 
 /**
  * Scroll the virtualized workspace list from the current position to the bottom
@@ -172,8 +172,6 @@ async function pageDiag() {
   return `sockets=${JSON.stringify(sockets)} rows=${rows} list_workspaces=${JSON.stringify(sends)} console=[${await pageConsole(8)}]`;
 }
 
-// -------------------------------------------------------------------- main
-
 async function main() {
   console.log('[fp-smoke] workspace paging / search / delta smoke');
   const sandboxHome = await mkdtemp(join(tmpdir(), 'workspace-paging-smoke-'));
@@ -191,7 +189,7 @@ async function main() {
   const solarPersona = join(rootA, 'solar-persona');
   const pagerNew = join(rootA, 'pager-new');
 
-  // --- Fixture tree: three real anchor repos, one persona, N filler code
+  // Fixture tree: three real anchor repos, one persona, N filler code
   //     workspaces (a bare .git dir is enough for code classification).
   log('fabricating fixture tree…');
   await gitInit(alphaAnchor, 'main');
@@ -201,7 +199,7 @@ async function main() {
   const fillerNumbers = Array.from({ length: N_FILLERS }, (_, i) => i + 1);
   await inBatches(fillerNumbers, 24, (n) => mkdir(join(pager(n), '.git'), { recursive: true }));
 
-  // --- Fabricated sessions: controlled timestamps pin recency ordering.
+  // Fabricated sessions: controlled timestamps pin recency ordering.
   const archId = await seedSession(sessionsRoot, archAnchor, 'archived drill log', 'answer', { at: at(10) });
   const subId = await seedSession(sessionsRoot, midAnchor, 'submarine repair log', 'answer', { at: at(60) });
   const gardenId = await seedSession(sessionsRoot, midAnchor, 'gardening tips', 'answer', { at: at(240) });
@@ -239,9 +237,7 @@ async function main() {
     await probeA.open();
     await probeB.open();
 
-    // ============================================================
     section('W — window continuity over the full set');
-    // ============================================================
     const complete = await probeA.listWorkspaces({ limit: 3 });
     const totalRows = complete.data.total;
     assert(totalRows === N_FILLERS + 4, `complete listing carries every row (${totalRows} = fillers + 3 anchors + persona)`);
@@ -251,9 +247,7 @@ async function main() {
     assert(complete.data.more === false, 'more flips false exactly at the end of the order');
     assert(complete.windowCount >= 80, `deep pagination exercised (${complete.windowCount} windows)`);
 
-    // ============================================================
     section('W — pin contract (adoption, ownership, clamp, repin)');
-    // ============================================================
     const win = await probeA.send({ type: 'list_workspaces', offset: 0, limit: 5, repin: true });
     const tokenA = win.data.orderToken;
     const cont = await probeA.send({ type: 'list_workspaces', offset: 5, limit: 5, orderToken: tokenA });
@@ -273,9 +267,7 @@ async function main() {
     await probeA.send({ type: 'update_workspace', workspacePath: pager(N_FILLERS), favorite: false });
     assert(repinned.data.workspaces.length === 5 && repinned.data.more === true, 'windowed repin keeps serving slices of the fresh order');
 
-    // ============================================================
     section('W — curation at query time, pin order unchanged');
-    // ============================================================
     const scanA = await probeA.listWorkspaces({ limit: 25 });
     const idxA = scanA.windowPaths.indexOf(pager(7));
     await probeA.send({ type: 'update_workspace', workspacePath: pager(7), addTags: ['pinned-edit'] });
@@ -285,9 +277,7 @@ async function main() {
     assert(row7?.tags?.includes('pinned-edit') && row7?.userTags?.includes('pinned-edit'), 'edited row data resolves fresh at query time');
     assert(scanB.windowPaths.indexOf(pager(7)) === idxA, 'edited row keeps its pinned position');
 
-    // ============================================================
     section('W — two-tier search semantics (server-authoritative)');
-    // ============================================================
     const qSub = await probeA.listWorkspaces({ limit: 3, query: 'submarine' });
     assert(qSub.data.total === 1 && qSub.data.workspaces[0]?.path === midAnchor, 'session firstMessage tier matches one workspace');
     assert(JSON.stringify(qSub.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([subId]), 'session tier returns exactly the matched session ids');
@@ -321,9 +311,7 @@ async function main() {
     assert(qDeep.data.total === 1 && qDeep.data.workspaces[0]?.path === pager(SCUBA_COUNT), 'rows outside every fetched window can match (full-set filtering)');
     assert((qDeep.data.workspaces[0]?.matchedSessionIds ?? []).length === 1, 'deep match carries its matched session id');
 
-    // ============================================================
     section('W — archive filter × rows and totals');
-    // ============================================================
     await probeA.send({ type: 'update_workspace', workspacePath: archAnchor, archived: true });
     await probeA.send({ type: 'update_workspace', workspacePath: pager(141), archived: true });
     const activeRows = await probeA.listWorkspaces({ limit: 50 });
@@ -342,9 +330,7 @@ async function main() {
     );
     assert(JSON.stringify(qArchOn.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([archId]), 'archived match carries its session id');
 
-    // ============================================================
     section('W — file_put → AGENTS.md delta targeting');
-    // ============================================================
     // AGENTS.md edits re-walk discovery before the delta can resolve its row
     // (classification can change), so deltas can take seconds on a large
     // fixture — the waits below are generous.
@@ -360,9 +346,7 @@ async function main() {
     await wait(5000);
     assert(probeB.eventsSince(tGlobal, 'workspaces_changed').length === 0, 'global-instructions edit triggers no workspace delta');
 
-    // ============================================================
     section('W — discovery-added workspace via workspaces_changed delta');
-    // ============================================================
     await mkdir(join(pagerNew, '.git'), { recursive: true });
     let discovered = null;
     for (let i = 0; i < 16 && !discovered; i++) {
@@ -373,9 +357,7 @@ async function main() {
     }
     soft(Boolean(discovered), 'new on-disk repo surfaces through a workspaces_changed delta (TTL refresh)', 'discovery refresh did not fire within ~45s');
 
-    // ============================================================
     section('B — dashboard load + socket instrumentation');
-    // ============================================================
     await browser(['close'], { allowFailure: true });
     await browser(['set', 'viewport', '1280', '900']);
     await browser(['open', `http://127.0.0.1:${port}/`]);
@@ -384,9 +366,7 @@ async function main() {
     assert(await dashboardReady(), 'Home renders the search field and primary workspace rows');
     await browser(['screenshot', join(shotsDir, '01-dashboard.png')], { allowFailure: true });
 
-    // ============================================================
     section('B — lazy session loading (rendered rows only)');
-    // ============================================================
     await markSent();
     await wait(3000);
     const trickle = await sinceMark('m.type === "list_sessions"');
@@ -401,9 +381,7 @@ async function main() {
     assert(stepReqs.length <= freshRows.length + 4, `session lists follow rendered rows (${stepReqs.length} requests / ${freshRows.length} new rows)`);
     assert(freshRows.length === 0 || stepReqs.length >= 1, 'newly rendered rows request their session lists');
 
-    // ============================================================
     section('B — two-tier search in the UI (authoritative, debounced)');
-    // ============================================================
     await browser(['press', '/']);
     assert(await evalBrowser(`document.activeElement.matches('${SEARCH_INPUT}')`), '/ focuses Home search');
     await fillSelector(SEARCH_INPUT, 'pager-2');
@@ -448,9 +426,7 @@ async function main() {
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
 
-    // ============================================================
     section('B — archive toggle × session lists (no fan-out)');
-    // ============================================================
     await workspaceScrollTop();
     const everLoaded = new Set(await loadedSessionPaths());
     const coldCandidates = [pager(55), pager(60), pager(65), pager(70), pager(75), pager(80), pager(85), pager(90), pager(95), pager(98)];
@@ -501,9 +477,7 @@ async function main() {
     await wait(1000);
     assert((await rowRenderedNow(archAnchor)) === false, 'hide-archived removes the archived row again');
 
-    // ============================================================
     section('B — deep-scroll window continuity (virtualized)');
-    // ============================================================
     await fillSelector(SEARCH_INPUT, '');
     await wait(600);
     await workspaceScrollTop();
@@ -517,9 +491,7 @@ async function main() {
     assert(unexpected1.length === 0, `no phantom rows while scrolling (unexpected ${unexpected1.length}: ${unexpected1.slice(0, 4).join(', ')})`);
     await browser(['screenshot', join(shotsDir, '03-deep-scroll.png')], { allowFailure: true });
 
-    // ============================================================
     section('B — curation edits mid-scroll keep window continuity');
-    // ============================================================
     await workspaceScrollTop();
     const preEditSeen = await scrollUntil(0.45);
     await probeA.send({ type: 'update_workspace', workspacePath: pager(30), favorite: true });
@@ -552,9 +524,7 @@ async function main() {
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
 
-    // ============================================================
     section('B — mid-scroll shrink under an active query');
-    // ============================================================
     await fillSelector(SEARCH_INPUT, 'pager-1');
     await wait(1500);
     const qPre = await scrollUntil(0.45);
@@ -573,9 +543,7 @@ async function main() {
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
 
-    // ============================================================
     section('B — session-delete shrink mid-scan (session-tier query)');
-    // ============================================================
     await fillSelector(SEARCH_INPUT, 'scuba');
     await wait(1500);
     await probeA.send({ type: 'delete_session', workspacePath: pager(5), sessionId: scubaIds.get(pager(5)) });
@@ -597,9 +565,7 @@ async function main() {
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
 
-    // ============================================================
     section('B — workspace creation followed by explicit refresh (repin)');
-    // ============================================================
     await markSent();
     await browser(['click', 'button[aria-label="New"]']);
     await browser(['find', 'role', 'menuitem', 'click', '--name', 'Create workspace']);
@@ -629,9 +595,7 @@ async function main() {
     const dupState = await workspaceScrollStep(0);
     assert(new Set(dupState?.paths ?? []).size === (dupState?.paths ?? []).length, 'refreshed cache renders no duplicate rows');
 
-    // ============================================================
     section('B — reconnect cache-replace (no phantom rows)');
-    // ============================================================
     const hubPath = join(rootA, 'hub-phantom');
     await closeSessionToDashboard(); // in case a restored session reclaimed the view
     await installSocketProbe(); // idempotent; fresh after any page reload
@@ -664,9 +628,7 @@ async function main() {
     assert((await starOnRow(pager(70))) === true, `a change made while disconnected heals on reconnect (cache-replace) (${await pageDiag()})`);
     await browser(['screenshot', join(shotsDir, '05-reconnect.png')], { allowFailure: true });
 
-    // ============================================================
     section('B — delta-arrived rows appear and are findable');
-    // ============================================================
     const newborn = join(rootA, 'newborn-repo');
     await closeSessionToDashboard();
     await probeA.send({ type: 'create_workspace', root: rootA, name: 'newborn-repo' });

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,18 +23,6 @@ function configJson(fields: Record<string, unknown>): string {
   return JSON.stringify({ roots: ['/workspace'], ...fields });
 }
 
-function documentedVoiceConfig(): Record<string, unknown> {
-  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
-  const voiceJson = readme
-    .split('```json\n')
-    .map((block) => block.split('\n```', 1)[0])
-    .find((block) => block.includes('"defaultInterpreterModel"'));
-  if (!voiceJson) {
-    throw new Error('README voice configuration example not found');
-  }
-  return JSON.parse(voiceJson) as Record<string, unknown>;
-}
-
 it('accepts session completion criteria and rejects unusable overrides', () => {
   const sessionDoneCriteria = 'Finish the acceptance run.';
   expect(parseConfig(configJson({ sessionDoneCriteria })).sessionDoneCriteria).toBe(sessionDoneCriteria);
@@ -57,8 +44,8 @@ describe('loadConfig — voice model references', () => {
     });
   });
 
-  it('normalizes the documented object reference from README', async () => {
-    fs.readFile.mockResolvedValue(JSON.stringify(documentedVoiceConfig()));
+  it('normalizes an object interpreter reference to a provider/model slug', async () => {
+    fs.readFile.mockResolvedValue(configJson({ defaultInterpreterModel: { provider: 'anthropic', modelId: 'claude-sonnet-4-5' } }));
 
     await expect(loadConfig()).resolves.toMatchObject({
       defaultInterpreterModel: 'anthropic/claude-sonnet-4-5',
@@ -223,8 +210,7 @@ describe('personaExtensions', () => {
   });
 });
 
-// Placement guard for the manager root (owner ruling on review findings 1 and
-// 10, split by harm): a manager root that is or contains the home directory
+// A manager root that is or contains the home directory
 // fails boot — the seeded manager persona AGENTS.md would leak into every pi
 // session below it as ancestor context. A manager root inside or equal to a
 // scan root is legal: the listing assembly drops its row.

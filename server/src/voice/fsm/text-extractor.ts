@@ -84,8 +84,6 @@ export class TextExtractor {
     return this.phase === 'errored';
   }
 
-  // -------------------------------------------------------------------------
-
   private advance(): void {
     if (this.phase === 'pre_string') {
       this.advancePreString();

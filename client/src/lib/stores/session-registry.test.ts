@@ -10,10 +10,15 @@ import {
   closeSession,
   replaceSessionWithFresh,
   MAX_TOOL_PARTIAL_CHARS,
+  MAX_BASH_LIVE_OUTPUT_BYTES,
 } from './session-registry.svelte.js';
 import { connection } from './connection.svelte.js';
 import { commandStore } from './command-store.svelte.js';
 import { editorTextRequest } from './input-bar.svelte.js';
+import { createFakeWebSocket } from '../../test/fake-websocket.js';
+
+const FakeWebSocket = createFakeWebSocket();
+type FakeWebSocket = InstanceType<typeof FakeWebSocket>;
 
 function makeSessionEvent(type: string, sessionId: string, extra: Record<string, any> = {}): PimoteEvent {
   return { type, sessionId, cursor: 0, ...extra } as any;
@@ -52,9 +57,6 @@ describe('SessionRegistry', () => {
     registry = new SessionRegistry();
   });
 
-  // --------------------------------------------------------------------------
-  // Session Lifecycle
-  // --------------------------------------------------------------------------
   describe('Session Lifecycle', () => {
     it('addSession() creates an entry with correct initial state', () => {
       registry.addSession('s1', '/home/user/projects/myapp', 'myapp');
@@ -121,9 +123,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Viewed Session
-  // --------------------------------------------------------------------------
   describe('Viewed Session', () => {
     it('viewed returns null when no session is viewed', () => {
       expect(registry.viewed).toBeNull();
@@ -134,12 +133,6 @@ describe('SessionRegistry', () => {
       registry.addSession('s2', '/path/b', 'b');
       registry.switchTo('s2');
       expect(registry.viewed).toBe(registry.sessions['s2']);
-    });
-
-    it('switchTo() updates viewedSessionId', () => {
-      registry.addSession('s1', '/path', 'proj');
-      registry.switchTo('s1');
-      expect(registry.viewedSessionId).toBe('s1');
     });
 
     it('agent_settled with aborted does not mark a background session as needing attention', () => {
@@ -196,9 +189,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // View Navigation (registry→URL sync; see lib/nav.ts and session-route.ts)
-  // --------------------------------------------------------------------------
   describe('View Navigation', () => {
     it('switchTo() marks the URL navigation in flight until the route observes it', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -269,9 +259,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Active Sessions
-  // --------------------------------------------------------------------------
   describe('Active Sessions', () => {
     it('activeSessions returns empty array when no sessions exist', () => {
       expect(registry.activeSessions).toEqual([]);
@@ -287,9 +274,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Session Meta
-  // --------------------------------------------------------------------------
   describe('Session Meta', () => {
     it('updateMeta() propagates git branch to sessions in the same workspace only', () => {
       registry.addSession('s1', '/repo/app', 'app');
@@ -385,9 +369,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Event Routing — Streaming State
-  // --------------------------------------------------------------------------
   describe('Event Routing — Streaming State', () => {
     it('starts working on agent_start and stays working until agent_settled', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -526,9 +507,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Event Routing — Messages
-  // --------------------------------------------------------------------------
   describe('Event Routing — Messages', () => {
     it('custom_entry appends a display-only custom message with a matching key', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -683,9 +661,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Event Routing — Tool Calls
-  // --------------------------------------------------------------------------
   describe('Event Routing — Tool Calls', () => {
     it('tool_execution_start adds entry to toolExecutions', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -882,9 +857,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Event Routing — Compaction
-  // --------------------------------------------------------------------------
   describe('Event Routing — Compaction', () => {
     it('auto_compaction_start sets isCompacting to true', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -934,9 +906,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Event Routing — Tree Navigation
-  // --------------------------------------------------------------------------
   describe('Event Routing — Tree Navigation', () => {
     it('tree_navigation_start marks the session navigating and summarizing', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -954,9 +923,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Event Routing — Reconnect
-  // --------------------------------------------------------------------------
   describe('Event Routing — Reconnect', () => {
     it('buffered_events processes each sub-event through handleEvent', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -1188,9 +1154,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Needs Attention
-  // --------------------------------------------------------------------------
   describe('Needs Attention', () => {
     it('agent_end with willRetry does NOT set needsAttention on a non-viewed session', () => {
       registry.addSession('s1', '/path/a', 'a');
@@ -1223,9 +1186,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // First Message Tracking
-  // --------------------------------------------------------------------------
   describe('First Message Tracking', () => {
     it('captures the first user message and keeps it after later messages', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -1237,9 +1197,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Session Conflict
-  // --------------------------------------------------------------------------
   describe('replaceSessionWithFresh', () => {
     afterEach(() => {
       vi.restoreAllMocks();
@@ -1339,9 +1296,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Session Removal
-  // --------------------------------------------------------------------------
   describe('Session Removal', () => {
     it('removing the viewed session switches to a remaining session', () => {
       registry.addSession('s1', '/path/a', 'a');
@@ -1354,9 +1308,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Pending Steering Messages
-  // --------------------------------------------------------------------------
   describe('Pending Steering Messages', () => {
     it('pendingSteeringMessages initializes as empty array', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -1451,13 +1402,6 @@ describe('SessionRegistry', () => {
       expect(session.pendingSteeringMessages).toEqual(['same text']);
     });
 
-    it('optimistic add: pushing to pendingSteeringMessages tracks the message', () => {
-      registry.addSession('s1', '/path', 'proj');
-      const session = registry.sessions['s1'];
-      session.pendingSteeringMessages.push('fix the bug');
-      expect(session.pendingSteeringMessages).toEqual(['fix the bug']);
-    });
-
     it('reconciliation: non-matching user message does not remove pending entries', () => {
       registry.addSession('s1', '/path', 'proj');
       const session = registry.sessions['s1'];
@@ -1525,7 +1469,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
   // Optimistic user message convergence (multi-observer)
   //
   // The composer appends the sent text before the server round-trip
@@ -1533,7 +1476,6 @@ describe('SessionRegistry', () => {
   // started prompt's user echo with that id; the composer drops the entry
   // when the prompt will not echo it. These tests pin whether each client
   // converges to the server-authoritative transcript order.
-  // --------------------------------------------------------------------------
   describe('Optimistic user message convergence (multi-observer)', () => {
     function textsOf(sessionId: string): Array<string> {
       const session = registry.sessions[sessionId];
@@ -1941,9 +1883,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // File downloads
-  // --------------------------------------------------------------------------
   describe('File downloads', () => {
     const offered = {
       id: 'opaque-1',
@@ -1989,9 +1928,6 @@ describe('SessionRegistry', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Native bash executions
-  // --------------------------------------------------------------------------
   describe('Native bash executions', () => {
     it('starts a transient execution with running state and caller correlation ID', () => {
       registry.addSession('s1', '/path', 'proj');
@@ -2020,6 +1956,16 @@ describe('SessionRegistry', () => {
       registry.updateBash('s1', { id: 'bash-1', delta: String.raw`\n` });
 
       expect(registry.sessions['s1'].bashExecutions['bash-1'].output).toBe(String.raw`hello\n`);
+    });
+
+    it('does not split a Unicode character at the live bash output limit', () => {
+      registry.addSession('s1', '/path', 'proj');
+      registry.startBash('s1', { id: 'bash-1', command: 'printf hello', excludeFromContext: false });
+      const prefix = 'a'.repeat(MAX_BASH_LIVE_OUTPUT_BYTES - 7);
+      registry.updateBash('s1', { id: 'bash-1', delta: prefix });
+      registry.updateBash('s1', { id: 'bash-1', delta: '😀😀' });
+
+      expect(registry.sessions['s1'].bashExecutions['bash-1']).toMatchObject({ output: `${prefix}😀`, outputTruncated: true });
     });
 
     it('applies an id-less update to the sole running bash and drops ambiguous updates', () => {
@@ -2786,28 +2732,11 @@ describe('reconnect restore cleanup', () => {
   });
 });
 
-describe('session_commands_changed', () => {
-  it('replaces the cached commands after a resource reload', () => {
-    const sessionId = 'commands-refresh';
-    const commands = [{ name: 'skill:fresh-skill', description: 'Fresh skill', hasArgCompletions: false }];
-    commandStore.setCommands(sessionId, [{ name: 'skill:old-skill', description: 'Old skill', hasArgCompletions: false }]);
-
-    for (const listener of (connection as any).listeners) {
-      listener({ type: 'session_commands_changed', sessionId, commands });
-    }
-
-    expect(commandStore.getCommands(sessionId)).toEqual(commands);
-    commandStore.removeSession(sessionId);
-  });
-});
-
-// --- Notification intent routing -------------------------------------------
-
-describe('session_opened lifecycle push', () => {
-  const workspace = {
-    path: '/repos/target',
-    name: 'target',
-    nature: 'code' as const,
+function sessionWorkspace(path: string): WorkspaceInfo {
+  return {
+    path,
+    name: path.split('/').at(-1)!,
+    nature: 'code',
     shortcutCount: 0,
     favorite: false,
     archived: false,
@@ -2816,11 +2745,53 @@ describe('session_opened lifecycle push', () => {
     activeSessionCount: 1,
     externalProcessCount: 0,
   };
-  const emit = (sessionId = 'opened-target') => {
-    for (const listener of (connection as any).listeners) {
-      listener({ type: 'session_opened', sessionId, workspace });
-    }
-  };
+}
+
+function emitSessionOpened(socket: FakeWebSocket, sessionId: string, workspace: WorkspaceInfo): void {
+  socket.receive({ type: 'session_opened', sessionId, workspace });
+}
+
+let eventSocket: FakeWebSocket | undefined;
+
+function connectEventSocket(): FakeWebSocket {
+  vi.stubGlobal('WebSocket', FakeWebSocket);
+  vi.stubGlobal('location', { protocol: 'http:', host: 'localhost', href: 'http://localhost/' });
+  vi.stubGlobal('navigator', {});
+  connection.connect();
+  eventSocket = FakeWebSocket.instances.at(-1)!;
+  eventSocket.readyState = FakeWebSocket.OPEN;
+  eventSocket.onopen!();
+  return eventSocket;
+}
+
+afterEach(() => {
+  if (eventSocket) {
+    connection.disconnect();
+    eventSocket.readyState = FakeWebSocket.CLOSED;
+    eventSocket.onclose?.();
+    eventSocket = undefined;
+    FakeWebSocket.instances.length = 0;
+    vi.unstubAllGlobals();
+  }
+});
+
+describe('session_commands_changed', () => {
+  it('replaces the cached commands after a resource reload', () => {
+    const sessionId = 'commands-refresh';
+    const commands = [{ name: 'skill:fresh-skill', description: 'Fresh skill', hasArgCompletions: false }];
+    commandStore.setCommands(sessionId, [{ name: 'skill:old-skill', description: 'Old skill', hasArgCompletions: false }]);
+
+    connectEventSocket().receive({ type: 'session_commands_changed', sessionId, commands });
+
+    expect(commandStore.getCommands(sessionId)).toEqual(commands);
+    commandStore.removeSession(sessionId);
+  });
+});
+
+// Notification intent routing
+
+describe('session_opened lifecycle push', () => {
+  const workspace = sessionWorkspace('/repos/target');
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -2831,6 +2802,7 @@ describe('session_opened lifecycle push', () => {
   });
 
   it('keeps a conflict banner sent after the response-owned initial snapshot', async () => {
+    const socket = connectEventSocket();
     let resolveState!: (value: any) => void;
     let resolveMessages!: (value: any) => void;
     const stateSnapshot = new Promise<PimoteResponse>((resolve) => {
@@ -2871,13 +2843,11 @@ describe('session_opened lifecycle push', () => {
     expect(send.mock.calls.some(([cmd]) => cmd.type === 'get_state')).toBe(true);
     expect(send.mock.calls.some(([cmd]) => cmd.type === 'get_messages')).toBe(true);
 
-    for (const listener of (connection as any).listeners) {
-      listener({
-        type: 'session_conflict',
-        sessionId: 'response-conflict',
-        processes: [{ pid: 1234, command: 'pi' }],
-      });
-    }
+    socket.receive({
+      type: 'session_conflict',
+      sessionId: 'response-conflict',
+      processes: [{ pid: 1234, command: 'pi' }],
+    });
 
     resolveState({
       id: 'state',
@@ -2894,6 +2864,7 @@ describe('session_opened lifecycle push', () => {
   });
 
   it('attaches once without navigating or consuming a placeholder', async () => {
+    const socket = connectEventSocket();
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
         return { id: 'open', success: true, data: { sessionId: 'opened-target', workspacePath: '/repos/target' } };
@@ -2902,8 +2873,8 @@ describe('session_opened lifecycle push', () => {
     });
     sessionRegistry.addSession('pending-placeholder', '/repos/new', 'new');
     sessionRegistry.switchTo('pending-placeholder');
-    emit();
-    emit();
+    emitSessionOpened(socket, 'opened-target', workspace);
+    emitSessionOpened(socket, 'opened-target', workspace);
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -2913,14 +2884,16 @@ describe('session_opened lifecycle push', () => {
     expect(send.mock.calls.some(([cmd]) => cmd.type === 'view_session')).toBe(false);
   });
 
-  it('keeps drafts and transcripts for an already attached target', () => {
-    sessionRegistry.addSession('opened-target', '/repos/target', 'target');
+  it('keeps drafts and transcripts for an already attached target', async () => {
+    const socket = connectEventSocket();
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({ id: 'response', success: command.type === 'open_session' }));
+    expect(await openExistingSession('opened-target', workspace.path, { switchTo: false })).toBe(true);
     const target = sessionRegistry.sessions['opened-target'];
     target.draftText = 'unsent';
     target.messages = [makeUserMessage('history')];
-    connection.addSubscribedSession('opened-target', '/repos/target');
-    const send = vi.spyOn(connection, 'send');
-    emit();
+    send.mockClear();
+
+    emitSessionOpened(socket, 'opened-target', workspace);
     expect(send).not.toHaveBeenCalled();
     expect(target.draftText).toBe('unsent');
     expect(target.messages).toEqual([makeUserMessage('history')]);
@@ -3037,6 +3010,7 @@ describe('parallel new sessions', () => {
   });
 
   it('attaches a same-workspace manager push before a slow local open settles', async () => {
+    const socket = connectEventSocket();
     let resolveLocal!: (value: any) => void;
     let openCalls = 0;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
@@ -3052,24 +3026,7 @@ describe('parallel new sessions', () => {
       return { id: cmd.id ?? 'resource', success: false };
     });
     const local = openNewSession('/repos/target');
-    for (const listener of (connection as any).listeners) {
-      listener({
-        type: 'session_opened',
-        sessionId: 'manager-target',
-        workspace: {
-          path: '/repos/target',
-          name: 'target',
-          nature: 'code',
-          shortcutCount: 0,
-          favorite: false,
-          archived: false,
-          tags: [],
-          missing: false,
-          activeSessionCount: 1,
-          externalProcessCount: 0,
-        },
-      });
-    }
+    emitSessionOpened(socket, 'manager-target', sessionWorkspace('/repos/target'));
     expect(openCalls).toBe(2);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'manager-target' }));
     resolveLocal({ id: 'local-open', success: true, data: { sessionId: 'parallel-local', workspacePath: '/repos/target' } });
@@ -3260,6 +3217,8 @@ describe('parallel new sessions', () => {
   });
 
   it('closes a real session after a cancelled placeholder resolves late', async () => {
+    const socket = connectEventSocket();
+    const workspace = sessionWorkspace('/repos/late');
     let resolveOpen!: (value: any) => void;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
@@ -3275,49 +3234,13 @@ describe('parallel new sessions', () => {
     resolveOpen({ id: 'late-open', success: true, data: { sessionId: 'late-1', workspacePath: '/repos/late' } });
     await expect(opening).resolves.toMatchObject({ success: false, error: 'session_open_cancelled' });
     expect(sessionRegistry.sessions['late-1']).toBeUndefined();
-    for (const listener of (connection as any).listeners) {
-      listener({
-        type: 'session_opened',
-        sessionId: 'late-1',
-        workspace: {
-          path: '/repos/late',
-          name: 'late',
-          nature: 'code',
-          shortcutCount: 0,
-          favorite: false,
-          archived: false,
-          tags: [],
-          missing: false,
-          activeSessionCount: 1,
-          externalProcessCount: 0,
-        },
-      });
-    }
+    emitSessionOpened(socket, 'late-1', workspace);
     expect(sessionRegistry.sessions['late-1']).toBeUndefined();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'close_session', sessionId: 'late-1' }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'close_session', sessionId: placeholder }));
 
-    for (const listener of (connection as any).listeners) {
-      listener({ type: 'session_closed', sessionId: 'late-1' });
-    }
-    for (const listener of (connection as any).listeners) {
-      listener({
-        type: 'session_opened',
-        sessionId: 'late-1',
-        workspace: {
-          path: '/repos/late',
-          name: 'late',
-          nature: 'code',
-          shortcutCount: 0,
-          favorite: false,
-          archived: false,
-          tags: [],
-          missing: false,
-          activeSessionCount: 1,
-          externalProcessCount: 0,
-        },
-      });
-    }
+    socket.receive({ type: 'session_closed', sessionId: 'late-1' });
+    emitSessionOpened(socket, 'late-1', workspace);
     expect(sessionRegistry.sessions['late-1']).toBeDefined();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'late-1' }));
     resolveOpen({ id: 'legitimate-open', success: true, data: { sessionId: 'late-1', workspacePath: '/repos/late' } });
@@ -3361,7 +3284,7 @@ describe('openExistingSession (deep link without a workspace path)', () => {
   });
 });
 
-// --- Restored sessions keep their workspace row --------------------------------
+// Restored sessions keep their workspace row
 //
 // open_session on an existing session answers with the session's workspace row;
 // the client binds it so the chip glyph keeps the workspace's nature and hub
@@ -3410,7 +3333,7 @@ describe('openExistingSession (workspace binding)', () => {
   });
 });
 
-// --- Reconnect restore keeps its workspace row --------------------------------
+// Reconnect restore keeps its workspace row
 //
 // After a restart the connection store's restore loop owns the open_session
 // calls; it delivers each response through connection.onSessionRestored. The
@@ -3450,7 +3373,7 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
   });
 });
 
-// --- Restore rejected with session_not_found --------------------------------
+// Restore rejected with session_not_found
 //
 // A session the server no longer knows (never persisted, pruned idle slot)
 // must be deleted locally on every path that surfaces the rejection: the
@@ -3529,36 +3452,6 @@ describe('session_not_found cleanup', () => {
   });
 });
 
-// routeNotificationIntent uses the module-level connection singleton, so it
-// needs the same global stubs as connection.svelte.test.ts before connect()
-// can run.
-
-class FakeWebSocket {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-
-  readyState = FakeWebSocket.CONNECTING;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  sent: Array<string> = [];
-
-  static instances: Array<FakeWebSocket> = [];
-
-  constructor(public url: string) {
-    FakeWebSocket.instances.push(this);
-  }
-  send(data: string): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.readyState = FakeWebSocket.CLOSING;
-  }
-}
-
 describe('reconnect restore attachment cache', () => {
   const sessionIds = [
     'cache-hydrated',
@@ -3571,18 +3464,7 @@ describe('reconnect restore attachment cache', () => {
     'review-remote-old',
     'review-remote-new',
   ];
-  const workspace = {
-    path: '/repos/cache',
-    name: 'cache',
-    nature: 'code' as const,
-    shortcutCount: 0,
-    favorite: false,
-    archived: false,
-    tags: [],
-    missing: false,
-    activeSessionCount: 1,
-    externalProcessCount: 0,
-  };
+  const workspace = sessionWorkspace('/repos/cache');
   const flush = () =>
     new Promise((resolve) => {
       setTimeout(resolve, 0);
@@ -3602,7 +3484,7 @@ describe('reconnect restore attachment cache', () => {
     ws.onmessage!({ data: JSON.stringify({ id: open.id, ...response }) });
   };
   const emitOpened = (ws: FakeWebSocket, sessionId: string): void => {
-    ws.onmessage!({ data: JSON.stringify({ type: 'session_opened', sessionId, workspace }) });
+    emitSessionOpened(ws, sessionId, workspace);
   };
 
   beforeEach(() => {
@@ -3846,7 +3728,7 @@ describe('routeNotificationIntent', () => {
   });
 });
 
-// --- Cold boot from a notification click -----------------------------------
+// Cold boot from a notification click
 // The service worker opens /?sessionId=..&workspacePath=.. with no window clients
 // around; +layout turns that into pendingAdopt before connect(). Pinned here:
 // the intent must be consumed on the first successful open and routed to the

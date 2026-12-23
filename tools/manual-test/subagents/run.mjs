@@ -25,9 +25,7 @@ const FAUX_EXTENSION = join(HERE, 'faux-model.js');
 const WAIT_MS = Number(process.env.SMOKE_TIMEOUT_MS ?? 30_000);
 const QUIET_MS = 800;
 
-// ---------------------------------------------------------------------------
 // Preconditions
-// ---------------------------------------------------------------------------
 
 function preconditionFailure(message) {
   console.error(`[subagents-smoke] ${message}`);
@@ -62,9 +60,7 @@ function checkPreconditions() {
   return { myPiPath: root, subagentsExtension: extension };
 }
 
-// ---------------------------------------------------------------------------
 // Small utilities
-// ---------------------------------------------------------------------------
 
 const sleep = (ms) =>
   new Promise((resolve) => {
@@ -129,9 +125,7 @@ function firstDifference(left, right, path = '$') {
   return { path, left, right };
 }
 
-// ---------------------------------------------------------------------------
 // Presentation patches (same contract as client/src/lib/presentation-patch.ts)
-// ---------------------------------------------------------------------------
 
 function writePath(root, path, write) {
   const [key, ...rest] = path;
@@ -174,9 +168,7 @@ function nextPresentation(current, update) {
   return value ?? null;
 }
 
-// ---------------------------------------------------------------------------
 // Transcript: a minimal client model of one session surface
-// ---------------------------------------------------------------------------
 
 class Transcript {
   constructor() {
@@ -373,9 +365,7 @@ function allCards(entries) {
   return entries.flatMap((entry) => (entry.card ? [entry.card] : (entry.cards ?? [])));
 }
 
-// ---------------------------------------------------------------------------
 // WebSocket client
-// ---------------------------------------------------------------------------
 
 let nextCommandId = 0;
 
@@ -601,9 +591,7 @@ class Client {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Scripted model: control server and gates
-// ---------------------------------------------------------------------------
 
 class Gates {
   constructor() {
@@ -839,9 +827,7 @@ async function startControlServer() {
   return { server, url: `http://127.0.0.1:${port}/turn` };
 }
 
-// ---------------------------------------------------------------------------
 // Sandbox and server lifecycle
-// ---------------------------------------------------------------------------
 
 async function createSandbox(subagentsExtension) {
   const home = await mkdtemp(join(tmpdir(), 'pimote-subagents-smoke-'));
@@ -875,9 +861,7 @@ async function logTail(logPath, lines = 40) {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Journey helpers
-// ---------------------------------------------------------------------------
 
 class Journey {
   constructor(name, title) {
@@ -975,9 +959,7 @@ function cardsOfKind(entries, kind) {
   return allCards(entries).filter((card) => card.kind === kind);
 }
 
-// ---------------------------------------------------------------------------
 // Journeys
-// ---------------------------------------------------------------------------
 
 async function journeyBoard(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j1-live').open();
@@ -1207,10 +1189,6 @@ async function journeyReopen(ctx, journey) {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
 
 function report(journey, error) {
   if (error) {

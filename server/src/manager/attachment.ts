@@ -23,7 +23,7 @@ export interface ManagerAttachmentSession {
 }
 
 /**
- * Manager extension attachment rule (plan: manager-lifecycle):
+ * Manager extension attachment rule:
  * `loadManagerExtension(session) = canonical(session.cwd) === canonical(config.managerRoot)`.
  *
  * Evaluated once at session assembly, alongside the existing extension
@@ -33,7 +33,7 @@ export interface ManagerAttachmentSession {
  * session and never loads the manager extension. No config flag; no runtime
  * toggling. No workspace-list session can satisfy the rule: the manager-root
  * entry is excluded from the assembled workspace listing and tree (`RepoIndex`
- * `excludeEntryPaths`, owner ruling on review finding 10), so no workspace row
+ * `excludeEntryPaths`), so no workspace row
  * ever points at the manager root even when it sits inside a scan root.
  * Filesystem canonicalization errors propagate to the caller.
  */

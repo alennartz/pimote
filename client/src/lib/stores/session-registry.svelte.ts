@@ -486,6 +486,11 @@ function truncateUtf8(value: string, maxBytes: number): string {
       high = middle - 1;
     }
   }
+  const before = value.charCodeAt(low - 1);
+  const after = value.charCodeAt(low);
+  if (before >= 0xd8_00 && before <= 0xdb_ff && after >= 0xdc_00 && after <= 0xdf_ff) {
+    low--;
+  }
   return value.slice(0, low);
 }
 
@@ -557,14 +562,13 @@ function isZeroUsage(usage: PimoteUsage | undefined): boolean {
   return values.every((value) => value === 0);
 }
 
-/** Append a live delta without allowing the transient browser buffer to grow unbounded. */
 /** Append a live delta, trusting the caller's tracked byte count when provided
  *  so a growing buffer is never re-encoded in full per delta. */
 function appendBoundedBashOutput(current: string, delta: string, maxBytes: number, trackedBytes?: number) {
   const currentBytes = trackedBytes ?? utf8ByteLength(current);
   if (currentBytes >= maxBytes) {
     const boundedCurrent = currentBytes > maxBytes ? truncateUtf8(current, maxBytes) : current;
-    return { output: boundedCurrent, bytes: utf8ByteLength(boundedCurrent), truncated: delta.length > 0 || boundedCurrent !== current };
+    return { output: boundedCurrent, bytes: boundedCurrent === current ? currentBytes : utf8ByteLength(boundedCurrent), truncated: delta.length > 0 || boundedCurrent !== current };
   }
 
   const available = maxBytes - currentBytes;
@@ -575,19 +579,7 @@ function appendBoundedBashOutput(current: string, delta: string, maxBytes: numbe
     return { output: current + delta, bytes: currentBytes + deltaBytes, truncated: false };
   }
 
-  // Find the largest UTF-8-safe prefix of this delta that fits the remaining
-  // budget. Binary search avoids repeatedly copying the entire output string.
-  let low = 0;
-  let high = Math.min(delta.length, available);
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (utf8ByteLength(delta.slice(0, middle)) <= available) {
-      low = middle;
-    } else {
-      high = middle - 1;
-    }
-  }
-  const prefix = delta.slice(0, low);
+  const prefix = truncateUtf8(delta, available);
   return {
     output: current + prefix,
     bytes: currentBytes + utf8ByteLength(prefix),
@@ -1957,7 +1949,6 @@ export class SessionRegistry {
     this.closeSubagentAttachment(root, attachment, event.reason, node);
   }
 
-  /** Route an incoming event to the correct session's state */
   /** Prepend recovered queued messages to a session's draft and show it in the composer. */
   restoreQueuedDrafts(sessionId: string, queued: Array<string>): void {
     // A full resync can replace the session object while a request is in flight.

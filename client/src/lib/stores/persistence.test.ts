@@ -1,36 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { PersistedSession } from './persistence.js';
+import { createMockStorage } from '../../test/storage-fixtures.js';
 
-// ---------------------------------------------------------------------------
 // Storage mocks — Node v25 has a built-in localStorage that shadows jsdom's,
 // but it's non-functional without --localstorage-file. We provide our own
 // Map-backed mocks on globalThis to test the persistence module. localStorage
 // and sessionStorage get separate maps, so tests can pin which storage a
 // value lands in.
-// ---------------------------------------------------------------------------
 
 let mockLocalStorage: Storage;
 let mockSessionStorage: Storage;
-
-function createMockStorage(): Storage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      map.set(key, String(value));
-    },
-    removeItem: (key: string) => {
-      map.delete(key);
-    },
-    clear: () => {
-      map.clear();
-    },
-    get length() {
-      return map.size;
-    },
-    key: (index: number) => [...map.keys()][index] ?? null,
-  };
-}
 
 beforeEach(() => {
   mockLocalStorage = createMockStorage();

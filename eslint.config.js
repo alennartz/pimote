@@ -11,7 +11,7 @@ export default ts.config(
   // Svelte recommended rules
   ...svelte.configs['flat/recommended'],
 
-  // ── Svelte files ─────────────────────────────────────────────────────────────
+  // ── Svelte files
   // TS/JS outside Svelte is owned by oxlint (see oxlint.config.ts).
   {
     files: ['**/*.svelte', '**/*.svelte.ts', '**/*.svelte.js'],

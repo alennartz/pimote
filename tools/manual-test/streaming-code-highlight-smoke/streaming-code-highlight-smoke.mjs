@@ -174,7 +174,7 @@ async function abEval(expr, { allowFailure = false } = {}) {
 
 const nextId = () => randomUUID().slice(0, 8);
 
-// ---- pi session fabrication ----------------------------------------------
+// pi session fabrication
 
 // Build a linear pi session JSONL containing a sequence of write tool calls.
 // `writes` is a list of { path, content }. Each becomes:
@@ -261,7 +261,7 @@ async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
   return sessionPath;
 }
 
-// ---- fixtures -------------------------------------------------------------
+// fixtures
 
 const SHORT_TS = `export function greet(name: string): string {
   // a short, highlightable snippet
@@ -388,9 +388,7 @@ async function main() {
     `;
     await abEval(installFinder.replaceAll(/\n\s*/g, ' '));
 
-    // -----------------------------------------------------------------
     section('Test 1 + 4: code-mode routing + real hljs highlighting (.ts)');
-    // -----------------------------------------------------------------
     const codeMode = await abEval(`(async () => { const w = await window.__codeBlockFor('example.ts'); return w && w.getAttribute('data-mode'); })()`);
     assert(codeMode === 'code', `.ts write routes to code mode (data-mode=code, got ${JSON.stringify(codeMode)})`);
 
@@ -401,9 +399,7 @@ async function main() {
     assert(codeInfo && codeInfo.spanCount > 0, `code body carries hljs-* span markup (got ${codeInfo?.spanCount} spans)`);
     assert(codeInfo && codeInfo.hasGreet && codeInfo.hasArrow, 'code body preserves the underlying source text verbatim');
 
-    // -----------------------------------------------------------------
     section('Test 1 + 5: markdown-mode routing + rendered markdown (.md)');
-    // -----------------------------------------------------------------
     const mdMode = await abEval(`(async () => { const w = await window.__codeBlockFor('README.md'); return w && w.getAttribute('data-mode'); })()`);
     assert(mdMode === 'markdown', `.md write routes to markdown mode (data-mode=markdown, got ${JSON.stringify(mdMode)})`);
 
@@ -415,9 +411,7 @@ async function main() {
     assert(mdInfo && !mdInfo.literalHash, 'markdown body does NOT show the literal "# Streaming" source (rendered, not raw)');
     assert(mdInfo && mdInfo.innerCodeHljs, `markdown body highlights its inner fenced code block (hljs spans: ${mdInfo?.innerSpanCount})`);
 
-    // -----------------------------------------------------------------
     section('Test 2 (precondition a): copy yields RAW source in BOTH modes');
-    // -----------------------------------------------------------------
     // Override clipboard.writeText to capture the copied string (headless
     // Chromium clipboard reads are unreliable; capture the argument instead).
     await abEval(`(() => { window.__copied = null; navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }; return 'ok'; })()`);
@@ -439,9 +433,7 @@ async function main() {
       'markdown-mode copied text retains literal markdown bytes (#, ``` fences)',
     );
 
-    // -----------------------------------------------------------------
     section('Test 3 (precondition b): collapse wrapper bounds long files in BOTH modes');
-    // -----------------------------------------------------------------
     const longCode = await abEval(
       `(async () => { const w = await window.__codeBlockFor('long.ts'); if(!w) return null; const toggle = w.querySelector('.code-block-toggle'); return { mode: w.getAttribute('data-mode'), hasToggle: !!toggle, toggleText: toggle && toggle.textContent.trim() }; })()`,
     );

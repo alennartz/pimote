@@ -1,18 +1,5 @@
 #!/usr/bin/env node
-// Mock-speechmux smoke for pimote voice mode.
-//
-// Exercises the pimote-side voice pipeline end-to-end **without** a real
-// speechmux binary or WebSocket:
-//
-//   1. Boot a VoiceOrchestrator with fake seams.
-//   2. bindCall a fake session -> assert pimote:voice:activate on the bus.
-//   3. Drive the pure extension-runtime reducers with synthetic speechmux
-//      frames (user / rollback) and assert the produced VoiceAction[].
-//   4. endCall -> assert pimote:voice:deactivate.
-//
-// The real-speechmux end-to-end run is unblocked by DR-015 (persistent
-// LLM-harness listener) and DR-016 (session watchdog). This script is the
-// runnable mock slice.
+// Exercises the voice pipeline end to end without a real speechmux service.
 
 import { VoiceOrchestrator, CallBindError } from '../server/dist/voice-orchestrator.js';
 import { initialState } from '../server/dist/voice/fsm/state.js';
@@ -55,7 +42,7 @@ function makeBus() {
 async function main() {
   console.log('[mock] pimote voice-mode smoke');
 
-  // --- 1. orchestrator boot ------------------------------------------------
+  // 1. orchestrator boot
   console.log('\n[mock] 1. orchestrator lifecycle');
   const bus = makeBus();
   const slot = { sessionState: { id: 's-1' } };
@@ -79,7 +66,7 @@ async function main() {
     notifyClientCallEnded: (clientId, event) => displaceCalls.push({ clientId, ...event }),
   });
 
-  // --- 2. bindCall ---------------------------------------------------------
+  // 2. bindCall
   console.log('\n[mock] 2. bindCall -> activate emitted');
   const data = await orchestrator.bindCall({
     sessionId: 's-1',
@@ -96,7 +83,7 @@ async function main() {
   assert(orchestrator.isCallActive('s-1') === true, 'isCallActive true after bindCall');
   console.log('  [mock] bindCall emitted pimote:voice:activate on bus');
 
-  // --- 3. extension-runtime reducers --------------------------------------
+  // 3. extension-runtime reducers
   console.log('\n[mock] 3. extension-runtime frame handling');
   let state = initialState();
   function step(event) {
@@ -126,7 +113,7 @@ async function main() {
   step({ type: 'sdk:message_start', message: { role: 'assistant' } });
   assert(speech('reply').some((a) => a.frame?.type === 'token'), 'speech resumes after delivery');
 
-  // --- 3b. UI-bridge gating predicate -------------------------------------
+  // 3b. UI-bridge gating predicate
   console.log('\n[mock] 3b. UI-bridge gating predicate');
   // Mirrors the predicate ws-handler.ts passes to createExtensionUIBridge:
   //   isVoiceModeActive: () => voiceOrchestrator.isCallActive(sessionId)
@@ -138,7 +125,7 @@ async function main() {
   const isOtherVoiceModeActive = () => orchestrator.isCallActive('s-other');
   assert(isOtherVoiceModeActive() === false, 'predicate false for sessions without a call');
 
-  // --- 4. endCall ----------------------------------------------------------
+  // 4. endCall
   console.log('\n[mock] 4. endCall -> deactivate emitted');
   await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
   assert(orchestrator.isCallActive('s-1') === false, 'isCallActive false after endCall');
@@ -151,7 +138,7 @@ async function main() {
   // endCall on unbound session is a no-op and does not throw.
   await orchestrator.endCall({ sessionId: 's-none', reason: 'user_hangup' });
 
-  // --- 5. bindCall error paths --------------------------------------------
+  // 5. bindCall error paths
   console.log('\n[mock] 5. bindCall error paths');
   let caught;
   try {
@@ -185,7 +172,7 @@ async function main() {
   assert(caught instanceof CallBindError, 'owned session without force throws');
   assert(caught?.code === 'call_bind_failed_owned', 'owned session without force code = call_bind_failed_owned');
 
-  // --- 6. Displacement path (force: true) ---------------------------------
+  // 6. Displacement path (force: true)
   console.log('\n[mock] 6. displacement with force:true');
   const busCountBefore = bus.emitted.length;
   await orchestrator.bindCall({

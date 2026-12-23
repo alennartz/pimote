@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { PushNotificationService } from './push-notification.js';
 import type { PushSubscription, PushSubscriptionRecord, PushSender, SubscriptionStore, PushNotificationPayload } from './push-notification.js';
 
-// --- In-memory test doubles ---
+// In-memory test doubles
 
 function makeSubscription(endpoint: string, p256dh = 'key-p256dh', auth = 'key-auth'): PushSubscriptionRecord {
   return { endpoint, keys: { p256dh, auth }, user: 'alice' };
@@ -51,8 +51,6 @@ function createService(opts: { initial?: Array<PushSubscriptionRecord>; senderHa
   );
   return { service, store, sender };
 }
-
-// --- Tests ---
 
 describe('PushNotificationService', () => {
   describe('initialization', () => {

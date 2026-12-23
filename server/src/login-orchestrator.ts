@@ -1,7 +1,6 @@
 // LoginOrchestrator — server singleton driving interactive OAuth provider login.
 //
-// See docs/plans/provider-login.md → "Login Orchestrator". This is the
-// connection-bound adapter around the process-wide ModelRuntime. It owns:
+// The connection-bound adapter around the process-wide ModelRuntime owns:
 //   - OAuth-only provider discovery and OAuth credential status
 //   - global single-flight login state
 //   - translation between Pi AuthInteraction and Pimote LoginStep events
@@ -23,7 +22,7 @@ type LoginPrompt = Parameters<LoginInteraction['prompt']>[0];
 type LoginEvent = Parameters<LoginInteraction['notify']>[0];
 type LoginProvider = ReturnType<LoginModelRuntime['getProviders']>[number];
 
-// --- Connection-bound transport (ws-handler binds one per connection) ---
+// Connection-bound transport (ws-handler binds one per connection)
 
 export interface LoginTransport {
   /** Emit a login step over the connection (→ login_step event). */

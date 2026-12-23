@@ -50,7 +50,15 @@ function isListWorkspacesData(data: unknown): data is ListWorkspacesResponseData
     'orderToken' in data &&
     typeof data.orderToken === 'string' &&
     'more' in data &&
-    typeof data.more === 'boolean'
+    typeof data.more === 'boolean' &&
+    (!('window' in data) ||
+      (isObject(data.window) &&
+        'offset' in data.window &&
+        typeof data.window.offset === 'number' &&
+        Number.isSafeInteger(data.window.offset) &&
+        data.window.offset >= 0 &&
+        'prefixToken' in data.window &&
+        typeof data.window.prefixToken === 'string'))
   );
 }
 
@@ -79,6 +87,7 @@ interface WorkspaceWindowContext {
   readonly query: string;
   readonly includeArchived: boolean;
   readonly orderToken?: string;
+  readonly prefixToken?: string;
   readonly repin: boolean;
 }
 
@@ -145,6 +154,7 @@ export class WorkspaceStore {
   more: boolean = $state(false);
   private loadedForCurrentConnection = false;
   private orderToken: string | undefined;
+  private prefixToken: string | undefined;
   private nextOffset = 0;
   /** Paths served in the current window scan — the fetched prefix the next
    *  offset continues into. */
@@ -446,6 +456,7 @@ export class WorkspaceStore {
     connection.remoteManagers = [];
     this.requestGeneration++;
     this.orderToken = undefined;
+    this.prefixToken = undefined;
     this.nextOffset = 0;
     this.fetchedPrefix.clear();
     this.more = false;
@@ -489,6 +500,7 @@ export class WorkspaceStore {
       query: this.activeQuery,
       includeArchived: this.showArchived,
       orderToken: this.orderToken,
+      prefixToken: offset === 0 ? '' : this.prefixToken,
       repin,
     };
     if (this.workspaces.length === 0) {
@@ -533,6 +545,9 @@ export class WorkspaceStore {
       if (context.repin) {
         command.repin = true;
       }
+      if (context.prefixToken !== undefined) {
+        command.prefixToken = context.prefixToken;
+      }
       const response = await connection.send(command);
       if (context.generation !== this.requestGeneration || !response.success || !response.data) {
         return;
@@ -559,21 +574,9 @@ export class WorkspaceStore {
 
   /** One mutation point adopts accepted window data and continuation state. */
   private applyWorkspaceWindow(context: WorkspaceWindowContext, data: ListWorkspacesResponseData): void {
-    // A transparent re-pin serves this window under a different order than
-    // the one its offset counts into. Restart the scan at 0 under the adopted
-    // token: path-keyed merging makes re-sent rows duplicate-safe and no row
-    // can be skipped. (Named follow-up if refetch churn shows up: offset
-    // correction instead of restart.)
-    const orderReplaced = context.offset > 0 && context.orderToken !== undefined && data.orderToken !== context.orderToken;
-    // A continuation window reporting a smaller match count than the previous
-    // response observes a filtered-order shrink the delta channel never
-    // reported (a session edit dropping a session-tier match). The window may
-    // already have skipped a shifted row; restarting at 0 refetches it.
-    // Accepted residual: a shrink and a growth netting zero between two
-    // windows stay masked — the keyset/offset-correction follow-up kills this
-    // bug class for good.
-    const orderShrunk = context.offset > 0 && data.total < this.total;
-    const restart = orderReplaced || orderShrunk;
+    const offset = data.window?.offset ?? context.offset;
+    // An older server cannot verify the prefix after replacing its pin.
+    const restart = !data.window && offset > 0 && context.orderToken !== undefined && data.orderToken !== context.orderToken;
     // Canonicalize before merging: window rows collapse onto the shared
     // workspace objects so list rows and session pointers stay one object.
     const rows = data.workspaces.map((row) => this.upsertWorkspace(row));
@@ -582,7 +585,7 @@ export class WorkspaceStore {
     // lost cannot survive a manual refresh or a reconnect. Continuation
     // windows, query windows, and filter toggles of an established cache keep
     // merging into the accumulated rows.
-    if (context.offset === 0 && !context.query && (context.repin || !this.loadedForCurrentConnection)) {
+    if (offset === 0 && !context.query && (context.repin || !this.loadedForCurrentConnection)) {
       this.workspaces = [...rows];
     } else {
       this.workspaces = mergeWorkspaceRows(this.workspaces, rows);
@@ -598,17 +601,18 @@ export class WorkspaceStore {
       connection.remoteManagers = managers;
     }
     this.orderToken = data.orderToken;
-    this.nextOffset = restart ? 0 : context.offset + rows.length;
+    this.prefixToken = data.window?.prefixToken;
+    this.nextOffset = restart ? 0 : offset + rows.length;
     this.total = data.total;
-    this.more = restart ? true : data.more;
-    if (context.offset === 0 || restart) {
+    this.more = restart || data.more;
+    if (offset === 0 || restart) {
       this.fetchedPrefix.clear();
     }
     for (const row of rows) {
       this.fetchedPrefix.add(row.path);
     }
     this.loadedForCurrentConnection = true;
-    if (context.offset === 0) {
+    if (offset === 0) {
       this.queryMatchPaths.clear();
       this.querySessionMatches.clear();
     }
@@ -622,7 +626,7 @@ export class WorkspaceStore {
   }
 
   /**
-   * Thin hub-membership wrappers (plan: 0.15-2 dashboard workspace UX): one
+   * Hub-membership commands share one
    * wire command per mutation, keyed by hub path and member path.
    * Reject unsuccessful responses with the server's user-presentable error.
    */
@@ -684,17 +688,15 @@ export class WorkspaceStore {
       connection.remoteManagers = [];
       void this.fetchWorkspaceWindow(0);
     }
-    // A delta that shrinks the filtered order inside the fetched prefix moves
-    // rows up across the scan frontier — continuing the offsets would skip
-    // them, so restart the scan at 0 (merging keeps the re-send duplicate-safe).
-    // Removals at or past the frontier skip nothing; additions arrive at the
-    // pin tail. Under an active query any touched fetched row may have left
-    // the match set. A completed scan has nothing left to skip.
-    const shrank =
-      event.removedPaths.some((path) => this.fetchedPrefix.has(path)) ||
-      event.changed.some((row) => this.fetchedPrefix.has(row.path) && ((row.archived && !this.showArchived) || this.activeQuery !== ''));
-    if (shrank) {
-      this.restartScan();
+    // Older servers cannot check the prefix on the next request.
+    if (
+      this.prefixToken === undefined &&
+      this.more &&
+      (event.removedPaths.some((path) => this.fetchedPrefix.has(path)) ||
+        event.changed.some((row) => this.fetchedPrefix.has(row.path) && ((row.archived && !this.showArchived) || this.activeQuery !== '')))
+    ) {
+      this.nextOffset = 0;
+      this.fetchedPrefix.clear();
     }
     const changed = event.changed.map((row) => this.upsertWorkspace(row));
     this.workspaces = mergeWorkspaceRows(this.workspaces, changed, event.removedPaths);
@@ -760,7 +762,6 @@ export class WorkspaceStore {
 
   applySessionDeleted(event: SessionDeletedEvent): void {
     this.bumpStructuralEpoch(event.workspacePath);
-    this.restartScanOnMatchLoss(event.workspacePath, event.sessionId);
     const workspaceSessions = this.sessions.get(event.workspacePath);
     if (workspaceSessions) {
       const filtered = workspaceSessions.filter((s) => s.id !== event.sessionId);
@@ -769,9 +770,6 @@ export class WorkspaceStore {
   }
 
   applySessionRenamed(event: SessionRenamedEvent): void {
-    // Before the loaded-list guard: a matched session can drive its row's
-    // search membership without its session list ever being loaded.
-    this.restartScanOnMatchLoss(event.workspacePath, event.sessionId);
     const workspaceSessions = this.sessions.get(event.workspacePath);
     if (!workspaceSessions || !workspaceSessions.some((s) => s.id === event.sessionId)) {
       return;
@@ -800,38 +798,6 @@ export class WorkspaceStore {
       // pre-archive listing here).
       void this.loadSessions(event.workspacePath);
     }
-  }
-
-  /** A delete/rename can strip the query text that made this session a
-   *  session-tier match, taking its row out of the server's filtered order —
-   *  without any workspaces_changed delta. Conservative: a rename restarts even
-   *  when the new text still matches (duplicate-safe), and only sole matched
-   *  sessions of fetched rows trigger — unrelated session churn never refetches
-   *  scans. Accepted residual: a match leaving and another entering between
-   *  two windows net to an unchanged total — the keyset/offset-correction
-   *  follow-up kills that class for good. */
-  private restartScanOnMatchLoss(workspacePath: string, sessionId: string): void {
-    if (!this.activeQuery || !this.fetchedPrefix.has(workspacePath)) {
-      return;
-    }
-    const matched = this.querySessionMatches.get(workspacePath);
-    // Workspace-tier matches are unrestricted; only a sole session-tier match
-    // can take its row out of the filtered order.
-    if (!matched || matched.size !== 1 || !matched.has(sessionId)) {
-      return;
-    }
-    this.restartScan();
-  }
-
-  /** Restart the window scan at 0 when a shrink moved rows across the scan
-   *  frontier mid-scan. Merging keeps the re-send duplicate-safe; a completed
-   *  scan has nothing left to skip. */
-  private restartScan(): void {
-    if (!this.more) {
-      return;
-    }
-    this.nextOffset = 0;
-    this.fetchedPrefix.clear();
   }
 
   /** Record an event-mutated session id so an in-flight listing merges it in. */

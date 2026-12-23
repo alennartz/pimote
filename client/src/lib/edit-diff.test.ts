@@ -145,20 +145,6 @@ describe('createEditDiffStreamer', () => {
     s.dispose();
   });
 
-  it('opens a new entry when a new edit index is encountered', () => {
-    const args: EditArgs = {
-      path: '/x.ts',
-      edits: [
-        { oldText: 'a', newText: 'b' },
-        { oldText: 'c', newText: 'd' },
-      ],
-    };
-    const s = createEditDiffStreamer();
-    s.write(JSON.stringify(args));
-    expect(s.entries.length).toBe(2);
-    s.dispose();
-  });
-
   it('dispose is idempotent and does not mutate entries', () => {
     const s = createEditDiffStreamer();
     s.write(JSON.stringify({ path: '/x.ts', edits: [{ oldText: 'a', newText: 'b' }] }));

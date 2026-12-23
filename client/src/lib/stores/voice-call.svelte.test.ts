@@ -7,8 +7,6 @@ import { VoiceCallStore } from './voice-call.svelte.js';
 import type { VoiceCallSeams, VoicePeerConnection, VoiceSignalingSocket } from './voice-call.svelte.js';
 import type { CallBindResponse, PimoteResponse } from '@pimote/shared';
 
-// --- Fakes -------------------------------------------------------------------
-
 function fakePeer(): VoicePeerConnection & { closed: boolean; tracks: Array<unknown> } {
   const state = { closed: false, tracks: [] as Array<unknown> };
   return {
@@ -81,8 +79,6 @@ function setupStore(overrides: Partial<VoiceCallSeams> = {}) {
   const store = new VoiceCallStore(seams);
   return { store, seams, peer, sig };
 }
-
-// =============================================================================
 
 describe('VoiceCallStore.startCall', () => {
   it('initial state is idle', () => {

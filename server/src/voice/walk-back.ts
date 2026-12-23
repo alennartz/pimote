@@ -1,44 +1,6 @@
-// Walkback rewrite: surgical truncation of conversation history when
-// speechmux reports the user heard only a prefix of an assistant
-// utterance.
-//
-// **Identity-based design.** Walkback targets a specific `speak()` tool
-// call by its `toolCallId`. That id is round-tripped through speechmux
-// (every outgoing `token`/`end` frame carries it; speechmux echoes it
-// back on `rollback`/`abort`) so we know exactly which utterance the
-// `heardText` belongs to. The previous design used a captured snapshot
-// of the in-flight assistant message and a string-prefix-matching
-// algorithm — both of which broke whenever a turn contained more than
-// one speak() or whenever the snapshot drifted out of sync with the
-// real conversation.
-//
-// **Contract:** see `docs/plans/voice-mode.md` for the high-level
-// behavioural spec. Briefly:
-//
-//   1. The trailing pi-synthetic empty-text aborted assistant (if any)
-//      is always stripped, even when no rollback is pending. This is
-//      pi's marker for "agent run was aborted"; we don't want it in
-//      the LLM context.
-//
-//   2. With a rollback pending, locate the speak block by
-//      `targetSpeakToolCallId`. If found:
-//        - If `heardText` is empty: drop the speak block entirely (and
-//          its paired tool_result if present).
-//        - If `heardText.length >= block.text.length`: keep block as-is
-//          (whole utterance was heard).
-//        - Otherwise: replace the block's text with `heardText` and
-//          drop the paired tool_result.
-//      Remove later speech and its results, preserving other tool calls
-//      and their results, including work completed during an interruption.
-//
-//   3. If the target is not found in messages (e.g. compacted away),
-//      walkback is a no-op beyond step 1.
-//
-// **Content-block shape compatibility.** The function handles both
-// pi-agent-core's internal AgentMessage shape (`type:'toolCall'` +
-// `arguments`) and the Anthropic API shape (`type:'tool_use'` +
-// `input`). Earlier versions only matched the latter, which silently
-// failed on every real captured message.
+// Trim what the user didn't hear without undoing the agent's other tool calls.
+// Speechmux echoes the speak tool call ID on rollback so repeated utterances
+// and multiple speaks in a turn are unambiguous.
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
@@ -60,8 +22,6 @@ export interface SpeakToolUseBlock extends ContentBlock {
 
 /** Any non-speak block. */
 export type OtherBlock = ContentBlock;
-
-// ---------------------------------------------------------------------------
 
 export interface WalkBackInput {
   /** The messages array pi is about to feed to the LLM. */
@@ -88,8 +48,6 @@ export function walkBack(input: WalkBackInput): Array<AgentMessage> {
   }
   return rewriteByToolCallId(stripped, input.rollback.heardText, input.rollback.targetSpeakToolCallId);
 }
-
-// ---------------------------------------------------------------------------
 
 /** True for the synthetic assistant pi appends to state on abort. */
 export function isAbortedEmptyAssistant(msg: AgentMessage): boolean {
@@ -135,8 +93,7 @@ function rewriteByToolCallId(messages: Array<AgentMessage>, heardText: string, t
   }
 
   if (targetMsgIdx === -1) {
-    // Target gone (compacted, or never landed in messages). Best we can
-    // do is honour step 1 (already done).
+    // The target may have been compacted out of the conversation.
     return messages;
   }
 
@@ -246,7 +203,6 @@ function filterPrunedSpeaks(msg: AgentMessage, droppedSpeakIds: Set<string>): Ag
   return withContent(msg, kept);
 }
 
-// ---------------------------------------------------------------------------
 // Shape-tolerant accessors. pi-agent-core's runtime AgentMessage uses
 // `toolCall`/`arguments`; the Anthropic API shape uses `tool_use`/`input`.
 // Tests / tooling may pass either; we accept both. Field reads narrow with

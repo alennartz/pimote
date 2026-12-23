@@ -1,11 +1,6 @@
 /**
- * Seeded workspace text (plan: 0.15-2 dashboard workspace UX): the one owner of the
- * seeded `AGENTS.md` renderers and the `memory.md` stub shared by every
- * workspace-creation path — the wire's `create_persona_workspace`/`create_workspace`,
- * the manager's `pimote_create_persona`, and hub materialization. Seeding
- * text is rendered here once, so the workspace and hub paths cannot drift.
- * `manager/seed.ts` owns the seeding seams and composes these renderers;
- * the core library modules never import `manager/`.
+ * Shared `AGENTS.md` renderers and `memory.md` stub for workspace creation
+ * and hub materialization.
  */
 
 /** Shipped `memory.md` stub, written beside a persona `AGENTS.md` when the

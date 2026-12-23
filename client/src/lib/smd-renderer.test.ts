@@ -37,9 +37,6 @@ function renderStreamed(markdown: string, options?: Parameters<typeof createRend
 }
 
 describe('createRenderer', () => {
-  // ---------------------------------------------------------------------------
-  // Basic rendering
-  // ---------------------------------------------------------------------------
   describe('basic markdown rendering', () => {
     it('opens streamed file links relative to the conversation, without intercepting web links', () => {
       const openFile = vi.fn();
@@ -191,9 +188,6 @@ describe('createRenderer', () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // Code blocks with syntax highlighting
-  // ---------------------------------------------------------------------------
   describe('code block syntax highlighting', () => {
     it('renders a fenced code block with language and applies highlighting', () => {
       const md = '```typescript\nconst x: number = 42;\n```';
@@ -251,9 +245,6 @@ describe('createRenderer', () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // Streaming behavior
-  // ---------------------------------------------------------------------------
   describe('streaming behavior', () => {
     it('produces the same structure whether text is streamed or rendered at once', () => {
       const md = 'Hello **world**, this is `code`.\n\n- item 1\n- item 2';
@@ -339,9 +330,6 @@ describe('createRenderer', () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // Dollar signs and Markdown escapes
-  // ---------------------------------------------------------------------------
   describe('ordinary prose', () => {
     it('preserves shell variables and following Markdown as they stream', () => {
       const prose = 'Check $HOME and $PATH, then echo $$ and $USER.';
@@ -357,9 +345,6 @@ describe('createRenderer', () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // Edge cases
-  // ---------------------------------------------------------------------------
   describe('edge cases', () => {
     it('handles empty text', () => {
       const container = renderComplete('');

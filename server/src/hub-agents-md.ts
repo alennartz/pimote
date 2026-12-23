@@ -3,8 +3,7 @@ import type { WorkspaceNature } from './workspace-model/index.js';
 import type { HubMemberRepresentation } from '../../shared/dist/index.js';
 
 /**
- * The hub AGENTS.md managed-content mutator (plan: 0.15-2 dashboard workspace
- * UX).
+ * The hub AGENTS.md managed-content mutator.
  *
  * Seeded member lines live between `<!-- pimote:members (managed block) -->`
  * and `<!-- /pimote:members -->`. One line per member, no paths; the wording
@@ -124,15 +123,13 @@ export function removeMemberLine(markdown: string, line: string): string {
 }
 
 /**
- * Render the registry-created hub `AGENTS.md` (plan: 0.15-2 dashboard workspace
- * UX). The hub variant leads with a `# <name>` heading and the optional
- * body; the team variant leads with persona-marker front matter and the
+ * Render the registry-created hub `AGENTS.md`. The hub variant leads with a
+ * `# <name>` heading and the optional body; the team variant leads with persona-marker front matter and the
  * optional persona text — both from the shared seed renderers, so the workspace
  * and hub paths cannot drift. Both then declare the members managed block,
  * seeded via `injectMemberLine` so creation and later removal use the same
- * byte strings. The intro describes the selected member representation
- * (plan: hub-member-representation); source-listed hubs keep `agentsMarkdown`
- * (workspace-sources).
+ * byte strings. The intro describes the selected member representation;
+ * source-listed hubs keep their `agentsMarkdown`.
  */
 export function hubAgentsMarkdown(input: {
   name: string;

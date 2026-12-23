@@ -23,13 +23,14 @@ import type {
   SearchLauncherCommand,
   LauncherSessionHit,
   SearchLauncherResponseData,
+  ListWorkspacesResponseData,
 } from '../../shared/dist/index.js';
 import { randomUUID } from 'node:crypto';
 import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
 import { launcherRanking, launcherResponse, launcherSessionWeight, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
 import { rankTaskIndex } from './task-index.js';
-import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, sessionRank, taskRank, workspaceRank } from './workspace-search.js';
+import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, sessionRank, taskRank, workspacePage, workspaceRank } from './workspace-search.js';
 import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -87,6 +88,7 @@ export interface WorkspaceQueryRequest {
   offset?: number;
   /** Window size; default 100, clamped to [1, 200]. */
   limit?: number;
+  prefixToken?: string;
   /** Two-tier search (workspace text, then non-archived sessions unless
    *  `includeArchived`), case-insensitive substring. */
   query?: string;
@@ -104,6 +106,7 @@ export interface WorkspaceQueryResult {
   orderToken: string;
   /** Epoch observed at computation time. */
   epoch: number;
+  window?: ListWorkspacesResponseData['window'];
 }
 
 export type SearchLauncherRequest = Omit<SearchLauncherCommand, 'type' | 'id' | 'sessionId'> & { viewer?: string };
@@ -419,7 +422,9 @@ export class WorkspaceListing implements WorkspaceListingService {
     if (query) {
       matches.sort(compareMatches);
     }
-    const page = matches.slice(window.offset, window.offset + window.limit);
+    const checked = typeof req.prefixToken === 'string' ? workspacePage(matches, ({ row }) => row.path, window, req.prefixToken) : undefined;
+    const page = checked?.rows ?? matches.slice(window.offset, window.offset + window.limit);
+    const offset = checked?.window.offset ?? window.offset;
     const rows = page.map(({ row }) => row);
     // Lazy status enrichment: the pin order never sorted on git facts, so
     // only the served rows wait on probes — never the whole set.
@@ -428,9 +433,10 @@ export class WorkspaceListing implements WorkspaceListingService {
     return {
       rows: page,
       total: matches.length,
-      more: window.offset + rows.length < matches.length,
+      more: offset + rows.length < matches.length,
       orderToken: pin.token,
       epoch,
+      ...(checked && { window: checked.window }),
     };
   }
 

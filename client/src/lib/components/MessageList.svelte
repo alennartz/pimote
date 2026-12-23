@@ -67,7 +67,7 @@
   let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
   let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
 
-  // ---- Transcript redo and draft flow ----
+  // Transcript redo and draft flow
 
   let draftDialogOpen = $state(false);
   let draftDialogResolve: ((choice: DraftChoice) => void) | null = $state(null);
@@ -543,7 +543,7 @@
 
   let toolResultUsageIndex = $derived.by(() => indexToolResultUsage(session?.messages ?? []));
 
-  // ---- Rendered window ----
+  // Rendered window
   //
   // Building a transcript row costs about a millisecond, and a view that mounts
   // every row of a long session blocks the click that asked for it. A fresh

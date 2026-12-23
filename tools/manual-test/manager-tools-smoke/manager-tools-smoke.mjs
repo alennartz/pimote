@@ -124,7 +124,7 @@ async function main() {
 
   const git = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
 
-  // --- fixture tree (fabricated unless MTMS_ROOT supplies one) ---
+  // fixture tree (fabricated unless MTMS_ROOT supplies one)
   const alpha = join(root, 'alpha');
   const beta = join(root, 'beta');
   const omega = join(root, 'omega');
@@ -215,7 +215,7 @@ async function main() {
     realpath(guideDir),
   ]);
 
-  // --- hub creation through the real registry (hint: self-describing hub) ---
+  // hub creation through the real registry (hint: self-describing hub)
   section('hub materialization (real createHub)');
   let created;
   try {
@@ -244,7 +244,7 @@ async function main() {
   const { stdout: hubStatus } = await execFile('git', ['-C', west, 'status', '--porcelain']);
   assert(!hubStatus.split('\n').some((line) => /\b(alpha|beta)\b/.test(line)), 'member symlinks are git-ignored (absent from hub git status)');
 
-  // --- tool registration (the rename's hard surface) ---
+  // tool registration (the rename's hard surface)
   section('tool registration');
   const tools = new Map();
   const piStub = {
@@ -282,7 +282,7 @@ async function main() {
     'the retired tool names stay gone',
   );
 
-  // --- pimote_find_workspaces: complete WorkspaceInfo rows with schema defaults ---
+  // pimote_find_workspaces: complete WorkspaceInfo rows with schema defaults
   section('pimote_find_workspaces execution');
   const listResult = await tools.get('pimote_find_workspaces').execute('call-1', {});
   assert(listResult.isError !== true, 'list_workspaces executes without error');
@@ -305,12 +305,12 @@ async function main() {
   assert(westRow?.repos?.length === 2 && westRow?.repos?.every((r) => typeof r.branch === 'string'), 'west row lists both member repos with branch info');
   assert(!rows.some((row) => row.name === 'Omega Persona'), 'no row uses the persona name as its workspace name');
 
-  // --- The unified sessions view still executes ---
+  // The unified sessions view still executes
   section('remaining workspace-view tools execute');
   const sessionsResult = await tools.get('pimote_find_sessions').execute('call-4', {});
   assert(sessionsResult.isError !== true && Array.isArray(sessionsResult.structuredContent?.sessions), 'list_sessions executes against the sessions port');
 
-  // --- pimote_find_workspaces nature filter: the team view ---
+  // pimote_find_workspaces nature filter: the team view
   section('pimote_find_workspaces nature filter');
   const personasResult = await tools.get('pimote_find_workspaces').execute('call-5', { nature: 'persona' });
   assert(personasResult.isError !== true, 'list_workspaces (nature: persona) executes without error');
@@ -321,7 +321,7 @@ async function main() {
   assert(omegaPersona?.persona?.description?.includes('Fixture persona'), 'omega row carries the marker description');
   assert(!personaRows?.some((row) => row.path === alphaC || row.path === betaC), 'repositories are excluded from the nature-filtered rows');
 
-  // --- pimote_create_workspace (kind persona): disk effects + publish pairing ---
+  // pimote_create_workspace (kind persona): disk effects + publish pairing
   if (!process.env.MTMS_ROOT) {
     section('pimote_create_workspace (kind persona) execution');
     const invBefore = invalidations.length;
@@ -374,11 +374,9 @@ async function main() {
     console.log('  ⊝ create_workspace execution skipped — MTMS_ROOT fixture tree is user-supplied');
   }
 
-  // ============================================================
   // Worktree-hub lifecycle through the manager seams. The fixture is the
   // isolated sandbox root, so these run even when MTMS_ROOT supplies the
   // scan tree: disband deletes worktrees and the hub directory.
-  // ============================================================
   section('pimote_create_workspace: worktree hub (detached checkouts, marker, row facts)');
   const wtHub = join(disbandRoot, 'wt-hub');
   const wtCreate = await tools.get('pimote_create_workspace').execute('call-wt1', {
@@ -506,7 +504,7 @@ async function main() {
   const rowsAfterDisband = (await tools.get('pimote_find_workspaces').execute('call-db6', {})).structuredContent?.workspaces;
   assert(!rowsAfterDisband?.some((row) => row.path === wtHubC), 'the disbanded hub leaves the workspace listing');
 
-  // --- generated-content safety: user files and prose survive every guard.
+  // generated-content safety: user files and prose survive every guard.
   section('generated-content safety (edited files and unrelated source content)');
   const safeHub = join(disbandRoot, 'safe-hub');
   const safeCreated = await workspaces.createHub({ name: 'safe-hub', root: disbandRoot, memberPaths: [codeB, guideDir], memberRepresentation: 'worktree' });
@@ -539,7 +537,7 @@ async function main() {
   assert(safeDisband.removedWorktreePaths.length === 1 && !(await exists(safeHub)), 'safe generated content disbands after restoration');
   assert(await exists(sourceNote), 'disband never follows the persona symlink or destroys its user file');
 
-  // --- partial-failure retry: one Git removal fails after an earlier one.
+  // partial-failure retry: one Git removal fails after an earlier one.
   section('partial worktree removal and retry');
   const retryHub = join(disbandRoot, 'retry-hub');
   const flakyWorktrees = new HubWorktrees(defaultWorktreeGitRunner);

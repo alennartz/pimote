@@ -2,37 +2,16 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { FullResyncDataChunkEvent, FullResyncEvent, FullResyncStartEvent, PimoteEvent, PimoteCodemodeExecution, SessionChatSnapshot } from '@pimote/shared';
 import { ConnectionStore, connection, isSessionNotFoundError } from './connection.svelte.js';
 import { SessionRegistry } from './session-registry.svelte.js';
+import { createFakeWebSocket } from '../../test/fake-websocket.js';
 
-// --- Fake WebSocket ---------------------------------------------------------
+// Fake WebSocket
 // connect() does `new WebSocket(...)` against the global and reads the
 // CONNECTING/OPEN/CLOSING statics, so we stub the global with a controllable
 // fake the test drives by hand (fire onopen/onclose, flip readyState).
 
-const instances: Array<FakeWebSocket> = [];
-
-class FakeWebSocket {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-
-  readyState = FakeWebSocket.CONNECTING;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  sent: Array<string> = [];
-
-  constructor(public url: string) {
-    instances.push(this);
-  }
-  send(data: string): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.readyState = FakeWebSocket.CLOSING;
-  }
-}
+const FakeWebSocket = createFakeWebSocket();
+const { instances } = FakeWebSocket;
+type FakeWebSocket = InstanceType<typeof FakeWebSocket>;
 
 /** Flush microtasks (and any setTimeout(0)) so promise chains settle. */
 const flush = () =>

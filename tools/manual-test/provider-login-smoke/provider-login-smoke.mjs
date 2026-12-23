@@ -5,15 +5,14 @@
 // real PWA + real pi-SDK AuthStorage.login end-to-end up to the auth-URL /
 // device-code / paste step. Verifies, in order:
 //
-//   1. Typing `/login` opens the LoginDialog and posts NO user message
-//      (the client-side interception, plan step 9).
+//   1. Typing `/login` opens the LoginDialog and posts no user message.
 //   2. The provider picker lists the OAuth providers (Anthropic, GitHub
 //      Copilot, OpenAI Codex) with no logged-in badge, with no auth.json on disk.
 //   3. HEADLINE: picking Anthropic (a usesCallbackServer / paste-back provider)
 //      drives pi's real onAuth -> onManualCodeInput double-emit; the dialog
 //      shows the "Open auth page" link (href = the real claude.ai authorize
 //      URL) AND a working paste field SIMULTANEOUSLY, and the link survives the
-//      immediately-following manual-code prompt step (review finding #1).
+//      manual-code prompt that follows.
 //   4. Picking GitHub Copilot answers the enterprise-domain prompt (blank) and
 //      renders the real device userCode + verification-page link.
 //   5. Cancel returns the dialog to idle.
@@ -215,7 +214,7 @@ async function typeLoginAndSubmit() {
   await abCmd(['wait', '1000']);
 }
 
-// ---- minimal pi session fabrication (so the InputBar is reachable) --------
+// minimal pi session fabrication (so the InputBar is reachable)
 
 function fabricateSession({ cwd }) {
   const sessionId = randomUUID();
@@ -243,7 +242,7 @@ async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
   return sessionPath;
 }
 
-// ---- direct WS probe for the server-side busy guard -----------------------
+// direct WS probe for the server-side busy guard
 
 async function wsLoginBegin({ port, version, providerId }) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=login-smoke-probe&version=${encodeURIComponent(version)}`);
@@ -303,8 +302,6 @@ async function wsLoginList({ port, version }) {
   }
 }
 
-// ---------------------------------------------------------------------------
-
 async function main() {
   console.log('[login-smoke] provider-login PWA-side smoke');
 
@@ -347,9 +344,7 @@ async function main() {
     const baseUrl = `http://127.0.0.1:${port}`;
     const version = JSON.parse(await readFile(join(REPO_ROOT, 'client', 'build', '_app', 'version.json'), 'utf8')).version;
 
-    // -----------------------------------------------------------------
     section('WS probe: login_list returns providers with no credentials');
-    // -----------------------------------------------------------------
     const listData = await wsLoginList({ port, version });
     const providers = listData?.providers ?? [];
     const ids = providers.map((p) => p.id);
@@ -360,18 +355,14 @@ async function main() {
       `no provider is logged in (fresh sandbox, no auth.json)`,
     );
 
-    // -----------------------------------------------------------------
     section('Drive the PWA: open a session so the InputBar mounts');
-    // -----------------------------------------------------------------
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
     await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, 'login smoke seed prompt')]);
     await abCmd(['wait', '2500']);
 
-    // -----------------------------------------------------------------
     section('Test 1: typing /login opens the LoginDialog, posts no prompt');
-    // -----------------------------------------------------------------
     // Count user message bubbles before. The seed session has 1 user message.
     const beforeText = await evalJs(`document.body.innerText`);
     await typeLoginAndSubmit();
@@ -389,9 +380,7 @@ async function main() {
 
     await abCmd(['screenshot', join(shotsDir, '01-picker.png')], { allowFailure: true });
 
-    // -----------------------------------------------------------------
     section('Test 2: provider picker lists all three providers');
-    // -----------------------------------------------------------------
     const pickerText = await evalJs(`document.body.innerText`);
     assert(/Anthropic/.test(pickerText), 'picker lists Anthropic');
     assert(/GitHub Copilot/.test(pickerText), 'picker lists GitHub Copilot');
@@ -399,13 +388,11 @@ async function main() {
     const badgeCount = Number(await evalJs(`document.querySelectorAll('.bg-primary\\\\/15').length || 0`)) || 0;
     assert(badgeCount === 0, `no "logged in" badge shown for any provider (got ${badgeCount})`);
 
-    // -----------------------------------------------------------------
     section('Test 3 (HEADLINE): Anthropic paste-back — auth link + paste field together');
-    // -----------------------------------------------------------------
     await clickProvider('Anthropic');
     // Wait for both onAuth and onManualCodeInput to round-trip (two login_step
     // events). The auth link must be present AND the prompt step must have
-    // arrived after it (both visible at once = the review #1 fix).
+    // arrived after it. Both should be visible at once.
     const AUTH_LINK = `Array.from(document.querySelectorAll('a')).some(x => x.textContent.trim() === 'Open auth page')`;
     const PASTE_FIELD = `!!document.querySelector('input[type="text"]')`;
     await waitFor(`(${AUTH_LINK}) && (${PASTE_FIELD})`, { label: 'auth link + paste field both present' });
@@ -438,16 +425,12 @@ async function main() {
     const postCancelBody = await evalJs(`document.body.innerText`);
     log('post-cancel dialog open =', dialogStillOpen, '| body has "Login failed" =', /Login failed/i.test(postCancelBody));
     await abCmd(['screenshot', join(shotsDir, '02b-after-cancel.png')], { allowFailure: true });
-    // The review #1 cancel race used to flip the cancelled flow into a
-    // "Login failed" dialog; the handleStep idle-guard now suppresses the
-    // abort echo, so the dialog should be fully closed here.
+    // The abort response must not reopen the cancelled dialog with a failure.
     const idleAfterCancel = !dialogStillOpen;
     assert(idleAfterCancel, 'Test 5: Cancel closes the dialog / returns to idle (no stale "Login failed")');
     await dismissDialog();
 
-    // -----------------------------------------------------------------
     section('Test 4: GitHub Copilot device-code — code + verification URI');
-    // -----------------------------------------------------------------
     // Reopen /login.
     await typeLoginAndSubmit();
     await waitFor(DIALOG_OPEN, { label: 'dialog reopened for Copilot' });
@@ -482,9 +465,7 @@ async function main() {
     // Cancel/close back to idle.
     await dismissDialog();
 
-    // -----------------------------------------------------------------
     section('Test 6: busy guard — second login_begin while a flow is in-flight');
-    // -----------------------------------------------------------------
     // Start an Anthropic flow in the browser (it parks at the paste step,
     // keeping the server busy), then fire a second login_begin over a fresh WS.
     await typeLoginAndSubmit();

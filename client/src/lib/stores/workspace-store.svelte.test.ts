@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { WorkspaceInfo, SessionStateChangedEvent } from '@pimote/shared';
+import type { ListWorkspacesResponseData, WorkspaceInfo, SessionStateChangedEvent } from '@pimote/shared';
 
 const { fakeConnection, eventListeners, disconnectListeners } = vi.hoisted(() => {
   const eventListeners = new Set<(event: unknown) => void>();
@@ -68,7 +68,7 @@ function routeSends(handlers: Record<string, (cmd: any) => any>) {
 function okListWorkspaces(
   workspaces: Array<WorkspaceInfo>,
   roots: Array<string> = ['/roots'],
-  extra: { total?: number; orderToken?: string; more?: boolean; epoch?: number } = {},
+  extra: Partial<Pick<ListWorkspacesResponseData, 'total' | 'orderToken' | 'more' | 'epoch' | 'window'>> = {},
 ) {
   return { success: true, data: { workspaces, roots, managerRoot: '', total: workspaces.length, orderToken: 'tok-1', more: false, epoch: 0, ...extra } };
 }
@@ -924,6 +924,37 @@ describe('WorkspaceStore', () => {
             .map((s) => s.id)
             .sort(),
         ).toEqual(['matched', 'other']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('replaces a stale search prefix and continues after the replacement, even when the total is unchanged', async () => {
+      vi.useFakeTimers();
+      try {
+        const store = new WorkspaceStore();
+        const a = makeWorkspace({ path: '/r/a', name: 'a', matchedSessionIds: ['a-session'] });
+        const b = makeWorkspace({ path: '/r/b', name: 'b', matchedSessionIds: ['b-session'] });
+        const c = makeWorkspace({ path: '/r/c', name: 'c', matchedSessionIds: ['c-session'] });
+        fakeConnection.send
+          .mockResolvedValueOnce(okListWorkspaces([a], [], { total: 2, more: true, window: { offset: 0, prefixToken: 'a-prefix' } }))
+          .mockResolvedValueOnce(okListWorkspaces([b], [], { total: 2, more: true, window: { offset: 0, prefixToken: 'b-prefix' } }))
+          .mockResolvedValueOnce(okListWorkspaces([c], [], { total: 2, window: { offset: 1, prefixToken: 'bc-prefix' } }));
+
+        const search = store.search('needle');
+        await vi.advanceTimersByTimeAsync(250);
+        await search;
+        expect(fakeConnection.send).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, prefixToken: '' }));
+        expect(store.visibleWorkspaces.map((row) => row.path)).toEqual([a.path]);
+
+        await store.fetchNextWindow();
+        expect(fakeConnection.send).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1, prefixToken: 'a-prefix' }));
+        expect(store.visibleWorkspaces.map((row) => row.path)).toEqual([b.path]);
+
+        await store.fetchNextWindow();
+        expect(fakeConnection.send).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1, prefixToken: 'b-prefix' }));
+        expect(store.visibleWorkspaces.map((row) => row.path)).toEqual([b.path, c.path]);
+        expect(store.more).toBe(false);
       } finally {
         vi.useRealTimers();
       }

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
@@ -329,17 +330,65 @@ describe('managed task sessions with the real SDK', () => {
 });
 
 describe('real SDK manager extension startup', () => {
+  it('blocks competing slot runtime operations until the replacement callback finishes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pimote-real-bindings-'));
+    const manager = await PimoteSessionManager.create(config, push);
+    const callbackEntered = Promise.withResolvers<void>();
+    const callback = Promise.withResolvers<void>();
+    let replacement: Promise<{ cancelled: boolean }> | undefined;
+    try {
+      const id = await manager.openSession(root);
+      const slot = manager.getSlot(id)!;
+      const previousSession = slot.session;
+      replacement = slot.runtime.newSession({
+        withSession: () => {
+          callbackEntered.resolve();
+          return callback.promise;
+        },
+      });
+      await Promise.race([
+        callbackEntered.promise,
+        replacement.then(() => {
+          throw new Error('Replacement finished without waiting for withSession');
+        }),
+      ]);
+
+      const session = slot.session;
+      expect(session).not.toBe(previousSession);
+      const entry = session.sessionManager.appendMessage({ role: 'user', content: 'Keep this turn', timestamp: Date.now() });
+      await Promise.all([
+        expect(slot.runtime.fork(entry)).rejects.toThrow('session_reset_in_progress'),
+        expect(slot.runtime.switchSession(session.sessionFile!)).rejects.toThrow('session_reset_in_progress'),
+        expect(slot.runtime.importFromJsonl(session.sessionFile!)).rejects.toThrow('session_reset_in_progress'),
+        expect(slot.runtime.dispose()).rejects.toThrow('session_reset_in_progress'),
+      ]);
+
+      callback.resolve();
+      await expect(replacement).resolves.toEqual({ cancelled: false });
+      expect(manager.getSlot(session.sessionId)?.session).toBe(session);
+      await manager.closeSession(session.sessionId);
+      expect(manager.getSlot(session.sessionId)).toBeNull();
+    } finally {
+      callback.resolve();
+      await replacement?.catch(() => {});
+      await manager.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('runs session_start and resource discovery before an unobserved open, once per runtime', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pimote-real-bindings-'));
     let starts = 0;
     let discoveries = 0;
+    const rendered: Array<string> = [];
     const probe: ExtensionFactory = (pi) => {
       pi.on('resources_discover', () => {
         discoveries++;
         return {};
       });
-      pi.on('session_start', () => {
+      pi.on('session_start', (_event, ctx) => {
         starts++;
+        rendered.push(ctx.ui.theme.fg('accent', 'Ready'));
       });
     };
 
@@ -361,6 +410,7 @@ describe('real SDK manager extension startup', () => {
       await slot.runtime.newSession();
       expect(starts).toBe(2);
       expect(discoveries).toBe(2);
+      expect(rendered.map(stripVTControlCharacters)).toEqual(['Ready', 'Ready']);
       expect(slot.sessionState.extensionsBound).toBe(true);
     } finally {
       await manager.dispose();

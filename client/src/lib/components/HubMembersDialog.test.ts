@@ -63,6 +63,17 @@ const hub = makeWorkspace({
   members: [{ path: '/w/ada', name: 'ada', nature: 'persona', representation: 'symlink' }],
 });
 
+const worktreeHub = makeWorkspace({
+  path: '/w/platform',
+  name: 'platform',
+  hub: { representation: 'worktree' },
+  members: [
+    { path: '/w/one', name: 'one', nature: 'code', representation: 'worktree', worktreePath: '/w/platform/one' },
+    { path: '/w/ada', name: 'ada', nature: 'persona', representation: 'symlink' },
+  ],
+});
+const web = makeWorkspace({ path: '/w/web', name: 'web' });
+
 function shows(text: string): boolean {
   return (document.body.textContent ?? '').includes(text);
 }
@@ -87,10 +98,21 @@ function removeButton(name: string): HTMLButtonElement {
   return found;
 }
 
-function render() {
+function memberRow(name: string, path: string): HTMLElement {
+  let row = removeButton(name).parentElement;
+  while (row && !(row.textContent?.includes(name) && row.textContent.includes(path))) {
+    row = row.parentElement;
+  }
+  if (!row || row.querySelectorAll('button[aria-label^="Remove "]').length !== 1) {
+    throw new Error(`member row not found: ${name}`);
+  }
+  return row;
+}
+
+function render(hubRow: WorkspaceInfo = hub) {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(HubMembersDialog, { target, props: { hub } });
+  const component = mount(HubMembersDialog, { target, props: { hub: hubRow } });
   return () => unmount(component);
 }
 
@@ -107,6 +129,44 @@ afterEach(async () => {
   destroy = null;
   document.body.innerHTML = '';
   await drainBodyScrollLockCleanup();
+});
+
+describe('HubMembersDialog — member representation display', () => {
+  it('lists a code worktree member with its nested checkout path', async () => {
+    destroy = render(worktreeHub);
+    await tick();
+
+    const text = memberRow('one', '/w/one').textContent ?? '';
+    expect(text).toContain('/w/platform/one');
+    expect(text).toMatch(/worktree/i);
+  });
+
+  it('distinguishes a persona symlink member from a code worktree member', async () => {
+    destroy = render(worktreeHub);
+    await tick();
+
+    const text = memberRow('ada', '/w/ada').textContent ?? '';
+    expect(text).toMatch(/symlink/i);
+    expect(text).not.toMatch(/worktree/i);
+  });
+
+  it('shows the representation a new code member will use in this hub', async () => {
+    destroy = render(worktreeHub);
+    await tick();
+
+    expect(document.body.textContent).toContain('Code members join as detached worktrees.');
+  });
+
+  it('still adds and removes members by their canonical paths', async () => {
+    workspaceStore.workspaces = [web];
+    destroy = render(worktreeHub);
+    await tick();
+
+    checkboxRow('web').click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'add_hub_member', hubPath: '/w/platform', memberPath: '/w/web' })));
+    removeButton('one').click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'remove_hub_member', hubPath: '/w/platform', memberPath: '/w/one' })));
+  });
 });
 
 describe('HubMembersDialog', () => {
@@ -139,8 +199,6 @@ describe('HubMembersDialog', () => {
     workspaceStore.workspaces = [adaWorkspace, otherWorkspace, virtual];
     destroy = render();
     await tick();
-
-    expect(checkboxRow('virtual')).toBeTruthy();
 
     checkboxRow('virtual').click();
     await tick();

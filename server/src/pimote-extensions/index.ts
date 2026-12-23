@@ -3,7 +3,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
 import type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
-import { sdkRuntimeAliases } from '../workspace-sources/loader.js';
+import { sdkRuntimeAliases } from './sdk-runtime-aliases.js';
 import type {
   PimoteConfiguredPackage,
   PimoteExtensionHost,

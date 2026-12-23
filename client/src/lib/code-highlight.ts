@@ -39,14 +39,12 @@ export function ensureHljs(): Promise<SyntaxHighlighterModule> {
   return hljsLoading;
 }
 
-/** Extensions that are not registered hljs language aliases. Maps them to a
- *  registered grammar so path-based coverage stays complete without keeping
- *  a per-language extension map elsewhere. */
 /** Extension keys are parsed from runtime paths, so the map stays open. */
 interface ExtensionLanguageFallback {
   [extension: string]: string;
 }
 
+/** File extensions that need an explicit mapping to a registered grammar. */
 const EXTENSION_LANGUAGE_FALLBACK: ExtensionLanguageFallback = {
   pyi: 'python',
   ksh: 'bash',

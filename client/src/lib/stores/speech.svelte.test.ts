@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { speak, stop, speechState } from './speech.svelte.js';
 
-// ---------------------------------------------------------------------------
 // Mock Setup — speechSynthesis & SpeechSynthesisUtterance
-// ---------------------------------------------------------------------------
 
 interface MockUtterance {
   text: string;
@@ -40,9 +38,7 @@ beforeEach(() => {
   vi.stubGlobal('SpeechSynthesisUtterance', MockUtteranceConstructor);
 });
 
-// ---------------------------------------------------------------------------
 // Helper: read the reactive playingKey from speechState
-// ---------------------------------------------------------------------------
 // speechState is a $state() object — property reads go through Svelte's
 // reactive proxy. In tests we read it directly for assertions.
 
@@ -50,20 +46,8 @@ function getPlayingKey(): string | null {
   return speechState.playingKey;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe('speech store', () => {
-  // --------------------------------------------------------------------------
-  // speak() — basic playback
-  // --------------------------------------------------------------------------
   describe('speak() starts playback', () => {
-    it('sets playingKey to the provided messageKey', () => {
-      speak('Hello world', 'msg-1');
-      expect(getPlayingKey()).toBe('msg-1');
-    });
-
     it('calls speechSynthesis.speak with an utterance', () => {
       speak('Hello world', 'msg-1');
       expect(mockSpeechSynthesis.speak).toHaveBeenCalled();
@@ -72,9 +56,6 @@ describe('speech store', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // speak() — paragraph chunking
-  // --------------------------------------------------------------------------
   describe('speak() chunks text at paragraph boundaries', () => {
     it('splits on double newlines and creates multiple utterances', () => {
       const text = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.';
@@ -114,40 +95,25 @@ describe('speech store', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // stop() — cancels playback
-  // --------------------------------------------------------------------------
   describe('stop() cancels playback', () => {
-    it('calls speechSynthesis.cancel()', () => {
+    it('cancels synthesis and clears the playing key', () => {
       speak('Hello', 'msg-1');
-      stop();
-      expect(mockSpeechSynthesis.cancel).toHaveBeenCalled();
-    });
+      mockSpeechSynthesis.cancel.mockClear();
 
-    it('resets playingKey to null', () => {
-      speak('Hello', 'msg-1');
       stop();
+
+      expect(mockSpeechSynthesis.cancel).toHaveBeenCalled();
       expect(getPlayingKey()).toBeNull();
     });
   });
 
-  // --------------------------------------------------------------------------
-  // stop() — boundary: nothing playing
-  // --------------------------------------------------------------------------
   describe('stop() when nothing is playing', () => {
-    it('does not throw', () => {
-      expect(() => stop()).not.toThrow();
-    });
-
     it('playingKey remains null', () => {
       stop();
       expect(getPlayingKey()).toBeNull();
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Playback completion resets state
-  // --------------------------------------------------------------------------
   describe('playback completion resets state', () => {
     it('playingKey becomes null when the last utterance fires onend', () => {
       speak('Hello world', 'msg-1');
@@ -179,9 +145,6 @@ describe('speech store', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Error resets state
-  // --------------------------------------------------------------------------
   describe('error resets state', () => {
     it('playingKey becomes null when utterance fires onerror', () => {
       speak('Hello world', 'msg-1');
@@ -204,9 +167,6 @@ describe('speech store', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // speak() with new message while playing replaces current
-  // --------------------------------------------------------------------------
   describe('speak() with new message while playing replaces current', () => {
     it('cancels previous synthesis before starting new', () => {
       speak('First text', 'msg-1');
@@ -217,30 +177,16 @@ describe('speech store', () => {
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Boundary: empty text
-  // --------------------------------------------------------------------------
   describe('speak() with empty text', () => {
-    it('does not create any utterances', () => {
+    it('does not create utterances, start synthesis or set the playing key', () => {
       speak('', 'msg-1');
-      const nonEmptyUtterances = createdUtterances.filter((u) => u.text.trim() !== '');
-      expect(nonEmptyUtterances).toHaveLength(0);
-    });
 
-    it('does not call speechSynthesis.speak', () => {
-      speak('', 'msg-1');
+      expect(createdUtterances).toHaveLength(0);
       expect(mockSpeechSynthesis.speak).not.toHaveBeenCalled();
-    });
-
-    it('does not set playingKey', () => {
-      speak('', 'msg-1');
       expect(getPlayingKey()).toBeNull();
     });
   });
 
-  // --------------------------------------------------------------------------
-  // Boundary: consecutive speak() calls with different messageKeys
-  // --------------------------------------------------------------------------
   describe('consecutive speak() calls with different messageKeys', () => {
     it('each call updates playingKey to the latest messageKey', () => {
       speak('Text A', 'msg-a');

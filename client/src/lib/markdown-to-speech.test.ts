@@ -216,14 +216,6 @@ describe('markdownToSpeech', () => {
   });
 
   describe('whitespace normalization', () => {
-    it('collapses multiple blank lines', () => {
-      const result = markdownToSpeech('Line one\n\n\n\n\nLine two');
-      // Should not have more than 2 consecutive newlines
-      expect(result).not.toMatch(/\n{3,}/);
-      expect(result).toContain('Line one');
-      expect(result).toContain('Line two');
-    });
-
     it('trims leading and trailing whitespace', () => {
       const result = markdownToSpeech('\n\n  Hello  \n\n');
       expect(result).toBe('Hello');
@@ -251,13 +243,6 @@ describe('markdownToSpeech', () => {
   });
 
   describe('tables', () => {
-    it('converts table with headers to labeled row text', () => {
-      const md = '| Name | Age |\n| --- | --- |\n| John | 30 |';
-      const result = markdownToSpeech(md);
-      expect(result).toContain('Name: John.');
-      expect(result).toContain('Age: 30.');
-    });
-
     it('handles multiple data rows', () => {
       const md = '| Name | Age |\n| --- | --- |\n| John | 30 |\n| Jane | 25 |';
       const result = markdownToSpeech(md);

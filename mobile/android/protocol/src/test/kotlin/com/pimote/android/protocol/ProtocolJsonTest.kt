@@ -23,7 +23,7 @@ class ProtocolJsonTest {
         classDiscriminator = "_classDiscriminatorUnusedHere"
     }
 
-    // ----- Commands → JSON ---------------------------------------------------
+    // Commands → JSON
 
     @Test
     fun `OpenSessionCommand encodes type and required workspacePath`() {
@@ -58,7 +58,7 @@ class ProtocolJsonTest {
         assertEquals("call_end", tree["type"]!!.jsonPrimitive.content)
     }
 
-    // ----- Response payloads -------------------------------------------------
+    // Response payloads
 
     @Test
     fun `PimoteResponse decodes success with data slot`() {
@@ -87,7 +87,7 @@ class ProtocolJsonTest {
         assertEquals("S1", data.sessionId)
     }
 
-    // ----- Polymorphic events ------------------------------------------------
+    // Polymorphic events
 
     @Test
     fun `decodes session_opened event by discriminator`() {
@@ -225,7 +225,7 @@ class ProtocolJsonTest {
         assertEquals("call_bind_failed_internal", CallBindErrorCodes.INTERNAL)
     }
 
-    // ----- Current wire fixtures (drift tripwires) ----------------------------
+    // Current wire fixtures (drift tripwires)
 
     @Test
     fun `ListWorkspacesCommand encodes window params`() {

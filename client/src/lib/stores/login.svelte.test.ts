@@ -6,8 +6,6 @@ import { LoginStore } from './login.svelte.js';
 import type { LoginStoreSeams } from './login.svelte.js';
 import type { LoginStep, LoginProviderInfo, PimoteCommand, PimoteResponse } from '@pimote/shared';
 
-// --- Fakes -------------------------------------------------------------------
-
 function okResponse<T>(data: T): PimoteResponse<T> {
   return { id: 'r', success: true, data };
 }
@@ -67,10 +65,6 @@ function commandTypes(sent: Array<PimoteCommand>): Array<string> {
   return sent.map((c) => c.type);
 }
 
-// =============================================================================
-// open / listing
-// =============================================================================
-
 describe('LoginStore.open', () => {
   it('sends a login_list command', async () => {
     const { store, sent } = setupStore();
@@ -90,10 +84,6 @@ describe('LoginStore.open', () => {
     expect(store.state.flow).toBe('picking');
   });
 });
-
-// =============================================================================
-// logout
-// =============================================================================
 
 describe('LoginStore.logout', () => {
   it('sends a logout command carrying the provider id', async () => {
@@ -139,10 +129,6 @@ describe('LoginStore.logout', () => {
   });
 });
 
-// =============================================================================
-// begin / running
-// =============================================================================
-
 describe('LoginStore.begin', () => {
   it('sends a login_begin command carrying the provider id', async () => {
     const { store, sent } = setupStore();
@@ -173,10 +159,6 @@ describe('LoginStore.begin', () => {
     expect(store.state.flow).not.toBe('running');
   });
 });
-
-// =============================================================================
-// handleStep — routing
-// =============================================================================
 
 describe('LoginStore.handleStep routing', () => {
   it('retains a prompt received before the begin response', async () => {
@@ -259,10 +241,6 @@ describe('LoginStore.handleStep routing', () => {
   });
 });
 
-// =============================================================================
-// submitInput
-// =============================================================================
-
 describe('LoginStore.submitInput', () => {
   it('sends a login_input echoing the current prompt step requestId and value', async () => {
     const { store, sent } = setupStore();
@@ -284,10 +262,6 @@ describe('LoginStore.submitInput', () => {
     expect(input).toMatchObject({ type: 'login_input', requestId: 'sel-3', value: 'a' });
   });
 });
-
-// =============================================================================
-// terminal done step
-// =============================================================================
 
 describe('LoginStore terminal step', () => {
   it('moves the flow to done and records success on a successful done step', async () => {
@@ -334,10 +308,6 @@ describe('LoginStore terminal step', () => {
     expect(commandTypes(sent)).not.toContain('get_available_models');
   });
 });
-
-// =============================================================================
-// cancel / close
-// =============================================================================
 
 describe('LoginStore.cancel', () => {
   it.each(['cancel', 'close'] as const)('keeps the dialog closed when a pending provider lookup completes after %s', async (action) => {

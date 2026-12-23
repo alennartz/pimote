@@ -80,7 +80,7 @@ async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 200 } = {}) {
   return false;
 }
 
-// ------------------------------------------------------------------ server
+// server
 
 async function freePort() {
   return await new Promise((resolve, reject) => {
@@ -150,7 +150,7 @@ async function gitInit(dir, branch = 'main') {
   await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'init');
 }
 
-// ------------------------------------------------------------ agent-browser
+// agent-browser
 
 async function browser(args, { allowFailure = false, timeoutMs = 30_000, retries = 2 } = {}) {
   const fullArgs = ['--session', BROWSER_SESSION, ...args];
@@ -197,7 +197,7 @@ async function evalJs(expression) {
   return parseEval((await browser(['eval', expression])).stdout);
 }
 
-// --- CodeMirror helpers. The view is reached through the DOM
+// CodeMirror helpers. The view is reached through the DOM
 //     (`EditorView.findFromDOM` semantics) and never returned to the caller —
 //     each helper runs wholly in page context and returns plain data.
 
@@ -340,8 +340,6 @@ async function clickSnapshotRef(label) {
   return { ok: true, ref, snap };
 }
 
-// -------------------------------------------------------------------- main
-
 async function main() {
   console.log('[am-smoke] Global Settings editor smoke');
   const sandboxHome = await mkdtemp(join(tmpdir(), 'agents-md-editor-smoke-'));
@@ -380,9 +378,7 @@ async function main() {
     await waitForListening(child, port, logPath);
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // ============================================================
     section('1 — home-page Settings button (snapshot → click)');
-    // ============================================================
     await browser(['close'], { allowFailure: true });
     await browser(['open', `${baseUrl}/`]);
     await browser(['wait', '3000']);
@@ -392,10 +388,8 @@ async function main() {
       console.error(entry.snap);
     }
 
-    // ============================================================
     section('2 — open the effective Pi AGENTS.md in Instructions');
     await browser(['click', 'button[aria-label="Instructions"]']);
-    // ============================================================
     const opened = await waitFor(() => editorOpen(), { timeoutMs: 15_000 });
     assert(opened, 'editor mounts after the dialog opens (lazy CodeMirror load)');
     assert(await dialogShows('AGENTS.md'), 'dialog header shows the AGENTS.md tab label');
@@ -408,9 +402,7 @@ async function main() {
     const inputHidden = await waitFor(async () => !(await evalJs(`!!document.querySelector('input[aria-label="Tag name"]')`)));
     assert(inputHidden, 'tag input hidden after the second toggle');
 
-    // ============================================================
     section('3 — edit + save round-trip');
-    // ============================================================
     const typed = await typeText('\nmanual-edit-line', text0.length, text0.length);
     const expected1 = SEED_CONTENT + '\nmanual-edit-line';
     assert(typed && typed.doc === expected1, `typed text lands in the editor via ${typed ? typed.method : 'no editor'}`);
@@ -433,9 +425,7 @@ async function main() {
     assert(reopened, 'editor mounts again on reopen');
     assert((await cmText()) === expected1, 'reopen shows the saved content (clean baseline, load path)');
 
-    // ============================================================
     section('4 — tag-wrap, freeform (selection → inline wrap)');
-    // ============================================================
     const wordStart = expected1.indexOf('original');
     await setCaret(wordStart, wordStart + 'original'.length);
     assert((await clickButtonExact('Tag')) === 'CLICKED', 'Tag button opens the input');
@@ -451,9 +441,7 @@ async function main() {
       `selection restored on the inner range (${sel ? `${sel.from}..${sel.to}` : 'none'})`,
     );
 
-    // ============================================================
     section('5 — tag-wrap at a cursor');
-    // ============================================================
     await setCaret(0);
     assert(await setTagInputValue('note'), 'typed note into the tag input');
     assert((await clickButtonExact('Wrap')) === 'CLICKED', 'Wrap button clicked');
@@ -461,9 +449,7 @@ async function main() {
     const expected3 = `<note>\n\n</note>${expected2}`;
     assert((await cmText()) === expected3, String.raw`Wrap inserts <note>\n\n</note> at the cursor`);
 
-    // ============================================================
     section('6 — cancel / discard-confirm');
-    // ============================================================
     const before4 = await cmText();
     const selBefore = (await cmSelection()) ?? { from: before4.length, to: before4.length };
     await typeText('unsaved', selBefore.from, selBefore.to);
@@ -485,9 +471,7 @@ async function main() {
     assert(closedAfterDiscard, 'dialog closes after Discard');
     assert((await readFile(agentsPath, 'utf8')) === expected1, 'disk unchanged by the discarded edits (still the saved text)');
 
-    // ============================================================
     section('7 — coherence screenshot');
-    // ============================================================
     // Reopen once more so the screenshot shows the dialog as a whole (content,
     // toolbar, save bar) rather than the bare dashboard after the discard.
     await clickSnapshotRef('Open Settings');

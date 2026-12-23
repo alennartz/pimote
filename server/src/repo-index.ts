@@ -100,7 +100,7 @@ export interface RepoIndexOptions {
   now?: () => number;
   /** Canonical entry paths kept out of the assembled listing and tree — a
    *  post-detection exclusion: discovery walks the entry, the listing never
-   *  surfaces it (owner ruling on review finding 10: the manager root renders
+   *  surfaces it (the manager root renders
    *  only as its pinned surface, never as a workspace row). */
   excludeEntryPaths?: Array<string>;
   /** Injectable status seam for deterministic cache-generation tests. */
