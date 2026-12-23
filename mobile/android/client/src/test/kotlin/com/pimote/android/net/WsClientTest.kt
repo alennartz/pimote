@@ -363,25 +363,28 @@ class WsClientTest {
         first.emit(WsTransport.Event.Open)
         advanceUntilIdle()
 
-        // Drop and let backoff schedule a far-out attempt by simulating multiple failures.
         first.emit(WsTransport.Event.Closed(1006, "drop"))
-        advanceUntilIdle()
-        // The reconnect attempt picks up `second`. Make it fail again to bump attempts.
+        runCurrent()
+        val firstRetry = client.state.value as WsState.Reconnecting
+        assertEquals(1, transport.opens.size, "already being online must not skip backoff")
+        advanceTimeBy(firstRetry.nextDelayMs)
+        runCurrent()
+
         second.emit(WsTransport.Event.Failed("dns"))
-        advanceUntilIdle()
-        val before = (client.state.value as? WsState.Reconnecting)?.attempt ?: -1
-        assertTrue(before >= 1)
+        runCurrent()
+        assertEquals(2, (client.state.value as WsState.Reconnecting).attempt)
 
-        // Now the OS reports network availability \u2014 must reset backoff and reconnect immediately.
         net.emit(false)
+        runCurrent()
+        assertEquals(2, transport.opens.size)
         net.emit(true)
-        advanceUntilIdle()
+        runCurrent()
+        assertEquals(3, transport.opens.size, "network recovery must reconnect without advancing time")
 
-        // We should have opened a new (third) connection without waiting out the schedule.
-        assertTrue(transport.opens.size >= 3, "expected immediate reopen, opens=${transport.opens.size}")
-        third.emit(WsTransport.Event.Open)
-        advanceUntilIdle()
-        assertEquals(WsState.Connected, client.state.value)
+        third.emit(WsTransport.Event.Failed("dns"))
+        runCurrent()
+        assertEquals(1, (client.state.value as WsState.Reconnecting).attempt)
+        client.disconnect()
     }
 
     @Test
