@@ -36,7 +36,10 @@ private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPD
 
 /** Main-thread delivery serializes pushes, snapshot changes and locally initiated removals. */
 @MainThread
-class NotificationTray(context: Context) {
+class NotificationTray(
+    context: Context,
+    private val trustedBrowserVisible: () -> Boolean = { false },
+) {
     private val app = context.applicationContext
     private val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
     private val history = app.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
@@ -94,11 +97,12 @@ class NotificationTray(context: Context) {
         val server = config.id
         val previous = readHistory(server)
         if (!previous.accepts(incoming.key)) return
+        history.edit().putString(server, previous.record(incoming.key).encode()).apply()
+        if (trustedBrowserVisible()) return
         val visible = entries(server)
         val remaining = visible.filterNot {
             incoming.key.idle && it.key.idle && it.key.session == incoming.key.session
         }
-        history.edit().putString(server, previous.record(incoming.key).encode()).apply()
         val alert = incoming.token.takeIf { remaining.size == visible.size }
         render(server, config.label, remaining + incoming, alert)
     }
