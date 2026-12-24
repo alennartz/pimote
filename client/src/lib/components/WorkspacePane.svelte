@@ -14,6 +14,8 @@
   import CreateWorkspaceDialog from './CreateWorkspaceDialog.svelte';
   import SessionItem from './SessionItem.svelte';
   import AppTiles, { matchingApps } from './AppTiles.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { dismissShare, shareTarget } from '#lib/stores/share-target.svelte.js';
 
   let search = $state('');
   let scrollElement = $state<HTMLDivElement | null>(null);
@@ -88,8 +90,25 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+  {#if shareTarget.loading || shareTarget.count || shareTarget.error}
+    <div class="bg-primary/10 mx-2 mb-2 flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm">
+      {#if shareTarget.error}
+        <p role="alert">{shareTarget.error}</p>
+      {:else if shareTarget.loading}
+        <p role="status">Loading shared files…</p>
+      {:else}
+        <p role="status">Choose a session to attach {shareTarget.count === 1 ? 'the shared file' : `${shareTarget.count} shared files`}.</p>
+      {/if}
+      {#if !shareTarget.loading}<Button variant="ghost" size="sm" onclick={dismissShare}>{shareTarget.count ? 'Cancel' : 'Dismiss'}</Button>{/if}
+    </div>
+  {/if}
   <WorkspaceSearch bind:this={toolbar} bind:search results={scrollElement} />
-  <div class="min-h-0 flex-1 scroll-py-3 [scrollbar-width:thin] overflow-y-auto overscroll-contain" bind:this={scrollElement} onscroll={closeOpenSwipeCard}>
+  <div
+    class="min-h-0 flex-1 scroll-py-3 [scrollbar-width:thin] overflow-y-auto overscroll-contain"
+    bind:this={scrollElement}
+    onscroll={closeOpenSwipeCard}
+    inert={shareTarget.loading}
+  >
     <div class="flex w-full min-w-0 flex-col gap-4 px-2 pb-8">
       <HomeTasks {search} {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
         {#snippet children(tasks)}

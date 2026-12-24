@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { consumeSharedFiles, restorePendingShare } from './lib/stores/input-bar.svelte.js';
+import { DraftFiles } from './lib/draft-files.svelte.js';
+import { dismissShare, restorePendingShare, stageShareInDraft } from './lib/stores/share-target.svelte.js';
 
 vi.mock('workbox-core', () => ({ clientsClaim: () => undefined }));
 
@@ -16,6 +17,7 @@ class ShareFetchEvent extends Event {
 }
 
 afterEach(() => {
+  dismissShare();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -52,33 +54,8 @@ const expectedFiles = [
   ['résumé 1.txt', 'application/octet-stream', new TextEncoder().encode('world')],
 ];
 
-it.each([
-  { focus: 'allowed', focusDenied: false, field: 'files' },
-  { focus: 'denied', focusDenied: true, field: 'images' },
-])('delivers shared files without navigating when focus is $focus', async ({ focusDenied, field }) => {
-  const postMessage = vi.fn<(message: { type: string; files: Array<File> }) => void>();
-  const worker = await startWorker([
-    {
-      focused: false,
-      postMessage,
-      focus: async () => {
-        if (focusDenied) {
-          throw new DOMException('Not allowed to focus a window.', 'InvalidAccessError');
-        }
-      },
-    },
-  ]);
-
-  const response = await share(worker, field);
-  expect(response.status).toBe(204);
-  expect(response.body).toBeNull();
-  expect(postMessage).toHaveBeenCalledOnce();
-  const [message] = postMessage.mock.calls[0];
-  expect(message.type).toBe('share_files');
-  expect(await fileContents(message.files)).toEqual(expectedFiles);
-});
-
-it('keeps consecutive cold-start shares until a composer consumes them once', async () => {
+it.each([false, true])('routes shares to the workspace tree with an existing window: %s', async (windowOpen) => {
+  const existingWindow = { focused: true, postMessage: vi.fn(), focus: vi.fn() };
   const entries = new Map<string, Response>();
   vi.stubGlobal('caches', {
     open: async () => ({
@@ -87,15 +64,26 @@ it('keeps consecutive cold-start shares until a composer consumes them once', as
       delete: async (key: string) => entries.delete(key),
     }),
   });
-  const worker = await startWorker([]);
-  const shares = [await share(worker), await share(worker)];
-  for (const response of shares) {
+  const worker = await startWorker(windowOpen ? [existingWindow] : []);
+  const shares = [await share(worker), await share(worker, 'images')];
+  const ids = shares.map((response) => {
     expect(response.status).toBe(303);
     const url = new URL(response.headers.get('location')!);
-    await restorePendingShare(url.searchParams.get('share')!);
-  }
+    expect(url.pathname).toBe('/');
+    const id = url.searchParams.get('share');
+    expect(id).toBeTruthy();
+    return id!;
+  });
+  expect(existingWindow.postMessage).not.toHaveBeenCalled();
 
-  expect(await fileContents(consumeSharedFiles())).toEqual([...expectedFiles, ...expectedFiles]);
-  expect(consumeSharedFiles()).toEqual([]);
+  for (const id of ids) {
+    await restorePendingShare(id);
+  }
+  const chosen = { draftFiles: new DraftFiles() };
+  const other = { draftFiles: new DraftFiles() };
+  stageShareInDraft(chosen);
+  stageShareInDraft(other);
+  expect(await fileContents(chosen.draftFiles.items.map((item) => item.file))).toEqual([...expectedFiles, ...expectedFiles]);
+  expect(other.draftFiles.items).toEqual([]);
   expect(entries.size).toBe(0);
 });

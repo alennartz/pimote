@@ -11,6 +11,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+  import { shareTarget } from '#lib/stores/share-target.svelte.js';
 
   const mobile = $derived(isMobileViewport());
 </script>
@@ -24,7 +25,9 @@
 {/if}
 {#if mobile}
   <WorkspacePane />
-  <div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar /></div>
+  {#if !shareTarget.loading && !shareTarget.count}
+    <div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar /></div>
+  {/if}
 {:else}
   {@const view = rotationView()}
   <ManagerDraft>

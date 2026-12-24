@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PimoteAgentMessage, PimoteResponse } from '@pimote/shared';
 import MessageList from '#lib/components/MessageList.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import SessionPage from './+page.svelte';
 import ResponsePage from '../../response/+page.svelte';
@@ -90,7 +89,7 @@ it('stages and removes a titled answer without steering a running agent or distu
   await tick();
   const editor = composer();
   await typeDraft('Please also bring milk.\n');
-  pushSharedImages(['data:image/png;base64,AAAA']);
+  root.chatDraftImages = ['data:image/png;base64,AAAA'];
   await tick();
   vi.mocked(connection.send).mockClear();
   await click('Tea');

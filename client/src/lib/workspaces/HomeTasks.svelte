@@ -265,6 +265,7 @@
     }
     if (sessionRegistry.isActiveSession(session.id)) switchToSession(session.id);
     else if (!(await openExistingSession(session.id, task.path, { switchTo: true }))) throw new Error('Could not resume this session.');
+    sessionRegistry.stageWorkspaceShare(session.id);
   }
 
   function start(task: TaskWorkspace, session?: TaskSession) {

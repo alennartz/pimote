@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { beforeNavigate } from '../../test/mocks/app-navigation.js';
 import type { PimoteEvent, PimoteResponse } from '@pimote/shared';
-import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { decodeReply, encodeReply } from '#lib/rich/interactive/replies.js';
@@ -131,7 +130,7 @@ it('checks after uploading, keeps images for review, and unblocks the ordinary r
   const send = vi.spyOn(connection, 'send').mockResolvedValueOnce(fresh).mockResolvedValueOnce(stale);
   const field = await render();
   const image = 'data:image/png;base64,AQIDBA==';
-  pushSharedImages([image]);
+  sessionRegistry.sessions.root.chatDraftImages = [image];
   await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
   enter(field);
   await tick();
