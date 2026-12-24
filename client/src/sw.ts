@@ -62,7 +62,7 @@ self.addEventListener('message', (event) => {
 
 // Web Share Target
 // When the OS shares files to Pimote, it POSTs to /_share.
-// Deliver Files directly to an open window or cache the multipart share until launch.
+// Keep the payload with the share navigation, not with another open window.
 
 const SHARE_CACHE = 'pimote-share-target';
 
@@ -198,21 +198,7 @@ async function handleShareTarget(request: Request): Promise<Response> {
     return Response.redirect(app, 303);
   }
 
-  // Try to post directly to an already-open client
-  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  if (clients.length > 0) {
-    const target = clients.find((c) => c.focused) ?? clients[0];
-    target.postMessage({ type: 'share_files', files });
-
-    // The browser can deny focus even after the client receives the files.
-    if ('focus' in target) {
-      await target.focus().catch(() => undefined);
-    }
-    // A redirect here would open a duplicate tab on some browsers.
-    return new Response(null, { status: 204 });
-  }
-
-  // Concurrent cold starts must not overwrite one another's shares.
+  // Concurrent shares must not overwrite one another.
   const cache = await caches.open(SHARE_CACHE);
   const shareId = crypto.randomUUID();
   await cache.put(`/_share/${shareId}`, new Response(formData));

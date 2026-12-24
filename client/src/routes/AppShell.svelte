@@ -49,11 +49,12 @@
   import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import { updateStore } from '#lib/stores/update.svelte.js';
-  import { pushSharedFiles, pushSharedImages, restorePendingShare } from '#lib/stores/input-bar.svelte.js';
+  import { queueSharedFiles, queueSharedImages, restorePendingShare, shareTarget } from '#lib/stores/share-target.svelte.js';
   import { resolveAppViewportHeight } from '#lib/app-viewport.js';
   import { localActivity } from '#lib/local-activity.svelte.js';
   import { onMount, untrack } from 'svelte';
-  import { afterNavigate } from '$app/navigation';
+  import { afterNavigate, replaceState } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { navigating, page } from '$app/state';
 
   let { children } = $props();
@@ -79,7 +80,7 @@
   // Adopt empty views only once navigation commits: the registry leads the URL
   // by one tick when a session is opened from either page.
   afterNavigate(({ type }) => {
-    rotation.launching = type === 'enter' && mobile && homeRoute && !page.url.search && !page.url.hash;
+    rotation.launching = type === 'enter' && mobile && homeRoute && !page.url.search && !page.url.hash && !shareTarget.loading && !shareTarget.count && !shareTarget.error;
     if (homeRoute) sessionRegistry.adoptHomeRoute();
     if (page.route.id === '/sessions') rotation.adoptIdleRoute();
     if (page.route.id === '/sessions/[sessionId]' && page.params.sessionId === sessionRegistry.viewedSessionId) sessionRegistry.clearViewNavigation();
@@ -156,6 +157,12 @@
   $effect(() => {
     if (connection.status === 'connected') void pushSubscription.refresh();
   });
+
+  function openSharePicker() {
+    rotation.launching = false;
+    if (!mobile) desktopPanes.showLeft();
+    if (!homeRoute) sessionRegistry.goHome();
+  }
 
   onMount(() => {
     const stopActivity = localActivity.start();
@@ -244,9 +251,12 @@
     window.addEventListener('focusout', scheduleAppHeightUpdate);
 
     const shareId = urlParams.get('share');
-    if (shareId) {
-      window.history.replaceState({}, '', window.location.pathname);
-      void restorePendingShare(shareId).catch((error) => console.warn('[pimote] Failed to retrieve shared files:', error));
+    if (homeRoute && shareId) {
+      void restorePendingShare(shareId);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('share');
+      void replaceState(resolve(url.search ? `/?${url.searchParams}${url.hash}` : url.hash ? `/#${url.hash.slice(1)}` : '/'), page.state);
+      openSharePicker();
     }
 
     // Register service worker for push notifications and PWA
@@ -275,13 +285,12 @@
             const session = sessionRegistry.sessions[sid];
             if (session && Object.hasOwn(sessionRegistry.sessions, sid)) session.needsAttention = true;
           }
-        } else if (event.data?.type === 'share_files' && Array.isArray(event.data.files)) {
-          pushSharedFiles(event.data.files);
-        } else if (event.data?.type === 'share_images') {
-          const images: string[] = event.data.images;
-          if (images?.length > 0) {
-            pushSharedImages(images);
-          }
+        } else if (event.data?.type === 'share_files' && Array.isArray(event.data.files) && event.data.files.length) {
+          queueSharedFiles(event.data.files);
+          openSharePicker();
+        } else if (event.data?.type === 'share_images' && Array.isArray(event.data.images) && event.data.images.length) {
+          queueSharedImages(event.data.images);
+          openSharePicker();
         } else if (event.data?.type === 'notification_click') {
           const sessionId = event.data.sessionId;
           const workspacePath = event.data.workspacePath;

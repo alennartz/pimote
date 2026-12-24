@@ -8,7 +8,6 @@ import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-reg
 import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
-import { pushSharedFiles, pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
 vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
@@ -207,7 +206,7 @@ describe('composer files', () => {
     setMobile(true);
     setupSession();
     const target = await render();
-    pushSharedFiles([new File(['a'], 'report.pdf')]);
+    sessionRegistry.sessions.s1.draftFiles.add([new File(['a'], 'report.pdf')]);
     await settle();
     expect(target.querySelector('button[title="Slash commands"]')).not.toBeNull();
     expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
@@ -392,7 +391,7 @@ describe('composer autocomplete keyboard behavior', () => {
     const target = await render({ draft: true });
     keydown(await enter(target, 'Keep this'), 'Escape');
     await enter(target, '');
-    pushSharedImages(['data:image/png;base64,AAA']);
+    sessionRegistry.sessions.s1.chatDraftImages = ['data:image/png;base64,AAA'];
     await settle();
     keydown(composer(target), 'Escape');
     expect(close).not.toHaveBeenCalled();
@@ -522,7 +521,7 @@ describe('composer recap', () => {
     const send = vi.spyOn(connection, 'send');
     sessionRegistry.sessions.s1.isStreaming = true;
     const target = await render();
-    pushSharedImages(['data:image/png;base64,AAA']);
+    sessionRegistry.sessions.s1.chatDraftImages = ['data:image/png;base64,AAA'];
     const textarea = await enter(target, '/');
     const option = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Open the session recap'));
     expect(option).toBeDefined();

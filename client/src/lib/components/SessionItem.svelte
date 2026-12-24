@@ -154,15 +154,20 @@
     actionError = '';
     if (onOpen) return onOpen();
     if (readOnly) return;
+    const sessionId = session.id;
     try {
       if (isActive) {
-        switchToSession(session.id);
-        return;
+        switchToSession(sessionId);
+      } else {
+        // The server rejects a soft open of an archived session (DR-068). A
+        // click is an explicit user action: unarchive first, then open.
+        if (session.archived && !(await setArchived(false))) return;
+        if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true }))) {
+          actionError = 'Could not open session.';
+          return;
+        }
       }
-      // The server rejects a soft open of an archived session (DR-068). A
-      // click is an explicit user action: unarchive first, then open.
-      if (session.archived && !(await setArchived(false))) return;
-      if (!(await openExistingSession(session.id, workspacePath, { switchTo: true }))) actionError = 'Could not open session.';
+      sessionRegistry.stageWorkspaceShare(sessionId);
     } catch (e) {
       actionError = e instanceof Error ? e.message : 'Could not open session.';
     }

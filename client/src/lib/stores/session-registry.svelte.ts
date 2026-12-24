@@ -59,6 +59,7 @@ import { attachmentPreview, isPimoteCommandEnvelope, summarizeAssistantRowUsage 
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { DraftFiles } from '../draft-files.svelte.js';
+import { stageShareInDraft } from './share-target.svelte.js';
 import { optimisticImageBlocks } from '../image-content.js';
 import { commandStore } from './command-store.svelte.js';
 import { setEditorText } from './input-bar.svelte.js';
@@ -2779,6 +2780,15 @@ export class SessionRegistry {
     }
     this.syncViewedPanelStore();
     this.navigateToViewed(opts?.replace ?? false);
+  }
+
+  stageWorkspaceShare(sessionId: string): void {
+    if (this.viewedSessionId !== sessionId || !stageShareInDraft(this.sessions[sessionId] ?? null)) {
+      return;
+    }
+    if (this.viewedSubagentAttachment) {
+      this.selectSubagentView(sessionId, null);
+    }
   }
 
   /** Attention is user-level (D3): a session this user already looks at from

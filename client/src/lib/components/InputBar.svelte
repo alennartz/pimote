@@ -5,7 +5,7 @@
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
-  import { consumeSharedFiles, consumeSharedImages, editorTextRequest, sharedFilesRequest, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
+  import { editorTextRequest } from '#lib/stores/input-bar.svelte.js';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
@@ -265,26 +265,6 @@
         tick().then(() => autoResize());
       }
     }
-  });
-
-  // Pick up images from Web Share Target once a real session is viewed. The
-  // request stays global while this composer is absent or ineligible.
-  let lastSharedSeq = 0;
-  $effect(() => {
-    const seq = sharedImagesRequest.seq;
-    if (seq === lastSharedSeq || noSession || isPending || !sessionRegistry.viewed) return;
-
-    lastSharedSeq = seq;
-    const images = consumeSharedImages();
-    if (images.length > 0) {
-      stagedImages = [...stagedImages, ...images];
-    }
-  });
-
-  $effect(() => {
-    if (!sharedFilesRequest.seq || isPending || !files) return;
-    const shared = consumeSharedFiles();
-    if (shared.length) untrack(() => files?.add(shared));
   });
 
   function observeComposer(node: HTMLElement) {

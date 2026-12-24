@@ -43,6 +43,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: SessionItem } = await import('./SessionItem.svelte');
 const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
+const { dismissShare, queueSharedFiles } = await import('#lib/stores/share-target.svelte.js');
 
 const workspacePath = '/w/alpha';
 
@@ -159,6 +160,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  dismissShare();
   destroy?.();
   destroy = null;
   renderedSession = null;
@@ -166,6 +168,24 @@ afterEach(() => {
   sessionRegistry.removeSession(idleSession.id);
   sessionRegistry.removeSession(archivedSession.id);
   document.body.innerHTML = '';
+});
+
+it('stages a shared photo only after choosing a session row, without sending it', async () => {
+  sessionRegistry.switchTo(openSession.id);
+  const photo = new File(['photo'], 'photo.png', { type: 'image/png' });
+  queueSharedFiles([photo]);
+  render(idleSession);
+  await tick();
+
+  expect(sessionRegistry.sessions[openSession.id].draftFiles.items).toEqual([]);
+  tapRow();
+
+  await vi.waitFor(() => {
+    expect(sessionRegistry.viewedSessionId).toBe(idleSession.id);
+    expect(sessionRegistry.sessions[idleSession.id].draftFiles.items.map((item) => item.file)).toEqual([photo]);
+  });
+  expect(sessionRegistry.sessions[openSession.id].draftFiles.items).toEqual([]);
+  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt' }));
 });
 
 describe('session row swipe trays', () => {

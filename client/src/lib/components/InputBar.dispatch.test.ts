@@ -6,7 +6,6 @@ import InputBar from './InputBar.svelte';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
-import { pushSharedImages, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
 
 // The composer settles its optimistic transcript entry and pending-steer pill
 // from the dispatch outcome the server reports (started | queued | handled).
@@ -44,8 +43,9 @@ async function submit(text: string, images: Array<string> = []) {
   document.body.append(target);
   mounted.push(mount(InputBar, { target }));
   await tick();
-  if (images.length > 0) {
-    pushSharedImages(images);
+  const conversation = sessionRegistry.viewedConversation;
+  if (images.length > 0 && conversation) {
+    conversation.chatDraftImages = images;
     await tick();
   }
   const textarea = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
@@ -91,8 +91,6 @@ afterEach(async () => {
   sessionRegistry.viewedSessionId = null;
   connection.ready = false;
   branchTreeStore.close();
-  sharedImagesRequest.images = [];
-  sharedImagesRequest.seq = 0;
 });
 
 describe('child steering dispatch', () => {

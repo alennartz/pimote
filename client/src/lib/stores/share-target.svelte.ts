@@ -1,0 +1,69 @@
+import type { DraftFiles } from '#lib/draft-files.svelte.js';
+
+export const shareTarget = $state({ loading: false, count: 0, error: '' });
+const pendingFiles: Array<File> = [];
+const pendingImages: Array<string> = [];
+
+export function queueSharedFiles(files: Array<File>) {
+  pendingFiles.push(...files);
+  shareTarget.count += files.length;
+}
+
+// Older service workers send and cache shared images as data URIs.
+export function queueSharedImages(images: Array<string>) {
+  pendingImages.push(...images);
+  shareTarget.count += images.length;
+}
+
+export function dismissShare() {
+  pendingFiles.length = 0;
+  pendingImages.length = 0;
+  shareTarget.count = 0;
+  shareTarget.error = '';
+}
+
+export function stageShareInDraft(session: { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> } | null) {
+  if (!session || !shareTarget.count) {
+    return false;
+  }
+  if (pendingFiles.length) {
+    session.draftFiles.add(pendingFiles);
+  }
+  if (pendingImages.length) {
+    session.chatDraftImages = [...(session.chatDraftImages ?? []), ...pendingImages];
+  }
+  dismissShare();
+  return true;
+}
+
+export async function restorePendingShare(shareId: string) {
+  shareTarget.loading = true;
+  try {
+    const cache = await caches.open('pimote-share-target');
+    const key = `/_share/${encodeURIComponent(shareId)}`;
+    const response = await cache.match(key);
+    if (!response) {
+      throw new Error('Share not found');
+    }
+
+    if (shareId === 'pending') {
+      const images: unknown = await response.json();
+      if (Array.isArray(images) && images.every((image): image is string => typeof image === 'string') && (await cache.delete(key))) {
+        queueSharedImages(images);
+        return;
+      }
+    } else {
+      const data = await response.formData();
+      const files = [...data.values()].filter((entry) => typeof entry !== 'string');
+      if (files.length && (await cache.delete(key))) {
+        queueSharedFiles(files);
+        return;
+      }
+    }
+    throw new Error('No shared files');
+  } catch {
+    shareTarget.error = 'Couldn’t load the shared files. Try sharing them again.';
+  } finally {
+    shareTarget.loading = false;
+  }
+}
