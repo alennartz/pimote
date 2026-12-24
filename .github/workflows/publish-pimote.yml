@@ -44,7 +44,7 @@ jobs:
         with:
           name: release
       - run: mv release.tgz "assets/pimote-pimote-${GITHUB_REF_NAME#pimote-v}.tgz"
-      - name: Sign the tested archives
+      - name: Sign the tested installers and archives
         env:
           PIMOTE_RELEASE_PRIVATE_KEY: ${{ secrets.PIMOTE_RELEASE_PRIVATE_KEY }}
         run: node scripts/release.mjs sign "$GITHUB_REF_NAME" assets
@@ -89,7 +89,7 @@ jobs:
           guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/shipped/updates.md"
           gh release create "$GITHUB_REF_NAME" assets/* --verify-tag "${flags[@]}" \
             --title "Pimote ${GITHUB_REF_NAME#pimote-v}" --generate-notes \
-            --notes "Download the portable archive for your platform below. Existing npm installations are supported. See [updating, migration and rollback]($guide) before switching."
+            --notes "Install or upgrade Pimote with the Windows .exe, macOS .pkg or Linux .deb below. For a headless server use the portable .tar.gz archive. Existing npm installations are supported. See [updating, migration and rollback]($guide) before switching."
 
   verify:
     needs: [sign, release]

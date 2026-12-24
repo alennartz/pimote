@@ -128,7 +128,7 @@ function inUse(state) {
 /** @returns {string | null} */
 export function directLaunch(bin, state) {
   const root = portableRoot(bin);
-  if (!existsSync(join(root, '.pimote-updates'))) {
+  if (!existsSync(join(bin, '../Resources/pimote/portable.json')) || !existsSync(join(root, '.pimote-updates'))) {
     return null;
   }
   const selected = portable(root).select([], state);
