@@ -168,7 +168,7 @@ Choose **Agents** to see who delegated each assignment. If the provider doesn’
 
 Select a row to open its chat. In a subagent’s chat, **Hold results** lets you continue the conversation without notifying the parent each time the agent goes idle. On mobile, expand the session controls to find it. Release the hold to send any held results and resume notifications.
 
-**Interrupt** stops one agent’s current work. **Interrupt all** asks for confirmation and includes active subagents in collapsed branches, but not the root session. Right-click or long-press a row for **Copy session ID** and **Remove agent**.
+**Interrupt** stops one agent’s current work. **Interrupt all** immediately stops all active subagents, including those in collapsed branches. The root session keeps running. Right-click or long-press a row for **Copy session ID** and **Remove agent**.
 
 With a provider that supports [child extensions](../../packages/sdk/docs/subagents.md#child-extension-factory), subagents see the root conversation’s current task goal, when set. They can manage durable Apps if Apps are enabled and their tool policy allows it. The Manager can also delegate task, session, and workspace operations to its agents. Live work-queue subscriptions, theme previews, and contacting remote Managers stay in the Manager conversation.
 

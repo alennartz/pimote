@@ -298,7 +298,14 @@ describe('Agent controls', () => {
     expect(sessionRegistry.viewedSurface?.kind).toBe('root');
   });
 
-  it('confirms bulk interruption including hidden descendants but skips replaced and idle agents', async () => {
+  it('interrupts active agents including hidden descendants in one click', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      nodes: [node(['worker']), { ...node(['worker', 'scout']), state: 'running' }, { ...node(['other']), state: 'idle' }],
+    });
     const target = render();
     await tick();
     target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker team"]')!.click();
@@ -307,18 +314,10 @@ describe('Agent controls', () => {
       .find((b) => b.textContent?.trim() === 'Interrupt all')!
       .click();
     await tick();
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop' }));
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [{ ...node(['worker']), sessionId: 'replacement' }, node(['worker', 'scout']), { ...node(['other']), state: 'idle' }],
-    });
-    await tick();
-    document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Interrupt all"]')!.click();
-    await tick();
-    expect(vi.mocked(connection.send).mock.calls.filter(([cmd]) => cmd.type === 'subagent_stop')).toEqual([[expect.objectContaining({ path: ['worker', 'scout'] })]]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const stops = vi.mocked(connection.send).mock.calls.filter(([cmd]) => cmd.type === 'subagent_stop');
+    expect(stops).toHaveLength(2);
+    expect(stops).toEqual(expect.arrayContaining([[expect.objectContaining({ path: ['worker'] })], [expect.objectContaining({ path: ['worker', 'scout'] })]]));
   });
 
   it('requires confirmation to remove an agent from its menu', async () => {

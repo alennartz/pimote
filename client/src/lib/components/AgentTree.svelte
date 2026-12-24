@@ -43,17 +43,7 @@
   const working = $derived(nodes.filter(isWorking));
   let busy = $state(false);
   let actionError = $state('');
-  let confirmation = $state<{ root: string; action: 'interrupt' | 'teardown'; targets: Agent[] }>();
-  const targets = $derived(
-    confirmation?.root === rootSessionId
-      ? confirmation.targets.filter((target) => {
-          const current = sessionRegistry.getSubagentNode(rootSessionId, target.path);
-          return (
-            current?.incarnation === target.incarnation && current.sessionId === target.sessionId && (confirmation?.action === 'teardown' ? !failed(current) : isWorking(current))
-          );
-        })
-      : [],
-  );
+  let confirmation = $state<{ root: string; node: Agent }>();
   const states = {
     running: { ...groupStatus.working, title: 'Running' },
     waiting: groupStatus.waiting,
@@ -63,7 +53,10 @@
   } as const;
 
   $effect(() => {
-    if (confirmation && !targets.length) confirmation = undefined;
+    if (!confirmation) return;
+    const { root, node } = confirmation;
+    const current = sessionRegistry.getSubagentNode(rootSessionId, node.path);
+    if (root !== rootSessionId || current?.incarnation !== node.incarnation || current.sessionId !== node.sessionId || failed(current)) confirmation = undefined;
   });
 
   let openMenuKey = $state<string | null>(null);
@@ -166,7 +159,7 @@
         <ContextMenu.Item
           class="focus:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-(--error-foreground)"
           disabled={busy}
-          onSelect={() => (confirmation = { root: rootSessionId, action: 'teardown', targets: [node] })}
+          onSelect={() => (confirmation = { root: rootSessionId, node })}
         >
           <Trash2 class="size-4" />Remove agent
         </ContextMenu.Item>
@@ -264,7 +257,7 @@
       {#if parents.size}<button type="button" onclick={toggleAll}>
           {#if expandable}<ChevronsUpDown />Expand all{:else}<ChevronsDownUp />Collapse all{/if}
         </button>{/if}
-      {#if working.length}<button type="button" class="stop" disabled={busy} onclick={() => (confirmation = { root: rootSessionId, action: 'interrupt', targets: working })}>
+      {#if working.length}<button type="button" class="stop" disabled={busy} onclick={() => void runAction(working, 'interrupt')}>
           <OctagonX />Interrupt all
         </button>{/if}
     </div>
@@ -278,25 +271,19 @@
   {/if}
 </div>
 
-{#if confirmation && targets.length}
-  {@const removing = confirmation.action === 'teardown'}
-  {@const label = removing ? 'Remove ' + targets[0].path.join('/') : 'Interrupt all'}
+{#if confirmation}
+  {@const node = confirmation.node}
+  {@const label = 'Remove ' + node.path.join('/')}
   <Dialog.Root open onOpenChange={(open) => !open && (confirmation = undefined)}>
     <Dialog.Content
       class="z-[70] max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       overlayClass="z-[70]"
     >
       <Dialog.Title>{label}?</Dialog.Title>
-      <Dialog.Description>
-        {#if removing}This stops the agent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.
-        {:else}Stop work for {targets.length} active {targets.length === 1 ? 'subagent' : 'subagents'}, including those in collapsed branches. Their chats stay available. The root
-          session keeps running.{/if}
-      </Dialog.Description>
+      <Dialog.Description>This stops the agent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
       <div class="flex justify-end gap-3">
         <Button variant="secondary" class="max-md:min-h-12" onclick={() => (confirmation = undefined)}>Cancel</Button>
-        <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction(targets, removing ? 'teardown' : 'interrupt')}>
-          {removing ? 'Remove agent' : 'Interrupt all'}
-        </Button>
+        <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction([node], 'teardown')}>Remove agent</Button>
       </div>
     </Dialog.Content>
   </Dialog.Root>
