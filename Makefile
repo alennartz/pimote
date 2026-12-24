@@ -137,8 +137,9 @@ android-gradle: ## Run a gradle task: make android-gradle ARGS="<task>"
 android-clean: ## gradle clean in the build container
 	$(ANDROID_TOOLS)/run-container -- ./gradlew clean
 
-android-tooling-test: ## Test host device selection (no Docker or phone)
+android-tooling-test: ## Test device selection and internal publishing offline
 	bash mobile/android/tests/discovery.test.sh
+	python3 -B mobile/android/tests/test_publish_play.py
 
 # ── Help
 

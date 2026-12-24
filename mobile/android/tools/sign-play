@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export LC_ALL=C
+store=$(mktemp)
+trap 'rm -f "$store"' EXIT
+printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+unset KEYSTORE
+
+options=(-keystore "$store" -storetype PKCS12 -storepass:env PASSWORD)
+alias=$(keytool -list -v "${options[@]}" | awk -F ': ' '/^Alias name: / {print $2}')
+expected=71732fad9c473b6e676d8025851c9d5ae89ea8c74487d2d674e7692fb6d7b1ea
+actual=$(keytool -exportcert "${options[@]}" -alias "$alias" | sha256sum)
+if [[ ${actual%% *} != "$expected" ]]; then
+    echo 'Unexpected Pimote upload certificate' >&2
+    exit 1
+fi
+
+for bundle in bundles/phone.aab bundles/watch.aab; do
+    jarsigner "${options[@]}" "$bundle" "$alias"
+    jarsigner -verify -strict "${options[@]}" "$bundle" "$alias"
+done
