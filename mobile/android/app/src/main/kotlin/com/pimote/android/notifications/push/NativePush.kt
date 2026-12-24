@@ -40,6 +40,8 @@ class NativePush(
     private val refreshes = MutableStateFlow(0)
     private val statuses = MutableStateFlow<Map<String, String>>(emptyMap())
     val status = statuses.asStateFlow()
+    private val androidPermission = MutableStateFlow(permitted())
+    val permission = androidPermission.asStateFlow()
 
     private fun permitted() = NotificationManagerCompat.from(context).areNotificationsEnabled()
     private fun lock(id: String) = locks.computeIfAbsent(id) { Mutex() }
@@ -65,21 +67,25 @@ class NativePush(
     }
 
     private suspend fun synchronize(previous: Targets?, current: Targets) {
+        androidPermission.value = current.permitted
         val known = records.serverIds
         for (id in known + previous?.accounts.orEmpty().keys - current.accounts.keys) {
             remove(id, previous?.accounts?.get(id))
         }
         for ((id, config) in current.accounts) {
             val original = previous?.accounts?.get(id)
-            val changed = previous != null && (original != config || previous.permitted != current.permitted)
-            if (!config.notifications || !current.permitted) {
-                show(id, if (config.notifications) "Allow notifications in Android settings" else "Off")
+            val changed = previous != null && original != config
+            if (!current.permitted && previous?.permitted != false && id in known) {
+                withContext(Dispatchers.Main) { tray.clear(id) }
+            }
+            if (!config.notifications) {
+                show(id, "Off")
                 if (id in known || (original?.notifications == true && changed)) {
                     withContext(Dispatchers.Main) { tray.clear(id) }
                     schedule(id, replace = changed)
                 }
             } else if (changed || current.generation != (previous?.generation ?: 0) || id !in known) {
-                show(id, "Checking alerts…")
+                show(id, "Checking subscription…")
                 schedule(id, replace = changed)
             } else if (previous == null && records.read(id).activeEndpoint != null) {
                 // Starting the process for a delivery alone doesn't need a Pimote socket.
@@ -156,16 +162,16 @@ class NativePush(
         if (settings.loadFailed.value) return false
         return lock(id).withLock {
             val config = account(id) ?: return@withLock true
-            val enabled = config.notifications && permitted()
+            val enabled = config.notifications
             try {
                 val server = PimotePushServer(config, context.pimoteContainer.access.client(config)) { state ->
                     withContext(Dispatchers.Main) {
-                        if (enabled && account(id) == config && permitted()) tray.reconcile(config, state)
+                        if (enabled && account(id) == config) tray.reconcile(config, state)
                     }
                 }
                 if (enabled) {
-                    subscriptions.enable(id, server) { account(id) == config && permitted() }
-                    if (account(id) == config && permitted()) show(id, "On")
+                    subscriptions.enable(id, server) { account(id) == config }
+                    if (account(id) == config) show(id, "On")
                 } else {
                     subscriptions.disable(id, server)
                 }

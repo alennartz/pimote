@@ -49,6 +49,22 @@ class NotificationTrayTest {
         .put("type", "notification_state").put("user", "alice").put("version", version)
         .put("pending", JSONArray(pending.toList()))
 
+    @Test fun `while the trusted browser is visible no native push posts or replays later`() {
+        var browserVisible = false
+        tray = NotificationTray(app) { browserVisible }
+        tray.receive(one, push(1, "Existing"))
+        browserVisible = true
+        tray.receive(one, push(2, "Completion"))
+        tray.receive(two, push(3, "Question", "interaction"))
+        tray.receive(two, push(4, "File", "download"))
+        assertEquals(listOf("Existing"), shown.map { it.title })
+
+        browserVisible = false
+        tray.receive(two, push(3, "Question", "interaction"))
+        tray.receive(two, push(5, "New"))
+        assertEquals(listOf("Existing", "New"), shown.map { it.title }.sorted())
+    }
+
     @Test fun `a summary spans one server and workspace and opens only its newest completion after restart`() {
         tray.receive(one, push(5, "A"))
         tray.receive(one, push(2, "B"))

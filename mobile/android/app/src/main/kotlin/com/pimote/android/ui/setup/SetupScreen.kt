@@ -33,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import com.pimote.android.R
 import com.pimote.android.app.AppContainer
 import com.pimote.android.app.PhoneSignIn
@@ -225,12 +224,13 @@ internal fun PhoneMenu(
                                 setAlerts = { enabled ->
                                     change {
                                         settings.setNotifications(managed.id, enabled)
-                                        if (enabled) onRequestNotifications()
+                                        if (enabled && !app.nativePush.permission.value) onRequestNotifications()
                                     }
                                 },
                             )
                         }
                         if (otherId == null && screen == Page.Settings) {
+                            AndroidNotificationSettings(app)
                             MenuGroup("Manage servers") {
                                 for (server in servers.filter { it.id != selected?.id }) {
                                     MenuRow(server.label, R.drawable.lu_server, server.identity,
@@ -275,6 +275,18 @@ internal fun PhoneMenu(
 }
 
 @Composable
+private fun AndroidNotificationSettings(app: AppContainer) {
+    val context = LocalContext.current
+    val allowed by app.nativePush.permission.collectAsState()
+    MenuGroup("Android") {
+        MenuRow("Notification permission", R.drawable.lu_bell,
+            if (allowed) "Allowed for Pimote" else "Not allowed for Pimote") {
+            context.startActivity(Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, context.packageName))
+        }
+    }
+}
+
+@Composable
 private fun ServerSettings(
     server: Settings.Config,
     app: AppContainer,
@@ -291,7 +303,6 @@ private fun ServerSettings(
     signOut: () -> Unit,
     setAlerts: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
     val nativeReady = !server.oauth || signedIn
     val status by app.nativePush.status.collectAsState()
     val connected = server.oauth && signedIn
@@ -326,24 +337,25 @@ private fun ServerSettings(
         Hint("Add the HTTPS address to use this server in Pimote.")
         return
     }
-    MenuGroup("On this device") {
-        val enabled = !busy && (nativeReady || server.notifications)
-        val allowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
-        SettingRow(
-            "Notifications", R.drawable.lu_bell,
-            detail = if (server.notifications && allowed) status[server.id]?.takeUnless { it == "On" || it == "Off" } else null,
-            modifier = Modifier.toggleable(server.notifications, enabled, Role.Switch, onValueChange = setAlerts),
-            enabled = enabled,
-        ) { Hint(if (server.notifications) "On" else "Off") }
-        if (server.notifications && !allowed) {
-            Rule()
-            MenuRow("Allow in Android settings", R.drawable.lu_settings) {
-                context.startActivity(Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, context.packageName))
-            }
+    MenuGroup("Alerts for ${server.label}") {
+        if (!nativeReady && !server.notifications) {
+            MenuRow("Notifications", R.drawable.lu_bell, "Sign in to enable", enabled = !authBusy, onClick = signIn)
+        } else {
+            SettingRow(
+                "Notifications", R.drawable.lu_bell,
+                detail = if (server.notifications) when (val subscription = status[server.id]) {
+                    "On" -> "Subscribed"
+                    null, "Off" -> "Checking subscription…"
+                    else -> subscription
+                } else null,
+                modifier = Modifier.toggleable(server.notifications, !busy, Role.Switch, onValueChange = setAlerts),
+                enabled = !busy,
+            ) { Hint(if (server.notifications) "On" else "Off") }
         }
-        if (selected && nativeReady) {
+    }
+    if (selected && nativeReady) {
+        MenuGroup("On this device") {
             val report by app.watchSync.status.collectAsState()
-            Rule()
             SettingRow("Watch", R.drawable.lu_watch, modifier = Modifier.clickable(role = Role.Button, onClick = watch)) {
                 Hint(when (report) {
                     "Watch connected", "Watch synced" -> "Synced"
