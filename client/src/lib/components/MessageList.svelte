@@ -57,12 +57,6 @@
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
-  // Detached rows isolate reused tool call IDs, but chart references address snapshots across rows.
-  const detachedVisuals = $derived(
-    source?.toolExecutionsByMessageKey
-      ? Object.values(source.toolExecutionsByMessageKey).flatMap((row) => Object.values(row).filter((call) => call.name === 'pimote_render'))
-      : undefined,
-  );
   let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
   let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
   let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
@@ -811,7 +805,6 @@
               {readOnly}
               {historyBusy}
               {forkBusy}
-              {detachedVisuals}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
               store={branchTreeStore}
               onRedo={source || readOnly ? undefined : handleRedo}

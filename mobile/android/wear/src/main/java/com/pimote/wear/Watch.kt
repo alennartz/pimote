@@ -29,7 +29,6 @@ data class Item(
     val deferred: Boolean = false,
     val previous: String? = null,
     val details: SessionDetails = SessionDetails(),
-    val visuals: Map<String, String> = emptyMap(),
     val alert: SessionAlert? = null,
     val completionId: Long? = null,
     val latestReply: Boolean = false,

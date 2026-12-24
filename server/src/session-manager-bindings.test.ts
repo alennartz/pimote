@@ -1,3 +1,6 @@
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi, beforeEach, onTestFinished } from 'vitest';
 import type { CreateAgentSessionRuntimeFactory } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
@@ -588,6 +591,38 @@ describe('subagent provider discovery', () => {
     await vi.waitFor(() => expect(manager.getSlot(id)?.subagentHost?.snapshot().nodes).toHaveLength(1));
     return { manager, id, unregister };
   }
+
+  it('shares Apps in ordinary and Manager trees, and gates Manager tools by the root rather than the child cwd', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pimote-child-scope-'));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const managerRoot = join(root, 'manager');
+    const ordinaryRoot = join(root, 'ordinary');
+    await Promise.all([mkdir(managerRoot), mkdir(ordinaryRoot)]);
+    harness.busFactory = inMemoryBus;
+    const appsFactory = vi.fn();
+    const managerChildExtensionFactory = vi.fn();
+    const manager = await PimoteSessionManager.create({ ...config, roots: [root], managerRoot }, push, {
+      appsFactory,
+      managerExtensionFactory: vi.fn(),
+      managerChildExtensionFactory,
+    });
+    onTestFinished(() => manager.dispose());
+    for (const [rootCwd, childCwd] of [
+      [managerRoot, ordinaryRoot],
+      [ordinaryRoot, managerRoot],
+    ]) {
+      const id = await manager.openSession(rootCwd);
+      const setChildExtensionFactory: NonNullable<SubagentPresentationProvider['setChildExtensionFactory']> = (factory) => {
+        const extensions = factory({ cwd: childCwd, path: ['worker'] });
+        expect(extensions).toContain(appsFactory);
+        expect(extensions.includes(managerChildExtensionFactory)).toBe(rootCwd === managerRoot);
+      };
+      const hook = vi.fn(setChildExtensionFactory);
+      const unregister = registerProvider(manager.getSlot(id)!.eventBusRef.current!, { ...topologyProvider(), setChildExtensionFactory: hook });
+      expect(hook).toHaveBeenCalledOnce();
+      unregister();
+    }
+  });
 
   it('keeps a task occupied by an idle held child of another workspace until its provider goes away', async () => {
     const { manager, id, unregister } = await withChild('/primary', topologyProvider({ cwd: '/tasks/job/api/src', held: true }));

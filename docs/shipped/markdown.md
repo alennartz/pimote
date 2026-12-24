@@ -55,23 +55,7 @@ Use one series per chart. Supply a `title` (up to 100 characters) and optionally
 }
 ```
 
-#### Use data from a file
-
-For existing or generated data, call `pimote_render` with `embed: true` and `source` instead of transcribing rows into `items`. Use a UTF-8 CSV with a unique header row or a JSON array of objects, up to 1 MiB. Paths may be absolute or relative to the workspace. Map the exact column names or object keys:
-
-```json
-{
-  "embed": true,
-  "type": "line",
-  "title": "API latency",
-  "unit": "ms",
-  "source": { "path": "benchmarks.csv", "label": "timestamp", "value": "p95" }
-}
-```
-
-Paste the returned JSON (for example, `{"ref":"abcdef123456"}`) unchanged inside a `chart` fence in the same conversation. A reference needs its tool result; it does not travel with copied Markdown. Omit `embed` to display the result at the tool call instead.
-
-For metrics, `source.delta` can name a change column. Pimote snapshots just the mapped values in file order. Editing or deleting the source does not change the chart. The same item limits apply; filter or aggregate larger datasets before rendering.
+Include the data directly in `items`. Filter or aggregate datasets that exceed the point limits before writing the chart.
 
 ### Timelines and maps
 

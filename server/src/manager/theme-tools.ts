@@ -6,7 +6,6 @@ import { toolObject } from '../tool-parameters.js';
 import { jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { spillRows } from './spill.js';
-import { enableToolSearch } from './tool-search.js';
 import type { ManagerThemeAssignment, ManagerThemeDemoBundle, ManagerToolContext } from './types.js';
 
 const SetThemeParameters = toolObject({
@@ -81,7 +80,7 @@ function demoResult(error: string | null, bundle?: ManagerThemeDemoBundle, regis
   });
 }
 
-export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerToolContext): void {
+export function registerManagerSetTheme(pi: ExtensionAPI, context: ManagerToolContext): void {
   pi.registerTool({
     name: 'pimote_set_theme',
     label: 'Set user theme',
@@ -119,7 +118,9 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
       return themeResult({ ...assignment, error: null, users: [] });
     },
   });
+}
 
+export function registerManagerThemeDemo(pi: ExtensionAPI, context: ManagerToolContext): void {
   pi.registerTool({
     name: 'pimote_theme_demo',
     label: 'Preview theme file',
@@ -169,6 +170,4 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
       return demoResult(null, bundle, { slug: registration.slug, url: registration.url });
     },
   });
-
-  enableToolSearch(pi);
 }

@@ -6,7 +6,7 @@
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
   import type { ReplyChip } from '#lib/rich/interactive/replies.js';
-  import { richBlocks, type ResolveVisual } from '../rich/blocks.js';
+  import { richBlocks } from '../rich/blocks.js';
   import '#lib/highlight-theme.css';
 
   let {
@@ -15,7 +15,6 @@
     streaming = false,
     decorate,
     rich = false,
-    resolveVisual,
     openFile = (path) => void fileEditorStore.openLinkedFile(path),
     addToReply,
     interactionKey,
@@ -23,7 +22,6 @@
   }: {
     cwd?: string | null;
     rich?: boolean;
-    resolveVisual?: ResolveVisual;
     openFile?: (path: string) => void;
     addToReply?: (chip: ReplyChip) => void;
     interactionKey?: string;
@@ -56,7 +54,7 @@
   }
 
   function makeRenderer() {
-    const openBlock = rich ? richBlocks(resolveVisual, { addToReply, key: interactionKey, savedKey: savedInteractionKey }) : undefined;
+    const openBlock = rich ? richBlocks({ addToReply, key: interactionKey, savedKey: savedInteractionKey }) : undefined;
     return createRenderer(container, { mountScrollArea, openBlock, mountImage, cwd, openFile });
   }
 

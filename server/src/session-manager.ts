@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import type { browserShell } from './browser/shell.js';
-import { inlineVisualExtension } from './inline-visual.js';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import {
@@ -30,7 +29,7 @@ import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
 import { attachmentPreview } from '../../shared/dist/index.js';
-import { createSessionDoneExtension } from './task-runtime.js';
+import { createSessionDoneExtension, createTaskGoalExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
 import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { EventBuffer } from './event-buffer.js';
@@ -105,6 +104,7 @@ export interface SessionManagerOptions {
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
+  managerChildExtensionFactory?: ExtensionFactory;
   askManagerFactory?: ExtensionFactory;
   delivery?: SessionDelivery;
   topology?: Topology;
@@ -1054,6 +1054,8 @@ export class PimoteSessionManager {
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
+  private readonly managerChildExtensionFactory?: ExtensionFactory;
+  private readonly managerRuntimeBuses = new WeakSet<EventBusController>();
   private readonly askManagerFactory?: ExtensionFactory;
   readonly delivery: SessionDelivery;
   private readonly topology?: Topology;
@@ -1078,6 +1080,7 @@ export class PimoteSessionManager {
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
+    this.managerChildExtensionFactory = options.managerChildExtensionFactory;
     this.askManagerFactory = options.askManagerFactory;
     this.topology = options.topology;
     this.delivery = options.delivery ?? new SessionDelivery('', () => this);
@@ -1439,6 +1442,13 @@ export class PimoteSessionManager {
       if (slot.subagentClosed) {
         return;
       }
+      const rootCwd = slot.session.sessionManager.getCwd();
+      const managerTools = this.managerRuntimeBuses.has(eventBus) ? this.managerChildExtensionFactory : undefined;
+      provider?.setChildExtensionFactory?.(() => [
+        ...this.sharedExtensionFactories(),
+        createTaskGoalExtension(() => this.taskWorkspaces?.getByPath?.(rootCwd)?.goal),
+        ...(managerTools ? [managerTools] : []),
+      ]);
       const shell = this.browserShell;
       if (shell && provider?.setChildBashFactory) {
         const rootId = slot.session.sessionId;
@@ -1501,6 +1511,11 @@ export class PimoteSessionManager {
     }
   }
 
+  private sharedExtensionFactories(): Array<ExtensionFactory> {
+    const apps = this.appsFactorySupplier();
+    return [...(this.pimoteDocsFactory ? [this.pimoteDocsFactory] : []), ...(apps ? [apps] : [])];
+  }
+
   /** Open one session, serializing only the shared model-runtime startup & binding window. */
   private async openSessionRuntime(requestedPath: string, sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent): Promise<string> {
     const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
@@ -1513,7 +1528,6 @@ export class PimoteSessionManager {
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
-    const pimoteDocsFactory = this.pimoteDocsFactory;
     const sessionResumeFactory = createSessionResumeExtension({
       isRuntimeTeardown: () => this.isRuntimeTeardown(),
     });
@@ -1561,7 +1575,6 @@ export class PimoteSessionManager {
               this.currentConfig().sessionDoneCriteria,
             )
           : undefined;
-        const appsFactory = this.appsFactorySupplier();
         const eventBus = createEventBus();
         eventBusRef.current = eventBus;
         const changeHistoryRuntime = this.changeHistoryRecorder ? createChangeHistoryRuntime(this.changeHistoryRecorder, sessionManager) : undefined;
@@ -1572,6 +1585,7 @@ export class PimoteSessionManager {
         if (this.managerExtensionFactory || this.askManagerFactory) {
           if (await loadManagerExtension({ cwd }, this.config)) {
             if (this.managerExtensionFactory) {
+              this.managerRuntimeBuses.add(eventBus);
               managerTools.push(this.managerExtensionFactory, createManagerDiscoveryExtension(sessionManager));
               if (this.topology?.aggregates) {
                 managerTools.push(createRemoteManagerExtension(this.delivery, this.topology, sessionManager));
@@ -1590,17 +1604,15 @@ export class PimoteSessionManager {
           });
         };
         const extensionFactories = [
-          inlineVisualExtension,
           ...(this.browserShell ? [shellPrompt] : []),
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
           ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),
-          ...(pimoteDocsFactory ? [pimoteDocsFactory] : []),
+          ...this.sharedExtensionFactories(),
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
-          ...(appsFactory ? [appsFactory] : []),
           createSessionMessageExtension(sessionManager, cwd, this.delivery),
           ...managerTools,
-          ...(completion ? [completion] : []),
+          completion ?? createTaskGoalExtension(() => this.taskWorkspaces?.getByPath?.(cwd)?.goal),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and
           // tool-search stay inactive until settings or MCP exposure activates

@@ -21,6 +21,25 @@ function goalVersion(task?: TaskWorkspace) {
   return task?.goal ? (task.goalUpdatedAt ?? 0) : undefined;
 }
 
+function applyTaskGoal(sections: Record<string, string>, goal?: string): void {
+  if (goal) {
+    sections['task-goal'] = [
+      'This goal is context shared across sessions, not an assignment to finish it in this session. Follow the user’s request, even if it covers only part of the goal.',
+      goal,
+    ].join('\n\n');
+  } else {
+    delete sections['task-goal'];
+  }
+}
+
+export function createTaskGoalExtension(getGoal: () => string | undefined): ExtensionFactory {
+  return (pi) => {
+    pi.on('before_agent_start', (event) => {
+      applyTaskGoal(event.systemPromptOptions.sections, getGoal());
+    });
+  };
+}
+
 export function createSessionDoneExtension(
   root: SessionManager,
   declare: (landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void,
@@ -39,14 +58,7 @@ export function createSessionDoneExtension(
           registered.version = version;
         }
         const { sections } = event.systemPromptOptions;
-        if (task?.goal) {
-          sections['task-goal'] = [
-            'This goal is context shared across sessions, not an assignment to finish it in this session. Follow the user’s request, even if it covers only part of the goal.',
-            task.goal,
-          ].join('\n\n');
-        } else {
-          delete sections['task-goal'];
-        }
+        applyTaskGoal(sections, task?.goal);
         sections['session-completion-criteria'] = criteria;
       }
     });

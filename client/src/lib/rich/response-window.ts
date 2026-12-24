@@ -1,15 +1,12 @@
 import { resolve } from '$app/paths';
-import type { InlineVisual } from '@pimote/shared';
 import { fileEditorStore } from '../stores/file-editor.svelte.js';
 import { snapshotInteractions } from './interactive/mount.js';
 import type { ReplyChip } from './interactive/replies.js';
 
 export type ResponseBlock = { text: string; interactionKey?: string; savedInteractionKey?: string };
-type Visual = { ref: string; visual: InlineVisual };
 export type ResponseSnapshot = {
   blocks: Array<ResponseBlock>;
   cwd?: string | null;
-  visuals: Array<Visual>;
   interactions: ReturnType<typeof snapshotInteractions>;
   canReply: boolean;
 };
@@ -17,12 +14,7 @@ export type ResponseSnapshot = {
 type Request = { type: 'read' } | { type: 'reply'; chip: ReplyChip } | { type: 'file'; path: string };
 type Result = { type: 'document'; snapshot: ResponseSnapshot } | { type: 'notice'; message: string };
 
-export function openResponseWindow(
-  blocks: Array<ResponseBlock>,
-  cwd: string | null | undefined,
-  visuals: Array<Visual>,
-  stage?: (chip: ReplyChip, focus?: boolean) => boolean,
-): boolean {
+export function openResponseWindow(blocks: Array<ResponseBlock>, cwd: string | null | undefined, stage?: (chip: ReplyChip, focus?: boolean) => boolean): boolean {
   const id = crypto.randomUUID();
   const channel = new BroadcastChannel(`pimote-response-${id}`);
   const reader = window.open(`${resolve('/response')}#${id}`, '_blank', 'popup,width=960,height=800');
@@ -32,7 +24,7 @@ export function openResponseWindow(
   }
   reader.opener = null;
   const keys = blocks.flatMap(({ interactionKey, savedInteractionKey }) => savedInteractionKey ?? interactionKey ?? []);
-  const snapshot: ResponseSnapshot = { blocks, cwd, visuals, interactions: snapshotInteractions(keys), canReply: !!stage };
+  const snapshot: ResponseSnapshot = { blocks, cwd, interactions: snapshotInteractions(keys), canReply: !!stage };
   const send = (result: Result) => channel.postMessage(result);
   channel.onmessage = ({ data }: MessageEvent<Request>) => {
     switch (data.type) {

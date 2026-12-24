@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
 import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
-import { createInterpreterExtension, createManagerExtension, interpreterToolNames } from './extension.js';
+import { createInterpreterExtension, createManagerChildExtension, createManagerExtension, interpreterToolNames } from './index.js';
 import { serveQueueAction } from './queue-actions.js';
 import { RepoIndex } from '../repo-index.js';
 import { WorkspaceRegistry } from '../workspace-registry.js';
@@ -277,6 +277,15 @@ describe('createManagerExtension()', () => {
     const spill = { file: '/tmp/rows.jsonl', rows: 1, bytes: 10, hint: 'Search with jq.' };
     expect(Value.Check(schema, { [rowsKey]: [], spill })).toBe(true);
     expect(Value.Check(schema, { [rowsKey]: [], spill: { ...spill, bytes: -1 } })).toBe(false);
+  });
+});
+
+describe('createManagerChildExtension()', () => {
+  it('inherits the Manager toolset except for live queue subscription and theme preview', async () => {
+    const { api, toolDefs } = makeFakePi();
+    await createManagerChildExtension(makeContext(spyPorts()))(api);
+    const rootOnly = new Set(['pimote_subscribe_work_queue', 'pimote_unsubscribe_work_queue', 'pimote_read_session', 'pimote_answer_question', 'pimote_theme_demo']);
+    expect(new Set(toolDefs.map((tool) => tool.name))).toEqual(new Set(MANAGER_TOOL_NAMES.filter((name) => !rootOnly.has(name))));
   });
 });
 
@@ -884,6 +893,17 @@ describe('Manager work queue', () => {
     const rows = async (username: string) => (await call('get_rotation', { username })).structuredContent.rows;
     return { call, rows, rotation, context };
   }
+
+  it('lets a Manager child park a session for the explicitly named user', async ({ onTestFinished }) => {
+    const { context, rows, rotation } = await queueFixture();
+    onTestFinished(() => rotation.dispose());
+    const { api, toolDefs } = makeFakePi();
+    await createManagerChildExtension(context)(api);
+    const park = toolNamed(toolDefs, 'pimote_park_sessions');
+    expect((await callThroughPi(park, { username: 'Bob', sessionIds: ['shared'] })).isError).toBe(false);
+    expect(await rows('Bob')).toMatchObject([{ sessionId: 'shared', park: { kind: 'manual' } }]);
+    expect((await rows('Alice')).find((row) => row.sessionId === 'shared')?.park).toBeUndefined();
+  });
 
   it('binds interpreter queue actions to the caller even when a tool is invoked with another username', async ({ onTestFinished }) => {
     const { context, rows, rotation } = await queueFixture();

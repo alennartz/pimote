@@ -1,4 +1,4 @@
-import type { AgentSessionServices, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import type { AgentSessionServices, InlineExtension, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import type {
   AgentPath,
   SubagentBoardPost,
@@ -222,6 +222,8 @@ export interface SubagentPresenters {
 /** One provider per root session: topology, controls, and presenters. */
 export interface SubagentPresentationProvider extends SubagentProviderControls {
   readonly boards?: SubagentBoards;
+  /** Installed before restore. Run the returned factories in each child's own resource loader. */
+  setChildExtensionFactory?(factory: (context: { cwd: string; path: AgentPath }) => ReadonlyArray<InlineExtension>): void;
   /** Installed before restore. Apply only to the built-in local Bash tool, with the child's own tool policy. */
   setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath, sections?: Record<string, string>) => Promise<ToolDefinition | undefined>): void;
   snapshot(): SubagentTopologySnapshot;

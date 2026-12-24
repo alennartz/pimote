@@ -113,7 +113,7 @@ Starts Pimote and routes client requests to local services or a federation gatew
 
 Manages persisted conversations, live pi runtimes and each user's session rotation.
 
-**Responsibilities:** runtime lifecycle and observers (`session-manager.ts`, `session-slot.ts`), root and child commands (`session-surface.ts`), message delivery and background resume for local and federated roots (`session-message.ts`), replay, full resync and opt-in transcript windows (`session-resync.ts`, `transcript-*.ts`), shared chat kickoff and queue ownership, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent team board subscriptions (`subagent-host.ts`), presentation patches, session records and archive, Git capture and review (`session-change-history/`), shared work facts (`rotation-facts.ts`), per-user scheduling (`rotation.ts`, `user-profiles.ts`), live work queue subscriptions and answering pending questions (`rotation-subscriptions.ts`)
+**Responsibilities:** runtime lifecycle and observers (`session-manager.ts`, `session-slot.ts`), root and child commands (`session-surface.ts`), message delivery and background resume for local and federated roots (`session-message.ts`), replay, full resync and opt-in transcript windows (`session-resync.ts`, `transcript-*.ts`), shared chat kickoff and queue ownership, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent team board subscriptions (`subagent-host.ts`), host extension contributions to independently loaded child runtimes (`session-manager.ts`, SDK subagent provider), presentation patches, session records and archive, Git capture and review (`session-change-history/`), shared work facts (`rotation-facts.ts`), per-user scheduling (`rotation.ts`, `user-profiles.ts`), live work queue subscriptions and answering pending questions (`rotation-subscriptions.ts`)
 
 **Dependencies:** Protocol for commands and events, SDK for activity guards and subagent providers, Workspaces for task admission and checkout scope, Federation for session addresses and Manager discovery, Voice and Delivery for built-in tools, Server for configuration, image storage and push. `session-change-history/extension.ts` connects root and child turn hooks to `recorder.ts`; children outside the root scope get separate checkout histories.
 
@@ -155,14 +155,14 @@ Combines trusted origin servers into one effective context without copying sessi
 
 Adds voice, publishing and content delivery to pi sessions through built-in Pi extensions and their backing services.
 
-**Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), private per-profile Voice Interpreter runtimes (`voice/interpreter.ts`), direct and hands-free calls (`voice/call-prompt.ts`), utterance steering and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, inline visual snapshots, tool schemas and results, shipped documentation index
+**Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), private per-profile Voice Interpreter runtimes (`voice/interpreter.ts`), direct and hands-free calls (`voice/call-prompt.ts`), utterance steering and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, tool schemas and results, shipped documentation index
 
 **Dependencies:** Sessions for lifecycle, EventBus and JSON storage, Server for HTTP routes and configuration, Protocol for payloads. Clients negotiate WebRTC directly with speechmux via `speechmuxSignalUrl`; the Voice Interpreter uses Workspaces for orchestration tools, Sessions for live queue subscriptions and messaging, and Federation for remote queue entries. `voice/speechmux-client.ts` uses the separate `speechmuxLlmWsUrl`.
 
 **Files:**
 
 - `server/src/{apps,file-download,pimote-docs,static-host,voice}/**`
-- `server/src/{inline-visual,tool-,voice-}*.ts`
+- `server/src/{tool-,voice-}*.ts`
 - `docs/shipped/**`
 
 ### Protocol

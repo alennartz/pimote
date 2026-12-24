@@ -27,16 +27,6 @@ class WatchVisualsTest {
         }
     }
 
-    @Test fun implicitMetricsApplyUnitsOnlyToNumbers() {
-        show {
-            visual("metrics", """{"title":"Checks","unit":"%","items":[
-                {"label":"Pass","value":95,"delta":"+3"},{"label":"Run","value":"Done"}]}""")
-        }
-        screen.onNodeWithText("95%").assertExists()
-        screen.onNodeWithText("+3").assertExists()
-        screen.onNodeWithText("Done").assertExists()
-    }
-
     @Test fun lineShowsLatestPointAndCanBeReadBackWithAccessibilityActions() {
         show {
             visual("chart", """{"type":"line","title":"Latency","unit":"ms","items":[
@@ -63,7 +53,7 @@ class WatchVisualsTest {
 
     @Test fun incompleteInvalidAndUnsupportedVisualsDoNotLeakSources() {
         show {
-            visual("chart", """{"ref":"123456abcdef"}""")
+            visual("chart", """{"title":"Invalid","type":"unknown"}""")
             visual("metrics", """{"title":"Partial","items":[""")
             visual("map", """{"markers":[{"label":"Invalid","lat":91,"lon":0}]}""")
             visual("mermaid", "graph LR; A --> B")

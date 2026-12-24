@@ -2,11 +2,14 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage } from '@earendil-works/pi-ai';
-import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSessionFromServices, createAgentSessionServices, ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
+import { registerProvider } from '@pimote/sdk/subagents';
+import type { SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, TaskWorkspace } from '../../shared/dist/index.js';
 import { parseConfig } from './config.js';
+import { createPimoteDocsExtension } from './pimote-docs/index.js';
 import type { PushNotificationService } from './push-notification.js';
 import { RotationFacts } from './rotation-facts.js';
 import { PimoteSessionManager } from './session-manager.js';
@@ -57,22 +60,26 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
       delivery,
       rotationFacts: facts,
       rotationDispatch: dispatch,
+      pimoteDocsFactory: createPimoteDocsExtension(),
       taskWorkspaces:
         goal !== undefined
           ? {
               primaryFor: () => join(cwd, 'project'),
               beginOpen: () => () => {},
               verify: async () => {},
-              getByPath: () => ({
-                id: 'task',
-                primary: join(cwd, 'project'),
-                path: cwd,
-                name: 'Migration',
-                state: 'active',
-                createdAt: 1,
-                ...taskGoal,
-                checkouts: [{ name: 'project', mode: 'worktree', source: join(cwd, 'project') }],
-              }),
+              getByPath: (path) =>
+                path === cwd
+                  ? {
+                      id: 'task',
+                      primary: join(cwd, 'project'),
+                      path: cwd,
+                      name: 'Migration',
+                      state: 'active',
+                      createdAt: 1,
+                      ...taskGoal,
+                      checkouts: [{ name: 'project', mode: 'worktree', source: join(cwd, 'project') }],
+                    }
+                  : undefined,
             }
           : undefined,
     });
@@ -83,7 +90,7 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
   const id = await manager.openSession(cwd);
   const slot = manager.getSlot(id)!;
   await slot.session.setModel(faux.getModel());
-  return { cwd, id, facts, manager, start, slot, faux, changed, dispatch, store, taskGoal, metadata };
+  return { cwd, agentDir, runtime, id, facts, manager, start, slot, faux, changed, dispatch, store, taskGoal, metadata };
 }
 
 it('starts and steers the original conversation, resuming it after close but never after archive', async () => {
@@ -255,6 +262,57 @@ it('shares a task goal across sessions without making it a condition of session 
   await manager.dispose();
   const restarted = await start();
   expect(restarted.facts.get(second)).toMatchObject({ phase: 'done', taskGoalComplete: true, assessedGoalVersion: 0 });
+});
+
+it('gives an independently loaded child the live task goal and docs without root completion authority', async () => {
+  const { slot, faux, cwd, agentDir, runtime, taskGoal } = await openRoot(undefined, 'Plan the migration');
+  const childCwd = await mkdtemp(join(tmpdir(), 'pimote-task-child-'));
+  onTestFinished(() => rm(childCwd, { recursive: true, force: true }));
+  let extensionFactories: ReturnType<Parameters<NonNullable<SubagentPresentationProvider['setChildExtensionFactory']>>[0]> = [];
+  const unsubscribe = registerProvider(slot.eventBusRef.current!, {
+    setChildExtensionFactory(factory) {
+      extensionFactories = factory({ cwd: childCwd, path: ['worker', 'nested'] });
+    },
+    snapshot: () => ({ sequence: 0, ready: true, nodes: [] }),
+    subscribe: () => () => {},
+    acquire: async () => {
+      throw new Error('No child view');
+    },
+    stop: async () => {},
+    setHold: async () => {},
+    teardown: async ({ path }) => ({ path, removed: false }),
+    resurrect: async ({ path }) => ({ path }),
+    presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+  });
+  onTestFinished(unsubscribe);
+  const services = await createAgentSessionServices({
+    cwd: childCwd,
+    agentDir,
+    modelRuntime: runtime,
+    resourceLoaderOptions: { extensionFactories: [...extensionFactories] },
+  });
+  const { session: child } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(childCwd), model: faux.getModel() });
+  onTestFinished(() => child.dispose());
+  await child.bindExtensions({});
+  expect(child.sessionManager.getCwd()).not.toBe(cwd);
+  for (const goal of ['Plan the migration', 'Ship the migration', undefined]) {
+    taskGoal.goal = goal;
+    const seen: Array<NonNullable<ReturnType<typeof getCurrentSystemMessage>>['sections']> = [];
+    faux.setResponses([
+      (context) => {
+        seen.push(getCurrentSystemMessage(context.messages)?.sections);
+        return fauxAssistantMessage('Finished the assigned step.');
+      },
+    ]);
+    await child.prompt('Work on the assigned step.');
+    expect(seen).toHaveLength(1);
+    const [sections] = seen;
+    expect(sections?.['pimote-docs']).toContain('docs/shipped/markdown.md');
+    expect(sections?.['task-goal']).toEqual(goal ? expect.stringContaining(goal) : undefined);
+    expect(sections?.['session-completion-criteria']).toBeUndefined();
+  }
+  expect(child.getToolDefinition('pimote_session_done')).toBeUndefined();
+  expect(child.getToolDefinition('pimote_send_message')).toBeUndefined();
 });
 
 it('refreshes the goal and completion tool between runs and ties assessments to the goal shown', async () => {

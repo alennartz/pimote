@@ -21,7 +21,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 
 @Composable
-internal fun rememberMessage(text: String, visuals: Map<String, String> = emptyMap()): TransformingLazyColumnScope.() -> Unit {
+internal fun rememberMessage(text: String): TransformingLazyColumnScope.() -> Unit {
     val colors = LocalWatchPalette.current
     val blocks = remember(text, colors) { parseMessage(text, colors) }
     val expanded = remember(text) { mutableStateMapOf<Int, Boolean>() }
@@ -34,13 +34,7 @@ internal fun rememberMessage(text: String, visuals: Map<String, String> = emptyM
                     Spacer(Modifier.fillMaxWidth(0.68f).height(1.dp).background(colors.primaryContainer))
                 }
                 is ReadingBlock.Fence -> when (block.language) {
-                    "chart", "metrics", "timeline", "map", "mermaid" -> {
-                        val ref = if (block.language == "chart" || block.language == "metrics") {
-                            chartReference.matchEntire(block.source.trim())?.groupValues?.get(1)
-                        } else null
-                        val resolved = visuals[ref]
-                        if (resolved != null) visual("chart", resolved) else visual(block.language, block.source)
-                    }
+                    "chart", "metrics", "timeline", "map", "mermaid" -> visual(block.language, block.source)
                     else -> code(block, expanded[index]) { expanded[index] = it }
                 }
             }

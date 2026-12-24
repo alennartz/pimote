@@ -64,7 +64,6 @@ private class Sessions(
     private var attached: Row? = null
     private var baseline: JSONObject? = null
     private var meta = SessionDetails()
-    private var visuals = emptyMap<String, String>()
     private var costBands = meta.costBands
     private var primaries = emptyMap<String, String>()
     private val dialogs = linkedMapOf<String, JSONObject>()
@@ -152,7 +151,6 @@ private class Sessions(
         attached = null
         baseline = null
         meta = SessionDetails()
-        visuals = emptyMap()
         dialogs.clear()
         wire = connect(::event)
         invalidations.trySend(Unit)
@@ -182,12 +180,6 @@ private class Sessions(
                     val leaf = sync.string("leafId")
                     unanswered = previousUser(row.id, leaf, null) != previousUser(row.id, leaf, anchor)
                 }
-                if (!unanswered && dialogs.isEmpty() && anchor != null && window.optBoolean("hasOlder")) {
-                    val text = window.message(anchor)?.text().orEmpty()
-                    if (chartReference.containsMatchIn(text)) {
-                        visuals = recentVisuals(row.id, sync.string("leafId"), anchor)
-                    }
-                }
             } catch (e: CommandRejected) {
                 baseline = null
                 throw e
@@ -198,32 +190,9 @@ private class Sessions(
         if (baseline == null) throw CommandRejected()
         val item = current(row, alert)
         return item.copy(
-            details = meta.copy(primary = primaries[row.path], costBands = costBands), visuals = visuals,
+            details = meta.copy(primary = primaries[row.path], costBands = costBands),
             alert = alert, completionId = notifications.completion(row.id),
         )
-    }
-
-    // Embedded charts reference a prior tool result, outside the one-reply watch window.
-    private suspend fun recentVisuals(session: String, leaf: String?, anchor: String): Map<String, String> {
-        val window = try {
-            wire.request("get_transcript_window", session) {
-                put("query", JSONObject().put("leafId", leaf).put("count", 8).put("maxBytes", 64 * 1024)
-                    .put("anchor", JSONObject().put("kind", "before").put("entryId", anchor)))
-            }
-        } catch (_: CommandRejected) {
-            return emptyMap()
-        }
-        return buildMap {
-            for (entry in window.getJSONArray("entries").objects()) {
-                val content = entry.optJSONObject("message")?.optJSONArray("content") ?: continue
-                for (part in content.objects()) {
-                    if (part.string("type") != "tool_result" || part.string("toolName") != "pimote_render" || part.optBoolean("isError")) continue
-                    val data = part.optJSONObject("data") ?: continue
-                    val ref = data.string("ref") ?: continue
-                    data.optJSONObject("visual")?.let { put(ref, it.toString()) }
-                }
-            }
-        }
     }
 
     private fun matches(row: Row) = !invalid && attached?.copy(taskToken = row.taskToken) == row

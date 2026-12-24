@@ -5,15 +5,9 @@ import Message from './Message.svelte';
 
 let component: ReturnType<typeof mount>;
 
-async function render(data: unknown, isError = false) {
-  const toolName = 'pimote_render';
-  component = mount(Message, {
-    target: document.body,
-    props: {
-      message: { role: 'assistant', content: [{ type: 'tool_call', toolName, args: data, toolCallId: 'tc' }] },
-      toolExecutions: { tc: { name: toolName, args: data, status: 'completed', partialResult: '', data, isError } },
-    },
-  });
+async function render(data: unknown, fence = 'chart') {
+  const text = '```' + fence + '\n' + JSON.stringify(data) + '\n```';
+  component = mount(Message, { target: document.body, props: { message: { role: 'assistant', content: [{ type: 'text', text }] } } });
   await tick();
 }
 
@@ -31,24 +25,6 @@ const trend = {
   ],
 };
 
-const ref = 'abcdef123456';
-const chartFence = '```chart\n' + JSON.stringify({ ref }) + '\n```';
-const execution = { name: 'pimote_render', args: { embed: true }, status: 'completed' as const, partialResult: '', data: { ref, visual: trend } };
-
-it.each([
-  { role: 'user', tool: execution },
-  { role: 'assistant', tool: { ...execution, isError: true } },
-  { role: 'assistant', tool: { ...execution, name: 'read' } },
-  { role: 'assistant', tool: { ...execution, status: 'running' } },
-] as const)('does not resolve a chart for $role from $tool.name ($tool.status, error: $tool.isError)', async ({ role, tool }) => {
-  component = mount(Message, {
-    target: document.body,
-    props: { message: { role, content: [{ type: 'text', text: chartFence }] }, toolExecutions: { tc: tool } },
-  });
-  await tick();
-  expect(document.querySelector('figure')).toBeNull();
-});
-
 it('lets readers select a point and switch to exact values in the transcript', async () => {
   await render(trend);
   const figure = document.querySelector('figure');
@@ -64,7 +40,7 @@ it('lets readers select a point and switch to exact values in the transcript', a
 });
 
 it('renders metric text literally, even when it contains markup', async () => {
-  await render({ type: 'metrics', title: 'Release', items: [{ label: 'Checks', value: '<img src=x>', delta: '+2' }] });
+  await render({ title: 'Release', items: [{ label: 'Checks', value: '<img src=x>', delta: '+2' }] }, 'metrics');
   expect(document.querySelector('figure')?.textContent).toContain('<img src=x>');
   expect(document.querySelector('figure img, iframe')).toBeNull();
 });
@@ -86,10 +62,9 @@ it('shows signed bar values and supports collapsing the chart', async () => {
 });
 
 it.each([
-  { data: { ...trend, type: 'html' }, failed: false },
-  { data: { ...trend, items: [{ label: 'Mon', value: 'one' }] }, failed: false },
-  { data: trend, failed: true },
-])('skips invalid or failed visuals: %o', async ({ data, failed }) => {
-  await render(data, failed);
+  { ...trend, type: 'html' },
+  { ...trend, items: [{ label: 'Mon', value: 'one' }] },
+])('does not render invalid chart data: %o', async (data) => {
+  await render(data);
   expect(document.querySelector('figure, iframe')).toBeNull();
 });
