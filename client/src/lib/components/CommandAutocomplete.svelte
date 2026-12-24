@@ -248,9 +248,9 @@
           accept();
         }}
       >
-        <span class="max-w-2/3 truncate font-medium">{item.name}</span>
+        <span class="font-medium {mode === 'command' ? 'min-w-0 wrap-anywhere' : 'max-w-2/3 truncate'}">{item.name}</span>
         {#if item.description}
-          <span class="text-muted-foreground truncate text-xs">{item.description}</span>
+          <span class="text-muted-foreground min-w-0 flex-1 truncate text-xs">{item.description}</span>
         {/if}
       </button>
     {/each}
