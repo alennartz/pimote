@@ -21,7 +21,7 @@ export function isConfigurationFile(file: GlobalSettingsDraft): file is GlobalSe
 
 export type SettingsModel = NonNullable<GetGlobalSettingsResponseData['models']>[number];
 export type GlobalSettingsTransport = (command: PimoteCommand) => Promise<PimoteResponse>;
-export type BuiltInSettingsTab = 'user' | 'apps' | 'integrations' | 'federation';
+export type BuiltInSettingsTab = 'user' | 'apps' | 'integrations' | 'federation' | 'browser-diagnostics';
 
 type SettingsTab = BuiltInSettingsTab | { readonly path: string };
 

@@ -11,6 +11,8 @@ import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
 import { connection } from '../stores/connection.svelte.js';
 import { sessionRegistry } from '../stores/session-registry.svelte.js';
+import { handleError } from '../../hooks.client.js';
+import { clearBrowserError } from '../browser-error-report.js';
 
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -303,6 +305,41 @@ describe('Settings dialog rendering', () => {
       connection.ready = false;
       connection.managerRoot = null;
       send.mockRestore();
+    }
+  });
+
+  it('keeps a browser exception available in mobile settings after a later navigation error', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new TypeError('Could not render transcript');
+    error.stack = 'TypeError: Could not render transcript\n    at render (https://example.test/_app/transcript.js:12:8)';
+    try {
+      await handleError({
+        kind: 'unknown',
+        error,
+        event: { params: { sessionId: 'private-session' }, route: { id: '/sessions/[sessionId]' }, url: new URL('https://example.test/sessions/private-session?secret=1') },
+      });
+      await handleError({
+        kind: 'framework',
+        error: { status: 404, message: 'Not found' },
+        event: { params: {}, route: { id: null }, url: new URL('https://example.test/missing') },
+      });
+
+      const store = await render('mobile');
+      await store.loadManifest();
+      await choosePane('Browser diagnostics');
+      const report = control('Browser diagnostics').querySelector('pre')?.textContent;
+      expect(report).toContain('Pimote browser error (500)');
+      expect(report).toContain('Route: /sessions/[sessionId]');
+      expect(report).toContain('TypeError: Could not render transcript');
+      expect(report).toContain('transcript.js:12:8');
+      expect(report).not.toContain('private-session');
+      expect(report).not.toContain('secret=1');
+      button('Clear report').click();
+      await tick();
+      expect(document.body.textContent).toContain('No browser error report has been saved.');
+    } finally {
+      clearBrowserError();
+      consoleError.mockRestore();
     }
   });
 
