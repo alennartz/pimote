@@ -18,9 +18,15 @@ Pimote bridges selected Pi extension UI APIs to the browser. See [Extensions](#e
 
 ### Desktop and standalone server
 
-Download the `pimote-*.tar.gz` archive for your OS from [GitHub Releases](https://github.com/alennartz/pimote/releases/latest). Extract it into a dedicated writable folder and keep the launcher and application together. Bun is included. No system JavaScript runtime is required. Linux desktop mode uses GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator (Ubuntu 24.04 or compatible); Windows uses WebView2.
+Download the installer for your computer from [GitHub Releases](https://github.com/alennartz/pimote/releases/latest). Bun is included.
 
-Open Pimote.app on macOS, run `pimote.cmd` on Windows or `./pimote` on Linux. The bundled launcher also accepts:
+- **Windows x64:** Run `pimote-win-x64.exe`, then start Pimote from the Start menu. Requires WebView2.
+- **macOS Apple silicon:** Open `pimote-macos-arm64.pkg`, then launch Pimote from Applications.
+- **Ubuntu 24.04 x64:** Install `pimote-linux-x64.deb` with the package installer or `sudo apt install ./pimote-linux-x64.deb`, then launch Pimote from the applications menu.
+
+Choose **Connect** in the title bar to open a remote server. To upgrade, quit Pimote and run the newer installer. Your settings and sessions stay in place.
+
+For a standalone server or portable copy, extract the `pimote-*.tar.gz` archive into a dedicated writable folder. Keep the launcher and application together. Run `pimote.cmd` on Windows or `./pimote` on Linux and macOS:
 
 ```sh
 ./pimote                              # local desktop
@@ -30,7 +36,7 @@ Open Pimote.app on macOS, run `pimote.cmd` on Windows or `./pimote` on Linux. Th
 
 On a new desktop installation, Pimote checks for configured Pi models without sending a prompt. Sign in if needed, then choose **Start setup with Manager** to send the displayed request. Manager can help find projects and offer the full [my-pi](https://github.com/alennartz/my-pi) package for subagents. You can skip setup and choose scan roots in Settings later. Existing configurations are left alone.
 
-Use Ctrl+O (Cmd+O on macOS) to connect another window, or add Shift to open local. Repeat launches focus an existing window. Run `./pimote update --check` to check an official release and `./pimote update` to stage the update for the next restart.
+Use Ctrl+O (Cmd+O on macOS) to connect another window, or add Shift to open local. Repeat launches focus an existing window. For portable installations, run `./pimote update --check` to check an official release and `./pimote update` to stage the update for the next restart.
 
 Closing a local window stops its embedded server. Pimote warns before interrupting active work unless you select **Don’t ask again**. Delete `skip-local-stop-warning` in the Pimote state directory to restore the warning. A local launch attaches to a verified standalone server already using that directory instead of starting another one. Closing a connected window never stops the server.
 
@@ -169,7 +175,8 @@ The static-host and file-download extensions let agents publish reports and offe
 - **[Catch me up](docs/shipped/sessions.md#catch-me-up)** — get a private recap of a conversation without interrupting the shared session
 - **Voice calls** — one client holds the call for a session; a forced call transfer ends the call for the old holder without closing the session
 - **External process conflict** — if a project has an external pi process running (e.g., from a terminal), Pimote detects it and offers to kill it and continue
-- **Push notifications** — enable notifications to get alerted when a background session finishes working (useful when switching away from the browser); a file offer opens that session's Downloads inbox rather than downloading automatically
+- **Desktop alerts** — keep the server window open and connected to receive native alerts while working in another app.
+- **Browser push notifications** — enable notifications to get alerted when a background session finishes working (useful when switching away from the browser); a file offer opens that session's Downloads inbox rather than downloading automatically
 
 ### Reconnect
 
@@ -187,7 +194,7 @@ npm --prefix desktop run build
 npm --prefix desktop run smoke
 ```
 
-Use `desktop/artifacts/pimote-*.tar.gz`. The intermediate Electrobun setup files do not include the server. See [Releasing Pimote](https://github.com/alennartz/pimote/blob/main/docs/releasing.md) for signing and publication.
+Use the `pimote-*` installer or portable archive from `desktop/artifacts/`. The intermediate Electrobun setup files do not include the server. See [Releasing Pimote](https://github.com/alennartz/pimote/blob/main/docs/releasing.md) for signing and publication.
 
 For just the headless server:
 

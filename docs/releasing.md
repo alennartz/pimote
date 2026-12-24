@@ -1,6 +1,6 @@
 # Releasing Pimote
 
-One `pimote-v<version>` tag releases the portable app and `@pimote/pimote` from the same commit. The SDK has a separate `sdk-v<version>` workflow. For installing or migrating a server, see [Updates](shipped/updates.md).
+One `pimote-v<version>` tag releases the desktop installers, portable archives and `@pimote/pimote` from the same commit. The SDK has a separate `sdk-v<version>` workflow. For installing or migrating a server, see [Updates](shipped/updates.md).
 
 ## Desktop previews
 
@@ -17,7 +17,7 @@ commit=$(git rev-parse HEAD)
 git push origin "$commit:refs/tags/electrobun-preview-build-$commit"
 ```
 
-Both triggers build and smoke-test the portable archives and publish `electrobun-preview-<short-sha>` with the three archives and `SHA256SUMS`. They do not bump versions, publish to npm, trigger Android release builds, sign an update manifest, or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
+Both triggers build and smoke-test the desktop installers and portable archives and publish `electrobun-preview-<short-sha>` with both sets of assets and `SHA256SUMS`. They do not bump versions, publish to npm, trigger Android release builds, sign an update manifest, or change GitHub Latest. Installing a preview replaces an existing installed copy of Pimote. Use a portable archive in a separate directory to keep the app files separate. To test a remote server, choose **Connect** in the title bar.
 
 On macOS the packager ad-hoc signs the finished app. The Mac runner verifies the extracted bundle with `codesign --verify --deep --strict` and opens it via Launch Services against a local test page. This checks integrity and native WebView startup, not Gatekeeper approval of a browser download. Developer ID signing and notarization are separate from the updater's release signature.
 
@@ -64,4 +64,4 @@ gh release download "$tag" --dir "$assets"
 PIMOTE_RELEASE_PUBLIC_KEY="$(<verification.pem)" node scripts/release.mjs verify "$tag" "$assets"
 ```
 
-The verifier uses Node and `tar` and prints the authenticated channel. `release.json.sig` is the raw Ed25519 signature over the exact bytes of `release.json`. The schema-1 manifest records the version, channel, names, byte counts and SHA-256 hashes of the three portable archives and npm tarball. `SHA256SUMS` is for convenience; checksums alone do not authenticate a release. This signature does not replace platform code signing or notarization.
+The verifier uses Node and `tar` and prints the authenticated channel. `release.json.sig` is the raw Ed25519 signature over the exact bytes of `release.json`. The schema-1 manifest records the version, channel, names, byte counts and SHA-256 hashes of the three desktop installers, three portable archives and npm tarball. `SHA256SUMS` is for convenience; checksums alone do not authenticate a release. This signature does not replace platform code signing or notarization.

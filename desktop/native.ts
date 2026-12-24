@@ -1,4 +1,5 @@
-import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Tray, Utils } from 'electrobun/main';
+import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/main';
+import { installDesktopAlerts } from './alerts';
 import type { DesktopServices } from './host';
 
 interface Actions {
@@ -14,207 +15,195 @@ function focus(window: BrowserWindow) {
   window.activate();
 }
 
-function serverWindow(url: string, embedded: boolean) {
-  const { origin } = new URL(url);
-  const options = {
-    sandbox: true,
-    allowedProtocols: { views: false, appData: false },
-    // Electrobun evaluates globs in order, with the last match winning.
-    navigationRules: JSON.stringify(['^*', `${origin}/*`]),
-  };
-  const window = new BrowserWindow({
-    ...options,
-    title: `Pimote — ${origin}`,
-    frame: { width: 1200, height: 800 },
-    url: embedded ? null : url,
-  });
-  if (embedded) {
-    // BrowserWindow doesn't forward partition. Keep loopback session cookies out
-    // of other connections, even those on another port of the same hostname.
-    try {
-      window.webview.remove();
-      const { width, height } = window.frame;
-      const view = new BrowserView({ ...options, windowId: window.id, frame: { x: 0, y: 0, width, height }, partition: 'pimote-embedded', url });
-      window.webviewId = view.id;
-    } catch (error) {
-      window.close();
-      throw error;
-    }
-  }
-  return window;
-}
-
-function promptWindow(title: string, form: string) {
-  const dialog = new BrowserWindow({
-    title,
-    frame: { width: 480, height: 230 },
-    sandbox: true,
-    allowedProtocols: { views: false, appData: false },
-    navigationRules: JSON.stringify(['^*', 'about:blank']),
-    html: `<!doctype html><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
-        <style>
-          :root { color-scheme: light dark; font: 15px system-ui }
-          body { margin: 22px } input, button { font: inherit; padding: 7px }
-          input[type=url] { display: block; box-sizing: border-box; width: 100%; margin-top: 8px }
-          footer { text-align: right; margin-top: 18px } button { min-width: 88px }
-        </style>
-        <form>${form}</form>
-        <script>
-          const cancel = () => window.__electrobunSendToHost(null);
-          document.querySelector('button[type=button]').onclick = cancel;
-          document.onkeydown = e => { if (e.key === 'Escape') cancel() };
-          document.querySelector('form').onsubmit = e => {
-            e.preventDefault();
-            const input = document.querySelector('input');
-            window.__electrobunSendToHost(input.type === 'checkbox' ? input.checked : input.value);
-          };
-        </script>`,
-  });
-  // Only local prompts have a host-message listener, never a server page.
-  const channel = `host-message-${dialog.webviewId}`;
-  const result = new Promise<unknown>((resolve) => {
-    const submit = ({ data }: { data: { detail: unknown } }) => {
-      resolve(data.detail);
-      dialog.close();
-    };
-    Electrobun.events.once(channel, submit);
-    Electrobun.events.once(`close-${dialog.id}`, () => {
-      Electrobun.events.off(channel, submit);
-      resolve(null);
-    });
-  });
-  return { dialog, result };
-}
-
-function installMenu(actions: Actions) {
-  let prompt: BrowserWindow | undefined;
-  async function connect() {
-    if (prompt) {
-      return focus(prompt);
-    }
-    const { dialog, result } = promptWindow(
-      'Connect to Pimote',
-      `
-      <label>Pimote server address<input type="url" required autofocus autocomplete="off" placeholder="https://pimote.example.com"></label>
-      <footer><button type="button">Cancel</button> <button>Connect</button></footer>`,
-    );
-    prompt = dialog;
-    const url = await result;
-    prompt = undefined;
-    if (typeof url === 'string') {
-      actions.connect(url);
-    }
-  }
-
-  const local = { type: 'normal', label: 'Open Local', action: 'local' } as const;
-  const remote = { type: 'normal', label: 'Connect to Server…', action: 'connect' } as const;
-  const quit = { type: 'normal', label: 'Quit Pimote', action: 'quit' } as const;
-  const select = ({ data }: { data: { action: string } }) => {
-    if (data.action === 'local') {
-      actions.openLocal();
-    }
-    if (data.action === 'connect') {
-      void connect();
-    }
-    if (data.action === 'quit') {
-      actions.quit();
-    }
-  };
-  // Electrobun's GTK backend has tray menus but no application menu.
-  if (process.platform === 'linux') {
-    const tray = new Tray({ title: 'Pimote', image: 'utilities-terminal' });
-    tray.setMenu([local, remote, { type: 'separator' }, quit]);
-    Electrobun.events.on('tray-clicked', select);
-    Electrobun.events.on('keyDown', ({ data }: { data: { keyCode: number; modifiers: number } }) => {
-      // GTK reports hardware keycodes (O = 32); Ctrl = 2, Shift = 1.
-      if (data.keyCode !== 32) {
-        return;
-      }
-      if (data.modifiers === 2) {
-        void connect();
-      }
-      if (data.modifiers === 3) {
-        actions.openLocal();
-      }
-    });
-    return;
-  }
+function installMacMenu(actions: Actions, connect: () => void) {
   ApplicationMenu.setApplicationMenu([
     {
       label: 'Pimote',
       submenu: [
-        { ...local, accelerator: 'CommandOrControl+Shift+O' },
-        { ...remote, accelerator: 'CommandOrControl+O' },
+        { label: 'Open Local', action: 'local', accelerator: 'Command+Shift+O' },
+        { label: 'Connect to Server…', action: 'connect', accelerator: 'Command+O' },
         { type: 'separator' },
-        { role: 'close', accelerator: 'CommandOrControl+W' },
-        { ...quit, accelerator: 'CommandOrControl+Q' },
+        { role: 'close', accelerator: 'Command+W' },
+        { label: 'Quit Pimote', action: 'quit', accelerator: 'Command+Q' },
       ],
     },
     {
       label: 'Edit',
       submenu: [
-        { role: 'undo', accelerator: 'CommandOrControl+Z' },
-        { role: 'redo', accelerator: 'CommandOrControl+Shift+Z' },
+        { role: 'undo', accelerator: 'Command+Z' },
+        { role: 'redo', accelerator: 'Command+Shift+Z' },
         { type: 'separator' },
-        { role: 'cut', accelerator: 'CommandOrControl+X' },
-        { role: 'copy', accelerator: 'CommandOrControl+C' },
-        { role: 'paste', accelerator: 'CommandOrControl+V' },
-        { role: 'selectAll', accelerator: 'CommandOrControl+A' },
+        { role: 'cut', accelerator: 'Command+X' },
+        { role: 'copy', accelerator: 'Command+C' },
+        { role: 'paste', accelerator: 'Command+V' },
+        { role: 'selectAll', accelerator: 'Command+A' },
       ],
     },
   ]);
-  Electrobun.events.on('application-menu-clicked', select);
+  Electrobun.events.on('application-menu-clicked', ({ data }: { data: { action: string } }) => {
+    if (data.action === 'local') {
+      actions.openLocal();
+    }
+    if (data.action === 'connect') {
+      connect();
+    }
+    if (data.action === 'quit') {
+      actions.quit();
+    }
+  });
 }
 
+type StopChoice = Awaited<ReturnType<DesktopServices['native']['confirmStop']>>;
+const shell = 'views://shell/index.html';
+
 export function createNative(actions: Actions): DesktopServices['native'] {
-  let warning: BrowserWindow | undefined;
+  const windows = new Set<BrowserWindow>();
+  let owned: BrowserWindow | undefined;
+  let warning: ((choice: StopChoice) => void) | undefined;
   let approved = false;
-  installMenu({ ...actions, quit: () => (warning ? focus(warning) : actions.quit()) });
+  function connect(window?: BrowserWindow) {
+    if (warning && owned) {
+      return focus(owned);
+    }
+    window?.webview.executeJavascript('window.pimoteShell.showConnect()');
+  }
+  if (process.platform === 'darwin') {
+    installMacMenu(actions, () => connect([...windows].at(-1)));
+  }
   Electrobun.events.on('before-quit', (event: { response: { allow: boolean } }) => {
     if (approved) {
       return;
     }
     event.response = { allow: false };
-    if (warning) {
-      return focus(warning);
+    if (warning && owned) {
+      return focus(owned);
     }
     // Release Electrobun's synchronous quit-approval reservation before retrying.
     queueMicrotask(() => actions.quit());
   });
   return {
     open(url, requestClose, embedded) {
-      const window = serverWindow(url, embedded);
-      const channel = `will-close-${window.id}`;
+      const { origin } = new URL(url);
+      const window = new BrowserWindow({
+        title: `Pimote — ${origin}`,
+        titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'hiddenInset',
+        frame: { width: 1200, height: 800 },
+        url: shell,
+        navigationRules: JSON.stringify(['^*', shell]),
+      });
+      windows.add(window);
+      if (embedded) {
+        owned = window;
+      }
+      const active = () => {
+        windows.delete(window);
+        windows.add(window);
+      };
       const intercept = (event: { response: { allow: boolean } }) => {
         event.response = { allow: false };
-        if (warning) {
-          return focus(warning);
+        if (warning && owned) {
+          return focus(owned);
         }
         void requestClose();
       };
-      Electrobun.events.on(channel, intercept);
+      const keyDown = ({ data }: { data: { keyCode: number; modifiers: number } }) => {
+        if (process.platform === 'darwin' || data.keyCode !== (process.platform === 'linux' ? 32 : 79)) {
+          return;
+        }
+        if (data.modifiers === 2) {
+          connect(window);
+        }
+        if (data.modifiers === 3) {
+          actions.openLocal();
+        }
+      };
+      const resize = () => window.webview.executeJavascript(`window.pimoteShell.setMaximized(${window.isMaximized()})`);
+      // Window commands belong exclusively to the packaged shell, not the server view.
+      const command = ({ data: { detail } }: { data: { detail: unknown } }) => {
+        switch (detail) {
+          case 'ready':
+            window.webview.executeJavascript(`window.pimoteShell.start(${JSON.stringify({ url, embedded, platform: process.platform })})`);
+            resize();
+            break;
+          case 'local':
+            actions.openLocal();
+            break;
+          case 'minimize':
+            window.minimize();
+            break;
+          case 'maximize':
+            if (window.isMaximized()) {
+              window.unmaximize();
+            } else {
+              window.maximize();
+            }
+            break;
+          case 'close':
+            window.requestClose();
+            break;
+          case 'cancel':
+          case 'stop':
+          case 'always':
+            if (window === owned) {
+              warning?.(detail);
+            }
+            break;
+          default:
+            if (typeof detail === 'object' && detail && 'connect' in detail && typeof detail.connect === 'string') {
+              actions.connect(detail.connect);
+            }
+        }
+      };
+      const detach = BrowserView.on('created', (view) => {
+        if (view.hostWebviewId !== window.webviewId) {
+          return;
+        }
+        installDesktopAlerts(window, origin, view);
+        const theme = ({ data: { detail } }: { data: { detail: unknown } }) => {
+          if (detail === 'dark' || detail === 'light') {
+            window.webview.executeJavascript(`window.pimoteShell.serverReady('${detail}')`);
+          }
+        };
+        Electrobun.events.on(`host-message-${view.id}`, theme);
+        Electrobun.events.once(`close-${window.id}`, () => Electrobun.events.off(`host-message-${view.id}`, theme));
+      });
+      const channel = `host-message-${window.webviewId}`;
+      Electrobun.events.on(channel, command);
+      Electrobun.events.on(`focus-${window.id}`, active);
+      Electrobun.events.on(`will-close-${window.id}`, intercept);
+      Electrobun.events.on(`keyDown-${window.id}`, keyDown);
+      Electrobun.events.on(`resize-${window.id}`, resize);
       return {
         focus: () => focus(window),
         destroy() {
-          Electrobun.events.off(channel, intercept);
+          detach();
+          windows.delete(window);
+          if (window === owned) {
+            owned = undefined;
+          }
+          Electrobun.events.off(channel, command);
+          Electrobun.events.off(`focus-${window.id}`, active);
+          Electrobun.events.off(`will-close-${window.id}`, intercept);
+          Electrobun.events.off(`keyDown-${window.id}`, keyDown);
+          Electrobun.events.off(`resize-${window.id}`, resize);
           window.close();
         },
       };
     },
     async confirmStop() {
-      const { dialog, result } = promptWindow(
-        'Stop the local Pimote server?',
-        `
-        <strong>Stop the local Pimote server?</strong>
-        <p>Closing this window will interrupt active work on this server.</p>
-        <label><input type="checkbox"> Don’t ask again</label>
-        <footer><button type="button" autofocus>Cancel</button> <button>Stop Server</button></footer>`,
-      );
-      warning = dialog;
-      const checked = await result;
-      warning = undefined;
-      return checked === true ? 'always' : checked === false ? 'stop' : 'cancel';
+      if (!owned) {
+        return 'cancel';
+      }
+      focus(owned);
+      const result = new Promise<StopChoice>((resolve) => {
+        warning = resolve;
+      });
+      owned.webview.executeJavascript('window.pimoteShell.showStop()');
+      try {
+        return await result;
+      } finally {
+        warning = undefined;
+      }
     },
     async error(message) {
       await Utils.showMessageBox({ type: 'error', title: 'Pimote', message });

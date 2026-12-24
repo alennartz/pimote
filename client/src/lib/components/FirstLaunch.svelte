@@ -116,7 +116,7 @@
   </div>
 {:else if status?.pending && !inProgress}
   <div class="bg-background text-foreground fixed inset-0 z-40 overflow-y-auto" inert={loginOpen} role="dialog" aria-modal="true" aria-labelledby="welcome-heading">
-    <header class="bg-secondary/40 flex items-center gap-3 border-b px-5 py-3">
+    <header class="welcome-header bg-secondary/40 flex items-center gap-3 border-b px-5 py-3">
       <img src="/pwa/icon-192.png" alt="" class="size-8 rounded-lg" />
       <span class="font-semibold">{appName}</span>
       <span class="text-muted-foreground ml-auto text-xs">Local · This computer</span>
@@ -171,3 +171,9 @@
     </div>
   </div>
 {/if}
+
+<style>
+  :global(html[data-pimote-desktop]) .welcome-header {
+    display: none;
+  }
+</style>
