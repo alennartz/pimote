@@ -225,10 +225,7 @@ describe('AgentTree hierarchy navigation', () => {
     await toggle('Expand worker team');
     expect(target.textContent).not.toContain('docs');
     for (const label of ['Expand all', 'Collapse all', 'Expand all']) {
-      Array.from(target.querySelectorAll('button'))
-        .find((b) => b.textContent?.trim() === label)!
-        .click();
-      await tick();
+      await toggle(label);
       expect(target.querySelectorAll('[data-node]')).toHaveLength(label === 'Expand all' ? 3 : 1);
     }
   });
@@ -311,9 +308,7 @@ describe('Agent controls', () => {
     await tick();
     target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker team"]')!.click();
     await tick();
-    Array.from(target.querySelectorAll('button'))
-      .find((b) => b.textContent?.trim() === 'Interrupt all')!
-      .click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Interrupt all"]')!.click();
     await tick();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     const stops = vi.mocked(connection.send).mock.calls.filter(([cmd]) => cmd.type === 'subagent_stop');

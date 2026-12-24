@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { ArrowLeft, Check, ChevronDown, Expand, MessageSquareText, MessagesSquare, Minimize2, Network, X } from '@lucide/svelte';
   import type { AgentPath } from '@pimote/shared';
   import { openAgentChat } from '#lib/open-agent-chat.js';
@@ -173,24 +173,19 @@
   {/if}
   {#if expanded || agents || !current}
     <aside class={['flex min-h-0 min-w-0 flex-col', combined ? 'border-border w-[clamp(344px,32%,400px)] shrink-0 border-l' : 'mx-auto w-full max-w-[640px] flex-1']}>
-      {#if expanded}
+      {#snippet expandedHeader(actions: Snippet)}
         <header class="border-border flex min-h-[54px] shrink-0 items-center gap-2.5 border-b px-4">
           <Network class="size-[19px]" aria-hidden="true" />
           <h2 class="flex items-center gap-2 text-[17px] font-semibold tracking-tight">Agents {@render count()}</h2>
-          <Button
-            variant="ghost"
-            size="icon"
-            class="text-muted-foreground ml-auto"
-            bind:ref={sizeButton}
-            aria-label="Restore right pane"
-            title="Restore right pane"
-            onclick={toggleSize}
-          >
-            <Minimize2 aria-hidden="true" />
-          </Button>
+          <div class="ml-auto flex items-center">
+            {@render actions()}
+            <Button variant="ghost" size="icon" class="text-muted-foreground" bind:ref={sizeButton} aria-label="Restore right pane" title="Restore right pane" onclick={toggleSize}>
+              <Minimize2 aria-hidden="true" />
+            </Button>
+          </div>
         </header>
-      {/if}
-      {#key rootSessionId}<AgentTree {rootSessionId} showRoot={!combined} onOpenChat={openChat} />{/key}
+      {/snippet}
+      {#key rootSessionId}<AgentTree {rootSessionId} showRoot={!combined} onOpenChat={openChat} header={expanded ? expandedHeader : undefined} />{/key}
     </aside>
   {/if}
 </div>

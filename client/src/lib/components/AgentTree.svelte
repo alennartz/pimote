@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { AgentPath, SubagentNodeSnapshot as Agent } from '@pimote/shared';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -27,7 +27,14 @@
     X,
   } from '@lucide/svelte';
 
-  let { rootSessionId, showRoot = true, onOpenChat }: { rootSessionId: string; showRoot?: boolean; onOpenChat?: (path: AgentPath) => void } = $props();
+  interface Props {
+    rootSessionId: string;
+    showRoot?: boolean;
+    onOpenChat?: (path: AgentPath) => void;
+    header?: Snippet<[Snippet]>;
+  }
+
+  let { rootSessionId, showRoot = true, onOpenChat, header }: Props = $props();
   const paneId = $props.id();
   const rootSession = $derived(sessionRegistry.sessions[rootSessionId]);
   const rootState = $derived(sessionRegistry.subagentRoots[rootSessionId]);
@@ -247,31 +254,49 @@
   </ul>
 {/snippet}
 
+{#snippet bulkActions()}
+  {#if parents.size}
+    {@const label = expandable ? 'Expand all' : 'Collapse all'}
+    <Button variant="ghost" size="icon" class="text-muted-foreground max-md:size-11" aria-label={label} title={label} onclick={toggleAll}>
+      {#if expandable}<ChevronsUpDown aria-hidden="true" />{:else}<ChevronsDownUp aria-hidden="true" />{/if}
+    </Button>
+  {/if}
+  {#if working.length}
+    <Button
+      variant="ghost"
+      size="icon"
+      class="text-(--error-foreground) hover:bg-(--error-foreground)/12 hover:text-(--error-foreground) max-md:size-11"
+      aria-label="Interrupt all"
+      title="Interrupt all"
+      disabled={busy}
+      onclick={() => void runAction(working, 'interrupt')}
+    >
+      <OctagonX aria-hidden="true" />
+    </Button>
+  {/if}
+{/snippet}
+
+{@render header?.(bulkActions)}
 <div class="agents">
   {#if showRoot}
-    <button
-      type="button"
-      class="root"
-      aria-label="Show root session"
-      aria-current={viewing && !selectedPath ? 'page' : undefined}
-      disabled={busy}
-      onclick={() => void openChat([])}
-    >
-      <b class="truncate" title={rootLabel}>{rootLabel}</b>
-      {#if viewing && !selectedPath}<span class="viewing">Viewing root</span>{:else}<span><MessageSquareText /> Root chat</span>{/if}
-    </button>
-  {/if}
-  {#if nodes.length}
-    <div class="toolbar">
-      {#if parents.size}<button type="button" onclick={toggleAll}>
-          {#if expandable}<ChevronsUpDown />Expand all{:else}<ChevronsDownUp />Collapse all{/if}
-        </button>{/if}
-      {#if working.length}<button type="button" class="stop" disabled={busy} onclick={() => void runAction(working, 'interrupt')}>
-          <OctagonX />Interrupt all
-        </button>{/if}
+    <div class="root-row" class:current={viewing && !selectedPath}>
+      <button
+        type="button"
+        class="root"
+        aria-label="Show root session"
+        aria-describedby={`${paneId}-root`}
+        aria-current={viewing && !selectedPath ? 'page' : undefined}
+        title={rootLabel}
+        disabled={busy}
+        onclick={() => void openChat([])}
+      >
+        <MessageSquareText aria-hidden="true" />
+        <span class="name truncate" id={`${paneId}-root`}>{rootLabel}</span>
+      </button>
+      {#if !header}{@render bulkActions()}{/if}
     </div>
-    <div class="list">{@render branches(tree, 0)}</div>
   {/if}
+  {#if nodes.length}<div class="list">{@render branches(tree, 0)}</div>{/if}
   {#if actionError}
     <div role="alert" class="bg-background flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-sm text-(--error-foreground)">
       <span class="min-w-0 [overflow-wrap:anywhere]">{actionError}</span>
@@ -328,9 +353,7 @@
     flex: none;
   }
   .root,
-  .root span,
-  .toolbar,
-  .toolbar button,
+  .root-row,
   .line,
   .directory,
   .fold,
@@ -339,37 +362,20 @@
     align-items: center;
     gap: 6px;
   }
-  .root,
-  .toolbar {
-    justify-content: space-between;
-    padding: 4px 6px;
+  .root-row {
+    flex-shrink: 0;
+    padding: 4px 4px 0;
+    gap: 0;
   }
   .root {
-    min-height: 40px;
-    padding-inline: 12px;
-  }
-  .root span,
-  .toolbar button {
-    font-size: 12px;
-    white-space: nowrap;
+    flex: 1;
+    min-height: max(36px, var(--hit));
+    padding-inline: 10px;
     color: var(--muted-foreground);
+    text-align: left;
   }
-  .root .viewing,
   .current .name {
     color: var(--link);
-  }
-  .toolbar {
-    border-block: 1px solid var(--border);
-  }
-  .toolbar:empty {
-    display: none;
-  }
-  .toolbar button {
-    min-height: var(--hit);
-    padding-inline: 6px;
-  }
-  .toolbar .stop {
-    margin-left: auto;
   }
   .list {
     overflow: auto;
@@ -407,7 +413,8 @@
   .meta {
     position: relative;
   }
-  .row.current {
+  .row.current,
+  .current .root {
     background: color-mix(in srgb, var(--link) 11%, transparent);
   }
   .fold,
@@ -445,8 +452,7 @@
     color: var(--status-reconnecting);
   }
   .context[data-tone='critical'],
-  .stop,
-  .toolbar .stop {
+  .stop {
     color: var(--error-foreground);
   }
   .cost,
@@ -485,8 +491,7 @@
     width: 12px;
   }
   @media (hover: hover) {
-    .root:hover,
-    .toolbar button:hover,
+    .root-row:not(.current) .root:hover,
     .row:not(.current):hover,
     .fold:hover {
       background: var(--soft);
