@@ -168,7 +168,7 @@ Choose **Agents** to see who’s doing what. **Tree** shows who delegated each a
 
 Select a row to inspect it without leaving chat. Follow a wait to another subagent, expand **Details** for activity and usage, or choose **Chat** to open the conversation. **Hold results** lets work continue without sending results to the parent. **Release** sends any held results and ends the hold. **Interrupt** stops the current work; **Remove** also takes the subagent off the team.
 
-Subagents see the root conversation’s current task goal, when set, and can manage durable Apps if Apps are enabled. Agents delegated by the Manager can also manage tasks, sessions, and workspaces. The Manager keeps live work-queue subscriptions, theme previews, and contacting remote Managers in its own conversation.
+With a provider that supports [child extensions](../../packages/sdk/docs/subagents.md#child-extension-factory), subagents see the root conversation’s current task goal, when set. They can manage durable Apps if Apps are enabled and their tool policy allows it. The Manager can also delegate task, session, and workspace operations to its agents. Live work-queue subscriptions, theme previews, and contacting remote Managers stay in the Manager conversation.
 
 On desktop, **Maximize pane** puts the board and its composer in the chat area with **Agents** pinned on the right. Choose **Restore right pane** or press **Escape** to return to chat. On mobile, switch between **Team board** and **Agents** at the top.
 
