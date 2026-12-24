@@ -19,8 +19,6 @@ import org.commonmark.ext.task.list.items.TaskListItemsExtension
 import org.commonmark.node.*
 import org.commonmark.parser.Parser
 
-internal val chartReference = Regex("""\{\s*"ref"\s*:\s*"([0-9a-f]{12})"\s*\}""")
-
 private val parser = Parser.builder().extensions(listOf(
     TablesExtension.create(), TaskListItemsExtension.create(),
     StrikethroughExtension.builder().requireTwoTildes(true).build(),

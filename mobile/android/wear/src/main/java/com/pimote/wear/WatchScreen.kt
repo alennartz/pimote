@@ -67,7 +67,7 @@ fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
                     }
                     state.offline || page is Page.Offline -> {
                         val item = (page as? Page.Queue)?.item
-                        val message = item?.let { rememberMessage(it.text, it.visuals) }
+                        val message = item?.let { rememberMessage(it.text) }
                         WatchList(state.notice, PrimaryAction("Retry", run = watch::retry)) {
                             if (item == null) {
                                 heading("Can’t connect", "Pimote")
@@ -146,7 +146,7 @@ private fun Queue(
                 }
             }
             else -> key(current.deferred) {
-                val message = rememberMessage(current.text, current.visuals)
+                val message = rememberMessage(current.text)
                 val inlineArchive = current.done && current.canArchive
                 val primary = when {
                     current.canReply -> null

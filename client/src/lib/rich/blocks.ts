@@ -1,10 +1,9 @@
 import { isInlineVisual } from '@pimote/shared';
 import type { InlineVisual } from '@pimote/shared';
-import { mount, unmount } from 'svelte';
+import { mount } from 'svelte';
 import NativeVisual from '../components/NativeVisual.svelte';
 import { parsePatchDocument } from '../change-history/patch.js';
 import Diff from './Diff.svelte';
-import VisualReference from './VisualReference.svelte';
 import { mountMap, mountTimeline } from './cards.js';
 import { mountMermaid } from './mermaid.js';
 import { mountLatex } from '../math-renderer.js';
@@ -13,11 +12,10 @@ import type { InteractionContext } from './interactive/mount.js';
 import { liveView, parseObject } from './live-view.svelte.js';
 import type { LiveView } from './live-view.svelte.js';
 
-export type ResolveVisual = (ref: string) => InlineVisual | undefined;
-type Block = (host: HTMLElement, source: string, resolve?: ResolveVisual) => LiveView | undefined;
+type Block = (host: HTMLElement, source: string) => LiveView | undefined;
 
 function visual(metrics: boolean): Block {
-  const show = liveView<InlineVisual>(
+  return liveView<InlineVisual>(
     (source) => {
       const data = parseObject(source);
       const spec = metrics ? { type: 'metrics', ...data } : data;
@@ -33,18 +31,6 @@ function visual(metrics: boolean): Block {
         },
       }),
   );
-  return (target, source, resolve) => {
-    const chart = show(target, source);
-    if (chart || !resolve) {
-      return chart;
-    }
-    const data = parseObject(source);
-    if (!data || !('ref' in data) || typeof data.ref !== 'string' || !/^[a-f0-9]{12}$/.test(data.ref) || Object.keys(data).length !== 1) {
-      return;
-    }
-    const view = mount(VisualReference, { target, props: { ref: data.ref, resolve } });
-    return { update: (next) => next.trim() === source.trim(), dispose: () => void unmount(view) };
-  };
 }
 
 const mountDiff = liveView(
@@ -96,7 +82,7 @@ function previewRecord(source: string): string | undefined {
   return parseObject(prefix) ? prefix : prefix + ']}';
 }
 
-export function richBlocks(resolve?: ResolveVisual, interaction: InteractionContext = {}) {
+export function richBlocks(interaction: InteractionContext = {}) {
   const onClose = new Map([
     ['mermaid', mountMermaid],
     ['interactive', interactiveRenderer(interaction)],
@@ -137,7 +123,7 @@ export function richBlocks(resolve?: ResolveVisual, interaction: InteractionCont
           return false;
         }
       } else {
-        view = block?.(host, source, resolve);
+        view = block?.(host, source);
         if (!view) {
           return false;
         }

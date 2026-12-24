@@ -107,14 +107,7 @@ it('stages and removes a titled answer without steering a running agent or distu
 
 it('pops out only rich text and stages answers in the originating conversation, never the next one', async () => {
   const root = sessionRegistry.viewed!;
-  const chart = '```chart\n{"ref":"abcdef123456"}\n```';
-  root.toolExecutions.plot = {
-    name: 'pimote_render',
-    status: 'completed',
-    args: {},
-    partialResult: '',
-    data: { ref: 'abcdef123456', visual: { type: 'bar', title: 'Orders', items: [{ label: 'Tea', value: 3 }] } },
-  };
+  const chart = '```chart\n{"type":"bar","title":"Orders","items":[{"label":"Tea","value":3}]}\n```';
   root.messages = [
     {
       role: 'assistant',

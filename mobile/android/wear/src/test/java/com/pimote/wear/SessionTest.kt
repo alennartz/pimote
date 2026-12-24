@@ -128,18 +128,19 @@ class SessionTest {
         assertEquals(1, server.connections)
     }
 
-    @Test fun `referenced chart and attached image follow the reply, not the next session`() = runTest {
+    @Test fun `an inline chart and attached image are included in the reply`() = runTest {
+        val chart = "```chart\n" +
+            """{"type":"metrics","title":"Builds","items":[{"label":"OK","value":5}]}""" + "\n```"
+        val url = "/i/" + "a".repeat(64)
         val server = Server().apply {
-            assistantText = "```chart\n{\"ref\":\"123456abcdef\"}\n```"
-            imageUrl = "/i/" + "a".repeat(64)
+            assistantText = chart
+            imageUrl = url
         }
         val remote = sessions(backgroundScope, server, "https://example.org", "alex")
-        val rows = remote.rotation()
-        val item = remote.open(rows.last())
-        assertEquals("Builds", JSONObject(item.visuals.getValue("123456abcdef")).getString("title"))
+        val item = remote.open(remote.rotation().last())
+        assertTrue(item.text.startsWith(chart))
         val image = parseMessage(item.text, WatchPalette(fallback(dark = true))).filterIsInstance<ReadingBlock.Picture>().single()
-        assertEquals("/i/" + "a".repeat(64), image.source)
-        assertTrue(remote.open(rows.first()).visuals.isEmpty())
+        assertEquals(url, image.source)
     }
 
     @Test fun `a rotation change while dictating prevents the reply from becoming a steer`() = runTest {
@@ -360,7 +361,7 @@ class SessionTest {
                         imageUrl?.let {
                             content.put(JSONObject().put("type", "image").put("image", JSONObject().put("url", it)))
                         }
-                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","hasOlder":true,"hasNewer":$newer,"entries":[
+                        emit("""{"type":"transcript_sync","sessionId":"$session","leafId":"tail","state":{"sessionName":"Feature"},"chat":{"pending":${if (pending) "[{}]" else "[]"}},"window":{"anchorId":"msg","hasNewer":$newer,"entries":[
                             {"id":"msg","message":{"role":"assistant","deferred":true,"content":$content}},
                             {"id":"tail","message":{"role":"toolResult","content":[{"type":"text","text":"tool"}]}}
                         ]}}""")
@@ -374,10 +375,7 @@ class SessionTest {
                     }
                     "get_transcript_window" -> {
                         val anchor = command.getJSONObject("query").getJSONObject("anchor")
-                        if (anchor.getString("kind") == "before") {
-                            JSONObject("""{"entries":[{"message":{"content":[{"type":"tool_result","toolName":"pimote_render",
-                                "data":{"ref":"123456abcdef","visual":{"title":"Builds","type":"metrics","items":[{"label":"OK","value":5}]}}}]}}]}""")
-                        } else JSONObject().put("anchorId", if (anchor.has("entryId")) "old-user" else "new-user")
+                        JSONObject().put("anchorId", if (anchor.has("entryId")) "old-user" else "new-user")
                     }
                     "get_entry_content" -> JSONObject("""{"entries":[{"id":"msg","message":{"role":"assistant","content":[{"type":"text","text":"Implemented the feature"}]}}]}""")
                     else -> { writes.add(command); null }

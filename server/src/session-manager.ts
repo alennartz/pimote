@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import type { browserShell } from './browser/shell.js';
-import { inlineVisualExtension } from './inline-visual.js';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import {
@@ -1590,7 +1589,6 @@ export class PimoteSessionManager {
           });
         };
         const extensionFactories = [
-          inlineVisualExtension,
           ...(this.browserShell ? [shellPrompt] : []),
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
           ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),

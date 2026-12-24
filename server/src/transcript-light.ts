@@ -123,8 +123,6 @@ export function lightMessage(message: PimoteAgentMessage): PimoteAgentMessage {
         const summaries = readCodemodeCallSummaries({ calls: data.calls.slice(0, 32) });
         light.data = bounded({ calls: summaries.map(({ argsPreview, ...call }) => ({ ...call, args: argsPreview })) });
         deferred = true;
-      } else if (light.toolName === 'pimote_render') {
-        light.data = bounded(data);
       } else if (hasFields(data) && ('question' in data || (light.toolName === 'pimote_ask_manager' && 'sessionId' in data))) {
         light.data = structured(data);
       } else {

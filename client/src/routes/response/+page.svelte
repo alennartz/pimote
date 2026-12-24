@@ -47,14 +47,7 @@
 <main class="h-dvh overflow-auto p-4 text-[0.9rem] sm:p-6">
   {#if response && link}
     {#each response.blocks as block, index (index)}
-      <TextBlock
-        {...block}
-        rich
-        cwd={response.cwd}
-        resolveVisual={(ref) => response?.visuals.find((data) => data.ref === ref)?.visual}
-        openFile={link.openFile}
-        addToReply={response.canReply ? link.addToReply : undefined}
-      />
+      <TextBlock {...block} rich cwd={response.cwd} openFile={link.openFile} addToReply={response.canReply ? link.addToReply : undefined} />
     {/each}
     {#if notice}
       <div role="status" class="bg-popover text-popover-foreground fixed right-4 bottom-4 left-4 mx-auto w-fit rounded-lg border px-3 py-2 text-sm shadow-md">{notice}</div>

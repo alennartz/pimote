@@ -155,14 +155,14 @@ Combines trusted origin servers into one effective context without copying sessi
 
 Adds voice, publishing and content delivery to pi sessions through built-in Pi extensions and their backing services.
 
-**Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), private per-profile Voice Interpreter runtimes (`voice/interpreter.ts`), direct and hands-free calls (`voice/call-prompt.ts`), utterance steering and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, inline visual snapshots, tool schemas and results, shipped documentation index
+**Responsibilities:** one voice call holder per session (`voice-orchestrator.ts`), private per-profile Voice Interpreter runtimes (`voice/interpreter.ts`), direct and hands-free calls (`voice/call-prompt.ts`), utterance steering and speech state machine (`voice/fsm/`), session-scoped static reports, one-shot downloads, durable Apps and Caddy reconciliation, tool schemas and results, shipped documentation index
 
 **Dependencies:** Sessions for lifecycle, EventBus and JSON storage, Server for HTTP routes and configuration, Protocol for payloads. Clients negotiate WebRTC directly with speechmux via `speechmuxSignalUrl`; the Voice Interpreter uses Workspaces for orchestration tools, Sessions for live queue subscriptions and messaging, and Federation for remote queue entries. `voice/speechmux-client.ts` uses the separate `speechmuxLlmWsUrl`.
 
 **Files:**
 
 - `server/src/{apps,file-download,pimote-docs,static-host,voice}/**`
-- `server/src/{inline-visual,tool-,voice-}*.ts`
+- `server/src/{tool-,voice-}*.ts`
 - `docs/shipped/**`
 
 ### Protocol

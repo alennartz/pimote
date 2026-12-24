@@ -15,11 +15,11 @@ import org.robolectric.annotation.Config
 class WatchMessageTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    private fun show(text: String, visuals: Map<String, String> = emptyMap()) {
+    private fun show(text: String) {
         screen.runOnUiThread {
             screen.activity.setContent {
                 WatchTheme {
-                    AppScaffold { WatchList(content = rememberMessage(text.trimIndent(), visuals)) }
+                    AppScaffold { WatchList(content = rememberMessage(text.trimIndent())) }
                 }
             }
         }
@@ -69,15 +69,28 @@ class WatchMessageTest {
     }
 
     @Config(sdk = [35], qualifiers = "w227dp-h227dp-round-watch")
-    @Test fun snapshotReferencesRenderAsChartsNotJson() {
+    @Test fun inlineChartFenceRendersAsAChartNotJson() {
         show("""
             ```chart
-            {"ref":"012345abcdef"}
+            {"title":"Latency","type":"line","unit":"ms","items":[
+             {"label":"Apr","value":14},{"label":"May","value":18},{"label":"Jun","value":12},{"label":"Jul","value":15}]}
             ```
-        """, mapOf("012345abcdef" to """{"title":"Latency","type":"line","unit":"ms","items":[
-            {"label":"Apr","value":14},{"label":"May","value":18},{"label":"Jun","value":12},{"label":"Jul","value":15}]}"""))
+        """)
         screen.onNodeWithText("Latency").assertIsDisplayed()
         screen.onNodeWithText("15 ms").assertIsDisplayed()
-        screen.onNodeWithText("ref", substring = true).assertDoesNotExist()
+        screen.onNodeWithText("{", substring = true).assertDoesNotExist()
+    }
+
+    @Config(sdk = [35], qualifiers = "w227dp-h227dp-round-watch")
+    @Test fun inlineMetricsFenceAppliesUnitsOnlyToNumbers() {
+        show("""
+            ```metrics
+            {"title":"Checks","unit":"%","items":[
+             {"label":"Pass","value":95,"delta":"+3"},{"label":"Run","value":"Done"}]}
+            ```
+        """)
+        screen.onNodeWithText("95%").assertExists()
+        screen.onNodeWithText("+3").assertExists()
+        screen.onNodeWithText("Done").assertExists()
     }
 }

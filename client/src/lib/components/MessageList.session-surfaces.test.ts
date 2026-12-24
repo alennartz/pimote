@@ -111,20 +111,15 @@ function fixture(kind: 'root' | 'child') {
   };
 }
 
-const call = { toolName: 'pimote_render', toolCallId: 'snapshot' };
-const ref = 'abcdef123456';
-const visual = { type: 'bar', title: 'Load', items: [{ label: 'Today', value: 23 }] };
-const chartCall: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'tool_call', ...call, args: { embed: true } }] };
-const chartAnswer: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'text', text: 'Summary\n\n```chart\n' + JSON.stringify({ ref }) + '\n```' }] };
+const chartAnswer: PimoteAgentMessage = {
+  role: 'assistant',
+  content: [{ type: 'text', text: 'Summary\n\n```chart\n{"type":"bar","title":"Load","items":[{"label":"Today","value":23}]}\n```' }],
+};
 
-it('resolves a saved chart across detached rows without showing it at the tool call', () => {
+it('renders a Markdown chart in a detached transcript', () => {
   fixture('root');
-  const messages: Array<PimoteAgentMessage> = [
-    chartCall,
-    { role: 'toolResult', content: [{ type: 'tool_result', ...call, data: { ref, visual }, result: JSON.stringify({ ref }) }] },
-    chartAnswer,
-  ];
-  const messageKeys = ['call', 'result', 'answer'];
+  const messages = [chartAnswer];
+  const messageKeys = ['answer'];
   const source = { sessionId: 'detached', messages, messageKeys, toolExecutions: {}, ...projectDetachedTurns(messages, messageKeys) };
   component = mount(MessageList, { target: document.body, props: { source, readOnly: true } });
   flushSync();
@@ -199,14 +194,9 @@ describe('inline static reports', () => {
 });
 
 describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
-  it('resolves a chart from an earlier tool call only in the answer', () => {
+  it('renders a Markdown chart in the answer without a tool call', () => {
     const f = fixture(kind);
-    f.dispatch('message_start', { role: 'assistant' });
-    f.dispatch('message_end', { message: chartCall });
-    f.dispatch('tool_execution_start', { ...call, args: { embed: true } });
-    f.dispatch('tool_execution_end', { ...call, result: { content: [{ type: 'text', text: JSON.stringify({ ref }) }], details: { ref, visual } } });
     const target = f.mount();
-    expect(target.querySelector('figure')).toBeNull();
     f.dispatch('message_start', { role: 'assistant' });
     f.dispatch('message_end', { message: chartAnswer });
     expect(target.querySelector('figure')?.textContent).toContain('Today');

@@ -2,7 +2,6 @@
   import SessionReferences from './SessionReferences.svelte';
   import { projectReferences } from '#lib/session-reference.js';
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
-  import { isEmbeddedVisual } from '@pimote/shared';
   import type { ReplyChip } from '#lib/rich/interactive/replies.js';
   import AttachmentChip from './AttachmentChip.svelte';
   import { splitAttachments } from '@pimote/shared';
@@ -73,7 +72,6 @@
     onFork,
     addToReply,
     toolExecutions = {},
-    detachedVisuals,
   }: {
     message: PimoteAgentMessage | StreamingMessage;
     streaming?: boolean;
@@ -98,7 +96,6 @@
     addToReply?: (chip: ReplyChip, focus?: boolean) => boolean;
     /** Tool executions for the selected surface, not the root registry by default. */
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
-    detachedVisuals?: readonly MessageToolExecution[];
   } = $props();
   let userMenuOpen = $state(false);
   let userCompactionOpen = $state(false);
@@ -174,18 +171,6 @@
     return toolCallId && Object.hasOwn(toolExecutions, toolCallId) ? toolExecutions[toolCallId] : undefined;
   }
 
-  function* embeddedVisuals() {
-    for (const { name, status, isError, data } of detachedVisuals ?? Object.values(toolExecutions)) {
-      if (name === 'pimote_render' && status === 'completed' && !isError && isEmbeddedVisual(data)) yield data;
-    }
-  }
-
-  function resolveVisual(ref: string) {
-    for (const data of embeddedVisuals()) {
-      if (data.ref === ref) return data.visual;
-    }
-  }
-
   function interactionKeys(key: string, text?: string) {
     return {
       interactionKey: addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined,
@@ -195,8 +180,7 @@
 
   function popOut() {
     const blocks = keyedContent.flatMap(({ block, key }) => (block.type === 'text' && block.text ? [{ text: block.text, ...interactionKeys(key, block.text) }] : []));
-    const visuals = [...embeddedVisuals()].filter(({ ref }) => textContent.includes(ref)).map(({ ref, visual }) => ({ ref, visual: $state.snapshot(visual) }));
-    popupBlocked = !openResponseWindow(blocks, cwd, visuals, addToReply);
+    popupBlocked = !openResponseWindow(blocks, cwd, addToReply);
     actionsOpen = popupBlocked;
   }
 
@@ -457,7 +441,7 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {resolveVisual} {addToReply} {...interactionKeys(key, block.text)} />
+            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {addToReply} {...interactionKeys(key, block.text)} />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}

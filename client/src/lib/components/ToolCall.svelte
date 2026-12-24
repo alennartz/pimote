@@ -1,10 +1,8 @@
 <script lang="ts">
   import type { PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent } from '@pimote/shared';
-  import { isEmbeddedVisual, isInlineVisual } from '@pimote/shared';
   import { resolve } from '$app/paths';
   import { activeStaticReport } from '#lib/static-report-navigation.js';
   import InlineReport from './InlineReport.svelte';
-  import NativeVisual from './NativeVisual.svelte';
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
@@ -108,7 +106,6 @@
 
   let toolDetail = $derived.by(() => {
     if (expanded && content.args && !isFileTool(toolName)) return '';
-    if (toolName === 'pimote_render' && isCompleted && !failed && isEmbeddedVisual(resultData)) return resultData.visual.title;
     const args = content.args;
     if (!args || typeof args !== 'object') return '';
     const a = args as Record<string, unknown>;
@@ -131,9 +128,7 @@
   {/if}
 {/snippet}
 
-{#if toolName === 'pimote_render' && isCompleted && !failed && isInlineVisual(resultData)}
-  <NativeVisual visual={resultData} />
-{:else if question || questionPrompt}
+{#if question || questionPrompt}
   <QuestionResult title={question?.title ?? questionPrompt?.title ?? ''} options={questionPrompt?.options} outcome={questionOutcome} pending={!isCompleted} {failed} />
 {:else}
   <div class="tool-block" bind:this={rootEl} class:tool-result={isResult} class:tool-completed={isCompleted} class:tool-error={failed} class:in-progress={inProgress}>
