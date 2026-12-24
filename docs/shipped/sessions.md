@@ -164,7 +164,7 @@ Check the policy at `chrome://policy`. Machine policy worked with Chrome for Tes
 
 When a session has subagents, choose **Team board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.
 
-Choose **Agents** to see who delegated each assignment. If the provider doesn’t support boards, **All subagents** opens the tree directly. Each row shows status, cost and context usage. Model and working directory appear when they differ from the parent’s. Fold a branch to see a summary of its descendants, or use **Collapse all** and **Expand all**.
+Choose **Agents** to see who delegated each assignment. If the provider doesn’t support boards, **All subagents** opens the tree directly. Each row shows status, cost and context usage. Model and working directory appear when they differ from the parent’s. Fold a branch to see a summary of its descendants. The controls next to the root chat let you **Collapse all**, **Expand all**, or **Interrupt all**. In the maximized pane, these controls are in the **Agents** header.
 
 Select a row to open its chat. In a subagent’s chat, **Hold results** lets you continue the conversation without notifying the parent each time the agent goes idle. On mobile, expand the session controls to find it. Release the hold to send any held results and resume notifications.
 

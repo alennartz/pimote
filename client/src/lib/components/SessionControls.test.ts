@@ -174,6 +174,14 @@ it('keeps the roster available across board discovery and restores it when openi
   await tick();
   expect(button('Switch team')).toBeDefined();
   expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
+  setSubagents('root', 2, [node, { ...node, path: ['worker', 'scout'], incarnation: 'inc-2', sessionId: 'scout' }]);
+  await tick();
+  button('Collapse all').click();
+  await tick();
+  expect(document.querySelector('[aria-label="Open worker/scout chat"]')).toBeNull();
+  button('Expand all').click();
+  await tick();
+  expect(button('Open worker/scout chat')).toBeDefined();
   button('Restore right pane').click();
   await tick();
   button('Agents').click();
