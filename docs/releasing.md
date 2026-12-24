@@ -4,7 +4,20 @@ One `pimote-v<version>` tag releases the portable app and `@pimote/pimote` from 
 
 ## Desktop previews
 
-Use the PR run's `release-<OS>-<architecture>` artifacts for development builds. Pushing a branch does not publish anything. To publish a public preview with maintainer authorization, run [Electrobun preview](../.github/workflows/electrobun-preview.yml) manually on `main`. It runs the package, native and upgrade checks and creates the prerelease `electrobun-preview-<short-sha>` with the three archives and `SHA256SUMS`. It does not bump versions, publish to npm, sign an update manifest or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
+Use the PR run's `release-<OS>-<architecture>` artifacts for development builds. Pushing a branch alone does not publish anything. To publish a public preview with maintainer authorization, select a trusted branch containing [Electrobun preview](../.github/workflows/electrobun-preview.yml) and run:
+
+```sh
+gh workflow run electrobun-preview.yml --ref <branch>
+```
+
+If the workflow isn't on the default branch yet, push a dedicated build tag pointing to the pushed commit you want to preview:
+
+```sh
+commit=$(git rev-parse HEAD)
+git push origin "$commit:refs/tags/electrobun-preview-build-$commit"
+```
+
+Both triggers build and smoke-test the portable archives and publish `electrobun-preview-<short-sha>` with the three archives and `SHA256SUMS`. They do not bump versions, publish to npm, trigger Android release builds, sign an update manifest, or change GitHub Latest. Install each preview in its own folder. To test a remote server, use the extracted launcher's `--connect <origin>` option.
 
 On macOS the packager ad-hoc signs the finished app. The Mac runner verifies the extracted bundle with `codesign --verify --deep --strict` and opens it via Launch Services against a local test page. This checks integrity and native WebView startup, not Gatekeeper approval of a browser download. Developer ID signing and notarization are separate from the updater's release signature.
 
