@@ -63,12 +63,12 @@
         <span class="sr-only">Visible to this team. Mention to notify.</span>
       {/if}
     </p>
-    <div class="flex items-end justify-between gap-2">
-      <div class="flex max-h-[min(8rem,15dvh)] min-w-0 flex-wrap gap-px overflow-y-auto overscroll-contain" role="group" aria-label="Mention a team member">
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Mention a team member">
         {#each ['all', ...board.members] as member (member)}
           <button
             type="button"
-            class="hover:bg-surface-hover focus-visible:ring-ring focus-visible:-ring-offset-2 min-h-7 min-w-0 rounded-lg px-1.5 py-1 text-xs font-medium [overflow-wrap:anywhere] text-(--link) outline-none focus-visible:ring-2 max-md:min-h-11"
+            class="hover:bg-surface-hover focus-visible:ring-ring focus-visible:-ring-offset-2 min-h-7 shrink-0 rounded-lg px-1.5 py-1 text-xs font-medium whitespace-nowrap text-(--link) outline-none focus-visible:ring-2"
             aria-label={`Mention ${member}`}
             title={member === 'all' ? 'Notify everyone on this team' : member === 'parent' ? `Notify the owner of ${board.label}` : `Notify ${member}`}
             onclick={() => mention(member)}
@@ -79,7 +79,7 @@
       </div>
       <Button
         type="submit"
-        class="max-w-1/2 text-[13px] max-md:min-h-11"
+        class="max-w-1/2 shrink-0 text-[13px] max-md:min-h-11"
         title="Post (Ctrl or ⌘ + Enter)"
         aria-label={`Post to ${board.label}`}
         disabled={!connection.ready || !board.canPost}
