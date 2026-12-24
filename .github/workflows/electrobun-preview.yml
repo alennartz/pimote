@@ -24,30 +24,31 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: assets
-      - name: Publish the smoke-tested portable builds
+      - name: Publish the smoke-tested installers and portable builds
         working-directory: assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          archives=(pimote-linux-x64.tar.gz pimote-macos-arm64.tar.gz pimote-win-x64.tar.gz)
-          sha256sum "${archives[@]}" > SHA256SUMS
+          builds=(pimote-linux-x64.deb pimote-macos-arm64.pkg pimote-win-x64.exe
+                  pimote-linux-x64.tar.gz pimote-macos-arm64.tar.gz pimote-win-x64.tar.gz)
+          sha256sum "${builds[@]}" > SHA256SUMS
           short=${GITHUB_SHA:0:12}
-          gh release create "electrobun-preview-$short" "${archives[@]}" SHA256SUMS \
+          gh release create "electrobun-preview-$short" "${builds[@]}" SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Pimote desktop preview · $short" \
             --notes-file - <<EOF
-          Portable test build from [commit $short]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA). Not a stable release. The Mac app is ad-hoc signed for integrity, not Developer ID signed or notarized. Windows and Linux builds are unsigned.
+          Test build from [commit $short]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA). Not a stable release. The Mac app is ad-hoc signed for integrity, not Developer ID signed or notarized. Windows and Linux builds are unsigned.
 
-          Download the archive for **Linux x64**, **macOS Apple silicon**, or **Windows x64** below, not the source code. Extract it into its own folder and keep the launcher and app together. Bun is included.
+          Quit Pimote, then install the **Windows x64 .exe**, **macOS Apple silicon .pkg**, or **Linux x64 .deb** below. These replace an existing desktop installation, including a stable build. For a side-by-side preview or headless server, extract the corresponding .tar.gz into a fresh folder instead. Bun is included.
 
-          On macOS, try opening Pimote.app. If macOS says the developer cannot be verified and you trust this preview, use **System Settings → Privacy & Security → Open Anyway**. If it says the app is damaged, stop and report the alert.
+          The .pkg is unsigned. If macOS says the developer cannot be verified and you trust this preview, use **System Settings → Privacy & Security → Open Anyway**. If it says the app is damaged, stop and report the alert.
 
-          To use an existing Pimote server, run the command from the extracted directory, replacing the example URL:
+          With the portable build, connect to an existing Pimote server from the extracted directory:
 
           - macOS or Linux: \`./pimote --connect https://pi.example.com\`
           - Windows PowerShell: \`.\\pimote.cmd --connect https://pi.example.com\`
 
-          Launching without arguments opens the local desktop instead. Use a fresh directory for each preview. SHA256SUMS lists the archive checksums.
+          SHA256SUMS lists the installer and archive checksums.
           EOF

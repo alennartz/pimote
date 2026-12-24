@@ -5,6 +5,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, rea
 import { basename, join, relative, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createZstdDecompress } from 'node:zlib';
+import { packageDesktop } from './installer.mjs';
 
 const mac = process.platform === 'darwin';
 const windows = process.platform === 'win32';
@@ -93,3 +94,4 @@ if (mac) {
   sign(join('dist', app));
 }
 execFileSync('tar', ['czf', `artifacts/pimote-${target}.tar.gz`, '-C', 'dist', '.']);
+packageDesktop(marker);

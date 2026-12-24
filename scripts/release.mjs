@@ -13,7 +13,7 @@ if (tag !== `pimote-v${version}`) {
   throw new Error(`Expected tag pimote-v${version}, got ${tag}`);
 }
 const channel = version.includes('-') ? 'next' : 'latest';
-const targets = ['linux-x64', 'macos-arm64', 'win-x64'];
+const formats = { 'linux-x64': 'deb', 'macos-arm64': 'pkg', 'win-x64': 'exe' };
 const publicKey = createPublicKey(process.env.PIMOTE_RELEASE_PUBLIC_KEY);
 if (publicKey.asymmetricKeyType !== 'ed25519') {
   throw new Error('Expected an Ed25519 public key');
@@ -31,6 +31,9 @@ async function digest(name) {
   const hash = createHash('sha256');
   for await (const chunk of stream) {
     hash.update(chunk);
+  }
+  if (!stream.bytesRead) {
+    throw new Error(`Empty release asset ${name}`);
   }
   return { name, size: stream.bytesRead, sha256: hash.digest('hex') };
 }
@@ -51,9 +54,14 @@ if (pkg.name !== '@pimote/pimote' || pkg.version !== version) {
   throw new Error(`Package mismatch in ${npmName}`);
 }
 const npm = await digest(npmName);
-const assets = await Promise.all(targets.map(desktopAsset));
-const manifest = Buffer.from(JSON.stringify({ schema: 1, version, channel, assets, npm }, null, 2) + '\n');
-const archives = [...assets, npm];
+const assets = await Promise.all(Object.keys(formats).map(desktopAsset));
+// Older portable updaters require exactly one archive per target in assets.
+const installers = await Promise.all(Object.entries(formats).map(async ([target, format]) => ({
+  target,
+  ...(await digest(`pimote-${target}.${format}`)),
+})));
+const manifest = Buffer.from(JSON.stringify({ schema: 1, version, channel, assets, installers, npm }, null, 2) + '\n');
+const archives = [...installers, ...assets, npm];
 const checksums = archives.map(({ sha256, name }) => `${sha256}  ${name}\n`).join('');
 const files = new Set(archives.map(({ name }) => name));
 if (operation === 'verify') {

@@ -5,7 +5,7 @@
   "scripts": {
     "check": "electrobun prepare && tsc --noEmit",
     "build": "electrobun build --env=stable && node package.mjs",
-    "smoke": "bun test update.test.mjs && node --test package.test.mjs"
+    "smoke": "bun test update.test.mjs && node --test package.test.mjs installer.test.mjs"
   },
   "devDependencies": {
     "@types/bun": "1.4.4",

@@ -45,6 +45,9 @@ function candidate(t, version) {
     const app = target === 'macos-arm64' ? 'Pimote.app/Contents' : 'Pimote';
     archive(`pimote-${target}.tar.gz`, `./${app}/Resources/pimote/portable.json`, { schema: 1, version, target, publicKey });
   }
+  for (const name of ['pimote-linux-x64.deb', 'pimote-macos-arm64.pkg', 'pimote-win-x64.exe']) {
+    writeFileSync(asset(name), version);
+  }
   const run = (command, tag = `pimote-v${version}`, key = privateKey) =>
     execFileSync(process.execPath, [join(import.meta.dirname, 'release.mjs'), command, tag, 'assets'], {
       cwd,
@@ -76,13 +79,17 @@ for (const [version, channel] of [
     };
     const npm = file(`pimote-pimote-${version}.tgz`);
     const assets = targets.map((target) => ({ target, ...file(`pimote-${target}.tar.gz`) }));
-    assert.deepEqual(JSON.parse(bytes), { schema: 1, version, channel, assets, npm });
-    for (const { sha256, name } of [...assets, npm]) {
+    const installers = targets.map((target, i) => ({ target, ...file(`pimote-${target}.${['deb', 'pkg', 'exe'][i]}`) }));
+    assert.deepEqual(JSON.parse(bytes), { schema: 1, version, channel, assets, installers, npm });
+    for (const { sha256, name } of [...assets, ...installers, npm]) {
       assert.ok(readFileSync(asset('SHA256SUMS'), 'utf8').split('\n').includes(`${sha256}  ${name}`));
     }
     writeFileSync(asset('release.json.sig'), Buffer.alloc(64));
     assert.throws(() => run('verify'), /signature/i);
     writeFileSync(asset('release.json.sig'), signature);
+    writeFileSync(asset(installers[0].name), 'altered installer');
+    assert.throws(() => run('verify'), /mismatch/i);
+    writeFileSync(asset(installers[0].name), version);
     archive(npm.name, 'package/package.json', { name: '@pimote/pimote', version, altered: true });
     assert.throws(() => run('verify'), /mismatch/i);
   });

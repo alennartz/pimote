@@ -41,6 +41,11 @@ function run(...args) {
   return execFileSync(command, argv, { cwd, env, encoding: 'utf8', timeout: 15_000 }).trim();
 }
 
+void test('the archive includes the desktop shell', () => {
+  const shell = join(home, mac ? 'Pimote.app/Contents' : 'Pimote', 'Resources/app/views/shell/index.html');
+  assert.ok(readFileSync(shell, 'utf8').length > 0);
+});
+
 void test('the extracted macOS application has a valid deep signature', { skip: !mac }, () => {
   execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', join(home, 'Pimote.app')], { stdio: 'inherit' });
 });
