@@ -203,7 +203,6 @@ export function registerRotationTools(pi: ExtensionAPI, { queue, sessions, serve
   }
   const { rotation } = queue;
   const actor = queueUser(queue, boundUsername);
-  registerSubscriptionTools(pi, queue, boundUsername);
   if (boundUsername === undefined) {
     pi.registerTool({
       name: 'pimote_list_users',

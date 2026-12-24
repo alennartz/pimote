@@ -38,6 +38,7 @@ Discovery installs its listener before it asks. A provider registered earlier is
 ```ts
 interface SubagentPresentationProvider extends SubagentProviderControls {
   readonly boards?: SubagentBoards;
+  setChildExtensionFactory?(factory: (context: { cwd: string; path: AgentPath }) => ReadonlyArray<InlineExtension>): void;
   setChildBashFactory?(factory: (services: AgentSessionServices, path: AgentPath, sections?: Record<string, string>) => Promise<ToolDefinition | undefined>): void;
   snapshot(): SubagentTopologySnapshot;
   subscribe(listener: (event: SubagentTopologyEvent) => void): () => void;
@@ -73,6 +74,10 @@ A `SubagentBoardPost` has a sequence starting at 1 on its board, a millisecond U
 Use a new board ID for a replacement team, even at the same path. Reject unknown IDs on read and recheck the ID in the owner's mutation queue before posting. Announce directory changes before sending posts for a new board. Older providers can omit `boards`; the legacy `channels` fields do not determine board membership.
 
 Pimote sends a `subagent_boards` directory on root attach, reconnect and membership changes. Individual `subagent_board_post` events use the root replay cursor. Merge history, live posts and command results by board ID and sequence, not by that cursor. Pimote requests history separately with `subagent_board_read`.
+
+### Child extension factory
+
+Pimote installs `setChildExtensionFactory` before the provider restores children. For every child runtime, including nested, restored and replacement runtimes, call the supplied function with the child's effective cwd and root-relative path. Add its returned Pi factories to that runtime's `resourceLoaderOptions.extensionFactories` before creating services. Pi loads them against the child's own cwd and event bus; do not copy the root's resource loader or active tools. Keep the child's normal tool restrictions. Providers that omit this method do not receive these extensions.
 
 ### Child Bash factory
 

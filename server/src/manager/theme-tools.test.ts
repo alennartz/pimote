@@ -1,7 +1,7 @@
 import { compile } from '@earendil-works/pi-schema';
 import type { JsonSchema } from '@earendil-works/pi-schema';
 import { describe, expect, it, vi } from 'vitest';
-import { createManagerExtension } from './extension.js';
+import { createManagerChildExtension, createManagerExtension } from './extension.js';
 import type { ManagerThemeAssignment as ThemeAssignment, ManagerThemeDemoBundle as ThemeDemoBundle, ManagerThemePort as ThemePort, ManagerToolContext } from './types.js';
 
 type FakeTool = {
@@ -50,9 +50,9 @@ function toolNamed(tools: Array<FakeTool>, name: string): FakeTool {
   return tool;
 }
 
-function registerThemeTools(themePort: ThemePort): FakePi {
+function registerThemeTools(themePort: ThemePort, factory = createManagerExtension): FakePi {
   const fake = makeFakePi();
-  void createManagerExtension({ themes: themePort } as unknown as ManagerToolContext)(fake.api);
+  void factory({ themes: themePort } as unknown as ManagerToolContext)(fake.api);
   return fake;
 }
 
@@ -84,13 +84,20 @@ describe('manager theme tools', () => {
     expect(fake.api.setActiveTools).toHaveBeenCalledWith(['read', 'bash', 'edit', 'write', 'tool_search']);
   });
 
-  it('sets an explicitly named known user', async () => {
+  it.each([
+    ['root', createManagerExtension],
+    ['child', createManagerChildExtension],
+  ] as const)('sets an explicitly named known user from a Manager %s', async (_, factory) => {
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => [{ name: 'alice', sessionCount: 2 }]),
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
       prepareDemo: vi.fn(),
     };
-    const tool = toolNamed(registerThemeTools(themePort).tools, 'pimote_set_theme');
+    const fake = registerThemeTools(themePort, factory);
+    const tool = toolNamed(fake.tools, 'pimote_set_theme');
+    expect(tool.exposure).toBe('deferred');
+    await fake.sessionStart?.();
+    expect(fake.activeTools).toContain('tool_search');
 
     const result = await tool.execute('call-1', { user: 'alice', themeId: 'pimote/dark' }, undefined, undefined, {});
 

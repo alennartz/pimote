@@ -44,7 +44,7 @@ import { createCodeWorkspace } from './workspace-create.js';
 import { seedManagerRoot } from './manager/index.js';
 import type { ManagerToolContext, SessionArchiveOutcome, SessionResumeOutcome } from './manager/index.js';
 import { createAskManagerExtension } from './manager/ask-manager.js';
-import { createManagerExtension, createManagerThemePort } from './manager/index.js';
+import { createManagerChildExtension, createManagerExtension, createManagerThemePort } from './manager/index.js';
 import { createPimoteDocsExtension } from './pimote-docs/index.js';
 import { PushNotificationService } from './push-notification.js';
 import { FilePushSubscriptionStore, WebPushSender, migratePushSubscriptionStore } from './push-infrastructure.js';
@@ -346,6 +346,7 @@ export async function main(options: StartOptions = {}) {
       return service && service.isEnabled() ? createAppsExtension({ serverId: localId, service }) : undefined;
     },
     managerExtensionFactory,
+    managerChildExtensionFactory: (pi) => createManagerChildExtension(managerContextBinding.get())(pi),
     askManagerFactory: createAskManagerExtension(delivery),
     taskWorkspaces,
     rotationFacts,

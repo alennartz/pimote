@@ -14,11 +14,12 @@ import { rowResult } from './row-result.js';
 import type { WorkspaceInfo } from '../../../shared/dist/index.js';
 import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaWorkspace } from './seed.js';
 import type { ManagerToolContext } from './types.js';
-import { registerManagerThemeTools } from './theme-tools.js';
+import { registerManagerSetTheme, registerManagerThemeDemo } from './theme-tools.js';
+import { enableToolSearch } from './tool-search.js';
 import { registerManagerTaskTools } from './task-tools.js';
 import { registerTaskLifecycle } from './task-lifecycle.js';
 import { registerCompletionTools } from './completion-tools.js';
-import { archiveFromQueue, registerRotationTools } from './rotation-tools.js';
+import { archiveFromQueue, registerRotationTools, registerSubscriptionTools } from './rotation-tools.js';
 
 /** Excerpt length for firstMessage in list rows. */
 const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
@@ -280,10 +281,10 @@ export function createInterpreterExtension(context: ManagerToolContext, username
   if (!username?.trim()) {
     throw new Error('The interpreter requires a caller.');
   }
-  return orchestrationExtension(context, username);
+  return orchestrationExtension(context, { boundUsername: username, includeSubscriptions: true });
 }
 
-function orchestrationExtension(context: ManagerToolContext, boundUsername?: string) {
+function orchestrationExtension(context: ManagerToolContext, { boundUsername, includeSubscriptions }: { boundUsername?: string; includeSubscriptions: boolean }) {
   const { serverId = '' } = context;
   return (pi: ExtensionAPI) => {
     pi.registerTool({
@@ -557,13 +558,24 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
     if (context.taskWorkspaces) {
       registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
     }
+    if (includeSubscriptions && context.queue) {
+      registerSubscriptionTools(pi, context.queue, boundUsername);
+    }
     registerRotationTools(pi, context, boundUsername);
     registerCompletionTools(pi, context, boundUsername);
   };
 }
 
 export function createManagerExtension(context: ManagerToolContext): ExtensionFactory {
-  const registerOrchestration = orchestrationExtension(context);
+  return managerExtension(context, 'root');
+}
+
+export function createManagerChildExtension(context: ManagerToolContext): ExtensionFactory {
+  return managerExtension(context, 'child');
+}
+
+function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'): ExtensionFactory {
+  const registerOrchestration = orchestrationExtension(context, { includeSubscriptions: scope === 'root' });
   return (pi) => {
     registerOrchestration(pi);
 
@@ -857,6 +869,10 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     if (context.taskWorkspaces) {
       registerTaskLifecycle(pi, context.taskWorkspaces);
     }
-    registerManagerThemeTools(pi, context);
+    registerManagerSetTheme(pi, context);
+    if (scope === 'root') {
+      registerManagerThemeDemo(pi, context);
+    }
+    enableToolSearch(pi);
   };
 }
