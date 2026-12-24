@@ -297,17 +297,19 @@ it('gives an independently loaded child the live task goal and docs without root
   expect(child.sessionManager.getCwd()).not.toBe(cwd);
   for (const goal of ['Plan the migration', 'Ship the migration', undefined]) {
     taskGoal.goal = goal;
+    const seen: Array<NonNullable<ReturnType<typeof getCurrentSystemMessage>>['sections']> = [];
     faux.setResponses([
       (context) => {
-        const sections = getCurrentSystemMessage(context.messages)?.sections;
-        expect(sections?.['pimote-docs']).toContain('docs/shipped/markdown.md');
-        expect(sections?.['task-goal']).toEqual(goal ? expect.stringContaining(goal) : undefined);
-        expect(sections?.['session-completion-criteria']).toBeUndefined();
+        seen.push(getCurrentSystemMessage(context.messages)?.sections);
         return fauxAssistantMessage('Finished the assigned step.');
       },
     ]);
     await child.prompt('Work on the assigned step.');
-    expect(child.getLastAssistantText()).toBe('Finished the assigned step.');
+    expect(seen).toHaveLength(1);
+    const [sections] = seen;
+    expect(sections?.['pimote-docs']).toContain('docs/shipped/markdown.md');
+    expect(sections?.['task-goal']).toEqual(goal ? expect.stringContaining(goal) : undefined);
+    expect(sections?.['session-completion-criteria']).toBeUndefined();
   }
   expect(child.getToolDefinition('pimote_session_done')).toBeUndefined();
   expect(child.getToolDefinition('pimote_send_message')).toBeUndefined();
