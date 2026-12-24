@@ -13,7 +13,7 @@ android {
         applicationId = "com.pimote.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
+        versionCode = providers.gradleProperty("playVersionBase").orNull?.toInt() ?: 2
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Diagnostic outbound-audio telemetry over the speechmux-control

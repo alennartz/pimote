@@ -17,6 +17,21 @@ Each installation has its own saved servers, permissions and native sign-in. The
 
 **Switching from an older debug APK:** If it used `com.pimote.android`, note its settings, confirm the Play test is available, then uninstall that old debug app manually before installing from Play. The two signatures differ. The Dev commands never remove that package.
 
+## Release to Play internal testing
+
+Dispatch **Android internal testing** on `main`. The default uploads the signed phone and watch bundles to a temporary Google Play edit, validates both internal tracks, then discards the edit. It doesn't release to testers. To publish, start a fresh run with `publish=true`:
+
+```bash
+gh workflow run publish-android.yml --ref main -f publish=false
+gh workflow run publish-android.yml --ref main -f publish=true
+```
+
+Check the Actions summary for the commit, tracks, version codes and bundle hashes. Each dispatch reserves a pair of codes: `1000 + 2 × workflow run number` for the phone and the next code for Wear OS. The version names stay in the module build files. Don't reset the workflow counter or reuse codes for manual uploads.
+
+Both tracks must exist and have no unfinished releases. Avoid concurrent Console changes. If a commit times out, check both tracks in Play Console before dispatching again. Use a new dispatch, not **Re-run jobs**, for retries.
+
+The `play-internal` environment allows only the `main` branch. It holds `ANDROID_KEYSTORE_BASE64` (single-line base64 PKCS12) and `ANDROID_KEYSTORE_PASSWORD`. When rotating the upload key, update both secrets and the upload certificate SHA-256 in `tools/sign-play`. This is not the Play app signing certificate used for Digital Asset Links. Google federation is bound to the workflow path, branch, repository, event and environment; the publisher needs only app-level read and testing release permissions.
+
 ## Build toolchain
 
 Gradle runs inside a self-contained Docker image with JDK 17, Android SDK 36 (phone) and 37 (watch), and

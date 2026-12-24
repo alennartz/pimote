@@ -10,7 +10,7 @@ android {
         applicationId = "com.pimote.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
+        versionCode = providers.gradleProperty("playVersionBase").orNull?.toInt()?.plus(1) ?: 3
         versionName = "0.1.1"
     }
     buildTypes {
