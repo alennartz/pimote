@@ -200,7 +200,8 @@ describe('AgentTree hierarchy navigation', () => {
     expect(worker.textContent).toContain('31%');
     const scout = target.querySelector('[data-node="worker/scout"]')!;
     expect(scout.textContent).toContain('/workspace/scout');
-    expect(scout.textContent).toContain('other/model');
+    expect(scout.textContent).toContain('model');
+    expect(scout.textContent).not.toContain('other/');
     expect(scout.textContent).toContain('Held');
   });
 

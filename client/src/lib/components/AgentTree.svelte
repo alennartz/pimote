@@ -212,8 +212,17 @@
               {node.contextFill !== undefined ? node.contextFill + '%' : '—'}<span class="sr-only"> context</span>
             </span>
           </span>
-          {#if differentModel}<span class="meta truncate" title={node.model}>{node.model}</span>{/if}
-          {#if cwd}<span class="meta directory" title={cwd}><Folder /><bdi dir="rtl" class="truncate"><bdi dir="ltr">{cwd}</bdi></bdi></span>{/if}
+          {#if differentModel || cwd}
+            <span class="meta overrides">
+              {#if differentModel && node.model}
+                <span class="truncate" title={node.model}>{node.model.slice(node.model.indexOf('/') + 1)}</span>
+              {/if}
+              {#if cwd}
+                {#if differentModel}<span aria-hidden="true">·</span>{/if}
+                <span class="directory" title={cwd}><Folder /><bdi dir="rtl" class="truncate"><bdi dir="ltr">{cwd}</bdi></bdi></span>
+              {/if}
+            </span>
+          {/if}
           {#if collapsed}<span class="meta">{foldedSummary(children)}</span>{/if}
         </button>
         {#if isWorking(node)}
@@ -378,13 +387,16 @@
     position: relative;
     display: grid;
     grid-template-columns: 24px minmax(0, 1fr) var(--hit);
-    align-items: center;
+    align-items: start;
     border-radius: 6px;
   }
   .chat::before {
     content: '';
     position: absolute;
     inset: 0;
+  }
+  .row .stop {
+    grid-area: 1 / 3;
   }
   .row .stop,
   .fold {
@@ -405,12 +417,13 @@
     color: var(--muted-foreground);
   }
   .chat {
-    grid-column: 2;
+    grid-area: 1 / 2 / 2 / -1;
     text-align: left;
-    min-height: var(--hit);
-    padding: 5px 3px;
+    padding-inline: 3px;
   }
   .line {
+    min-height: var(--hit);
+    margin-right: var(--hit);
     font-variant-numeric: tabular-nums;
   }
   .name {
@@ -447,13 +460,26 @@
   }
   .meta {
     display: block;
-    margin-left: 21px;
+    margin: -4px 4px 4px 21px;
     font-size: 11.5px;
     line-height: 17px;
     overflow-wrap: anywhere;
   }
-  .directory {
+  .overrides {
     display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .overrides > .truncate {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  .overrides > .truncate:not(:last-child) {
+    max-width: 55%;
+  }
+  .directory {
+    min-width: 0;
+    gap: 4px;
   }
   .directory :global(svg) {
     width: 12px;
