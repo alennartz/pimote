@@ -690,6 +690,43 @@ describe('personal session rotation', () => {
     expect(sessionRegistry.viewedSessionId).toBe('b');
   });
 
+  it.each(['failure', 'success'] as const)('does not show a stale archive error when overlapping requests recover (%s arrives first)', async (first) => {
+    const stale = Promise.withResolvers<PimoteResponse>();
+    const success = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(stale.promise).mockReturnValueOnce(success.promise);
+    const action = { op: 'archive', sessionId: 'a', scope: 'task', revision: '1', token: 'old' } as const;
+    const initial = rotation.act(action);
+    const retry = rotation.act({ ...action, token: 'current' });
+    const replies = {
+      failure: () => stale.resolve({ id: 'stale', success: false, error: 'Task membership changed' }),
+      success: () => success.resolve({ id: 'archived', success: true }),
+    } as const;
+    replies[first]();
+    await settle();
+    expect(rotation.error).toBeNull();
+    replies[first === 'failure' ? 'success' : 'failure']();
+    expect(await Promise.all([initial, retry])).toEqual([true, true]);
+    expect(rotation.error).toBeNull();
+  });
+
+  it('clears a failed archive banner on retry and only shows it again if the retry fails', async () => {
+    const action = { op: 'archive', sessionId: 'a', scope: 'task', revision: '1', token: 'old' } as const;
+    send.mockResolvedValueOnce({ id: 'stale', success: false, error: 'Task membership changed' });
+    expect(await rotation.act(action)).toBe(false);
+    expect(rotation.error).toBe('Task membership changed');
+
+    const failure = Promise.withResolvers<PimoteResponse>();
+    send.mockReturnValueOnce(failure.promise);
+    const retry = rotation.act({ ...action, token: 'current' });
+    expect(rotation.error).toBeNull();
+    failure.resolve({ id: 'blocked', success: false, error: 'Checkout has uncommitted changes' });
+    expect(await retry).toBe(false);
+    expect(rotation.error).toBe('Checkout has uncommitted changes');
+
+    expect(await rotation.act({ ...action, token: 'current' })).toBe(true);
+    expect(rotation.error).toBeNull();
+  });
+
   it('surfaces rejected actions and asynchronous archive failures without navigating', async () => {
     send.mockResolvedValueOnce({ id: 'bad', success: false, error: 'Task membership changed' });
     expect(await rotation.act({ op: 'archive', sessionId: 'a', scope: 'task', revision: '1', token: 'old' })).toBe(false);

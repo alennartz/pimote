@@ -13,6 +13,9 @@ type Advance = {
   parkedDraft?: string;
 };
 
+type ArchiveAction = Extract<RotationAction, { op: 'archive' }>;
+type ArchiveAttempt = { pending: number; accepted: boolean; outcome: PromiseWithResolvers<boolean> };
+
 function isSnapshot(data: unknown): data is RotationSnapshot {
   return (
     isObject(data) &&
@@ -29,7 +32,17 @@ function isSnapshot(data: unknown): data is RotationSnapshot {
 
 class RotationStore {
   snapshot = $state.raw<RotationSnapshot>(empty);
-  error = $state<string | null>(null);
+  private actionError = $state.raw<{ message: string; archiveKey?: string } | null>(null);
+  private archiveAttempts = new Map<string, ArchiveAttempt>();
+
+  get error(): string | null {
+    return this.actionError?.message ?? null;
+  }
+
+  set error(message: string | null) {
+    this.actionError = message === null ? null : { message };
+  }
+
   preservation = $state.raw<Extract<RotationEvent, { type: 'rotation_error' }>>();
   launching = $state(false);
   private advance = $state.raw<Advance>();
@@ -173,6 +186,10 @@ class RotationStore {
       this.fallbackAfterRemoval();
       this.generation++;
       this.pendingLocks.clear();
+      for (const attempt of this.archiveAttempts.values()) {
+        attempt.outcome.resolve(false);
+      }
+      this.archiveAttempts.clear();
       this.unusedSince.clear();
       this.submissions = undefined;
       this.stopWakeObserver();
@@ -314,7 +331,53 @@ class RotationStore {
     this.error = null;
   }
 
+  private async archive(action: ArchiveAction): Promise<boolean> {
+    const { sessionId, scope } = action;
+    const taskId = scope === 'task' ? this.snapshot.rows.find((row) => row.sessionId === sessionId)?.task?.id : undefined;
+    const key = `${scope}:${taskId ?? sessionId}`;
+    if (this.actionError?.archiveKey === key) {
+      this.dismissError();
+    }
+    const attempt = this.archiveAttempts.get(key) ?? { pending: 0, accepted: false, outcome: Promise.withResolvers<boolean>() };
+    this.archiveAttempts.set(key, attempt);
+    attempt.pending++;
+
+    let message: string | undefined;
+    try {
+      const response = await connection.send({ type: 'rotation_action', action });
+      if (!response.success) {
+        message = response.error || 'Could not archive.';
+      }
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    if (this.archiveAttempts.get(key) !== attempt) {
+      return false;
+    }
+
+    if (message === undefined) {
+      attempt.accepted = true;
+      attempt.outcome.resolve(true);
+    }
+    if (--attempt.pending === 0) {
+      this.archiveAttempts.delete(key);
+      if (!attempt.accepted && message !== undefined) {
+        this.actionError = { message, archiveKey: key };
+        attempt.outcome.resolve(false);
+      }
+    }
+    if (message !== undefined) {
+      void this.refresh();
+    } else {
+      await (this.reading ?? this.refresh());
+    }
+    return attempt.outcome.promise;
+  }
+
   async act(action: RotationAction): Promise<boolean> {
+    if (action.op === 'archive') {
+      return this.archive(action);
+    }
     const generation = this.generation;
     if (action.op === 'lock' && action.locked) {
       this.pendingLocks.add(action.sessionId);
