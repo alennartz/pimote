@@ -150,9 +150,7 @@ export class PushNotificationService {
     }
     const { sessionId, reason } = presentation;
     const subs = this.getSubscriptions().filter((sub) => this.profiles.hasOpenSession(sub.user, sessionId));
-    if (!subs.length) {
-      return;
-    }
+    // Desktop windows receive the profile change even without a Web Push endpoint.
     const notificationId = this.profiles.recordNotification({ sessionId, reason, itemId: requestId ?? payload.download?.downloadId });
     const publicId = qualifyId(this.serverId, sessionId);
     const expiresAt = Math.min(deadline ?? Infinity, sentAt + (reason === 'interaction' ? 12 : 2) * 3_600_000);

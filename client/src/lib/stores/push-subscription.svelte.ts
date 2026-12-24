@@ -65,6 +65,40 @@ async function registerWithServer(subscription: PushSubscription): Promise<void>
   }
 }
 
+function desktopBridge() {
+  if (!document.documentElement.dataset.pimoteDesktop) {
+    return;
+  }
+  return (window as Window & { __electrobunSendToHost?: (message: unknown) => void }).__electrobunSendToHost;
+}
+
+function onDesktopAlertClick(event: Event) {
+  if (!('detail' in event)) {
+    return;
+  }
+  const item = connection.notificationState?.pending.find((entry) => entry.notificationId === event.detail);
+  if (!item) {
+    return;
+  }
+  const id = connection.publicSessionId(item.sessionId);
+  connection.onPendingAdopt?.(id, connection.subscribedSessions.get(id) ?? '', { openDownloads: item.reason === 'download' });
+}
+
+function startDesktopAlerts(send: (message: unknown) => void) {
+  connection.onNewNotification = ({ reason, sessionId, notificationId }) => {
+    if (document.visibilityState === 'visible' && document.hasFocus()) {
+      return;
+    }
+    const path = connection.subscribedSessions.get(connection.publicSessionId(sessionId));
+    send({ type: 'session-alert', reason, notificationId, workspace: path?.split(/[/\\]/).at(-1) });
+  };
+  window.addEventListener('pimote-alert-click', onDesktopAlertClick);
+  return () => {
+    connection.onNewNotification = null;
+    window.removeEventListener('pimote-alert-click', onDesktopAlertClick);
+  };
+}
+
 function isPushSupported(): boolean {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
@@ -91,6 +125,11 @@ class PushSubscriptionStore {
 
   /** Run a refresh now, then on a timer and on tab visibility. Returns the stop function. */
   start(): () => void {
+    const send = desktopBridge();
+    if (send) {
+      this.status = 'subscribed';
+      return startDesktopAlerts(send);
+    }
     const tick = () => void this.refresh();
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -124,6 +163,10 @@ class PushSubscriptionStore {
 
   private async runRefresh(): Promise<void> {
     try {
+      if (desktopBridge()) {
+        this.status = 'subscribed';
+        return;
+      }
       if (!isPushSupported()) {
         this.status = 'unsupported';
         return;
