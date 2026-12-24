@@ -209,6 +209,73 @@ describe('session rotation', () => {
     expect(launcher).toHaveBeenCalledOnce();
   });
 
+  function attachChild(child: string) {
+    sessionRegistry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'Root',
+      childSessionId: `child-${child}`,
+      path: [child],
+      incarnation: child,
+      viewCursor: 1,
+      state: {
+        sessionId: `child-${child}`,
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: true,
+        messageCount: 1,
+      },
+      messages: [],
+    });
+  }
+
+  it.each([false, true])('holds and releases only the viewed child’s results (mobile: %s)', async (isMobile) => {
+    mobile.mockReturnValue(isMobile);
+    add('Root', 'working', 1);
+    sessionRegistry.switchTo('Root');
+    const node = {
+      path: ['worker'],
+      incarnation: 'worker',
+      sessionId: 'child-worker',
+      state: 'running' as const,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+      channels: [],
+      waitingFor: [],
+      hasSubgroup: false,
+      held: false,
+    };
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: 'Root', sequence: 1, ready: true, nodes: [node] });
+    attachChild('worker');
+    sessionRegistry.selectSubagentView('Root', ['worker']);
+    await render(SessionRotationControls);
+    if (isMobile) {
+      expect(document.querySelector('[aria-label="Hold results"]')).toBeNull();
+      await swipe('Lock session', 0, -50);
+    }
+    expect(button('Park for 1h')).toBeDefined();
+    await click('Hold results');
+    const command = { type: 'subagent_set_hold', sessionId: 'Root', path: ['worker'], incarnation: 'worker' };
+    expect(connection.send).toHaveBeenCalledWith({ ...command, held: true });
+    sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: 'Root', sequence: 2, cursor: 2, kind: 'node_updated', node: { ...node, held: true } });
+    await tick();
+    if (isMobile) {
+      await swipe('Lock session', 0, -50);
+    }
+    expect(button('Release hold').getAttribute('aria-pressed')).toBe('true');
+    await click('Release hold');
+    expect(connection.send).toHaveBeenCalledWith({ ...command, held: false });
+    sessionRegistry.selectSubagentView('Root', null);
+    await tick();
+    if (isMobile) {
+      await swipe('Lock session', 0, -50);
+    }
+    expect(document.querySelector('[aria-label="Release hold"]')).toBeNull();
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
   async function openParkingOptions() {
     if (mobile()) {
       await swipe('Lock session', 0, -50);
@@ -995,26 +1062,7 @@ describe('session rotation', () => {
     add('Root', 'waiting', 1);
     sessionRegistry.switchTo('Root');
     for (const child of ['scout', 'worker']) {
-      sessionRegistry.handleEvent({
-        type: 'subagent_view_snapshot',
-        sessionId: 'Root',
-        childSessionId: `child-${child}`,
-        path: [child],
-        incarnation: child,
-        viewCursor: 1,
-        state: {
-          sessionId: `child-${child}`,
-          sessionFile: undefined,
-          model: null,
-          thinkingLevel: 'off',
-          availableThinkingLevels: [],
-          isStreaming: false,
-          isCompacting: false,
-          autoCompactionEnabled: true,
-          messageCount: 1,
-        },
-        messages: [],
-      });
+      attachChild(child);
     }
     await render();
     expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);

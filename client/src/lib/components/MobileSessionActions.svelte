@@ -9,6 +9,7 @@
   type Action = () => void;
   let {
     onabort,
+    hold,
     onlock,
     onpark,
     onparking,
@@ -17,6 +18,7 @@
     parked,
   }: {
     onabort?: Action;
+    hold?: { label: string; pressed: boolean; icon: typeof Clock; disabled: boolean; run: Action };
     onlock?: Action;
     onpark?: Action;
     onparking: Action;
@@ -31,6 +33,7 @@
       { kind: 'abort', label: 'Abort', icon: OctagonX, run: onabort },
       { kind: 'lock', label: locked ? 'Unlock session' : 'Lock session', icon: locked ? Lock : LockOpen, run: onlock, pressed: locked },
       { kind: 'park', label: parked ? 'Unpark session' : parkLabel, icon: Clock, run: onpark, pressed: parked },
+      ...(hold ? [{ kind: 'hold', ...hold }] : []),
     ].filter((action) => action.run),
   );
   let expanded = $state(false);
@@ -70,6 +73,7 @@
           'abort'
             ? 'bg-destructive text-primary-foreground active:bg-destructive/70'
             : 'bg-popover border-border text-muted-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground border'}"
+          disabled={action.kind === 'hold' && hold?.disabled}
           aria-label={action.label}
           title={action.label}
           aria-describedby={hint ? `${id}-hint` : undefined}
@@ -89,7 +93,7 @@
             }
           })}
         >
-          {#if options}
+          {#if options || action.kind === 'hold'}
             <span class="bg-popover border-border text-foreground absolute right-full mr-2 rounded-md border px-2 py-1 text-xs whitespace-nowrap shadow-sm">{action.label}</span>
           {/if}
           {#if hint}

@@ -2,19 +2,14 @@
   import type { AgentPath } from '@pimote/shared';
   import Archive from '@lucide/svelte/icons/archive';
   import Bot from '@lucide/svelte/icons/bot';
-  import CircleCheck from '@lucide/svelte/icons/circle-check';
-  import Clock from '@lucide/svelte/icons/clock';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
-  import FilePen from '@lucide/svelte/icons/file-pen';
-  import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Lock from '@lucide/svelte/icons/lock';
-  import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
   import X from '@lucide/svelte/icons/x';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
-  import { elapsed, groupColor, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
+  import { elapsed, groupStatus, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
   import { rotationGesture, type MenuAnchor } from './rotation-gesture.js';
   import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
   import SwipeableCard from './SwipeableCard.svelte';
@@ -37,14 +32,6 @@
   const desktopRow = 'group-hover:bg-foreground/10 focus-visible:bg-foreground/10 aria-current:bg-sidebar-accent aria-current:inset-ring-foreground/10 aria-current:inset-ring-1';
   const desktopAction =
     'text-muted-foreground hover:text-foreground hover:bg-foreground/10 pointer-events-none absolute top-2 right-1.5 grid size-8 place-items-center rounded-md opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100';
-  const headers = {
-    waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
-    done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
-    working: { title: 'Working', icon: LoaderCircle, color: groupColor.working },
-    parked: { title: 'Parked', icon: Clock, color: groupColor.parked },
-    draft: { title: 'Drafts', icon: FilePen, color: groupColor.draft },
-  };
-
   function select(id: string, path: AgentPath | null = null) {
     dismiss?.();
     if (sessionRegistry.viewedSessionId !== id) rotation.select(id);
@@ -67,7 +54,7 @@
 </script>
 
 {#snippet face(entry: Entry, group: Group)}
-  {@const status = headers[group]}
+  {@const status = groupStatus[group]}
   {@const current = entry === view.current && !sessionRegistry.viewedSubagentAttachment}
   <button
     type="button"
@@ -129,7 +116,7 @@
 {/snippet}
 
 {#each displayGroups as group (group)}
-  {@const header = headers[group]}
+  {@const header = groupStatus[group]}
   {@const entries = highestAtTop ? view.groups[group] : view.groups[group].toReversed()}
   {#if entries.length}
     <h3 class="flex items-center gap-2 px-2.5 pt-3 pb-1 text-[13px] font-semibold {header.color}">

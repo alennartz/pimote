@@ -128,13 +128,13 @@ it('only opens the desktop pane on request and forgets the request when the last
     await tick();
     button('Agents').click();
     await tick();
-    expect(button('Inspect worker')).toBeDefined();
+    expect(button('Open worker chat')).toBeDefined();
     sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: 'root', sequence: 2, ready: false, nodes: [] });
     await tick();
     expect(desktopPanes.rightOpen).toBe(true);
     setSubagents('root', 3, [node]);
     await tick();
-    expect(button('Inspect worker')).toBeDefined();
+    expect(button('Open worker chat')).toBeDefined();
     setSubagents('root', 4, []);
     await tick();
     expect(target.querySelector('[aria-label="Team board"]')).toBeNull();
@@ -146,7 +146,7 @@ it('only opens the desktop pane on request and forgets the request when the last
     button('Maximize pane').click();
     await tick();
     expect(button('Restore right pane')).toBeDefined();
-    expect(button('Inspect worker')).toBeDefined();
+    expect(button('Open worker chat')).toBeDefined();
     expect(button('Switch team')).toBeDefined();
     expect(dialog()).toBeNull();
     sessionRegistry.switchTo('other');
@@ -165,7 +165,7 @@ it('keeps the roster available across board discovery and restores it when openi
   desktopPanes.toggleRight();
   component = mount(DesktopTeamPane, { target: document.body, props: { visible: true } });
   await tick();
-  expect(button('Inspect worker')).toBeDefined();
+  expect(button('Open worker chat')).toBeDefined();
   expect(document.querySelector('[aria-label="Switch team"]')).toBeNull();
   button('Maximize pane').click();
   await tick();
@@ -184,7 +184,7 @@ it('keeps the roster available across board discovery and restores it when openi
   await tick();
   expect(open).toHaveBeenCalledWith('root', ['worker']);
   expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
-  expect(button('Inspect worker')).toBeDefined();
+  expect(button('Open worker chat')).toBeDefined();
 });
 
 it('opens the board directly, preserves a draft across the agent tree and follows browser Back and Forward', async () => {
@@ -199,9 +199,7 @@ it('opens the board directly, preserves a draft across the agent tree and follow
   button('Agents', dialog()!).click();
   await tick();
   expect(location.search).toContain('pane=agents');
-  button('Inspect worker', dialog()!).click();
-  await tick();
-  expect(button('Inspect worker', dialog()!).getAttribute('aria-expanded')).toBe('true');
+  expect(button('Open worker chat', dialog()!)).toBeDefined();
   history.back();
   await vi.waitFor(() => expect(dialog()?.querySelector<HTMLTextAreaElement>('[aria-label="Board message"]')?.value).toBe('@parent '));
   history.back();
@@ -229,7 +227,7 @@ it('opens the tree directly for a provider without boards and supports a rightwa
   const target = await render();
   button('All subagents', target).click();
   await tick();
-  const inspect = button('Inspect worker', dialog()!);
+  const inspect = button('Open worker chat', dialog()!);
   function touch(type: string, x: number, y: number, id = 1) {
     inspect.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, clientX: x, clientY: y, bubbles: true }));
   }
