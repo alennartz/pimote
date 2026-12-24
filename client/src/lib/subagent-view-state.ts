@@ -21,8 +21,12 @@ export function cwdOverride(cwd: string | undefined, parentCwd: string | undefin
   if (!cwd || cwd === parentCwd) {
     return undefined;
   }
-  const prefix = parentCwd && (parentCwd.endsWith('/') ? parentCwd : `${parentCwd}/`);
-  return prefix && cwd.startsWith(prefix) ? cwd.slice(prefix.length) || undefined : cwd;
+  if (!parentCwd) {
+    return cwd;
+  }
+  const separator = /^[a-z]:\\|^\\\\/i.test(parentCwd) ? '\\' : '/';
+  const prefix = parentCwd.endsWith(separator) ? parentCwd : parentCwd + separator;
+  return cwd.startsWith(prefix) ? cwd.slice(prefix.length) || undefined : cwd;
 }
 
 export function agentTree(nodes: ReadonlyArray<Node>): Array<AgentBranch> {

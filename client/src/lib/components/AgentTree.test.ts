@@ -205,25 +205,35 @@ describe('AgentTree hierarchy navigation', () => {
     expect(scout.textContent).toContain('Held');
   });
 
-  it('shows hub shortcuts and nested directories relative to the spawning agent, leaving outside paths absolute', async () => {
+  it.each([
+    { rootCwd: '/workspace', separator: '/' },
+    { rootCwd: String.raw`C:\workspace`, separator: '\\' },
+  ])('shows hub shortcuts and nested directories relative to the parent at $rootCwd', async ({ rootCwd, separator }) => {
+    const member = [rootCwd, 'member-link'].join(separator);
+    const nested = ['packages', 'client'].join(separator);
+    const outside = member + '-other';
+    const orphan = [rootCwd, 'orphan-checkout'].join(separator);
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
       sequence: 2,
-      ready: true,
-      rootCwd: '/workspace',
+      ready: false,
+      rootCwd,
       nodes: [
-        { ...node(['worker']), cwd: '/workspace/member-link' },
-        { ...node(['worker', 'scout']), cwd: '/workspace/member-link/packages/client' },
-        { ...node(['worker', 'reviewer']), cwd: '/workspace/member-link-other' },
+        { ...node(['worker']), cwd: member },
+        { ...node(['worker', 'scout']), cwd: member + separator + nested },
+        { ...node(['worker', 'reviewer']), cwd: outside },
+        { ...node(['missing-parent', 'worker']), cwd: orphan },
       ],
     });
     const target = render();
     await tick();
 
-    expect(target.querySelector('[title="/workspace/member-link"]')?.textContent).toBe('member-link');
-    expect(target.querySelector('[title="/workspace/member-link/packages/client"]')?.textContent).toBe('packages/client');
-    expect(target.querySelector('[title="/workspace/member-link-other"]')?.textContent).toBe('/workspace/member-link-other');
+    const label = (cwd: string) => [...target.querySelectorAll<HTMLElement>('[title]')].find((element) => element.title === cwd)?.textContent;
+    expect(label(member)).toBe('member-link');
+    expect(label(member + separator + nested)).toBe(nested);
+    expect(label(outside)).toBe(outside);
+    expect(label(orphan)).toBe(orphan);
   });
 
   it('preserves descendant folds until Expand all is used', async () => {

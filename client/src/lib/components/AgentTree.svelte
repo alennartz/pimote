@@ -184,7 +184,7 @@
   {@const parent = node.path.length > 1 ? sessionRegistry.getSubagentNode(rootSessionId, node.path.slice(0, -1)) : undefined}
   {@const model = rootSession?.model}
   {@const differentModel = node.model && (parent ? node.model !== parent.model : ![model?.name, model?.id, model && model.provider + '/' + model.id].includes(node.model))}
-  {@const cwd = cwdOverride(node.cwd, parent ? parent.cwd : rootState?.rootCwd)}
+  {@const cwd = cwdOverride(node.cwd, node.path.length === 1 ? rootState?.rootCwd : parent?.cwd)}
   <ContextMenu.Root open={openMenuKey === path} onOpenChange={(open) => setMenuOpen(path, open)}>
     <ContextMenu.Trigger class="block">
       <div class="row" class:current data-node={path}>
