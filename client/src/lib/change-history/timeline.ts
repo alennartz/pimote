@@ -43,7 +43,7 @@ export function timelineRows(points: ReadonlyArray<HistoryPoint>, projection: Hi
         const delta = point.deltas[repoId];
         return delta?.kind === 'available' && (delta.incomplete || delta.summary.unknownContents || delta.summary.unknownLines);
       });
-    const description = metrics?.description ?? (gaps.has(id) ? 'Capture unavailable' : baseline ? 'Session start' : imprecise ? 'Changes unknown' : 'No changes');
+    const description = metrics?.description ?? (gaps.has(id) ? 'Capture unavailable' : baseline ? 'First capture' : imprecise ? 'Changes unknown' : 'No changes');
     const unchanged = !change && !baseline && !imprecise && !gaps.has(id) && id !== projection.latest?.id;
     const title = [
       name,

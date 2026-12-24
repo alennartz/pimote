@@ -279,7 +279,7 @@
   }
 
   function snapshotLabel(id: number | null): string {
-    if (id === review.state.projection?.baseline?.id) return 'Session start';
+    if (id === review.state.projection?.baseline?.id) return 'First capture';
     const point = review.state.history?.points.find((item) => item.id === id);
     return point ? `Snapshot ${point.id}` : 'Unavailable snapshot';
   }

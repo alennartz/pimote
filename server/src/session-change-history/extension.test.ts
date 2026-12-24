@@ -224,12 +224,11 @@ describe('session change history runtime bindings', () => {
       await run;
     }
     const history = await harness.recorder.read(id);
-    expect(history?.points).toHaveLength(3);
+    expect(history?.points).toHaveLength(2);
     const checkoutId = history!.scope[0].id;
     expect(await treeFile(root, history!.points[0].observations[checkoutId])).toBe('before\n');
     expect(await treeFile(root, history!.points[1].observations[checkoutId])).toBe('after\n');
-    expect(history!.points.slice(1).map((point) => point.source?.messageEntryId)).toEqual(boundaryIds);
-    expect(history!.points.slice(1).map((point) => point.source?.turnEndEntryId)).toEqual(boundaryLeaves);
+    expect(history!.points[1].source).toMatchObject({ messageEntryId: boundaryIds[0], turnEndEntryId: boundaryLeaves[0] });
     const saved = SessionManager.open(slot.session.sessionFile!);
     expect(boundaryLeaves[0]).not.toBe(boundaryIds[0]);
     expect(saved.getEntry(boundaryLeaves[0]!)).toMatchObject({ type: 'message', message: { role: 'toolResult' } });
@@ -242,6 +241,28 @@ describe('session change history runtime bindings', () => {
     harness.faux.setResponses([fauxAssistantMessage('Still working.')]);
     await expect(slot.session.prompt('Continue.')).resolves.toBeUndefined();
     expect(slot.session.getLastAssistantText()).toBe('Still working.');
+  }, 30_000);
+
+  it('anchors the first successful capture to the turn when the initial baseline fails', async () => {
+    const root = await initRepo('root');
+    const captures = vi.fn(captureCheckout).mockResolvedValueOnce({ kind: 'unavailable' });
+    const { manager, recorder, faux } = await createHarness({ capture: captures });
+    const id = await manager.openSession(root);
+    const { session } = manager.getSlot(id)!;
+    await session.setModel(faux.getModel());
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('write', { path: join(root, 'file.txt'), content: 'first capture\n' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Done.'),
+    ]);
+    await session.prompt('Edit after the failed baseline.');
+    const history = (await recorder.read(id))!;
+    expect(history.points).toHaveLength(1);
+    const [first] = history.points;
+    const turnEndEntryId = first.source?.turnEndEntryId;
+    expect(first.source?.sessionId).toBe(id);
+    expect(session.sessionManager.getEntry(turnEndEntryId!)).toMatchObject({ type: 'message', message: { role: 'toolResult' } });
+    expect(await treeFile(root, first.observations[history.scope[0].id])).toBe('first capture\n');
+    expect(captures).toHaveBeenCalledTimes(3);
   }, 30_000);
 
   it.each([false, true])('skips a cancelled wait snapshot without losing edits from the same turn (write: %s)', async (write) => {
@@ -315,17 +336,17 @@ describe('session change history runtime bindings', () => {
     const target = await harness.recorder.resolveChildHistory(rootId!, child.sessionId);
     expect(target?.historyId).not.toBe('root');
     const history = await harness.recorder.read(rootId!, target!.historyId);
-    expect(history?.points).toHaveLength(3);
+    expect(history?.points).toHaveLength(2);
     expect(await treeFile(outside, history!.points[0].observations[target!.checkoutId])).toBe('before\n');
     expect(await treeFile(outside, history!.points[1].observations[target!.checkoutId])).toBe('child edit\n');
-    expect(history!.points.slice(1).map((point) => point.source?.messageEntryId)).toEqual(boundaryIds);
+    expect(history!.points[1].source?.messageEntryId).toBe(boundaryIds[0]);
     const saved = SessionManager.open(child.sessionFile!);
     for (const point of history!.points.slice(1)) {
       expect(point.source?.childPath).toEqual(['nested', 'child']);
       expect(saved.getEntry(point.source!.messageEntryId)).toMatchObject({ type: 'message', message: { role: 'assistant' } });
     }
     const rootHistory = await harness.recorder.read(rootId!);
-    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, ...boundaryIds]);
+    expect(rootHistory?.points.map((point) => point.source)).toEqual([null]);
   }, 30_000);
 
   it('switches providers and routes root, member, outside, and non-Git children without observers', async () => {
@@ -360,6 +381,7 @@ describe('session change history runtime bindings', () => {
     await first.end({ sessionId: 'child-one', cwd: outside, messageEntryId: 'first-end', childPath: ['first'] });
     removeFirst();
     const removeSecond = bus.register!(second.provider);
+    await writeFile(join(outside, 'file.txt'), 'never captured by the stale provider\n');
     await first.end({ sessionId: 'child-one', cwd: outside, messageEntryId: 'stale-end' });
     await second.start({ sessionId: 'child-two', cwd: outside, childPath: ['second'] });
     await writeFile(join(outside, 'file.txt'), 'second\n');
@@ -370,11 +392,15 @@ describe('session change history runtime bindings', () => {
       ['non-git-child', nonGit],
     ]) {
       await second.start({ sessionId, cwd });
+      if (cwd !== nonGit) {
+        await writeFile(join(cwd, 'file.txt'), `${sessionId} edit\n`);
+      }
       await second.end({ sessionId, cwd, messageEntryId: `${sessionId}-end` });
     }
     removeSecond();
     const { subscribeTurnStart: _start, ...legacyProvider } = legacy.provider;
     const removeLegacy = bus.register!(legacyProvider);
+    await writeFile(join(root, 'file.txt'), 'legacy provider edit\n');
     await legacy.end({ sessionId: 'legacy-child', messageEntryId: 'legacy-end' });
     removeLegacy();
     const removeStartOnly = bus.register!({
@@ -398,15 +424,7 @@ describe('session change history runtime bindings', () => {
     expect(await harness.recorder.resolveChildHistory(id, 'member-child')).toEqual({ historyId: 'root', checkoutId: memberCheckout.id });
     expect(await harness.recorder.resolveChildHistory(id, 'non-git-child')).toBeUndefined();
     expect(await harness.recorder.resolveChildHistory(id, 'legacy-child')).toBeUndefined();
-    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([
-      null,
-      'first-end',
-      'second-end',
-      'root-child-end',
-      'member-child-end',
-      'non-git-child-end',
-      'legacy-end',
-    ]);
+    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'root-child-end', 'member-child-end', 'legacy-end']);
     expect(await harness.recorder.listHistories(id)).toHaveLength(2);
   }, 30_000);
 
@@ -513,6 +531,8 @@ describe('session change history runtime bindings', () => {
         }
         registerProvider(pi, provider.provider);
         await provider.start({ sessionId: 'replacement-child', cwd: outside });
+        await writeFile(join(root, 'file.txt'), 'startup root edit\n');
+        await writeFile(join(outside, 'file.txt'), 'startup child edit\n');
         await provider.end({ sessionId: 'replacement-child', cwd: outside, messageEntryId: 'child-end' });
       });
     };
@@ -533,7 +553,10 @@ describe('session change history runtime bindings', () => {
     expect(target).toBeDefined();
     expect((await harness.recorder.read(savedId, target!.historyId))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'child-end']);
     await slot.session.setModel(harness.faux.getModel());
-    harness.faux.setResponses([fauxAssistantMessage('Done.')]);
+    harness.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('write', { path: join(root, 'file.txt'), content: 'root turn edit\n' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Done.'),
+    ]);
     await slot.session.prompt('Continue.');
     const history = await harness.recorder.read(savedId);
     expect(history?.points).toHaveLength(3);
@@ -600,7 +623,17 @@ describe('session change history runtime bindings', () => {
     const id = await harness.manager.openSession(root);
     const slot = harness.manager.getSlot(id)!;
     await slot.session.setModel(harness.faux.getModel());
-    harness.faux.setResponses([fauxAssistantMessage('First.'), fauxAssistantMessage('Second.'), fauxAssistantMessage('Fork.')]);
+    const target = await initRepo('fork-target');
+    harness.faux.setResponses(
+      [
+        [root, 'First.'],
+        [root, 'Second.'],
+        [target, 'Fork.'],
+      ].flatMap(([cwd, text]) => [
+        fauxAssistantMessage(fauxToolCall('write', { path: join(cwd, 'file.txt'), content: text }), { stopReason: 'toolUse' }),
+        fauxAssistantMessage(text),
+      ]),
+    );
     await slot.session.prompt('First prompt.');
     const userId = slot.session.getUserMessagesForForking()[0].entryId;
     await slot.session.navigateTree(userId, { summarize: false });
@@ -608,7 +641,6 @@ describe('session change history runtime bindings', () => {
     await slot.session.prompt('Another branch.');
     const original = await harness.recorder.read(id);
     expect(original?.points).toHaveLength(3);
-    const target = await initRepo('fork-target');
     const branch = slot.session.sessionManager.getBranch();
     const answer = branch.findLast((entry) => entry.type === 'message' && entry.message.role === 'assistant')!;
     const fork = await harness.manager.forkSession(slot, answer.id, target);

@@ -12,7 +12,7 @@ import { hubAgentsMarkdown } from '../hub-agents-md.js';
 import { RepoIndex } from '../repo-index.js';
 import { SessionRecords } from '../session-records.js';
 import { SessionSummaryIndex } from '../session-summaries.js';
-import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
+import { captureCheckout, CheckoutCaptureCache, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import { SessionChangeRecorder } from './recorder.js';
 import type { Checkout, GitDiscovery, GitObservation } from './git.js';
 
@@ -845,11 +845,52 @@ describe('session change history Git capture', () => {
         expect((await treeEntries(repo, observation.tree)).has('secret')).toBe(false);
       }
       expect(await readFile(triggered, 'utf8')).toBe('');
-      const recovered = available(await captureCheckout(scope));
-      expect((await treeEntries(repo, recovered.tree)).has('secret')).toBe(false);
+      await writeFile(join(repo, '.gitignore'), '');
+      await unlink(triggered);
+      const cache = new CheckoutCaptureCache();
+      try {
+        const recovered = available(await cache.capture(scope));
+        expect(await readFile(triggered, 'utf8')).toBe('');
+        expect((await treeEntries(repo, recovered.tree)).has('secret')).toBe(false);
+      } finally {
+        cache.invalidate(scope);
+      }
     },
     30_000,
   );
+
+  it('reconciles rapid edits, deletes, new directories and Git exclusions with a warm cache', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    await put(repo, 'keep.txt', 'keep\n');
+    await put(repo, 'replace.txt', 'before\n');
+    await put(repo, 'hide.txt', 'hide\n');
+    await put(repo, 'remove.txt', 'remove\n');
+    await mkdir(join(repo, 'empty-directory'));
+    await git(repo, ['add', '--', 'remove.txt']);
+    const scope = await checkout(repo);
+    const cache = new CheckoutCaptureCache();
+    try {
+      const first = available(await cache.capture(scope));
+      expect(await cache.capture(scope)).toEqual(first);
+      await put(repo, 'replace.txt', 'after!\n');
+      await put(repo, 'empty-directory/nested/add.txt', 'add\n');
+      await unlink(join(repo, 'remove.txt'));
+      await put(repo, '.git/info/exclude', 'hide.txt\n');
+
+      const second = available(await cache.capture(scope));
+      const files = await treeEntries(repo, second.tree);
+      expect(await blob(repo, files, 'replace.txt')).toBe('after!\n');
+      expect(await blob(repo, files, 'empty-directory/nested/add.txt')).toBe('add\n');
+      expect(await blob(repo, files, 'keep.txt')).toBe('keep\n');
+      expect(files.has('hide.txt')).toBe(false);
+      expect(files.has('remove.txt')).toBe(false);
+      expect(await cache.capture(scope)).toEqual(available(await captureCheckout(scope)));
+      expect(await blob(repo, await treeEntries(repo, first.tree), 'replace.txt')).toBe('before\n');
+    } finally {
+      cache.invalidate(scope);
+    }
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')(
     'rejects invalid UTF-8 filenames instead of conflating them with valid paths',

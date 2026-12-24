@@ -8,7 +8,7 @@ import type { WorkspaceRegistry } from '../workspace-registry.js';
 import { readWorkspaceGit, RecorderGitError, runRecorderGit } from '../git-process.js';
 import { getGitScope } from '../git-scope.js';
 import type { SessionRecords } from '../session-records.js';
-import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
+import { CheckoutCaptureCache, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
 import { HistoryLog, ROOT_HISTORY_ID, legacyRootRefComponent, rootRefComponent, validateRootSessionId } from './log.js';
 import type { BranchCounts, ChangeHistory, ChangePoint, ChildAssociation, ChildHistoryTarget, HistoryLogState, WriterHistory } from './log.js';
@@ -104,13 +104,15 @@ export interface SessionChangeRecorderOptions {
   readonly workspaces: Pick<WorkspaceRegistry, 'readHistoryWorkspace'>;
   readonly sessionRecords: Pick<SessionRecords, 'listSessionRecords'>;
   readonly isActive?: (rootSessionId: string) => boolean;
-  readonly captureCheckout?: typeof captureCheckout;
+  readonly captureCheckout?: CheckoutCaptureCache['capture'];
 }
 
 type ChildSource = SubagentTurnStartSource | SubagentTurnSource;
+type AvailableObservation = Extract<GitObservation, { kind: 'available' }>;
 
 export class SessionChangeRecorder {
   private readonly log: HistoryLog;
+  private readonly captureCache = new CheckoutCaptureCache();
   private readonly rootQueues = new Map<string, Promise<void>>();
   private readonly gitQueues = new Map<string, Promise<void>>();
   private readonly legacyCounts = new WeakMap<ChangePoint, Map<string, Promise<BranchCounts>>>();
@@ -165,14 +167,14 @@ export class SessionChangeRecorder {
   }
 
   async ensureBaseline(rootSessionId: string, cwd: string, sessionFilePath?: string): Promise<void> {
-    await this.enqueue(rootSessionId, () => this.recordBaseline(rootSessionId, { cwd, sessionFilePath })).catch((error: unknown) =>
+    await this.enqueue(rootSessionId, () => this.recordRootBoundary(rootSessionId, { cwd, sessionFilePath }, null)).catch((error: unknown) =>
       console.warn('[session-change-history] Baseline failed:', error),
     );
   }
 
   async ensureChildBaseline(rootSessionId: string, source: SubagentTurnStartSource, root: RecorderRoot): Promise<void> {
     await this.enqueue(rootSessionId, async () => {
-      const rootKnown = await this.attempt('Root baseline', () => this.recordBaseline(rootSessionId, root));
+      const rootKnown = await this.attempt('Root baseline', () => this.recordRootBoundary(rootSessionId, root, null));
       await this.attempt('Child baseline', () => this.recordChildBoundary(rootSessionId, source, root, rootKnown));
     }).catch((error: unknown) => console.warn('[session-change-history] Child baseline failed:', error));
   }
@@ -183,15 +185,7 @@ export class SessionChangeRecorder {
       const sessionFile =
         isChild && !source.sessionFile ? (await this.log.readForWrite(rootSessionId))?.associations.find((item) => item.sessionId === source.sessionId)?.sessionFile : undefined;
       const anchoredSource = sessionFile ? { ...source, sessionFile } : source;
-      const rootKnown = await this.attempt('Root capture', async () => {
-        const state = await this.log.readForWrite(rootSessionId);
-        const history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
-        if (!history || !history.pointCount) {
-          await this.recordBaseline(rootSessionId, root);
-        } else {
-          await this.appendPoint(history, anchoredSource);
-        }
-      });
+      const rootKnown = await this.attempt('Root capture', () => this.recordRootBoundary(rootSessionId, root, anchoredSource));
       if (isChild) {
         await this.attempt('Child capture', () => this.recordChildBoundary(rootSessionId, anchoredSource, root, rootKnown));
       }
@@ -208,7 +202,7 @@ export class SessionChangeRecorder {
     }
   }
 
-  private async recordBaseline(rootSessionId: string, root: RecorderRoot): Promise<void> {
+  private async recordRootBoundary(rootSessionId: string, root: RecorderRoot, source: SubagentTurnSource | null): Promise<void> {
     let state = await this.log.readForWrite(rootSessionId);
     let history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     if (!history) {
@@ -228,8 +222,8 @@ export class SessionChangeRecorder {
       state = await this.log.readForWrite(rootSessionId);
       history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     }
-    if (history && history.pointCount === 0) {
-      await this.appendPoint(history, null);
+    if (history && (source || !history.pointCount)) {
+      await this.appendPoint(history, source);
     }
   }
 
@@ -243,10 +237,10 @@ export class SessionChangeRecorder {
     if (!history) {
       return;
     }
-    if (!history.pointCount) {
-      await this.appendPoint(history, null);
-    } else if ('messageEntryId' in source) {
+    if ('messageEntryId' in source) {
       await this.appendPoint(history, source);
+    } else if (!history.pointCount) {
+      await this.appendPoint(history, null);
     }
   }
 
@@ -621,8 +615,6 @@ export class SessionChangeRecorder {
   }
 
   private async appendPoint(history: WriterHistory, source: SubagentTurnSource | null): Promise<void> {
-    const obsMap = new Map<string, GitObservation>();
-    const countsMap = new Map<string, BranchCounts>();
     // Group checkouts by commonGitDir so independent repositories capture in
     // parallel while worktrees sharing a Git object store stay serialized.
     const groups = new Map<string, Array<Checkout>>();
@@ -634,41 +626,65 @@ export class SessionChangeRecorder {
       }
       group.push(checkout);
     }
-    await mapWithConcurrency([...groups.values()], 4, async (checkouts) => {
+    const captured = await mapWithConcurrency([...groups.values()], 4, async (checkouts) => {
+      const pairs: Array<readonly [string, AvailableObservation]> = [];
       for (const checkout of checkouts) {
-        const observation = await this.captureAndRetain(history.rootSessionId, checkout);
-        obsMap.set(checkout.id, observation);
-        const previous = history.latest?.branchCounts?.[checkout.id];
-        countsMap.set(
-          checkout.id,
-          previous !== undefined && previous !== null && isDeepStrictEqual(history.latest?.observations[checkout.id], observation)
-            ? previous
-            : await branchCounts(checkout, history.baseline ? history.baseline.observations[checkout.id] : observation, observation),
-        );
+        const observation = await this.captureObservation(checkout);
+        if (observation.kind === 'unavailable') {
+          return undefined;
+        }
+        pairs.push([checkout.id, observation]);
       }
+      return pairs;
     });
-    const observations: Record<string, GitObservation> = {};
-    const counts: Record<string, BranchCounts> = {};
-    for (const checkout of history.scope) {
-      observations[checkout.id] = obsMap.get(checkout.id) ?? { kind: 'unavailable' };
-      counts[checkout.id] = countsMap.get(checkout.id) ?? null;
+    if (captured.some((group) => group === undefined)) {
+      return;
     }
+    const observations = Object.fromEntries(captured.flatMap((group) => group ?? []));
+    if (isDeepStrictEqual(history.latest?.observations, observations)) {
+      return;
+    }
+    const timestamp = new Date().toISOString();
+    const retained = await mapWithConcurrency([...history.scope], 4, (checkout) => this.retainObservation(history.rootSessionId, checkout, observations[checkout.id]));
+    if (retained.some((success) => !success)) {
+      return;
+    }
+    const counts = await mapWithConcurrency([...history.scope], 4, async (checkout) => {
+      const observation = observations[checkout.id];
+      const previous = history.latest?.branchCounts?.[checkout.id];
+      return [
+        checkout.id,
+        previous !== undefined && previous !== null && isDeepStrictEqual(history.latest?.observations[checkout.id], observation)
+          ? previous
+          : await branchCounts(checkout, history.baseline ? history.baseline.observations[checkout.id] : observation, observation),
+      ] as const;
+    });
     await this.log.appendPoint(history.rootSessionId, history.id, {
       id: history.pointCount + 1,
-      timestamp: new Date().toISOString(),
+      timestamp,
       source,
       observations,
-      branchCounts: counts,
+      branchCounts: Object.fromEntries(counts),
     });
     this.publishChange(history.rootSessionId, history.id);
   }
 
-  private async captureAndRetain(rootSessionId: string, checkout: Checkout): Promise<GitObservation> {
+  private async captureObservation(checkout: Checkout): Promise<GitObservation> {
     return this.serialize(this.gitQueues, checkout.commonGitDir, async () => {
       try {
-        const observation = await (this.options.captureCheckout ?? captureCheckout)(checkout);
-        if (observation.kind === 'unavailable') {
-          return observation;
+        return await (this.options.captureCheckout ? this.options.captureCheckout(checkout) : this.captureCache.capture(checkout));
+      } catch (error) {
+        console.warn('[session-change-history] Checkout capture failed:', error);
+        return { kind: 'unavailable' };
+      }
+    });
+  }
+
+  private async retainObservation(rootSessionId: string, checkout: Checkout, observation: AvailableObservation): Promise<boolean> {
+    return this.serialize(this.gitQueues, checkout.commonGitDir, async () => {
+      try {
+        if (!(await storageMatches(checkout))) {
+          throw new Error('Git storage is unavailable');
         }
         const owner = await this.ensureRefOwner(rootSessionId, checkout);
         const prefix = refPrefix(rootSessionId);
@@ -679,10 +695,13 @@ export class SessionChangeRecorder {
           disableHooks: true,
           input: Buffer.from(`verify ${prefix}owner ${owner}\nupdate ${prefix}trees/${observation.tree} ${observation.tree}\n`),
         });
-        return observation;
+        return true;
       } catch (error) {
-        console.warn('[session-change-history] Checkout capture failed:', error);
-        return { kind: 'unavailable' };
+        if (!this.options.captureCheckout) {
+          this.captureCache.invalidate(checkout);
+        }
+        console.warn('[session-change-history] Checkout retention failed:', error);
+        return false;
       }
     });
   }

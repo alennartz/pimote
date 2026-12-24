@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runRecorderGit, runRecorderGitPreview } from '../git-process.js';
+import { HistoryLog } from './log.js';
 import { SessionChangeRecorder } from './recorder.js';
 
 vi.mock(import('../git-process.js'), async (importOriginal) => {
@@ -81,16 +82,15 @@ describe('recorded change review', () => {
     expect(reverse?.repositories[0]).toMatchObject({ kind: 'available', files: [{ path: 'file.txt', status: 'modified', added: 1, removed: 2 }] });
     const history = await review.getHistory('root', 'root');
     expect(history?.baselineId).toBe(1);
-    expect(history?.points.map((point) => point.deltas[checkoutId]?.kind)).toEqual([undefined, 'available', 'available', 'available']);
-    expect(history?.points[2].deltas[checkoutId]).toMatchObject({ summary: { files: 0 } });
-    expect(history?.points[3].deltas[checkoutId]).toMatchObject({ summary: { files: 1 } });
+    expect(history?.points.map((point) => point.deltas[checkoutId]?.kind)).toEqual([undefined, 'available', 'available']);
+    expect(history?.points[2].deltas[checkoutId]).toMatchObject({ summary: { files: 1 } });
     expect(history?.points[0].anchor).toBe('none');
     expect(history?.points[1].anchor).toBe('unresolved');
     expect(JSON.stringify(history)).not.toContain(repo);
 
     await writeFile(join(repo, 'file.txt'), 'later working tree\n');
     expect(await review.compare('root', 'root', 1, 2, [checkoutId])).toEqual(forward);
-    expect((await review.compare('root', 'root', 1, 4, [checkoutId]))?.repositories[0]).toMatchObject({ summary: { files: 0 } });
+    expect((await review.compare('root', 'root', 1, 3, [checkoutId]))?.repositories[0]).toMatchObject({ summary: { files: 0 } });
   }, 30_000);
 
   it('reports directional renames and binary files with safe on-demand patches', async () => {
@@ -266,7 +266,8 @@ describe('recorded change review', () => {
     const size = 10 * 1024 * 1024 + 1;
     await writeFile(join(repo, 'file.txt'), Buffer.alloc(size, 97));
     await capture(recorder, repo, 'omitted');
-    await capture(recorder, repo, 'stable');
+    await writeFile(join(repo, 'companion.txt'), 'captured text\n');
+    await capture(recorder, repo, 'companion');
     const later = new Date('2030-01-01T00:00:00.000Z');
     await utimes(join(repo, 'file.txt'), later, later);
     await capture(recorder, repo, 'metadata');
@@ -285,11 +286,11 @@ describe('recorded change review', () => {
     const reverse = await review.compare('root', 'root', 2, 1, [checkoutId]);
     expect(reverse?.repositories[0]).toMatchObject({ files: [{ status: 'modified', beforeSize: size, afterSize: 12 }] });
     const stable = await review.compare('root', 'root', 2, 3, [checkoutId]);
-    expect(stable?.repositories[0]).toMatchObject({ files: [], summary: { files: 0, unknownContents: true } });
+    expect(stable?.repositories[0]).toMatchObject({ files: [{ path: 'companion.txt', status: 'added' }], summary: { files: 1, unknownContents: true } });
     const metadata = await review.compare('root', 'root', 3, 4, [checkoutId]);
     expect(metadata?.repositories[0]).toMatchObject({ files: [{ status: 'modified', content: 'omitted', beforeSize: size, afterSize: size, added: null, removed: null }] });
     const history = await review.getHistory('root', 'root');
-    expect(history?.points[2].deltas[checkoutId]).toMatchObject({ summary: { files: 0, unknownContents: true } });
+    expect(history?.points[2].deltas[checkoutId]).toMatchObject({ summary: { files: 1, unknownContents: true } });
     expect(history?.points[3].deltas[checkoutId]).toMatchObject({ summary: { files: 1 } });
   }, 30_000);
 
@@ -310,22 +311,23 @@ describe('recorded change review', () => {
     expect(await review.getPatch('root', 'root', 3, 2, checkoutId, key)).toEqual({ kind: 'omitted' });
   }, 30_000);
 
-  it('keeps unavailable endpoints and gaps distinct from complete adjacent summaries', async () => {
+  it('reads a previously persisted failed capture as an unavailable endpoint and gap', async () => {
     const { repo, recorder, checkoutId } = await fixture();
     await writeFile(join(repo, 'file.txt'), 'first\n');
     await capture(recorder, repo, 'first');
-    await rename(join(repo, '.git'), join(repo, '.git-away'));
-    try {
-      await capture(recorder, repo, 'gap');
-    } finally {
-      await rename(join(repo, '.git-away'), join(repo, '.git'));
-    }
+    await new HistoryLog(join(tempDir, 'state')).appendPoint('root', 'root', {
+      id: 3,
+      timestamp: '2026-01-01T00:00:00.000Z',
+      source: { sessionId: 'root', messageEntryId: 'gap' },
+      observations: { [checkoutId]: { kind: 'unavailable' } },
+    });
     await writeFile(join(repo, 'file.txt'), 'second\n');
     await capture(recorder, repo, 'second');
 
     const { ChangeHistoryReview } = await import('./review.js');
     const review = new ChangeHistoryReview(recorder);
     const history = await review.getHistory('root', 'root');
+    expect(history?.points.map((point) => point.availability[checkoutId])).toEqual(['available', 'available', 'unavailable', 'available']);
     expect(history?.points[2].deltas[checkoutId]).toEqual({ kind: 'unavailable', checkoutId });
     expect(history?.points[3].deltas[checkoutId]).toMatchObject({ kind: 'available', incomplete: true, summary: { files: 1 } });
     expect(history?.points[3].deltas[checkoutId]).not.toHaveProperty('files');
@@ -438,7 +440,8 @@ describe('recorded change review', () => {
     const { repo, recorder, checkoutId } = await fixture();
     await writeFile(join(repo, 'another.txt'), 'changed file\n');
     await capture(recorder, repo, 'edit');
-    await capture(recorder, repo, 'unchanged');
+    await writeFile(join(repo, 'another.txt'), 'changed again\n');
+    await capture(recorder, repo, 'another-edit');
     const { ChangeHistoryReview } = await import('./review.js');
     const review = new ChangeHistoryReview(recorder);
     await review.getHistory('root', 'root');

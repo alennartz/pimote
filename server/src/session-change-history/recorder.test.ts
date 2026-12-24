@@ -173,6 +173,8 @@ describe('session change recorder', () => {
     const first = recorder();
     await first.ensureChildBaseline('owner', { sessionId: 'child', cwd: outside, sessionFile: childFile }, rootContext);
     const endSource = { sessionId: 'child', messageEntryId: 'child-entry', turnEndEntryId: 'turn-leaf' };
+    await writeFile(join(root, 'file.txt'), 'root edit\n');
+    await writeFile(join(outside, 'file.txt'), 'child edit\n');
     await recorder().capture('owner', endSource, rootContext);
 
     const restarted = recorder();
@@ -183,6 +185,7 @@ describe('session change recorder', () => {
       expect(history.points[1].source).toMatchObject({ sessionId: 'child', sessionFile: childFile, messageEntryId: 'child-entry', turnEndEntryId: 'turn-leaf' });
       expect(await readChangeTranscript(history, 2, {})).toMatchObject({ kind: 'available', sessionId: 'child', entryId: 'child-entry' });
     }
+    await writeFile(join(root, 'file.txt'), 'later root edit\n');
     await restarted.capture('owner', { sessionId: 'other-child', messageEntryId: 'missing' }, rootContext);
     expect((await restarted.read('owner'))!.points.at(-1)!.source).not.toHaveProperty('sessionFile');
   }, 30_000);
@@ -225,6 +228,8 @@ describe('session change recorder', () => {
     await writeFile(join(repo, 'file.txt'), 'first edit\n');
     const rootTurn = { sessionId: 'root-one', messageEntryId: 'entry-1', turnEndEntryId: 'root-leaf' };
     await first.capture('root-one', rootTurn, { cwd: repo, sessionFilePath: sessionFile });
+    await first.capture('root-one', { sessionId: 'root-one', messageEntryId: 'unchanged' }, { cwd: repo, sessionFilePath: sessionFile });
+    await writeFile(join(repo, 'file.txt'), 'child edit\n');
     await first.capture('root-one', { sessionId: 'child', messageEntryId: 'entry-2', childPath: ['nested'] }, { cwd: repo, sessionFilePath: sessionFile });
     expect(baselineSnapshot!.points).toHaveLength(1);
     await writeFile(join(repo, 'file.txt'), 'later working tree\n');
@@ -242,9 +247,9 @@ describe('session change recorder', () => {
     expect(observations.every((observation) => observation.kind === 'available')).toBe(true);
     const trees = observations.map((observation) => (observation.kind === 'available' ? observation.tree : ''));
     expect(trees[0]).not.toBe(trees[1]);
-    expect(trees[1]).toBe(trees[2]);
     expect(await git(repo, ['show', `${trees[0]}:file.txt`])).toBe('dirty baseline\n');
     expect(await git(repo, ['show', `${trees[1]}:file.txt`])).toBe('first edit\n');
+    expect(await git(repo, ['show', `${trees[2]}:file.txt`])).toBe('child edit\n');
     const refs = (await git(repo, ['for-each-ref', '--format=%(objectname)', refPrefix('root-one')])).trim().split('\n');
     expect(new Set(refs)).toEqual(new Set(trees));
     expect(await readFile(join(repo, '.git', 'index'))).toEqual(indexBefore);
@@ -392,6 +397,8 @@ describe('session change recorder', () => {
       releaseGate.resolve();
       await Promise.all(queued);
     }
+    await writeFile(join(member, 'file.txt'), 'pending hub member edit\n');
+    await writeFile(join(outside, 'file.txt'), 'outside advances independently\n');
     const rootStorage = join(root, '.git');
     const suspendedRootStorage = join(root, '.git-suspended');
     await rename(rootStorage, suspendedRootStorage);
@@ -407,6 +414,7 @@ describe('session change recorder', () => {
     } finally {
       await rename(missingOutside, outside);
     }
+    await service.capture('owner', { sessionId: 'child-a', messageEntryId: 'recovered', cwd: alias }, context);
 
     const restarted = recorder();
     const summaries = await restarted.listHistories('owner');
@@ -421,13 +429,9 @@ describe('session change recorder', () => {
     const outsideHistory = await restarted.read('owner', childA!.historyId);
     expect(rootHistory?.scope).toHaveLength(3);
     expect(rootHistory?.scope.map((checkout) => checkout.id)).not.toContain(childA!.checkoutId);
-    const anchors = [null, 'a-end', 'b-end', 'queued-a', 'queued-b', 'root-unavailable', 'outside-unavailable'];
-    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual(anchors);
-    expect(outsideHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual(anchors);
-    expect(rootHistory!.points[5].observations[rootHistory!.scope[0].id].kind).toBe('unavailable');
-    expect(outsideHistory!.points[5].observations[childA!.checkoutId].kind).toBe('available');
-    expect(rootHistory!.points[6].observations[rootHistory!.scope[0].id].kind).toBe('available');
-    expect(outsideHistory!.points[6].observations[childA!.checkoutId].kind).toBe('unavailable');
+    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'a-end', 'recovered']);
+    expect(rootHistory?.points.every((point) => Object.values(point.observations).every((entry) => entry.kind === 'available'))).toBe(true);
+    expect(outsideHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'a-end', 'root-unavailable']);
     expect(outsideHistory?.points[0]).toEqual(baseline!.points[0]);
   }, 30_000);
 
@@ -461,13 +465,16 @@ describe('session change recorder', () => {
     const outsideRoute = await service.resolveChildHistory('non-git', 'outside-child');
     expect(outsideRoute?.historyId).not.toBe('root');
     registry.fail = true;
+    await writeFile(join(outside, 'file.txt'), 'outside changed\n');
     await service.capture('non-git', { sessionId: 'outside-child', messageEntryId: 'after-failure', cwd: outside }, { cwd: plain });
     expect((await service.read('non-git', outsideRoute!.historyId))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'after-failure']);
     expect(await service.read('non-git')).toBeUndefined();
 
     registry.fail = false;
+    await writeFile(join(root, 'file.txt'), 'root changed\n');
     await service.capture('owner', { sessionId: 'unknown-cwd', messageEntryId: 'root-only' }, { cwd: root });
     await service.ensureChildBaseline('owner', { sessionId: 'plain-child', cwd: plain }, { cwd: root });
+    await writeFile(join(root, 'file.txt'), 'root changed again\n');
     await service.capture('owner', { sessionId: 'plain-child', cwd: plain, messageEntryId: 'plain-end' }, { cwd: root });
     expect((await service.listHistories('owner')).map((item) => item.id)).toEqual(['root']);
     expect(await service.resolveChildHistory('owner', 'plain-child')).toBeUndefined();
@@ -476,7 +483,7 @@ describe('session change recorder', () => {
     const endOnlyFile = await rootRecord(plain, 'end-only', join(tempDir, 'agent'));
     await service.capture('end-only', { sessionId: 'child-at-end', messageEntryId: 'first-end', cwd: outside }, { cwd: plain, sessionFilePath: endOnlyFile });
     const endOnlyRoute = await service.resolveChildHistory('end-only', 'child-at-end');
-    expect((await service.read('end-only', endOnlyRoute!.historyId))?.points.map((point) => point.source)).toEqual([null]);
+    expect((await service.read('end-only', endOnlyRoute!.historyId))?.points.map((point) => point.source?.messageEntryId)).toEqual(['first-end']);
     expect(await service.read('end-only')).toBeUndefined();
     await rm(endOnlyFile);
     await service.cleanupOrphans();
@@ -485,7 +492,7 @@ describe('session change recorder', () => {
     expect(await service.read('non-git', outsideRoute!.historyId)).toBeDefined();
     await initRepo(plain);
     await service.capture('non-git', { sessionId: 'non-git', messageEntryId: 'root-first' }, { cwd: plain });
-    expect((await service.read('non-git'))?.points.map((point) => point.source)).toEqual([null]);
+    expect((await service.read('non-git'))?.points.map((point) => point.source?.messageEntryId)).toEqual(['root-first']);
     expect((await service.listHistories('non-git')).map((item) => item.id).sort()).toEqual(['root', outsideRoute!.historyId].sort());
   }, 30_000);
 
@@ -537,7 +544,7 @@ describe('session change recorder', () => {
     expect(await git(newCheckout, ['for-each-ref', '--format=%(refname)', refPrefix('survivor')])).not.toBe('');
   }, 30_000);
 
-  it('records a child-first baseline and preserves unavailable observations', async () => {
+  it('anchors a child-first capture and does not replace good history with a failed attempt', async () => {
     const repo = join(tempDir, 'repo');
     const plain = join(tempDir, 'plain');
     await initRepo(repo);
@@ -546,10 +553,14 @@ describe('session change recorder', () => {
     const service = recorder();
     await service.capture('child-first', { sessionId: 'child', messageEntryId: 'child-entry' }, { cwd: repo, sessionFilePath: sessionFile });
     const childFirstHistory = await service.read('child-first');
-    expect(childFirstHistory?.points.map((point) => point.source)).toEqual([null]);
+    expect(childFirstHistory?.points.map((point) => point.source?.messageEntryId)).toEqual(['child-entry']);
     await service.ensureBaseline('child-first', repo, sessionFile);
     await writeFile(join(repo, 'file.txt'), 'after child\n');
     await service.capture('child-first', { sessionId: 'child-first', messageEntryId: 'root-entry' }, { cwd: repo, sessionFilePath: sessionFile });
+    const beforeFailure = await service.read('child-first');
+    const preview = await service.branchPreview('child-first');
+    const changed = vi.fn();
+    service.onChange(changed);
     const missingRepo = join(tempDir, 'repo-missing');
     await rename(repo, missingRepo);
     try {
@@ -559,14 +570,71 @@ describe('session change recorder', () => {
     }
     await service.ensureBaseline('not-git', plain);
 
-    const history = await service.read('child-first');
-    expect(history).toBeDefined();
-    expect(history!.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'root-entry', 'missing-entry']);
-    const id = history!.scope[0].id;
-    expect(history!.points[0].observations[id].kind).toBe('available');
-    expect(history!.points[1].observations[id].kind).toBe('available');
-    expect(history!.points[2].observations[id]).toEqual({ kind: 'unavailable' });
+    await service.capture('child-first', { sessionId: 'child-first', messageEntryId: 'unchanged' }, { cwd: repo });
+    expect(await service.read('child-first')).toEqual(beforeFailure);
+    expect(await service.branchPreview('child-first')).toEqual(preview);
+    expect(changed).not.toHaveBeenCalled();
+    await writeFile(join(repo, 'file.txt'), 'after recovery\n');
+    await service.capture('child-first', { sessionId: 'child-first', messageEntryId: 'recovered' }, { cwd: repo });
+    expect((await service.read('child-first'))?.points.map((point) => [point.id, point.source?.messageEntryId])).toEqual([
+      [1, 'child-entry'],
+      [2, 'root-entry'],
+      [3, 'recovered'],
+    ]);
+    expect(changed).toHaveBeenCalledExactlyOnceWith('child-first', 'root');
     expect(await service.read('not-git')).toBeUndefined();
+  }, 30_000);
+
+  it('retries an empty root and child timeline at the existing start boundaries', async () => {
+    const root = join(tempDir, 'root');
+    const outside = join(tempDir, 'outside');
+    await initRepo(root);
+    await initRepo(outside);
+    let unavailable = true;
+    const capture = vi.fn(async (checkout: Checkout) => (unavailable ? ({ kind: 'unavailable' } as const) : captureCheckout(checkout)));
+    const service = new SessionChangeRecorder({ stateDir: join(tempDir, 'state'), workspaces, sessionRecords: { listSessionRecords: async () => [] }, captureCheckout: capture });
+    const child = { sessionId: 'child', cwd: outside };
+    await service.ensureChildBaseline('owner', child, { cwd: root });
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(await service.listHistories('owner')).toEqual([]);
+    expect(await service.branchPreview('owner')).toBeNull();
+    expect(await service.branchPreview('owner', 'child')).toBeNull();
+
+    unavailable = false;
+    await service.ensureBaseline('owner', root);
+    await service.ensureChildBaseline('owner', child, { cwd: root });
+    expect(capture).toHaveBeenCalledTimes(4);
+    const target = await service.resolveChildHistory('owner', child.sessionId);
+    expect(target).toBeDefined();
+    await writeFile(join(root, 'file.txt'), 'root changed after recovery\n');
+    await writeFile(join(outside, 'file.txt'), 'child changed after recovery\n');
+    await service.capture('owner', { ...child, messageEntryId: 'after-recovery' }, { cwd: root });
+    for (const historyId of ['root', target!.historyId]) {
+      const history = await recorder().read('owner', historyId);
+      expect(history?.points.map((point) => [point.id, point.source?.messageEntryId ?? null])).toEqual([
+        [1, null],
+        [2, 'after-recovery'],
+      ]);
+    }
+  }, 30_000);
+
+  it('records an omitted-file metadata change even when the retained tree is unchanged', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const path = join(repo, 'large.txt');
+    const size = 10 * 1024 * 1024 + 1;
+    await writeFile(path, Buffer.alloc(size));
+    const service = recorder();
+    await service.ensureBaseline('owner', repo);
+    await appendFile(path, '\n');
+    await service.capture('owner', { sessionId: 'owner', messageEntryId: 'omitted-changed' }, { cwd: repo });
+    await service.capture('owner', { sessionId: 'owner', messageEntryId: 'unchanged' }, { cwd: repo });
+    const history = (await service.read('owner'))!;
+    const checkoutId = history.scope[0].id;
+    expect(history.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'omitted-changed']);
+    const [before, after] = history.points.map((point) => point.observations[checkoutId]);
+    expect(before).toMatchObject({ kind: 'available', omitted: [{ path: 'large.txt', size }] });
+    expect(after).toMatchObject({ ...before, omitted: [{ path: 'large.txt', size: size + 1 }] });
   }, 30_000);
 
   it('orders root requests and serializes linked checkouts without blocking another repository', async () => {
@@ -584,10 +652,14 @@ describe('session change recorder', () => {
       workspaces,
       sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
       captureCheckout: async (checkout: Checkout) => {
-        if (gates.enabled && checkout.checkoutPath === repo && !gates.held) {
-          gates.held = true;
-          started.resolve();
-          await release.promise;
+        if (gates.enabled && checkout.checkoutPath === repo) {
+          if (!gates.held) {
+            gates.held = true;
+            started.resolve();
+            await release.promise;
+          } else {
+            await writeFile(join(repo, 'file.txt'), 'second queued edit\n');
+          }
         }
         if (gates.enabled && checkout.checkoutPath === linked) {
           gates.linkedEntered = true;
@@ -602,6 +674,9 @@ describe('session change recorder', () => {
     ]) {
       await service.ensureBaseline(id, cwd);
     }
+    await writeFile(join(repo, 'file.txt'), 'first queued edit\n');
+    await writeFile(join(linked, 'file.txt'), 'linked edit\n');
+    await writeFile(join(independent, 'file.txt'), 'independent edit\n');
     gates.enabled = true;
     const first = service.capture('a', { sessionId: 'a', messageEntryId: 'first' }, { cwd: repo });
     const requests: Array<Promise<void>> = [first];
@@ -883,6 +958,7 @@ describe('session change recorder', () => {
       return result;
     });
     try {
+      await writeFile(join(repo, 'file.txt'), 'new for all roots\n');
       for (const id of roots) {
         await service.capture(id, { sessionId: id, messageEntryId: 'turn' }, { cwd: repo });
       }
@@ -967,7 +1043,7 @@ describe('session change recorder', () => {
     expect(await git(repo, ['show', `${secondTree.tree}:file.txt`])).toBe('second private tree\n');
     const restarted = recorder();
     await restarted.capture(second, { sessionId: second, messageEntryId: 'after-gc' }, { cwd: repo });
-    expect((await restarted.read(second))?.points.at(-1)?.source?.messageEntryId).toBe('after-gc');
+    expect(await restarted.read(second)).toEqual(secondHistory);
     await restarted.delete(second);
     expect(await restarted.read(second)).toBeUndefined();
     expect(await git(repo, ['for-each-ref', '--format=%(refname)', refPrefix(second)])).toBe('');
@@ -1082,7 +1158,7 @@ describe('session change recorder', () => {
 
     await writeFile(join(repo, 'file.txt'), 'unretained turn\n');
     await service.capture('owner', { sessionId: 'owner', messageEntryId: 'turn' }, { cwd: repo });
-    expect((await service.read('owner'))?.points[1].observations[original.scope[0].id].kind).toBe('unavailable');
+    expect(await service.read('owner')).toEqual(original);
     await service.delete('owner');
     expect((await service.read('owner'))?.rootSessionId).toBe('owner');
     await git(repo, ['reflog', 'expire', '--expire=now', '--all']);
@@ -1143,7 +1219,7 @@ describe('session change recorder', () => {
 
     await writeFile(join(repo, 'file.txt'), 'new victim capture\n');
     await service.capture('victim', { sessionId: 'victim', messageEntryId: 'turn' }, { cwd: repo });
-    expect((await service.read('victim'))?.points.at(-1)?.observations[victim.scope[0].id].kind).toBe('unavailable');
+    expect(await service.read('victim')).toEqual(victim);
     expect(await git(repo, ['for-each-ref', '--format=%(refname)', refPrefix('survivor')])).toBe(before);
   }, 30_000);
 
@@ -1164,9 +1240,6 @@ describe('session change recorder', () => {
     await git(repo, ['update-ref', '-d', victimRef]);
     await git(repo, ['symbolic-ref', victimRef, survivorRef]);
 
-    await service.capture('victim', { sessionId: 'victim', messageEntryId: 'turn' }, { cwd: repo });
-    expect((await service.read('victim'))?.points.at(-1)?.observations[survivor.scope[0].id].kind).toBe('unavailable');
-    expect((await git(repo, ['rev-parse', survivorRef])).trim()).toBe(observation.tree);
     await service.delete('victim');
     expect((await service.read('victim'))?.rootSessionId).toBe('victim');
     expect((await git(repo, ['rev-parse', survivorRef])).trim()).toBe(observation.tree);
@@ -1201,8 +1274,10 @@ describe('session change recorder', () => {
     await git(repo, ['update-ref', '-d', victimOwner]);
     await git(repo, ['symbolic-ref', victimOwner, survivorOwner]);
 
+    const victim = await service.read('victim');
+    await writeFile(join(repo, 'file.txt'), 'must not retain\n');
     await service.capture('victim', { sessionId: 'victim', messageEntryId: 'turn' }, { cwd: repo });
-    expect((await service.read('victim'))?.points.at(-1)?.observations[survivor.scope[0].id].kind).toBe('unavailable');
+    expect(await service.read('victim')).toEqual(victim);
     expect((await git(repo, ['rev-parse', survivorOwner])).trim()).toBe(victimOid);
     await service.delete('victim');
     expect((await service.read('victim'))?.rootSessionId).toBe('victim');
@@ -1486,6 +1561,7 @@ describe('session change recorder', () => {
     };
     await writeFile(join(dir, `${id}.jsonl`), `${JSON.stringify(scope)}\n${JSON.stringify(point)}\n`);
     const service = recorder();
+    await writeFile(join(secondRepo, 'file.txt'), 'new retained tree\n');
     await service.capture(id, { sessionId: id, messageEntryId: 'turn' }, { cwd: firstRepo });
     expect(await git(secondRepo, ['for-each-ref', '--format=%(refname)', refPrefix(id)])).not.toBe('');
 
