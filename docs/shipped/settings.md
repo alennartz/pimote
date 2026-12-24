@@ -5,6 +5,7 @@ Open **Settings** and choose a page. On a phone, use Back or tap **‹ Settings*
 - **User** changes your profile and session preferences. Preview [themes](themes.md) under **User → Appearance**.
 - **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
 - **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.
+- **Browser diagnostics** shows the last error the web app caught while loading or rendering a page. If you see **500 Internal Error**, go Back, then open this page to copy the error report. Reports stay in this browser unless you share them. Review the details before sharing, or choose **Clear report** to remove it.
 
 Choose a model or type an ID if it isn’t listed. The reset arrow removes an explicit value so the default applies again. **Edit advanced settings in JSON** opens the original files for values such as per-model overrides or packages with resource filters. The form and JSON editors share the same drafts.
 

@@ -9,6 +9,7 @@
   import { Button } from '#lib/components/ui/button/index.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import BookText from '@lucide/svelte/icons/book-text';
+  import Bug from '@lucide/svelte/icons/bug';
   import Check from '@lucide/svelte/icons/check';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import FileText from '@lucide/svelte/icons/file-text';
@@ -20,6 +21,7 @@
   import UserRound from '@lucide/svelte/icons/user-round';
   import SettingsNavigation, { type Pane, type PaneGroup } from '#lib/settings/SettingsNavigation.svelte';
   import FederationSettings from '#lib/settings/FederationSettings.svelte';
+  import BrowserDiagnostics from '#lib/settings/BrowserDiagnostics.svelte';
   import SettingsForm from '#lib/settings/SettingsForm.svelte';
   import SettingsSource from '#lib/settings/SettingsSource.svelte';
   import { configurationDocuments, matchesConfiguration } from '#lib/settings/document.js';
@@ -71,6 +73,7 @@
         theme: themeStore?.activeTheme,
         dirty: userDirty || themeStore?.isPreviewing,
       },
+      { key: 'browser-diagnostics', label: 'Browser diagnostics', subtitle: 'Latest web app error', keywords: '500 crash report troubleshoot', icon: Bug },
     ];
     const server: Pane[] = [];
     const extra: Pane[] = [];
@@ -113,7 +116,7 @@
 
   const active = $derived(store.files.find((file) => file.path === store.activePath));
   const key = $derived(index ? null : active && isConfigurationFile(active) ? 'configuration' : (store.activePath ?? store.activeBuiltInTab));
-  const readOnly = $derived(key === 'apps' || key === 'integrations' || key === 'federation');
+  const readOnly = $derived(key === 'apps' || key === 'integrations' || key === 'federation' || key === 'browser-diagnostics');
   const current = $derived(groups.flatMap((group) => group.panes).find((pane) => pane.key === key));
   const files = $derived(key === 'configuration' ? store.configurationFiles : !index && active ? [active] : []);
   const documents = $derived(key === 'configuration' ? configurationDocuments(store.configurationFiles) : []);
@@ -132,7 +135,7 @@
     saved = false;
     const next = pane.key;
     if (next === 'configuration') void store.select(store.configurationFiles[0].path);
-    else if (next === 'user' || next === 'integrations' || next === 'apps' || next === 'federation') store.selectBuiltInTab(next);
+    else if (next === 'user' || next === 'integrations' || next === 'apps' || next === 'federation' || next === 'browser-diagnostics') store.selectBuiltInTab(next);
     else void store.select(next);
   }
 
@@ -269,6 +272,8 @@
           <IntegrationsSettings dirty={store.hasDirtyDrafts() || userDirty} onopen={() => store.close()} />
         {:else if key === 'federation'}
           <FederationSettings />
+        {:else if key === 'browser-diagnostics'}
+          <BrowserDiagnostics />
         {:else if key === 'apps'}
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6"><AppsSection /></div>
         {:else if files.length && files.every((file) => file.loaded)}
