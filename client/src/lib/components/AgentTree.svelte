@@ -8,18 +8,16 @@
   import { getContextTone, getSessionDisplayName } from '#lib/session-summary.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
+  import { groupStatus } from './rotation-view.js';
   import { ContextMenu } from 'bits-ui';
   import {
-    Activity,
     Check,
     ChevronDown,
     ChevronRight,
     ChevronsDownUp,
     ChevronsUpDown,
     CircleAlert,
-    CircleDashed,
     CircleOff,
-    Clock3,
     Copy,
     Folder,
     Hand,
@@ -57,11 +55,11 @@
       : [],
   );
   const states = {
-    running: ['Running', Activity],
-    waiting: ['Waiting', Clock3],
-    idle: ['Idle', CircleDashed],
-    errored: ['Error', CircleAlert],
-    dead: ['Unavailable', CircleOff],
+    running: { ...groupStatus.working, title: 'Running' },
+    waiting: groupStatus.waiting,
+    idle: { ...groupStatus.done, title: 'Idle' },
+    errored: { title: 'Error', icon: CircleAlert, color: 'text-(--error-foreground)' },
+    dead: { title: 'Unavailable', icon: CircleOff, color: 'text-(--error-foreground)' },
   } as const;
 
   $effect(() => {
@@ -182,7 +180,7 @@
   {@const id = paneId + '-' + path}
   {@const current = viewing && selectedPath?.join('/') === path}
   {@const collapsed = children.length > 0 && folded.has(path)}
-  {@const [label, Icon] = states[node.state]}
+  {@const status = states[node.state]}
   {@const parent = node.path.length > 1 ? sessionRegistry.getSubagentNode(rootSessionId, node.path.slice(0, -1)) : undefined}
   {@const model = rootSession?.model}
   {@const differentModel = node.model && (parent ? node.model !== parent.model : ![model?.name, model?.id, model && model.provider + '/' + model.id].includes(node.model))}
@@ -210,7 +208,7 @@
           onclick={() => void openChat(node.path)}
         >
           <span class="line" {id}>
-            <span class="status" data-state={node.state} title={label}><Icon /><span class="sr-only">{label}</span></span>
+            <span class="status {status.color}" title={status.title}><status.icon /><span class="sr-only">{status.title}</span></span>
             <span class="name truncate" title={node.persona ? node.persona + ': ' + path : path}>
               {#if node.personaIcon}{node.personaIcon}
               {/if}{node.path.at(-1)}
@@ -436,16 +434,9 @@
   .held {
     flex: none;
   }
-  .status[data-state='running'] {
-    color: var(--status-streaming);
-  }
-  .status[data-state='waiting'] {
-    color: var(--link);
-  }
   .held {
     color: var(--status-reconnecting);
   }
-  .status[data-state='idle'],
   .context,
   .meta {
     color: var(--muted-foreground);
@@ -454,8 +445,6 @@
     color: var(--status-reconnecting);
   }
   .context[data-tone='critical'],
-  .status[data-state='dead'],
-  .status[data-state='errored'],
   .stop,
   .toolbar .stop {
     color: var(--error-foreground);

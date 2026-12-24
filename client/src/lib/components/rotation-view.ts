@@ -1,3 +1,8 @@
+import CircleCheck from '@lucide/svelte/icons/circle-check';
+import Clock from '@lucide/svelte/icons/clock';
+import FilePen from '@lucide/svelte/icons/file-pen';
+import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
 import { readable } from 'svelte/store';
 import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
 import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
@@ -17,6 +22,14 @@ export const groupColor: Record<Group, string> = {
   parked: 'text-muted-foreground',
   draft: 'text-muted-foreground',
 };
+export const groupStatus = {
+  waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
+  done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
+  working: { title: 'Working', icon: LoaderCircle, color: groupColor.working },
+  parked: { title: 'Parked', icon: Clock, color: groupColor.parked },
+  draft: { title: 'Drafts', icon: FilePen, color: groupColor.draft },
+};
+
 export type Panel = { kind: 'queue' | 'done' } | { kind: 'park' | 'actions'; id: string; anchor?: MenuAnchor };
 export interface Entry {
   id: string;
