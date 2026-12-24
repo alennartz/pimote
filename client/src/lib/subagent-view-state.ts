@@ -17,6 +17,14 @@ export function resultHeld(node: Node): boolean {
   return node.held && node.heldSettlement !== undefined;
 }
 
+export function cwdOverride(cwd: string | undefined, parentCwd: string | undefined): string | undefined {
+  if (!cwd || cwd === parentCwd) {
+    return undefined;
+  }
+  const prefix = parentCwd && (parentCwd.endsWith('/') ? parentCwd : `${parentCwd}/`);
+  return prefix && cwd.startsWith(prefix) ? cwd.slice(prefix.length) || undefined : cwd;
+}
+
 export function agentTree(nodes: ReadonlyArray<Node>): Array<AgentBranch> {
   const branches = new Map<string, AgentBranch>();
   for (const node of nodes) {

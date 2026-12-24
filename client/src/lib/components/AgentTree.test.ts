@@ -199,10 +199,31 @@ describe('AgentTree hierarchy navigation', () => {
     expect(worker.textContent).toContain('$0.04');
     expect(worker.textContent).toContain('31%');
     const scout = target.querySelector('[data-node="worker/scout"]')!;
-    expect(scout.textContent).toContain('/workspace/scout');
+    expect(scout.querySelector('[title="/workspace/scout"]')?.textContent).toBe('scout');
     expect(scout.textContent).toContain('model');
     expect(scout.textContent).not.toContain('other/');
     expect(scout.textContent).toContain('Held');
+  });
+
+  it('shows hub shortcuts and nested directories relative to the spawning agent, leaving outside paths absolute', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      rootCwd: '/workspace',
+      nodes: [
+        { ...node(['worker']), cwd: '/workspace/member-link' },
+        { ...node(['worker', 'scout']), cwd: '/workspace/member-link/packages/client' },
+        { ...node(['worker', 'reviewer']), cwd: '/workspace/member-link-other' },
+      ],
+    });
+    const target = render();
+    await tick();
+
+    expect(target.querySelector('[title="/workspace/member-link"]')?.textContent).toBe('member-link');
+    expect(target.querySelector('[title="/workspace/member-link/packages/client"]')?.textContent).toBe('packages/client');
+    expect(target.querySelector('[title="/workspace/member-link-other"]')?.textContent).toBe('/workspace/member-link-other');
   });
 
   it('preserves descendant folds until Expand all is used', async () => {

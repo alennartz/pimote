@@ -3,7 +3,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import type { AgentPath, SubagentNodeSnapshot as Agent } from '@pimote/shared';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { agentTree, foldedSummary, failed, isWorking, type AgentBranch } from '#lib/subagent-view-state.js';
+  import { agentTree, cwdOverride, foldedSummary, failed, isWorking, type AgentBranch } from '#lib/subagent-view-state.js';
   import { openAgentChat } from '#lib/open-agent-chat.js';
   import { getContextTone, getSessionDisplayName } from '#lib/session-summary.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -184,7 +184,7 @@
   {@const parent = node.path.length > 1 ? sessionRegistry.getSubagentNode(rootSessionId, node.path.slice(0, -1)) : undefined}
   {@const model = rootSession?.model}
   {@const differentModel = node.model && (parent ? node.model !== parent.model : ![model?.name, model?.id, model && model.provider + '/' + model.id].includes(node.model))}
-  {@const cwd = node.cwd !== (parent ? parent.cwd : rootState?.rootCwd) ? node.cwd : undefined}
+  {@const cwd = cwdOverride(node.cwd, parent ? parent.cwd : rootState?.rootCwd)}
   <ContextMenu.Root open={openMenuKey === path} onOpenChange={(open) => setMenuOpen(path, open)}>
     <ContextMenu.Trigger class="block">
       <div class="row" class:current data-node={path}>
@@ -226,7 +226,7 @@
               {/if}
               {#if cwd}
                 {#if differentModel}<span aria-hidden="true">·</span>{/if}
-                <span class="directory" title={cwd}><Folder /><bdi dir="rtl" class="truncate"><bdi dir="ltr">{cwd}</bdi></bdi></span>
+                <span class="directory" title={node.cwd}><Folder /><bdi dir="rtl" class="truncate"><bdi dir="ltr">{cwd}</bdi></bdi></span>
               {/if}
             </span>
           {/if}
