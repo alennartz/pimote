@@ -26,7 +26,7 @@ internal fun ComponentActivity.trustedBrowser(): String? {
 }
 
 /** Check the origin on the same browser session that will open the page. */
-internal suspend fun ComponentActivity.openVerified(url: Uri): Boolean {
+internal suspend fun ComponentActivity.openVerified(url: Uri, files: List<Uri> = emptyList()): Boolean {
     if (url.scheme != "https" || url.host.isNullOrEmpty() || url.userInfo != null) return false
     val origin = url.buildUpon().path(null).clearQuery().fragment(null).build()
     val provider = trustedBrowser() ?: return false
@@ -36,7 +36,9 @@ internal suspend fun ComponentActivity.openVerified(url: Uri): Boolean {
         try {
             val session = withTimeoutOrNull(10_000) { connection.verified.await() } ?: return false
             lifecycle.withResumed {
-                TrustedWebActivityIntentBuilder(url).build(session).launchTrustedWebActivity(this)
+                val builder = TrustedWebActivityIntentBuilder(url)
+                if (files.isNotEmpty()) builder.shareFiles(origin, files)
+                builder.build(session).launchTrustedWebActivity(this)
             }
             return true
         } finally {
