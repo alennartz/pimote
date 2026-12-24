@@ -106,12 +106,8 @@
     });
 
     return () => {
-      if (!ended) {
-        smd.parser_end(parser);
-      }
       cleanup?.();
-      // Cancel the renderer's pending highlight timer so it can't fire into the
-      // detached container after teardown.
+      // Flushing the parser can mount new components. On teardown only dispose what was already rendered.
       renderer.dispose();
       // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM; cleanup is intentional
       container.innerHTML = '';

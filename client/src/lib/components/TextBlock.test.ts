@@ -213,6 +213,17 @@ describe('TextBlock', () => {
     expect(target.textContent).toBe('Replacement');
   });
 
+  it('removes a streaming transcript with an unfinished code fence without rendering it during cleanup', async () => {
+    const { target } = render('Before\n\n```text', true);
+    expect(target.textContent).toContain('Before');
+    expect(target.querySelector('[aria-label="Code block"]')).toBeNull();
+
+    const mounted = component!;
+    component = undefined;
+    await unmount(mounted);
+    expect(target.childElementCount).toBe(0);
+  });
+
   it('renders replacement text delivered with the end of a stream', () => {
     const { target, text, streaming } = render('First ', true);
     expect(target.textContent).toContain('First');
