@@ -10,6 +10,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\Pimote\bin\launcher.exe
+SetupIconFile=pimote.ico
 WizardStyle=modern
 Compression=lzma2/fast
 SolidCompression=yes

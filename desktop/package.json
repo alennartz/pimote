@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "electrobun prepare && tsc --noEmit",
+    "prebuild": "node mac-icons.mjs",
     "build": "electrobun build --env=stable && node package.mjs",
     "smoke": "bun test update.test.mjs && node --test package.test.mjs installer.test.mjs"
   },

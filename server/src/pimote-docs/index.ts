@@ -105,6 +105,8 @@ export function registerManagerDocs(pi: ExtensionAPI): void {
     guidance.push(
       'Existing npm updates are supported. Only during relevant Pimote maintenance, offer optional migration to the portable distribution. Check memory.md first; record a decline there and do not ask again unless the user brings it up.',
     );
+  } else if (install.distribution === 'installer') {
+    guidance.push('Update the desktop app by quitting Pimote and running the new OS installer. Do not use npm or the portable updater.');
   } else if (install.distribution === 'portable') {
     guidance.push('Use the listed launcher to stage portable updates. Never overwrite the running installation.');
   }

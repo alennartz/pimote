@@ -1,12 +1,16 @@
 # Updating Pimote
 
-Use the [self-contained release](https://github.com/alennartz/pimote/releases/latest) for a new installation. It includes Bun, the desktop app and the headless server. **Existing npm servers can keep using npm.** Migration is optional. Never switch distributions, change a service or restart active work without approval.
+For a new installation, use the [desktop installer or standalone server archive](https://github.com/alennartz/pimote/releases/latest). Both include Bun. **Existing npm servers can keep using npm.** Migration is optional. Never switch distributions, change a service or restart active work without approval.
 
 ## Identify the installation
 
 Manager runs on the server, not necessarily on the computer displaying the conversation. Update only the requested installation. Check Manager memory for the user's preferences. Use the running installation details in Manager's context, or run `pimote installation info --json` using the actual launcher. This command identifies the files invoked; a different `pimote` on PATH might not be running the service. Older versions may only have `pimote version`.
 
 Identify who launches the process, its working directory, service account, startup arguments and state paths. Keep environment files private. Do not print tokens or a full service environment. For a source checkout, container, versioned deployment or custom wrapper, use its own deployment instructions. If ownership is unclear, ask rather than replacing a global package.
+
+## Update an installed desktop app
+
+Finish active work, quit Pimote, then run the new Windows setup (.exe), macOS installer (.pkg) or Debian package (.deb) for the same architecture. On Ubuntu, use the package installer or `sudo apt install ./pimote-linux-x64.deb`. The installer replaces the app, not your settings or sessions. Reopen Pimote from the applications menu. The portable update and rollback commands do not apply to an installed app.
 
 ## Update a portable installation
 

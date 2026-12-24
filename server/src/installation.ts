@@ -42,7 +42,7 @@ export function installationInfo() {
   const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const version = manifest && typeof manifest === 'object' && 'version' in manifest && typeof manifest.version === 'string' ? manifest.version : 'unknown';
   return {
-    distribution: existsSync(marker) ? 'portable' : existsSync(join(root, 'server/src/cli.ts')) ? 'source' : 'npm',
+    distribution: existsSync(join(root, 'installer.json')) ? 'installer' : existsSync(marker) ? 'portable' : existsSync(join(root, 'server/src/cli.ts')) ? 'source' : 'npm',
     version,
     runtime: process.versions.bun ? 'bun' : 'node',
     mode: supervised ? 'desktop' : 'server',
