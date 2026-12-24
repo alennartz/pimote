@@ -413,6 +413,20 @@ describe('private session recaps', () => {
 });
 
 describe('session push delivery', () => {
+  it('delivers live alerts only to linked profiles even without any push subscriptions', async () => {
+    const userProfiles = new UserProfiles(storePath());
+    await userProfiles.load();
+    const clientRegistry: ClientRegistry = new Map();
+    userProfiles.onNotificationChange = (state) => WsHandler.sendToUser(clientRegistry, state.user, state);
+    const alice = createTestHandler('desktop', { user: 'alice', userProfiles, clientRegistry });
+    const bob = createTestHandler('other', { user: 'bob', userProfiles, clientRegistry });
+    await userProfiles.link('alice', S1);
+    const push = new PushNotificationService({ sendNotification: async () => ({ statusCode: 201 }) }, { load: async () => [], save: async () => {} }, userProfiles);
+    await push.notify({ ...S1, workspaceName: 'project', reason: 'idle' });
+    expect(alice.sent.at(-1)).toMatchObject({ type: 'notification_state', pending: [{ sessionId: S1.sessionId, reason: 'idle' }] });
+    expect(bob.sent).not.toContainEqual(expect.objectContaining({ type: 'notification_state' }));
+  });
+
   it('clears a phone read on the same user’s desktop without consuming another user’s alert', async () => {
     const userProfiles = new UserProfiles(storePath());
     await userProfiles.load();

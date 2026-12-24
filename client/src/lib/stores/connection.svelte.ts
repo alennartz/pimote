@@ -271,6 +271,7 @@ export class ConnectionStore {
   ready: boolean = $state(false);
   freshProfile = $state(false);
   notificationState = $state.raw<NotificationStateEvent | null>(null);
+  onNewNotification: ((item: NotificationStateEvent['pending'][number]) => void) | null = null;
   /** Canonical manager persona path supplied by ordinary workspace responses. */
   managerRoot: string | null = $state(null);
   remoteManagers = $state.raw<ReadonlyArray<RemoteManager>>([]);
@@ -585,7 +586,16 @@ export class ConnectionStore {
       this.serverId = event.serverId;
     }
     if (event.type === 'notification_state') {
+      const previous = this.notificationState;
       this.notificationState = event;
+      // The first snapshot after connecting is a baseline, not a batch of new alerts.
+      if (this.onNewNotification && previous?.user === event.user) {
+        for (const item of event.pending) {
+          if (item.notificationId > previous.version) {
+            this.onNewNotification(item);
+          }
+        }
+      }
       return;
     }
     if (event.type === 'user_sessions_changed') {

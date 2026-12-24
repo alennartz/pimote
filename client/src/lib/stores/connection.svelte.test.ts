@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { FullResyncDataChunkEvent, FullResyncEvent, FullResyncStartEvent, PimoteEvent, PimoteCodemodeExecution, SessionChatSnapshot } from '@pimote/shared';
 import { ConnectionStore, connection, isSessionNotFoundError } from './connection.svelte.js';
 import { SessionRegistry } from './session-registry.svelte.js';
+import { pushSubscription } from './push-subscription.svelte.js';
 import { createFakeWebSocket } from '../../test/fake-websocket.js';
 
 // Fake WebSocket
@@ -476,6 +477,36 @@ describe('ConnectionStore — replay identities', () => {
     const command = next.sent.map((raw) => JSON.parse(raw) as { type: string; lastCursor?: number; lastReplayId?: string }).find((item) => item.type === 'open_session')!;
     return { socket: next, command };
   }
+
+  it('sends only new background alerts to the desktop host without Web Push', () => {
+    connection.connect();
+    const socket = instances.at(-1)!;
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.onopen!();
+    const send = vi.fn();
+    const hasFocus = vi.fn().mockReturnValue(false);
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { __electrobunSendToHost: send }));
+    vi.stubGlobal('document', { documentElement: { dataset: { pimoteDesktop: 'linux' } }, visibilityState: 'visible', hasFocus });
+    const stop = pushSubscription.start();
+    const snapshot = (notificationId: number) =>
+      deliver(socket, {
+        type: 'notification_state',
+        user: 'alice',
+        version: notificationId + 1,
+        pending: [{ sessionId: 's1', reason: 'interaction', notificationId }],
+      });
+    try {
+      snapshot(10);
+      snapshot(12);
+      snapshot(12);
+      hasFocus.mockReturnValue(true);
+      snapshot(14);
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'session-alert', reason: 'interaction', notificationId: 12 }));
+    } finally {
+      stop();
+      connection.disconnect();
+    }
+  });
 
   it('acknowledges only the completion that preceded a successful reply', async () => {
     const { store, socket } = setup();
