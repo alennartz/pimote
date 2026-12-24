@@ -387,7 +387,9 @@ describe('unattached change-history requests', () => {
       messageEntryId: 'child-turn-anchor',
       turnEndEntryId: 'child-turn-result',
     };
+    await writeFile(join(repo, 'root.txt'), 'root turn change\n');
     await recorder.capture('root', rootSource, { cwd: repo, sessionFilePath: rootFile });
+    await writeFile(join(outside, 'child.txt'), 'child turn change\n');
     await recorder.capture('root', childSource, { cwd: repo, sessionFilePath: rootFile });
     const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
     for (const [historyId, entryId, expectedResult] of [
@@ -485,6 +487,7 @@ describe('unattached change-history requests', () => {
   it('accepts only current quotes from a live unarchived root and the exact history revision', async () => {
     const { refs, check, repo, recorder, live, metadata, rootFile, manager, socket, openSessions } = await quoteFixture();
     const capture = () => recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo });
+    await writeFile(join(repo, 'root.txt'), 'current branch change\n');
     await capture();
     const quote = (await refs()).get('root.txt')!;
     expect(
@@ -503,6 +506,7 @@ describe('unattached change-history requests', () => {
     live.branch('old');
     expect(await check((await refs()).get('root.txt')!)).toEqual([0]);
     live.branch('current');
+    await writeFile(join(repo, 'next.txt'), 'another change on the current branch\n');
     await capture();
     const current = (await refs()).get('root.txt')!;
     expect(await check(quote, current)).toEqual([0]);
@@ -546,7 +550,9 @@ describe('unattached change-history requests', () => {
   }, 30_000);
 
   it('checks child checkout histories independently and honors live child branches', async () => {
-    const { refs, check, outside, slot, socket } = await quoteFixture();
+    const { refs, check, repo, outside, rootFile, recorder, slot, socket } = await quoteFixture();
+    await writeFile(join(repo, 'root.txt'), 'current root change\n');
+    await recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo, sessionFilePath: rootFile });
     const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
     const historyId = list.data.selection.historyId;
     const root = (await refs()).get('root.txt')!;
@@ -580,7 +586,10 @@ describe('unattached change-history requests', () => {
     const received: Array<{ type?: string }> = [];
     const reconnected = await openSocket(port, received);
     const history = await request(reconnected, { type: 'get_change_history', sessionId: publicId, historyId: 'root' });
-    expect(history).toMatchObject({ success: true, data: { history: { points: expect.arrayContaining([expect.objectContaining({ id: 4 })]) } } });
+    expect(history).toMatchObject({
+      success: true,
+      data: { history: { points: [{ id: 1 }, { id: 2 }, { id: 3, anchor: { kind: 'available', entryId: 'current' } }] } },
+    });
     expect(received.some((message) => message.type === 'change_history_changed')).toBe(false);
   }, 30_000);
 });

@@ -1,11 +1,12 @@
-import { constants } from 'node:fs';
-import type { BigIntStats } from 'node:fs';
+import { constants, watch } from 'node:fs';
+import type { BigIntStats, FSWatcher } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { WorkspaceRegistry } from '../workspace-registry.js';
+import { mapWithConcurrency } from '../concurrency.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
 
@@ -279,6 +280,12 @@ function gitOptions(checkout: Checkout, indexFile?: string): RecorderGitOptions 
 
 type IndexPath = { readonly path: string; readonly gitlink?: string };
 
+const collision = Symbol('capture collision');
+
+class CaptureCollision extends Error {
+  readonly [collision] = true;
+}
+
 async function eligiblePaths(checkout: Checkout): Promise<Array<IndexPath>> {
   const options = { ...gitOptions(checkout), rejectStderr: true };
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -307,7 +314,7 @@ async function eligiblePaths(checkout: Checkout): Promise<Array<IndexPath>> {
 
 async function verifyEligiblePaths(checkout: Checkout, expected: ReadonlyArray<IndexPath>): Promise<void> {
   if (JSON.stringify(await eligiblePaths(checkout)) !== JSON.stringify(expected)) {
-    throw new Error('Eligible paths changed during capture');
+    throw new CaptureCollision('Eligible paths changed during capture');
   }
 }
 
@@ -363,12 +370,17 @@ async function worktreePath(
 }
 
 async function verifyParents(parents: Iterable<ParentDirectory>): Promise<void> {
-  for (const parent of parents) {
-    const info = await lstat(parent.path);
-    if (!info.isDirectory() || info.dev !== parent.dev || info.ino !== parent.ino || info.birthtimeMs !== parent.birthtimeMs) {
-      throw new Error('Directory changed during capture');
+  await mapWithConcurrency([...parents], 24, async (parent) => {
+    const info = await lstat(parent.path).catch((error: unknown) => {
+      if (!missing(error)) {
+        throw error;
+      }
+      return null;
+    });
+    if (!info?.isDirectory() || info.dev !== parent.dev || info.ino !== parent.ino || info.birthtimeMs !== parent.birthtimeMs) {
+      throw new CaptureCollision('Directory changed during capture');
     }
-  }
+  });
 }
 
 type Content =
@@ -400,14 +412,14 @@ async function submoduleHead(path: string, indexOid: string): Promise<string> {
 async function regularFile(path: string): Promise<Content> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const before = await file.stat();
+    const before = await file.stat({ bigint: true });
     if (!before.isFile()) {
-      throw new Error('File changed during capture');
+      throw new CaptureCollision('File changed during capture');
     }
     if (before.size > MAX_CONTENT_BYTES) {
-      return { kind: 'omitted', size: before.size, mtime: before.mtimeMs };
+      return omittedContent(before);
     }
-    const buffer = Buffer.allocUnsafe(Math.min(before.size + 1, MAX_CONTENT_BYTES + 1));
+    const buffer = Buffer.allocUnsafe(Number(before.size) + 1);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await file.read(buffer, length, buffer.length - length, length);
@@ -416,14 +428,11 @@ async function regularFile(path: string): Promise<Content> {
       }
       length += bytesRead;
     }
-    const after = await file.stat();
-    if (after.size > MAX_CONTENT_BYTES) {
-      return { kind: 'omitted', size: after.size, mtime: after.mtimeMs };
+    const after = await file.stat({ bigint: true });
+    if (!sameMarkerStats(before, after) || BigInt(length) !== after.size) {
+      throw new CaptureCollision('File changed during capture');
     }
-    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || length !== after.size) {
-      throw new Error('File changed during capture');
-    }
-    return { kind: 'blob', mode: after.mode & 0o100 ? '100755' : '100644', bytes: buffer.subarray(0, length) };
+    return { kind: 'blob', mode: after.mode & 0o100n ? '100755' : '100644', bytes: buffer.subarray(0, length) };
   } finally {
     await file.close();
   }
@@ -434,28 +443,47 @@ async function readContent(root: string, entry: IndexPath, parentCache?: Map<str
   if (!target || target === 'missing') {
     return null;
   }
-  let content: Content | null;
-  try {
-    const info = await lstat(target.path);
-    if (info.isSymbolicLink()) {
-      content = { kind: 'blob', mode: '120000', bytes: await readlink(target.path, { encoding: 'buffer' }) };
-    } else if (info.isFile()) {
-      content = info.size > MAX_CONTENT_BYTES ? { kind: 'omitted', size: info.size, mtime: info.mtimeMs } : await regularFile(target.path);
-    } else if (info.isDirectory() && entry.gitlink) {
-      content = { kind: 'gitlink', oid: await submoduleHead(target.path, entry.gitlink) };
-    } else {
-      content = null;
-    }
-  } catch (error) {
-    if (!missing(error)) {
-      throw error;
-    }
-    content = null;
-  }
+  const info = await fileInfo(target.path);
+  const content =
+    info &&
+    (await readPathContent(target.path, entry, info).catch((error: unknown) => {
+      if (!missing(error)) {
+        throw error;
+      }
+      return null;
+    }));
   if (!parentCache) {
     await verifyParents(target.parents);
   }
   return content;
+}
+
+async function fileInfo(path: string): Promise<BigIntStats | null> {
+  return lstat(path, { bigint: true }).catch((error: unknown) => {
+    if (!missing(error)) {
+      throw error;
+    }
+    return null;
+  });
+}
+
+function omittedContent(info: BigIntStats): Content {
+  const nanosPerSecond = 1_000_000_000n;
+  const mtime = Number(info.mtimeNs / nanosPerSecond) * 1000 + Number(info.mtimeNs % nanosPerSecond) / 1e6;
+  return { kind: 'omitted', size: Number(info.size), mtime };
+}
+
+async function readPathContent(path: string, entry: IndexPath, info: BigIntStats): Promise<Content | null> {
+  if (info.isSymbolicLink()) {
+    return { kind: 'blob', mode: '120000', bytes: await readlink(path, { encoding: 'buffer' }) };
+  }
+  if (info.isFile()) {
+    return info.size > MAX_CONTENT_BYTES ? omittedContent(info) : regularFile(path);
+  }
+  if (info.isDirectory() && entry.gitlink) {
+    return { kind: 'gitlink', oid: await submoduleHead(path, entry.gitlink) };
+  }
+  return null;
 }
 
 function blobOid(format: 'sha1' | 'sha256', bytes: Buffer): string {
@@ -467,6 +495,7 @@ function sameMarkerStats(before: BigIntStats, after: BigIntStats): boolean {
     before.dev === after.dev &&
     before.ino === after.ino &&
     before.mode === after.mode &&
+    before.birthtimeNs === after.birthtimeNs &&
     before.size === after.size &&
     before.mtimeNs === after.mtimeNs &&
     before.ctimeNs === after.ctimeNs
@@ -489,7 +518,7 @@ async function writeMissingBlobs(
     }
     const content = await readContent(checkout.checkoutPath, item.entry);
     if (!content || content.kind !== 'blob' || blobOid(format, content.bytes) !== item.oid) {
-      throw new Error('File changed during capture');
+      throw new CaptureCollision('File changed during capture');
     }
     return content.bytes;
   };
@@ -535,29 +564,69 @@ async function writeMissingBlobs(
   }
 }
 
-async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract<GitObservation, { kind: 'available' }>> {
-  const options = { ...gitOptions(checkout, indexFile), disableHooks: true };
-  const format = gitLine(await runRecorderGit(checkout.checkoutPath, ['rev-parse', '--show-object-format'], options));
+type AvailableSnapshot = Extract<GitObservation, { kind: 'available' }>;
+type SnapshotFile = {
+  readonly info: BigIntStats;
+  readonly object: { readonly mode: string; readonly oid: string } | Omit<OmittedFile, 'path'>;
+};
+type CheckoutSnapshot = {
+  readonly format: 'sha1' | 'sha256';
+  readonly files: ReadonlyMap<string, SnapshotFile>;
+  readonly observation: AvailableSnapshot;
+  readonly directories: ReadonlyArray<string>;
+};
+
+async function scanCheckout(checkout: Checkout, previous?: CheckoutSnapshot, dirty?: ReadonlySet<string>): Promise<CheckoutSnapshot> {
+  const format = gitLine(await runRecorderGit(checkout.checkoutPath, ['rev-parse', '--show-object-format'], gitOptions(checkout)));
   if (format !== 'sha1' && format !== 'sha256') {
     throw new Error('Unknown Git object format');
   }
-  const records: Array<Buffer> = [];
-  const omitted: Array<OmittedFile> = [];
+  const priorFiles = previous?.format === format ? previous.files : undefined;
+  const files = new Map<string, SnapshotFile>();
   const blobs = new Map<string, { entry: IndexPath; bytes?: Buffer }>();
   let bufferedBytes = 0;
+  let changed = !priorFiles;
   const parentCache = new Map<string, ParentDirectory | null>();
   const eligible = await eligiblePaths(checkout);
-  for (const entry of eligible) {
-    const content = await readContent(checkout.checkoutPath, entry, parentCache);
+  const paths = await mapWithConcurrency(eligible, 24, async (entry) => {
+    const target = await worktreePath(checkout.checkoutPath, entry.path, parentCache);
+    return target && target !== 'missing' ? { path: target.path, info: await fileInfo(target.path) } : null;
+  });
+  for (const [index, entry] of eligible.entries()) {
+    const path = paths[index];
+    if (!path?.info) {
+      continue;
+    }
+    const { info } = path;
+    const old = priorFiles?.get(entry.path);
+    if (old && !entry.gitlink && !dirty?.has(entry.path) && sameMarkerStats(old.info, info)) {
+      files.set(entry.path, old);
+      continue;
+    }
+    const content = await readPathContent(path.path, entry, info).catch((error: unknown) => {
+      if (missing(error) || (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ELOOP')) {
+        throw new CaptureCollision('File changed during capture');
+      }
+      throw error;
+    });
     if (!content) {
       continue;
     }
+    const current = await fileInfo(path.path);
+    if (!current || !sameMarkerStats(info, current)) {
+      throw new CaptureCollision('File changed during capture');
+    }
     if (content.kind === 'omitted') {
-      omitted.push({ path: entry.path, size: content.size, mtime: content.mtime });
+      const { size, mtime } = content;
+      const object = { size, mtime };
+      files.set(entry.path, { info, object });
+      changed ||= !old || !('size' in old.object) || old.object.size !== size || old.object.mtime !== mtime;
       continue;
     }
     const oid = content.kind === 'gitlink' ? content.oid : blobOid(format, content.bytes);
-    if (content.kind === 'blob' && !blobs.has(oid)) {
+    const mode = content.kind === 'gitlink' ? '160000' : content.mode;
+    const sameEntry = old && 'oid' in old.object && old.object.oid === oid && old.object.mode === mode;
+    if (!sameEntry && content.kind === 'blob' && !blobs.has(oid)) {
       if (bufferedBytes + content.bytes.length <= MAX_BUFFERED_BLOB_BYTES) {
         bufferedBytes += content.bytes.length;
         blobs.set(oid, { entry, bytes: content.bytes });
@@ -565,11 +634,34 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
         blobs.set(oid, { entry });
       }
     }
-    const mode = content.kind === 'gitlink' ? '160000' : content.mode;
-    records.push(Buffer.from(`${mode} ${oid}\t${entry.path}\0`));
+    files.set(entry.path, { info, object: { mode, oid } });
+    changed ||= !sameEntry;
   }
-  await verifyParents(Array.from(parentCache.values()).filter((parent): parent is ParentDirectory => parent !== null));
+  const parents = Array.from(parentCache.values()).filter((parent): parent is ParentDirectory => parent !== null);
+  await verifyParents(parents);
+  const directories = [checkout.checkoutPath, ...parents.map((parent) => parent.path)];
+  if (previous && !changed && files.size === priorFiles?.size) {
+    return { format, files, directories, observation: previous.observation };
+  }
   await verifyEligiblePaths(checkout, eligible);
+  const staging = await mkdtemp(join(tmpdir(), 'pimote-history-index-'));
+  try {
+    const observation = await writeSnapshotTree(checkout, join(staging, 'index'), format, files, blobs, eligible);
+    return { format, files, directories, observation };
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function writeSnapshotTree(
+  checkout: Checkout,
+  indexFile: string,
+  format: 'sha1' | 'sha256',
+  files: ReadonlyMap<string, SnapshotFile>,
+  blobs: ReadonlyMap<string, { entry: IndexPath; bytes?: Buffer }>,
+  eligible: ReadonlyArray<IndexPath>,
+): Promise<AvailableSnapshot> {
+  const options = { ...gitOptions(checkout, indexFile), disableHooks: true };
   const ids = [...blobs.keys()];
   if (ids.length) {
     const probe = join(dirname(indexFile), 'probe.git');
@@ -606,6 +698,15 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
     await writeMissingBlobs(checkout, dirname(indexFile), format, options, missingItems);
   }
   await verifyEligiblePaths(checkout, eligible);
+  const records: Array<Buffer> = [];
+  const omitted: Array<OmittedFile> = [];
+  for (const [path, { object }] of files) {
+    if ('oid' in object) {
+      records.push(Buffer.from(`${object.mode} ${object.oid}\t${path}\0`));
+    } else {
+      omitted.push({ path, ...object });
+    }
+  }
   await runRecorderGit(checkout.checkoutPath, ['read-tree', '--empty'], options);
   if (records.length) {
     await runRecorderGit(checkout.checkoutPath, ['update-index', '-z', '--index-info'], { ...options, input: Buffer.concat(records) });
@@ -628,7 +729,8 @@ async function verifyCheckoutUnchanged(checkout: Checkout, gitMarkerBefore: BigI
       checkoutId === checkout.identity.checkout &&
       gitDirId === checkout.identity.gitDir &&
       commonGitDirId === checkout.identity.commonGitDir &&
-      sameMarkerStats(gitMarkerBefore, gitMarkerAfter)
+      // A normal Git index/ref rewrite can touch the .git directory metadata without replacing it.
+      ((gitMarkerBefore.isDirectory() && gitMarkerAfter.isDirectory()) || sameMarkerStats(gitMarkerBefore, gitMarkerAfter))
     );
   } catch {
     return false;
@@ -674,26 +776,136 @@ export async function matchingWorktreePaths(checkout: Checkout, paths: ReadonlyS
   return (await verifyCheckoutUnchanged(checkout, marker)) ? matches : new Set();
 }
 
-/** Capture one baseline checkout without modifying its index, refs, or files. */
-export async function captureCheckout(checkout: Checkout): Promise<GitObservation> {
+async function captureSnapshot(checkout: Checkout, previous?: CheckoutSnapshot, dirty?: ReadonlySet<string>): Promise<CheckoutSnapshot | undefined> {
   const current = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
   if (current.kind !== 'found' || !sameCheckout(checkout, current.value)) {
-    return { kind: 'unavailable' };
+    return;
   }
-  const gitMarkerBefore = await lstat(join(checkout.checkoutPath, '.git'), { bigint: true }).catch(() => null);
+  const gitMarkerBefore = await fileInfo(join(checkout.checkoutPath, '.git'));
   if (!gitMarkerBefore) {
-    return { kind: 'unavailable' };
+    return;
   }
-  let staging: string | undefined;
+  const snapshot = await scanCheckout(checkout, previous, dirty);
+  return (await verifyCheckoutUnchanged(checkout, gitMarkerBefore)) ? snapshot : undefined;
+}
+
+/** Capture one checkout without modifying its index, refs, or files. */
+export async function captureCheckout(checkout: Checkout): Promise<GitObservation> {
   try {
-    staging = await mkdtemp(join(tmpdir(), 'pimote-history-index-'));
-    const observation = await writeTree(checkout, join(staging, 'index'));
-    return (await verifyCheckoutUnchanged(checkout, gitMarkerBefore)) ? observation : { kind: 'unavailable' };
+    return (await captureSnapshot(checkout))?.observation ?? { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
-  } finally {
-    if (staging) {
-      await rm(staging, { recursive: true, force: true });
+  }
+}
+
+const MAX_WATCHED_CHECKOUTS = 8;
+const MAX_WATCHED_DIRECTORIES = 128;
+const MAX_WATCH_EVENTS = 2048;
+
+class WatchedCheckout {
+  snapshot?: CheckoutSnapshot;
+  private readonly watchers = new Map<string, FSWatcher>();
+  private dirty: Set<string> | undefined = new Set();
+
+  constructor(readonly checkout: Checkout) {}
+
+  takeDirty(): Set<string> | undefined {
+    const dirty = this.dirty;
+    this.dirty = new Set();
+    return dirty;
+  }
+
+  watchDirectories(directories: ReadonlyArray<string>): void {
+    const selected = new Set(directories.slice(0, MAX_WATCHED_DIRECTORIES));
+    for (const [path, watcher] of this.watchers) {
+      if (!selected.has(path)) {
+        watcher.close();
+        this.watchers.delete(path);
+      }
     }
+    for (const path of selected) {
+      if (this.watchers.has(path)) {
+        continue;
+      }
+      try {
+        const watcher = watch(path, { persistent: false, encoding: 'buffer' }, (_event, rawName) => {
+          const name = rawName?.toString('utf8');
+          if (!rawName || !name || !Buffer.from(name).equals(rawName) || (this.dirty?.size ?? 0) >= MAX_WATCH_EVENTS) {
+            this.dirty = undefined;
+          } else if (name !== '.git') {
+            this.dirty?.add(relative(this.checkout.checkoutPath, join(path, name)).split(sep).join('/'));
+          }
+        });
+        watcher.on('error', () => {
+          this.dirty = undefined;
+          watcher.close();
+          this.watchers.delete(path);
+        });
+        this.watchers.set(path, watcher);
+      } catch {
+        // A metadata sweep still checks paths outside working watches.
+      }
+    }
+  }
+
+  close(): void {
+    for (const watcher of this.watchers.values()) {
+      watcher.close();
+    }
+    this.watchers.clear();
+  }
+}
+
+export class CheckoutCaptureCache {
+  private readonly checkouts = new Map<string, WatchedCheckout>();
+
+  async capture(checkout: Checkout): Promise<GitObservation> {
+    const key = checkout.checkoutPath;
+    const known = this.checkouts.get(key);
+    if (known && !sameCheckout(known.checkout, checkout)) {
+      this.evict(key);
+    }
+    const state = this.checkouts.get(key) ?? new WatchedCheckout(checkout);
+    this.checkouts.delete(key);
+    this.checkouts.set(key, state);
+    const oldest = this.checkouts.keys().next().value;
+    if (this.checkouts.size > MAX_WATCHED_CHECKOUTS && oldest !== undefined) {
+      this.evict(oldest);
+    }
+    const dirty = state.takeDirty();
+    // Events invalidate cached paths; Git's path listing and file metadata also
+    // catch queued/missed events, index and ignore changes, and unwatched directories.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const snapshot = await captureSnapshot(checkout, dirty ? state.snapshot : undefined, dirty);
+        if (!snapshot) {
+          break;
+        }
+        state.snapshot = snapshot;
+        if (this.checkouts.get(key) === state) {
+          state.watchDirectories(snapshot.directories);
+        }
+        return snapshot.observation;
+      } catch (error) {
+        if (attempt === 0 && typeof error === 'object' && error !== null && collision in error) {
+          continue;
+        }
+        console.warn('[session-change-history] Snapshot scan failed:', error);
+        break;
+      }
+    }
+    if (this.checkouts.get(key) === state) {
+      this.evict(key);
+    }
+    return { kind: 'unavailable' };
+  }
+
+  invalidate(checkout: Checkout): void {
+    this.evict(checkout.checkoutPath);
+  }
+
+  private evict(key: string): void {
+    this.checkouts.get(key)?.close();
+    this.checkouts.delete(key);
   }
 }

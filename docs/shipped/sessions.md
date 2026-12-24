@@ -68,7 +68,7 @@ Session change review is available in the web client, including when opened from
 
 For a saved or archived session, choose **View session changes** from its session actions. This opens a read-only review and does not reopen the session. A child with a recorded history opens its matching checkout and hub-member filter.
 
-The review opens with the net difference from session start to the latest snapshot. Choose a file on the left, or tap the filename on a phone to search the changed files. Desktop offers **Unified** and **Split** views. Open the session name to filter repositories without moving a pinned range.
+The review opens with the net difference from the first successful snapshot to the latest recorded snapshot. Choose a file on the left, or tap the filename on a phone to search the changed files. Desktop offers **Unified** and **Split** views. Open the session name to filter repositories without moving a pinned range.
 
 Use the arrows on the bottom timeline to step through changes. Open **Start → Latest** to compare snapshots. Drag **Start** or **End**, or select a snapshot and choose **Start here**, **End here** or **Only this change**. Choose **Compare** to apply the range. **All changes** resets the range. **Transcript** opens the saved turn for the end snapshot when available.
 
@@ -76,7 +76,7 @@ Use the arrows on the bottom timeline to step through changes. Open **Start → 
 
 Only complete text patches ending at the latest snapshot on the active branch accept feedback. **End at latest** keeps your starting point. If a newer snapshot arrives or a quoted file no longer matches the recording, sending is blocked. Choose **Review latest**, select lines again and **Update reply** to keep your comment with a new quote, or remove the stale chip. A file changed since the last recording needs a new snapshot before it can be quoted as current.
 
-Pimote captures the working-tree contents of tracked paths and non-ignored untracked paths. It does not change the real Git index, create commits, or restore files. Ignored untracked files are excluded. Regular files larger than 10 MiB are recorded as omitted content, and binary files have no text patch. Unavailable captures and omitted content do not mean that a checkout or file was deleted.
+Pimote captures the working-tree contents of tracked paths and non-ignored untracked paths. Unchanged working trees and failed capture attempts don’t add timeline entries. After a failed attempt, the next successful snapshot shows the net difference from the last one. **Latest** means latest recorded, not necessarily the live working tree. Capturing does not change the real Git index, create commits, or restore files. Regular files larger than 10 MiB are recorded as omitted content, and binary files have no text patch. Omitted content and unavailable older snapshots do not mean that a checkout or file was deleted.
 
 Closing or archiving a session keeps its history. Captured contents, including eligible untracked files, are stored as Git objects. History has no separate age or count limit. Deleting the session removes its history and releases its Git references. Git determines when unreferenced objects are removed. Review history does not resume the session or modify a checkout.
 
