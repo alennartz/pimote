@@ -274,11 +274,25 @@ describe('session rotation', () => {
     }
     expect(events.filter(({ event }) => event.type === 'rotation_advance')).toEqual([{ user: 'Alice', event: { type: 'rotation_advance', sourceId: 'b', reason: 'unlock' } }]);
   });
-  it('archives immediately when alone, including when others are offline', async () => {
-    const { rotation, commit, connected } = await fixture();
+  it('never publishes a countdown for a solo task archive, even during cleanup', async () => {
+    const { rotation, commit, connected, events } = await fixture();
     connected.delete('Bob');
-    await rotation.action('Alice', { ...archive, scope: 'task', token: 'token' });
-    expect(commit).toHaveBeenCalledTimes(1);
+    const cleaning = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    commit.mockImplementationOnce(async (_path, _action, admit) => {
+      cleaning.resolve();
+      await finish.promise;
+      admit?.();
+    });
+    const request = rotation.action('Alice', { ...archive, scope: 'task', token: 'token' });
+    await cleaning.promise;
+    try {
+      expect((await rotation.snapshot('Alice')).archives).toEqual([]);
+    } finally {
+      finish.resolve();
+      await request;
+    }
+    expect(events.map(({ event }) => event.type)).not.toContain('rotation_archives');
   });
   it('lets another affected participant hold, resume or cancel the whole scope; new work cancels too', async () => {
     const { rotation, commit, events } = await fixture();

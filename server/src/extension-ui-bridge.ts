@@ -240,8 +240,11 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       sendRequest(requestId, { method: 'setEditorText', text });
     },
 
-    async custom() {
-      throw new Error('Custom terminal UI is not available in Pimote');
+    // Match Pi's RPC behavior: ask_user treats undefined as the signal to open
+    // a browser dialog via select(). Throwing here fails the question instead.
+    custom() {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi's Promise<T> signature omits the RPC fallback value.
+      return Promise.resolve(undefined as never);
     },
 
     setWorkingMessage(): void {},

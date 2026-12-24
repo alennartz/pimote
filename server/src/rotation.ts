@@ -27,6 +27,7 @@ interface Pending {
   request: Archive;
   path: string;
   state: RotationArchive;
+  shared: boolean;
   timer?: NodeJS.Timeout;
   committing: boolean;
   admitted: boolean;
@@ -61,7 +62,7 @@ export class Rotation {
 
   canExpireDraft(user: string, id: string): boolean {
     const pref = this.users.schedule(user).find((row) => row.sessionId === id);
-    return this.ports.facts.get(id)?.phase === 'draft' && !pref?.park && !pref?.locked && !this.archivesFor(new Set([id])).length;
+    return this.ports.facts.get(id)?.phase === 'draft' && !pref?.park && !pref?.locked && ![...this.pending.values()].some((item) => item.state.sessionIds.includes(id));
   }
 
   private invalidate(user: string) {
@@ -79,7 +80,7 @@ export class Rotation {
     return this.users.holders(new Set(ids), path);
   }
   private archivesFor(ids: ReadonlySet<string>) {
-    return Array.from(this.pending.values(), (item) => item.state).filter((a) => a.sessionIds.some((id) => ids.has(id)));
+    return [...this.pending.values()].flatMap(({ shared, state }) => (shared && state.sessionIds.some((id) => ids.has(id)) ? [state] : []));
   }
   private announce(item: Pending, error?: string) {
     const recipients = new Set([item.state.by, ...this.interested(item.state.sessionIds)]);
@@ -448,10 +449,11 @@ export class Rotation {
       }
     }
     const state = { id: randomUUID(), sessionIds, scope: request.scope, abort: request.abort, by, deadline: Date.now() + grace, held: false };
-    const item: Pending = { state, request, path, committing: false, admitted: false };
+    const shared = this.ports.participants(sessionIds).some((user) => user !== by);
+    const item: Pending = { state, shared, request, path, committing: false, admitted: false };
     this.pending.set(state.id, item);
-    if (!this.ports.participants(sessionIds).some((user) => user !== by)) {
-      await this.commit(item, true);
+    if (!shared) {
+      await this.commit(item);
       return undefined;
     }
     this.arm(item);
@@ -460,7 +462,7 @@ export class Rotation {
   private arm(item: Pending) {
     item.timer = setTimeout(
       () => {
-        void this.commit(item, false).catch((error: unknown) => this.announce(item, error instanceof Error ? error.message : 'Could not archive'));
+        void this.commit(item).catch((error: unknown) => this.announce(item, error instanceof Error ? error.message : 'Could not archive'));
       },
       Math.max(0, item.state.deadline - Date.now()),
     ).unref();
@@ -468,13 +470,13 @@ export class Rotation {
   }
   private remove(item: Pending, reason?: string) {
     clearTimeout(item.timer);
-    if (this.pending.delete(item.state.id)) {
+    if (this.pending.delete(item.state.id) && item.shared) {
       this.announce(item, reason);
     }
   }
   private async control(user: string, cmd: Extract<RotationAction, { op: 'control' }>) {
     const item = this.pending.get(cmd.id);
-    if (!item || item.committing || !this.ports.participants(item.state.sessionIds).includes(user)) {
+    if (!item?.shared || item.committing || !this.ports.participants(item.state.sessionIds).includes(user)) {
       throw new Error('Archive no longer available');
     }
     clearTimeout(item.timer);
@@ -483,7 +485,7 @@ export class Rotation {
         this.remove(item);
         return;
       case 'now':
-        return this.commit(item, false);
+        return this.commit(item);
       case 'hold':
         item.state = { ...item.state, held: true };
         this.announce(item);
@@ -496,14 +498,14 @@ export class Rotation {
         return;
     }
   }
-  private async commit(item: Pending, solo: boolean) {
+  private async commit(item: Pending) {
     item.committing = true;
     try {
       await this.ports.cleanup.commit(item.path, item.request, () => {
         if (!this.pending.has(item.state.id)) {
           throw new Error('Archive cancelled');
         }
-        if (solo && this.ports.participants(item.state.sessionIds).some((name) => name !== item.state.by)) {
+        if (!item.shared && this.ports.participants(item.state.sessionIds).some((name) => name !== item.state.by)) {
           throw new Error('Another user joined. Retry to allow coordination.');
         }
         item.admitted = true;

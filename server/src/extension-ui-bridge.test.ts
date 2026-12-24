@@ -424,13 +424,22 @@ describe('createExtensionUIBridge', () => {
   });
 
   describe('TUI-only methods', () => {
-    it('rejects custom components without invoking the factory', async () => {
+    it('lets extensions fall back from custom terminal UI to a browser question', async () => {
       const ui = createExtensionUIBridge(slot);
-      const factory = vi.fn(() => {
-        throw new Error('unexpected factory call');
+      const terminalAnswer = await ui.custom<string | undefined>(() => {
+        throw new Error('The browser bridge must not mount a terminal component');
       });
-      await expect(ui.custom(factory)).rejects.toThrow('Custom terminal UI is not available in Pimote');
-      expect(factory).not.toHaveBeenCalled();
+      expect(terminalAnswer).toBeUndefined();
+
+      const options: ExtensionUIDialogOptions & QuestionSelectOptions = { collectVotes: true, allowCustomAnswer: true };
+      const answer = ui.select('Which route?', ['North', 'South'], options);
+      const request = sent.find((event) => event.type === 'extension_ui_request');
+      if (request?.method !== 'select') {
+        throw new Error('Expected a browser select request');
+      }
+      expect(request.question).toEqual({ voteCount: 0 });
+      respondToSlotUi(slot, { type: 'extension_ui_response', requestId: request.requestId, vote: { optionIndex: 1 } }, 'test-client', 'Alice');
+      await expect(answer).resolves.toBe('South');
     });
 
     it('onTerminalInput() should return an unsubscribe function', () => {
