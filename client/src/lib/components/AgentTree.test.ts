@@ -199,10 +199,41 @@ describe('AgentTree hierarchy navigation', () => {
     expect(worker.textContent).toContain('$0.04');
     expect(worker.textContent).toContain('31%');
     const scout = target.querySelector('[data-node="worker/scout"]')!;
-    expect(scout.textContent).toContain('/workspace/scout');
+    expect(scout.querySelector('[title="/workspace/scout"]')?.textContent).toBe('scout');
     expect(scout.textContent).toContain('model');
     expect(scout.textContent).not.toContain('other/');
     expect(scout.textContent).toContain('Held');
+  });
+
+  it.each([
+    { rootCwd: '/workspace', separator: '/' },
+    { rootCwd: String.raw`C:\workspace`, separator: '\\' },
+  ])('shows hub shortcuts and nested directories relative to the parent at $rootCwd', async ({ rootCwd, separator }) => {
+    const member = [rootCwd, 'member-link'].join(separator);
+    const nested = ['packages', 'client'].join(separator);
+    const outside = member + '-other';
+    const orphan = [rootCwd, 'orphan-checkout'].join(separator);
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: false,
+      rootCwd,
+      nodes: [
+        { ...node(['worker']), cwd: member },
+        { ...node(['worker', 'scout']), cwd: member + separator + nested },
+        { ...node(['worker', 'reviewer']), cwd: outside },
+        { ...node(['missing-parent', 'worker']), cwd: orphan },
+      ],
+    });
+    const target = render();
+    await tick();
+
+    const label = (cwd: string) => [...target.querySelectorAll<HTMLElement>('[title]')].find((element) => element.title === cwd)?.textContent;
+    expect(label(member)).toBe('member-link');
+    expect(label(member + separator + nested)).toBe(nested);
+    expect(label(outside)).toBe(outside);
+    expect(label(orphan)).toBe(orphan);
   });
 
   it('preserves descendant folds until Expand all is used', async () => {
