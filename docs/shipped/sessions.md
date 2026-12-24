@@ -164,9 +164,11 @@ Check the policy at `chrome://policy`. Machine policy worked with Chrome for Tes
 
 When a session has subagents, choose **Team board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.
 
-Choose **Agents** to see who’s doing what. **Tree** shows who delegated each assignment. Collapse a branch to see its totals, or choose **By status** to bring held results and errors to the top. Running and waiting subagents stay together under **Active**. If the provider doesn’t support boards, **All subagents** opens the tree directly.
+Choose **Agents** to see who delegated each assignment. If the provider doesn’t support boards, **All subagents** opens the tree directly. Each row shows status, cost and context usage. Model and working directory appear when they differ from the parent’s. Fold a branch to see a summary of its descendants, or use **Collapse all** and **Expand all**.
 
-Select a row to inspect it without leaving chat. Follow a wait to another subagent, expand **Details** for activity and usage, or choose **Chat** to open the conversation. **Hold results** lets work continue without sending results to the parent. **Release** sends any held results and ends the hold. **Interrupt** stops the current work; **Remove** also takes the subagent off the team.
+Select a row to open its chat. In a subagent’s chat, **Hold results** lets you continue the conversation without notifying the parent each time the agent goes idle. On mobile, expand the session controls to find it. Release the hold to send any held results and resume notifications.
+
+**Interrupt** stops one agent’s current work. **Interrupt all** asks for confirmation and includes active subagents in collapsed branches, but not the root session. Right-click or long-press a row for **Copy session ID** and **Remove agent**.
 
 With a provider that supports [child extensions](../../packages/sdk/docs/subagents.md#child-extension-factory), subagents see the root conversation’s current task goal, when set. They can manage durable Apps if Apps are enabled and their tool policy allows it. The Manager can also delegate task, session, and workspace operations to its agents. Live work-queue subscriptions, theme previews, and contacting remote Managers stay in the Manager conversation.
 

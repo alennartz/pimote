@@ -89,12 +89,6 @@ function rootButton(target: HTMLElement): HTMLButtonElement {
   return button!;
 }
 
-function teardownButton(target: HTMLElement, path: string): HTMLButtonElement {
-  const button = target.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${path}"]`);
-  expect(button).not.toBeNull();
-  return button!;
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
   isMobileViewport.mockReturnValue(false);
@@ -144,17 +138,12 @@ afterEach(async () => {
 });
 
 describe('AgentTree hierarchy navigation', () => {
-  it('inspects another root without navigating and delegates full chat paths to its host', async () => {
+  it('delegates full chat paths to its host', async () => {
     sessionRegistry.addSession('other', '/other', 'other');
     sessionRegistry.switchTo('other');
     const onOpenChat = vi.fn();
     const target = render({ rootSessionId: 'root', onOpenChat });
     await tick();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
-    await tick();
-    expect(target.textContent).toContain(rootName);
-    expect(target.querySelector('[aria-label="Selected subagent details"]')).not.toBeNull();
-    expect(onOpenChat).not.toHaveBeenCalled();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Open worker/scout chat"]')!.click();
     await tick();
@@ -188,295 +177,59 @@ describe('AgentTree hierarchy navigation', () => {
     });
     await tick();
 
-    const inspectButtons = [...target.querySelectorAll('button[aria-label^="Inspect "]')];
-    expect(inspectButtons.map((button) => button.getAttribute('aria-label'))).toEqual(['Inspect worker', 'Inspect worker/scout', 'Inspect reviewer']);
-    const [parent, child, peer] = inspectButtons.map((button) => button.closest('li'));
-    expect(parent?.contains(child)).toBe(true);
-    expect(parent?.contains(peer)).toBe(false);
+    expect([...target.querySelectorAll('[data-node]')].map((row) => row.getAttribute('data-node'))).toEqual(['worker', 'worker/scout', 'reviewer']);
   });
 
-  it('shows the root once without an empty inspector or task instructions', async () => {
-    const target = render();
-    await tick();
-
-    expect(target.textContent?.split(rootName)).toHaveLength(2);
-    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-    expect(target.textContent).not.toContain('Select a child');
-  });
-
-  it('shows the settle error as the last activity of a halted child', async () => {
+  it('shows only parent overrides alongside usage and held state', async () => {
+    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'review-model', name: 'Review' };
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
       sequence: 2,
       ready: true,
       rootCwd: '/workspace',
-      nodes: [node(['worker']), { ...node(['worker', 'scout']), state: 'errored', lastError: 'Child rejected its initial task' }],
+      nodes: [node(['worker']), { ...node(['worker', 'scout']), held: true, model: 'other/model' }],
     });
     const target = render();
     await tick();
-
-    const scoutRow = target.querySelector<HTMLElement>('[data-node="worker/scout"]')!;
-    expect(scoutRow.textContent).toContain('Child rejected its initial task');
-    expect(scoutRow.textContent).not.toContain('checking callback ownership');
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
-    await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    const command = details.querySelector('dl.agent-inspector-command');
-    expect(command?.querySelector('dt')?.textContent).toBe('Last activity');
-    expect(command?.querySelector('dd')?.textContent).toContain('Child rejected its initial task');
-    expect(command?.querySelector('dd')?.textContent).not.toContain('checking callback ownership');
+    expect(target.textContent).not.toContain('provider/review-model');
+    expect(target.textContent).not.toContain(initialTask);
+    const worker = target.querySelector('[data-node="worker"]')!;
+    expect(worker.textContent).not.toContain('/workspace');
+    expect(worker.textContent).toContain('$0.04');
+    expect(worker.textContent).toContain('31%');
+    const scout = target.querySelector('[data-node="worker/scout"]')!;
+    expect(scout.textContent).toContain('/workspace/scout');
+    expect(scout.textContent).toContain('other/model');
+    expect(scout.textContent).toContain('Held');
   });
 
-  it('names the root session when a child waits for its response', async () => {
+  it('preserves descendant folds until Expand all is used', async () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
       sequence: 2,
       ready: true,
-      rootCwd: '/workspace',
-      nodes: [{ ...node(['worker']), waitingFor: [[]] }],
+      nodes: [node(['worker']), node(['worker', 'scout']), node(['worker', 'scout', 'docs'])],
     });
     const target = render();
-    await tick();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(details?.textContent).toMatch(/Waiting on\s*Root session/);
-  });
-
-  it('inspects the assignment, latest activity and usage without switching the conversation', async () => {
-    const target = render();
-    await tick();
-    const inspect = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    expect(inspect.textContent).toContain('Waiting on scout');
-    expect(inspect.getAttribute('aria-expanded')).toBe('false');
-    inspect.click();
-    await tick();
-    expect(inspect.getAttribute('aria-expanded')).toBe('true');
-    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    const disclosure = details.querySelector('summary')!;
-    expect(disclosure.textContent).toContain('$0.04');
-    expect(disclosure.textContent).toContain('31% context');
-    disclosure.click();
-    await tick();
-    expect(details.textContent).toContain(initialTask);
-    expect(details.textContent).toContain('checking callback ownership');
-    expect(details.textContent).toContain('provider/review-model · high');
-    expect(details.textContent).toContain('Turns');
-    const breakdown = details.querySelector('[aria-label="Cost and token breakdown"]');
-    const expand = breakdown?.querySelector<HTMLButtonElement>('button[aria-label="Expand usage breakdown"]');
-    expect(expand?.getAttribute('aria-expanded')).toBe('false');
-    expect(breakdown?.textContent).not.toContain('500 tok');
-    expect(breakdown?.textContent).not.toContain('Category');
-    expect(breakdown?.textContent).not.toContain('Tokens');
-    expect(breakdown?.textContent).not.toContain('Cost');
-    const collapsedSummary = expand?.querySelector('[aria-label="Usage preview"]');
-    const collapsedChevron = expand?.querySelector('.cost-breakdown-chevron');
-    expect(collapsedSummary).not.toBeNull();
-    expect(collapsedChevron).not.toBeNull();
-    expect(collapsedSummary!.compareDocumentPosition(collapsedChevron!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')?.textContent).toContain('↑500');
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')?.textContent).toContain('↓200');
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')?.textContent).toContain('cache: 7.7%');
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')?.textContent).not.toContain('150');
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')?.textContent).toContain('4.00¢');
-    expand?.click();
-    await tick();
-    expect(expand?.textContent).toContain('Category');
-    expect(expand?.textContent).toContain('Tokens');
-    expect(expand?.textContent).toContain('Cost');
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')).toBeNull();
-    expect(breakdown?.textContent).toContain('Input');
-    expect(breakdown?.textContent).toContain('500 tok');
-    expect(breakdown?.textContent).toContain('Output');
-    expect(breakdown?.textContent).toContain('200 tok');
-    expect(breakdown?.textContent).toContain('Cache read');
-    expect(breakdown?.textContent).toContain('50 tok');
-    expect(breakdown?.textContent).toContain('Cache write');
-    expect(breakdown?.textContent).toContain('100 tok');
-    expect(breakdown?.textContent).toContain('850 tok');
-    expect(breakdown?.textContent).toContain('4.00¢');
-    breakdown?.querySelector<HTMLButtonElement>('button[aria-label="Collapse usage breakdown"]')?.click();
-    await tick();
-    expect(breakdown?.textContent).not.toContain('500 tok');
-    expect(breakdown?.querySelector('[aria-label="Usage preview"]')).not.toBeNull();
-    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
-
-    inspect.click();
-    await tick();
-    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-    expect(inspect.getAttribute('aria-expanded')).toBe('false');
-    expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.messages[0].content[0]).toMatchObject({ type: 'text', text: initialTask });
-  });
-
-  it('collapses details for a child whose view is already selected without closing that view', async () => {
-    sessionRegistry.selectSubagentView('root', ['worker']);
-    const target = render();
-    await tick();
-
-    const row = target.querySelector<HTMLElement>('[data-node="worker"]')!;
-    const inspectButton = row.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
-    expect(inspectButton.getAttribute('aria-expanded')).toBe('true');
-    const details = row.querySelector('[aria-label="Selected subagent details"]');
-    expect(details).not.toBeNull();
-    expect([...details!.querySelectorAll('.metadata-label')].some((label) => label.textContent === 'View')).toBe(true);
-    expect(details?.textContent).not.toContain('View closed');
-
-    inspectButton.click();
-    await tick();
-
-    expect(row.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-    expect(inspectButton.getAttribute('aria-expanded')).toBe('false');
-    expect(sessionRegistry.viewedSurface?.kind).toBe('child');
-    expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
-  });
-
-  it('previews tokens when collapsed and shows their rows when category costs are missing', async () => {
-    const worker = node(['worker']);
-    const workerWithoutCostBreakdown: SubagentNodeSnapshot = {
-      ...worker,
-      usage: {
-        input: worker.usage.input,
-        output: worker.usage.output,
-        cacheRead: worker.usage.cacheRead,
-        cacheWrite: worker.usage.cacheWrite,
-        cost: worker.usage.cost,
-        turns: worker.usage.turns,
-      },
+    const toggle = async (label: string) => {
+      target.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click();
+      await tick();
     };
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [workerWithoutCostBreakdown, node(['worker', 'scout'])],
-    });
-    const target = render();
     await tick();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-
-    const breakdown = target.querySelector('[aria-label="Cost and token breakdown"]');
-    const preview = breakdown?.querySelector('[aria-label="Usage preview"]');
-    expect(preview?.textContent).toContain('↑500');
-    expect(preview?.textContent).toContain('↓200');
-    expect(preview?.textContent).toContain('cache: 7.7%');
-    expect(preview?.textContent).toContain('4.00¢');
-    const expand = breakdown?.querySelector<HTMLButtonElement>('button[aria-label="Expand usage breakdown"]');
-    expand?.click();
-    await tick();
-    expect(breakdown?.textContent).toContain('500 tok');
-    expect(breakdown?.textContent).toContain('200 tok');
-    expect(breakdown?.textContent).toContain('50 tok');
-    expect(breakdown?.textContent).toContain('100 tok');
-    expect(breakdown?.textContent).toContain('Category costs unavailable');
-    expect(target.querySelector('button.cost-disclosure-trigger')).toBeNull();
-  });
-
-  it('keeps the inspected agent and shows its current model after a live update', async () => {
-    const target = render();
-    await tick();
-    target.querySelector<HTMLButtonElement>('[aria-label="Inspect worker"]')!.click();
-    await tick();
-    target.querySelector('summary')!.click();
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
-      kind: 'node_updated',
-      node: { ...node(['worker']), model: 'changed/model', thinkingLevel: 'low' },
-    });
-    await tick();
-    expect(target.querySelector('details[open]')?.textContent).toContain('changed/model · low');
-  });
-
-  it('folds descendants and follows a wait back into the branch without navigating', async () => {
-    const target = render();
-    await tick();
-    target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker team"]')!.click();
-    await tick();
-    expect(target.querySelector('[aria-label="Inspect worker/scout"]')).toBeNull();
-    target.querySelector<HTMLButtonElement>('[aria-label="Inspect worker"]')!.click();
-    await tick();
-    const wait = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'worker/scout')!;
-    wait.click();
-    await tick();
-    expect(target.querySelector('[aria-label="Inspect worker/scout"]')?.getAttribute('aria-expanded')).toBe('true');
-    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
-  });
-
-  it('groups a held descendant independently of its parent and follows it after release', async () => {
-    const scout = node(['worker', 'scout']);
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [
-        node(['worker']),
-        { ...scout, state: 'idle', held: true, heldSettlement: 'idle', activity: 'Tests passed.' },
-        { ...node(['build']), state: 'errored', lastError: 'Build failed' },
-      ],
-    });
-    const target = render();
-    await tick();
-    const tab = (name: string) => [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)!;
-    tab('By status').click();
-    await tick();
-    const issues = () => target.querySelector('[aria-label="Held results & errors"]')!;
-    expect(issues().textContent).toContain('Build failed');
-    expect(target.querySelector('[aria-label="Active"]')?.textContent).toContain('Waiting on scout');
-    issues().querySelector<HTMLButtonElement>('[aria-label="Inspect worker/scout"]')!.click();
-    await tick();
-    expect(issues().textContent).toContain('Tests passed.');
-    expect(issues().textContent).toContain('Release to worker');
-    sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: 'root', sequence: 3, cursor: 3, kind: 'node_updated', node: { ...scout, state: 'idle' } });
-    await tick();
-    expect(issues().querySelector('[aria-label="Inspect worker/scout"]')).toBeNull();
-    expect(target.querySelector('[aria-label="Inactive"] [aria-label="Inspect worker/scout"]')?.getAttribute('aria-expanded')).toBe('true');
-    tab('Tree').click();
-    await tick();
-    expect(target.querySelector('[aria-label="Inspect worker/scout"]')?.getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('shows a working directory only when it differs from the parent agent', async () => {
-    const target = render();
-    await tick();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-    let details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    expect(details.textContent).not.toContain('Working directory');
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
-    await tick();
-    details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    const directoryLabel = [...details.querySelectorAll('.metadata-label')].find((label) => label.textContent === 'Working directory');
-    expect(directoryLabel?.nextElementSibling?.textContent).toBe('/workspace/scout');
-    expect(directoryLabel?.nextElementSibling?.getAttribute('title')).toBe('/workspace/scout');
-  });
-
-  it('hides the waits field when the agent has no wait targets', async () => {
-    const worker = node(['worker']);
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [{ ...worker, waitingFor: [] }, node(['worker', 'scout'])],
-    });
-    const target = render();
-    await tick();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(details?.textContent).not.toContain('Waiting on');
+    await toggle('Collapse worker/scout team');
+    await toggle('Collapse worker team');
+    expect(target.textContent).toContain('2 active');
+    await toggle('Expand worker team');
+    expect(target.textContent).not.toContain('docs');
+    for (const label of ['Expand all', 'Collapse all', 'Expand all']) {
+      Array.from(target.querySelectorAll('button'))
+        .find((b) => b.textContent?.trim() === label)!
+        .click();
+      await tick();
+      expect(target.querySelectorAll('[data-node]')).toHaveLength(label === 'Expand all' ? 3 : 1);
+    }
   });
 
   it('still offers the root chat when the last child disappears', async () => {
@@ -516,8 +269,6 @@ describe('AgentTree hierarchy navigation', () => {
     sessionRegistry.selectSubagentView('root', ['worker']);
     const target = render();
     await tick();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
 
     rootButton(target).click();
     await tick();
@@ -537,130 +288,52 @@ describe('AgentTree hierarchy navigation', () => {
   });
 });
 
-describe('AgentTree row teardown', () => {
-  function settleTeardown(): void {
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
-      kind: 'node_removed',
-      node: node(['worker']),
-      reason: 'removed',
-    });
-  }
-
-  it('keeps view actions in the main row and teardown in inspected details', async () => {
+describe('Agent controls', () => {
+  it('interrupts directly without opening chat', async () => {
     const target = render();
     await tick();
-
-    expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker chat"]')).not.toBeNull();
-    expect(target.querySelector('[data-node="worker"] button[aria-label="Remove worker"]')).toBeNull();
-    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Interrupt worker"]')!.click();
     await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(details?.querySelector('button[aria-label="Open worker chat"]')).toBeNull();
-    expect(details?.querySelector('button[aria-label="Remove worker"]')).not.toBeNull();
+    expect(connection.send).toHaveBeenCalledWith({ type: 'subagent_stop', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker', expectedSessionId: 'child-worker' });
+    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
   });
 
-  it('hides the teardown affordance on a dead inspected agent', async () => {
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
-      kind: 'node_updated',
-      node: { ...node(['worker']), state: 'dead' },
-    });
+  it('confirms bulk interruption including hidden descendants but skips replaced and idle agents', async () => {
     const target = render();
     await tick();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker team"]')!.click();
     await tick();
-    expect(target.querySelector('[aria-label="Selected subagent details"] button[aria-label="Remove worker"]')).toBeNull();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
-    await tick();
-    expect(target.querySelector('[aria-label="Selected subagent details"] button[aria-label="Remove worker/scout"]')).not.toBeNull();
-  });
-
-  it('interrupts an inspected child without opening its view', async () => {
-    const target = render();
-    await tick();
-    await sessionRegistry.closeSubagentView('root', ['worker']);
-    await tick();
-    vi.mocked(connection.send).mockClear();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-    const details = target.querySelector('[aria-label="Selected subagent details"]');
-    expect(target.querySelector('[data-node="worker"] button[aria-label="Open worker chat"]')).not.toBeNull();
-    expect(details?.querySelector('button[aria-label="Open worker chat"]')).toBeNull();
-    details?.querySelector<HTMLButtonElement>('button[aria-label="Interrupt worker"]')!.click();
+    Array.from(target.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Interrupt all')!
+      .click();
     await tick();
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop' }));
-    document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Interrupt worker"]')!.click();
-    await tick();
-    await Promise.resolve();
-
-    expect(connection.send).toHaveBeenCalledWith({
-      type: 'subagent_stop',
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
       sessionId: 'root',
-      path: ['worker'],
-      incarnation: 'inc-worker',
-      expectedSessionId: 'child-worker',
+      sequence: 2,
+      ready: true,
+      nodes: [{ ...node(['worker']), sessionId: 'replacement' }, node(['worker', 'scout']), { ...node(['other']), state: 'idle' }],
     });
-    expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(true);
+    await tick();
+    document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Interrupt all"]')!.click();
+    await tick();
+    expect(vi.mocked(connection.send).mock.calls.filter(([cmd]) => cmd.type === 'subagent_stop')).toEqual([[expect.objectContaining({ path: ['worker', 'scout'] })]]);
   });
 
-  it('opens the confirmation dialog from the inspector and tears down on confirm', async () => {
-    sessionRegistry.selectSubagentView('root', ['worker']);
+  it('requires confirmation to remove an agent from its menu', async () => {
     const target = render();
     await tick();
-
-    teardownButton(target, 'worker').click();
+    target.querySelector('[data-node="worker"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await tick();
-
-    const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('Remove worker?');
-    // The dialog names the row's child; the inspected view stays untouched.
-    expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
-
-    document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Remove worker"]')!.click();
+    Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((b) => b.textContent?.trim() === 'Remove agent')!
+      .click();
     await tick();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker' }));
-    settleTeardown();
-    await tick();
-
-    expect(target.querySelector('[aria-label="Remove worker"]')).toBeNull();
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(target.querySelector('[role="status"]')).toBeNull();
-    expect(sessionRegistry.getLatestSubagentClosedNotice('root')).not.toBeNull();
-  });
-
-  it('keeps the child when the row teardown is canceled', async () => {
-    sessionRegistry.selectSubagentView('root', ['worker']);
-    const target = render();
-    await tick();
-
-    teardownButton(target, 'worker').click();
-    await tick();
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-
-    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Cancel');
-    cancel!.click();
-    await tick();
-
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown' }));
-    expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
+    document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Remove worker"]')!.click();
+    await tick();
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown', path: ['worker'] }));
   });
 });
 
@@ -858,261 +531,5 @@ describe('AgentTree identity menu', () => {
     item!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('child-worker'));
-  });
-});
-
-describe('AgentTree explicit hold', () => {
-  function updateWorker(sequence: number, overrides: Partial<SubagentNodeSnapshot>): void {
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: sequence,
-      sequence,
-      kind: 'node_updated',
-      node: { ...node(['worker']), ...overrides },
-    });
-  }
-
-  function holdButton(scope: ParentNode, label: string): HTMLButtonElement | null {
-    return scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  }
-
-  it('offers Hold in the expanded inspector and waits for the node to report its state', async () => {
-    const target = render();
-    await tick();
-
-    const row = target.querySelector('[data-node="worker"]')!;
-    expect(holdButton(row, 'Hold worker results')).toBeNull();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    const button = holdButton(details, 'Hold worker results');
-    expect(button?.getAttribute('aria-pressed')).toBe('false');
-    button!.click();
-    await tick();
-
-    expect(connection.send).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'subagent_set_hold', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker', held: true }),
-    );
-    expect(holdButton(details, 'Hold worker results')?.getAttribute('aria-pressed')).toBe('false');
-  });
-
-  it('shows the held settlement in the collapsed row and releases it from the inspector', async () => {
-    const target = render();
-    await tick();
-
-    updateWorker(2, { state: 'idle', held: true, heldSettlement: 'idle' });
-    await tick();
-
-    const row = target.querySelector('[data-node="worker"]')!;
-    expect(row.textContent).toContain('Result held');
-    expect(row.textContent).not.toMatch(/\bidle\b/i);
-    expect(holdButton(row, 'Release worker results')).toBeNull();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    const release = holdButton(details, 'Release worker results');
-    expect(release?.getAttribute('aria-pressed')).toBe('true');
-    release!.click();
-    await tick();
-
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: false }));
-  });
-
-  it('shows the hold state and toggle in the inspector', async () => {
-    updateWorker(2, { held: true, heldSettlement: 'errored', state: 'errored' });
-    const target = render();
-    await tick();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-
-    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    expect(details.textContent).toContain('Result held');
-    holdButton(details, 'Release worker results')!.click();
-    await tick();
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', held: false }));
-  });
-
-  it('offers no hold in the inspector for a settled child that holds nothing', async () => {
-    updateWorker(2, { state: 'dead' });
-    const target = render();
-    await tick();
-
-    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
-    await tick();
-    expect(holdButton(target.querySelector('[aria-label="Selected subagent details"]')!, 'Hold worker results')).toBeNull();
-  });
-});
-
-describe('Mobile AgentTree', () => {
-  function action(target: ParentNode, label: string): HTMLButtonElement {
-    const button = target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-    expect(button).not.toBeNull();
-    return button!;
-  }
-
-  it('shows the assignment on mobile and prioritizes a failure when work halts', async () => {
-    const target = renderMobile();
-    await tick();
-    const row = action(target, 'Inspect worker/scout');
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
-      kind: 'node_updated',
-      node: { ...node(['worker', 'scout']), state: 'running', waitingFor: [] },
-    });
-    await tick();
-    expect(row.textContent).toContain(initialTask);
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 3,
-      sequence: 3,
-      kind: 'node_updated',
-      node: { ...node(['worker', 'scout']), state: 'errored', lastError: 'Child rejected its initial task' },
-    });
-    await tick();
-
-    expect(row.textContent).toContain('Child rejected its initial task');
-    expect(row.textContent).not.toContain('checking callback ownership');
-  });
-
-  it('shows persona icons, names and readable state labels', async () => {
-    sessionRegistry.handleEvent({
-      type: 'subagent_snapshot',
-      sessionId: 'root',
-      sequence: 2,
-      ready: true,
-      nodes: [{ ...node(['worker']), personaIcon: '◆', state: 'running' }, node(['worker', 'scout']), { ...node(['examples']), persona: undefined, state: 'idle' }],
-    });
-    const target = renderMobile();
-    await tick();
-
-    const worker = action(target, 'Inspect worker');
-    expect(worker.textContent).toMatch(/◆\s*reviewer\s*:\s*worker/);
-    const descriptions = (worker.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id));
-    expect(descriptions.some((element) => element?.textContent?.includes('Running'))).toBe(true);
-    expect(action(target, 'Inspect worker/scout').querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
-    const examples = action(target, 'Inspect examples');
-    expect(examples.textContent).toContain('examples');
-    expect(examples.querySelector('[data-persona-icon]')).toBeNull();
-    expect(examples.textContent).toContain('Idle');
-  });
-
-  it('toggles the inline inspector from the row and opens chat from its Chat button', async () => {
-    const target = renderMobile();
-    await tick();
-
-    const inspect = action(target, 'Inspect worker');
-    inspect.click();
-    await tick();
-    const activity = target.querySelector('[aria-label="Selected subagent details"]')!;
-    expect(activity.querySelector('summary')?.textContent).toContain('31% context');
-    activity.querySelector('summary')!.click();
-    expect(activity.textContent).toContain('checking callback ownership');
-    expect(action(activity, 'Expand usage breakdown')).not.toBeNull();
-    expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
-    expect(closeDrawer).not.toHaveBeenCalled();
-
-    inspect.click();
-    await tick();
-    expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-
-    const chat = action(target, 'Open worker chat');
-    expect(chat.textContent?.trim()).toBe('Chat');
-    chat.click();
-    await tick();
-    expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
-    expect(closeDrawer).toHaveBeenCalledTimes(1);
-  });
-
-  it('groups hold and remove actions and updates the hold control from live state', async () => {
-    const target = renderMobile();
-    await tick();
-    action(target, 'Inspect worker').click();
-    await tick();
-
-    const actions = target.querySelector('[role="group"][aria-label="Subagent actions"]')!;
-    expect(actions).not.toBeNull();
-    const hold = action(actions, 'Hold worker results');
-    expect(hold.getAttribute('aria-pressed')).toBe('false');
-    expect(action(actions, 'Remove worker')).not.toBeNull();
-    expect(actions.textContent).not.toContain('until you release it');
-    hold.click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: true })));
-    await vi.waitFor(() => expect(hold.disabled).toBe(false));
-
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
-      kind: 'node_updated',
-      node: { ...node(['worker']), held: true, heldSettlement: 'idle', state: 'idle' },
-    });
-    await tick();
-    const release = action(actions, 'Release worker results');
-    expect(release.getAttribute('aria-pressed')).toBe('true');
-    release.click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: false })));
-    await vi.waitFor(() => expect(release.disabled).toBe(false));
-  });
-
-  it('interrupts the inspected agent from the action group without switching chat', async () => {
-    const target = renderMobile();
-    await tick();
-    action(target, 'Inspect worker').click();
-    await tick();
-
-    const actions = target.querySelector('[role="group"][aria-label="Subagent actions"]')!;
-    const interrupt = action(actions, 'Interrupt worker');
-    expect(interrupt.textContent?.trim()).toBe('Interrupt');
-    interrupt.click();
-    await tick();
-    action(document.querySelector('[role="dialog"]')!, 'Interrupt worker').click();
-
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop', path: ['worker'] })));
-    expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
-    expect(closeDrawer).not.toHaveBeenCalled();
-  });
-
-  it('confirms removal before tearing down an inspected agent', async () => {
-    const target = renderMobile();
-    await tick();
-    action(target, 'Inspect worker').click();
-    await tick();
-    action(target, 'Remove worker').click();
-
-    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Remove worker?'));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown' }));
-    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Remove agent');
-    expect(confirm).toBeDefined();
-    confirm!.click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown', path: ['worker'], incarnation: 'inc-worker' })));
-    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
-  });
-
-  it('offers release but not removal for an unavailable held agent', async () => {
-    sessionRegistry.handleEvent({
-      type: 'subagent_event',
-      sessionId: 'root',
-      cursor: 2,
-      sequence: 2,
-      kind: 'node_updated',
-      node: { ...node(['worker']), state: 'errored', held: true, heldSettlement: 'errored' },
-    });
-    const target = renderMobile();
-    await tick();
-    action(target, 'Inspect worker').click();
-    await tick();
-
-    expect(action(target, 'Release worker results')).not.toBeNull();
-    expect(target.querySelector('button[aria-label="Remove worker"]')).toBeNull();
   });
 });
