@@ -1,7 +1,8 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
-import { resolveCliModel } from '@earendil-works/pi-coding-agent';
+import { resolveCliModel, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ModelRuntime } from '@earendil-works/pi-coding-agent';
-import type { RecapCommand, SessionRecapResult, SessionRecapAnchor } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, RecapCommand, SessionRecapResult, SessionRecapAnchor } from '../../shared/dist/index.js';
+import { selectExternalRecapConversation } from './conversation-history.js';
 import type { UserProfiles } from './user-profiles.js';
 import { CHAT_SHARED, readChatPost } from './session-chat-posts.js';
 import { recapTranscript, selectRecapConversation } from './recap-transcript.js';
@@ -107,19 +108,102 @@ export function isSessionRecapEligible(manager: RecapSession['sessionManager'], 
   return selectSessionRecap(manager, anchorId, username) !== undefined;
 }
 
+export interface ExternalRecapAccess {
+  dispatch(sessionId: string, messages: ReadonlyArray<PimoteAgentMessage>, command: RecapSurfaceCommand): Promise<SessionRecapResult | SessionRecapAnchor | undefined>;
+}
+
+type RecapReasoning = Exclude<ReturnType<typeof resolveCliModel>['thinkingLevel'], 'off' | undefined>;
+
+export function resolveFallbackRecapModel(modelRuntime: ModelRuntime, recapModel?: string): { model: Model<Api>; reasoning?: RecapReasoning } | undefined {
+  if (recapModel) {
+    const resolved = resolveCliModel({ cliModel: recapModel, modelRuntime });
+    return resolved.model ? { model: resolved.model, reasoning: resolved.thinkingLevel === 'off' ? undefined : resolved.thinkingLevel } : undefined;
+  }
+  try {
+    const settings = SettingsManager.create(process.cwd());
+    const provider = settings.getDefaultProvider();
+    const modelId = settings.getDefaultModel();
+    if (provider && modelId) {
+      const resolved = resolveCliModel({ cliModel: `${provider}/${modelId}`, modelRuntime });
+      if (resolved.model) {
+        return { model: resolved.model };
+      }
+    }
+  } catch {
+    // Fall back to the first available model snapshot when Pi settings are absent.
+  }
+  const available = modelRuntime.getAvailableSnapshot()[0];
+  return available ? { model: available } : undefined;
+}
+
+export function createExternalRecapAccess(
+  user: string,
+  profiles: Pick<UserProfiles, 'participationAnchor' | 'recordParticipation'>,
+  settings: () => { modelRuntime: ModelRuntime; recapModel?: string },
+): ExternalRecapAccess {
+  async function advance(sessionId: string, messages: ReadonlyArray<PimoteAgentMessage>, entryId: string): Promise<void> {
+    const previous = profiles.participationAnchor(user, sessionId);
+    if (previous) {
+      const ids = messages.flatMap((message) => (message.entryId ? [message.entryId] : []));
+      if (ids.indexOf(previous) >= ids.indexOf(entryId)) {
+        return;
+      }
+    }
+    await profiles.recordParticipation(user, sessionId, entryId);
+  }
+
+  return {
+    async dispatch(sessionId, messages, command) {
+      switch (command.type) {
+        case 'get_recap_anchor': {
+          const anchorId = profiles.participationAnchor(user, sessionId);
+          return { anchorId, eligible: selectExternalRecapConversation(messages, anchorId, user) !== undefined };
+        }
+        case 'request_recap': {
+          const selection = selectExternalRecapConversation(messages, command.anchorId, user);
+          if (!selection) {
+            throw new Error('No shared conversation to catch up on.');
+          }
+          const { modelRuntime, recapModel } = settings();
+          const chosen = resolveFallbackRecapModel(modelRuntime, recapModel);
+          if (!chosen) {
+            throw new Error('No model is available for the recap.');
+          }
+          return generateRecapFromSelection(selection, modelRuntime, chosen.model, chosen.reasoning);
+        }
+        case 'mark_caught_up':
+          if (!messages.some((message) => message.entryId === command.throughId)) {
+            throw new Error('The recap is not in this conversation');
+          }
+          await advance(sessionId, messages, command.throughId);
+          return undefined;
+      }
+    },
+  };
+}
+
 /** Take a branch snapshot before starting the isolated, tool-free completion. */
 export async function generateSessionRecap(session: RecapSession, anchorId: string | null, username: string, recapModel?: string): Promise<SessionRecapResult> {
   const selection = selectSessionRecap(session.sessionManager, anchorId, username);
   if (!selection) {
     throw new Error('No shared conversation to catch up on.');
   }
-  const { rows, throughId } = selection;
   const resolved = recapModel ? resolveCliModel({ cliModel: recapModel, modelRuntime: session.modelRuntime }) : undefined;
   const model = resolved ? resolved.model : session.model;
   if (!model) {
     throw new Error(resolved?.error ?? 'No session model is selected for the recap.');
   }
   const reasoning = resolved?.thinkingLevel === 'off' ? undefined : resolved?.thinkingLevel;
+  return generateRecapFromSelection(selection, session.modelRuntime, model, reasoning);
+}
+
+async function generateRecapFromSelection(
+  selection: { rows: ReturnType<typeof selectRecapConversation>; throughId: string },
+  modelRuntime: ModelRuntime,
+  model: Model<Api>,
+  reasoning?: RecapReasoning,
+): Promise<SessionRecapResult> {
+  const { rows, throughId } = selection;
   const maxTokens = Math.min(reasoning ? model.maxTokens : 1024, model.maxTokens, Math.floor(model.contextWindow / 4));
   const inputBudget = model.contextWindow - maxTokens - Math.ceil(instructions.length / 4) - 128;
   if (inputBudget <= 0) {
@@ -129,7 +213,7 @@ export async function generateSessionRecap(session: RecapSession, anchorId: stri
   if (!update) {
     return { text: 'The update did not fit in the recap model’s context.', sources: [], throughId };
   }
-  const response = await session.modelRuntime.completeSimple(
+  const response = await modelRuntime.completeSimple(
     model,
     {
       systemPrompt: instructions,

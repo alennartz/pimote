@@ -55,8 +55,12 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Session lifecycle, queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
   },
   {
+    path: 'docs/shipped/antigravity.md',
+    purpose: 'Antigravity harness: setup, controls and limits.',
+  },
+  {
     path: 'docs/shipped/claude.md',
-    purpose: 'Claude Agent: setup, session controls, permissions and resume limits.',
+    purpose: 'Claude Agent harness: setup, controls and limits.',
   },
   {
     path: 'docs/shipped/recipes.md',
@@ -107,6 +111,17 @@ Prefer native visualizations over ASCII art. Use interactive elements when they 
 
 Before composing a reply that would benefit from any of these features, read ${join(PACKAGE_ROOT, 'docs/shipped/markdown.md')} for syntax and examples.`;
 
+/** The `pimote-docs` section text for external harnesses that read guides via `pimote_docs`. */
+export function pimoteExternalDocsSection(): string {
+  const entries = PIMOTE_DOC_FILES.map((file) => `- ${file.path}: ${file.purpose}`);
+  return ['Pimote documentation is available through the pimote_docs MCP tool. Read the guide that matches your task before acting on it:', ...entries].join('\n');
+}
+
+/**
+ * The pi `ExtensionFactory` that injects the documentation section into every
+ * session. Same pattern as my-pi's `my-pi-docs`: a `before_agent_start` hook
+ * sets one named section, and the path resolves from the running install.
+ */
 export function createPimoteDocsExtension(): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on('before_agent_start', (event) => {

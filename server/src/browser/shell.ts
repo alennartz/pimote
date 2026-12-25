@@ -2,7 +2,7 @@ import { createBashToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { AgentSessionServices, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { browserCapability, browserEnv, browserNamespace, browserSessionName } from './runtime.js';
 
-const AGENT_BROWSER_SECTION = `Pimote sets the AGENT_BROWSER_SESSION environment variable to a distinct browser name for each agent. This is the default for --session. Run agent-browser without --session rather than generating a worktree session name.
+export const AGENT_BROWSER_SECTION = `Pimote sets the AGENT_BROWSER_SESSION environment variable to a distinct browser name for each agent. This is the default for --session. Run agent-browser without --session rather than generating a worktree session name.
 The root and its subagents share a browser namespace. Use agent-browser session list to see open browsers. To share a browser deliberately, pass its name with --session.
 The user can watch and interact with your browser and send annotated feedback. After addressing feedback, verify the change in the same browser. Prefer hot reload and refresh only when safe to preserve user state.`;
 

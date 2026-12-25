@@ -37,6 +37,19 @@ export function createAntigravityExtension({ executable, authMethod, dangerously
               }
               return authMethod;
             },
+            sessionMeta(init, open) {
+              const instructions = open.instructions?.trim();
+              if (!instructions) {
+                return undefined;
+              }
+              const meta = init.agentCapabilities?._meta;
+              const antigravity = meta && typeof meta === 'object' && 'antigravity' in meta ? meta.antigravity : undefined;
+              const systemPrompt = antigravity && typeof antigravity === 'object' && 'systemPrompt' in antigravity ? antigravity.systemPrompt : undefined;
+              if (systemPrompt && typeof systemPrompt === 'object' && 'append' in systemPrompt && systemPrompt.append === true) {
+                return { antigravity: { systemPrompt: { append: instructions } } };
+              }
+              return undefined;
+            },
           },
           options,
         );

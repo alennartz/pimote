@@ -1,14 +1,17 @@
 import type { ChatKickoff } from '../../shared/dist/index.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
+const TYPING_TIMEOUT_MS = 20_000;
+
 interface KickoffPlan extends ChatKickoff {
   starter: { id: string };
+  archiveAfterReplyBy?: string;
 }
 
 interface KickoffOptions {
   ready: () => boolean;
   admit: (action: () => Promise<void>) => Promise<void>;
-  launch: (starterId: string) => Promise<void>;
+  launch: (starterId: string, archiveAfterReplyBy?: string) => Promise<void>;
   changed: () => void;
 }
 
@@ -19,6 +22,8 @@ export class ExternalChatKickoff {
   private manualAdmission = false;
   private launching = false;
   private timer?: ReturnType<typeof setTimeout>;
+  private typingTimer?: ReturnType<typeof setTimeout>;
+  private readonly typing = new Map<string, number>();
 
   constructor(private readonly options: KickoffOptions) {}
 
@@ -26,23 +31,56 @@ export class ExternalChatKickoff {
     return this.plan?.starter.id;
   }
 
+  typingUsers(): Array<string> {
+    return [...this.typing.keys()].sort();
+  }
+
   snapshot(): ChatKickoff | undefined {
     const plan = this.plan;
-    return plan && { held: plan.held, deadlineMs: plan.deadlineMs, startedAtMs: plan.startedAtMs, error: plan.error };
+    if (!plan) {
+      return undefined;
+    }
+    const paused = this.typing.size > 0;
+    return {
+      held: plan.held,
+      deadlineMs: plan.deadlineMs,
+      startedAtMs: plan.startedAtMs,
+      ...(paused && { paused: true, pausedAtMs: plan.pausedAtMs }),
+      error: plan.error,
+    };
+  }
+
+  setTyping(username: string, typing: boolean): void {
+    if (this.closed) {
+      throw new Error('External session closed.');
+    }
+    if (typing) {
+      this.typing.set(username, Date.now() + TYPING_TIMEOUT_MS);
+    } else {
+      this.typing.delete(username);
+    }
+    this.refreshTypingHold();
   }
 
   restore(starterId: string, startedAtMs: number): void {
-    this.replacePlan({ starter: { id: starterId }, held: true, deadlineMs: Date.now(), startedAtMs });
+    this.replacePlan({ starter: { id: starterId }, held: true, deadlineMs: Date.now(), startedAtMs, pausedAtMs: this.typing.size ? Date.now() : undefined });
   }
 
-  start(starterId: string, text: string, startedAtMs: number): void {
-    this.replacePlan({ starter: { id: starterId }, held: false, deadlineMs: contributionDeadline(startedAtMs, contributionWords(text)), startedAtMs });
+  start(starterId: string, text: string, startedAtMs: number, archiveAfterReplyBy?: string): void {
+    this.replacePlan({
+      starter: { id: starterId },
+      archiveAfterReplyBy,
+      held: false,
+      deadlineMs: contributionDeadline(startedAtMs, contributionWords(text)),
+      startedAtMs,
+      pausedAtMs: this.typing.size ? startedAtMs : undefined,
+    });
   }
 
   contribute(text: string): void {
     const plan = this.plan;
     if (plan && !this.launching) {
-      this.replacePlan({ ...plan, deadlineMs: contributionDeadline(Date.now(), contributionWords(text), plan.deadlineMs) });
+      this.replacePlan({ ...plan, archiveAfterReplyBy: undefined, deadlineMs: contributionDeadline(plan.pausedAtMs ?? Date.now(), contributionWords(text), plan.deadlineMs) });
     }
   }
 
@@ -73,6 +111,7 @@ export class ExternalChatKickoff {
         if (!this.options.ready()) {
           throw new Error('Wait for the current run to finish');
         }
+        this.clearTyping();
         await this.launch(plan);
       });
     } finally {
@@ -101,7 +140,43 @@ export class ExternalChatKickoff {
   close(): void {
     this.closed = true;
     this.plan = undefined;
+    this.clearTyping();
     this.cancelTimer();
+  }
+
+  private clearTyping(): void {
+    this.typing.clear();
+    clearTimeout(this.typingTimer);
+    this.typingTimer = undefined;
+  }
+
+  private refreshTypingHold(): void {
+    const now = Date.now();
+    const plan = this.plan;
+    if (plan && this.typing.size && plan.pausedAtMs === undefined) {
+      this.plan = { ...plan, pausedAtMs: now };
+    } else if (plan && !this.typing.size && plan.pausedAtMs !== undefined) {
+      const duration = now - plan.pausedAtMs;
+      this.plan = { ...plan, pausedAtMs: undefined, deadlineMs: plan.deadlineMs + duration, startedAtMs: plan.startedAtMs + duration };
+    }
+    clearTimeout(this.typingTimer);
+    this.typingTimer = undefined;
+    if (this.typing.size) {
+      const expiresAt = Math.min(...this.typing.values());
+      this.typingTimer = setTimeout(() => this.expireTyping(), Math.max(0, expiresAt - now));
+      this.typingTimer.unref?.();
+    }
+    this.options.changed();
+    this.schedule();
+  }
+
+  private expireTyping(): void {
+    for (const [username, expiresAt] of this.typing) {
+      if (expiresAt <= Date.now()) {
+        this.typing.delete(username);
+      }
+    }
+    this.refreshTypingHold();
   }
 
   private replacePlan(plan: KickoffPlan | undefined): void {
@@ -125,7 +200,7 @@ export class ExternalChatKickoff {
   }
 
   private canStartAutomatically(plan: KickoffPlan): boolean {
-    return !this.closed && !this.launching && !this.manualAdmission && !plan.held && !plan.error && this.options.ready();
+    return !this.closed && !this.launching && !this.manualAdmission && !plan.held && !this.typing.size && !plan.error && this.options.ready();
   }
 
   private async admitAutomatic(plan: KickoffPlan): Promise<void> {
@@ -147,7 +222,7 @@ export class ExternalChatKickoff {
     this.cancelTimer();
     this.launching = true;
     try {
-      await this.options.launch(plan.starter.id);
+      await this.options.launch(plan.starter.id, plan.archiveAfterReplyBy);
       if (this.plan === plan) {
         this.replacePlan(undefined);
       }

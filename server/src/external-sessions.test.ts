@@ -1375,4 +1375,92 @@ describe('external sessions', () => {
     expect(opened).toEqual([externalId]);
     expect(restored.list(folder, false)).toEqual([expect.objectContaining({ id, liveStatus: null })]);
   });
+
+  it('formats device attachment previews in firstMessage and forwards hostContext env and instructions', async () => {
+    const captured: Array<Pick<ExternalHarnessOpenOptions, 'env' | 'instructions'>> = [];
+    const service = await ExternalSessions.load({
+      directory,
+      harnesses: () => [
+        harness(async ({ env, instructions }) => {
+          captured.push({ env, instructions });
+          return session({ acceptsPromptContext: true });
+        }),
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://127.0.0.1:4321/mcp', headers: [] } }),
+      hostContext: async (id, cwd) => ({
+        env: { AGENT_BROWSER_NAMESPACE: `pi-${id}`, AGENT_BROWSER_SESSION: 'root' },
+        instructions: `<pimote-docs>docs for ${cwd}</pimote-docs>`,
+      }),
+    });
+    services.push(service);
+    const slot = await service.create(folder, harnessId);
+    expect(captured).toEqual([
+      {
+        env: { AGENT_BROWSER_NAMESPACE: `pi-${slot.id}`, AGENT_BROWSER_SESSION: 'root' },
+        instructions: `<pimote-docs>docs for ${folder}</pimote-docs>`,
+      },
+    ]);
+    await slot.prompt({ text: 'Check this\n\nAttached files (local paths):\n[{"name":"notes.txt","bytes":12,"path":"/tmp/pimote/attachments/1/notes.txt"}]' });
+    expect(slot.summary().firstMessage).toBe('Check this [notes.txt]');
+  });
+
+  it('tracks typing indicators, expires untouched empty drafts, and wires RotationFacts done + reply-archive', async () => {
+    const { RotationFacts } = await import('./rotation-facts.js');
+    const facts = new RotationFacts(join(directory, 'facts.json'), () => {});
+    const archivedReplies: Array<{ by: string; id: string; cwd: string }> = [];
+    const slots: Array<ExternalSlot> = [];
+    const service = await ExternalSessions.load({
+      directory,
+      harnesses: () => [
+        harness(async () =>
+          session({
+            acceptsPromptContext: true,
+            async prompt(text) {
+              if (text === 'Finish task') {
+                slots[0]?.declareDone({ root: 'a'.repeat(40) }, { taskGoalComplete: true, assessedGoalVersion: 1 });
+              }
+              return 'completed';
+            },
+          }),
+        ),
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://127.0.0.1:4321/mcp', headers: [] } }),
+      rotationFacts: facts,
+      onArchiveAfterReply: async (by, id, cwd) => {
+        archivedReplies.push({ by, id, cwd });
+      },
+    });
+    services.push(service);
+
+    const empty = await service.create(folder, harnessId);
+    const alice = { clientId: 'alice' };
+    const bob = { clientId: 'bob' };
+    empty.attach(alice, () => true, 'Alice');
+    empty.attach(bob, () => true, 'Bob');
+    await expect(service.expireEmptyDraft(empty.id, alice)).resolves.toBe(false);
+    empty.detach(bob);
+    await expect(service.expireEmptyDraft(empty.id, alice)).resolves.toBe(true);
+    expect(service.has(empty.id)).toBe(false);
+
+    const slot = await service.create(folder, harnessId);
+    slots.push(slot);
+    slot.attach(alice, () => true, 'Alice');
+    expect(slot.sync().state.features).toContain('chatTyping');
+    slot.setTyping('Alice', true);
+    expect(slot.sync().snapshot?.chat?.typingUsers).toEqual(['Alice']);
+    slot.setTyping('Alice', false);
+    expect(slot.sync().snapshot?.chat?.typingUsers).toBeUndefined();
+
+    const firstSettled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Finish task', username: 'Alice' });
+    await firstSettled;
+    const doneFact = facts.get(slot.id);
+    expect(doneFact).toMatchObject({ phase: 'done', taskGoalComplete: true, assessedGoalVersion: 1 });
+    expect(facts.landed(slot.id)).toEqual({ root: 'a'.repeat(40) });
+
+    const replySettled = expectEvent(slot, 'agent_settled');
+    await slot.submitChat({ text: 'Thanks!', archiveAfterReplyRevision: doneFact!.revision }, alice, 'Alice');
+    await replySettled;
+    expect(archivedReplies).toEqual([{ by: 'Alice', id: slot.id, cwd: folder }]);
+  });
 });

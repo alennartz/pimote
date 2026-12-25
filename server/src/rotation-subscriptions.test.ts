@@ -514,3 +514,32 @@ it('withdraws superseded steers and stops when the subscriber becomes shared or 
   }
   expect(notices()).toEqual([]);
 });
+
+it('surfaces and answers pending external session questions through the work queue', async () => {
+  const answers: Array<{ id: string; requestId: string; vote: QuestionVote }> = [];
+  let pending = [{ requestId: 'ext-q1', title: 'Approve deploy?', options: ['Allow once', 'Deny'], voteCount: 0 }];
+  const { profiles, cwd, subscribe, call } = await openQueue(() => ({
+    getSummary: (id) => (id === 'external-q' ? { cwd, name: 'External Worker', archived: false } : undefined),
+    savedTranscript: (id) => (id === 'external-q' ? [{ role: 'assistant', entryId: 'e1', content: [{ type: 'text', text: 'Ready to deploy' }] }] : undefined),
+    pendingQuestions: (id) => (id === 'external-q' ? pending : []),
+    answerQuestion: (id, requestId, vote) => {
+      if (id !== 'external-q' || !pending.some((item) => item.requestId === requestId)) {
+        return false;
+      }
+      answers.push({ id, requestId, vote });
+      pending = [];
+      return true;
+    },
+  }));
+  await profiles.link('Alice', { sessionId: 'external-q', workspacePath: cwd });
+  const subscribed = await subscribe();
+  const rows = (subscribed.structuredContent as { rows: Array<{ sessionId: string; questions: Array<{ requestId: string; title: string }> }> }).rows;
+  expect(rows.find((row) => row.sessionId === 'local~external-q')?.questions).toEqual([
+    { requestId: 'ext-q1', title: 'Approve deploy?', options: ['Allow once', 'Deny'], voteCount: 0 },
+  ]);
+  const answered = await call('answer_question', { username: 'Alice', sessionId: 'local~external-q', requestId: 'ext-q1', vote: { optionIndex: 0 } });
+  expect(answered.structuredContent).toEqual({ sessionId: 'local~external-q', requestId: 'ext-q1', outcome: 'answered' });
+  expect(answers).toEqual([{ id: 'external-q', requestId: 'ext-q1', vote: { optionIndex: 0 } }]);
+  const stale = await call('answer_question', { username: 'Alice', sessionId: 'local~external-q', requestId: 'ext-q1', vote: { optionIndex: 0 } });
+  expect(stale.isError).toBe(true);
+});

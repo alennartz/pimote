@@ -53,6 +53,8 @@ import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
 import { ExternalSessions } from './external-sessions.js';
 import { describeHarnesses } from './session-features.js';
+import { buildExternalHostContext } from './session-host-context.js';
+import { resolveFallbackRecapModel } from './session-recap.js';
 import { createPimoteMcpEndpoint } from './pimote-mcp.js';
 import { createExternalSessionManagement } from './external-session-management.js';
 import { prepareExternalWorkspace } from './external-workspace.js';
@@ -652,6 +654,7 @@ export async function createServer(
   const mcp = globalSettings?.getExternalHarnesses
     ? await createPimoteMcpEndpoint(httpServer, {
         serverId: localId,
+        managerRoot: config.managerRoot,
         getAppService: currentAppService,
         sendMessage:
           sessionManager.delivery &&
@@ -659,6 +662,24 @@ export async function createServer(
             const sender = { sessionId: qualifyId(localId, scope.sessionId), sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
             return sessionManager.delivery.sendFrom(sender, target, message);
           }),
+        askManager:
+          sessionManager.delivery &&
+          (async (scope, message) => {
+            const sender = { sessionId: qualifyId(localId, scope.sessionId), sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
+            const sessionId = await sessionManager.delivery.askFrom(sender, message);
+            return { sessionId, url: `/sessions/${encodeURIComponent(sessionId)}` };
+          }),
+        declareDone:
+          globalSettings.rotationFacts &&
+          ((scope, landed, assessment) => {
+            const slot = externalSessions?.getLive(scope.sessionId);
+            if (!slot) {
+              throw new Error('Only the running root session can declare completion.');
+            }
+            slot.declareDone(landed, assessment);
+          }),
+        getTask: (cwd) => globalSettings.taskWorkspaces?.getByPath(cwd),
+        doneCriteria: () => globalSettings.configRuntime?.snapshot().sessionDoneCriteria ?? config.sessionDoneCriteria,
         delivery: reportStore && {
           downloads: fileDownloads,
           registry: staticHostRegistry,
@@ -676,9 +697,23 @@ export async function createServer(
           directory: globalSettings.externalSessionsDirectory,
           harnesses: globalSettings.getExternalHarnesses,
           rotation: globalSettings.rotation,
+          rotationFacts: globalSettings.rotationFacts,
+          onArchiveAfterReply: globalSettings.onArchiveAfterReply,
           registerMcp: (scope) => mcp.register(scope),
+          hostContext: (sessionId, cwd) =>
+            buildExternalHostContext(sessionId, cwd, {
+              getTask: (path) => globalSettings.taskWorkspaces?.getByPath(path),
+              primaryFor: (path) => globalSettings.taskWorkspaces?.primaryFor?.(path) ?? globalSettings.taskWorkspaces?.getByPath(path)?.primary,
+              doneEnabled: () => !!globalSettings.rotationFacts,
+              doneCriteria: () => globalSettings.configRuntime?.snapshot().sessionDoneCriteria ?? config.sessionDoneCriteria,
+            }),
           changeHistoryRecorder: globalSettings.changeHistoryRecorder,
           notify: (payload) => pushNotificationService.notify(payload),
+          recapAvailable: () => {
+            const modelRuntime = sessionManager.getModelRuntime?.();
+            return !!(userProfiles && modelRuntime && resolveFallbackRecapModel(modelRuntime, globalSettings.configRuntime?.snapshot().recapModel));
+          },
+          recordParticipation: userProfiles ? (username, sessionId, entryId) => userProfiles.recordParticipation(username, sessionId, entryId) : undefined,
           onStatusChange: (slot, activityChanged) => {
             if (activityChanged) {
               globalSettings.refreshRotation?.(slot.id, slot.workspacePath);

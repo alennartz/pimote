@@ -1,6 +1,8 @@
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { PimoteAgentMessage, QuestionVote, RotationEvent, SessionInfo, SessionMessageDetails } from '../../shared/dist/index.js';
+import { externalSettledReply, readRecentConversation } from './conversation-history.js';
+import type { SettledReply } from './conversation-history.js';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import { RemoteQueue } from './federation/queue.js';
 import type { QueueLink } from './federation/queue-link.js';
@@ -8,10 +10,8 @@ import { compareRotationRows } from './rotation.js';
 import type { Rotation } from './rotation.js';
 import type { RotationFacts } from './rotation-facts.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import { piConversationMessages, recentConversationMessages } from './conversation-history.js';
 import { createRecapAccess } from './session-recap.js';
 import type { SessionRecords } from './session-records.js';
-import { readTaskTranscript } from './task-runtime.js';
 import { connectedSlotUsers } from './session-slot.js';
 import type { SessionSurface } from './session-surface.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -60,70 +60,20 @@ export function previewQueueRow(row: QueueRow) {
   return omitQuestions ? { ...preview, questions: [] } : preview;
 }
 
-interface ConversationMessage {
-  role: 'user' | 'assistant';
-  text: string;
+interface PendingQuestion {
+  requestId: string;
+  title: string;
+  options: Array<string>;
+  voteCount: number;
+  ownVote?: QuestionVote;
 }
 
 interface ExternalConversations {
   getSummary(id: string): Pick<SessionInfo, 'cwd' | 'name' | 'archived'> | undefined;
   savedTranscript(id: string): ReadonlyArray<PimoteAgentMessage> | undefined;
-}
-
-function externalText(message: PimoteAgentMessage) {
-  return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
-}
-
-function externalSettlement(last?: PimoteAgentMessage) {
-  if (last?.role === 'assistant' && last.entryId && !last.aborted) {
-    return { anchor: last.entryId, message: externalText(last) || last.errorMessage };
-  }
-}
-
-function* externalMessagesNewestFirst(messages: ReadonlyArray<PimoteAgentMessage>): Generator<ConversationMessage> {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message.role === 'user' || message.role === 'assistant') {
-      const text = externalText(message);
-      if (text) {
-        yield { role: message.role, text };
-      }
-    }
-  }
-}
-
-function* liveMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
-  const branch = slot.session.sessionManager.getBranch();
-  const entries = projectChatEntries(branch, branch);
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
-    if (entry.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
-      continue;
-    }
-    const text = contentText(entry.message.content);
-    if (text) {
-      yield { role: entry.message.role, text };
-    }
-  }
-}
-
-function recentMessages(newestFirst: Iterable<ConversationMessage>, limit: number) {
-  const messages: Array<ConversationMessage> = [];
-  let remaining = 16 * 1024;
-  for (const { role, text } of newestFirst) {
-    if (messages.length >= limit || !remaining) {
-      return { messages, truncated: true };
-    }
-    const preview = truncateTail(text, { maxBytes: remaining, maxLines: remaining });
-    if (preview.content) {
-      messages.unshift({ role, text: preview.content });
-    }
-    if (preview.truncated) {
-      return { messages, truncated: true };
-    }
-    remaining -= preview.outputBytes;
-  }
-  return { messages, truncated: false };
+  settledReply?(id: string): SettledReply | undefined;
+  pendingQuestions?(id: string): Array<PendingQuestion>;
+  answerQuestion?(id: string, requestId: string, vote: QuestionVote): boolean;
 }
 
 /** A subscription belongs to a live root incarnation, not a saved session address. */
@@ -370,11 +320,13 @@ export class RotationSubscriptions {
         return [];
       }
       const sender = { sessionId: qualifyId(this.serverId, id), sessionName: slot?.session.sessionName ?? summary?.name, workspacePath };
-      const pending = slot ? questions(slot, username) : [];
+      const pending = slot ? questions(slot, username) : (external?.pendingQuestions?.(id) ?? []);
       const reply =
         !slot?.sessionState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
           ? summary
-            ? externalSettlement(external?.savedTranscript(id)?.at(-1))
+            ? external?.settledReply
+              ? external.settledReply(id)
+              : externalSettledReply(external?.savedTranscript(id))
             : this.facts.settlement(id)
           : undefined;
       return [
@@ -511,33 +463,24 @@ export class RotationSubscriptions {
   private async readLocal(subscription: Subscription | PeerFeed, target: string, limit: number, signal?: AbortSignal) {
     const { id, workspacePath } = this.target(subscription, target);
     const sessionId = qualifyId(this.serverId, id);
-    const slot = this.sessions.getSession(id);
-    if (slot) {
-      if (slot.workspacePath !== workspacePath || !this.sessions.messageRecipient(id)) {
-        throw new Error('This session is unavailable.');
-      }
-      return { sessionId, ...recentConversationMessages(piConversationMessages(slot.session.sessionManager.getBranch(), 'newestFirst'), limit) };
-    }
-    const external = this.external?.();
-    const summary = external?.getSummary(id);
-    if (summary) {
-      const messages = external?.savedTranscript(id);
-      if (summary.archived || summary.cwd !== workspacePath || !messages) {
-        throw new Error('This session is unavailable.');
-      }
-      return { sessionId, ...recentMessages(externalMessagesNewestFirst(messages), limit) };
-    }
-    const file = await this.records.resolveSessionPath(workspacePath, id);
-    signal?.throwIfAborted();
-    if (!file) {
-      throw new Error('No saved conversation is available.');
-    }
-    const rows = await readTaskTranscript(file, workspacePath, id);
-    signal?.throwIfAborted();
-    if (this.target(subscription, target).workspacePath !== workspacePath) {
-      throw new Error('The queue changed while reading this session.');
-    }
-    return { sessionId, ...recentConversationMessages(rows.reverse(), limit) };
+    const history = await readRecentConversation(
+      {
+        livePiSlot: (sessionId) => this.sessions.getSession(sessionId),
+        isLivePiAvailable: (sessionId) => !!this.sessions.messageRecipient(sessionId),
+        external: this.external?.(),
+        records: this.records,
+      },
+      id,
+      workspacePath,
+      limit,
+      signal,
+      () => {
+        if (this.target(subscription, target).workspacePath !== workspacePath) {
+          throw new Error('The queue changed while reading this session.');
+        }
+      },
+    );
+    return { sessionId, ...history };
   }
 
   async answer(root: Root, username: string, target: string, requestId: string, vote: QuestionVote) {
@@ -564,8 +507,20 @@ export class RotationSubscriptions {
     const { username } = subscription;
     const { id } = this.target(subscription, target);
     const slot = this.sessions.getSession(id);
-    const pending = slot?.sessionState.pendingUiResponses.get(requestId);
-    if (!slot || !this.sessions.messageRecipient(id) || !pending?.question || pending.event.type !== 'extension_ui_request' || pending.event.method !== 'select') {
+    if (!slot) {
+      const external = this.external?.();
+      if (!external?.answerQuestion?.(id, requestId, vote)) {
+        throw new Error('This question is no longer pending.');
+      }
+      void this.rotation.messageSent(username, id).catch((error: unknown) => console.warn('[rotation] Could not unpark after answer:', error));
+      const anchor = external.savedTranscript(id)?.at(-1)?.entryId;
+      if (anchor) {
+        await this.profiles.recordParticipation(username, id, anchor).catch((error: unknown) => console.warn('[recap] Failed to persist participation:', error));
+      }
+      return { sessionId: qualifyId(this.serverId, id), requestId, outcome: 'answered' };
+    }
+    const pending = slot.sessionState.pendingUiResponses.get(requestId);
+    if (!this.sessions.messageRecipient(id) || !pending?.question || pending.event.type !== 'extension_ui_request' || pending.event.method !== 'select') {
       throw new Error('This question is no longer pending.');
     }
     const anchor = slot.session.sessionManager.getLeafId();

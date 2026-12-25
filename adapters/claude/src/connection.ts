@@ -77,14 +77,25 @@ function ambientEnvironment() {
   return env;
 }
 
-async function environment(root: string, { apiKey, testBaseUrl }: ConnectionConfig) {
+function safeSessionEnv(env?: Readonly<Record<string, string>>) {
+  const allowed: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (/^AGENT_BROWSER_[A-Z0-9_]+$/.test(key) && typeof value === 'string') {
+      allowed[key] = value;
+    }
+  }
+  return allowed;
+}
+
+async function environment(root: string, { apiKey, testBaseUrl, allowBash }: ConnectionConfig, extra?: Readonly<Record<string, string>>) {
   if (testBaseUrl !== undefined && (apiKey !== 'sk-ant-test' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(testBaseUrl))) {
     throw new Error('Invalid offline endpoint.');
   }
+  const sessionEnv = safeSessionEnv(extra);
   if (apiKey === undefined) {
-    return ambientEnvironment();
+    return { ...ambientEnvironment(), ...sessionEnv };
   }
-  return {
+  const isolated: NodeJS.ProcessEnv = {
     HOME: root,
     CLAUDE_CONFIG_DIR: await privateDirectory(join(root, '.claude')),
     TMPDIR: await privateDirectory(join(root, 'tmp')),
@@ -97,6 +108,10 @@ async function environment(root: string, { apiKey, testBaseUrl }: ConnectionConf
     DISABLE_AUTOUPDATER: '1',
     DISABLE_TELEMETRY: '1',
   };
+  if (allowBash) {
+    Object.assign(isolated, sessionEnv);
+  }
+  return isolated;
 }
 
 // Standalone SDK helpers and the CLI must see the same Claude configuration.
@@ -109,11 +124,19 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   if (contains(cwd, stateDirectory) || contains(stateDirectory, cwd)) {
     throw new Error('Claude Agent state must be outside the workspace.');
   }
-  const env = await environment(stateDirectory, config);
+  const sessionEnv = safeSessionEnv(open.env);
+  const env = await environment(stateDirectory, config, sessionEnv);
   signal.throwIfAborted();
   const mode = config.apiKey === undefined ? 'ambient' : 'isolated';
+  const startupOpen: Startup['open'] = { cwd, externalId, mcpServers };
+  if (Object.keys(sessionEnv).length) {
+    startupOpen.env = sessionEnv;
+  }
+  if (open.instructions?.trim()) {
+    startupOpen.instructions = open.instructions;
+  }
   const workerData: Startup = {
-    open: { cwd, externalId, mcpServers },
+    open: startupOpen,
     config: { stateDirectory, mode, model: config.model, maxBudgetUsd: config.maxBudgetUsd, allowBash: config.allowBash },
   };
   const worker = new Worker(new URL('./worker.js', import.meta.url), { env, execArgv: [], stdout: true, stderr: true });

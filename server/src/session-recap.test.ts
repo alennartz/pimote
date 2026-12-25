@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { contentText, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall, InMemoryCredentialStore, InMemoryModelsStore } from '@earendil-works/pi-ai';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { encodeReply } from '../../shared/dist/index.js';
 import { CHAT_POST, CHAT_SHARED } from './session-chat-posts.js';
-import { createRecapAccess, generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
+import { createExternalRecapAccess, createRecapAccess, generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
 import { recapTranscript as formatRecap, selectRecapConversation } from './recap-transcript.js';
+import { UserProfiles } from './user-profiles.js';
 
 function recapTranscript(branch: ReturnType<SessionManager['getBranch']>, anchor: number, budget: number) {
   return formatRecap(selectRecapConversation(branch, anchor), budget);
@@ -211,4 +215,26 @@ it('uses the configured model, active branch, and only valid cited sources', asy
   expect(recap.text).toBe('Current report');
   expect(recap.sources.map(({ entryId }) => entryId)).toEqual([active]);
   expect(recap.throughId).toBe(active);
+});
+
+it('recaps shared external conversations and advances participation anchors', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pimote-ext-recap-'));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const profiles = new UserProfiles(join(dir, 'profiles.json'));
+  const faux = fauxProvider({ provider: 'models', models: [{ id: 'recap-model' }] });
+  const modelRuntime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsStore: new InMemoryModelsStore(), modelsPath: null, refreshOnCreate: false });
+  modelRuntime.registerNativeProvider(faux.provider);
+  faux.setResponses([fauxAssistantMessage('Bob deployed the fix [S2]')]);
+  const access = createExternalRecapAccess('alice', profiles, () => ({ modelRuntime, recapModel: 'models/recap-model' }));
+  const messages = [
+    { role: 'user' as const, entryId: 'e1', username: 'alice', content: [{ type: 'text' as const, text: 'Can you deploy?' }] },
+    { role: 'user' as const, entryId: 'e2', username: 'bob', content: [{ type: 'text' as const, text: 'Deploying now' }] },
+    { role: 'assistant' as const, entryId: 'e3', content: [{ type: 'text' as const, text: 'Deployment succeeded' }] },
+  ];
+  await profiles.recordParticipation('alice', 'external-1', 'e1');
+  expect(await access.dispatch('external-1', messages, { type: 'get_recap_anchor' })).toEqual({ anchorId: 'e1', eligible: true });
+  const recap = await access.dispatch('external-1', messages, { type: 'request_recap', anchorId: 'e1' });
+  expect(recap).toMatchObject({ text: 'Bob deployed the fix', throughId: 'e3', sources: [expect.objectContaining({ entryId: 'e3' })] });
+  await access.dispatch('external-1', messages, { type: 'mark_caught_up', throughId: 'e3' });
+  expect(await access.dispatch('external-1', messages, { type: 'get_recap_anchor' })).toEqual({ anchorId: 'e3', eligible: false });
 });

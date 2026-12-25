@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
-import type { ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
+import type { ContentBlock, InitializeResponse, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
 import { liveEvent, turnUsageEvent } from './events.js';
@@ -16,6 +16,8 @@ export interface AcpLaunchOptions {
   args: ReadonlyArray<string>;
   /** Select an advertised method after an ACP authentication requirement. */
   selectAuthMethod?(methodIds: ReadonlyArray<string>): string | undefined;
+  /** Optional vendor-specific session _meta derived from initialize capabilities. */
+  sessionMeta?(init: InitializeResponse, options: ExternalHarnessOpenOptions): NewSessionRequest['_meta'];
 }
 
 type Turn = { permissions: AbortController; cancellation?: Promise<void> };
@@ -76,6 +78,19 @@ function messageBlocks(text: string, images: ReadonlyArray<ExternalImage> = []):
   return [{ type: 'text', text }, ...images.map(({ mimeType, data }): ContentBlock => ({ type: 'image', mimeType, data }))];
 }
 
+function safeSessionEnv(env?: Readonly<Record<string, string>>): Record<string, string> | undefined {
+  if (!env) {
+    return undefined;
+  }
+  const allowed: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (/^AGENT_BROWSER_[A-Z0-9_]+$/.test(key) && typeof value === 'string') {
+      allowed[key] = value;
+    }
+  }
+  return Object.keys(allowed).length ? allowed : undefined;
+}
+
 /** Open one ACP v1 stdio process for a new or existing Pimote conversation. */
 export async function openAcpSession(launch: AcpLaunchOptions, options: ExternalHarnessOpenOptions): Promise<ExternalHarnessSession> {
   options.signal.throwIfAborted();
@@ -85,7 +100,13 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   }
 
   const cwd = resolve(options.cwd);
-  const child = spawn(launch.executable, launch.args, { cwd, stdio: ['pipe', 'pipe', 'ignore'], detached: useProcessGroup });
+  const extraEnv = safeSessionEnv(options.env);
+  const child = spawn(launch.executable, launch.args, {
+    cwd,
+    env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    detached: useProcessGroup,
+  });
   const closed = new Promise<void>((done) => {
     child.once('close', () => done());
   });
@@ -213,10 +234,20 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       throw new Error('Agent does not advertise ACP session/load support');
     }
 
+    const instructions = options.instructions?.trim();
+    const systemPromptCapability = init.agentCapabilities?.sessionCapabilities?.systemPrompt;
+    const supportsStandardSystemPrompt = typeof systemPromptCapability === 'object' && systemPromptCapability !== null && !Array.isArray(systemPromptCapability);
+    const vendorMeta = !supportsStandardSystemPrompt ? launch.sessionMeta?.(init, options) : undefined;
     const config: NewSessionRequest = {
       cwd,
       mcpServers: options.mcpServers.map(({ name, url, headers }) => ({ type: 'http', name, url, headers: [...headers] })),
     };
+    if (instructions && supportsStandardSystemPrompt) {
+      config.systemPrompt = { mode: 'append', content: [{ type: 'text', text: instructions }] };
+    }
+    if (vendorMeta && Object.keys(vendorMeta).length) {
+      config._meta = vendorMeta;
+    }
     async function openConversation() {
       state.openingMetadata = new Map();
       if (externalId === undefined) {

@@ -20,6 +20,7 @@ import type {
   PimoteEvent,
   PimoteMessageContent,
   PimoteTokenTotals,
+  QuestionVote,
   SessionChatSnapshot,
   SessionMessageDetails,
   SessionFeature,
@@ -28,6 +29,8 @@ import type {
   SessionState,
   TranscriptAttachment,
 } from '../../shared/dist/index.js';
+import { externalFirstPrompt, externalSettledReply } from './conversation-history.js';
+import type { SettledReply } from './conversation-history.js';
 import { sessionMessageHeader } from './session-message.js';
 import { SESSION_MESSAGE_TYPE, isPimoteTokenTotals } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
@@ -51,6 +54,7 @@ import type { DeliveryScope } from './pimote-delivery-session.js';
 import type { PushNotificationPayload } from './push-notification.js';
 import { assertArchiveAllowed } from './session-archive.js';
 import type { Rotation } from './rotation.js';
+import type { GoalAssessment, RotationFacts } from './rotation-facts.js';
 import { EXTERNAL_BASE_FEATURES } from './session-features.js';
 import { externalTranscriptHistory, externalTranscriptSync } from './transcript-history.js';
 import type { SessionSurfaceSync } from './session-surface.js';
@@ -64,6 +68,7 @@ interface ExternalPrompt {
   images?: ReadonlyArray<string>;
   clientMessageId?: string;
   username?: string;
+  archiveAfterReplyRevision?: string;
 }
 
 interface ExternalObserver {
@@ -79,40 +84,51 @@ export interface ExternalSlot {
   attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username?: string): void;
   detach(observer: ExternalObserver): void;
   isAttached(observer: ExternalObserver): boolean;
+  attachedUsers(): Array<string>;
   readonly history: ReturnType<typeof externalTranscriptHistory>;
   sync(after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync;
   meta(): SessionMeta;
   pendingDialogs(): Iterable<ExtensionUiRequestEvent>;
+  settledReply(): SettledReply | undefined;
   deliverySnapshot(): Array<PimoteEvent>;
   markViewed(): void;
   answer(id: string, value: ExtensionUiResponseValue): boolean;
+  answerVote(id: string, vote: QuestionVote): boolean;
   prompt(prompt: ExternalPrompt): Promise<void>;
   receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   holdKickoff(held: boolean): void;
+  setTyping(username: string, typing: boolean): void;
   runKickoff(observer: ExternalObserver): Promise<void>;
   followUp(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   recallFollowUp(submissionId: string, username: string): void;
   restoreFollowUpDraft(observer: ExternalObserver): void;
+  messages(): ReadonlyArray<PimoteAgentMessage>;
   cancel(observer?: ExternalObserver): Promise<{ drafts: AbortResponseData; error?: string }>;
   availableModels(): Array<NonNullable<SessionState['model']>>;
   completeFileRefs(prefix: string): Promise<Array<AutocompleteResponseItem>>;
   selectModel(provider: string, modelId: string): Promise<SessionState['model']>;
   selectThinkingLevel(level: string): Promise<string>;
   cycleThinkingLevel(): Promise<string>;
+  declareDone(landed: Readonly<Record<string, string>>, assessment?: GoalAssessment): void;
   rename(name: string): Promise<void>;
   summary(): SessionInfo;
 }
 
 interface ExternalSessionsOptions {
   rotation?: Partial<Pick<Rotation, 'dispatch' | 'assertManualArchive'>>;
+  rotationFacts?: RotationFacts;
+  onArchiveAfterReply?: (by: string, sessionId: string, workspacePath: string) => Promise<void>;
   directory: string;
   harnesses: () => ReadonlyArray<ExternalHarness>;
   registerMcp: (scope: DeliveryScope) => Promise<PimoteMcpBinding>;
+  hostContext?: (sessionId: string, cwd: string) => Promise<{ env?: Record<string, string>; instructions?: string }>;
   changeHistoryRecorder?: SessionChangeRecorder;
   onStatusChange?: (slot: ExternalSlot, activityChanged: boolean) => void;
   notify?: (payload: PushNotificationPayload) => Promise<void>;
+  recapAvailable?: () => boolean;
+  recordParticipation?: (username: string, sessionId: string, entryId: string) => Promise<void>;
 }
 
 type SlotIdentity = Pick<ExternalSessionRecord, 'id' | 'workspacePath' | 'harnessId' | 'harnessLabel'>;
@@ -232,7 +248,7 @@ function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveSta
     created: record.created,
     modified: record.modified,
     messageCount: record.messages.length,
-    firstMessage: record.messages.find((row) => row.role === 'user')?.content.find((block) => block.type === 'text')?.text,
+    firstMessage: externalFirstPrompt(record.messages),
     archived: record.archived,
     liveStatus,
     cwd: record.workspacePath,
@@ -258,11 +274,14 @@ class LiveExternalSlot implements ExternalSlot {
   private readonly kickoff = new ExternalChatKickoff({
     ready: () => this.isOpen && !this.turn && !this.staging && !this.changingSetting && !this.forking,
     admit: (action) => this.promptAdmission.run(action),
-    launch: (starterId) => this.launchKickoff(starterId),
+    launch: (starterId, archiveAfterReplyBy) => this.launchKickoff(starterId, archiveAfterReplyBy),
     changed: () => this.publishChat(),
   });
   private lastPublishedChat?: string;
   private readonly dialogs = new Map<string, PendingDialog>();
+  private readonly workToken = { kind: 'external-work-token' as const };
+  private workBinding?: ReturnType<RotationFacts['bindRuntime']>;
+  private archiveAfterReplyBy?: string;
   private record: ExternalSessionRecord | undefined;
   private runtime: ExternalHarnessSession | undefined;
   private mcp?: PimoteMcpBinding;
@@ -289,6 +308,11 @@ class LiveExternalSlot implements ExternalSlot {
     private readonly changeHistory?: { recorder: SessionChangeRecorder; recordPath: string },
     private readonly notify?: ExternalSessionsOptions['notify'],
     private readonly rotation?: ExternalSessionsOptions['rotation'],
+    private readonly rotationFacts?: ExternalSessionsOptions['rotationFacts'],
+    private readonly onArchiveAfterReply?: ExternalSessionsOptions['onArchiveAfterReply'],
+    private readonly recapAvailable?: ExternalSessionsOptions['recapAvailable'],
+    private readonly recordParticipation?: ExternalSessionsOptions['recordParticipation'],
+    private readonly hostContext?: ExternalSessionsOptions['hostContext'],
   ) {
     this.id = identity.id;
     this.workspacePath = identity.workspacePath;
@@ -336,6 +360,18 @@ class LiveExternalSlot implements ExternalSlot {
     return this.isOpen && this.observers.size === 0 && !this.busy && !this.record?.stagedContext?.length;
   }
 
+  canExpireDraft(observer: ExternalObserver): boolean {
+    return (
+      this.isOpen &&
+      this.observers.size === 1 &&
+      this.observers.has(observer) &&
+      !this.busy &&
+      !this.record?.archived &&
+      (this.record?.messages.length ?? 0) === 0 &&
+      !this.record?.stagedContext?.length
+    );
+  }
+
   async open(harness: ExternalHarness): Promise<void> {
     if (this.record?.turnPending) {
       await this.updateRecord((record) => ({
@@ -360,11 +396,15 @@ class LiveExternalSlot implements ExternalSlot {
       },
     });
     signal.throwIfAborted();
+    const context = await this.hostContext?.(this.id, this.workspacePath);
+    signal.throwIfAborted();
     const runtime = await harness.open({
       cwd: this.workspacePath,
       externalId,
       signal,
       mcpServers: [this.mcp.server],
+      ...(context?.env && { env: context.env }),
+      ...(context?.instructions && { instructions: context.instructions }),
       emit: (event) => this.receive(event),
       requestPermission: async ({ title, details, signal }) => (await this.select({ title, options: [ALLOW, DENY], signal }, details)) === ALLOW,
       askQuestion: (question) => this.select(question),
@@ -407,6 +447,17 @@ class LiveExternalSlot implements ExternalSlot {
       signal.throwIfAborted();
     }
     this.ready = true;
+    this.workBinding = this.rotationFacts?.bindRuntime({
+      id: this.id,
+      cwd: this.workspacePath,
+      token: this.workToken,
+      branch: () => this.workBranch(),
+      isRunning: () => this.isStreaming,
+      hasPendingInput: () => this.followUps.hasWaiting,
+      hasPendingChildren: () => false,
+      hasStagedPosts: () => (this.record?.stagedContext?.length ?? 0) > 0,
+      settledReply: () => this.settledReply(),
+    });
     if (runtime.acceptsPromptContext === true && this.record.kickoff) {
       this.kickoff.restore(this.record.kickoff.starterEntryId, this.record.kickoff.startedAtMs);
     }
@@ -431,11 +482,14 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async dispose(): Promise<void> {
     this.scope.abort(new Error(CLOSED));
+    this.archiveAfterReplyBy = undefined;
     this.kickoff.close();
     this.recoverFollowUps();
     this.dismissDialogs();
     await this.turn?.done;
     await this.writes;
+    this.workBinding?.close();
+    this.workBinding = undefined;
     try {
       try {
         await this.runtime?.dispose();
@@ -468,6 +522,10 @@ class LiveExternalSlot implements ExternalSlot {
     return this.observers.has(observer);
   }
 
+  attachedUsers(): Array<string> {
+    return [...new Set([...this.observers.values()].map(({ username }) => username))];
+  }
+
   private broadcast(event: PimoteEvent): void {
     for (const [observer, { send }] of this.observers) {
       try {
@@ -489,8 +547,53 @@ class LiveExternalSlot implements ExternalSlot {
     return Array.from(this.dialogs.values(), ({ event }) => event);
   }
 
+  settledReply(): SettledReply | undefined {
+    if (this.turn || this.dialogs.size || this.followUps.hasWaiting || this.kickoff.snapshot() || this.archiveAfterReplyBy) {
+      return undefined;
+    }
+    return externalSettledReply(this.record?.messages);
+  }
+
+  private workBranch() {
+    const record = this.record;
+    const last = record?.messages.at(-1);
+    const anchor = JSON.stringify([this.workspacePath, record?.created, last?.entryId, record?.messages.length ?? 0]);
+    const since = Date.parse(record?.modified ?? record?.created ?? '') || Date.now();
+    return { anchor, since, started: (record?.messages.length ?? 0) > 0 };
+  }
+
+  declareDone(landed: Readonly<Record<string, string>>, assessment?: GoalAssessment): void {
+    if (!this.rotationFacts) {
+      throw new Error('Session completion is unavailable.');
+    }
+    this.rotationFacts.declareRuntime(this.id, this.workToken, landed, assessment);
+  }
+
   deliverySnapshot(): Array<PimoteEvent> {
     return this.mcp?.snapshot?.() ?? [];
+  }
+
+  answerVote(id: string, vote: QuestionVote): boolean {
+    const dialog = this.dialogs.get(id);
+    if (!dialog) {
+      return false;
+    }
+    const { event } = dialog;
+    let value: string | undefined;
+    if ('optionIndex' in vote) {
+      if (!Number.isSafeInteger(vote.optionIndex) || vote.optionIndex < 0 || vote.optionIndex >= event.options.length) {
+        return false;
+      }
+      value = event.options[vote.optionIndex];
+    } else if ('customAnswer' in vote) {
+      if (!event.allowCustomAnswer || typeof vote.customAnswer !== 'string' || !vote.customAnswer.trim()) {
+        return false;
+      }
+      value = vote.customAnswer.trim();
+    } else {
+      return false;
+    }
+    return this.answer(id, value);
   }
 
   answer(id: string, value: ExtensionUiResponseValue): boolean {
@@ -505,6 +608,7 @@ class LiveExternalSlot implements ExternalSlot {
     this.dialogs.delete(id);
     dialog.resolve(value);
     this.broadcast({ type: 'extension_ui_resolved', sessionId: this.id, requestId: id });
+    this.workBinding?.input(this.dialogs.size > 0);
     this.statusChanged(this);
     return true;
   }
@@ -553,7 +657,9 @@ class LiveExternalSlot implements ExternalSlot {
           resolve(value);
         },
       });
+      this.archiveAfterReplyBy = undefined;
       this.broadcast(event);
+      this.workBinding?.input(true);
       this.statusChanged(this);
       void this.push({ reason: 'interaction', interaction });
     });
@@ -664,8 +770,16 @@ class LiveExternalSlot implements ExternalSlot {
     this.kickoff.hold(held);
   }
 
+  setTyping(username: string, typing: boolean): void {
+    this.kickoff.setTyping(username, typing);
+  }
+
   runKickoff(observer: ExternalObserver): Promise<void> {
     return this.kickoff.runNow(() => this.assertObserver(observer));
+  }
+
+  messages(): ReadonlyArray<PimoteAgentMessage> {
+    return this.transcriptState().messages;
   }
 
   private assertObserver(observer: ExternalObserver): void {
@@ -688,13 +802,28 @@ class LiveExternalSlot implements ExternalSlot {
       }
       const hasStarter = this.kickoff.starterId !== undefined;
       const shared = this.chatSnapshot().participants.length > 1;
+      const doneFact = this.rotationFacts?.get(this.id);
+      const archiveAfterReply =
+        action === 'send' &&
+        !hasStarter &&
+        !this.record?.stagedContext?.length &&
+        !!input.archiveAfterReplyRevision &&
+        doneFact?.phase === 'done' &&
+        doneFact.revision === input.archiveAfterReplyRevision;
       if (action === 'send' && !hasStarter && !shared) {
-        await this.startPrompt({ ...input, username });
+        this.archiveAfterReplyBy = archiveAfterReply ? username : undefined;
+        try {
+          await this.startPrompt({ ...input, username });
+        } catch (error) {
+          this.archiveAfterReplyBy = undefined;
+          throw error;
+        }
         return 'started';
       }
+      this.archiveAfterReplyBy = undefined;
       this.staging = true;
       try {
-        await this.saveChatPost(input, observer, username, action === 'send' && !hasStarter, hasStarter);
+        await this.saveChatPost(input, observer, username, action === 'send' && !hasStarter, hasStarter, archiveAfterReply ? username : undefined);
         return 'queued';
       } finally {
         this.staging = false;
@@ -703,7 +832,14 @@ class LiveExternalSlot implements ExternalSlot {
     }, bytes);
   }
 
-  private async saveChatPost(input: ExternalPrompt, observer: ExternalObserver, username: string, starter: boolean, hasStarter: boolean): Promise<void> {
+  private async saveChatPost(
+    input: ExternalPrompt,
+    observer: ExternalObserver,
+    username: string,
+    starter: boolean,
+    hasStarter: boolean,
+    archiveAfterReplyBy?: string,
+  ): Promise<void> {
     const textBytes = Buffer.byteLength(input.text);
     const { payloads, blocks } = await prepareImageInputs(input.images, MAX_CHAT_CONTENT_BYTES - textBytes);
     this.assertObserver(observer);
@@ -721,15 +857,17 @@ class LiveExternalSlot implements ExternalSlot {
       modified: new Date(now).toISOString(),
     }));
     this.publishUserMessage(user, input.clientMessageId);
+    this.noteParticipation(username, entryId);
+    this.workBinding?.pending(true);
     this.statusChanged(this);
     if (starter) {
-      this.kickoff.start(entryId, input.text, now);
+      this.kickoff.start(entryId, input.text, now, archiveAfterReplyBy);
     } else if (hasStarter) {
       this.kickoff.contribute(input.text);
     }
   }
 
-  private async launchKickoff(starterId: string): Promise<void> {
+  private async launchKickoff(starterId: string, archiveAfterReplyBy?: string): Promise<void> {
     const record = this.savedRecord();
     const kickoff = record.kickoff;
     const user = record.messages.find((message) => message.entryId === starterId);
@@ -745,7 +883,13 @@ class LiveExternalSlot implements ExternalSlot {
     } finally {
       this.staging = false;
     }
-    await this.startPrompt({ text: prompt.text, username: prompt.username }, { kickoff: { kickoff, user, images: prompt.images, context, staged: record.stagedContext } });
+    this.archiveAfterReplyBy = !context?.length ? archiveAfterReplyBy : undefined;
+    try {
+      await this.startPrompt({ text: prompt.text, username: prompt.username }, { kickoff: { kickoff, user, images: prompt.images, context, staged: record.stagedContext } });
+    } catch (error) {
+      this.archiveAfterReplyBy = undefined;
+      throw error;
+    }
   }
 
   receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'> {
@@ -777,12 +921,14 @@ class LiveExternalSlot implements ExternalSlot {
         await this.startPrompt(prompt, { prepared });
         return 'started';
       }
+      this.archiveAfterReplyBy = undefined;
       this.followUps.add({
         clientId: observer?.clientId,
         bytes: textBytes + imageBytes(prepared.payloads),
         input: { prompt, images: prepared },
         display: { submissionId: randomUUID(), username, message, delivery: 'followUp', images: refs.length ? refs : undefined },
       });
+      this.workBinding?.userInput();
       this.publishChat();
       return 'queued';
     }, bytes);
@@ -801,11 +947,20 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private chatSnapshot(): SessionChatSnapshot {
+    const typingUsers = this.kickoff.typingUsers();
     return {
       ...this.followUps.snapshot(),
       participants: [...new Set([...this.observers.values()].map(({ username }) => username))].sort(),
+      ...(typingUsers.length && { typingUsers }),
       kickoff: this.kickoff.snapshot(),
     };
+  }
+
+  private noteParticipation(username: string | undefined, entryId: string | undefined): void {
+    if (!username || !entryId || !this.recordParticipation) {
+      return;
+    }
+    void this.recordParticipation(username, this.id, entryId).catch((error: unknown) => console.warn('[ExternalSessions] Could not record participation:', error));
   }
 
   private publishChat(): void {
@@ -892,9 +1047,13 @@ class LiveExternalSlot implements ExternalSlot {
       modified: new Date().toISOString(),
     }));
     turn.phase = 'running';
+    this.workBinding?.started();
     this.publish({ type: 'agent_start' });
     if (!options.kickoff) {
       this.publishUserMessage(admitted.user, input.clientMessageId);
+      if (admitted.user.role === 'user') {
+        this.noteParticipation(admitted.user.username, admitted.user.entryId);
+      }
     }
     this.statusChanged(this);
     return admitted;
@@ -965,9 +1124,14 @@ class LiveExternalSlot implements ExternalSlot {
 
   private settleTurn(aborted: boolean, lastAgentMessage?: string): void {
     this.needsAttention = !aborted;
+    const archiveBy = !aborted && !this.followUps.hasWaiting && !this.kickoff.snapshot() ? this.archiveAfterReplyBy : undefined;
+    this.archiveAfterReplyBy = undefined;
+    this.workBinding?.settled(aborted);
     this.publish({ type: 'agent_settled', aborted, meta: this.meta() });
     this.statusChanged(this);
-    if (!aborted) {
+    if (archiveBy && this.onArchiveAfterReply) {
+      void this.onArchiveAfterReply(archiveBy, this.id, this.workspacePath).catch((error: unknown) => console.warn('[ExternalSessions] archiveAfterReply failed:', error));
+    } else if (!aborted) {
       void this.push({ reason: 'idle', lastAgentMessage });
     }
     this.kickoff.schedule();
@@ -986,8 +1150,10 @@ class LiveExternalSlot implements ExternalSlot {
       }
       if (admitted.staged?.length) {
         await this.updateRecord((record) => ({ ...record, stagedContext: undefined, kickoff: admitted.kickoff ? undefined : record.kickoff }));
+        this.workBinding?.pending(false);
         if (turn.cancelRequested || signal.aborted) {
           await this.updateRecord((record) => ({ ...record, stagedContext: admitted.staged, kickoff: admitted.kickoff ?? record.kickoff }));
+          this.workBinding?.pending(true);
           signal.throwIfAborted();
           return { type: 'cancelled' };
         }
@@ -1186,7 +1352,10 @@ class LiveExternalSlot implements ExternalSlot {
       features.push('fileReferences');
     }
     if (this.runtime?.acceptsPromptContext === true) {
-      features.push('stageContext', 'sharedChat');
+      features.push('stageContext', 'sharedChat', 'chatTyping');
+      if (this.recapAvailable?.()) {
+        features.push('recap');
+      }
     }
     if (this.contextUsage) {
       features.push('contextUsage');
@@ -1551,6 +1720,23 @@ export class ExternalSessions {
     }
   }
 
+  expireEmptyDraft(id: string, observer: ExternalObserver): Promise<boolean> {
+    return this.serialize(id, async () => {
+      if (this.shutdownTask) {
+        return false;
+      }
+      const slot = this.slots.get(id);
+      if (!slot?.canExpireDraft(observer)) {
+        return false;
+      }
+      await this.retire(id);
+      this.records.delete(id);
+      await this.storage.remove(id);
+      this.options.rotationFacts?.clear(id);
+      return true;
+    });
+  }
+
   close(id: string): Promise<void> {
     return this.serialize(id, () => this.retire(id));
   }
@@ -1740,6 +1926,11 @@ export class ExternalSessions {
       this.options.changeHistoryRecorder && { recorder: this.options.changeHistoryRecorder, recordPath: join(this.options.directory, `${identity.id}.json`) },
       this.options.notify,
       this.options.rotation,
+      this.options.rotationFacts,
+      this.options.onArchiveAfterReply,
+      this.options.recapAvailable,
+      this.options.recordParticipation,
+      this.options.hostContext,
     );
     this.slots.set(identity.id, slot);
     try {

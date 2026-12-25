@@ -1,4 +1,5 @@
 import type { ExternalSlot } from './external-sessions.js';
+import type { ExternalRecapAccess } from './session-recap.js';
 import { SessionAbortError } from './session-surface.js';
 import type { SessionSurfaceCommand, SessionSurfaceCommandResult } from './session-surface.js';
 
@@ -8,11 +9,17 @@ export async function dispatchExternalCommand(
   command: SessionSurfaceCommand,
   observer: { readonly clientId: string },
   username: string,
+  recap?: ExternalRecapAccess,
 ): Promise<SessionSurfaceCommandResult> {
   switch (command.type) {
     case 'prompt':
     case 'submit_chat_message': {
-      const input = { text: command.message, images: command.images, clientMessageId: command.clientMessageId };
+      const input = {
+        text: command.message,
+        images: command.images,
+        clientMessageId: command.clientMessageId,
+        archiveAfterReplyRevision: command.type === 'submit_chat_message' ? command.archiveAfterReplyRevision : undefined,
+      };
       if (command.type === 'prompt') {
         await slot.prompt({ ...input, username });
         return { outcome: 'started' };
@@ -36,9 +43,19 @@ export async function dispatchExternalCommand(
     case 'set_chat_hold':
       slot.holdKickoff(command.held);
       return undefined;
+    case 'set_chat_typing':
+      slot.setTyping(username, command.typing);
+      return undefined;
     case 'run_chat_now':
       await slot.runKickoff(observer);
       return undefined;
+    case 'get_recap_anchor':
+    case 'request_recap':
+    case 'mark_caught_up':
+      if (!recap) {
+        throw new Error('Session recap is not available');
+      }
+      return recap.dispatch(slot.id, slot.messages(), command);
     case 'abort': {
       const { drafts, error } = await slot.cancel(observer);
       if (error !== undefined) {

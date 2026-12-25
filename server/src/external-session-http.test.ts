@@ -582,3 +582,107 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
     await rm(workspacePath, { recursive: true, force: true });
   }
 });
+
+it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pimote_session_done for external sessions', async () => {
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-ext-parity-'));
+  const managerRoot = await mkdtemp(join(await realpath(tmpdir()), 'pimote-ext-manager-'));
+  const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const asked: Array<string> = [];
+  const { RotationFacts } = await import('./rotation-facts.js');
+  const rotationFacts = new RotationFacts(join(workspacePath, 'facts.json'), () => {});
+  const localId = serverId(PIMOTE_STATE_DIR);
+  const delivery = new SessionDelivery(
+    localId,
+    () => ({ getSession: () => undefined, withSessionOperation: <T>(_id: string, fn: () => Promise<T>) => fn() }) as any,
+    undefined,
+    async (message) => {
+      asked.push(message);
+      return 'manager-1';
+    },
+  );
+  const manager = {
+    delivery,
+    getAllSessions: () => [],
+    getSession: () => undefined,
+    getLastKnownGitBranch: () => null,
+  };
+  let mcpServer: ExternalMcpServer | undefined;
+  const harness: ExternalHarness = {
+    id: 'fixture',
+    label: 'Fixture',
+    async open(options) {
+      mcpServer = options.mcpServers[0];
+      return {
+        externalId: 'parity-ext',
+        acceptsPromptContext: true,
+        async prompt() {
+          const client = new Client({ name: 'test', version: '1.0.0' });
+          const headers = Object.fromEntries(mcpServer!.headers.map(({ name, value }) => [name, value]));
+          await client.connect(new StreamableHTTPClientTransport(new URL(mcpServer!.url), { requestInit: { headers } }));
+          try {
+            const askRes = await client.callTool({ name: 'pimote_ask_manager', arguments: { message: 'Need triage' } });
+            expect(askRes.isError).not.toBe(true);
+            const doneRes = await client.callTool({ name: 'pimote_session_done', arguments: {} });
+            expect(doneRes.isError).not.toBe(true);
+          } finally {
+            await client.close();
+          }
+          return 'completed';
+        },
+        async cancel() {},
+        async dispose() {},
+      };
+    },
+  };
+  const server = await createServer(
+    { roots: [workspacePath], managerRoot, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    manager as any,
+    { listSessionRecords: async () => [] } as any,
+    { notify: async () => {} } as any,
+    { getArchivedLookup: () => new Map() } as any,
+    undefined,
+    {} as any,
+    {} as any,
+    undefined,
+    undefined,
+    { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
+    undefined,
+    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(workspacePath, 'state'), rotationFacts },
+  );
+  let aliceSocket: WebSocket | undefined;
+  let bobSocket: WebSocket | undefined;
+  try {
+    const port = await server.start(0, '127.0.0.1');
+    aliceSocket = new WebSocket(`ws://127.0.0.1:${port}/ws?user=Alice`);
+    const alice = onMessages(aliceSocket);
+    await once(aliceSocket, 'open');
+    bobSocket = new WebSocket(`ws://127.0.0.1:${port}/ws?user=Bob&sessionInvites=1`);
+    const bob = onMessages(bobSocket);
+    await once(bobSocket, 'open');
+
+    const opened = await alice.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
+    expect(opened.success).toBe(true);
+    const sessionId = opened.data.sessionId;
+
+    const invitees = await alice.send({ type: 'list_session_invitees', sessionId });
+    expect(invitees).toMatchObject({ success: true, data: { users: ['Bob'] } });
+    expect(await alice.send({ type: 'invite_to_session', sessionId, user: 'Bob' })).toMatchObject({ success: true });
+    expect(await bob.frame('session_invitation')).toMatchObject({ sessionId, workspacePath, fromUser: 'Alice' });
+
+    const browsers = await alice.send({ type: 'get_session_browsers', sessionId });
+    expect(browsers).toMatchObject({ success: true, data: { names: expect.any(Array), key: expect.any(String) } });
+
+    expect(await alice.send({ type: 'prompt', sessionId, message: 'Run MCP tools' })).toMatchObject({ success: true });
+    await alice.frame('agent_settled');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('Need triage');
+    const localSession = sessionId.includes('~') ? sessionId.split('~')[1] : sessionId;
+    expect(rotationFacts.get(localSession)?.phase).toBe('done');
+  } finally {
+    aliceSocket?.terminate();
+    bobSocket?.terminate();
+    await server.close();
+    await rm(workspacePath, { recursive: true, force: true });
+    await rm(managerRoot, { recursive: true, force: true });
+  }
+});

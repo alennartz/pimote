@@ -58,18 +58,27 @@ agent()
   })
   .onRequest('initialize', ({ params }) => {
     writeFileSync('pid', String(process.pid));
-    return flags.stall
-      ? new Promise(() => {})
-      : {
-          protocolVersion: flags.version ?? params.protocolVersion,
-          agentCapabilities: {
-            loadSession: !flags.noLoad,
-            mcpCapabilities: { http: !flags.noHttp },
-            promptCapabilities: flags.promptCapabilities,
-            sessionCapabilities: { fork: flags.forkCapability },
-          },
-          authMethods: flags.noAuthMethod ? [] : [{ id: 'gemini-api-key', name: 'Gemini API key' }],
-        };
+    if (flags.stall) {
+      return new Promise(() => {});
+    }
+    const sessionCapabilities = { fork: flags.forkCapability };
+    if (flags.systemPromptCapability) {
+      sessionCapabilities.systemPrompt = flags.systemPromptCapability;
+    }
+    const agentCapabilities = {
+      loadSession: !flags.noLoad,
+      mcpCapabilities: { http: !flags.noHttp },
+      promptCapabilities: flags.promptCapabilities,
+      sessionCapabilities,
+    };
+    if (flags.agentMeta) {
+      agentCapabilities._meta = flags.agentMeta;
+    }
+    return {
+      protocolVersion: flags.version ?? params.protocolVersion,
+      agentCapabilities,
+      authMethods: flags.noAuthMethod ? [] : [{ id: 'gemini-api-key', name: 'Gemini API key' }],
+    };
   })
   .onRequest('authenticate', ({ params }) => {
     state.authenticated = params.methodId === 'gemini-api-key' && Boolean(process.env.GEMINI_API_KEY);
@@ -78,6 +87,18 @@ agent()
   .onRequest('session/new', async ({ params, client }) => {
     requireLogin();
     writeFileSync('created', sourceId);
+    writeFileSync(
+      'session-new.json',
+      JSON.stringify({
+        systemPrompt: params.systemPrompt ?? null,
+        _meta: params._meta ?? null,
+        env: {
+          AGENT_BROWSER_NAMESPACE: process.env.AGENT_BROWSER_NAMESPACE ?? null,
+          AGENT_BROWSER_SESSION: process.env.AGENT_BROWSER_SESSION ?? null,
+          UNSAFE_VAR: process.env.UNSAFE_VAR ?? null,
+        },
+      }),
+    );
     state.config = params;
     await sendUpdates(client, 'available_commands_update', flags.newCommandUpdates);
     await sendUpdates(client, 'session_info_update', flags.newTitleUpdates);

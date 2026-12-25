@@ -1,4 +1,5 @@
-import type { RotationFact, SessionMessageDetails } from '../../shared/dist/index.js';
+import type { QuestionVote, RotationFact, SessionMessageDetails } from '../../shared/dist/index.js';
+import { externalSettledReply } from './conversation-history.js';
 import type { ExternalSessions, ExternalSlot } from './external-sessions.js';
 import type { ManagedSessionSummary, SessionArchiveOutcome, SessionResumeOutcome } from './manager/types.js';
 
@@ -57,6 +58,7 @@ export function createExternalSessionManagement(sessions: ExternalSessions, even
     promptFollowUp: (id: string, text: string) => withWorkspaceAccess(id, () => sessions.withOpenSession(id, events.prepare, (slot) => slot.prompt({ text }))),
 
     archiveForRotation: (id: string, workspacePath: string, abort: true | undefined, admit: () => void) => sessions.archiveForRotation(id, workspacePath, abort, admit),
+    rollbackArchiveForRotation: (id: string, workspacePath: string) => sessions.archive(id, workspacePath, false),
     notifyArchived: (id: string, workspacePath: string) => events.archived(id, workspacePath, true),
 
     async unarchiveSession(sessionId: string) {
@@ -72,6 +74,29 @@ export function createExternalSessionManagement(sessions: ExternalSessions, even
     listDiskSessions: (path: string) => sessions.list(path, true),
     summaries: () => sessions.summaries(),
     savedTranscript: (id: string) => sessions.savedTranscript(id),
+    settledReply(id: string) {
+      const live = sessions.getLive(id);
+      if (live) {
+        return live.settledReply();
+      }
+      const summary = sessions.getSummary(id);
+      return summary && !summary.archived ? externalSettledReply(sessions.savedTranscript(id)) : undefined;
+    },
+    pendingQuestions(id: string) {
+      const live = sessions.getLive(id);
+      if (!live) {
+        return [];
+      }
+      return [...live.pendingDialogs()].flatMap((event) => {
+        if (event.method !== 'select' || typeof event.title !== 'string' || !Array.isArray(event.options)) {
+          return [];
+        }
+        return [{ requestId: event.requestId, title: event.title, options: event.options, voteCount: 0, ownVote: undefined }];
+      });
+    },
+    answerQuestion(id: string, requestId: string, vote: QuestionVote): boolean {
+      return sessions.getLive(id)?.answerVote(requestId, vote) ?? false;
+    },
     workspaceActivity: (path: string) => sessions.workspaceActivity(path),
     closeIdleSessionsAt: (paths: ReadonlyArray<string>, except?: ReadonlySet<string>) => sessions.closeIdleSessionsAt(paths, except),
 

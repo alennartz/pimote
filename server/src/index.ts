@@ -42,8 +42,8 @@ import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
 import { listWorkspaceSessions } from './session-catalog.js';
 import { taskSession } from './task-index.js';
+import { readFullTaskTranscript } from './conversation-history.js';
 import { TaskWorkspaces } from './task-workspaces.js';
-import { readTaskTranscript, taskTranscript } from './task-runtime.js';
 import { Rotation } from './rotation.js';
 import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { RotationFacts } from './rotation-facts.js';
@@ -253,20 +253,7 @@ export async function main(options: StartOptions = {}) {
       const rows = await listWorkspaceSessions(path, { ...catalog, live: () => sessionManager.getAllSessions() });
       return rows.map((row) => taskSession({ ...row, modified: new Date(row.modified) }, row.archived));
     },
-    transcript: async (path, id) => {
-      const external = managerExternal.current;
-      if (external?.getSummary(id)?.cwd === path) {
-        const messages = external.savedTranscript(id);
-        if (messages) {
-          return taskTranscript(messages, (message) => message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n'));
-        }
-      }
-      const file = await sessionRecords.resolveSessionPath(path, id);
-      if (!file) {
-        throw new Error('Session not found');
-      }
-      return readTaskTranscript(file, path, id);
-    },
+    transcript: (path, id) => readFullTaskTranscript({ external: managerExternal.current, records: sessionRecords }, path, id),
     changed: (primary) => {
       void rotationRef.current?.tasksChanged().catch((error: unknown) => console.error('[rotation] Could not save task returns', error));
       WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], clientRegistryRef.current);
@@ -431,7 +418,7 @@ export async function main(options: StartOptions = {}) {
   // live in-memory sessions. Rows carry identity facts immediately; git
   // status is enriched for the served rows only (window/delta scoped).
   const sessionFacts = {
-    get: (id: string) => managerExternal.current?.rotationFact(id) ?? rotationFacts.get(id),
+    get: (id: string) => rotationFacts.get(id) ?? managerExternal.current?.rotationFact(id),
     landed: (id: string) => rotationFacts.landed(id),
   };
   const activeTasks = () => taskWorkspaces.listTasks().flatMap(({ id, name, path, primary, state }) => (state !== 'archived' ? [{ id, name, path, primary }] : []));
@@ -905,6 +892,8 @@ export async function main(options: StartOptions = {}) {
     topology,
     workQueue: { serve: serveWorkQueue(subscriptions, interpreterTools, delivery), connect: (link) => subscriptions.connect(link) },
     rotation,
+    rotationFacts,
+    onArchiveAfterReply: (by, id, path) => rotation.archiveAfterReply(by, id, path),
     onSessionDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),
     taskWorkspaces,

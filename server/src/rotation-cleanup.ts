@@ -14,7 +14,10 @@ type Archive = Extract<RotationAction, { op: 'archive' }>;
 
 interface Dependencies {
   tasks: TaskWorkspaces;
-  external?: Pick<ReturnType<typeof createExternalSessionManagement>, 'getSummary' | 'listDiskSessions' | 'requiresAbort' | 'archiveForRotation' | 'notifyArchived'>;
+  external?: Pick<
+    ReturnType<typeof createExternalSessionManagement>,
+    'getSummary' | 'listDiskSessions' | 'requiresAbort' | 'archiveForRotation' | 'rollbackArchiveForRotation' | 'notifyArchived'
+  >;
   records: Pick<SessionRecords, 'listSessionRecords' | 'resolveSessionPath'>;
   metadata: Pick<FileSessionMetadataStore, 'isArchived' | 'setArchivedMany'>;
   facts: Pick<RotationFacts, 'get' | 'landed'>;
@@ -62,7 +65,7 @@ function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<
     name: task.name,
     remaining: remaining.length,
     taskGoalComplete: task.goal ? goalComplete(members, task.goalUpdatedAt) : undefined,
-    allDone: remaining.length > 0 && remaining.every((member) => isPi(member) && member.fact?.phase === 'done'),
+    allDone: remaining.length > 0 && remaining.every((member) => member.fact?.phase === 'done'),
     token: createHash('sha256')
       .update(JSON.stringify([task, membership]))
       .digest('base64url'),
@@ -94,11 +97,11 @@ export class RotationCleanup {
 
   async commit(workspacePath: string, action: Archive, admit?: () => void): Promise<void> {
     const { task, members, selected } = await this.decision(workspacePath, action);
-    // A task containing an unarchived external conversation cannot be all Done.
-    // Its session-only archive is committed by the owner of that record.
-    if (!selected.every(isPi)) {
-      const external = this.deps.external;
-      if (!external || action.scope !== 'session') {
+    const piSelected = selected.filter(isPi);
+    const externalSelected = selected.filter((member) => !isPi(member));
+    const external = this.deps.external;
+    if (action.scope === 'session' && externalSelected.length > 0) {
+      if (!external) {
         throw stale();
       }
       const run = async () => {
@@ -112,30 +115,49 @@ export class RotationCleanup {
       // Unlinking can start a scheduled follow-up in this checkout.
       return external.notifyArchived(action.sessionId, workspacePath);
     }
+    if (externalSelected.length > 0 && !external) {
+      throw stale();
+    }
     const ids = new Set(selected.map(({ id }) => id));
-    const files = selected.map(({ file }) => file);
+    const files = piSelected.map(({ file }) => file);
     const { tasks, facts, metadata, closed, archived, recover } = this.deps;
     const stopped = new Map<string, ManagedSlot>();
     const run = (retire?: RetireTask) =>
       this.withSessions(members.filter(isPi), ids, stopped, async (close) => {
         let recorded = false;
+        const archivedExternal: Array<string> = [];
         const archiveSessions = async () => {
           // Re-read the disk membership and all work revisions under admission,
           // after potentially slow Git and external activity checks.
           const confirmed = await this.decision(workspacePath, action);
-          if (confirmed.selected.some(({ file }, i) => file !== files[i])) {
+          const confirmedPi = confirmed.selected.filter(isPi);
+          const confirmedExternal = confirmed.selected.filter((member) => !isPi(member));
+          if (
+            confirmedPi.length !== files.length ||
+            confirmedPi.some(({ file }, i) => file !== files[i]) ||
+            confirmedExternal.length !== externalSelected.length ||
+            confirmedExternal.some(({ id }, i) => id !== externalSelected[i].id)
+          ) {
             throw stale();
           }
           admit?.();
-          await metadata.setArchivedMany(files, true);
-          recorded = true;
+          if (files.length) {
+            await metadata.setArchivedMany(files, true);
+            recorded = true;
+          }
           this.requireArchivable(selected, action);
           if (action.abort) {
             await abortForArchive(this.deps.manager.getSession(action.sessionId));
           }
           await close();
-          if (selected.some(({ id }) => this.deps.manager.getSession(id))) {
+          if (piSelected.some(({ id }) => this.deps.manager.getSession(id))) {
             throw stale();
+          }
+          if (external) {
+            for (const member of externalSelected) {
+              await external.archiveForRotation(member.id, workspacePath, undefined, () => {});
+              archivedExternal.push(member.id);
+            }
           }
         };
         try {
@@ -159,15 +181,21 @@ export class RotationCleanup {
             await archiveSessions();
           }
         } catch (error) {
-          if (recorded) {
+          if (recorded && files.length) {
             await metadata.setArchivedMany(files, false);
+          }
+          for (const extId of archivedExternal) {
+            await this.deps.external?.rollbackArchiveForRotation(extId, workspacePath).catch(() => undefined);
           }
           throw error;
         }
         for (const [id, slot] of stopped) {
           closed(id, slot);
         }
-        await Promise.all(selected.map(async ({ id, file }) => archived(id, workspacePath, await readableTranscriptPath(file))));
+        await Promise.all([
+          ...piSelected.map(async ({ id, file }) => archived(id, workspacePath, await readableTranscriptPath(file))),
+          ...(external ? externalSelected.map(({ id }) => external.notifyArchived(id, workspacePath)) : []),
+        ]);
       });
     try {
       await (task ? tasks.withSessionArchive(task, run) : run());
@@ -175,7 +203,7 @@ export class RotationCleanup {
       // Reattach only after the task reservation and per-session locks have
       // unwound. A post-commit notification failure must not reopen an archive.
       const failures: Array<unknown> = [];
-      for (const { id, file } of selected) {
+      for (const { id, file } of piSelected) {
         const slot = stopped.get(id);
         if (slot && !metadata.isArchived(file)) {
           try {
@@ -265,7 +293,11 @@ export class RotationCleanup {
       if (files.has(id)) {
         throw stale();
       }
-      members.push({ id, archived: archived === true, fact: this.deps.facts.get(id) });
+      const isArchived = !committing?.has(id) && archived === true;
+      if (committing?.has(id) && archived !== true) {
+        throw stale();
+      }
+      members.push({ id, archived: isArchived, fact: this.deps.facts.get(id) });
     }
     return members.sort(({ id: a }, { id: b }) => (a < b ? -1 : a > b ? 1 : 0));
   }

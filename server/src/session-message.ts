@@ -122,12 +122,15 @@ export class SessionDelivery {
     return { sessionId, outcome: data.outcome };
   }
 
-  async askFrom(local: SessionMessageDetails, message: string, origin = this.serverId) {
-    const request = message.trim();
-    if (!request) {
+  async ask(root: Root, workspacePath: string, message: string, origin = this.serverId) {
+    return this.askFrom(this.sender(root, workspacePath), message, origin);
+  }
+
+  async askFrom(sender: SessionMessageDetails, message: string, origin = this.serverId) {
+    if (!message.trim()) {
       throw new Error('Manager message cannot be blank.');
     }
-    const data = await this.dispatch(origin, { type: 'askManager', sender: this.sender(local), message: request });
+    const data = await this.dispatch(origin, { type: 'askManager', sender, message });
     if (!data || typeof data !== 'object' || !('sessionId' in data) || typeof data.sessionId !== 'string' || originOf(data.sessionId) !== origin) {
       throw new Error('Missing Manager session acknowledgement');
     }

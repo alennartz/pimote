@@ -5,12 +5,15 @@ import type { ExternalMcpServer } from '@pimote/sdk/pimote';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import type { PimoteEvent } from '../../shared/dist/index.js';
+import type { PimoteEvent, TaskWorkspace } from '../../shared/dist/index.js';
 import type { AppService } from './apps/service.js';
 import type { DeliveryScope, DeliveryServices } from './pimote-delivery-session.js';
 import { openDeliverySession } from './pimote-delivery-session.js';
 import { registerMcpTool } from './pimote-mcp-tools.js';
+import { askManagerTool } from './manager/ask-manager.js';
+import type { GoalAssessment } from './rotation-facts.js';
 import { sessionMessageTool } from './session-message.js';
+import { DEFAULT_DONE_CRITERIA, goalVersion, parseSessionDoneParams, sessionDoneToolDefinition, validateLandedCheckouts } from './task-runtime.js';
 import { jsonToolResult } from './tool-result.js';
 import { registerAppTools } from './pimote-mcp-apps.js';
 import { registerDeliveryTools } from './pimote-mcp-delivery.js';
@@ -52,8 +55,13 @@ export interface PimoteMcpBinding {
 
 interface PimoteMcpOptions {
   serverId?: string;
+  managerRoot?: string;
   delivery?: DeliveryServices;
   sendMessage?: (scope: DeliveryScope, target: string, message: string) => Promise<{ sessionId: string; outcome: string }>;
+  askManager?: (scope: DeliveryScope, message: string) => Promise<{ sessionId: string; url: string }>;
+  declareDone?: (scope: DeliveryScope, landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void;
+  getTask?: (cwd: string) => TaskWorkspace | undefined;
+  doneCriteria?: () => string | undefined;
   getAppService?: () => AppService | undefined;
 }
 
@@ -99,7 +107,7 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         return;
       }
       const tools = createTools(version);
-      const { sendMessage } = options;
+      const { sendMessage, askManager } = options;
       if (sendMessage) {
         registerMcpTool(tools, sessionMessageTool, async ({ sessionId, message }, { signal }) => {
           signal.throwIfAborted();
@@ -109,6 +117,39 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
           }
           const result = await sendMessage(grant.scope, sessionId.trim(), message);
           return { content: jsonToolResult(result).content, structuredContent: result };
+        });
+      }
+      if (askManager && (!options.managerRoot || grant.scope.cwd !== options.managerRoot)) {
+        registerMcpTool(tools, askManagerTool, async ({ message }, { signal }) => {
+          signal.throwIfAborted();
+          grant.scope.signal.throwIfAborted();
+          if (!grant.scope.acceptsToolCalls()) {
+            throw new Error('Session does not accept tool calls');
+          }
+          const result = await askManager(grant.scope, message);
+          return { content: jsonToolResult(result).content, structuredContent: result };
+        });
+      }
+      if (options.declareDone) {
+        const task = options.getTask?.(grant.scope.cwd);
+        const assessedGoalVersion = goalVersion(task);
+        const criteria = options.doneCriteria?.()?.trim() || DEFAULT_DONE_CRITERIA;
+        const doneDef = sessionDoneToolDefinition(assessedGoalVersion, { criteria, taskGoal: task?.goal });
+        registerMcpTool(tools, doneDef, async (params, { signal }) => {
+          signal.throwIfAborted();
+          grant.scope.signal.throwIfAborted();
+          if (!grant.scope.acceptsToolCalls()) {
+            throw new Error('Session does not accept tool calls');
+          }
+          try {
+            const { landed, assessment } = parseSessionDoneParams(params, assessedGoalVersion);
+            validateLandedCheckouts(task, landed);
+            options.declareDone?.(grant.scope, landed, assessment);
+            const result = { declared: true };
+            return { content: jsonToolResult(result).content, structuredContent: result };
+          } catch (error) {
+            return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] };
+          }
         });
       }
       if (grant.delivery) {

@@ -346,10 +346,14 @@ void test('sends attributed context and the active message in one ACP prompt', {
   const session = await fixture.open();
   assert.equal(session.acceptsPromptContext, true);
   assert.equal(
-    await session.prompt('What did they send?', [images[1]], [
-      { username: 'Mira "Q"\n', text: 'First line\nSecond line', images: [images[0]] },
-      { username: 'Ivo', text: 'Third line' },
-    ]),
+    await session.prompt(
+      'What did they send?',
+      [images[1]],
+      [
+        { username: 'Mira "Q"\n', text: 'First line\nSecond line', images: [images[0]] },
+        { username: 'Ivo', text: 'Third line' },
+      ],
+    ),
     'completed',
   );
   assert.deepEqual(JSON.parse(fixture.text().join('')), [
@@ -673,4 +677,21 @@ void test('stops an unresponsive startup when the owner aborts', { timeout: 5000
       await delay(10, undefined, { signal: t.signal });
     }
   }
+});
+
+void test('forwards standard ACP systemPrompt append and safe AGENT_BROWSER_* env only when advertised', { timeout: 5000 }, async (t) => {
+  const unsupported = await setup(t);
+  await unsupported.open({
+    env: { AGENT_BROWSER_NAMESPACE: 'pi-ns', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: 'nope' },
+    instructions: '<pimote-docs>guides</pimote-docs>',
+  });
+  const first = JSON.parse(await readFile(join(unsupported.cwd, 'session-new.json'), 'utf8'));
+  assert.deepEqual(first.env, { AGENT_BROWSER_NAMESPACE: 'pi-ns', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: null });
+  assert.equal(first.systemPrompt, null);
+  assert.equal(first._meta, null);
+
+  const supported = await setup(t, { systemPromptCapability: {} });
+  await supported.open({ instructions: '<pimote-docs>guides</pimote-docs>' });
+  const second = JSON.parse(await readFile(join(supported.cwd, 'session-new.json'), 'utf8'));
+  assert.deepEqual(second.systemPrompt, { mode: 'append', content: [{ type: 'text', text: '<pimote-docs>guides</pimote-docs>' }] });
 });

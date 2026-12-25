@@ -28,6 +28,10 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 `options.mcpServers` contains session-scoped HTTP endpoints on Pimote's existing loopback listener. Pass each `name`, `url`, and its `headers` to the harness as supplied. Keep the headers out of logs and conversation content. The contract does not supply stdio endpoints.
 
+`options.env` may contain safe session-scoped environment variables such as `AGENT_BROWSER_*` so the harness shares Pimote’s session browser namespace. Merge them without allowing overrides of authentication or home paths.
+
+`options.instructions` may contain Pimote host instructions (for example shipped docs pointers, browser defaults, task goals, or completion criteria). Append them to the harness’s native system prompt when the harness supports system-prompt appending; do not inject them into user messages.
+
 ## Report supported controls
 
 Expose `session.models` or `session.thinking` only for settings the harness can change. Each `snapshot()` returns the current choice and the available choices. Return `undefined` when the harness stops offering the setting. `select(id)` must reject unknown choices and report the harness's confirmed selection. Emit `settings_changed` after an unsolicited settings change. Pimote also accepts `models_changed` from earlier adapters. Pimote accepts selections between turns. On reopen, Pimote reads the settings and restores its last confirmed user selections when the harness still offers them.

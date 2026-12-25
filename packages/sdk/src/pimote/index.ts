@@ -12,6 +12,10 @@ export interface ExternalHarnessOpenOptions {
   externalId?: string;
   signal: AbortSignal;
   mcpServers: ReadonlyArray<ExternalMcpServer>;
+  /** Session-scoped environment variables supplied by Pimote (for example AGENT_BROWSER_*). */
+  env?: Readonly<Record<string, string>>;
+  /** Pimote host instructions to append to the harness's native system prompt when supported. */
+  instructions?: string;
   /** Emit live updates only. Pimote stores and replays the display history. */
   emit(event: ExternalHarnessEvent): void;
   requestPermission(request: ExternalPermissionRequest): Promise<boolean>;

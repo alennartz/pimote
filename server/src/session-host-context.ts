@@ -1,0 +1,78 @@
+import { dirname } from 'node:path';
+import { getAgentDir, loadProjectContextFiles } from '@earendil-works/pi-coding-agent';
+import type { TaskWorkspace } from '../../shared/dist/index.js';
+import { browserCapability, browserEnv, browserNamespace, browserSessionName } from './browser/runtime.js';
+import { AGENT_BROWSER_SECTION } from './browser/shell.js';
+import { pimoteExternalDocsSection } from './pimote-docs/index.js';
+import { DEFAULT_DONE_CRITERIA, taskGoalInstruction } from './task-runtime.js';
+
+export interface ExternalHostContextOptions {
+  getTask?: (cwd: string) => TaskWorkspace | undefined;
+  primaryFor?: (cwd: string) => string | undefined;
+  doneEnabled?: () => boolean;
+  doneCriteria?: () => string | undefined;
+  checkBrowserCapability?: () => Promise<{ status: 'available' | 'missing' | 'incompatible' }>;
+}
+
+export interface SessionHostContext {
+  env?: Record<string, string>;
+  instructions?: string;
+}
+
+function formatSection(name: string, body: string): string {
+  return `<${name}>\n${body}\n</${name}>`;
+}
+
+function inheritedTaskInstructions(primary: string): string | undefined {
+  try {
+    const files = loadProjectContextFiles({ cwd: dirname(primary), agentDir: getAgentDir() });
+    if (!files.length) {
+      return undefined;
+    }
+    return files.map(({ path, content }) => `## ${path}\n${content}`).join('\n\n');
+  } catch {
+    return undefined;
+  }
+}
+
+export async function buildExternalHostContext(sessionId: string, cwd: string, options: ExternalHostContextOptions = {}): Promise<SessionHostContext> {
+  const sections: Array<string> = [formatSection('pimote-docs', pimoteExternalDocsSection())];
+  let env: Record<string, string> | undefined;
+
+  const browserStatus = await (options.checkBrowserCapability ?? (() => browserCapability()))();
+  if (browserStatus.status === 'available') {
+    const raw = browserEnv(browserNamespace(sessionId), {});
+    env = {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (value !== undefined) {
+        env[key] = value;
+      }
+    }
+    env.AGENT_BROWSER_SESSION = browserSessionName([]);
+    sections.push(formatSection('agent-browser', AGENT_BROWSER_SECTION));
+  }
+
+  const task = options.getTask?.(cwd);
+  const goal = taskGoalInstruction(task?.goal);
+  if (goal) {
+    sections.push(formatSection('task-goal', goal));
+  }
+
+  if (options.doneEnabled?.()) {
+    const criteria = options.doneCriteria?.()?.trim() || DEFAULT_DONE_CRITERIA;
+    sections.push(formatSection('session-completion-criteria', criteria));
+  }
+
+  const primary = options.primaryFor?.(cwd);
+  if (primary) {
+    const inherited = inheritedTaskInstructions(primary);
+    if (inherited) {
+      sections.push(formatSection('inherited-workspace-instructions', inherited));
+    }
+  }
+
+  return {
+    env,
+    instructions: sections.join('\n\n'),
+  };
+}

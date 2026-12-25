@@ -31,8 +31,10 @@ function workspaceInstructions(cwd: string): string | undefined {
 type ToolInput = Parameters<CanUseTool>[1];
 
 const denied: PermissionResult = { behavior: 'deny', message: 'Permission not granted.' };
+const autoAllowedPimoteTools = new Set(['mcp__pimote__pimote_docs', 'mcp__pimote__pimote_session_done']);
 const actions = new Map([
   ['mcp__pimote__pimote_send_message', ['sessionId', 'message']],
+  ['mcp__pimote__pimote_ask_manager', ['message']],
   ['mcp__pimote__pimote_send_file', ['path']],
   ['mcp__pimote__pimote_cancel_file_send', ['id']],
   ['mcp__pimote__pimote_static_host', ['slug', 'folder']],
@@ -96,6 +98,9 @@ function permissionRequest(cwd: string, tool: string, input: ToolInput, ambient:
   }
   const fields = actions.get(tool);
   if (!fields) {
+    if (tool.startsWith('mcp__pimote__') && /^mcp__pimote__pimote_[a-z0-9_]{1,64}$/.test(tool)) {
+      return { title: `Claude: ${tool.slice('mcp__pimote__'.length)}`, details: JSON.stringify(input, null, 2) };
+    }
     if (!ambient || tool.startsWith('mcp__pimote__') || !/^[\w.:-]{1,200}$/.test(tool)) {
       return;
     }
@@ -205,7 +210,7 @@ function permissionHandler(open: ExternalHarnessOpenOptions, ambient: boolean, a
         if (mcpServer?.source !== 'dynamic' || mcpServer.name !== 'pimote' || !open.mcpServers.some(({ name }) => name === mcpServer.name)) {
           return denied;
         }
-        if (tool === 'mcp__pimote__pimote_docs' && !matchedAskRule) {
+        if (autoAllowedPimoteTools.has(tool) && !matchedAskRule) {
           return { behavior: 'allow' };
         }
       }
@@ -221,30 +226,44 @@ function permissionHandler(open: ExternalHarnessOpenOptions, ambient: boolean, a
   };
 }
 
+function safeBrowserEnv(env?: Readonly<Record<string, string>>) {
+  const allowed: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (/^AGENT_BROWSER_[A-Z0-9_]+$/.test(key) && typeof value === 'string') {
+      allowed[key] = value;
+    }
+  }
+  return allowed;
+}
+
 function isolatedOptions(open: ExternalHarnessOpenOptions, allowBash: boolean): Options {
   const { HOME, CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, PATH, TMPDIR, LANG } = process.env;
   if (!HOME || !CLAUDE_CONFIG_DIR || !ANTHROPIC_API_KEY?.trim()) {
     throw new Error('Claude requires a private home, configuration directory and API key');
   }
+  const env: Options['env'] = {
+    HOME,
+    CLAUDE_CONFIG_DIR,
+    ANTHROPIC_API_KEY,
+    ANTHROPIC_BASE_URL,
+    PATH,
+    TMPDIR,
+    LANG,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+    CLAUDE_CODE_DISABLE_CRON: '1',
+    CLAUDE_CODE_DISABLE_PROACTIVITY: '1',
+    DISABLE_AUTOUPDATER: '1',
+    DISABLE_TELEMETRY: '1',
+    DISABLE_LOGIN_COMMAND: '1',
+    DISABLE_LOGOUT_COMMAND: '1',
+  };
+  if (allowBash) {
+    Object.assign(env, safeBrowserEnv(open.env));
+  }
   return {
-    env: {
-      HOME,
-      CLAUDE_CONFIG_DIR,
-      ANTHROPIC_API_KEY,
-      ANTHROPIC_BASE_URL,
-      PATH,
-      TMPDIR,
-      LANG,
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
-      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
-      CLAUDE_CODE_DISABLE_CRON: '1',
-      CLAUDE_CODE_DISABLE_PROACTIVITY: '1',
-      DISABLE_AUTOUPDATER: '1',
-      DISABLE_TELEMETRY: '1',
-      DISABLE_LOGIN_COMMAND: '1',
-      DISABLE_LOGOUT_COMMAND: '1',
-    },
+    env,
     settingSources: [],
     skills: [],
     sandbox: allowBash
@@ -292,12 +311,13 @@ export function createQueryOptions(open: ExternalHarnessOpenOptions, config: Ses
         disallowedTools: allowBash ? undefined : ['Bash'],
       }
     : isolatedOptions(open, allowBash);
+  const append = [workspaceInstructions(open.cwd), open.instructions?.trim()].filter(Boolean).join('\n\n') || undefined;
   return {
     ...profile,
     cwd: open.cwd,
     model: config.model,
     maxBudgetUsd: config.maxBudgetUsd,
-    systemPrompt: { type: 'preset', preset: 'claude_code', append: workspaceInstructions(open.cwd), snapshot: false },
+    systemPrompt: { type: 'preset', preset: 'claude_code', append, snapshot: false },
     persistSession: true,
     includePartialMessages: true,
     promptSuggestions: false,

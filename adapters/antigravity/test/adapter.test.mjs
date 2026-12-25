@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +49,10 @@ void test('skips permission requests by default and lets operators restore them'
   environment(t, 'PIMOTE_ANTIGRAVITY_BIN', executable);
   environment(t, 'PIMOTE_ANTIGRAVITY_AUTH', undefined);
   environment(t, 'PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS', undefined);
-  for (const [setting, reply] of [[undefined, 'auto-approved'], ['0', 'deny']]) {
+  for (const [setting, reply] of [
+    [undefined, 'auto-approved'],
+    ['0', 'deny'],
+  ]) {
     if (setting) {
       process.env.PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS = setting;
     }
@@ -112,4 +115,29 @@ void test('selects Gemini authentication only after an explicit operator opt-in'
   await assert.rejects(gemini.open(options), /does not advertise ACP authentication method/);
   delete process.env.GEMINI_API_KEY;
   await assert.rejects(gemini.open(options), /requires GEMINI_API_KEY/);
+});
+
+void test('forwards browser env and Antigravity systemPrompt append metadata only when advertised', { timeout: 5000 }, async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-antigravity-meta-'));
+  t.after(() => rm(cwd, { force: true, recursive: true }));
+  await writeFile(join(cwd, 'flags.json'), JSON.stringify({ agentMeta: { antigravity: { systemPrompt: { append: true } } } }));
+  const harness = await register({ executable });
+  const session = await harness.open({
+    cwd,
+    signal: new AbortController().signal,
+    mcpServers: [],
+    env: { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: 'nope' },
+    instructions: '<pimote-docs>Read markdown.md</pimote-docs>',
+    emit: () => {},
+    requestPermission: async () => false,
+    onExit: () => {},
+  });
+  try {
+    const recorded = JSON.parse(await readFile(join(cwd, 'session-new.json'), 'utf8'));
+    assert.deepEqual(recorded.env, { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: null });
+    assert.equal(recorded.systemPrompt, null);
+    assert.deepEqual(recorded._meta, { antigravity: { systemPrompt: { append: '<pimote-docs>Read markdown.md</pimote-docs>' } } });
+  } finally {
+    await session.dispose();
+  }
 });

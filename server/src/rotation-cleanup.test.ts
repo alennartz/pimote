@@ -58,7 +58,7 @@ describe('archiving from session rotation', () => {
       get external() {
         return hosted;
       },
-      facts: { get: (id) => hosted?.rotationFact(id) ?? facts.get(id), landed: (id) => landed.get(id) },
+      facts: { get: (id) => facts.get(id) ?? hosted?.rotationFact(id), landed: (id) => landed.get(id) },
       manager: {
         getSession: (id) => live.get(id),
         getAllSessions: () => [...live.values()],
@@ -366,6 +366,50 @@ describe('archiving from session rotation', () => {
       expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
       await hosted.archiveSession(sessionId);
       await cleanup.commit(path, await action(path));
+      expect(tasks.isArchived(path)).toBe(true);
+    } finally {
+      await service.shutdown();
+    }
+  });
+
+  it('retires a mixed Pi and external task together once every remaining session is Done', async () => {
+    const { path } = await create();
+    const pi = await record(path, 'one', 'done');
+    const notified: Array<string> = [];
+    const service = await ExternalSessions.load({
+      directory: join(root, 'external-done'),
+      harnesses: () => [
+        {
+          id: 'fixture',
+          label: 'Fixture',
+          open: async () => ({
+            externalId: 'provider-done',
+            async prompt() {
+              return 'completed';
+            },
+            async cancel() {},
+            async dispose() {},
+          }),
+        },
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    hosted = createExternalSessionManagement(service, {
+      prepare: async () => {},
+      opened: async () => {},
+      archived: async (id) => {
+        notified.push(id);
+      },
+    });
+    try {
+      const slot = await service.create(path, 'fixture');
+      const extId = slot.id;
+      facts.set(extId, { phase: 'done', since: 2, revision: `rev-${extId}` });
+      expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: true });
+      await cleanup.commit(path, await action(path));
+      expect(metadata.isArchived(pi)).toBe(true);
+      expect(service.getSummary(extId)).toMatchObject({ archived: true, liveStatus: null });
+      expect(notified).toEqual([extId]);
       expect(tasks.isArchived(path)).toBe(true);
     } finally {
       await service.shutdown();
