@@ -891,3 +891,53 @@ it('shows manual attribution before typing names and toggles manual hold while t
   await tick();
   expect(button(transcript, 'Hold')?.textContent).toContain('3s');
 });
+
+it('offers Steer and Follow up while streaming on a steerable external session with sharedChat and promptCommands', async () => {
+  sessionRegistry.handleEvent({
+    type: 'full_resync',
+    sessionId: 'root',
+    chat: noPending,
+    messages: [],
+    state: {
+      sessionId: 'root',
+      sessionFile: undefined,
+      harnessId: 'claude',
+      features: ['cancel', 'queuedPrompts', 'imageInput', 'stageContext', 'sharedChat', 'promptCommands', 'promptWhileRunning'],
+      promptCommands: [{ name: 'context', description: 'View context usage' }],
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: true,
+      isCompacting: false,
+      autoCompactionEnabled: false,
+      messageCount: 0,
+    },
+  });
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent', data: { outcome: 'queued' } });
+  const target = await render(InputBar);
+
+  const field = await draftIn(target, 'Focus on cobalt');
+  expect(button(target, 'Steer')).toBeDefined();
+  expect(button(target, 'Message delivery options')).toBeDefined();
+  key(field);
+  await vi.waitFor(() =>
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'submit_chat_message', message: 'Focus on cobalt', delivery: 'steer', clientMessageId: expect.any(String) }),
+    ),
+  );
+
+  await draftIn(target, 'Queue for later');
+  key(field, { ctrlKey: true });
+  await vi.waitFor(() =>
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'submit_chat_message', message: 'Queue for later', delivery: 'followUp', clientMessageId: expect.any(String) }),
+    ),
+  );
+
+  await draftIn(target, '/context');
+  expect(button(target, 'Message delivery options')).toBeDefined();
+  key(field, { ctrlKey: true });
+  await vi.waitFor(() =>
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '/context', delivery: 'followUp', clientMessageId: expect.any(String) })),
+  );
+});

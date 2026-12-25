@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { TransformStream } from 'node:stream/web';
 import { forkSession, getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
-import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import type { Query, SDKControlInterruptResponse, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptContext, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { ClaudeTurn } from './events.js';
 import { createQueryOptions } from './options.js';
 import type { SessionConfig } from './options.js';
@@ -20,8 +20,14 @@ interface SessionState {
   forking?: boolean;
 }
 
+// SDK 0.3.353 accepts { cancelQueued: true } on interrupt() to drop queued user messages alongside abort.
+type InterruptQuery = Query & {
+  interrupt(options?: { cancelQueued?: boolean }): Promise<SDKControlInterruptResponse | undefined>;
+};
+
 interface ActiveTurn {
-  uuid: string;
+  uuids: Set<string>;
+  pending: Set<string>;
   events: ClaudeTurn;
   result: PromiseWithResolvers<ExternalTurnOutcome>;
   ready: boolean;
@@ -63,7 +69,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
   const ambient = config.mode === 'ambient';
   const binding = ambient ? JSON.stringify([cwd, process.env.HOME, process.env.CLAUDE_CONFIG_DIR]) : cwd;
   const conversation = reserveConversation(config.stateDirectory, binding, open.externalId);
-  const { readable, writable } = new TransformStream<SDKUserMessage, SDKUserMessage>();
+  const { readable, writable } = new TransformStream<SDKUserMessage, SDKUserMessage>(undefined, undefined, { highWaterMark: 16 });
   const input = writable.getWriter();
   const session = sdk.query({
     prompt: readable,
@@ -106,7 +112,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
   }
 
   async function sendInterrupt(): Promise<void> {
-    await bounded(session.interrupt(), 10_000, lifetime.signal);
+    await bounded((session as InterruptQuery).interrupt({ cancelQueued: true }), 10_000, lifetime.signal);
   }
 
   function interrupt(turn: ActiveTurn): void {
@@ -138,15 +144,34 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     if (!turn || turn.finished) {
       return;
     }
-    const matches =
-      ('user_message_uuids' in message ? message.user_message_uuids?.includes(turn.uuid) : undefined) ??
-      ('user_message_uuid' in message && message.user_message_uuid ? message.user_message_uuid === turn.uuid : undefined);
+    const stamped =
+      'user_message_uuids' in message && message.user_message_uuids?.length
+        ? message.user_message_uuids
+        : 'user_message_uuid' in message && message.user_message_uuid
+          ? [message.user_message_uuid]
+          : undefined;
+    const matches = stamped ? stamped.some((uuid) => turn.uuids.has(uuid)) : undefined;
     if (matches === false) {
       return;
     }
     if (message.type === 'result') {
       if (!matches || message.session_id !== id) {
         fail();
+        return;
+      }
+      const ordered = [...turn.pending];
+      let latest = -1;
+      for (const uuid of stamped ?? []) {
+        const index = ordered.indexOf(uuid);
+        if (index > latest) {
+          latest = index;
+        }
+      }
+      for (let i = 0; i <= latest; i++) {
+        turn.pending.delete(ordered[i]);
+      }
+      if (!turn.cancellation && turn.pending.size > 0 && message.subtype === 'success' && !message.is_error) {
+        turn.events.finishPartial(message);
         return;
       }
       turn.finished = true;
@@ -234,6 +259,22 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     }
   }
 
+  function composeUserMessage(text: string, images?: ReadonlyArray<ExternalImage>, context?: ReadonlyArray<ExternalPromptContext>, priority?: SDKUserMessage['priority']) {
+    const uuid = randomUUID();
+    const message = userMessage(id, uuid, text, images, context, priority);
+    const command = /^\s*\/(\S*)/.exec(text)?.[1];
+    if (!context?.length && command !== undefined) {
+      if (changesConversation(command)) {
+        throw new Error('Cannot reset a Claude conversation');
+      }
+      if (!settings.promptCommands?.some(({ name }) => name === command)) {
+        // Absolute paths and unknown commands are ordinary text, not CLI input.
+        message.client_composed = true;
+      }
+    }
+    return { uuid, message };
+  }
+
   return {
     externalId: id,
     acceptsImages: true,
@@ -254,19 +295,15 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     },
     async prompt(text, images, context) {
       requireIdle();
-      const uuid = randomUUID();
-      const message = userMessage(id, uuid, text, images, context);
-      const command = /^\s*\/(\S*)/.exec(text)?.[1];
-      if (!context?.length && command !== undefined) {
-        if (changesConversation(command)) {
-          throw new Error('Cannot reset a Claude conversation');
-        }
-        if (!settings.promptCommands?.some(({ name }) => name === command)) {
-          // Absolute paths and unknown commands are ordinary text, not CLI input.
-          message.client_composed = true;
-        }
-      }
-      const turn: ActiveTurn = { uuid, events: new ClaudeTurn((event) => open.emit(event)), result: Promise.withResolvers(), ready: false, finished: false };
+      const { uuid, message } = composeUserMessage(text, images, context);
+      const turn: ActiveTurn = {
+        uuids: new Set([uuid]),
+        pending: new Set([uuid]),
+        events: new ClaudeTurn((event) => open.emit(event)),
+        result: Promise.withResolvers(),
+        ready: false,
+        finished: false,
+      };
       state.turn = turn;
       try {
         conversation.start();
@@ -283,6 +320,23 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
       } finally {
         clearTimeout(turn.cancellation);
         state.turn = undefined;
+      }
+    },
+    async steer(text, images) {
+      const turn = state.turn;
+      if (lifetime.signal.aborted || !turn || turn.finished || turn.cancellation) {
+        throw new Error('No active Claude turn to steer');
+      }
+      const { uuid, message } = composeUserMessage(text, images, undefined, 'now');
+      turn.uuids.add(uuid);
+      turn.pending.add(uuid);
+      try {
+        await bounded(input.write(message), 10_000, lifetime.signal);
+      } catch (error) {
+        turn.uuids.delete(uuid);
+        turn.pending.delete(uuid);
+        fail();
+        throw error;
       }
     },
     async cancel() {

@@ -277,7 +277,7 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   });
   const models = setting('models');
   const thinking = setting('thinking');
-  const { canFork, ...identity } = await ready.promise.catch(async (error: unknown) => {
+  const { canFork, canSteer, ...identity } = await ready.promise.catch(async (error: unknown) => {
     await closed.promise;
     throw error;
   });
@@ -299,6 +299,11 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
       const { outcome } = await invoke({ type: 'prompt', args });
       return outcome ?? 'failed';
     },
+    steer: canSteer
+      ? async (...args) => {
+          await invoke({ type: 'steer', args });
+        }
+      : undefined,
     async cancel() {
       await invoke({ type: 'cancel' });
     },

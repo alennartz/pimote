@@ -1463,4 +1463,146 @@ describe('external sessions', () => {
     await replySettled;
     expect(archivedReplies).toEqual([{ by: 'Alice', id: slot.id, cwd: folder }]);
   });
+
+  it('advertises promptWhileRunning only when steer exists, steers mid-turn in chronological order, and preserves follow-ups', async () => {
+    const { RotationFacts } = await import('./rotation-facts.js');
+    const facts = new RotationFacts(join(directory, 'facts.json'), () => {});
+    const archivedReplies: Array<{ by: string; id: string; cwd: string }> = [];
+    const participation: Array<{ username: string; sessionId: string; entryId: string }> = [];
+    const steered: Array<{ text: string; images?: ReadonlyArray<{ mimeType: string; data: string }> }> = [];
+    const prompts: Array<string> = [];
+    const streamed = Promise.withResolvers<void>();
+    const finishTurn = Promise.withResolvers<void>();
+    const slots: Array<ExternalSlot> = [];
+    const adapter = harness(async ({ emit }) =>
+      session({
+        acceptsImages: true,
+        acceptsPromptContext: true,
+        async prompt(text) {
+          prompts.push(text);
+          if (text === 'Finish task') {
+            slots[0]?.declareDone({ root: 'b'.repeat(40) }, { taskGoalComplete: true, assessedGoalVersion: 1 });
+            emit({ type: 'text', text: 'All set.' });
+            return 'completed';
+          }
+          if (text === 'Thanks!') {
+            emit({ type: 'text', text: 'Opening part.' });
+            streamed.resolve();
+            await finishTurn.promise;
+            emit({ type: 'text', text: 'After steer.' });
+            return 'completed';
+          }
+          emit({ type: 'text', text: `Reply: ${text}` });
+          return 'completed';
+        },
+        async steer(text, images) {
+          if (text === '/clear') {
+            throw new Error('Cannot reset a Claude conversation');
+          }
+          steered.push({ text, images });
+        },
+      }),
+    );
+    const service = await ExternalSessions.load({
+      directory,
+      harnesses: () => [adapter],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+      rotationFacts: facts,
+      onArchiveAfterReply: async (by, id, cwd) => {
+        archivedReplies.push({ by, id, cwd });
+      },
+      recordParticipation: async (username, sessionId, entryId) => {
+        participation.push({ username, sessionId, entryId });
+      },
+    });
+    services.push(service);
+
+    const slot = await service.create(folder, harnessId);
+    slots.push(slot);
+    const alice = { clientId: 'alice' };
+    const events: Array<PimoteEvent> = [];
+    slot.attach(
+      alice,
+      (event) => {
+        events.push(event);
+        return true;
+      },
+      'Alice',
+    );
+    expect(slot.sync().state.features).toContain('promptWhileRunning');
+
+    const nextSettled = () => {
+      const start = events.length;
+      return expect.poll(() => events.slice(start).find((event) => event.type === 'agent_settled')).toBeDefined();
+    };
+
+    // Idle slash command submitted via submitChat runs directly without staging.
+    const slashSettled = nextSettled();
+    await expect(slot.submitChat({ text: '/context' }, alice, 'Alice')).resolves.toBe('started');
+    await slashSettled;
+    expect(prompts).toEqual(['/context']);
+
+    // Mark session done, then start a reply-archive turn and steer it mid-turn.
+    const doneSettled = nextSettled();
+    await slot.prompt({ text: 'Finish task', username: 'Alice' });
+    await doneSettled;
+    const doneFact = facts.get(slot.id);
+    expect(doneFact?.phase).toBe('done');
+
+    const turnSettled = nextSettled();
+    await expect(slot.submitChat({ text: 'Thanks!', archiveAfterReplyRevision: doneFact!.revision }, alice, 'Alice')).resolves.toBe('started');
+    await streamed.promise;
+
+    // A rejected steer must not pollute the transcript or break the running turn.
+    await expect(slot.submitChat({ text: '/clear' }, alice, 'Alice')).rejects.toThrow('Cannot reset');
+
+    // Mid-turn steer with image and clientMessageId flushes open streaming text and clears reply-archive.
+    await expect(slot.submitChat({ text: 'Actually fix the typo too', images: ['data:image/png;base64,YQ=='], clientMessageId: 'steer-1' }, alice, 'Alice')).resolves.toBe(
+      'queued',
+    );
+
+    // Mid-turn incoming session message steers when steer() is supported.
+    await expect(slot.receiveSessionMessage({ sessionId: 'peer-1', sessionName: 'Reviewer' }, 'Check edge cases')).resolves.toBe('queued');
+
+    // Explicit followUp still queues for after the active turn.
+    await expect(slot.followUp({ text: 'After turn check' }, alice, 'Alice')).resolves.toBe('queued');
+
+    // Reconnect snapshot mid-turn preserves chronological order without duplicates.
+    const midSnapshot = slot.sync().snapshot;
+    expect(midSnapshot?.streamingMessage).toBeUndefined();
+    expect(midSnapshot?.messages.slice(-4).map((m) => [m.role, m.content[0]?.text])).toEqual([
+      ['user', 'Thanks!'],
+      ['assistant', 'Opening part.'],
+      ['user', 'Actually fix the typo too'],
+      ['custom', expect.stringContaining('Reviewer')],
+    ]);
+
+    finishTurn.resolve();
+    await turnSettled;
+    // Wait for the queued follow-up turn to finish as well.
+    await expect.poll(() => prompts).toEqual(['/context', 'Finish task', 'Thanks!', 'After turn check']);
+
+    // Steering cleared reply-archive and moved RotationFacts out of done.
+    expect(archivedReplies).toEqual([]);
+    expect(facts.get(slot.id)?.phase).not.toBe('done');
+    expect(steered).toEqual([
+      { text: 'Actually fix the typo too', images: [expect.objectContaining({ mimeType: 'image/png', data: 'YQ==' })] },
+      { text: expect.stringContaining('Check edge cases'), images: undefined },
+    ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'message_end',
+        clientMessageId: 'steer-1',
+        message: expect.objectContaining({ role: 'user', username: 'Alice' }),
+      }),
+    );
+    expect(participation.some((entry) => entry.username === 'Alice')).toBe(true);
+
+    // Cold reopen preserves exact chronological transcript without duplicating steered messages.
+    const beforeClose = transcript(slot);
+    expect(beforeClose?.filter((m) => m.content[0]?.text === 'Actually fix the typo too')).toHaveLength(1);
+    await service.shutdown();
+    const reopened = await (await load(adapter)).reopen(slot.id);
+    expect(transcript(reopened)).toEqual(beforeClose);
+  });
 });

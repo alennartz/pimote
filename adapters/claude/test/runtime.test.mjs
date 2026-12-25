@@ -301,3 +301,104 @@ void test('unexpected session identity drift stops the pump without publishing f
   assert.equal(exits.length, 1);
   assert.deepEqual(events, []);
 });
+
+void test('mid-turn steer writes priority now, accepts folded and continuation results, and guards commands and lifecycle', async (t) => {
+  const { open, queries, events, exits } = harness(t);
+  const session = await open();
+  const stream = queries[0];
+
+  // Idle steer must reject without writing to stdin.
+  await assert.rejects(session.steer('too early'));
+
+  // Folded steer: CLI folds u2 into the running turn and stamps user_message_uuids with [u1, u2].
+  const foldedTurn = session.prompt('start work');
+  const first = await stream.next();
+  stream.send({ type: 'system', subtype: 'init', apiKeySource: account.apiKeySource, slash_commands: ['context'] });
+  stream.send({ type: 'assistant', user_message_uuid: first.uuid, message: { id: 'm1', content: [{ type: 'text', text: 'working ' }] } });
+
+  // Conversation-changing commands are rejected without harming the running turn.
+  for (const command of ['/clear', '  /new', '/reset']) {
+    await assert.rejects(session.steer(command));
+  }
+
+  await session.steer('/tmp/notes.md use this');
+  const steered = await stream.next();
+  assert.equal(steered.priority, 'now');
+  assert.equal(steered.client_composed, true);
+  assert.equal(steered.message.content, '/tmp/notes.md use this');
+  assert.notEqual(steered.uuid, first.uuid);
+
+  stream.send({ type: 'assistant', user_message_uuid: steered.uuid, user_message_uuids: [first.uuid, steered.uuid], message: { id: 'm2', content: [{ type: 'text', text: 'steered' }] } });
+  stream.send({
+    type: 'result',
+    subtype: 'success',
+    result: 'steered',
+    user_message_uuid: steered.uuid,
+    user_message_uuids: [first.uuid, steered.uuid],
+    usage: { input_tokens: 4, output_tokens: 2 },
+    total_cost_usd: 0.01,
+  });
+  assert.equal(await foldedTurn, 'completed');
+  assert.deepEqual(
+    events.filter((e) => e.type === 'text'),
+    [{ type: 'text', text: 'working ' }, { type: 'text', text: 'steered' }],
+  );
+  assert.equal(events.filter((e) => e.type === 'turn_usage').length, 1);
+
+  // Non-folded continuation: first result only consumes u1; turn waits for u2's result and sums usage.
+  events.length = 0;
+  const splitTurn = session.prompt('write draft');
+  const u1 = await stream.next();
+  stream.send({ type: 'assistant', user_message_uuid: u1.uuid, message: { id: 'm3', content: [{ type: 'text', text: 'draft ' }] } });
+  await session.steer('make it short');
+  const u2 = await stream.next();
+  assert.equal(u2.priority, 'now');
+  assert.equal(u2.client_composed, undefined);
+
+  stream.send({
+    type: 'result',
+    subtype: 'success',
+    result: 'draft ',
+    user_message_uuid: u1.uuid,
+    user_message_uuids: [u1.uuid],
+    queued_turn_count: 1,
+    usage: { input_tokens: 10, output_tokens: 5 },
+    total_cost_usd: 0.02,
+  });
+  // Turn must still be active while u2 executes.
+  stream.send({ type: 'assistant', user_message_uuid: u2.uuid, user_message_uuids: [u2.uuid], message: { id: 'm4', content: [{ type: 'text', text: 'short' }] } });
+  stream.send({
+    type: 'result',
+    subtype: 'success',
+    result: 'short',
+    user_message_uuid: u2.uuid,
+    user_message_uuids: [u2.uuid],
+    queued_turn_count: 0,
+    usage: { input_tokens: 6, output_tokens: 3 },
+    total_cost_usd: 0.03,
+  });
+  assert.equal(await splitTurn, 'completed');
+  assert.deepEqual(
+    events.filter((e) => e.type === 'text'),
+    [{ type: 'text', text: 'draft ' }, { type: 'text', text: 'short' }],
+  );
+  assert.deepEqual(
+    events.filter((e) => e.type === 'turn_usage'),
+    [{ type: 'turn_usage', tokens: { input: 16, output: 8, total: 24 }, lifetimeCostUsd: 0.03 }],
+  );
+
+  // Cancelling rejects further steers and resolves cleanly even if a steer was pending.
+  const cancelling = session.prompt('long task');
+  const u3 = await stream.next();
+  stream.send({ type: 'assistant', user_message_uuid: u3.uuid, message: { id: 'm5', content: [] } });
+  await session.steer('queued before stop');
+  await stream.next();
+  await session.cancel();
+  await assert.rejects(session.steer('after cancel'));
+  stream.finish(u3.uuid, '');
+  assert.equal(await cancelling, 'cancelled');
+
+  await session.dispose();
+  await assert.rejects(session.steer('after dispose'));
+  assert.deepEqual(exits, []);
+});

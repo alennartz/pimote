@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, readFile, readdir, readlink, rm, writeFile } from 'node
 import { dirname, join } from 'node:path';
 import { apiKey, isolatedTest, loopbackApi } from './loopback.mjs';
 
-async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` })) {
+async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` }), apiOptions) {
   const { openClaudeWorker } = await import('../dist/connection.js');
   const cwd = await mkdtemp('/tmp/workspace-');
   const home = await mkdtemp('/tmp/claude-');
-  const api = await loopbackApi(t, respond);
+  const api = await loopbackApi(t, respond, apiOptions);
   const events = [];
   const exits = [];
   const sessions = new Set();
@@ -394,4 +394,120 @@ isolatedTest('requires approval for each opted-in Bash command and fails closed 
   } else {
     assert.match(JSON.stringify(result.content), /clean/);
   }
+});
+
+isolatedTest('steers an active Claude turn mid-tool-call and folds the steered message before the next model round', async (t) => {
+  const tool = 'mcp__pimote__pimote_send_file';
+  const toolRunning = Promise.withResolvers();
+  const finishTool = Promise.withResolvers();
+  const f = await fixture(t, (_, n) => (n === 1 ? { name: tool, input: { path: 'example.md' } } : { text: 'steered reply' }), {
+    async onMcpCall() {
+      toolRunning.resolve();
+      await finishTool.promise;
+    },
+  });
+  await writeFile(join(f.cwd, 'example.md'), 'Example');
+  const session = await f.open({
+    mcpServers: [f.api.mcpServer],
+    requestPermission: async () => true,
+  });
+  assert.equal(typeof session.steer, 'function');
+  await assert.rejects(session.steer('too early'));
+
+  const turn = session.prompt('send example.md');
+  await Promise.race([toolRunning.promise, turn]);
+  await session.steer('Focus on cobalt after sending');
+  finishTool.resolve();
+
+  assert.equal(await turn, 'completed');
+  assert.equal(f.api.calls.length, 1);
+  assert.equal(f.api.requests.length, 2);
+  assert.match(JSON.stringify(f.api.requests[1].messages), /Focus on cobalt after sending/);
+  assert.ok(f.events.some((e) => e.type === 'tool' && (e.status === 'completed' || e.status === 'failed')));
+  assert.equal(f.text(), 'steered reply');
+  await assert.rejects(session.steer('after turn'));
+});
+
+isolatedTest('steering while a tool permission dialog is pending aborts the prompt and folds the steer into the turn', async (t) => {
+  const tool = 'mcp__pimote__pimote_send_file';
+  const f = await fixture(t, (_, n) => (n === 1 ? { name: tool, input: { path: 'example.md' } } : { text: 'redirected reply' }));
+  await writeFile(join(f.cwd, 'example.md'), 'Example');
+  const requested = Promise.withResolvers();
+  const aborted = Promise.withResolvers();
+  const session = await f.open({
+    mcpServers: [f.api.mcpServer],
+    requestPermission(request) {
+      requested.resolve(request);
+      return new Promise((resolve) => {
+        request.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted.resolve();
+            resolve(false);
+          },
+          { once: true },
+        );
+      });
+    },
+  });
+
+  const turn = session.prompt('send example.md');
+  await Promise.race([requested.promise, turn]);
+  await session.steer('Skip sending and focus on cobalt');
+  await aborted.promise;
+
+  assert.equal(await turn, 'completed');
+  assert.deepEqual(f.api.calls, []);
+  assert.equal(f.api.requests.length, 2);
+  assert.match(JSON.stringify(f.api.requests[1].messages), /Skip sending and focus on cobalt/);
+  assert.equal(f.text(), 'redirected reply');
+});
+
+isolatedTest('delivers a steer sent during final text streaming without losing the continuation reply or leaking on cancel', async (t) => {
+  const releaseFirst = Promise.withResolvers();
+  const f = await fixture(t, (_, n) => {
+    if (n === 1) {
+      return { text: 'first-part ', hold: releaseFirst.promise };
+    }
+    if (n === 2) {
+      return { text: 'second-part' };
+    }
+    if (n === 3) {
+      return { text: 'third-held', hold: true };
+    }
+    return { text: 'clean-after-cancel' };
+  });
+  const firstText = Promise.withResolvers();
+  const thirdText = Promise.withResolvers();
+  const session = await f.open({
+    emit(event) {
+      f.events.push(event);
+      if (event.type === 'text' && event.text.includes('first-part')) {
+        firstText.resolve();
+      }
+      if (event.type === 'text' && event.text.includes('third-held')) {
+        thirdText.resolve();
+      }
+    },
+  });
+
+  const turn = session.prompt('start streaming');
+  await Promise.race([firstText.promise, turn]);
+  await session.steer('add the second part');
+  releaseFirst.resolve();
+  assert.equal(await turn, 'completed');
+  assert.equal(f.text(), 'first-part second-part');
+  assert.match(JSON.stringify(f.api.requests[1].messages), /add the second part/);
+
+  // Cancelling after steering must not run the steered message as a phantom turn.
+  f.events.length = 0;
+  const cancelled = session.prompt('will cancel');
+  await Promise.race([thirdText.promise, cancelled]);
+  await session.steer('should be dropped by stop');
+  await session.cancel();
+  assert.equal(await cancelled, 'cancelled');
+  f.events.length = 0;
+  assert.equal(await session.prompt('fresh turn'), 'completed');
+  assert.equal(f.text(), 'clean-after-cancel');
+  assert.doesNotMatch(JSON.stringify(f.api.requests.at(-1).messages), /should be dropped by stop/);
 });

@@ -49,6 +49,8 @@ export interface ExternalHarnessSession {
   /** True if prompt can include other user messages as context in the same turn. */
   acceptsPromptContext?: boolean;
   prompt(text: string, images?: ReadonlyArray<ExternalImage>, context?: ReadonlyArray<ExternalPromptContext>): Promise<ExternalTurnOutcome>;
+  /** Inject a user message into the currently running turn. Omit when unsupported. */
+  steer?(text: string, images?: ReadonlyArray<ExternalImage>): Promise<void>;
   cancel(): Promise<void>;
   /** Fork all context into a distinct, reopenable ID without changing the source session. */
   forkConversation?(): Promise<string>;

@@ -51,6 +51,12 @@ async function invoke(session: ExternalHarnessSession, action: Action): Promise<
   switch (action.type) {
     case 'prompt':
       return { outcome: await session.prompt(...action.args) };
+    case 'steer':
+      if (!session.steer) {
+        throw new Error('Steer is unavailable.');
+      }
+      await session.steer(...action.args);
+      return {};
     case 'cancel':
       await session.cancel();
       return {};
@@ -125,7 +131,7 @@ async function handle(message: ToWorker) {
   }
 }
 
-// Cancel and dialog responses must be delivered while prompt() is outstanding.
+// Cancel, steer, and dialog responses must be delivered while prompt() is outstanding.
 port.on('message', (message: ToWorker) => {
   void handle(message).catch(() => {
     if (!lifetime.signal.aborted) {
@@ -140,7 +146,15 @@ try {
     const { externalId, acceptsImages, acceptsPromptContext, readsFolderInstructions, acceptsFileReferences } = session;
     send({
       type: 'ready',
-      identity: { externalId, acceptsImages, acceptsPromptContext, readsFolderInstructions, acceptsFileReferences, canFork: !!session.forkConversation },
+      identity: {
+        externalId,
+        acceptsImages,
+        acceptsPromptContext,
+        readsFolderInstructions,
+        acceptsFileReferences,
+        canFork: !!session.forkConversation,
+        canSteer: !!session.steer,
+      },
       snapshot: snapshot(session),
     });
   }

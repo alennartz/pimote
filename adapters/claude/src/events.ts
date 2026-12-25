@@ -8,7 +8,7 @@ function count(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-function usageEvent({ usage, total_cost_usd }: SDKResultMessage): ExternalHarnessEvent | undefined {
+function usageEvent({ usage, total_cost_usd }: SDKResultMessage): Extract<ExternalHarnessEvent, { type: 'turn_usage' }> | undefined {
   if (!usage) {
     return;
   }
@@ -28,6 +28,27 @@ function usageEvent({ usage, total_cost_usd }: SDKResultMessage): ExternalHarnes
     return;
   }
   return Number.isFinite(total_cost_usd) && total_cost_usd >= 0 ? { type: 'turn_usage', tokens, lifetimeCostUsd: total_cost_usd } : { type: 'turn_usage', tokens };
+}
+
+function mergeUsage(previous: ExternalTurnUsage | undefined, next: ExternalTurnUsage): ExternalTurnUsage {
+  if (!previous) {
+    return next;
+  }
+  const merged: ExternalTurnUsage = {
+    input: previous.input + next.input,
+    output: previous.output + next.output,
+    total: previous.total + next.total,
+  };
+  if (previous.cacheRead !== undefined || next.cacheRead !== undefined) {
+    merged.cacheRead = (previous.cacheRead ?? 0) + (next.cacheRead ?? 0);
+  }
+  if (previous.cacheWrite !== undefined || next.cacheWrite !== undefined) {
+    merged.cacheWrite = (previous.cacheWrite ?? 0) + (next.cacheWrite ?? 0);
+  }
+  if (previous.reasoning !== undefined || next.reasoning !== undefined) {
+    merged.reasoning = (previous.reasoning ?? 0) + (next.reasoning ?? 0);
+  }
+  return merged;
 }
 
 function outcome(result: SDKResultMessage, error?: SDKAssistantMessageError, stopReason?: string): ExternalTurnOutcome {
@@ -133,6 +154,8 @@ export class ClaudeTurn {
   private reply = '';
   private error?: SDKAssistantMessageError;
   private stopReason?: string;
+  private usage?: ExternalTurnUsage;
+  private lifetimeCostUsd?: number;
 
   constructor(private readonly emit: ExternalHarnessOpenOptions['emit']) {}
 
@@ -200,16 +223,41 @@ export class ClaudeTurn {
     }
   }
 
+  finishPartial(result: SDKResultMessage): void {
+    if (result.subtype === 'success' && result.result.startsWith(this.reply)) {
+      this.text(result.result.slice(this.reply.length));
+    }
+    this.recordUsage(result);
+    this.messageId = undefined;
+    this.streamed.clear();
+    this.reply = '';
+    this.error = undefined;
+    this.stopReason = undefined;
+  }
+
   finish(result: SDKResultMessage): ExternalTurnOutcome {
     const status = outcome(result, this.error, this.stopReason);
     if (status === 'completed' && result.subtype === 'success' && result.result.startsWith(this.reply)) {
       this.text(result.result.slice(this.reply.length));
     }
-    const usage = usageEvent(result);
-    if (usage) {
-      this.emit(usage);
+    this.recordUsage(result);
+    if (this.usage) {
+      this.emit(
+        this.lifetimeCostUsd !== undefined ? { type: 'turn_usage', tokens: this.usage, lifetimeCostUsd: this.lifetimeCostUsd } : { type: 'turn_usage', tokens: this.usage },
+      );
     }
     return status;
+  }
+
+  private recordUsage(result: SDKResultMessage): void {
+    const usage = usageEvent(result);
+    if (!usage) {
+      return;
+    }
+    this.usage = mergeUsage(this.usage, usage.tokens);
+    if (usage.lifetimeCostUsd !== undefined) {
+      this.lifetimeCostUsd = usage.lifetimeCostUsd;
+    }
   }
 
   private stream(event: SDKPartialAssistantMessage['event']): void {

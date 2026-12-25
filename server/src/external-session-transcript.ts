@@ -95,6 +95,13 @@ export class ExternalTurnTranscript {
     this.publish({ type: 'message_update', contentIndex, subtype: 'delta', content: { type, text } });
   }
 
+  appendUserMessage(message: PimoteAgentMessage, clientMessageId?: string): void {
+    this.flushBlocks();
+    this.rows.push(message);
+    this.publish({ type: 'message_start', role: message.role, clientMessageId });
+    this.publish({ type: 'message_end', message, clientMessageId });
+  }
+
   finish(result: TurnResult, tokenUsage?: PimoteTokenTotals): void {
     this.flushBlocks(result.type === 'completed' ? tokenUsage : undefined);
     for (const tool of this.tools.values()) {

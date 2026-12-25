@@ -82,6 +82,7 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     const canChooseDelivery = chatEnabled && queuedPrompts && canSteer;
     if (text.startsWith('/')) {
       if (!canChooseDelivery || !streaming) return [primaryDelivery];
+      if (!supportsNativeCommands) return localCommand(text) ? ['steer'] : ['steer', 'followUp'];
       const name = text.slice(1).split(/\s+/, 1)[0];
       const command = nativeCommand(name);
       return command?.source === 'skill' || command?.source === 'prompt' ? ['steer', 'followUp'] : ['steer'];

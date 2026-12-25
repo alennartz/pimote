@@ -13,16 +13,24 @@ export async function dispatchExternalCommand(
 ): Promise<SessionSurfaceCommandResult> {
   switch (command.type) {
     case 'prompt':
+    case 'steer':
     case 'submit_chat_message': {
       const input = {
         text: command.message,
         images: command.images,
-        clientMessageId: command.clientMessageId,
+        clientMessageId: command.type === 'steer' ? undefined : command.clientMessageId,
         archiveAfterReplyRevision: command.type === 'submit_chat_message' ? command.archiveAfterReplyRevision : undefined,
       };
       if (command.type === 'prompt') {
+        if (slot.canSteer && slot.isStreaming) {
+          await slot.steer({ ...input, username }, observer);
+          return { outcome: 'started' };
+        }
         await slot.prompt({ ...input, username });
         return { outcome: 'started' };
+      }
+      if (command.type === 'steer') {
+        return { outcome: await slot.steer({ ...input, username }, observer) };
       }
       switch (command.delivery) {
         case 'nextTurn':

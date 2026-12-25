@@ -95,6 +95,9 @@ export interface ExternalSlot {
   answer(id: string, value: ExtensionUiResponseValue): boolean;
   answerVote(id: string, vote: QuestionVote): boolean;
   prompt(prompt: ExternalPrompt): Promise<void>;
+  steer(prompt: ExternalPrompt, observer?: ExternalObserver): Promise<'started' | 'queued'>;
+  readonly canSteer: boolean;
+  readonly isStreaming: boolean;
   receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
@@ -167,6 +170,8 @@ interface PendingDialog {
 
 interface ActiveTurn {
   transcript: ExternalTurnTranscript;
+  ready: Promise<void>;
+  resolveReady: () => void;
   done?: Promise<void>;
   phase: 'admitting' | 'running' | 'settling';
   cancelRequested: boolean;
@@ -754,8 +759,40 @@ class LiveExternalSlot implements ExternalSlot {
     return runtime;
   }
 
+  get canSteer(): boolean {
+    return typeof this.runtime?.steer === 'function';
+  }
+
   prompt(input: ExternalPrompt): Promise<void> {
     return this.startPrompt(input);
+  }
+
+  steer(input: ExternalPrompt, observer?: ExternalObserver): Promise<'started' | 'queued'> {
+    const { text: message, images, clientMessageId } = input;
+    const bytes = promptInputBytes({ type: 'submit_chat_message', message, images, clientMessageId });
+    return this.promptAdmission.run(async () => {
+      if (observer) {
+        this.assertObserver(observer);
+      }
+      const runtime = this.promptRuntime(input);
+      if (typeof runtime.steer !== 'function') {
+        throw new Error('This harness does not support steering.');
+      }
+      const textBytes = Buffer.byteLength(message);
+      const prepared = await prepareImageInputs(images, MAX_CHAT_CONTENT_BYTES - textBytes);
+      if (observer) {
+        this.assertObserver(observer);
+      }
+      this.promptRuntime(input);
+      const turn = await this.waitTurnForSteer();
+      if (turn) {
+        await this.steerActiveTurn(turn, runtime, input, prepared);
+        return 'queued';
+      }
+      const refs = prepared.blocks.flatMap((block) => (block.type === 'image' && block.image.url ? [block.image.url] : []));
+      await this.startPrompt({ ...input, images: refs }, { prepared });
+      return 'started';
+    }, bytes);
   }
 
   async stageContext(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void> {
@@ -794,11 +831,43 @@ class LiveExternalSlot implements ExternalSlot {
     return this.promptAdmission.run(async () => {
       this.assertObserver(observer);
       const runtime = this.promptRuntime(input);
-      if (runtime.acceptsPromptContext !== true || message.trimStart().startsWith('/')) {
-        throw new Error('This message cannot be staged as context.');
-      }
-      if (this.turn || this.followUps.hasWaiting) {
-        throw new Error('Wait for the current turn to finish before staging context.');
+      const slash = message.trimStart().startsWith('/');
+      const canSteer = typeof runtime.steer === 'function';
+      if (action === 'stage') {
+        if (runtime.acceptsPromptContext !== true || slash) {
+          throw new Error('This message cannot be staged as context.');
+        }
+        if (this.turn || this.followUps.hasWaiting) {
+          throw new Error('Wait for the current turn to finish before staging context.');
+        }
+      } else {
+        if (runtime.acceptsPromptContext !== true && !canSteer) {
+          throw new Error('This message cannot be staged as context.');
+        }
+        if (this.turn) {
+          if (!canSteer) {
+            throw new Error('Wait for the current turn to finish before staging context.');
+          }
+          const textBytes = Buffer.byteLength(message);
+          const prepared = await prepareImageInputs(images, MAX_CHAT_CONTENT_BYTES - textBytes);
+          this.assertObserver(observer);
+          this.promptRuntime(input);
+          const turn = await this.waitTurnForSteer();
+          if (turn) {
+            await this.steerActiveTurn(turn, runtime, { ...input, username }, prepared);
+            return 'queued';
+          }
+          const refs = prepared.blocks.flatMap((block) => (block.type === 'image' && block.image.url ? [block.image.url] : []));
+          await this.startPrompt({ ...input, images: refs, username }, { prepared });
+          return 'started';
+        }
+        if (this.followUps.hasWaiting) {
+          throw new Error('Wait for the current turn to finish before staging context.');
+        }
+        if (slash || runtime.acceptsPromptContext !== true) {
+          await this.startPrompt({ ...input, username });
+          return 'started';
+        }
       }
       const hasStarter = this.kickoff.starterId !== undefined;
       const shared = this.chatSnapshot().participants.length > 1;
@@ -893,7 +962,74 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'> {
-    return this.admitFollowUp({ text: message, sender }, sender.sessionName ?? sender.sessionId);
+    const input: ExternalPrompt = { text: message, sender };
+    if (this.canSteer) {
+      return this.steerSessionMessage(input);
+    }
+    return this.admitFollowUp(input, sender.sessionName ?? sender.sessionId);
+  }
+
+  private steerSessionMessage(input: ExternalPrompt): Promise<'started' | 'queued'> {
+    const bytes = promptInputBytes({ type: 'steer', message: input.text });
+    return this.promptAdmission.run(async () => {
+      const runtime = this.promptRuntime(input);
+      if (typeof runtime.steer !== 'function') {
+        throw new Error('This harness does not support steering.');
+      }
+      const turn = await this.waitTurnForSteer();
+      if (turn) {
+        await this.steerActiveTurn(turn, runtime, input, { blocks: [] });
+        return 'queued';
+      }
+      await this.startPrompt(input, { prepared: { blocks: [] } });
+      return 'started';
+    }, bytes);
+  }
+
+  private async waitTurnForSteer(): Promise<ActiveTurn | undefined> {
+    while (this.turn) {
+      const turn = this.turn;
+      if (turn.cancelRequested) {
+        throw new Error('The turn stopped before it could accept the message.');
+      }
+      if (turn.phase === 'running' && turn.dispatched) {
+        return turn;
+      }
+      if (turn.phase === 'settling') {
+        await raceSignal(turn.done ?? Promise.resolve(), this.scope.signal);
+        continue;
+      }
+      await raceSignal(turn.ready, this.scope.signal);
+    }
+    return undefined;
+  }
+
+  private async steerActiveTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, input: ExternalPrompt, prepared: PreparedImages): Promise<void> {
+    if (typeof runtime.steer !== 'function') {
+      throw new Error('This harness does not support steering.');
+    }
+    const text = input.sender ? sessionMessageHeader(input.sender.sessionId, input.sender.sessionName) + input.text : input.text;
+    await raceSignal(runtime.steer(text, prepared.payloads), this.scope.signal);
+    const user = userMessage(input, prepared.blocks);
+    if (this.turn === turn && turn.phase === 'running') {
+      turn.transcript.appendUserMessage(user, input.clientMessageId);
+    } else {
+      await this.updateRecord((record) => ({
+        ...record,
+        messages: [...record.messages, user],
+        modified: new Date().toISOString(),
+      }));
+      this.publishUserMessage(user, input.clientMessageId);
+    }
+    this.archiveAfterReplyBy = undefined;
+    this.workBinding?.userInput();
+    if (user.role === 'user') {
+      this.noteParticipation(user.username, user.entryId);
+      if (user.username) {
+        void this.rotation?.dispatch?.(this.id, [user.username]).catch((error: unknown) => console.warn('[rotation] dispatch failed', error));
+      }
+    }
+    this.statusChanged(this);
   }
 
   followUp(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
@@ -1006,8 +1142,14 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.turn) {
       throw new Error('An external turn is already in progress.');
     }
+    let resolveReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
     const turn: ActiveTurn = {
       transcript: new ExternalTurnTranscript((event) => this.publish(event)),
+      ready,
+      resolveReady,
       phase: 'admitting',
       cancelRequested: false,
       dispatched: false,
@@ -1069,6 +1211,7 @@ class LiveExternalSlot implements ExternalSlot {
     try {
       admitted = await admission;
     } catch {
+      turn.resolveReady();
       this.turn = undefined;
       return;
     }
@@ -1160,6 +1303,7 @@ class LiveExternalSlot implements ExternalSlot {
       }
       turn.dispatched = true;
       const pending = runtime.prompt(text, admitted.images, admitted.context);
+      turn.resolveReady();
       const users = new Set(admitted.context?.map(({ username }) => username));
       if (admitted.user.role === 'user' && admitted.user.username) {
         users.add(admitted.user.username);
@@ -1181,6 +1325,8 @@ class LiveExternalSlot implements ExternalSlot {
         return { type: 'interrupted', message: errorMessage(signal.reason) };
       }
       return { type: 'failed', message: errorMessage(error) };
+    } finally {
+      turn.resolveReady();
     }
   }
 
@@ -1372,6 +1518,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (typeof this.runtime?.forkConversation === 'function') {
       features.push('forkConversation');
     }
+    if (typeof this.runtime?.steer === 'function') {
+      features.push('promptWhileRunning');
+    }
     return features;
   }
 
@@ -1485,7 +1634,7 @@ class LiveExternalSlot implements ExternalSlot {
     return summary(this.savedRecord(), this.workspaceActivity()?.status ?? null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
   }
 
-  private get isStreaming(): boolean {
+  get isStreaming(): boolean {
     return this.turn !== undefined && this.turn.phase !== 'admitting';
   }
 

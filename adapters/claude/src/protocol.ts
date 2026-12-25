@@ -15,7 +15,10 @@ export interface Startup {
 }
 
 export type Action =
-  { type: 'prompt'; args: Parameters<ExternalHarnessSession['prompt']> } | { type: 'cancel' | 'fork' } | { type: 'select'; setting: 'models' | 'thinking'; choice: string };
+  | { type: 'prompt'; args: Parameters<ExternalHarnessSession['prompt']> }
+  | { type: 'steer'; args: Parameters<NonNullable<ExternalHarnessSession['steer']>> }
+  | { type: 'cancel' | 'fork' }
+  | { type: 'select'; setting: 'models' | 'thinking'; choice: string };
 
 export type ToWorker = { type: 'request'; id: number; action: Action } | { type: 'answer'; id: number; value?: string | boolean } | { type: 'close' };
 
@@ -26,6 +29,7 @@ export type Snapshot = Pick<ExternalHarnessSession, 'title' | 'promptCommands'> 
 
 export type Identity = Pick<ExternalHarnessSession, 'externalId' | 'acceptsImages' | 'acceptsPromptContext' | 'readsFolderInstructions' | 'acceptsFileReferences'> & {
   canFork: boolean;
+  canSteer: boolean;
 };
 
 export interface Reply {

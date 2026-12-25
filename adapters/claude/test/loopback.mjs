@@ -65,7 +65,7 @@ function sendJson(res, value) {
   res.end(JSON.stringify(value));
 }
 
-function mcp(res, { id, method, params }, calls) {
+async function mcp(res, { id, method, params }, calls, onMcpCall) {
   const reply = (result) => sendJson(res, { jsonrpc: '2.0', id, result });
   if (id === undefined) {
     return res.writeHead(202).end();
@@ -85,6 +85,9 @@ function mcp(res, { id, method, params }, calls) {
       });
     case 'tools/call':
       calls.push(params);
+      if (onMcpCall) {
+        await onMcpCall(params);
+      }
       return reply({ content: [{ type: 'text', text: 'Delivery confirmed' }] });
     default:
       return sendJson(res, { jsonrpc: '2.0', id, error: { code: -32_601, message: 'Method not found' } });
@@ -113,7 +116,19 @@ function stream(res, model, id, reply) {
   } else {
     send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
     send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: reply.text } });
+    if (reply.hold === true) {
+      return;
+    }
     if (reply.hold) {
+      void reply.hold.then(() => {
+        if (res.writableEnded) {
+          return;
+        }
+        send('content_block_stop', { index: 0 });
+        send('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 7 } });
+        send('message_stop');
+        res.end();
+      });
       return;
     }
   }
@@ -124,7 +139,7 @@ function stream(res, model, id, reply) {
 }
 
 /** Reply to a streaming Messages request with { text, hold? } or { name, input } for a tool call. */
-export async function loopbackApi(t, respond) {
+export async function loopbackApi(t, respond, { onMcpCall } = {}) {
   const requests = [];
   const calls = [];
   const errors = [];
@@ -137,7 +152,7 @@ export async function loopbackApi(t, respond) {
       const body = await json(req);
       if (path === '/mcp') {
         assert.equal(req.headers.authorization, grant);
-        return mcp(res, body, calls);
+        return await mcp(res, body, calls, onMcpCall);
       }
       if (path === '/v1/messages/count_tokens') {
         return sendJson(res, { input_tokens: 31 });

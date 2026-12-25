@@ -686,3 +686,68 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
     await rm(managerRoot, { recursive: true, force: true });
   }
 });
+
+it('routes WebSocket steer and submit_chat_message(delivery: steer) mid-turn when the external harness supports steer', async () => {
+  const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-ext-steer-ws-'));
+  const running = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const steered: Array<string> = [];
+  const server = await fixtureServer(workspacePath, {
+    id: 'fixture',
+    label: 'Fixture',
+    async open({ emit }) {
+      return {
+        externalId: 'steerable-ws',
+        acceptsPromptContext: true,
+        async prompt(text) {
+          emit({ type: 'text', text: `Start:${text}` });
+          running.resolve();
+          await finish.promise;
+          emit({ type: 'text', text: `End:${steered.join(',')}` });
+          return 'completed';
+        },
+        async steer(text) {
+          steered.push(text);
+        },
+        async cancel() {},
+        async dispose() {},
+      };
+    },
+  });
+  let socket: WebSocket | undefined;
+  try {
+    const observer = await browser(await server.start(0, '127.0.0.1'));
+    socket = observer.socket;
+    const opened = await observer.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
+    expect(opened).toMatchObject({
+      success: true,
+      data: { initialSnapshot: { state: { features: expect.arrayContaining(['promptWhileRunning', 'sharedChat', 'queuedPrompts']) } } },
+    });
+    const sessionId = opened.data.sessionId;
+    expect(await observer.send({ type: 'prompt', sessionId, message: 'Begin' })).toMatchObject({ success: true });
+    await running.promise;
+
+    expect(await observer.send({ type: 'steer', sessionId, message: 'Direct steer' })).toMatchObject({ success: true, data: { outcome: 'queued' } });
+    expect(await observer.send({ type: 'submit_chat_message', sessionId, delivery: 'steer', message: 'Chat steer', clientMessageId: 'ws-steer-1' })).toMatchObject({
+      success: true,
+      data: { outcome: 'queued' },
+    });
+    await observer.frame('message_end', (event) => event.type === 'message_end' && event.clientMessageId === 'ws-steer-1');
+
+    finish.resolve();
+    await observer.frame('agent_settled');
+    const history = await observer.send({ type: 'get_messages', sessionId });
+    expect(history.data.messages.map((m: { role: string; content: Array<{ text?: string }> }) => [m.role, m.content[0]?.text])).toEqual([
+      ['user', 'Begin'],
+      ['assistant', 'Start:Begin'],
+      ['user', 'Direct steer'],
+      ['user', 'Chat steer'],
+      ['assistant', 'End:Direct steer,Chat steer'],
+    ]);
+  } finally {
+    finish.resolve();
+    socket?.terminate();
+    await server.close();
+    await rm(workspacePath, { recursive: true, force: true });
+  }
+});
