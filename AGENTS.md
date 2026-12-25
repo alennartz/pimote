@@ -13,3 +13,7 @@ To build the IDE of the future.
 ## Product manager
 
 A product manager persona exists in `../product-manager` if the user asks about pulling features or the backlog or the pm, spin up a long lived subagent in that cwd and interact with it. Dont tell it who it is or how to act, it already knows.
+
+## other
+
+If I ask you to land something and you're on the main Branch then I expect you to land everything that's on the main branch, not just the stuff you did this time
