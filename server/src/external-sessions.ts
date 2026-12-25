@@ -287,6 +287,7 @@ class LiveExternalSlot implements ExternalSlot {
   private archiveAfterReplyBy?: string;
   private record: ExternalSessionRecord | undefined;
   private runtime: ExternalHarnessSession | undefined;
+  private canDelete = false;
   private mcp?: PimoteMcpBinding;
   private ready = false;
   private turn?: ActiveTurn;
@@ -413,6 +414,7 @@ class LiveExternalSlot implements ExternalSlot {
       onExit: (message) => this.fail(message || 'The external harness exited.'),
     });
     this.runtime = runtime;
+    this.canDelete = typeof harness.deleteConversation === 'function';
     signal.throwIfAborted();
     if (!runtime.externalId || (externalId !== undefined && runtime.externalId !== externalId)) {
       throw new Error('The harness did not open the requested external conversation.');
@@ -1142,7 +1144,7 @@ class LiveExternalSlot implements ExternalSlot {
       resolveReady = resolve;
     });
     const turn: ActiveTurn = {
-      transcript: new ExternalTurnTranscript((event) => this.publish(event)),
+      transcript: new ExternalTurnTranscript((event) => this.publish(event), runtime.acceptsForkCursor === true),
       ready,
       resolveReady,
       phase: 'admitting',
@@ -1217,14 +1219,21 @@ class LiveExternalSlot implements ExternalSlot {
     let error = 'message' in result ? result.message : undefined;
     const previousUsage = this.record?.tokenUsage;
     try {
-      await this.updateRecord((record) => ({
-        ...record,
-        messages: [...record.messages, ...turn.transcript.messages],
-        tokenUsage: accumulateTokenUsage(record.tokenUsage, turn.tokenUsage),
-        lifetimeCostUsd: turn.lifetimeCostUsd ?? record.lifetimeCostUsd,
-        turnPending: false,
-        modified: new Date().toISOString(),
-      }));
+      await this.updateRecord((record) => {
+        const forkCursors = turn.transcript.forkCursors.size ? { ...record.forkCursors, ...Object.fromEntries(turn.transcript.forkCursors) } : record.forkCursors;
+        const next: ExternalSessionRecord = {
+          ...record,
+          messages: [...record.messages, ...turn.transcript.messages],
+          tokenUsage: accumulateTokenUsage(record.tokenUsage, turn.tokenUsage),
+          lifetimeCostUsd: turn.lifetimeCostUsd ?? record.lifetimeCostUsd,
+          turnPending: false,
+          modified: new Date().toISOString(),
+        };
+        if (forkCursors) {
+          next.forkCursors = forkCursors;
+        }
+        return next;
+      });
       if (previousUsage !== this.record?.tokenUsage) {
         this.publish({ type: 'session_meta_updated', meta: this.meta() });
         if (!previousUsage) {
@@ -1516,6 +1525,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (typeof this.runtime?.steer === 'function') {
       features.push('promptWhileRunning');
     }
+    if (this.canDelete) {
+      features.push('delete');
+    }
     return features;
   }
 
@@ -1548,20 +1560,39 @@ class LiveExternalSlot implements ExternalSlot {
       throw new Error('Wait for the session to become idle before forking.');
     }
     const record = this.savedRecord();
-    const latest = record.messages.at(-1);
-    if (latest?.role !== 'assistant' || latest.entryId !== entryId || latest.aborted || latest.errorMessage) {
+    const index = record.messages.findIndex((message) => message.entryId === entryId);
+    const target = index >= 0 ? record.messages[index] : undefined;
+    if (target?.role !== 'assistant' || target.aborted || target.errorMessage) {
+      throw new Error('Only an assistant message can fork this conversation.');
+    }
+    const isTip = index === record.messages.length - 1;
+    const cursor = record.forkCursors?.[entryId];
+    if (!isTip && (!runtime.acceptsForkCursor || !cursor)) {
       throw new Error('Only the final assistant message can fork this conversation.');
     }
     this.forking = true;
     try {
-      const externalId = await raceSignal(runtime.forkConversation(), this.scope.signal);
+      const externalId = await raceSignal(runtime.forkConversation(isTip ? undefined : cursor), this.scope.signal);
       if (typeof externalId !== 'string' || !externalId.trim() || externalId === record.externalId) {
         throw new Error('The harness did not return a distinct fork ID.');
       }
       const now = new Date().toISOString();
-      const staged = new Set(record.stagedContext?.map(({ entryId }) => entryId));
-      const messages = record.messages.filter(({ entryId }) => !entryId || !staged.has(entryId));
-      return { ...record, id, externalId, name: undefined, created: now, modified: now, messages, stagedContext: undefined, kickoff: undefined };
+      const staged = new Set(record.stagedContext?.map(({ entryId: stagedId }) => stagedId));
+      const messages = record.messages.slice(0, index + 1).filter(({ entryId: messageId }) => !messageId || !staged.has(messageId));
+      const keptEntryIds = new Set(messages.flatMap(({ entryId: messageId }) => (messageId ? [messageId] : [])));
+      const keptCursors = record.forkCursors ? Object.fromEntries(Object.entries(record.forkCursors).filter(([messageId]) => keptEntryIds.has(messageId))) : undefined;
+      return {
+        ...record,
+        id,
+        externalId,
+        name: undefined,
+        created: now,
+        modified: now,
+        messages,
+        forkCursors: keptCursors && Object.keys(keptCursors).length ? keptCursors : undefined,
+        stagedContext: undefined,
+        kickoff: undefined,
+      };
     } finally {
       this.forking = false;
       this.kickoff.schedule();
@@ -1753,7 +1784,13 @@ export class ExternalSessions {
   }
 
   private summaryFor(record: ExternalSessionRecord): SessionInfo {
-    return this.getLive(record.id)?.summary() ?? summary(record);
+    const live = this.getLive(record.id);
+    if (live) {
+      return live.summary();
+    }
+    const harness = this.options.harnesses().find((candidate) => candidate.id === record.harnessId);
+    const features = typeof harness?.deleteConversation === 'function' ? [...EXTERNAL_BASE_FEATURES, 'delete' as const] : EXTERNAL_BASE_FEATURES;
+    return summary(record, null, features);
   }
 
   create(workspacePath: string, harnessId: string): Promise<ExternalSlot> {
@@ -1985,6 +2022,26 @@ export class ExternalSessions {
     });
   }
 
+  deleteSession(id: string, workspacePath: string): Promise<boolean> {
+    return this.serialize(id, async () => {
+      this.assertRunning();
+      const record = this.records.get(id);
+      if (!record || record.workspacePath !== workspacePath) {
+        return false;
+      }
+      const harness = this.options.harnesses().find((candidate) => candidate.id === record.harnessId);
+      if (typeof harness?.deleteConversation !== 'function') {
+        throw new Error('External conversation history cannot be deleted from Pimote');
+      }
+      await this.retire(id);
+      await harness.deleteConversation({ cwd: record.workspacePath, externalId: record.externalId });
+      this.records.delete(id);
+      await this.storage.remove(id);
+      this.options.rotationFacts?.clear(id);
+      return true;
+    });
+  }
+
   rename(id: string, workspacePath: string, name: string): Promise<boolean> {
     return this.serialize(id, async () => {
       this.assertRunning();
@@ -1998,6 +2055,12 @@ export class ExternalSessions {
       } else {
         await this.retire(id);
         await this.save({ ...this.requireRecord(id), name });
+      }
+      const harness = this.options.harnesses().find((candidate) => candidate.id === record.harnessId);
+      if (typeof harness?.renameConversation === 'function') {
+        await harness.renameConversation({ cwd: record.workspacePath, externalId: record.externalId, title: name }).catch((error: unknown) => {
+          console.warn('[ExternalSessions] Could not sync renamed title to harness:', error);
+        });
       }
       return true;
     });

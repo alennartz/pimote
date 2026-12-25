@@ -9,9 +9,9 @@ If the choice is missing, the server operator can run `make install-claude` from
 ## Working in a session
 
 - Send text, attach images or use `@` to reference workspace files. The adapter reads the workspace’s top-level `AGENTS.md` on open. Use **With next message** to stage context, send a message while a turn is running to **Steer** it between tool calls, choose **Follow up** to queue a prompt for after the turn, and use **Stop** to interrupt.
-- Between turns, **Model** and **Thinking** show the model and effort choices the CLI can confirm. Effort isn’t available on every model. It doesn’t expose private reasoning. Context occupancy, token counts and cumulative estimated cost come from the SDK when available, not an invoice.
-- Type `/` to see available commands, including user-invocable skills and `/context`, `/usage` and `/compact` when offered by the CLI. Pimote’s `/new` starts a separate session. Not every terminal command is supported. An unrecognized slash-prefixed message can go to the model as ordinary text.
-- Use **Fork from this message** on the final assistant reply while idle to copy the conversation in the same workspace. Earlier branch points, Pi extensions, subagent views, and voice calls aren’t supported.
+- Between turns, **Model** and **Thinking** show the model and effort choices the CLI can confirm. Effort isn’t available on every model. Expand **Thought process** to read thinking summaries that Claude publishes. Context occupancy, token counts and cumulative estimated cost come from the SDK when available, not an invoice.
+- Type `/` to see available commands, including user-invocable skills and non-terminal built-ins offered by the CLI. Pimote’s `/new` starts a separate session. An unrecognized slash-prefixed message can go to the model as ordinary text.
+- Use **Fork from this message** on any assistant reply while idle to branch from that point in the same workspace. Deleting or renaming a session in Pimote syncs with Claude’s local store. Pi extensions, subagent views, and voice calls aren’t supported.
 
 Claude can exchange messages with other root sessions using `pimote_send_message` and the full session ID. During a turn, an incoming message steers the active turn.
 

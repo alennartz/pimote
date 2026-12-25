@@ -87,6 +87,18 @@ describe('whole-conversation fork from the message menu', () => {
     expect(sessionRegistry.sessions.forked.draftText).toBe('');
   });
 
+  it('offers the action on earlier assistant messages marked canFork', async () => {
+    setup([question, { ...earlier, canFork: true }, answer]);
+    const send = mockCommands();
+    const buttons = await openMenus(render());
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].closest('[data-message-key]')?.textContent).toContain('Earlier answer');
+    buttons[0].click();
+
+    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('forked'));
+    expect(send).toHaveBeenCalledWith({ type: 'fork_conversation', sessionId: 'source', entryId: 'earlier' });
+  });
+
   it.each([
     { role: 'user', entryId: 'later-user', content: [{ type: 'text', text: 'Another prompt' }] },
     { role: 'toolResult', entryId: 'later-tool', content: [] },

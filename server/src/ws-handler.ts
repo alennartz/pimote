@@ -1394,7 +1394,36 @@ export class WsHandler {
           }
 
           if (this.externalSessions?.has(deleteSessionId)) {
-            throw new Error('External conversation history cannot be deleted from Pimote');
+            const tasks = this.globalSettings?.taskWorkspaces;
+            if (tasks?.getByPath(deleteWorkspacePath)) {
+              this.sendResponse(id, false, undefined, 'Task sessions cannot be deleted. Archive the session instead.');
+              break;
+            }
+            const deleted = await this.externalSessions.deleteSession(deleteSessionId, deleteWorkspacePath);
+            if (!deleted) {
+              this.sendResponse(id, false, undefined, `Session not found: ${deleteSessionId}`);
+              break;
+            }
+            this.globalSettings?.onSessionDeleted?.(deleteSessionId);
+            await this.globalSettings?.changeHistoryRecorder?.delete(deleteSessionId);
+            if (this.userProfiles) {
+              for (const affectedUser of await this.userProfiles.unlinkAll(deleteSessionId, 'delete')) {
+                WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
+                WsHandler.sendToUser(this.clientRegistry, affectedUser, { type: 'rotation_changed' });
+              }
+            }
+            WsHandler.broadcastEvent(this.clientRegistry, {
+              type: 'session_deleted' as const,
+              sessionId: deleteSessionId,
+              workspacePath: deleteWorkspacePath,
+            });
+            this.subscribedSessions.delete(deleteSessionId);
+            if (this.viewedSessionId === deleteSessionId) {
+              this.viewedSessionId = null;
+            }
+            this.workspaceListing?.invalidateSessionMetadata([deleteWorkspacePath]);
+            this.sendResponse(id, true);
+            break;
           }
           await this.sessionManager.withSessionOperation(deleteSessionId, async () => {
             const deleteSlot = this.sessionManager.getSession(deleteSessionId);

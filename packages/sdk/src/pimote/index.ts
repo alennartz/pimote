@@ -4,6 +4,10 @@ export interface ExternalHarness {
   id: string;
   label: string;
   open(options: ExternalHarnessOpenOptions): Promise<ExternalHarnessSession>;
+  /** Permanently remove the harness's stored conversation when supported. */
+  deleteConversation?(options: { cwd: string; externalId: string }): Promise<void>;
+  /** Persist a renamed conversation title in the harness's own store when supported. */
+  renameConversation?(options: { cwd: string; externalId: string; title: string }): Promise<void>;
 }
 
 export interface ExternalHarnessOpenOptions {
@@ -51,8 +55,10 @@ export interface ExternalHarnessSession {
   /** Inject a user message into the currently running turn. Omit when unsupported. */
   steer?(text: string, images?: ReadonlyArray<ExternalImage>): Promise<void>;
   cancel(): Promise<void>;
-  /** Fork all context into a distinct, reopenable ID without changing the source session. */
-  forkConversation?(): Promise<string>;
+  /** True when forkConversation accepts an earlier message fork cursor emitted via fork_cursor. */
+  acceptsForkCursor?: boolean;
+  /** Fork the whole conversation, or up to the given fork cursor when supported, into a distinct reopenable ID without changing the source session. */
+  forkConversation?(cursor?: string): Promise<string>;
   dispose(): Promise<void>;
 }
 
@@ -115,6 +121,8 @@ export type ExternalHarnessEvent =
   | { type: 'text'; text: string }
   /** A thinking summary the harness exposes for display. */
   | { type: 'thinking'; text: string }
+  /** An opaque fork point for the current assistant reply, accepted by forkConversation(cursor). */
+  | { type: 'fork_cursor'; cursor: string }
   | { type: 'settings_changed' }
   | { type: 'models_changed' }
   /** The session has updated its promptCommands snapshot. */

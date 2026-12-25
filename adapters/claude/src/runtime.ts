@@ -281,6 +281,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     acceptsPromptContext: true,
     readsFolderInstructions: true,
     acceptsFileReferences: true,
+    acceptsForkCursor: true,
     get title() {
       return state.title;
     },
@@ -346,14 +347,15 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
         interrupt(turn);
       }
     },
-    async forkConversation() {
+    async forkConversation(cursor?: string) {
       requireIdle();
       if (conversation.empty) {
         throw new Error('Cannot fork an empty Claude conversation');
       }
       state.forking = true;
       try {
-        const fork = await bounded(sdk.forkSession(id, { dir: cwd }), 15_000, lifetime.signal);
+        const forkOptions = cursor ? { dir: cwd, upToMessageId: cursor } : { dir: cwd };
+        const fork = await bounded(sdk.forkSession(id, forkOptions), 15_000, lifetime.signal);
         conversation.bindFork(fork.sessionId);
         return fork.sessionId;
       } catch {

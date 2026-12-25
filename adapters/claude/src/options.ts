@@ -153,6 +153,7 @@ export function createQueryOptions(open: ExternalHarnessOpenOptions, config: Ses
     systemPrompt: { type: 'preset', preset: 'claude_code', append, snapshot: false },
     persistSession: true,
     includePartialMessages: true,
+    thinking: { type: 'adaptive', display: 'summarized' },
     promptSuggestions: false,
     agentProgressSummaries: false,
     settingsDelivery: 'initialize',

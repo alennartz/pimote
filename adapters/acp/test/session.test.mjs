@@ -666,3 +666,83 @@ void test('forwards standard ACP systemPrompt append and safe AGENT_BROWSER_* en
   const second = JSON.parse(await readFile(join(supported.cwd, 'session-new.json'), 'utf8'));
   assert.deepEqual(second.systemPrompt, { mode: 'append', content: [{ type: 'text', text: '<pimote-docs>guides</pimote-docs>' }] });
 });
+
+void test('steers an active ACP turn with overlapping session/prompt and merges usage', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t);
+  const waiting = Promise.withResolvers();
+  const events = [];
+  const session = await openAcpSession(
+    { ...launch, supportsSteering: true },
+    {
+      cwd: fixture.cwd,
+      signal: new AbortController().signal,
+      mcpServers: [],
+      emit: (event) => {
+        events.push(event);
+        if (event.type === 'text' && event.text === 'waiting') {
+          waiting.resolve();
+        }
+      },
+      onExit: () => {},
+    },
+  );
+  t.after(() => session.dispose());
+  await assert.rejects(session.steer('too early'), /No active ACP turn/);
+  const running = session.prompt('hold');
+  await waiting.promise;
+  await session.steer('steer:COBALT');
+  assert.equal(await running, 'completed');
+  assert.equal(
+    events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''),
+    'waitingCOBALT',
+  );
+  assert.ok(events.some((event) => event.type === 'fork_cursor' && event.cursor === 'step-steered'));
+  assert.deepEqual(
+    events.filter((event) => event.type === 'turn_usage'),
+    [{ type: 'turn_usage', tokens: { input: 30, output: 13, total: 43 } }],
+  );
+});
+
+void test('routes ACP form elicitations to askQuestion when supported', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t);
+  const answers = ['Cobalt — Deep blue', 'fast', 'Done choosing', 'Yes'];
+  const asked = [];
+  const session = await fixture.open({
+    async askQuestion(question) {
+      asked.push(question);
+      return answers.shift();
+    },
+  });
+  const caps = JSON.parse(await readFile(join(fixture.cwd, 'init-client-capabilities.json'), 'utf8'));
+  assert.deepEqual(caps.elicitation, { form: {} });
+  assert.equal(await session.prompt('elicit'), 'completed');
+  assert.equal(asked.length, 4);
+  assert.deepEqual(JSON.parse(fixture.text().join('')), { action: 'accept', content: { color: 'cobalt', tags: ['fast'], confirm: true } });
+});
+
+void test('prefers session/resume, calls session/close on dispose, and forwards cursor fork metadata', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { forkCapability: {}, resumeCapability: {}, closeCapability: {} });
+  const events = [];
+  const session = await openAcpSession(
+    { ...launch, forkMeta: (messageId) => ({ jetbrains: { air: { fork: { messageId } } } }) },
+    {
+      cwd: fixture.cwd,
+      signal: new AbortController().signal,
+      mcpServers: [],
+      emit: (event) => events.push(event),
+      onExit: () => {},
+    },
+  );
+  assert.equal(session.acceptsForkCursor, true);
+  assert.equal(await session.prompt('write'), 'completed');
+  assert.ok(events.some((event) => event.type === 'fork_cursor' && event.cursor === 'step-done'));
+  const forkId = await session.forkConversation('step-done');
+  assert.notEqual(forkId, session.externalId);
+  assert.deepEqual(JSON.parse(await readFile(join(fixture.cwd, 'fork-meta.json'), 'utf8')), { jetbrains: { air: { fork: { messageId: 'step-done' } } } });
+  await session.dispose();
+  assert.equal(await readFile(join(fixture.cwd, 'closed'), 'utf8'), session.externalId);
+
+  const resumed = await fixture.open({ externalId: forkId });
+  assert.equal(resumed.externalId, forkId);
+  assert.equal(await readFile(join(fixture.cwd, 'resumed'), 'utf8'), forkId);
+});

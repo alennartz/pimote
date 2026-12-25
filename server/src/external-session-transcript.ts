@@ -7,6 +7,7 @@ export type ExternalSessionEvent = Unstamped<Extract<PimoteSessionEvent, { curso
 
 type ToolEvent = Extract<ExternalHarnessEvent, { type: 'tool' }>;
 type TextBlock = Extract<ExternalHarnessEvent, { type: 'text' | 'thinking' }>;
+type ForkCursorEvent = Extract<ExternalHarnessEvent, { type: 'fork_cursor' }>;
 type FileDiff = NonNullable<ToolEvent['diff']>[number];
 export type TurnResult = { type: 'completed' | 'cancelled' } | { type: 'failed' | 'interrupted'; message: string };
 
@@ -50,12 +51,21 @@ function formatDiff({ path, oldText, newText }: FileDiff): string {
 export class ExternalTurnTranscript {
   private readonly rows: Array<PimoteAgentMessage> = [];
   private readonly tools = new Map<string, ToolCall>();
+  private readonly cursors = new Map<string, string>();
   private blocks: Array<TextBlock> = [];
+  private pendingForkCursor?: string;
 
-  constructor(private readonly publish: (event: ExternalSessionEvent) => void) {}
+  constructor(
+    private readonly publish: (event: ExternalSessionEvent) => void,
+    private readonly acceptsForkCursor = false,
+  ) {}
 
   get messages(): ReadonlyArray<PimoteAgentMessage> {
     return this.rows;
+  }
+
+  get forkCursors(): ReadonlyMap<string, string> {
+    return this.cursors;
   }
 
   get streamingMessage(): StreamingMessage | undefined {
@@ -69,7 +79,14 @@ export class ExternalTurnTranscript {
       .map((tool) => tool.id);
   }
 
-  emit(event: TextBlock | ToolEvent): void {
+  emit(event: TextBlock | ToolEvent | ForkCursorEvent): void {
+    if (event.type === 'fork_cursor') {
+      const cursor = event.cursor.trim();
+      if (cursor) {
+        this.pendingForkCursor = cursor;
+      }
+      return;
+    }
     if (event.type === 'tool') {
       this.renderTool(event);
       return;
@@ -134,6 +151,13 @@ export class ExternalTurnTranscript {
     if (tokenUsage && this.blocks.some((block) => block.type === 'text')) {
       message.turnTokenUsage = tokenUsage;
     }
+    if (this.pendingForkCursor && message.entryId) {
+      this.cursors.set(message.entryId, this.pendingForkCursor);
+      if (this.acceptsForkCursor) {
+        message.canFork = true;
+      }
+    }
+    this.pendingForkCursor = undefined;
     this.blocks = [];
     this.append(message, true);
   }

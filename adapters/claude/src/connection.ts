@@ -301,8 +301,8 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
       await invoke({ type: 'cancel' });
     },
     forkConversation: canFork
-      ? async () => {
-          const { forkId } = await invoke({ type: 'fork' });
+      ? async (cursor?: string) => {
+          const { forkId } = await invoke({ type: 'fork', cursor });
           if (!forkId) {
             throw new Error('Claude Agent could not fork this conversation.');
           }
@@ -314,4 +314,46 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
       await closed.promise;
     },
   };
+}
+
+async function runSessionOp(
+  config: Pick<ConnectionConfig, 'home' | 'apiKey' | 'testBaseUrl'>,
+  cwd: string,
+  op: { op: 'delete'; externalId: string } | { op: 'rename'; externalId: string; title: string },
+): Promise<void> {
+  const canonicalCwd = await realpath(cwd);
+  const stateDirectory = await privateDirectory(config.home);
+  const env = await environment(stateDirectory, config);
+  const workerData = op.op === 'delete' ? { ...op, cwd: canonicalCwd, stateDirectory } : { ...op, cwd: canonicalCwd };
+  const worker = new Worker(new URL('./session-ops-worker.js', import.meta.url), { env, execArgv: [], workerData });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      void worker.terminate();
+      reject(new Error(`Claude Agent ${op.op} timed out.`));
+    }, 15_000);
+    timer.unref();
+    worker.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    worker.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`Claude Agent ${op.op} failed.`));
+      }
+    });
+  });
+}
+
+export async function deleteClaudeConversation(options: { cwd: string; externalId: string }, config: Pick<ConnectionConfig, 'home' | 'apiKey' | 'testBaseUrl'>): Promise<void> {
+  await runSessionOp(config, options.cwd, { op: 'delete', externalId: options.externalId });
+}
+
+export async function renameClaudeConversation(
+  options: { cwd: string; externalId: string; title: string },
+  config: Pick<ConnectionConfig, 'home' | 'apiKey' | 'testBaseUrl'>,
+): Promise<void> {
+  await runSessionOp(config, options.cwd, { op: 'rename', externalId: options.externalId, title: options.title });
 }

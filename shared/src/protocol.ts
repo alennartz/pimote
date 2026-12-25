@@ -359,6 +359,8 @@ export interface PimoteAgentMessage {
   content: Array<PimoteMessageContent>;
   /** Reported usage for the entire turn, attached to its final assistant reply. */
   turnTokenUsage?: PimoteTokenTotals;
+  /** True when an external harness recorded a fork cursor for this assistant message. */
+  canFork?: boolean;
   /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
   entryId?: string;
   /** Unix milliseconds when the user message or tool result was created. */

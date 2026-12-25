@@ -150,6 +150,7 @@ export class ClaudeTurn {
   private readonly tools = new Map<string, Tool>();
   private readonly assistantFrames = new Set<string>();
   private readonly streamed = new Map<number, string>();
+  private readonly streamedThinking = new Map<number, string>();
   private messageId?: string;
   private reply = '';
   private error?: SDKAssistantMessageError;
@@ -179,10 +180,21 @@ export class ClaudeTurn {
         if (message.error) {
           return;
         }
+        let hasVisibleContent = false;
         for (const block of message.message.content) {
+          if (block.type === 'thinking' && typeof block.thinking === 'string') {
+            this.completeThinking(message.message.id, block.thinking);
+            hasVisibleContent = true;
+          }
           if (block.type === 'text') {
             this.completeText(message.message.id, block.text);
+            hasVisibleContent = true;
           }
+        }
+        if (hasVisibleContent && typeof message.uuid === 'string' && message.uuid.trim()) {
+          this.emit({ type: 'fork_cursor', cursor: message.uuid });
+        }
+        for (const block of message.message.content) {
           if (block.type === 'tool_use') {
             this.startTool(block.id, block.name);
           }
@@ -230,6 +242,7 @@ export class ClaudeTurn {
     this.recordUsage(result);
     this.messageId = undefined;
     this.streamed.clear();
+    this.streamedThinking.clear();
     this.reply = '';
     this.error = undefined;
     this.stopReason = undefined;
@@ -265,11 +278,15 @@ export class ClaudeTurn {
       case 'message_start':
         this.messageId = event.message.id;
         this.streamed.clear();
+        this.streamedThinking.clear();
         this.reply = '';
         this.stopReason = undefined;
         break;
       case 'content_block_start': {
         const block = event.content_block;
+        if (block.type === 'thinking' && typeof block.thinking === 'string') {
+          this.streamThinking(event.index, block.thinking);
+        }
         if (block.type === 'text') {
           this.streamText(event.index, block.text);
         }
@@ -279,6 +296,9 @@ export class ClaudeTurn {
         break;
       }
       case 'content_block_delta':
+        if (event.delta.type === 'thinking_delta') {
+          this.streamThinking(event.index, event.delta.thinking);
+        }
         if (event.delta.type === 'text_delta') {
           this.streamText(event.index, event.delta.text);
         }
@@ -292,6 +312,31 @@ export class ClaudeTurn {
       case 'message_stop':
         return;
     }
+  }
+
+  private streamThinking(index: number, text: string): void {
+    this.streamedThinking.set(index, (this.streamedThinking.get(index) ?? '') + text);
+    this.thinking(text);
+  }
+
+  private completeThinking(id: string, text: string): void {
+    const pending = this.streamedThinking.entries().next().value;
+    if (pending && (!this.messageId || this.messageId === id)) {
+      const [index, prefix] = pending;
+      if (text.startsWith(prefix) || prefix.startsWith(text)) {
+        this.streamedThinking.delete(index);
+        this.thinking(text.slice(prefix.length));
+        return;
+      }
+    }
+    this.thinking(text);
+  }
+
+  private thinking(text: string): void {
+    if (!text) {
+      return;
+    }
+    this.emit({ type: 'thinking', text });
   }
 
   private streamText(index: number, text: string): void {

@@ -9,7 +9,8 @@ export interface Startup {
 export type Action =
   | { type: 'prompt'; args: Parameters<ExternalHarnessSession['prompt']> }
   | { type: 'steer'; args: Parameters<NonNullable<ExternalHarnessSession['steer']>> }
-  | { type: 'cancel' | 'fork' }
+  | { type: 'cancel' }
+  | { type: 'fork'; cursor?: string }
   | { type: 'select'; setting: 'models' | 'thinking'; choice: string };
 
 export type ToWorker = { type: 'request'; id: number; action: Action } | { type: 'answer'; id: number; value?: string } | { type: 'close' };
@@ -19,7 +20,10 @@ export type Snapshot = Pick<ExternalHarnessSession, 'title' | 'promptCommands'> 
   thinking?: ExternalModelSelection;
 };
 
-export type Identity = Pick<ExternalHarnessSession, 'externalId' | 'acceptsImages' | 'acceptsPromptContext' | 'readsFolderInstructions' | 'acceptsFileReferences'> & {
+export type Identity = Pick<
+  ExternalHarnessSession,
+  'externalId' | 'acceptsImages' | 'acceptsPromptContext' | 'readsFolderInstructions' | 'acceptsFileReferences' | 'acceptsForkCursor'
+> & {
   canFork: boolean;
   canSteer: boolean;
 };

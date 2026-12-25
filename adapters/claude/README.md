@@ -17,7 +17,7 @@ make install-claude
 
 This installs the adapter and its dependencies under `${XDG_CONFIG_HOME:-$HOME/.config}/pimote/adapters/claude` and creates `pimote/extensions/claude.mjs` under the same config root. It replaces the adapter directory, preserves a custom extension entry and does not restart Pimote. Keep credentials and state out of the install directory.
 
-The pinned SDK (0.3.353) supplies its native CLI (2.1.353) through an **optional npm dependency**. Don’t omit optional packages. Install on the target host so the binary matches its architecture and libc, and make sure the service can execute it. A global CLI isn’t used to run sessions. Live use requires network access, a valid credential, model access and available quota. See [CLI requirements](https://code.claude.com/docs/en/setup) and [SDK startup troubleshooting](https://code.claude.com/docs/en/agent-sdk/troubleshooting).
+The pinned SDK (0.3.358) supplies its native CLI through an **optional npm dependency**. Don’t omit optional packages. Install on the target host so the binary matches its architecture and libc, and make sure the service can execute it. A global CLI isn’t used to run sessions. Live use requires network access, a valid credential, model access and available quota. See [CLI requirements](https://code.claude.com/docs/en/setup) and [SDK startup troubleshooting](https://code.claude.com/docs/en/agent-sdk/troubleshooting).
 
 ## Configure the service
 

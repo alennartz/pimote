@@ -725,6 +725,72 @@ describe('external sessions', () => {
     expect(service.summaries().map(({ id }) => id)).toEqual([source.id]);
   });
 
+  it('forks from an earlier assistant message cursor and slices the saved display transcript', async () => {
+    const requestedCursors: Array<string | undefined> = [];
+    let turn = 0;
+    const service = await load(
+      harness(async ({ emit, externalId: requested }) =>
+        session({
+          externalId: requested ?? externalId,
+          acceptsForkCursor: true,
+          async prompt(text) {
+            turn++;
+            emit({ type: 'fork_cursor', cursor: `cursor-${turn}` });
+            emit({ type: 'text', text: `reply:${text}` });
+            return 'completed';
+          },
+          async forkConversation(cursor) {
+            requestedCursors.push(cursor);
+            return `fork-${cursor ?? 'tip'}`;
+          },
+        }),
+      ),
+    );
+    const source = await service.create(folder, harnessId);
+    const settled1 = expectEvent(source, 'agent_settled');
+    await source.prompt({ text: 'one' });
+    await settled1;
+    const settled2 = expectEvent(source, 'agent_settled');
+    await source.prompt({ text: 'two' });
+    await settled2;
+
+    const messages = transcript(source);
+    const firstAssistant = messages.find((m) => m.role === 'assistant');
+    expect(firstAssistant?.canFork).toBe(true);
+    const forked = await service.forkConversation(source.id, firstAssistant?.entryId ?? '');
+    expect(requestedCursors).toEqual(['cursor-1']);
+    const openedFork = await service.reopen(forked.sessionId);
+    expect(transcript(openedFork).map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(transcript(openedFork)[1]?.content).toEqual([{ type: 'text', text: 'reply:one' }]);
+  });
+
+  it('syncs rename and permanent delete to harnesses that advertise them', async () => {
+    const renamed: Array<{ cwd: string; externalId: string; title: string }> = [];
+    const deleted: Array<{ cwd: string; externalId: string }> = [];
+    const customHarness: ExternalHarness = {
+      id: harnessId,
+      label: 'Test Harness',
+      open: async () => session(),
+      async renameConversation(options) {
+        renamed.push(options);
+      },
+      async deleteConversation(options) {
+        deleted.push(options);
+      },
+    };
+    const service = await load(customHarness);
+    const slot = await service.create(folder, harnessId);
+    expect(slot.sync().state.features).toContain('delete');
+    expect(await service.rename(slot.id, folder, 'Pinned title')).toBe(true);
+    expect(renamed).toEqual([{ cwd: folder, externalId, title: 'Pinned title' }]);
+    await service.close(slot.id);
+    expect(service.list(folder, false)[0]?.features).toContain('delete');
+    expect(await service.deleteSession(slot.id, folder)).toBe(true);
+    expect(deleted).toEqual([{ cwd: folder, externalId }]);
+    expect(service.has(slot.id)).toBe(false);
+    expect(service.list(folder, true)).toEqual([]);
+  });
+
   it('reopens the same conversation without duplicating streamed display history', async () => {
     const opened: Array<string | undefined> = [];
     const prompts: Array<string> = [];

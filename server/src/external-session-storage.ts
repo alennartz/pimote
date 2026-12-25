@@ -34,6 +34,7 @@ export interface ExternalSessionRecord {
   created: string;
   modified: string;
   messages: Array<PimoteAgentMessage>;
+  forkCursors?: Record<string, string>;
   stagedContext?: Array<ExternalStagedPost>;
   kickoff?: ExternalKickoffRecord;
   turnPending: boolean;
@@ -73,6 +74,10 @@ function isPreferences(value: unknown): value is ExternalSessionPreferences {
   );
 }
 
+function isForkCursors(value: unknown): value is Record<string, string> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every((entry) => typeof entry === 'string' && entry.length > 0);
+}
+
 function isRecord(value: unknown): value is ExternalSessionRecord {
   if (typeof value === 'object' && value !== null && 'folderPath' in value && !('workspacePath' in value)) {
     Object.assign(value, { workspacePath: value.folderPath });
@@ -100,6 +105,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
     (!('lifetimeCostUsd' in value) || (typeof value.lifetimeCostUsd === 'number' && Number.isFinite(value.lifetimeCostUsd) && value.lifetimeCostUsd >= 0)) &&
     (!('preferences' in value) || isPreferences(value.preferences)) &&
+    (!('forkCursors' in value) || isForkCursors(value.forkCursors)) &&
     (!('stagedContext' in value) || (Array.isArray(value.stagedContext) && value.stagedContext.every(isStagedPost))) &&
     (!('kickoff' in value) || isKickoffRecord(value.kickoff)) &&
     'created' in value &&

@@ -25,6 +25,6 @@
     }
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.13.2"
+    "@agentclientprotocol/sdk": "2.16.1"
   }
 }

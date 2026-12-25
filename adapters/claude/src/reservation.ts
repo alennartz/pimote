@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 function pathFor(directory: string, id: string): string {
@@ -56,4 +56,11 @@ export function reserveConversation(stateDirectory: string, binding: string, ext
       bind(fork);
     },
   };
+}
+
+export function releaseConversation(stateDirectory: string, externalId: string): void {
+  const directory = join(stateDirectory, '.pimote-sessions');
+  const path = pathFor(directory, externalId);
+  rmSync(path, { force: true });
+  rmSync(`${path}.empty`, { force: true });
 }

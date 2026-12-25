@@ -60,9 +60,62 @@ export function changesConversation(command: string): boolean {
   return /^(clear|reset|new|resume|fork|branch|rewind|continue)$/i.test(command);
 }
 
+const unsupportedBuiltins = new Set([
+  'add-dir',
+  'agents',
+  'bug',
+  'chrome',
+  'color',
+  'config',
+  'copy',
+  'desktop',
+  'diff',
+  'doctor',
+  'effort',
+  'exit',
+  'export',
+  'extra-usage',
+  'feedback',
+  'goal',
+  'help',
+  'hooks',
+  'ide',
+  'install-github-app',
+  'keybindings',
+  'login',
+  'logout',
+  'loop',
+  'mcp',
+  'memory',
+  'mobile',
+  'model',
+  'output-style',
+  'permissions',
+  'plugin',
+  'plugins',
+  'privacy-settings',
+  'quit',
+  'rate-limit-options',
+  'remote-control',
+  'rename',
+  'sandbox',
+  'schedule',
+  'settings',
+  'stats',
+  'statusline',
+  'tag',
+  'tasks',
+  'terminal-setup',
+  'theme',
+  'upgrade',
+  'vim',
+  'voice',
+]);
+
 function promptCommands(commands: Array<SlashCommand>, terminal: Array<string>, mode: SessionConfig['mode'], advertised?: Array<string>): Array<ExternalPromptCommand> {
   return commands.flatMap(({ name, description, argumentHint, builtin }) => {
-    const supported = builtin ? ['usage', 'context', 'compact'].includes(name) : mode === 'ambient' && /^[\p{L}\p{N}\p{M}_.:-]+$/u.test(name) && !changesConversation(name);
+    const validName = /^[\p{L}\p{N}\p{M}_.:-]+$/u.test(name) && !changesConversation(name);
+    const supported = builtin ? validName && !unsupportedBuiltins.has(name.toLowerCase()) : mode === 'ambient' && validName;
     if (!supported || terminal.includes(name) || (advertised && !advertised.includes(name))) {
       return [];
     }

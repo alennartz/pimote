@@ -65,6 +65,13 @@ agent()
     if (flags.systemPromptCapability) {
       sessionCapabilities.systemPrompt = flags.systemPromptCapability;
     }
+    if (flags.resumeCapability) {
+      sessionCapabilities.resume = flags.resumeCapability;
+    }
+    if (flags.closeCapability) {
+      sessionCapabilities.close = flags.closeCapability;
+    }
+    writeFileSync('init-client-capabilities.json', JSON.stringify(params.clientCapabilities ?? {}));
     const agentCapabilities = {
       loadSession: !flags.noLoad,
       mcpCapabilities: { http: !flags.noHttp },
@@ -121,6 +128,24 @@ agent()
     await sendUpdates(client, 'session_info_update', flags.loadTitleUpdates);
     return flags.wrongLoadId ? { sessionId: 'different' } : { configOptions: flags.loadConfigOptions };
   })
+  .onRequest('session/resume', async ({ params, client }) => {
+    requireLogin();
+    const historyFile = histories.get(params.sessionId);
+    if (flags.failLoad || !historyFile || !existsSync(historyFile)) {
+      throw RequestError.invalidParams('Unknown conversation');
+    }
+    writeFileSync('resumed', params.sessionId);
+    state.sessionId = params.sessionId;
+    state.history = JSON.parse(readFileSync(historyFile, 'utf8'));
+    state.config = params;
+    await sendUpdates(client, 'available_commands_update', flags.loadCommandUpdates);
+    await sendUpdates(client, 'session_info_update', flags.loadTitleUpdates);
+    return { sessionId: params.sessionId, configOptions: flags.loadConfigOptions };
+  })
+  .onRequest('session/close', async ({ params }) => {
+    writeFileSync('closed', params.sessionId);
+    return {};
+  })
   .onRequest('session/fork', async ({ params, client }) => {
     requireLogin();
     if (params.sessionId !== state.sessionId || params.cwd !== state.config.cwd || params.mcpServers?.length !== 0 || 'cursorId' in params || state.active) {
@@ -132,6 +157,7 @@ agent()
     if (Object.hasOwn(flags, 'forkResponse')) {
       return flags.forkResponse;
     }
+    writeFileSync('fork-meta.json', JSON.stringify(params._meta ?? null));
     writeFileSync(histories.get(forkId), JSON.stringify(state.history));
     await sendUpdate(client, chunk('fork replay'), forkId);
     await sendUpdate(client, { sessionUpdate: 'usage_update', used: 1, size: 100 }, forkId);
@@ -160,9 +186,48 @@ agent()
       const pending = Promise.withResolvers();
       state.active = pending;
       await sendUpdate(client, chunk('waiting'));
-      await pending.promise;
+      const outcome = await pending.promise;
       state.active = undefined;
+      if (outcome === 'steered') {
+        return { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } };
+      }
       return { stopReason: 'cancelled' };
+    }
+    if (text.startsWith('steer:')) {
+      if (state.active) {
+        state.active.resolve('steered');
+      }
+      await sendUpdate(client, { ...chunk(text.slice('steer:'.length)), messageId: 'step-steered' });
+      return { stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 8, totalTokens: 28 } };
+    }
+    if (text === 'elicit') {
+      const result = await client.request('elicitation/create', {
+        sessionId: state.sessionId,
+        mode: 'form',
+        message: 'Choose options',
+        requestedSchema: {
+          type: 'object',
+          required: ['color', 'confirm'],
+          properties: {
+            color: {
+              type: 'string',
+              title: 'Favorite color',
+              oneOf: [
+                { const: 'cobalt', title: 'Cobalt', description: 'Deep blue' },
+                { const: 'amber', title: 'Amber' },
+              ],
+            },
+            tags: {
+              type: 'array',
+              title: 'Tags',
+              items: { type: 'string', enum: ['fast', 'safe'] },
+            },
+            confirm: { type: 'boolean', title: 'Proceed?' },
+          },
+        },
+      });
+      await sendUpdate(client, chunk(JSON.stringify(result)));
+      return { stopReason: 'end_turn' };
     }
     if (text.startsWith('permission')) {
       if (process.argv.includes('--dangerously-skip-permissions')) {
@@ -214,7 +279,7 @@ agent()
           { type: 'content', content: { type: 'text', text: 'Wrote one file' } },
         ],
       });
-      await sendUpdate(client, chunk('Done'));
+      await sendUpdate(client, { ...chunk('Done'), messageId: 'step-done' });
     } else if (text === 'recall') {
       await sendUpdate(client, chunk(state.history.join(' ')));
     } else {

@@ -1,54 +1,88 @@
-import type { SessionUpdate, Usage } from '@agentclientprotocol/sdk/unstable';
+import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessEvent, ExternalTurnUsage } from '@pimote/sdk/pimote';
 
-function isTokenCount(value: number | null | undefined): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+function toTokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-export function turnUsageEvent(usage: Usage | null | undefined): ExternalHarnessEvent | undefined {
-  if (!usage) {
+export function readTurnUsage(usage: unknown): ExternalTurnUsage | undefined {
+  if (!usage || typeof usage !== 'object') {
     return undefined;
   }
-  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens } = usage;
-  if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens) || !isTokenCount(totalTokens)) {
+  const input = 'inputTokens' in usage ? toTokenCount(usage.inputTokens) : undefined;
+  const output = 'outputTokens' in usage ? toTokenCount(usage.outputTokens) : undefined;
+  const total = 'totalTokens' in usage ? toTokenCount(usage.totalTokens) : undefined;
+  if (input === undefined || output === undefined || total === undefined) {
     return undefined;
   }
-  const tokens: ExternalTurnUsage = {
-    input: inputTokens,
-    output: outputTokens,
-    total: totalTokens,
+  const tokens: ExternalTurnUsage = { input, output, total };
+  const cacheRead = 'cachedReadTokens' in usage ? toTokenCount(usage.cachedReadTokens) : undefined;
+  if (cacheRead !== undefined) {
+    tokens.cacheRead = cacheRead;
+  }
+  const cacheWrite = 'cachedWriteTokens' in usage ? toTokenCount(usage.cachedWriteTokens) : undefined;
+  if (cacheWrite !== undefined) {
+    tokens.cacheWrite = cacheWrite;
+  }
+  const reasoning = 'thoughtTokens' in usage ? toTokenCount(usage.thoughtTokens) : undefined;
+  if (reasoning !== undefined) {
+    tokens.reasoning = reasoning;
+  }
+  return tokens;
+}
+
+export function mergeTurnUsage(previous: ExternalTurnUsage | undefined, next: ExternalTurnUsage): ExternalTurnUsage {
+  if (!previous) {
+    return next;
+  }
+  const merged: ExternalTurnUsage = {
+    input: previous.input + next.input,
+    output: previous.output + next.output,
+    total: previous.total + next.total,
   };
-  if (isTokenCount(cachedReadTokens)) {
-    tokens.cacheRead = cachedReadTokens;
+  if (previous.cacheRead !== undefined || next.cacheRead !== undefined) {
+    merged.cacheRead = (previous.cacheRead ?? 0) + (next.cacheRead ?? 0);
   }
-  if (isTokenCount(cachedWriteTokens)) {
-    tokens.cacheWrite = cachedWriteTokens;
+  if (previous.cacheWrite !== undefined || next.cacheWrite !== undefined) {
+    merged.cacheWrite = (previous.cacheWrite ?? 0) + (next.cacheWrite ?? 0);
   }
-  if (isTokenCount(thoughtTokens)) {
-    tokens.reasoning = thoughtTokens;
+  if (previous.reasoning !== undefined || next.reasoning !== undefined) {
+    merged.reasoning = (previous.reasoning ?? 0) + (next.reasoning ?? 0);
   }
-  return { type: 'turn_usage', tokens };
+  return merged;
 }
 
-export function liveEvent(update: SessionUpdate): ExternalHarnessEvent | undefined {
+export function turnUsageEvent(usage: unknown): ExternalHarnessEvent | undefined {
+  const tokens = readTurnUsage(usage);
+  return tokens ? { type: 'turn_usage', tokens } : undefined;
+}
+
+export function liveEvents(update: SessionUpdate): Array<ExternalHarnessEvent> {
   if ((update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') && update.content.type === 'text') {
-    return { type: update.sessionUpdate === 'agent_thought_chunk' ? 'thinking' : 'text', text: update.content.text };
+    const events: Array<ExternalHarnessEvent> = [];
+    if (typeof update.messageId === 'string' && update.messageId.trim()) {
+      events.push({ type: 'fork_cursor', cursor: update.messageId });
+    }
+    events.push({ type: update.sessionUpdate === 'agent_thought_chunk' ? 'thinking' : 'text', text: update.content.text });
+    return events;
   }
   if (update.sessionUpdate === 'usage_update') {
     const { used, size } = update;
-    return Number.isFinite(used) && used >= 0 && Number.isFinite(size) && size > 0 ? { type: 'context_usage', used, size } : undefined;
+    return Number.isFinite(used) && used >= 0 && Number.isFinite(size) && size > 0 ? [{ type: 'context_usage', used, size }] : [];
   }
   if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') {
-    return undefined;
+    return [];
   }
   const diff = update.content?.flatMap((item) => (item.type === 'diff' ? [{ path: item.path, oldText: item.oldText ?? null, newText: item.newText }] : []));
   const text = update.content?.flatMap((item) => (item.type === 'content' && item.content.type === 'text' ? [item.content.text] : []));
-  return {
-    type: 'tool',
-    id: update.toolCallId,
-    title: update.title ?? undefined,
-    status: update.status ?? undefined,
-    output: text?.length ? text.join('\n') : undefined,
-    diff: diff?.length ? diff : undefined,
-  };
+  return [
+    {
+      type: 'tool',
+      id: update.toolCallId,
+      title: update.title ?? undefined,
+      status: update.status ?? undefined,
+      output: text?.length ? text.join('\n') : undefined,
+      diff: diff?.length ? diff : undefined,
+    },
+  ];
 }

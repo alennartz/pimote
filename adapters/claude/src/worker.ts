@@ -67,7 +67,7 @@ async function invoke(session: ExternalHarnessSession, action: Action): Promise<
       if (!session.forkConversation) {
         throw new Error('Fork is unavailable.');
       }
-      return { forkId: await session.forkConversation() };
+      return { forkId: await session.forkConversation(action.cursor) };
   }
 }
 
@@ -134,7 +134,7 @@ try {
   const session = await opening;
   state.session = session;
   if (!lifetime.signal.aborted) {
-    const { externalId, acceptsImages, acceptsPromptContext, readsFolderInstructions, acceptsFileReferences } = session;
+    const { externalId, acceptsImages, acceptsPromptContext, readsFolderInstructions, acceptsFileReferences, acceptsForkCursor } = session;
     send({
       type: 'ready',
       identity: {
@@ -143,6 +143,7 @@ try {
         acceptsPromptContext,
         readsFolderInstructions,
         acceptsFileReferences,
+        acceptsForkCursor,
         canFork: !!session.forkConversation,
         canSteer: !!session.steer,
       },

@@ -139,7 +139,7 @@ isolatedTest('resumes both empty and started Claude sessions without replaying d
 
   const first = await f.open({ externalId });
   assert.equal(first.externalId, externalId);
-  const image = { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' };
+  const image = { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADElEQVR4nGNgIB0AAAA0AAF2Xq7DAAAAAElFTkSuQmCC' };
   assert.equal(await first.prompt('remember amber', [image], [{ username: 'Aria', text: 'the sample color' }]), 'completed');
   const { messages } = f.api.requests[0];
   assert.match(JSON.stringify(messages), /Aria.*the sample color.*remember amber/);
@@ -451,4 +451,32 @@ isolatedTest('delivers a steer sent during final text streaming without losing t
   assert.equal(await session.prompt('fresh turn'), 'completed');
   assert.equal(f.text(), 'clean-after-cancel');
   assert.doesNotMatch(JSON.stringify(f.api.requests.at(-1).messages), /should be dropped by stop/);
+});
+
+isolatedTest('forks from an earlier assistant message cursor and syncs rename and delete with Claude store', async (t) => {
+  const { deleteClaudeConversation, renameClaudeConversation } = await import('../dist/connection.js');
+  const f = await fixture(t, (_, n) => ({ text: `reply-${n}` }));
+  const session = await f.open();
+  assert.equal(session.acceptsForkCursor, true);
+  assert.equal(await session.prompt('first fact: cobalt'), 'completed');
+  const firstCursor = f.events.filter((e) => e.type === 'fork_cursor').at(-1)?.cursor;
+  assert.ok(firstCursor);
+  assert.equal(await session.prompt('second fact: crimson'), 'completed');
+
+  const forkId = await session.forkConversation(firstCursor);
+  assert.notEqual(forkId, session.externalId);
+  const forked = await f.open({ externalId: forkId });
+  assert.equal(await forked.prompt('what facts do you know?'), 'completed');
+  const forkHistory = JSON.stringify(f.api.requests.at(-1).messages);
+  assert.match(forkHistory, /first fact: cobalt/);
+  assert.doesNotMatch(forkHistory, /second fact: crimson/);
+
+  await f.close(forked);
+  await renameClaudeConversation({ cwd: f.cwd, externalId: forkId, title: 'Cobalt Branch' }, { home: f.home, apiKey, testBaseUrl: f.api.url });
+  const renamed = await f.open({ externalId: forkId });
+  assert.equal(renamed.title, 'Cobalt Branch');
+  await f.close(renamed);
+
+  await deleteClaudeConversation({ cwd: f.cwd, externalId: forkId }, { home: f.home, apiKey, testBaseUrl: f.api.url });
+  await assert.rejects(f.open({ externalId: forkId }));
 });

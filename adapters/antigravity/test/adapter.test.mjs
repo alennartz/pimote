@@ -106,25 +106,32 @@ void test('selects Gemini authentication only after an explicit operator opt-in'
   await assert.rejects(gemini.open(options), /requires GEMINI_API_KEY/);
 });
 
-void test('forwards browser env and Antigravity systemPrompt append metadata only when advertised', { timeout: 5000 }, async (t) => {
+void test('forwards browser env, Antigravity systemPrompt append, eager MCP servers, steering, and cursor fork support', { timeout: 5000 }, async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-antigravity-meta-'));
   t.after(() => rm(cwd, { force: true, recursive: true }));
-  await writeFile(join(cwd, 'flags.json'), JSON.stringify({ agentMeta: { antigravity: { systemPrompt: { append: true } } } }));
+  await writeFile(join(cwd, 'flags.json'), JSON.stringify({ forkCapability: {}, agentMeta: { antigravity: { systemPrompt: { append: true } } } }));
   const harness = await register({ executable });
   const session = await harness.open({
     cwd,
     signal: new AbortController().signal,
-    mcpServers: [],
+    mcpServers: [{ name: 'pimote', url: 'http://127.0.0.1:1234/mcp', headers: [] }],
     env: { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: 'nope' },
     instructions: '<pimote-docs>Read markdown.md</pimote-docs>',
     emit: () => {},
     onExit: () => {},
   });
   try {
+    assert.equal(typeof session.steer, 'function');
+    assert.equal(session.acceptsForkCursor, true);
     const recorded = JSON.parse(await readFile(join(cwd, 'session-new.json'), 'utf8'));
     assert.deepEqual(recorded.env, { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: null });
     assert.equal(recorded.systemPrompt, null);
-    assert.deepEqual(recorded._meta, { antigravity: { systemPrompt: { append: '<pimote-docs>Read markdown.md</pimote-docs>' } } });
+    assert.deepEqual(recorded._meta, {
+      antigravity: {
+        systemPrompt: { append: '<pimote-docs>Read markdown.md</pimote-docs>' },
+        eagerMcpServers: ['pimote'],
+      },
+    });
   } finally {
     await session.dispose();
   }

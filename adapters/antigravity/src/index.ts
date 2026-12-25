@@ -7,6 +7,11 @@ export interface AntigravityOptions {
   authMethod?: 'gemini-api-key';
 }
 
+interface AntigravitySessionMeta {
+  systemPrompt?: { append: string };
+  eagerMcpServers?: Array<string>;
+}
+
 export function createAntigravityExtension({ executable, authMethod }: AntigravityOptions): PimoteExtension {
   if (!isAbsolute(executable)) {
     throw new Error('Antigravity requires an absolute path to a trusted agy executable');
@@ -33,18 +38,29 @@ export function createAntigravityExtension({ executable, authMethod }: Antigravi
               }
               return authMethod;
             },
+            supportsSteering: true,
+            forkMeta(messageId) {
+              return { jetbrains: { air: { fork: { messageId } } } };
+            },
             sessionMeta(init, open) {
-              const instructions = open.instructions?.trim();
-              if (!instructions) {
-                return undefined;
-              }
               const meta = init.agentCapabilities?._meta;
               const antigravity = meta && typeof meta === 'object' && 'antigravity' in meta ? meta.antigravity : undefined;
-              const systemPrompt = antigravity && typeof antigravity === 'object' && 'systemPrompt' in antigravity ? antigravity.systemPrompt : undefined;
-              if (systemPrompt && typeof systemPrompt === 'object' && 'append' in systemPrompt && systemPrompt.append === true) {
-                return { antigravity: { systemPrompt: { append: instructions } } };
+              const standardSystemPrompt =
+                typeof init.agentCapabilities?.sessionCapabilities?.systemPrompt === 'object' &&
+                init.agentCapabilities.sessionCapabilities.systemPrompt !== null &&
+                !Array.isArray(init.agentCapabilities.sessionCapabilities.systemPrompt);
+              const payload: AntigravitySessionMeta = {};
+              const instructions = open.instructions?.trim();
+              if (instructions && !standardSystemPrompt) {
+                const systemPrompt = antigravity && typeof antigravity === 'object' && 'systemPrompt' in antigravity ? antigravity.systemPrompt : undefined;
+                if (systemPrompt && typeof systemPrompt === 'object' && 'append' in systemPrompt && systemPrompt.append === true) {
+                  payload.systemPrompt = { append: instructions };
+                }
               }
-              return undefined;
+              if (open.mcpServers.length) {
+                payload.eagerMcpServers = open.mcpServers.map(({ name }) => name);
+              }
+              return Object.keys(payload).length ? { antigravity: payload } : undefined;
             },
           },
           options,

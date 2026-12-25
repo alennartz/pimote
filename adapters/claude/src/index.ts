@@ -3,7 +3,7 @@ import { open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { PimoteExtension } from '@pimote/sdk/pimote';
-import { contains, openClaudeWorker } from './connection.js';
+import { contains, deleteClaudeConversation, openClaudeWorker, renameClaudeConversation } from './connection.js';
 import type { ClaudeConfig } from './options.js';
 
 export interface ClaudeOptions extends ClaudeConfig {
@@ -54,6 +54,16 @@ export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd }:
         }
         const apiKey = apiKeyFile === undefined ? undefined : await readKey(apiKeyFile);
         return openClaudeWorker({ ...options, cwd }, { home: state, apiKey, model, maxBudgetUsd });
+      },
+      async deleteConversation({ cwd: rawCwd, externalId }) {
+        const cwd = await realpath(rawCwd);
+        const apiKey = apiKeyFile === undefined ? undefined : await readKey(apiKeyFile);
+        await deleteClaudeConversation({ cwd, externalId }, { home: state, apiKey });
+      },
+      async renameConversation({ cwd: rawCwd, externalId, title }) {
+        const cwd = await realpath(rawCwd);
+        const apiKey = apiKeyFile === undefined ? undefined : await readKey(apiKeyFile);
+        await renameClaudeConversation({ cwd, externalId, title }, { home: state, apiKey });
       },
     });
   };

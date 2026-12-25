@@ -74,13 +74,33 @@
   const canFork = $derived(!source && !readOnly && !childSurface && hasSessionFeature(session, 'fork'));
   const forkAction = $derived(canFork ? handleFork : undefined);
   let conversationForkPending = $state(false);
-  const conversationForkTip = $derived.by(() => {
-    if (!session || source || readOnly || childSurface || canFork || !hasSessionFeature(session, 'forkConversation')) return null;
-    if (conversationForkPending || historyBusy || session.status !== 'idle' || session.isRestoring || session.streamingMessage) return null;
+  const canConversationFork = $derived(
+    Boolean(
+      session &&
+      !source &&
+      !readOnly &&
+      !childSurface &&
+      !canFork &&
+      hasSessionFeature(session, 'forkConversation') &&
+      !conversationForkPending &&
+      !historyBusy &&
+      session.status === 'idle' &&
+      !session.isRestoring &&
+      !session.streamingMessage,
+    ),
+  );
+  const conversationForkTipIndex = $derived.by(() => {
+    if (!canConversationFork || !session) return -1;
     const message = session.messages.at(-1);
-    if (message?.role !== 'assistant' || !message.entryId || message.aborted || message.errorMessage || message.display === false) return null;
-    return { index: session.messages.length - 1, entryId: message.entryId };
+    if (message?.role !== 'assistant' || !message.entryId || message.aborted || message.errorMessage || message.display === false) return -1;
+    return session.messages.length - 1;
   });
+  function canForkExternalMessage(messageIndex: number | null): boolean {
+    if (!canConversationFork || !session || messageIndex === null) return false;
+    const message = session.messages[messageIndex];
+    if (message?.role !== 'assistant' || !message.entryId || message.aborted || message.errorMessage || message.display === false) return false;
+    return messageIndex === conversationForkTipIndex || message.canFork === true;
+  }
 
   let conversationForkView = { active: true };
   $effect(() => {
@@ -188,7 +208,9 @@
 
   async function handleConversationFork(entryId: string) {
     const sessionId = session?.sessionId;
-    if (!sessionId || conversationForkTip?.entryId !== entryId) return;
+    if (!sessionId || !session) return;
+    const messageIndex = session.messages.findIndex((message) => message.entryId === entryId);
+    if (messageIndex < 0 || !canForkExternalMessage(messageIndex)) return;
     const view = conversationForkView;
     const stillViewingSource = () => view.active && !navigationPending && !source && !readOnly && !childSurface && sessionRegistry.viewedSessionId === sessionId;
     if (!stillViewingSource()) return;
@@ -1005,7 +1027,7 @@
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
               store={canUseTree ? branchTreeStore : undefined}
               onRedo={redoAction}
-              onFork={forkAction ?? (conversationForkTip && entry.messageIndex === conversationForkTip.index ? handleConversationFork : undefined)}
+              onFork={forkAction ?? (canForkExternalMessage(entry.messageIndex) ? handleConversationFork : undefined)}
             />
           {/if}
         </div>

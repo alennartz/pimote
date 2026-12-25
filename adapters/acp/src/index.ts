@@ -3,10 +3,19 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
-import type { ContentBlock, InitializeResponse, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
-import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import type {
+  ClientCapabilities,
+  ContentBlock,
+  ForkSessionRequest,
+  InitializeResponse,
+  NewSessionRequest,
+  SessionConfigOption,
+  StopReason,
+} from '@agentclientprotocol/sdk/unstable';
+import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptCommand, ExternalTurnOutcome, ExternalTurnUsage } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
-import { liveEvent, turnUsageEvent } from './events.js';
+import { handleFormElicitation } from './elicitation.js';
+import { liveEvents, mergeTurnUsage, readTurnUsage } from './events.js';
 import type { SelectCategory, SessionSettings } from './settings.js';
 import { readSettings, sameSelection } from './settings.js';
 
@@ -17,9 +26,20 @@ export interface AcpLaunchOptions {
   selectAuthMethod?(methodIds: ReadonlyArray<string>): string | undefined;
   /** Optional vendor-specific session _meta derived from initialize capabilities. */
   sessionMeta?(init: InitializeResponse, options: ExternalHarnessOpenOptions): NewSessionRequest['_meta'];
+  /** True when sending an overlapping session/prompt steers the active turn. */
+  supportsSteering?: boolean;
+  /** Optional vendor-specific _meta for per-message session/fork cursors. */
+  forkMeta?(cursor: string): ForkSessionRequest['_meta'];
 }
 
-type Turn = { cancellation?: Promise<void> };
+type Turn = {
+  pending: number;
+  usage?: ExternalTurnUsage;
+  outcome: ExternalTurnOutcome;
+  done: PromiseWithResolvers<ExternalTurnOutcome>;
+  cancellation?: Promise<void>;
+  elicitations: AbortController;
+};
 type SessionState = {
   sessionId?: string;
   turn?: Turn;
@@ -29,11 +49,16 @@ type SessionState = {
   title?: string | null;
   openingMetadata?: Map<string, OpeningMetadata>;
   stopping: boolean;
+  canClose: boolean;
 };
 type OpeningMetadata = Partial<Pick<SessionState, 'promptCommands' | 'title'>>;
 
 const useProcessGroup = process.platform !== 'win32';
 const authRequired = RequestError.authRequired().code;
+
+function hasCapability(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 function signalProcess(child: ChildProcess, signal: NodeJS.Signals): void {
   if (!child.pid) {
@@ -109,7 +134,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   const closed = new Promise<void>((done) => {
     child.once('close', () => done());
   });
-  const state: SessionState = { settings: {}, promptCommands: [], forking: false, stopping: false };
+  const state: SessionState = { settings: {}, promptCommands: [], forking: false, stopping: false, canClose: false };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Node stdout carries bytes.
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
@@ -119,6 +144,16 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       }
       const allow = params.options.find((option) => option.kind === 'allow_always') ?? params.options.find((option) => option.kind === 'allow_once');
       return { outcome: allow ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' } };
+    })
+    .onRequest('elicitation/create', async ({ params, signal }) => {
+      const turn = state.turn;
+      if (!turn || state.stopping || !('sessionId' in params) || params.sessionId !== state.sessionId) {
+        return { action: 'cancel' };
+      }
+      const ask = options.askQuestion
+        ? (question: Parameters<NonNullable<ExternalHarnessOpenOptions['askQuestion']>>[0]) => options.askQuestion?.(question) ?? Promise.resolve(undefined)
+        : undefined;
+      return handleFormElicitation(params, ask, AbortSignal.any([signal, turn.elicitations.signal]));
     })
     .onNotification('session/update', ({ params: { sessionId, update } }) => {
       if (state.stopping || (sessionId !== state.sessionId && !state.openingMetadata)) {
@@ -157,8 +192,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       if (!state.turn && update.sessionUpdate !== 'usage_update') {
         return;
       }
-      const event = liveEvent(update);
-      if (event) {
+      for (const event of liveEvents(update)) {
         options.emit(event);
       }
     })
@@ -169,7 +203,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     opening?.set(id, { ...opening.get(id), ...patch });
   }
 
-  function replaceSettings(configOptions: ReadonlyArray<SessionConfigOption>): SessionSettings {
+  function replaceSettings(configOptions: ReadonlyArray<SessionConfigOption> | null | undefined): SessionSettings {
     const previous = state.settings;
     const current = readSettings(configOptions);
     state.settings = current;
@@ -182,10 +216,16 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     return current;
   }
 
-  function stop(error: Error): Promise<void> {
+  async function stop(error: Error, graceful = false): Promise<void> {
     if (!state.stopping) {
       state.stopping = true;
+      state.turn?.elicitations.abort();
       options.signal.removeEventListener('abort', abort);
+      if (graceful && state.canClose && state.sessionId) {
+        await connection.agent
+          .request('session/close', { sessionId: state.sessionId }, { cancellationSignal: AbortSignal.timeout(1500), stopWaitingOnCancel: true })
+          .catch(() => {});
+      }
       connection.close(error);
       signalProcess(child, 'SIGTERM');
       const timer = setTimeout(() => signalProcess(child, 'SIGKILL'), 1000);
@@ -221,21 +261,24 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
 
   try {
     const agent = connection.agent;
-    const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+    const clientCapabilities: ClientCapabilities = options.askQuestion ? { elicitation: { form: {} } } : {};
+    const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities });
     if (init.protocolVersion !== PROTOCOL_VERSION) {
       throw new Error(`Unsupported ACP version: ${init.protocolVersion}`);
     }
     if (options.mcpServers.length && init.agentCapabilities?.mcpCapabilities?.http !== true) {
       throw new Error('Agent does not advertise HTTP MCP support');
     }
-    if (init.agentCapabilities?.loadSession !== true) {
+    const supportsResume = hasCapability(init.agentCapabilities?.sessionCapabilities?.resume);
+    const supportsLoad = init.agentCapabilities?.loadSession === true;
+    if (!supportsLoad && !supportsResume) {
       throw new Error('Agent does not advertise ACP session/load support');
     }
+    state.canClose = hasCapability(init.agentCapabilities?.sessionCapabilities?.close);
 
     const instructions = options.instructions?.trim();
-    const systemPromptCapability = init.agentCapabilities?.sessionCapabilities?.systemPrompt;
-    const supportsStandardSystemPrompt = typeof systemPromptCapability === 'object' && systemPromptCapability !== null && !Array.isArray(systemPromptCapability);
-    const vendorMeta = !supportsStandardSystemPrompt ? launch.sessionMeta?.(init, options) : undefined;
+    const supportsStandardSystemPrompt = hasCapability(init.agentCapabilities?.sessionCapabilities?.systemPrompt);
+    const vendorMeta = launch.sessionMeta?.(init, options);
     const config: NewSessionRequest = {
       cwd,
       mcpServers: options.mcpServers.map(({ name, url, headers }) => ({ type: 'http', name, url, headers: [...headers] })),
@@ -255,11 +298,13 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         }
         return created;
       }
-      const loaded = await agent.request('session/load', { ...config, sessionId: externalId });
-      if (loaded && typeof loaded === 'object' && 'sessionId' in loaded && loaded.sessionId !== externalId) {
+      const reopened = supportsResume
+        ? await agent.request('session/resume', { ...config, sessionId: externalId })
+        : await agent.request('session/load', { ...config, sessionId: externalId });
+      if (reopened && typeof reopened === 'object' && 'sessionId' in reopened && reopened.sessionId !== externalId) {
         throw new Error('Agent returned a different ACP session ID');
       }
-      return { ...loaded, sessionId: externalId };
+      return { ...reopened, sessionId: externalId };
     }
 
     const { sessionId, configOptions } = await openConversation().catch(async (error: unknown) => {
@@ -321,19 +366,27 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       };
     }
 
-    async function forkConversation(): Promise<string> {
+    async function forkConversation(cursor?: string): Promise<string> {
       if (state.stopping) {
         throw new Error('ACP session closed');
       }
       if (state.turn || state.forking) {
         throw new Error('ACP conversation must be idle to fork');
       }
+      const meta = cursor ? launch.forkMeta?.(cursor) : undefined;
+      if (cursor && !meta) {
+        throw new Error('ACP session does not support cursor-based forking');
+      }
       state.forking = true;
       const cancellation = new AbortController();
       const timer = setTimeout(() => cancellation.abort(RequestError.requestCancelled(undefined, 'ACP fork timed out')), 15_000);
       timer.unref();
       try {
-        const fork = await agent.request('session/fork', { sessionId, cwd, mcpServers: [] }, { cancellationSignal: cancellation.signal, stopWaitingOnCancel: true });
+        const forkRequest: ForkSessionRequest = { sessionId, cwd, mcpServers: [] };
+        if (meta) {
+          forkRequest._meta = meta;
+        }
+        const fork = await agent.request('session/fork', forkRequest, { cancellationSignal: cancellation.signal, stopWaitingOnCancel: true });
         if (state.stopping) {
           throw new Error('ACP session closed');
         }
@@ -346,6 +399,35 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         clearTimeout(timer);
         state.forking = false;
       }
+    }
+
+    function dispatchPrompt(turn: Turn, prompt: Array<ContentBlock>): void {
+      turn.pending++;
+      void agent
+        .request('session/prompt', { sessionId, prompt })
+        .then(
+          (response) => {
+            const rawUsage = 'usage' in response ? (response as { usage?: unknown }).usage : undefined;
+            const parsedUsage = readTurnUsage(rawUsage);
+            if (parsedUsage) {
+              turn.usage = mergeTurnUsage(turn.usage, parsedUsage);
+            }
+            turn.outcome = turn.cancellation ? 'cancelled' : turnOutcome(response.stopReason);
+          },
+          () => {
+            turn.outcome = turn.cancellation ? 'cancelled' : 'failed';
+          },
+        )
+        .finally(() => {
+          turn.pending--;
+          if (turn.pending === 0) {
+            if (!state.stopping && state.turn === turn && turn.usage) {
+              options.emit({ type: 'turn_usage', tokens: turn.usage });
+            }
+            turn.elicitations.abort();
+            turn.done.resolve(turn.outcome);
+          }
+        });
     }
 
     const models = selectionControl('model', 'model');
@@ -381,20 +463,18 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
           throw new Error('Agent does not advertise ACP image support');
         }
         const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(text, images)];
-        const turn: Turn = {};
+        const turn: Turn = {
+          pending: 0,
+          outcome: 'completed',
+          done: Promise.withResolvers<ExternalTurnOutcome>(),
+          elicitations: new AbortController(),
+        };
         state.turn = turn;
         try {
-          const response = await agent.request('session/prompt', { sessionId, prompt });
-          if (!state.stopping && state.turn === turn) {
-            const usage = turnUsageEvent(response.usage);
-            if (usage) {
-              options.emit(usage);
-            }
-          }
-          return turnOutcome(response.stopReason);
-        } catch {
-          return 'failed';
+          dispatchPrompt(turn, prompt);
+          return await turn.done.promise;
         } finally {
+          turn.elicitations.abort();
           state.turn = undefined;
         }
       },
@@ -403,14 +483,29 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         if (state.stopping || !turn) {
           return;
         }
+        turn.elicitations.abort();
         turn.cancellation ??= agent.notify('session/cancel', { sessionId });
         await turn.cancellation;
       },
-      dispose: () => stop(new Error('ACP session disposed')),
+      dispose: () => stop(new Error('ACP session disposed'), true),
     };
-    const forkCapability = init.agentCapabilities?.sessionCapabilities?.fork;
-    if (typeof forkCapability === 'object' && forkCapability !== null && !Array.isArray(forkCapability)) {
+    if (launch.supportsSteering) {
+      session.steer = async (text: string, images?: ReadonlyArray<ExternalImage>) => {
+        const turn = state.turn;
+        if (state.stopping || !turn || turn.cancellation) {
+          throw new Error('No active ACP turn to steer');
+        }
+        if (!acceptsImages && images?.length) {
+          throw new Error('Agent does not advertise ACP image support');
+        }
+        dispatchPrompt(turn, messageBlocks(text, images));
+      };
+    }
+    if (hasCapability(init.agentCapabilities?.sessionCapabilities?.fork)) {
       session.forkConversation = forkConversation;
+      if (launch.forkMeta) {
+        session.acceptsForkCursor = true;
+      }
     }
     return session;
   } catch (error) {

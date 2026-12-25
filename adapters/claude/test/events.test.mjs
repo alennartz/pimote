@@ -35,6 +35,7 @@ function conversation() {
         ...fields,
       }),
     text: () => events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''),
+    thinking: () => events.flatMap((event) => (event.type === 'thinking' ? [event.text] : [])).join(''),
     tools: (id) => events.filter((event) => event.type === 'tool' && event.id === id),
   };
 }
@@ -48,9 +49,9 @@ void test('streams live across tool rounds, pairing each completed block once wh
   const turn = conversation();
   turn.stream(start('msg_a'));
   turn.stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
-  turn.stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'private thought' } });
+  turn.stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'summarized thought' } });
   turn.stream({ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'private signature' } });
-  turn.assistant('msg_a', [{ type: 'thinking', thinking: 'private thought', signature: 'private signature' }]);
+  turn.assistant('msg_a', [{ type: 'thinking', thinking: 'summarized thought', signature: 'private signature' }]);
   turn.stream({ type: 'content_block_stop', index: 0 });
   turn.stream({ type: 'content_block_start', index: 1, content_block: text('') });
   turn.stream(delta(1, 'I’ll '));
@@ -87,11 +88,13 @@ void test('streams live across tool rounds, pairing each completed block once wh
   turn.assistant('msg_b', [text('Done.'), text('Done.'), { type: 'redacted_thinking', data: 'private redacted' }, text(' Saved.')]);
   assert.equal(turn.finish({ result: 'Done.Done. Saved.' }), 'completed');
   assert.equal(turn.text(), 'I’ll check. Then edit.Done.Done. Saved.');
+  assert.equal(turn.thinking(), 'summarized thought');
+  assert.ok(turn.events.some((event) => event.type === 'fork_cursor' && event.cursor));
   assert.deepEqual(
     turn.events.filter((event) => event.type === 'turn_usage'),
     [{ type: 'turn_usage', tokens: { input: 11, output: 7, cacheRead: 30, cacheWrite: 4, total: 52 }, lifetimeCostUsd: 0.54 }],
   );
-  assert.doesNotMatch(JSON.stringify(turn.events), /private|thinking/);
+  assert.doesNotMatch(JSON.stringify(turn.events), /private|signature|redacted/);
 });
 
 void test('ignores child, replay and metadata frames; shows confirmed file changes without echoing model-facing output', () => {

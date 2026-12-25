@@ -48,9 +48,13 @@ Emit `context_usage` when the harness reports context occupancy. Provide the use
 
 Emit `turn_usage` before `session.prompt` returns when the harness reports counts for that turn. Provide the reported input, output, and total tokens. Include cache and reasoning counts only when reported. Pimote adds the recorded turns and keeps those totals across reopen. An absent measurement does not count as zero. If the harness reports a cumulative cost estimate for the conversation, pass it as `lifetimeCostUsd` on the event. Pimote replaces the previous estimate rather than adding it. Omit it when unknown; Pimote does not infer a cost.
 
-## Fork a conversation
+## Fork, rename, and delete a conversation
 
-Expose `session.forkConversation()` only if the harness can copy the whole conversation into a distinct, reopenable ID. Do not close or rebind the source. Pimote calls this method between turns, at the final assistant entry. It saves a separate display transcript and opens the new conversation through `open` with a fresh session grant. A harness that cannot fork at earlier messages must not emulate that operation.
+Expose `session.forkConversation(cursor?)` if the harness can copy the conversation into a distinct, reopenable ID without closing or rebinding the source. Pimote calls this method between turns, saves a separate display transcript, and opens the new conversation through `open` with a fresh session grant.
+
+When the harness can also branch from earlier assistant messages, set `session.acceptsForkCursor = true` and emit `{ type: 'fork_cursor', cursor }` as each assistant reply is produced. Pimote attaches that cursor to the saved assistant entry and passes it back to `forkConversation(cursor)`. When `cursor` is omitted, fork the whole conversation.
+
+Expose `harness.deleteConversation({ cwd, externalId })` if the harness supports permanently deleting its stored conversation history, and `harness.renameConversation({ cwd, externalId, title })` if it can persist Pimote renames in its own store.
 
 ## Run a turn
 

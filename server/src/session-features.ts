@@ -9,6 +9,10 @@ export const EXTERNAL_BASE_FEATURES: ReadonlyArray<SessionFeature> = ['cancel', 
 export function describeHarnesses(harnesses: ReadonlyArray<ExternalHarness> = []): Array<SessionHarnessDescriptor> {
   return [
     { id: NATIVE_HARNESS_ID, label: 'Pi', default: true, features: NATIVE_SESSION_FEATURES },
-    ...harnesses.map(({ id, label }) => ({ id, label, features: EXTERNAL_BASE_FEATURES })),
+    ...harnesses.map((harness) => ({
+      id: harness.id,
+      label: harness.label,
+      features: typeof harness.deleteConversation === 'function' ? [...EXTERNAL_BASE_FEATURES, 'delete' as const] : EXTERNAL_BASE_FEATURES,
+    })),
   ];
 }
