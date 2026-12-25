@@ -18,7 +18,6 @@ export interface ExternalHarnessOpenOptions {
   instructions?: string;
   /** Emit live updates only. Pimote stores and replays the display history. */
   emit(event: ExternalHarnessEvent): void;
-  requestPermission(request: ExternalPermissionRequest): Promise<boolean>;
   /** Ask the attached observers to select one answer. An absent result means dismissed. */
   askQuestion?(question: ExternalQuestion): Promise<string | undefined>;
   onExit(message: string): void;
@@ -109,12 +108,6 @@ export interface ExternalQuestion {
   title: string;
   options: ReadonlyArray<string>;
   allowCustomAnswer?: boolean;
-  signal?: AbortSignal;
-}
-
-export interface ExternalPermissionRequest {
-  title: string;
-  details?: string;
   signal?: AbortSignal;
 }
 

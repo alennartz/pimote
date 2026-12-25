@@ -1,5 +1,5 @@
 import { parentPort } from 'node:worker_threads';
-import type { ExternalHarnessSession, ExternalPermissionRequest, ExternalQuestion } from '@pimote/sdk/pimote';
+import type { ExternalHarnessSession, ExternalQuestion } from '@pimote/sdk/pimote';
 import type { Action, FromWorker, Reply, Snapshot, Startup, ToWorker } from './protocol.js';
 import { openClaudeSession } from './runtime.js';
 
@@ -12,10 +12,10 @@ const startup = await new Promise<Startup>((resolve) => {
   port.once('message', resolve);
 });
 const send = (message: FromWorker) => port.postMessage(message);
-const dialogs = new Map<number, (answer?: boolean | string) => void>();
+const dialogs = new Map<number, (answer?: string) => void>();
 let nextDialog = 0;
 
-function ask(request: ExternalPermissionRequest | ExternalQuestion): Promise<boolean | string | undefined> {
+function ask(request: ExternalQuestion): Promise<string | undefined> {
   const id = ++nextDialog;
   const signal = request.signal ? AbortSignal.any([lifetime.signal, request.signal]) : lifetime.signal;
   if (signal.aborted) {
@@ -33,13 +33,8 @@ function ask(request: ExternalPermissionRequest | ExternalQuestion): Promise<boo
       dialogs.delete(id);
       resolve(value);
     });
-    if ('options' in request) {
-      const { title, options, allowCustomAnswer } = request;
-      send({ type: 'question', id, request: { title, options, allowCustomAnswer } });
-    } else {
-      const { title, details } = request;
-      send({ type: 'permission', id, request: { title, details } });
-    }
+    const { title, options, allowCustomAnswer } = request;
+    send({ type: 'question', id, request: { title, options, allowCustomAnswer } });
   });
 }
 
@@ -91,12 +86,8 @@ const opening = openClaudeSession(
       const changed = event.type === 'settings_changed' || event.type === 'models_changed' || event.type === 'commands_changed' || event.type === 'title_changed';
       send({ type: 'event', event, snapshot: changed && state.session ? snapshot(state.session) : undefined });
     },
-    async requestPermission(request) {
-      return (await ask(request)) === true;
-    },
     async askQuestion(question) {
-      const answer = await ask(question);
-      return typeof answer === 'string' ? answer : undefined;
+      return ask(question);
     },
     onExit() {
       if (!lifetime.signal.aborted) {

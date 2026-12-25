@@ -1,6 +1,6 @@
 # Antigravity in Pimote
 
-Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). It uses the normal folder session picker, transcript, and approval dialogs. **Pi** remains the default. You cannot change the harness of an existing conversation. The Pimote manager can find, archive, and resume external conversations. In `pimote_start_session`, choose a registered `harnessId` to start a new external conversation. Omitting it starts Pi.
+Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). It uses the normal folder session picker and transcript. **Pi** remains the default. You cannot change the harness of an existing conversation. The Pimote manager can find, archive, and resume external conversations. In `pimote_start_session`, choose a registered `harnessId` to start a new external conversation. Omitting it starts Pi.
 
 ## Install the adapter from source
 
@@ -11,7 +11,7 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 ## Start and reopen a conversation
 
 1. Choose **New session** in a disposable code folder and select **Antigravity** as the harness.
-2. Send `Use pimote_docs to read docs/shipped/folders.md. What is a scan root?` If asked, select **Allow once** and confirm it. Check that the tool completes and Antigravity answers.
+2. Send `Use pimote_docs to read docs/shipped/folders.md. What is a scan root?` Check that the tool completes and Antigravity answers.
 3. Give Antigravity a phrase to remember. Leave the page, reopen the same session from the folder, and ask for the phrase without sending it again. To test a cold reopen, restart Pimote before reopening the record.
 
 Use **Model** and **Thinking** between turns to select choices that Antigravity offers. The next prompt uses those choices in the same conversation. Pimote remembers choices made through the pickers. On reopen, it restores choices that Antigravity still offers and shows the settings that Antigravity confirms.
@@ -38,10 +38,8 @@ Use **Stop** to cancel a turn without closing its conversation. Voice calls are 
 
 Archive closes the live runtime and leaves its conversation history intact. If the runtime exits while a session stays open, your next command reconnects to the same conversation. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 
-## Permissions and limits
+## Limits
 
-The adapter launches Antigravity over ACP v1. Pimote supplies `pimote_docs` over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
+The adapter launches Antigravity over ACP v1 with `--dangerously-skip-permissions`. Pimote supplies `pimote_docs` over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
 
-By default, the adapter starts `agy` with `--dangerously-skip-permissions`. Antigravity auto-approves tool requests with the service account's local permissions. ACP is not a sandbox. Use this mode only in folders you trust.
-
-To let Antigravity request approval, set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` in the service environment and restart Pimote. Pimote forwards requests in this mode, but Antigravity can still make direct workspace edits without asking. This adapter does not offer Pi extension UI, voice, steering or child controls. Incoming session messages wait as follow-ups while a turn runs.
+Antigravity runs with the service account's local permissions without tool approval prompts. Isolation belongs to the host environment. This adapter does not offer Pi extension UI, voice, steering or child controls. Incoming session messages wait as follow-ups while a turn runs.

@@ -28,13 +28,10 @@ async function readKey(path: string): Promise<string> {
   }
 }
 
-export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd, allowBash }: ClaudeOptions = {}): PimoteExtension {
+export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd }: ClaudeOptions = {}): PimoteExtension {
   const state = home ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'pimote', 'claude');
   if ((apiKeyFile !== undefined && !isAbsolute(apiKeyFile)) || !isAbsolute(state)) {
     throw new Error('Claude Agent key and state paths must be absolute.');
-  }
-  if (allowBash !== undefined && typeof allowBash !== 'boolean') {
-    throw new Error('Claude Agent Bash access must be explicitly enabled.');
   }
   if (model !== undefined && !/^[\w.[\]:-]{1,160}$/.test(model)) {
     throw new Error('Invalid Claude Agent model ID.');
@@ -56,7 +53,7 @@ export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd, a
           throw new Error('Keep the Claude Agent API key outside the workspace.');
         }
         const apiKey = apiKeyFile === undefined ? undefined : await readKey(apiKeyFile);
-        return openClaudeWorker({ ...options, cwd }, { home: state, apiKey, model, maxBudgetUsd, allowBash });
+        return openClaudeWorker({ ...options, cwd }, { home: state, apiKey, model, maxBudgetUsd });
       },
     });
   };
@@ -65,15 +62,10 @@ export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd, a
 const extension: PimoteExtension = (context) => {
   const apiKeyFile = process.env.PIMOTE_CLAUDE_API_KEY_FILE;
   const budget = process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD;
-  const bash = process.env.PIMOTE_CLAUDE_ALLOW_BASH;
-  if (bash !== undefined && bash !== '0' && bash !== '1') {
-    throw new Error('PIMOTE_CLAUDE_ALLOW_BASH must be 0 or 1.');
-  }
   return createClaudeExtension({
     apiKeyFile,
     model: process.env.PIMOTE_CLAUDE_MODEL || undefined,
     maxBudgetUsd: budget ? Number(budget) : undefined,
-    allowBash: bash === undefined ? undefined : bash === '1',
   })(context);
 };
 

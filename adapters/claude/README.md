@@ -46,24 +46,16 @@ The CLI inherits selected OS and Claude Code variables, not the full service env
 
 - `PIMOTE_CLAUDE_MODEL`: initial model ID or alias. Unset uses the SDK default. **Model** and **Thinking** (effort) are available between turns only when the CLI reports a supported selection.
 - `PIMOTE_CLAUDE_MAX_BUDGET_USD`: positive number passed to the SDK as `maxBudgetUsd`. This is a [query budget](https://code.claude.com/docs/en/agent-sdk/cost-tracking), not a hard billing cap or a shared limit across sessions and reopens.
-- `PIMOTE_CLAUDE_ALLOW_BASH`: `0` disables the Bash tool. Unset follows the selected mode: available with normal Claude Code settings, off in isolated mode. See [Bash](#bash) before setting `1`.
 
 Pimote records conversation reservations under `${XDG_STATE_HOME:-$HOME/.local/state}/pimote/claude` (service-owned, mode `0700`). Keep it separate from workspaces: neither directory may contain the other. The CLI keeps conversations in its normal config directory by default, or in `.claude` under this private state directory in isolated mode. Preserve both the reservations and CLI transcripts, the service account and the workspace’s canonical path. Switching modes doesn’t migrate conversations. The CLI normally cleans up local transcripts after 30 days. Pimote’s display history cannot replace a missing SDK conversation: reopening a started session must resume the same external conversation ID or fail.
 
-## Trust and permissions
+## Access and configuration
 
-Use a least-privileged account and restrict access to Pimote. **All sessions run as the same OS user.** Any attached observer can answer a question or approve an action. Neither mode isolates processes running as the same user. Protect SDK state and Pimote transcripts. Prompts, images, file contents and tool results can reach the configured services.
+All sessions run in `bypassPermissions` mode without tool approval prompts, using the service account’s local permissions. Isolation belongs to the host environment.
 
-- **Default:** the SDK loads [Claude Code configuration](https://code.claude.com/docs/en/agent-sdk/claude-code-features) from user, project and local sources, including `CLAUDE.md`, rules, skills, enabled plugins, hooks and configured MCP servers. Review the workspace, parent directories and integrations **before opening a session**. Hooks can execute code as the service user without a permission dialog. Claude Code’s own permissions and policies can allow or deny actions before Pimote is asked.
-- **Isolated:** the adapter filters the environment, disables hooks, skips user, project and local settings, and supplies only Pimote’s session-scoped HTTP MCP configuration. [SDK file permissions](https://code.claude.com/docs/en/agent-sdk/permissions) restrict file tools to the workspace. **Read**, **Glob** and **Grep** can run without approval. **Edit** and **Write** request a fresh decision for each change.
-- In either mode the adapter appends the workspace’s top-level `AGENTS.md` if it is a regular text file of at most 32 KiB (no symlinks or additional hard links). An edit dialog describes the operation, path and size of new content, not a full patch. Review applied changes in the transcript or Git.
-- `pimote_docs` can run without approval. File offers, report publishing and Apps operations request approval. These tools run in Pimote, outside the CLI’s file-tool controls. Check the content and destination before approving. Apps changes can affect other users. Dismissing a permission request does not grant access.
-
-### Bash
-
-In ambient mode, Bash follows Claude Code’s sandbox configuration. Don’t assume a sandbox is active. Inspect the whole command and any scripts it invokes before choosing **Allow once**: shell execution can change files without separate edit prompts. Disabling the Bash tool does not disable hooks or plugins.
-
-In isolated mode Bash is off unless `PIMOTE_CLAUDE_ALLOW_BASH=1`. Each command requires **Allow once**. The adapter rejects background execution and sandbox bypass requests. Enable it only on a host that supports the [CLI’s Bash sandbox](https://code.claude.com/docs/en/sandbox-setup). On Linux this requires Bash, `bubblewrap` (`bwrap`), `socat` and permission to create the required namespaces. The adapter requires the sandbox to start when Bash is enabled. A missing dependency such as `socat` can prevent the entire session from opening. If the sandbox is unavailable, leave Bash off; don’t bypass it. SDK permissions are not isolation for untrusted code.
+- **Default:** the SDK loads [Claude Code configuration](https://code.claude.com/docs/en/agent-sdk/claude-code-features) from user, project and local sources, including `CLAUDE.md`, rules, skills, enabled plugins, hooks and configured MCP servers.
+- **Isolated key-file mode:** the adapter uses a private `HOME` / `CLAUDE_CONFIG_DIR` with the configured Console API key, skips user, project and local settings, and supplies only Pimote’s session-scoped HTTP MCP configuration.
+- In either mode the adapter appends the workspace’s top-level `AGENTS.md` if it is a regular text file of at most 32 KiB (no symlinks or additional hard links).
 
 See [Using Claude Agent in Pimote](../../docs/shipped/claude.md) for session controls and limits.
 
@@ -88,4 +80,4 @@ This check uses isolated mode only. With authorization to incur API charges, bui
 npm --prefix adapters/claude run smoke -- --confirm-paid
 ```
 
-This sends **two billable prompts** in a temporary workspace and private home. It asks for a random marker, closes the session, reopens the same ID and checks exact recall without resending the marker. It uses `PIMOTE_CLAUDE_MODEL` or `haiku`, passes a $0.25 budget to each SDK query, denies permission requests and removes the temporary workspace and state on exit. It does not test Pimote’s web client or the installed service.
+This sends **two billable prompts** in a temporary workspace and private home. It asks for a random marker, closes the session, reopens the same ID and checks exact recall without resending the marker. It uses `PIMOTE_CLAUDE_MODEL` or `haiku`, passes a $0.25 budget to each SDK query, and removes the temporary workspace and state on exit. It does not test Pimote’s web client or the installed service.

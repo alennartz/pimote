@@ -87,7 +87,7 @@ function safeSessionEnv(env?: Readonly<Record<string, string>>) {
   return allowed;
 }
 
-async function environment(root: string, { apiKey, testBaseUrl, allowBash }: ConnectionConfig, extra?: Readonly<Record<string, string>>) {
+async function environment(root: string, { apiKey, testBaseUrl }: ConnectionConfig, extra?: Readonly<Record<string, string>>) {
   if (testBaseUrl !== undefined && (apiKey !== 'sk-ant-test' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(testBaseUrl))) {
     throw new Error('Invalid offline endpoint.');
   }
@@ -95,7 +95,7 @@ async function environment(root: string, { apiKey, testBaseUrl, allowBash }: Con
   if (apiKey === undefined) {
     return { ...ambientEnvironment(), ...sessionEnv };
   }
-  const isolated: NodeJS.ProcessEnv = {
+  return {
     HOME: root,
     CLAUDE_CONFIG_DIR: await privateDirectory(join(root, '.claude')),
     TMPDIR: await privateDirectory(join(root, 'tmp')),
@@ -104,14 +104,10 @@ async function environment(root: string, { apiKey, testBaseUrl, allowBash }: Con
     ANTHROPIC_API_KEY: apiKey,
     ...(testBaseUrl && { ANTHROPIC_BASE_URL: testBaseUrl }),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
     DISABLE_AUTOUPDATER: '1',
     DISABLE_TELEMETRY: '1',
+    ...sessionEnv,
   };
-  if (allowBash) {
-    Object.assign(isolated, sessionEnv);
-  }
-  return isolated;
 }
 
 // Standalone SDK helpers and the CLI must see the same Claude configuration.
@@ -137,7 +133,7 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   }
   const workerData: Startup = {
     open: startupOpen,
-    config: { stateDirectory, mode, model: config.model, maxBudgetUsd: config.maxBudgetUsd, allowBash: config.allowBash },
+    config: { stateDirectory, mode, model: config.model, maxBudgetUsd: config.maxBudgetUsd },
   };
   const worker = new Worker(new URL('./worker.js', import.meta.url), { env, execArgv: [], stdout: true, stderr: true });
   worker.postMessage(workerData);
@@ -194,9 +190,7 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
       : externalId
         ? 'Claude Agent could not reopen this conversation.'
         : 'Claude Agent could not start. Check the adapter configuration and API access.';
-    const hint =
-      !state.opened && mode === 'isolated' && config.allowBash ? ' Bash requires a working Claude sandbox. Check its dependencies or disable PIMOTE_CLAUDE_ALLOW_BASH.' : '';
-    stop(new Error(reason + hint));
+    stop(new Error(reason));
     if (state.opened) {
       open.onExit(reason);
     }
@@ -209,9 +203,9 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
     const { signal } = controller;
     const { id } = message;
     dialogs.set(id, controller);
-    let value: string | boolean | undefined;
+    let value: string | undefined;
     try {
-      value = message.type === 'question' ? await open.askQuestion?.({ ...message.request, signal }) : await open.requestPermission({ ...message.request, signal });
+      value = await open.askQuestion?.({ ...message.request, signal });
     } catch {
       value = undefined;
     } finally {
@@ -260,7 +254,6 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
         dialogs.get(message.id)?.abort();
         dialogs.delete(message.id);
         break;
-      case 'permission':
       case 'question':
         void dialog(message);
         break;

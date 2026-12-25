@@ -1,6 +1,6 @@
 # External coding harnesses
 
-An external harness runs its own conversations. Pimote opens them in the same interface as Pi sessions. The adapter starts and talks to the harness. Pimote owns the display history, tool cards, questions and permission dialogs.
+An external harness runs its own conversations. Pimote opens them in the same interface as Pi sessions. The adapter starts and talks to the harness. Pimote owns the display history, tool cards and interactive questions. External harnesses run without permission prompts; isolation belongs to the host environment.
 
 ## Register a harness
 
@@ -62,13 +62,10 @@ Expose `session.forkConversation()` only if the harness can copy the whole conve
 
 A live session must keep working if Pimote reloads the extension registry. Pimote disposes that session separately. Release session-owned resources in `session.dispose()`, not in the extension shutdown handler.
 
-## Ask a question or request permission
+## Ask a question
 
-During `session.prompt`, use the callback that matches the decision:
+During `session.prompt`, use `await options.askQuestion?.({ title, options: choices, allowCustomAnswer, signal })` to ask for one answer. Supply a nonblank title and a nonempty array of distinct, nonblank strings. The result is a selected string, or a nonblank free-text answer if `allowCustomAnswer` is true. Treat `undefined` as no answer, including when the host lacks this optional callback.
 
-- `await options.requestPermission({ title, details, signal })` asks **Allow once** or **Deny**. Include enough information in the optional `details` to judge that operation. Proceed only on `true`, once. Denial or dismissal returns `false`.
-- `await options.askQuestion?.({ title, options: choices, allowCustomAnswer, signal })` asks for one answer. Supply a nonblank title and a nonempty array of distinct, nonblank strings. The result is a selected string, or a nonblank free-text answer if `allowCustomAnswer` is true. Treat `undefined` as no answer, including when the host lacks this optional callback. A question is not an authorization mechanism.
+`ExternalQuestion` accepts an optional `signal: AbortSignal`. Abort the request’s controller when the harness withdraws that question; this does not cancel the turn. Pimote dismisses the pending dialog for all observers. Cancelling or finishing the turn, or closing the session, also dismisses outstanding dialogs.
 
-Both `ExternalQuestion` and `ExternalPermissionRequest` accept an optional `signal: AbortSignal`. Abort the request’s controller when the harness withdraws that request; this does not cancel the turn. Pimote dismisses the pending dialog for all observers. Cancelling or finishing the turn, or closing the session, also dismisses outstanding dialogs. Do not act on a late approval after cancellation.
-
-Any attached observer can respond. The first valid answer or dismissal wins; observers who reconnect while the decision is pending see the same request. Keep secrets out of all dialog fields. Titles and options can appear in push notifications; permission details are shown in the session.
+Any attached observer can respond. The first valid answer or dismissal wins; observers who reconnect while the question is pending see the same request. Keep secrets out of all dialog fields. Titles and options can appear in push notifications.

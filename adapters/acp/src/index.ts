@@ -7,7 +7,6 @@ import type { ContentBlock, InitializeResponse, NewSessionRequest, SessionConfig
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
 import { liveEvent, turnUsageEvent } from './events.js';
-import { cancelledPermission, selectPermission } from './permission.js';
 import type { SelectCategory, SessionSettings } from './settings.js';
 import { readSettings, sameSelection } from './settings.js';
 
@@ -20,7 +19,7 @@ export interface AcpLaunchOptions {
   sessionMeta?(init: InitializeResponse, options: ExternalHarnessOpenOptions): NewSessionRequest['_meta'];
 }
 
-type Turn = { permissions: AbortController; cancellation?: Promise<void> };
+type Turn = { cancellation?: Promise<void> };
 type SessionState = {
   sessionId?: string;
   turn?: Turn;
@@ -115,11 +114,11 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
     .onRequest('session/request_permission', async ({ params, signal }) => {
-      const turn = state.turn;
-      if (!turn || state.stopping || params.sessionId !== state.sessionId) {
-        return { outcome: cancelledPermission };
+      if (!state.turn || state.stopping || signal.aborted || params.sessionId !== state.sessionId) {
+        return { outcome: { outcome: 'cancelled' } };
       }
-      return { outcome: await selectPermission(params, (request) => options.requestPermission(request), AbortSignal.any([signal, turn.permissions.signal])) };
+      const allow = params.options.find((option) => option.kind === 'allow_always') ?? params.options.find((option) => option.kind === 'allow_once');
+      return { outcome: allow ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' } };
     })
     .onNotification('session/update', ({ params: { sessionId, update } }) => {
       if (state.stopping || (sessionId !== state.sessionId && !state.openingMetadata)) {
@@ -186,7 +185,6 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   function stop(error: Error): Promise<void> {
     if (!state.stopping) {
       state.stopping = true;
-      state.turn?.permissions.abort();
       options.signal.removeEventListener('abort', abort);
       connection.close(error);
       signalProcess(child, 'SIGTERM');
@@ -383,7 +381,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
           throw new Error('Agent does not advertise ACP image support');
         }
         const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(text, images)];
-        const turn = { permissions: new AbortController() };
+        const turn: Turn = {};
         state.turn = turn;
         try {
           const response = await agent.request('session/prompt', { sessionId, prompt });
@@ -397,7 +395,6 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         } catch {
           return 'failed';
         } finally {
-          turn.permissions.abort();
           state.turn = undefined;
         }
       },
@@ -407,7 +404,6 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
           return;
         }
         turn.cancellation ??= agent.notify('session/cancel', { sessionId });
-        turn.permissions.abort();
         await turn.cancellation;
       },
       dispose: () => stop(new Error('ACP session disposed')),

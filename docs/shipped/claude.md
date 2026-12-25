@@ -15,13 +15,13 @@ If the choice is missing, the server operator can run `make install-claude` from
 
 Claude can exchange messages with other root sessions using `pimote_send_message` and the full session ID. During a turn, an incoming message steers the active turn.
 
-## Decisions and access
+## Access and questions
 
-By default Claude Code loads user, project and local settings, `CLAUDE.md`, rules, skills, enabled plugins, hooks and configured MCP servers. **Review the workspace and its integrations before opening a session.** Hooks can run as the service account without asking, and permission rules can allow tools without a Pimote dialog. Isolated key-file mode leaves those settings and integrations out.
+By default Claude Code loads user, project and local settings, `CLAUDE.md`, rules, skills, enabled plugins, hooks and configured MCP servers. Isolated key-file mode leaves those settings and integrations out.
 
-Claude can read and search workspace files without asking. For an **Edit** or **Write** request the prompt shows the path and amount of new content, not the full diff. Check the applied change in the transcript or Git. Review file delivery, reports and Apps actions before approving. Bash normally follows Claude Code’s permissions and sandbox settings. In isolated mode Bash is off by default and requires a working sandbox and per-command approval when enabled. A command can modify files without additional edit prompts.
+Claude runs in `bypassPermissions` mode without tool approval prompts, with the service account’s local permissions. Isolation belongs to the host environment.
 
-Any attached observer can answer. Choose **Allow once** or **Deny** for a permission request. For a question, choose an option or type your own answer. Multiple selections are collected one at a time. Keep secrets out of answers and files Claude can read.
+When Claude asks a clarifying question, any attached observer can answer by choosing an option or typing a custom reply. Multiple selections are collected one at a time. Keep secrets out of answers and files Claude can read.
 
 ## Reopening
 

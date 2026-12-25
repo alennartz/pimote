@@ -18,7 +18,7 @@ async function isolated(t) {
   await mkdir(cwd);
   const apiKeyFile = join(dir, 'credential');
   const home = join(dir, 'state');
-  const options = { cwd, signal: new AbortController().signal, mcpServers: [], emit: () => {}, onExit: () => {}, requestPermission: async () => false };
+  const options = { cwd, signal: new AbortController().signal, mcpServers: [], emit: () => {}, onExit: () => {} };
   return { dir, apiKeyFile, home, options };
 }
 
@@ -29,7 +29,6 @@ await test('registers by default and validates explicit overrides without requir
   process.env.PIMOTE_CLAUDE_API_KEY_FILE = '';
   assert.throws(() => register(extension), /absolute/);
   process.env.PIMOTE_CLAUDE_API_KEY_FILE = '/var/lib/demo/api-key';
-  process.env.PIMOTE_CLAUDE_ALLOW_BASH = '0';
   process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD = '1';
   const [harness] = register(extension);
   assert.equal(harness.id, 'claude');
@@ -37,8 +36,6 @@ await test('registers by default and validates explicit overrides without requir
   process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD = '-1';
   assert.throws(() => register(extension), /positive/);
   delete process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD;
-  process.env.PIMOTE_CLAUDE_ALLOW_BASH = 'yes';
-  assert.throws(() => register(extension), /0 or 1/);
 });
 
 await test('rejects relative paths, login tokens, world-readable keys and keys in the workspace before startup', async (t) => {

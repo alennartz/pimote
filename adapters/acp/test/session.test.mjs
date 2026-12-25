@@ -30,7 +30,6 @@ async function setup(t, flags = {}) {
         signal: new AbortController().signal,
         mcpServers: [],
         emit: (event) => events.push(event),
-        requestPermission: async () => false,
         onExit: () => {},
         ...options,
       });
@@ -594,41 +593,13 @@ void test('refuses invalid IDs and failed reopens without creating replacements'
   }
 });
 
-void test('selects only one-time permission options and refuses foreign requests', { timeout: 5000 }, async (t) => {
-  const requests = [];
+void test('auto-approves ACP permission requests for the active session and cancels foreign ones', { timeout: 5000 }, async (t) => {
   const fixture = await setup(t);
-  const session = await fixture.open({
-    async requestPermission(request) {
-      requests.push(request);
-      return requests.length === 1;
-    },
-  });
-  for (const prompt of ['permission', 'permission', 'permission no-reject', 'permission persistent-only', 'permission other-session', 'permission no-details']) {
+  const session = await fixture.open();
+  for (const prompt of ['permission', 'permission persistent-only', 'permission other-session', 'permission no-details']) {
     assert.equal(await session.prompt(prompt), 'completed');
   }
-  assert.deepEqual(fixture.text(), ['once', 'deny', 'cancelled', 'cancelled', 'cancelled', 'deny']);
-  assert.deepEqual(
-    requests.map(({ title, details }) => ({ title, input: JSON.parse(details) })),
-    Array.from({ length: 3 }, () => ({ title: 'Edit guide', input: { file: 'guide.md' } })),
-  );
-});
-
-void test('cancels an outstanding approval without waiting for a response', { timeout: 5000 }, async (t) => {
-  const fixture = await setup(t);
-  const shown = Promise.withResolvers();
-  const pending = Promise.withResolvers();
-  const session = await fixture.open({
-    requestPermission: () => {
-      shown.resolve();
-      return pending.promise;
-    },
-  });
-  const turn = session.prompt('permission wait-cancel');
-  await shown.promise;
-  await session.cancel();
-  assert.equal(await turn, 'cancelled');
-  pending.resolve(true);
-  assert.deepEqual(fixture.text(), ['cancelled']);
+  assert.deepEqual(fixture.text(), ['persistent-allow', 'persistent-allow', 'cancelled', 'persistent-allow']);
 });
 
 void test('cancels a turn through ACP without closing the conversation', { timeout: 5000 }, async (t) => {

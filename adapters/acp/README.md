@@ -6,7 +6,7 @@ Call `openAcpSession({ executable, args }, options)` from the harness's `open` m
 
 - Pass the SDK's open options unchanged. The helper negotiates HTTP MCP support before passing the session's tool configuration to the agent.
 - When `externalId` is set, the helper requires `session/load` support and opens that ID. The helper drops transcript replay because Pimote stores its own transcript.
-- The helper emits live text, tool status, file diffs, and reported context usage. It selects only one-time permission options.
+- The helper emits live text, tool status, file diffs, and reported context usage. It automatically approves any ACP permission request for the active session without prompting.
 - The helper exposes advertised ACP `model` and `thought_level` selections. It reads the complete settings from the agent after a selection.
 - The helper exposes advertised slash commands through `promptCommands`. Each `available_commands_update` replaces the list for that session, even while idle.
 - The helper accepts base64 image attachments only when the agent advertises ACP image support. It rejects unsupported images before sending the prompt.

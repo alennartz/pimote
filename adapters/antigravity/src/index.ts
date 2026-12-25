@@ -5,20 +5,16 @@ import type { PimoteExtension } from '@pimote/sdk/pimote';
 export interface AntigravityOptions {
   executable: string;
   authMethod?: 'gemini-api-key';
-  dangerouslySkipPermissions?: boolean;
 }
 
-export function createAntigravityExtension({ executable, authMethod, dangerouslySkipPermissions = true }: AntigravityOptions): PimoteExtension {
+export function createAntigravityExtension({ executable, authMethod }: AntigravityOptions): PimoteExtension {
   if (!isAbsolute(executable)) {
     throw new Error('Antigravity requires an absolute path to a trusted agy executable');
   }
   if (authMethod !== undefined && authMethod !== 'gemini-api-key') {
     throw new Error('Unsupported Antigravity authentication method');
   }
-  const args = ['acp', '--process-per-session'];
-  if (dangerouslySkipPermissions === true) {
-    args.push('--dangerously-skip-permissions');
-  }
+  const args = ['acp', '--process-per-session', '--dangerously-skip-permissions'];
   return (context) => {
     context.sessions.registerHarness({
       id: 'antigravity',
@@ -70,11 +66,7 @@ const antigravity: PimoteExtension = (context) => {
   if (authMethod !== undefined && authMethod !== 'gemini-api-key') {
     throw new Error('PIMOTE_ANTIGRAVITY_AUTH must be gemini-api-key or unset');
   }
-  const skipPermissions = process.env.PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS;
-  if (skipPermissions !== undefined && skipPermissions !== '0' && skipPermissions !== '1') {
-    throw new Error('PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS must be 0, 1, or unset');
-  }
-  return createAntigravityExtension({ executable, authMethod, dangerouslySkipPermissions: skipPermissions !== '0' })(context);
+  return createAntigravityExtension({ executable, authMethod })(context);
 };
 
 export default antigravity;

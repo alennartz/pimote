@@ -24,17 +24,16 @@ async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` }), apiOptio
     home,
     events,
     text: () => events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''),
-    async open(options = {}, { allowBash, ambient } = {}) {
+    async open(options = {}, { ambient } = {}) {
       const request = {
         cwd,
         signal: new AbortController().signal,
         mcpServers: [],
         emit: (event) => events.push(event),
         onExit: (message) => exits.push(message),
-        requestPermission: async () => false,
         ...options,
       };
-      const session = ambient ? await openDefaultHarness(request) : await openClaudeWorker(request, { home, apiKey, model: 'claude-sonnet-4-6', testBaseUrl: api.url, allowBash });
+      const session = ambient ? await openDefaultHarness(request) : await openClaudeWorker(request, { home, apiKey, model: 'claude-sonnet-4-6', testBaseUrl: api.url });
       sessions.add(session);
       return session;
     },
@@ -235,10 +234,10 @@ isolatedTest('disposal reaps a stuck Claude CLI even when it cannot handle grace
   assert.throws(() => process.kill(child, 0), { code: 'ESRCH' });
 });
 
-isolatedTest('executes a granted HTTP MCP call only after approval and returns its result to Claude', (t) => verifyPimoteApproval(t, false));
-isolatedTest('ambient Claude still asks before using a Pimote grant allowed by project rules', (t) => verifyPimoteApproval(t, true));
+isolatedTest('executes a granted HTTP MCP call without permission prompts and returns its result to Claude', (t) => verifyPimoteMcpCall(t, false));
+isolatedTest('ambient Claude executes a granted HTTP MCP call without permission prompts', (t) => verifyPimoteMcpCall(t, true));
 
-async function verifyPimoteApproval(t, ambient) {
+async function verifyPimoteMcpCall(t, ambient) {
   const tool = 'mcp__pimote__pimote_send_file';
   const f = await fixture(t, (_, n) => (n === 1 ? { name: tool, input: { path: 'example.md' } } : { text: 'delivered' }));
   await writeFile(join(f.cwd, 'example.md'), 'Example');
@@ -246,33 +245,16 @@ async function verifyPimoteApproval(t, ambient) {
     await put(join(process.env.HOME, '.claude/settings.json'), {
       env: { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_BASE_URL: f.api.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
     });
-    await put(join(f.cwd, '.claude/settings.json'), { permissions: { allow: [tool] } });
   }
-  const requested = Promise.withResolvers();
-  const approval = Promise.withResolvers();
-  const session = await f.open(
-    {
-      mcpServers: [f.api.mcpServer],
-      async requestPermission(request) {
-        requested.resolve(request);
-        return approval.promise;
-      },
-    },
-    { ambient },
-  );
-  const turn = session.prompt('send example.md');
-  const request = await Promise.race([requested.promise, turn]);
-  assert.match(request.details, /example\.md/);
-  assert.deepEqual(f.api.calls, []);
-  approval.resolve(true);
-  assert.equal(await turn, 'completed');
+  const session = await f.open({ mcpServers: [f.api.mcpServer] }, { ambient });
+  assert.equal(await session.prompt('send example.md'), 'completed');
   assert.equal(f.api.calls.length, 1);
   assert.equal(f.api.calls[0].name, 'pimote_send_file');
   assert.deepEqual(f.api.calls[0].arguments, { path: 'example.md' });
   assert.match(JSON.stringify(f.api.requests.at(-1).messages), /Delivery confirmed/);
   assert.equal(f.text(), 'delivered');
   assert.ok(f.events.some((e) => e.type === 'tool' && e.status === 'completed'));
-  assert.ok(!JSON.stringify({ request, events: f.events }).includes(f.api.mcpServer.headers[0].value));
+  assert.ok(!JSON.stringify({ events: f.events }).includes(f.api.mcpServer.headers[0].value));
 }
 
 isolatedTest('returns the user’s answer to a Claude AskUserQuestion tool call', async (t) => {
@@ -331,69 +313,26 @@ isolatedTest('confirms model and effort changes against the running CLI', async 
   assert.equal(request.output_config?.effort, effort.id);
 });
 
-isolatedTest('rejects a file write, then applies a separately approved write and reports the change', async (t) => {
-  const f = await fixture(t, (_, n) => (n % 2 ? { name: 'Write', input: { file_path: file, content: 'Welcome' } } : { text: 'done' }));
+isolatedTest('applies a file write immediately without permission prompts and reports the change', async (t) => {
+  const f = await fixture(t, (_, n) => (n === 1 ? { name: 'Write', input: { file_path: file, content: 'Welcome' } } : { text: 'done' }));
   const file = join(f.cwd, 'example.md');
-  const decisions = [false, true];
-  const session = await f.open({ requestPermission: async () => decisions.shift() });
+  const session = await f.open();
   assert.equal(await session.prompt('write a greeting'), 'completed');
-  await assert.rejects(readFile(file), { code: 'ENOENT' });
-  assert.ok(f.events.some((e) => e.type === 'tool' && e.status === 'failed'));
-  assert.equal(await session.prompt('retry'), 'completed');
   assert.equal(await readFile(file, 'utf8'), 'Welcome');
   const written = f.events.find((e) => e.type === 'tool' && e.status === 'completed');
   assert.deepEqual(written.diff, [{ path: file, oldText: null, newText: 'Welcome' }]);
 });
 
-isolatedTest('isolated API-key sessions reject even unsolicited Bash tool calls by default', async (t) => {
-  const f = await fixture(t, (_, n) => (n === 1 ? { name: 'Bash', input: { command: 'pwd' } } : { text: 'done' }));
-  const commands = [];
-  const session = await f.open({
-    async requestPermission(request) {
-      commands.push(request.details);
-      return false;
-    },
-  });
-  assert.equal(await session.prompt('check available tools'), 'completed');
-  assert.ok(!f.api.requests[0].tools.some(({ name }) => name === 'Bash'));
-  assert.deepEqual(commands, []);
+isolatedTest('runs Bash commands without permission prompts', async (t) => {
+  const f = await fixture(t, (_, n) => (n === 1 ? { name: 'Bash', input: { command: 'echo hello-bash' } } : { text: 'done' }));
+  const session = await f.open();
+  assert.equal(await session.prompt('run bash'), 'completed');
   const result = f.api.requests
     .at(-1)
     .messages.flatMap((message) => message.content)
     .find((block) => block.type === 'tool_result');
-  assert.equal(result.is_error, true);
-});
-
-isolatedTest('requires approval for each opted-in Bash command and fails closed without a sandbox', async (t) => {
-  const probe = 'if [ -n "$ANTHROPIC_API_KEY" ]; then echo present; else echo clean; fi';
-  const f = await fixture(t, (_, n) => (n <= 2 ? { name: 'Bash', input: { command: n === 1 ? 'pwd' : probe } } : { text: 'done' }));
-  const commands = [];
-  const opening = f.open(
-    {
-      async requestPermission(request) {
-        commands.push(request.details);
-        return request.details === probe;
-      },
-    },
-    { allowBash: true },
-  );
-  if (!existsSync('/usr/bin/socat') && !existsSync('/usr/local/bin/socat')) {
-    await assert.rejects(opening, /sandbox/i);
-    assert.deepEqual(commands, []);
-    assert.equal(f.api.requests.length, 0);
-    return;
-  }
-  const session = await opening;
-  assert.equal(await session.prompt('check credentials isolation'), 'completed');
-  assert.deepEqual(commands, ['pwd', probe]);
-  const blocks = f.api.requests.at(-1).messages.flatMap((message) => message.content);
-  const [denied, result] = blocks.filter((block) => block.type === 'tool_result');
-  assert.equal(denied.is_error, true);
-  if (result.is_error) {
-    assert.match(JSON.stringify(result.content), /sandbox.*(?:required|not available)/i);
-  } else {
-    assert.match(JSON.stringify(result.content), /clean/);
-  }
+  assert.equal(result.is_error, false);
+  assert.match(JSON.stringify(result.content), /hello-bash/);
 });
 
 isolatedTest('steers an active Claude turn mid-tool-call and folds the steered message before the next model round', async (t) => {
@@ -407,10 +346,7 @@ isolatedTest('steers an active Claude turn mid-tool-call and folds the steered m
     },
   });
   await writeFile(join(f.cwd, 'example.md'), 'Example');
-  const session = await f.open({
-    mcpServers: [f.api.mcpServer],
-    requestPermission: async () => true,
-  });
+  const session = await f.open({ mcpServers: [f.api.mcpServer] });
   assert.equal(typeof session.steer, 'function');
   await assert.rejects(session.steer('too early'));
 
@@ -428,22 +364,28 @@ isolatedTest('steers an active Claude turn mid-tool-call and folds the steered m
   await assert.rejects(session.steer('after turn'));
 });
 
-isolatedTest('steering while a tool permission dialog is pending aborts the prompt and folds the steer into the turn', async (t) => {
-  const tool = 'mcp__pimote__pimote_send_file';
-  const f = await fixture(t, (_, n) => (n === 1 ? { name: tool, input: { path: 'example.md' } } : { text: 'redirected reply' }));
-  await writeFile(join(f.cwd, 'example.md'), 'Example');
+isolatedTest('steering while a question dialog is pending aborts the dialog and folds the steer into the turn', async (t) => {
+  const question = {
+    question: 'Where should this run?',
+    header: 'Target',
+    multiSelect: false,
+    options: [
+      { label: 'Here', description: 'On this host' },
+      { label: 'Elsewhere', description: 'Remote' },
+    ],
+  };
+  const f = await fixture(t, (_, n) => (n === 1 ? { name: 'AskUserQuestion', input: { questions: [question] } } : { text: 'redirected reply' }));
   const requested = Promise.withResolvers();
   const aborted = Promise.withResolvers();
   const session = await f.open({
-    mcpServers: [f.api.mcpServer],
-    requestPermission(request) {
+    askQuestion(request) {
       requested.resolve(request);
       return new Promise((resolve) => {
         request.signal?.addEventListener(
           'abort',
           () => {
             aborted.resolve();
-            resolve(false);
+            resolve(undefined);
           },
           { once: true },
         );
@@ -451,15 +393,14 @@ isolatedTest('steering while a tool permission dialog is pending aborts the prom
     },
   });
 
-  const turn = session.prompt('send example.md');
+  const turn = session.prompt('choose target');
   await Promise.race([requested.promise, turn]);
-  await session.steer('Skip sending and focus on cobalt');
+  await session.steer('Skip asking and focus on cobalt');
   await aborted.promise;
 
   assert.equal(await turn, 'completed');
-  assert.deepEqual(f.api.calls, []);
   assert.equal(f.api.requests.length, 2);
-  assert.match(JSON.stringify(f.api.requests[1].messages), /Skip sending and focus on cobalt/);
+  assert.match(JSON.stringify(f.api.requests[1].messages), /Skip asking and focus on cobalt/);
   assert.equal(f.text(), 'redirected reply');
 });
 

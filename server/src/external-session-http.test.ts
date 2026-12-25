@@ -219,20 +219,20 @@ it('delivers a scoped agent message after the active external turn without imper
 
 it('replays live external selects to late observers and shares the first valid response', async () => {
   const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-dialogs-'));
-  const answers: Array<string | boolean | undefined> = [];
+  const answers: Array<string | undefined> = [];
   const server = await fixtureServer(workspacePath, {
     id: 'fixture',
     label: 'Fixture',
-    async open({ askQuestion, requestPermission }) {
+    async open({ askQuestion }) {
       return {
         externalId: 'dialog-conversation',
         async prompt() {
           if (!askQuestion) {
             throw new Error('Questions unavailable');
           }
-          const choice = askQuestion({ title: 'Where?', options: ['Here — In this file', 'Elsewhere'], allowCustomAnswer: true });
-          const approval = requestPermission({ title: 'Edit file?', details: 'README.md' });
-          answers.push(await choice, await approval);
+          const custom = askQuestion({ title: 'Where?', options: ['Here — In this file', 'Elsewhere'], allowCustomAnswer: true });
+          const strict = askQuestion({ title: 'Format?', options: ['JSON', 'YAML'] });
+          answers.push(await custom, await strict);
           return 'completed';
         },
         async cancel() {},
@@ -247,34 +247,34 @@ it('replays live external selects to late observers and shares the first valid r
     sockets.push(first.socket);
     const { sessionId } = (await first.send({ type: 'open_session', workspacePath, harnessId: 'fixture' })).data;
     expect(await first.send({ type: 'prompt', sessionId, message: 'Update the documentation' })).toMatchObject({ success: true });
-    const question = await first.frame('extension_ui_request');
-    expect(question).toMatchObject({ method: 'select', title: 'Where?', options: ['Here — In this file', 'Elsewhere'], allowCustomAnswer: true });
-    const isApproval = (event: PimoteEvent) => event.type === 'extension_ui_request' && event.title === 'Edit file?';
-    const approval = await first.frame('extension_ui_request', isApproval);
-    expect(approval).toMatchObject({ method: 'select', options: ['Allow once', 'Deny'], message: 'README.md' });
+    const customQuestion = await first.frame('extension_ui_request');
+    expect(customQuestion).toMatchObject({ method: 'select', title: 'Where?', options: ['Here — In this file', 'Elsewhere'], allowCustomAnswer: true });
+    const isStrict = (event: PimoteEvent) => event.type === 'extension_ui_request' && event.title === 'Format?';
+    const strictQuestion = await first.frame('extension_ui_request', isStrict);
+    expect(strictQuestion).toMatchObject({ method: 'select', options: ['JSON', 'YAML'] });
 
     const late = await browser(port);
     sockets.push(late.socket);
-    const reply = { type: 'extension_ui_response' as const, sessionId, requestId: question.requestId };
+    const reply = { type: 'extension_ui_response' as const, sessionId, requestId: customQuestion.requestId };
     expect(await late.send({ ...reply, value: 'Elsewhere' })).toMatchObject({ success: false });
     expect(await late.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
-    expect(await late.frame('extension_ui_request')).toEqual(question);
-    expect(await late.frame('extension_ui_request', isApproval)).toEqual(approval);
+    expect(await late.frame('extension_ui_request')).toEqual(customQuestion);
+    expect(await late.frame('extension_ui_request', isStrict)).toEqual(strictQuestion);
 
     expect(await first.send({ ...reply, confirmed: true })).toMatchObject({ success: false });
     expect(await late.send({ ...reply, value: '  ' })).toMatchObject({ success: false });
     const value = 'Here — In this file\nAnnotation: Only the introduction';
     expect(await late.send({ ...reply, value })).toMatchObject({ success: true });
     expect(await first.send({ ...reply, value: 'Elsewhere' })).toMatchObject({ success: true });
-    expect(await first.send({ ...reply, requestId: approval.requestId, value: 'Allow once\nAnnotation: note' })).toMatchObject({ success: false });
-    expect(await first.send({ ...reply, requestId: approval.requestId, cancelled: true })).toMatchObject({ success: true });
+    expect(await first.send({ ...reply, requestId: strictQuestion.requestId, value: 'JSON\nAnnotation: note' })).toMatchObject({ success: false });
+    expect(await first.send({ ...reply, requestId: strictQuestion.requestId, cancelled: true })).toMatchObject({ success: true });
     for (const observer of [first, late]) {
-      for (const { requestId } of [question, approval]) {
+      for (const { requestId } of [customQuestion, strictQuestion]) {
         await observer.frame('extension_ui_resolved', (event) => event.type === 'extension_ui_resolved' && event.requestId === requestId);
       }
       await observer.frame('agent_settled');
     }
-    expect(answers).toEqual([value, false]);
+    expect(answers).toEqual([value, undefined]);
   } finally {
     for (const socket of sockets) {
       socket.terminate();

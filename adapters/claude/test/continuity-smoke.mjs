@@ -23,7 +23,6 @@ async function check(harness, externalId) {
     externalId,
     signal: AbortSignal.timeout(90_000),
     mcpServers: [],
-    requestPermission: async () => false,
     emit(event) {
       if (event.type === 'text') {
         text.push(event.text);

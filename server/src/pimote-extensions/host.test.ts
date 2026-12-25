@@ -117,7 +117,6 @@ describe('external harness registration', () => {
       signal: new AbortController().signal,
       mcpServers: [],
       emit: () => {},
-      requestPermission: async () => false,
       onExit: () => {},
     });
     expect(session.externalId).toBe('prior-conversation');

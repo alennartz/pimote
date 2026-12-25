@@ -181,8 +181,6 @@ interface ActiveTurn {
   cancel?: Promise<void>;
 }
 
-const ALLOW = 'Allow once';
-const DENY = 'Deny';
 const CLOSED = 'External session closed.';
 const INTERRUPTED = 'The server stopped before this turn finished.';
 
@@ -411,7 +409,6 @@ class LiveExternalSlot implements ExternalSlot {
       ...(context?.env && { env: context.env }),
       ...(context?.instructions && { instructions: context.instructions }),
       emit: (event) => this.receive(event),
-      requestPermission: async ({ title, details, signal }) => (await this.select({ title, options: [ALLOW, DENY], signal }, details)) === ALLOW,
       askQuestion: (question) => this.select(question),
       onExit: (message) => this.fail(message || 'The external harness exited.'),
     });
@@ -624,7 +621,7 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private select(question: ExternalQuestion, message?: string): Promise<string | undefined> {
+  private select(question: ExternalQuestion): Promise<string | undefined> {
     const turn = this.turn;
     if (!this.isOpen || turn?.phase !== 'running' || !turn.dispatched || turn.cancelRequested || question.signal?.aborted) {
       return Promise.resolve(undefined);
@@ -634,7 +631,6 @@ class LiveExternalSlot implements ExternalSlot {
     if (
       typeof title !== 'string' ||
       !title.trim() ||
-      (message !== undefined && typeof message !== 'string') ||
       (allowCustomAnswer !== undefined && typeof allowCustomAnswer !== 'boolean') ||
       !options.length ||
       options.some((option) => typeof option !== 'string' || !option.trim()) ||
@@ -649,7 +645,6 @@ class LiveExternalSlot implements ExternalSlot {
       sessionId: this.id,
       requestId,
       ...interaction,
-      message,
       ...(allowCustomAnswer && { allowCustomAnswer }),
     };
     return new Promise((resolve) => {

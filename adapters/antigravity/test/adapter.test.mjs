@@ -43,40 +43,30 @@ void test('the package entry registers only when the operator configures an exec
   assert.deepEqual(harnesses, ['antigravity']);
 });
 
-void test('skips permission requests by default and lets operators restore them', { timeout: 5000 }, async (t) => {
+void test('always passes --dangerously-skip-permissions and runs without permission prompts', { timeout: 5000 }, async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-antigravity-test-'));
   t.after(() => rm(cwd, { force: true, recursive: true }));
   environment(t, 'PIMOTE_ANTIGRAVITY_BIN', executable);
   environment(t, 'PIMOTE_ANTIGRAVITY_AUTH', undefined);
-  environment(t, 'PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS', undefined);
-  for (const [setting, reply] of [
-    [undefined, 'auto-approved'],
-    ['0', 'deny'],
-  ]) {
-    if (setting) {
-      process.env.PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS = setting;
-    }
-    const harnesses = [];
-    await antigravity({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
-    let text = '';
-    const session = await harnesses[0].open({
-      cwd,
-      signal: new AbortController().signal,
-      mcpServers: [],
-      emit: (event) => {
-        if (event.type === 'text') {
-          text += event.text;
-        }
-      },
-      requestPermission: async () => false,
-      onExit: () => {},
-    });
-    try {
-      assert.equal(await session.prompt('permission'), 'completed');
-      assert.equal(text, reply);
-    } finally {
-      await session.dispose();
-    }
+  const harnesses = [];
+  await antigravity({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  let text = '';
+  const session = await harnesses[0].open({
+    cwd,
+    signal: new AbortController().signal,
+    mcpServers: [],
+    emit: (event) => {
+      if (event.type === 'text') {
+        text += event.text;
+      }
+    },
+    onExit: () => {},
+  });
+  try {
+    assert.equal(await session.prompt('permission'), 'completed');
+    assert.equal(text, 'auto-approved');
+  } finally {
+    await session.dispose();
   }
 });
 
@@ -94,7 +84,6 @@ void test('selects Gemini authentication only after an explicit operator opt-in'
     signal: new AbortController().signal,
     mcpServers: [],
     emit: () => {},
-    requestPermission: async () => false,
     onExit: () => {},
   };
 
@@ -129,7 +118,6 @@ void test('forwards browser env and Antigravity systemPrompt append metadata onl
     env: { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: 'nope' },
     instructions: '<pimote-docs>Read markdown.md</pimote-docs>',
     emit: () => {},
-    requestPermission: async () => false,
     onExit: () => {},
   });
   try {
