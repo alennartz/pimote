@@ -1,13 +1,131 @@
 import type { PimoteImageContent, QuestionTranscript } from '@pimote/shared';
-import { createBashCommandStreamer } from './bash-content.js';
-import { createCodemodeCodeStreamer } from './codemode-content.js';
+import { createBashCommandStreamer, extractBashCommand } from './bash-content.js';
+import { createCodemodeCodeStreamer, extractCodemodeCode } from './codemode-content.js';
 import { createEditDiffStreamer } from './edit-diff.js';
 import type { EditEntry } from './edit-diff.js';
 import { imageFromToolData } from './image-content.js';
-import { createWriteContentStreamer } from './write-content.js';
+import { createWriteContentStreamer, extractWriteContent } from './write-content.js';
+
+const CODEMODE_OUTPUT_HEADER = /^Script (?:completed|failed)\nWall time \d+\.\d seconds\nOutput:\n\n?/;
 
 export function isFileTool(name: string): boolean {
   return name === 'read' || name === 'write' || name === 'edit';
+}
+
+export function formatToolValue(value: unknown): string {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  try {
+    return JSON.stringify(value, null, 2) ?? '';
+  } catch {
+    return String(value);
+  }
+}
+
+export function formatToolReadBounds(args: unknown): string {
+  if (!args || typeof args !== 'object') {
+    return '';
+  }
+  const offset = 'offset' in args && args.offset !== null && args.offset !== undefined ? `Offset ${args.offset}` : '';
+  const limit = 'limit' in args && args.limit !== null && args.limit !== undefined ? `Limit ${args.limit}` : '';
+  return [offset, limit].filter(Boolean).join(' · ');
+}
+
+export function formatToolResultText({
+  name,
+  result,
+  data,
+  images = [],
+  failed = false,
+  inProgress = false,
+}: {
+  name: string;
+  result?: unknown;
+  data?: unknown;
+  images?: ReadonlyArray<PimoteImageContent>;
+  failed?: boolean;
+  inProgress?: boolean;
+}): string {
+  if (name === 'codemode') {
+    if (typeof result === 'string' && !inProgress) {
+      return result.replace(CODEMODE_OUTPUT_HEADER, '');
+    }
+    return formatToolValue(result);
+  }
+  if (isFileTool(name) && !failed) {
+    const text = formatToolValue(result);
+    if (name === 'read' && images.length && text.startsWith('Read image file [')) {
+      return '';
+    }
+    if (name === 'write' && /^Successfully wrote (?:\d+ bytes? )?to .+$/.test(text)) {
+      return '';
+    }
+    if (name === 'edit' && /^Successfully replaced (?:text|\d+ block\(s\)) in .+$/.test(text)) {
+      return '';
+    }
+    return text;
+  }
+  return formatToolValue(result === undefined && typeof data !== 'string' ? data : result);
+}
+
+export function hasToolCallBody({
+  name,
+  args,
+  argumentText = '',
+  streaming = false,
+  inProgress = false,
+  failed = false,
+  hasCalls = false,
+  result,
+  data,
+  images = [],
+}: {
+  name: string;
+  args?: unknown;
+  argumentText?: string;
+  streaming?: boolean;
+  inProgress?: boolean;
+  failed?: boolean;
+  hasCalls?: boolean;
+  result?: unknown;
+  data?: unknown;
+  images?: ReadonlyArray<PimoteImageContent>;
+}): boolean {
+  if (images.length > 0 || formatToolResultText({ name, result, data, images, failed, inProgress })) {
+    return true;
+  }
+  if (name === 'codemode') {
+    return Boolean(streaming || hasCalls || extractCodemodeCode(args) || args || argumentText);
+  }
+  if (name === 'write') {
+    return Boolean(argumentText || extractWriteContent(args) || args);
+  }
+  if (name === 'bash') {
+    return Boolean(argumentText || extractBashCommand(args) || args);
+  }
+  if (name === 'read') {
+    return Boolean(formatToolReadBounds(args));
+  }
+  const fileTool = isFileTool(name);
+  const generic = !fileTool && name !== 'bash' && name !== 'codemode';
+  const argsText = streaming && !args ? argumentText : formatToolValue(args);
+  if (name === 'edit') {
+    const hasEdits =
+      !!args &&
+      typeof args === 'object' &&
+      'edits' in args &&
+      Array.isArray(args.edits) &&
+      args.edits.some(
+        (entry: unknown) =>
+          !!entry && typeof entry === 'object' && 'oldText' in entry && typeof entry.oldText === 'string' && 'newText' in entry && typeof entry.newText === 'string',
+      );
+    return Boolean(argumentText || hasEdits || argsText);
+  }
+  return Boolean(argsText) && !(generic && /^\s*\{\s*\}\s*$/.test(argsText));
 }
 
 type Draft = string | ReadonlyArray<EditEntry>;

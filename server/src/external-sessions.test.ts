@@ -1665,4 +1665,75 @@ describe('external sessions', () => {
     const reopened = await (await load(adapter)).reopen(slot.id);
     expect(transcript(reopened)).toEqual(beforeClose);
   });
+
+  it('preserves bounded raw tool input and fallback raw output across live updates and cold reopen', async () => {
+    const huge = 'x'.repeat(24_000);
+    const adapter = harness(async ({ emit }) =>
+      session({
+        async prompt() {
+          // Tool with late rawInput and fallback rawOutput (no display content/diff).
+          emit({ type: 'tool', id: 'steps', title: 'update_steps', status: 'in_progress' });
+          emit({
+            type: 'tool',
+            id: 'steps',
+            status: 'completed',
+            input: { steps: [{ title: 'Ship it', status: 'done' }] },
+            rawOutput: { ok: true },
+          });
+          // Tool with display output: rawOutput must not duplicate it.
+          emit({
+            type: 'tool',
+            id: 'edit',
+            title: 'Edit file',
+            status: 'completed',
+            input: { path: 'a.txt' },
+            output: 'Applied edit',
+            rawOutput: { duplicate: 'should not appear' },
+          });
+          // Tool with oversized payloads: bounded before persistence.
+          emit({
+            type: 'tool',
+            id: 'big',
+            title: 'manage_task',
+            status: 'completed',
+            input: { blob: huge },
+            rawOutput: huge,
+          });
+          return 'completed';
+        },
+      }),
+    );
+
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const { events } = collect(slot);
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Run tools' });
+    await settled;
+
+    const starts = events.filter((event) => event.type === 'tool_execution_start');
+    expect(starts.some((event) => event.toolName === 'update_steps' && JSON.stringify(event.args)?.includes('Ship it'))).toBe(true);
+
+    const saved = transcript(slot) ?? [];
+    const callByName = (name: string) => saved.flatMap((row) => row.content).find((block) => block.type === 'tool_call' && block.toolName === name);
+    const resultByName = (name: string) => saved.flatMap((row) => row.content).find((block) => block.type === 'tool_result' && block.toolName === name);
+
+    expect(callByName('update_steps')?.args).toEqual({ steps: [{ title: 'Ship it', status: 'done' }] });
+    expect(resultByName('update_steps')?.args).toBeUndefined();
+    expect(resultByName('update_steps')?.result).toBe(JSON.stringify({ ok: true }, null, 2));
+
+    expect(callByName('Edit file')?.args).toEqual({ path: 'a.txt' });
+    expect(resultByName('Edit file')?.result).toBe('Applied edit');
+
+    const bigArgs = callByName('manage_task')?.args as { blob: string };
+    expect(bigArgs.blob.endsWith('…')).toBe(true);
+    expect(bigArgs.blob.length).toBeLessThan(huge.length);
+    const bigResult = resultByName('manage_task')?.result as string;
+    expect(bigResult.endsWith('…')).toBe(true);
+    expect(bigResult.length).toBeLessThan(huge.length);
+
+    await service.shutdown();
+    const reopened = await (await load(adapter)).reopen(slot.id);
+    expect(transcript(reopened)).toEqual(saved);
+  });
 });

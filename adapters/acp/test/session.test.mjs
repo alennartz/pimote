@@ -746,3 +746,30 @@ void test('prefers session/resume, calls session/close on dispose, and forwards 
   assert.equal(resumed.externalId, forkId);
   assert.equal(await readFile(join(fixture.cwd, 'resumed'), 'utf8'), forkId);
 });
+
+void test('forwards raw tool input, raw output, and tool name fallback from ACP tool updates', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t);
+  const session = await fixture.open();
+  assert.equal(await session.prompt('raw-tool'), 'completed');
+  const toolEvents = fixture.events.filter((event) => event.type === 'tool' && event.id === 'steps-1');
+  assert.deepEqual(toolEvents, [
+    {
+      type: 'tool',
+      id: 'steps-1',
+      title: 'update_steps',
+      status: 'in_progress',
+      output: undefined,
+      diff: undefined,
+      input: { steps: [{ title: 'Check', status: 'in_progress' }] },
+    },
+    {
+      type: 'tool',
+      id: 'steps-1',
+      title: undefined,
+      status: 'completed',
+      output: undefined,
+      diff: undefined,
+      rawOutput: { ok: true, count: 1 },
+    },
+  ]);
+});

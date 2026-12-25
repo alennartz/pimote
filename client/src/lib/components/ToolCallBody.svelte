@@ -5,14 +5,12 @@
   import { extractCodemodeCode } from '#lib/codemode-content.js';
   import { resolveHighlightLanguageFromPath } from '#lib/code-highlight.js';
   import type { EditEntry } from '#lib/edit-diff.js';
-  import { createToolDraftStream, isFileTool } from '#lib/tool-call-rendering.js';
+  import { createToolDraftStream, formatToolReadBounds, formatToolResultText, formatToolValue, isFileTool } from '#lib/tool-call-rendering.js';
   import { extractWriteContent } from '#lib/write-content.js';
   import BoundedOutput from './BoundedOutput.svelte';
   import CodeBlock from './CodeBlock.svelte';
   import EditDiffBlock from './EditDiffBlock.svelte';
   import ImagePreview from './ImagePreview.svelte';
-
-  const CODEMODE_OUTPUT_HEADER = /^Script (?:completed|failed)\nWall time \d+\.\d seconds\nOutput:\n\n?/;
 
   let {
     name,
@@ -148,16 +146,6 @@
     };
   });
 
-  function formatValue(value: unknown): string {
-    if (value === undefined || value === null) return '';
-    if (typeof value === 'string') return value;
-    try {
-      return JSON.stringify(value, null, 2) ?? '';
-    } catch {
-      return String(value);
-    }
-  }
-
   function prettyJson(text: string): string | undefined {
     if (!/^\s*(?:\{|\[)/.test(text)) return;
     try {
@@ -169,29 +157,10 @@
 
   let fileTool = $derived(isFileTool(name));
   let generic = $derived(!fileTool && name !== 'bash' && name !== 'codemode');
-  let argsText = $derived(streaming && !args ? argumentText : formatValue(args));
+  let argsText = $derived(streaming && !args ? argumentText : formatToolValue(args));
   let showInput = $derived(!!argsText && !(generic && /^\s*\{\s*\}\s*$/.test(argsText)));
-  let readBounds = $derived.by(() => {
-    if (!args || typeof args !== 'object') return '';
-    const offset = 'offset' in args && args.offset != null ? `Offset ${args.offset}` : '';
-    const limit = 'limit' in args && args.limit != null ? `Limit ${args.limit}` : '';
-    return [offset, limit].filter(Boolean).join(' · ');
-  });
-
-  let resultText = $derived.by(() => {
-    if (name === 'codemode') {
-      if (typeof result === 'string' && !inProgress) return result.replace(CODEMODE_OUTPUT_HEADER, '');
-      return formatValue(result);
-    }
-    if (fileTool && !failed) {
-      const text = formatValue(result);
-      if (name === 'read' && images.length && text.startsWith('Read image file [')) return '';
-      if (name === 'write' && /^Successfully wrote (?:\d+ bytes? )?to .+$/.test(text)) return '';
-      if (name === 'edit' && /^Successfully replaced (?:text|\d+ block\(s\)) in .+$/.test(text)) return '';
-      return text;
-    }
-    return formatValue(result === undefined && typeof data !== 'string' ? data : result);
-  });
+  let readBounds = $derived(formatToolReadBounds(args));
+  let resultText = $derived(formatToolResultText({ name, result, data, images, failed, inProgress }));
 </script>
 
 {#snippet fileContent(text: string, live: boolean)}

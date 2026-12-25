@@ -6,7 +6,15 @@
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
-  import { askUserPromptFromArgs, formatToolDuration, isFileTool, legacyAskUserOutcome, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
+  import {
+    askUserPromptFromArgs,
+    formatToolDuration,
+    hasToolCallBody,
+    isFileTool,
+    legacyAskUserOutcome,
+    questionFromToolData,
+    toolResultImages,
+  } from '#lib/tool-call-rendering.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Wrench from '@lucide/svelte/icons/wrench';
@@ -19,6 +27,7 @@
 
   let {
     content,
+    args = undefined,
     streaming = false,
     inProgress = false,
     completed = false,
@@ -34,6 +43,7 @@
     readOnly = false,
   }: {
     content: PimoteMessageContent;
+    args?: unknown;
     streaming?: boolean;
     inProgress?: boolean;
     completed?: boolean;
@@ -53,13 +63,14 @@
   let rootEl: HTMLDivElement | undefined = $state();
 
   let toolName = $derived(content.toolName ?? 'unknown');
+  let effectiveArgs = $derived(args !== undefined ? args : content.args);
   let isResult = $derived(content.type === 'tool_result');
   let isCodemode = $derived(toolName === 'codemode');
   let isCompleted = $derived(isResult || result !== undefined || completed);
   let resultData = $derived(content.type === 'tool_result' ? content.data : data);
   let failed = $derived(isError || (content.type === 'tool_result' && content.isError === true));
   let question = $derived(isCompleted && !failed ? questionFromToolData(resultData) : undefined);
-  let questionPrompt = $derived(toolName === 'ask_user' ? askUserPromptFromArgs(content.args) : undefined);
+  let questionPrompt = $derived(toolName === 'ask_user' ? askUserPromptFromArgs(effectiveArgs) : undefined);
   let effectiveDurationMs = $derived(content.durationMs ?? durationMs);
   let durationText = $derived(effectiveDurationMs === undefined ? '' : formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : ''));
   let isWriting = $derived(streaming && !inProgress && !isCompleted);
@@ -75,6 +86,20 @@
     question?.outcome ?? (questionPrompt && isCompleted && !failed ? legacyAskUserOutcome(resultValue, resultData, questionPrompt.options) : undefined),
   );
   let specialized = $derived(toolName === 'edit' || toolName === 'write' || isCodemode || toolName === 'bash');
+  let expandable = $derived(
+    hasToolCallBody({
+      name: toolName,
+      args: effectiveArgs,
+      argumentText: content.text,
+      streaming: streaming && !isCompleted,
+      inProgress,
+      failed,
+      hasCalls: !!codemodeCalls?.length,
+      result: resultValue,
+      data: resultData,
+      images: resultImages,
+    }),
+  );
 
   $effect(() => {
     if ((specialized && (streaming || inProgress)) || hasReadImages) expanded = true;
@@ -105,10 +130,10 @@
   }
 
   let toolDetail = $derived.by(() => {
-    if (expanded && content.args && !isFileTool(toolName)) return '';
-    const args = content.args;
-    if (!args || typeof args !== 'object') return '';
-    const a = args as Record<string, unknown>;
+    if (expanded && effectiveArgs && !isFileTool(toolName)) return '';
+    const toolArgs = effectiveArgs;
+    if (!toolArgs || typeof toolArgs !== 'object') return '';
+    const a = toolArgs as Record<string, unknown>;
     if (isFileTool(toolName) && typeof a.path === 'string') {
       return shortenPath(a.path, sessionRegistry.viewed?.workspacePath ?? '');
     }
@@ -128,6 +153,40 @@
   {/if}
 {/snippet}
 
+{#snippet headerBody()}
+  {#if inProgress || isWriting}
+    <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+  {:else if isCompleted && failed}
+    <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
+  {:else if isCompleted}
+    <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
+  {:else}
+    <Wrench size={14} class="shrink-0" aria-hidden="true" />
+  {/if}
+  {#if hasReadImages}
+    <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
+  {/if}
+  <span class="tool-name">{toolName}</span>
+  {#if toolDetail}
+    <span class="tool-detail" title={toolDetail}>{toolDetail}</span>
+  {/if}
+  {#if isWriting || inProgress || isCompleted}
+    <span class="tool-status">
+      {#if isWriting}
+        {isCodemode || toolName === 'bash' ? 'Writing script' : 'Preparing…'}
+      {:else if inProgress}
+        {isCodemode ? 'Running' : 'running…'}
+      {:else}
+        {#if failed}
+          Error{durationText ? ` · ${durationText}` : ''}
+        {:else}
+          <span class="sr-only">{isCodemode ? 'Completed' : 'completed'}{durationText ? ' · ' : ''}</span>{durationText}
+        {/if}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
 {#if question || questionPrompt}
   <QuestionResult title={question?.title ?? questionPrompt?.title ?? ''} options={questionPrompt?.options} outcome={questionOutcome} pending={!isCompleted} {failed} />
 {:else}
@@ -139,41 +198,15 @@
           <span class="font-mono">{toolName}</span>{durationText ? ` · ${durationText}` : ''}
         </div>
       {/if}
-    {:else}
+    {:else if expandable}
       <button type="button" class="tool-header transcript-disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
         <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
-        {#if inProgress || isWriting}
-          <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-        {:else if isCompleted && failed}
-          <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
-        {:else if isCompleted}
-          <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
-        {:else}
-          <Wrench size={14} class="shrink-0" aria-hidden="true" />
-        {/if}
-        {#if hasReadImages}
-          <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
-        {/if}
-        <span class="tool-name">{toolName}</span>
-        {#if toolDetail}
-          <span class="tool-detail" title={toolDetail}>{toolDetail}</span>
-        {/if}
-        {#if isWriting || inProgress || isCompleted}
-          <span class="tool-status">
-            {#if isWriting}
-              {isCodemode || toolName === 'bash' ? 'Writing script' : 'Preparing…'}
-            {:else if inProgress}
-              {isCodemode ? 'Running' : 'running…'}
-            {:else}
-              {#if failed}
-                Error{durationText ? ` · ${durationText}` : ''}
-              {:else}
-                <span class="sr-only">{isCodemode ? 'Completed' : 'completed'}{durationText ? ' · ' : ''}</span>{durationText}
-              {/if}
-            {/if}
-          </span>
-        {/if}
+        {@render headerBody()}
       </button>
+    {:else}
+      <div class="tool-header transcript-disclosure tool-header-static">
+        {@render headerBody()}
+      </div>
     {/if}
 
     {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'sessionId' in resultData && typeof resultData.sessionId === 'string'}
@@ -182,13 +215,13 @@
 
     <ToolCallBody
       name={toolName}
-      args={content.args}
+      args={effectiveArgs}
       argumentText={content.text}
       streaming={streaming && !isCompleted}
       {inProgress}
       {failed}
       hasCalls={!!codemodeCalls?.length}
-      {expanded}
+      expanded={expanded && expandable}
       result={resultValue}
       data={resultData}
       images={resultImages}
@@ -200,6 +233,15 @@
 <style>
   .tool-block {
     margin: 0.25em 0;
+  }
+
+  .tool-header-static {
+    padding-inline-start: var(--transcript-indent, 20px);
+    cursor: default;
+  }
+
+  .tool-header-static:hover {
+    background: transparent;
   }
 
   .tool-header :global(.tool-chevron) {

@@ -280,6 +280,22 @@ agent()
         ],
       });
       await sendUpdate(client, { ...chunk('Done'), messageId: 'step-done' });
+    } else if (text === 'raw-tool') {
+      await sendUpdate(client, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'steps-1',
+        title: '',
+        name: 'update_steps',
+        status: 'in_progress',
+        rawInput: { steps: [{ title: 'Check', status: 'in_progress' }] },
+      });
+      await sendUpdate(client, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'steps-1',
+        status: 'completed',
+        rawOutput: { ok: true, count: 1 },
+      });
+      await sendUpdate(client, chunk('Updated'));
     } else if (text === 'recall') {
       await sendUpdate(client, chunk(state.history.join(' ')));
     } else {

@@ -141,8 +141,12 @@ export type ExternalHarnessEvent =
       id: string;
       title?: string;
       status?: 'pending' | 'in_progress' | 'completed' | 'failed';
+      /** Raw tool arguments supplied by the harness. Omit to leave previous input unchanged. */
+      input?: unknown;
       /** Current visible text output. Omit to leave previous output unchanged. */
       output?: string;
+      /** Raw tool output supplied by the harness. Used as a fallback when no display output or diff is reported. */
+      rawOutput?: unknown;
       diff?: Array<{ path: string; oldText: string | null; newText: string }>;
     };
 

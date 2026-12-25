@@ -777,6 +777,9 @@ function rememberCodemodeParents(executions: PerSessionState['toolExecutions'], 
 function startToolExecution(executions: PerSessionState['toolExecutions'], toolCallId: string, name: string, args: unknown): void {
   const previous = executions[toolCallId];
   const record = createToolExecution(name, args, 'running');
+  if (previous?.status === 'running' && previous.partialResult) {
+    record.partialResult = previous.partialResult;
+  }
   if (previous?.codemodeOwnerKey !== undefined) {
     record.codemodeOwnerKey = previous.codemodeOwnerKey;
   }

@@ -75,14 +75,19 @@ export function liveEvents(update: SessionUpdate): Array<ExternalHarnessEvent> {
   }
   const diff = update.content?.flatMap((item) => (item.type === 'diff' ? [{ path: item.path, oldText: item.oldText ?? null, newText: item.newText }] : []));
   const text = update.content?.flatMap((item) => (item.type === 'content' && item.content.type === 'text' ? [item.content.text] : []));
-  return [
-    {
-      type: 'tool',
-      id: update.toolCallId,
-      title: update.title ?? undefined,
-      status: update.status ?? undefined,
-      output: text?.length ? text.join('\n') : undefined,
-      diff: diff?.length ? diff : undefined,
-    },
-  ];
+  const event: Extract<ExternalHarnessEvent, { type: 'tool' }> = {
+    type: 'tool',
+    id: update.toolCallId,
+    title: update.title || update.name || undefined,
+    status: update.status ?? undefined,
+    output: text?.length ? text.join('\n') : undefined,
+    diff: diff?.length ? diff : undefined,
+  };
+  if (update.rawInput !== undefined && update.rawInput !== null) {
+    event.input = update.rawInput;
+  }
+  if (update.rawOutput !== undefined && update.rawOutput !== null) {
+    event.rawOutput = update.rawOutput;
+  }
+  return [event];
 }

@@ -506,6 +506,7 @@
             {@const exec = toolExecution(block.toolCallId)}
             <ToolCall
               content={block}
+              args={!blockStreaming && (exec?.status === 'running' || exec?.status === 'completed') && exec.args !== undefined ? exec.args : block.args}
               {sessionId}
               streaming={blockStreaming}
               inProgress={exec?.status === 'running'}

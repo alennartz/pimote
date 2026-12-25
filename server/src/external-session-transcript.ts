@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ExternalHarnessEvent } from '@pimote/sdk/pimote';
-import type { PimoteAgentMessage, PimoteSessionEvent, PimoteTokenTotals, StreamingMessage } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, PimoteMessageContent, PimoteSessionEvent, PimoteTokenTotals, StreamingMessage } from '../../shared/dist/index.js';
 
 type Unstamped<T> = T extends unknown ? Omit<T, 'sessionId' | 'cursor' | 'timestamp'> : never;
 export type ExternalSessionEvent = Unstamped<Extract<PimoteSessionEvent, { cursor: number }>>;
@@ -8,15 +8,109 @@ export type ExternalSessionEvent = Unstamped<Extract<PimoteSessionEvent, { curso
 type ToolEvent = Extract<ExternalHarnessEvent, { type: 'tool' }>;
 type TextBlock = Extract<ExternalHarnessEvent, { type: 'text' | 'thinking' }>;
 type ForkCursorEvent = Extract<ExternalHarnessEvent, { type: 'fork_cursor' }>;
+type ToolCallBlock = Extract<PimoteMessageContent, { type: 'tool_call' }>;
 type FileDiff = NonNullable<ToolEvent['diff']>[number];
 export type TurnResult = { type: 'completed' | 'cancelled' } | { type: 'failed' | 'interrupted'; message: string };
+
+const MAX_TOOL_PAYLOAD_CHARS = 16 * 1024;
+const MAX_TOOL_FIELD_CHARS = 8 * 1024;
+const MAX_TOOL_DEPTH = 8;
+
+type JsonValue = null | boolean | number | string | Array<JsonValue> | JsonObject;
+type JsonObject = { [key: string]: JsonValue };
 
 interface ToolCall {
   id: string;
   name: string;
+  callBlock: ToolCallBlock;
+  inputJson?: string;
   diff: Map<string, FileDiff>;
   output: string;
+  rawOutput?: JsonValue;
   finished: boolean;
+}
+
+function clipText(text: string, limit: number): string {
+  return text.length > limit ? text.slice(0, limit) + '…' : text;
+}
+
+function sanitizeJsonValue(value: unknown, depth: number, seen: Set<object>): JsonValue | undefined {
+  if (value === null || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : String(value);
+  }
+  if (typeof value === 'string') {
+    return clipText(value, MAX_TOOL_FIELD_CHARS);
+  }
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+  if (typeof value !== 'object') {
+    return undefined;
+  }
+  if (seen.has(value)) {
+    return '[Circular]';
+  }
+  if (depth >= MAX_TOOL_DEPTH) {
+    return '[Truncated]';
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item): JsonValue => {
+        const sanitized = sanitizeJsonValue(item, depth + 1, seen);
+        return sanitized === undefined ? null : sanitized;
+      });
+    }
+    const copy: JsonObject = {};
+    for (const [key, item] of Object.entries(value)) {
+      const sanitized = sanitizeJsonValue(item, depth + 1, seen);
+      if (sanitized !== undefined) {
+        copy[key] = sanitized;
+      }
+    }
+    return copy;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function boundToolPayload(value: unknown): { value: JsonValue; json: string } | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value === 'string') {
+    if (!value) {
+      return undefined;
+    }
+    const clipped = clipText(value, MAX_TOOL_PAYLOAD_CHARS);
+    return { value: clipped, json: JSON.stringify(clipped) };
+  }
+  const sanitized = sanitizeJsonValue(value, 0, new Set());
+  if (sanitized === undefined) {
+    return undefined;
+  }
+  const json = JSON.stringify(sanitized);
+  if (json === undefined) {
+    return undefined;
+  }
+  if (json.length <= MAX_TOOL_PAYLOAD_CHARS) {
+    return { value: sanitized, json };
+  }
+  const clipped = clipText(json, MAX_TOOL_PAYLOAD_CHARS);
+  return { value: clipped, json: JSON.stringify(clipped) };
+}
+
+function formatRawOutput(value: JsonValue): string | undefined {
+  if (value === null) {
+    return undefined;
+  }
+  if (typeof value === 'string') {
+    return value || undefined;
+  }
+  return JSON.stringify(value, null, 2);
 }
 
 function assistantMessage(content: PimoteAgentMessage['content'] = []): PimoteAgentMessage {
@@ -163,24 +257,38 @@ export class ExternalTurnTranscript {
   }
 
   private renderTool(event: ToolEvent): void {
+    const input = boundToolPayload(event.input);
+    const rawOutput = boundToolPayload(event.rawOutput);
     let tool = this.tools.get(event.id);
     if (tool === undefined) {
       this.flushBlocks();
       const id = randomUUID();
       const name = event.title || 'Tool';
-      tool = { id, name, diff: new Map(), output: '', finished: false };
+      const callBlock: ToolCallBlock = { type: 'tool_call', toolCallId: id, toolName: name };
+      if (input) {
+        callBlock.args = input.value;
+      }
+      tool = { id, name, callBlock, inputJson: input?.json, diff: new Map(), output: '', rawOutput: undefined, finished: false };
       this.tools.set(event.id, tool);
-      this.append(assistantMessage([{ type: 'tool_call', toolCallId: id, toolName: name }]));
-      this.publish({ type: 'tool_execution_start', toolCallId: id, toolName: name, args: undefined });
+      this.append(assistantMessage([callBlock]));
+      this.publish({ type: 'tool_execution_start', toolCallId: id, toolName: name, args: input?.value });
     }
     if (tool.finished) {
       return;
+    }
+    if (input && input.json !== tool.inputJson) {
+      tool.inputJson = input.json;
+      tool.callBlock.args = input.value;
+      this.publish({ type: 'tool_execution_start', toolCallId: tool.id, toolName: tool.name, args: input.value });
     }
     for (const diff of event.diff ?? []) {
       tool.diff.set(diff.path, diff);
     }
     const outputDelta = event.output?.startsWith(tool.output) ? event.output.slice(tool.output.length) : '';
     tool.output = event.output ?? tool.output;
+    if (rawOutput !== undefined) {
+      tool.rawOutput = rawOutput.value;
+    }
     if (event.status === 'completed' || event.status === 'failed') {
       this.flushBlocks();
       this.finishTool(tool, event.status === 'failed' ? 'Tool failed.' : undefined);
@@ -194,7 +302,14 @@ export class ExternalTurnTranscript {
 
   private finishTool(tool: ToolCall, error?: string): void {
     tool.finished = true;
-    const result = [error, tool.output, ...Array.from(tool.diff.values(), formatDiff)].filter(Boolean).join('\n\n') || undefined;
+    const displayParts = [tool.output, ...Array.from(tool.diff.values(), formatDiff)].filter(Boolean);
+    if (!displayParts.length && tool.rawOutput !== undefined) {
+      const rawText = formatRawOutput(tool.rawOutput);
+      if (rawText) {
+        displayParts.push(rawText);
+      }
+    }
+    const result = [error, ...displayParts].filter(Boolean).join('\n\n') || undefined;
     const isError = error !== undefined;
     this.publish({ type: 'tool_execution_end', toolCallId: tool.id, result, isError });
     this.append({
