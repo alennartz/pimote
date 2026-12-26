@@ -1,5 +1,6 @@
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gitInitDir } from '../workspace-sources/git-init.js';
 import { codeWorkspaceAgentsMd, MEMORY_STUB, personaAgentsMd } from '../workspace-seeding.js';
 
 /** The maintain-`memory.md` instruction shared by every shipped persona
@@ -47,7 +48,7 @@ export async function seedManagerRoot(managerRoot: string): Promise<void> {
 }
 
 /**
- * Seed a persona workspace with its marker and memory file.
+ * Initialize a persona workspace with Git, its marker, and its memory file.
  *
  * - Creates the workspace under `root` named `name`, then writes `AGENTS.md`
  *   (front matter: `kind: persona`, `name`, `description`; body:
@@ -56,8 +57,8 @@ export async function seedManagerRoot(managerRoot: string): Promise<void> {
  *   text step never skips the files (the front matter is the persona marker,
  *   mandatory; the workspace-scoped editor always has something to open).
  * - Refuses an existing destination (`mkdir` non-recursive, `EEXIST`
- *   propagates) and leaves it untouched. When a write fails after creation,
- *   the workspace is removed again before the error rethrows.
+ *   propagates) and leaves it untouched. If seeding or Git initialization
+ *   fails, the workspace is removed again before the error rethrows.
  * - Returns the created workspace's canonical path. `name` is not validated
  *   here; callers validate with `isValidWorkspaceName`.
  */
@@ -69,6 +70,7 @@ export async function seedPersonaWorkspace(root: string, name: string, descripti
     created = true;
     await writeFile(join(workspacePath, 'AGENTS.md'), personaAgentsMd(name, description, personaText), 'utf8');
     await writeFile(join(workspacePath, 'memory.md'), MEMORY_STUB, 'utf8');
+    await gitInitDir(workspacePath);
     return await realpath(workspacePath);
   } catch (error) {
     if (created) {
