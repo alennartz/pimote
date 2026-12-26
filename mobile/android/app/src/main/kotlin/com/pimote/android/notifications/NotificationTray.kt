@@ -209,7 +209,7 @@ class NotificationTray(
             .setData(Uri.fromParts("dismiss", members.joinToString().encodeUtf8().sha256().hex(), null))
             .putExtra(MEMBERS, members)
         val builder = NotificationCompat.Builder(app, CHANNEL)
-            .setSmallIcon(R.drawable.ic_chat_bubble_outlined)
+            .setSmallIcon(R.drawable.ic_pimote)
             .setContentTitle(card.title)
             .setContentText(card.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(card.body))
