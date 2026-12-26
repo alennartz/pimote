@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { auditHost } from './audit.mjs';
+import { runCutoverPlan } from './cutover-runner.mjs';
+import { inspectService } from './inspect-service.mjs';
 import { encodeSessionDirName, exists, parseCommonArgs } from './lib.mjs';
 import { migrateHostState } from './migrate-host-state.mjs';
 import { migrateTranscripts } from './migrate-transcripts.mjs';
 import { migrateWorkspaces } from './migrate-workspaces.mjs';
+import { detectTarget, stagePortable } from './stage-portable.mjs';
 
 function git(cwd, args) {
   return execFileSync('git', args, {
@@ -426,5 +431,223 @@ test('end-to-end host, workspace, and transcript migration is dry-run safe, comp
     assert.equal(txAgain.fileRewrites.length, 0);
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('inspect-service preserves custom flags, port, and env files for Bun portable apiary.service', async () => {
+  const fixture = await createFixture();
+  try {
+    const unitDir = join(fixture.xdgConfig, 'systemd', 'user');
+    await mkdir(unitDir, { recursive: true });
+    const unitFile = join(unitDir, 'pimote.service');
+    const oldEnvFile = join(fixture.xdgConfig, 'pimote', 'env');
+    await writeFile(
+      unitFile,
+      [
+        '[Unit]',
+        'Description=pimote server (installed package)',
+        '[Service]',
+        'Type=simple',
+        `ExecStart=/usr/bin/node ${join(fixture.xdgData, 'pimote/current/node_modules/@pimote/pimote/bin/pimote.js')} start --port 4123 --loopback`,
+        `Environment=PIMOTE_STATE_DIR=${join(fixture.xdgState, 'pimote')}`,
+        `EnvironmentFile=-${oldEnvFile}`,
+        'Restart=always',
+        'RestartSec=5',
+      ].join('\n') + '\n',
+    );
+
+    const info = await inspectService(
+      parseCommonArgs(baseArgs(fixture, ['--unit-file', unitFile]), {
+        unitFile: { flag: '--unit-file', type: 'string', default: undefined },
+        portableDir: { flag: '--portable-dir', type: 'string', default: undefined },
+      }),
+    );
+
+    assert.deepEqual(info.flags, ['--port', '4123', '--loopback']);
+    assert.equal(info.endpoint.port, 4123);
+    assert.equal(info.endpoint.loopback, true);
+    assert.match(info.generatedUnit, /ExecStart=.*\/apiary\/portable\/apiary --server --port 4123 --loopback/);
+    assert.match(info.generatedUnit, new RegExp(`EnvironmentFile=-${join(fixture.xdgConfig, 'apiary', 'env').replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.match(info.generatedUnit, /Environment=APIARY_STATE_DIR=.*\/apiary/);
+    assert.match(info.generatedUnit, /Restart=always/);
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('stage-portable verifies Ed25519 signature and SHA-256 before extracting Bun portable bundle', async () => {
+  const fixture = await createFixture();
+  try {
+    const target = detectTarget();
+    const archiveName = `apiary-${target}.tar.gz`;
+    const bundleSrc = join(fixture.root, 'bundle-src');
+    await mkdir(bundleSrc, { recursive: true });
+    await writeFile(join(bundleSrc, 'apiary'), '#!/bin/sh\necho apiary-portable\n', { mode: 0o755 });
+    const archivePath = join(fixture.root, archiveName);
+    execFileSync('tar', ['-czf', archivePath, '-C', bundleSrc, 'apiary']);
+
+    const archiveBytes = await readFile(archivePath);
+    const sha256 = createHash('sha256').update(archiveBytes).digest('hex');
+    const { size } = await stat(archivePath);
+
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const pubkeyFile = join(fixture.root, 'pinned.pub');
+    await writeFile(pubkeyFile, publicKey.export({ type: 'spki', format: 'pem' }));
+
+    const manifestBytes = Buffer.from(
+      JSON.stringify({
+        version: '1.0.0',
+        channel: 'latest',
+        portable: { assets: [{ target, name: archiveName, size, sha256 }] },
+      }),
+    );
+    const sigBytes = cryptoSign(null, manifestBytes, privateKey);
+    const releaseJson = join(fixture.root, 'release.json');
+    const releaseSig = join(fixture.root, 'release.json.sig');
+    await writeFile(releaseJson, manifestBytes);
+    await writeFile(releaseSig, sigBytes);
+
+    const staged = await stagePortable(
+      parseCommonArgs(
+        baseArgs(fixture, [
+          '--release-json',
+          releaseJson,
+          '--release-sig',
+          releaseSig,
+          '--archive',
+          archivePath,
+          '--pubkey-file',
+          pubkeyFile,
+          '--apply',
+        ]),
+        {
+          releaseJson: { flag: '--release-json', type: 'string', default: undefined },
+          releaseSig: { flag: '--release-sig', type: 'string', default: undefined },
+          archive: { flag: '--archive', type: 'string', default: undefined },
+          pubkeyFile: { flag: '--pubkey-file', type: 'string', default: undefined },
+          target: { flag: '--target', type: 'string', default: undefined },
+          portableDir: { flag: '--portable-dir', type: 'string', default: undefined },
+        },
+      ),
+    );
+    assert.equal(staged.applied, true);
+    assert.equal(staged.version, '1.0.0');
+    assert.equal(await exists(staged.launcher), true);
+
+    // Tampered manifest must be rejected.
+    await writeFile(releaseJson, Buffer.from(manifestBytes.toString('utf8').replace('1.0.0', '1.0.1')));
+    await assert.rejects(
+      () =>
+        stagePortable(
+          parseCommonArgs(
+            baseArgs(fixture, [
+              '--release-json',
+              releaseJson,
+              '--release-sig',
+              releaseSig,
+              '--archive',
+              archivePath,
+              '--pubkey-file',
+              pubkeyFile,
+            ]),
+            {
+              releaseJson: { flag: '--release-json', type: 'string', default: undefined },
+              releaseSig: { flag: '--release-sig', type: 'string', default: undefined },
+              archive: { flag: '--archive', type: 'string', default: undefined },
+              pubkeyFile: { flag: '--pubkey-file', type: 'string', default: undefined },
+              target: { flag: '--target', type: 'string', default: undefined },
+              portableDir: { flag: '--portable-dir', type: 'string', default: undefined },
+            },
+          ),
+        ),
+      /Ed25519 signature verification failed/,
+    );
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('cutover-runner succeeds against healthy endpoint and automatically rolls back on health failure', async () => {
+  // 1. Happy path with healthy loopback /health server.
+  const okFixture = await createFixture();
+  const server = createServer((req, res) => {
+    if (req.url === '/health') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok' }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const { port } = server.address();
+
+  try {
+    const okOutcome = await runCutoverPlan({
+      portableDir: join(okFixture.xdgData, 'apiary', 'portable'),
+      healthUrl: `http://127.0.0.1:${port}/health`,
+      healthTimeoutSeconds: 5,
+      cleanCaddy: false,
+      commitHubs: false,
+      allTools: false,
+      skipWorkspaces: false,
+      skipSystemd: true,
+      home: okFixture.home,
+      xdgConfigHome: okFixture.xdgConfig,
+      xdgStateHome: okFixture.xdgState,
+      xdgCacheHome: okFixture.xdgCache,
+      xdgDataHome: okFixture.xdgData,
+      agentDir: okFixture.agentDir,
+      roots: [okFixture.reposRoot],
+    });
+    assert.equal(okOutcome.status, 'succeeded');
+    assert.equal(await exists(join(okFixture.xdgState, 'apiary', 'migration-outcome.json')), true);
+    assert.equal(await exists(join(okFixture.hubRepo, '.apiary-hub.json')), true);
+  } finally {
+    server.close();
+    await rm(okFixture.root, { recursive: true, force: true });
+  }
+
+  // 2. Failing health check triggers full automatic rollback back to Pimote.
+  const failFixture = await createFixture();
+  const badServer = createServer((_req, res) => {
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'error' }));
+  });
+  await new Promise((resolveListen) => badServer.listen(0, '127.0.0.1', resolveListen));
+  const badPort = badServer.address().port;
+
+  try {
+    const failOutcome = await runCutoverPlan({
+      portableDir: join(failFixture.xdgData, 'apiary', 'portable'),
+      healthUrl: `http://127.0.0.1:${badPort}/health`,
+      healthTimeoutSeconds: 1,
+      cleanCaddy: false,
+      commitHubs: false,
+      allTools: false,
+      skipWorkspaces: false,
+      skipSystemd: true,
+      home: failFixture.home,
+      xdgConfigHome: failFixture.xdgConfig,
+      xdgStateHome: failFixture.xdgState,
+      xdgCacheHome: failFixture.xdgCache,
+      xdgDataHome: failFixture.xdgData,
+      agentDir: failFixture.agentDir,
+      roots: [failFixture.reposRoot],
+    });
+    assert.equal(failOutcome.status, 'rolled_back');
+    assert.deepEqual(failOutcome.rollbackErrors, []);
+    assert.equal(await exists(join(failFixture.xdgConfig, 'pimote', 'config.json')), true);
+    assert.equal(await exists(join(failFixture.xdgConfig, 'apiary')), false);
+    assert.equal(await exists(join(failFixture.hubRepo, '.pimote-hub.json')), true);
+    assert.equal(await exists(join(failFixture.hubRepo, '.apiary-hub.json')), false);
+    assert.equal(git(failFixture.appRepo, ['rev-parse', `refs/pimote/archived/${failFixture.taskId}/root`]), failFixture.headSha);
+    assert.equal(git(failFixture.appRepo, ['for-each-ref', 'refs/apiary/']), '');
+    const restoredWorktree = join(failFixture.xdgState, 'pimote', 'tasks', 'worktrees', failFixture.taskId);
+    assert.equal(git(restoredWorktree, ['rev-parse', 'HEAD']), failFixture.headSha);
+    assert.equal(await exists(join(failFixture.xdgState, 'pimote', 'migration-outcome.json')), true);
+  } finally {
+    badServer.close();
+    await rm(failFixture.root, { recursive: true, force: true });
   }
 });
