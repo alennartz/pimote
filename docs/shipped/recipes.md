@@ -22,7 +22,7 @@ Seeds `app/AGENTS.md` and runs `git init`. Make an initial commit before startin
 pimote_create_workspace { kind: "persona", name: "ada", parentPath: "/srv/repos", description: "debugging specialist", prompt: "You are Ada." }
 ```
 
-Writes a persona marker and `memory.md` without initializing Git. `description` is required. The optional `prompt` precedes the built-in persona instructions.
+Runs `git init` and writes a persona marker in `AGENTS.md` and a `memory.md` stub. `description` is required. The optional `prompt` precedes the built-in persona instructions.
 
 ## Hub
 

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runWorkspaceGit } from '../git-process.js';
 import { parsePersonaFrontMatter } from '../workspace-model/marker.js';
 import type { WorkspaceInfo } from '../../../shared/dist/index.js';
 import { createManagerExtension } from './extension.js';
@@ -86,7 +87,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
     };
   }
 
-  it('creates the persona with a persona AGENTS.md and a memory.md stub, and returns its canonical path', async () => {
+  it('creates a Git-backed persona with AGENTS.md and memory.md and returns its canonical path', async () => {
     const sandbox = await makeSandbox();
     try {
       const result = await sandbox.run({
@@ -100,6 +101,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
       expect(result.isError ?? false).toBe(false);
       const workspacePath = result.structuredContent.workspacePath as string;
       await expect(realpath(join(sandbox.parentPath, 'ada'))).resolves.toBe(workspacePath);
+      expect((await runWorkspaceGit(workspacePath, ['rev-parse', '--show-toplevel'])).trim()).toBe(workspacePath);
 
       // AGENTS.md front matter carries the persona name and description —
       // parseable by the workspace model's persona marker.
