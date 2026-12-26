@@ -3,7 +3,7 @@ import { getAgentDir, loadProjectContextFiles } from '@earendil-works/pi-coding-
 import type { TaskWorkspace } from '../../shared/dist/index.js';
 import { browserCapability, browserEnv, browserNamespace, browserSessionName } from './browser/runtime.js';
 import { AGENT_BROWSER_SECTION } from './browser/shell.js';
-import { pimoteExternalDocsSection } from './pimote-docs/index.js';
+import { outputGuidance, pimoteDocsSection } from './pimote-docs/index.js';
 import { DEFAULT_DONE_CRITERIA, taskGoalInstruction } from './task-runtime.js';
 
 export interface ExternalHostContextOptions {
@@ -36,7 +36,7 @@ function inheritedTaskInstructions(primary: string): string | undefined {
 }
 
 export async function buildExternalHostContext(sessionId: string, cwd: string, options: ExternalHostContextOptions = {}): Promise<SessionHostContext> {
-  const sections: Array<string> = [formatSection('pimote-docs', pimoteExternalDocsSection())];
+  const sections: Array<string> = [formatSection('output', outputGuidance), formatSection('pimote-docs', pimoteDocsSection())];
   let env: Record<string, string> | undefined;
 
   const browserStatus = await (options.checkBrowserCapability ?? (() => browserCapability()))();

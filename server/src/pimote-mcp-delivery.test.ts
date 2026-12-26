@@ -50,8 +50,8 @@ it('advertises the four delivery tools', async () => {
   const { tools } = await client.listTools();
   expect(tools.map(({ name }) => name)).toEqual(expect.arrayContaining(['pimote_send_file', 'pimote_cancel_file_send', 'pimote_static_host', 'pimote_static_host_remove']));
   const host = tools.find(({ name }) => name === 'pimote_static_host');
-  expect(host?.description).toContain('pimote_docs');
-  expect(host?.description).not.toContain('<pimote-docs>');
+  expect(host?.description).toContain('<pimote-docs>');
+  expect(host?.description).not.toContain('pimote_docs');
   expect(host?.inputSchema.properties).toMatchObject({ color: { enum: expect.arrayContaining(['active', 'success']) } });
 });
 

@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -15,6 +15,7 @@ import { SessionDelivery } from './session-message.js';
 import { serverId } from './federation/config.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
 import { qualifyId } from './federation/identity.js';
+import { pimoteDocsSection } from './pimote-docs/index.js';
 import { createServer } from './server.js';
 
 async function browser(port: number) {
@@ -358,6 +359,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
   const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-http-'));
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   const grants: Array<ExternalMcpServer> = [];
+  const receivedInstructions: Array<string | undefined> = [];
   const openedConversations: Array<string | undefined> = [];
   const exits: Array<(message: string) => void> = [];
   const harness: ExternalHarness = {
@@ -366,6 +368,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     async open(options) {
       const [grant] = options.mcpServers;
       grants.push(grant);
+      receivedInstructions.push(options.instructions);
       openedConversations.push(options.externalId);
       exits.push(options.onExit);
       return {
@@ -421,11 +424,9 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     const disconnected = once(first.socket, 'close');
     first.socket.close();
     await disconnected;
-    const path = 'docs/shipped/sessions.md';
-    const guide = await mcp.callTool({ name: 'pimote_docs', arguments: { path } });
-    expect(guide.content).toContainEqual({ type: 'text', text: await readFile(new URL(`../../${path}`, import.meta.url), 'utf8') });
-    const denied = await mcp.callTool({ name: 'pimote_docs', arguments: { path: 'docs/shipped/../../package.json' } });
-    expect(denied.isError).toBe(true);
+    const { tools } = await mcp.listTools();
+    expect(tools.map(({ name }) => name)).not.toContain('pimote_docs');
+    expect(receivedInstructions[0]).toContain(`<pimote-docs>\n${pimoteDocsSection()}\n</pimote-docs>`);
 
     const second = await browser(port);
     sockets.push(second.socket);

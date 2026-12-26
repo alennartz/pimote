@@ -11,7 +11,7 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 ## Start and reopen a conversation
 
 1. Choose **New session** in a disposable code folder and select **Antigravity** as the harness.
-2. Send `Use pimote_docs to read docs/shipped/folders.md. What is a scan root?` Check that the tool completes and Antigravity answers.
+2. Ask `Read the Pimote workspaces guide. What is a scan root?` Check that Antigravity reads the shipped doc and answers.
 3. Give Antigravity a phrase to remember. Leave the page, reopen the same session from the folder, and ask for the phrase without sending it again. To test a cold reopen, restart Pimote before reopening the record.
 
 Use **Model** and **Thinking** between turns to select choices that Antigravity offers. The next prompt uses those choices in the same conversation. Pimote remembers choices made through the pickers. On reopen, it restores choices that Antigravity still offers and shows the settings that Antigravity confirms.
@@ -24,7 +24,7 @@ Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to compl
 
 Use **Fork from this message** on any assistant reply while idle to branch from that point in the conversation. The original stays open.
 
-During a turn, Antigravity can use `pimote_docs`, `pimote_send_message` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
+During a turn, Antigravity can use `pimote_send_message` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
 
 Use **With next message** to add text or images to the next ordinary prompt without starting a turn. Pimote keeps staged messages across reopen. Harness slash commands run on their own and leave the staged messages waiting.
 
@@ -40,6 +40,6 @@ Archive closes the live runtime and leaves its conversation history intact. If t
 
 ## Limits
 
-The adapter launches Antigravity over ACP v1 with `--dangerously-skip-permissions`. Pimote supplies `pimote_docs` over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
+The adapter launches Antigravity over ACP v1 with `--dangerously-skip-permissions`. Pimote supplies its MCP tools over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
 
 Antigravity runs with the service account's local permissions without tool approval prompts. Isolation belongs to the host environment. Interactive questions from Antigravity appear directly in the session dialog. This adapter does not offer Pi extension UI, voice, or child controls. Incoming session messages steer the active turn while a turn runs.

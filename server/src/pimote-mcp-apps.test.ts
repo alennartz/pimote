@@ -62,8 +62,7 @@ const it = test.extend('apps', async ({ onTestFinished }): Promise<AppFixture> =
     service,
     gateway,
     async connect(overrides) {
-      const server = new McpServer({ name: 'pimote', version: '1' });
-      server.registerTool('pimote_docs', {}, () => ({ content: [] }));
+      const server = new McpServer({ name: 'pimote', version: '1' }, { capabilities: { tools: {} } });
       registerAppTools(server, {
         getService: () => service,
         sessionId: 'external-session',
@@ -99,7 +98,7 @@ it('lists the three Apps tools only when the gateway is configured', async ({ ap
   expect(await discover(await apps.connect())).toEqual([]);
 });
 
-it('publishes the Pi App contracts with the MCP guide lookup', async ({ apps }) => {
+it('publishes the Pi App contracts with their prompt guidelines', async ({ apps }) => {
   const piTools: Array<ToolDefinition> = [];
   const pi = { registerTool: (tool: ToolDefinition) => piTools.push(tool) } as unknown as ExtensionAPI;
   await createAppsExtension({ service: apps.service })(pi);
@@ -112,8 +111,8 @@ it('publishes the Pi App contracts with the MCP guide lookup', async ({ apps }) 
     expect(tool?.annotations).toEqual(definition.annotations);
   }
   const register = tools.find(({ name }) => name === 'pimote_app_register');
-  expect(register?.description).toContain('pimote_docs');
-  expect(register?.description).not.toContain('<pimote-docs>');
+  expect(register?.description).toContain('<pimote-docs>');
+  expect(register?.description).not.toContain('pimote_docs');
 });
 
 it('uses the shared catalog and returns the app with trusted session attribution', async ({ apps }) => {

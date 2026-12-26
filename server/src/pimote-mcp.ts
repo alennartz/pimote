@@ -1,10 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { ExternalMcpServer } from '@pimote/sdk/pimote';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { z } from 'zod';
 import type { PimoteEvent, TaskWorkspace } from '../../shared/dist/index.js';
 import type { AppService } from './apps/service.js';
 import type { DeliveryScope, DeliveryServices } from './pimote-delivery-session.js';
@@ -17,35 +15,7 @@ import { DEFAULT_DONE_CRITERIA, goalVersion, parseSessionDoneParams, sessionDone
 import { jsonToolResult } from './tool-result.js';
 import { registerAppTools } from './pimote-mcp-apps.js';
 import { registerDeliveryTools } from './pimote-mcp-delivery.js';
-import { PIMOTE_DOC_FILES } from './pimote-docs/index.js';
 import { getVersion } from './version.js';
-
-const packageRoot = new URL('../../', import.meta.url);
-
-function createTools(version: string): McpServer {
-  const server = new McpServer({ name: 'pimote', version });
-  server.registerTool(
-    'pimote_docs',
-    {
-      description: 'List Pimote guides or pass a path to read one. For diagrams, charts and interactive answers in chat, read docs/shipped/markdown.md.',
-      inputSchema: z.strictObject({ path: z.string().optional() }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    },
-    async ({ path }) => {
-      if (path === undefined) {
-        const index = PIMOTE_DOC_FILES.map((file) => `${file.path}: ${file.purpose}`).join('\n');
-        return { content: [{ type: 'text', text: index }] };
-      }
-      const guide = PIMOTE_DOC_FILES.find((file) => file.path === path);
-      if (!guide) {
-        return { isError: true, content: [{ type: 'text', text: 'Unknown guide. Call pimote_docs without a path to list shipped guides.' }] };
-      }
-      const text = await readFile(new URL(guide.path, packageRoot), 'utf8');
-      return { content: [{ type: 'text', text }] };
-    },
-  );
-  return server;
-}
 
 export interface PimoteMcpBinding {
   server: ExternalMcpServer;
@@ -106,7 +76,7 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         res.writeHead(405, { Allow: 'POST' }).end();
         return;
       }
-      const tools = createTools(version);
+      const tools = new McpServer({ name: 'pimote', version }, { capabilities: { tools: {} } });
       const { sendMessage, askManager } = options;
       if (sendMessage) {
         registerMcpTool(tools, sessionMessageTool, async ({ sessionId, message }, { signal }) => {
