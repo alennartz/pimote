@@ -28,7 +28,7 @@ const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
  *  model's leaf rule decides between a retry and a different shape. */
 const NESTING_HINT =
   'Included workspaces (code or persona) are leaves — nested directories inside them stay undiscovered. ' +
-  'Hub members join by canonical path (kind "hub"/"team") as symlinks or nested worktrees, never nested inline.';
+  'Hub members join by canonical path (kind "hub"/"team") as symlinks, never nested inline.';
 
 /** Collapse whitespace and truncate to `maxLength` with an ellipsis. */
 function excerpt(text: string, maxLength = FIRST_MESSAGE_EXCERPT_LENGTH): string {
@@ -619,7 +619,7 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
       description:
         'Creates the selected workspace kind, returning canonical workspacePath, invalidating discovery, and broadcasting the change. ' +
         'It seeds AGENTS.md, initializes repositories and hubs with git, and adds memory.md for persona kinds. ' +
-        'Hub kinds add members as symlinks or, with memberRepresentation "worktree", as nested detached worktrees, leaving member directories unchanged.',
+        'Hubs and teams link to their members with symlinks, so edits change the original workspaces.',
       parameters: toolObject({
         kind: oneOf(['repository', 'persona', 'hub', 'team'], { description: 'Workspace shape to create.' }),
         name: str({ minLength: 1, description: 'New workspace basename: one nonempty segment other than "." or "..", with no existing destination.' }),
@@ -632,11 +632,6 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
             description: 'Canonical paths of known members for hubs or teams, required and nonempty, with unique basenames and no containment with the hub.',
           }),
         ),
-        memberRepresentation: opt(
-          oneOf(['symlink', 'worktree'], {
-            description: 'Hub or team repository layout: symlinks (default) or nested detached worktrees created at source HEAD. Persona members always use symlinks.',
-          }),
-        ),
         description: opt(str({ description: 'Persona-only nonblank description written to AGENTS.md front matter, required for both persona kinds.' })),
         prompt: opt(
           str({
@@ -645,7 +640,6 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
         ),
         body: opt(str({ description: 'Code-only AGENTS.md text, default empty, with a stub written even when omitted or blank.' })),
       }),
-      prepareArguments: omitBlank('memberRepresentation'),
       outputSchema: WorkspacePathResultSchema,
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
@@ -715,9 +709,6 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
             root: parent.parentPath,
             memberPaths: memberPaths ?? [],
           };
-          if (params.memberRepresentation !== undefined) {
-            createRequest.memberRepresentation = params.memberRepresentation;
-          }
           if (kind === 'team') {
             createRequest.description = description ?? '';
             createRequest.personaText = params.prompt ?? '';

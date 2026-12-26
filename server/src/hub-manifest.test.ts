@@ -6,6 +6,7 @@ import { WorkspaceRegistry } from './workspace-registry.js';
 import { RepoIndex } from './repo-index.js';
 import { runWorkspaceGit } from './git-process.js';
 import { readHubMembers } from './hub-manifest.js';
+import { seedLegacyWorktreeHub } from '../test-utils/legacy-worktree-hub.js';
 
 const manifest = '.pimote-hub.json';
 const generated = ['.gitignore', manifest, 'AGENTS.md'];
@@ -166,8 +167,8 @@ describe('primary hub history', () => {
   });
 
   it('will not disband a legacy hub while another checkout depends on its Git repository', async () => {
-    const { path: hub } = await registry.createHub({ root, name: 'legacy', memberRepresentation: 'worktree', memberPaths: [api] });
-    await git(hub, 'commit', '--allow-empty', '-m', 'init');
+    const hub = join(root, 'legacy');
+    await seedLegacyWorktreeHub(hub, [api]);
     const dependent = join(temp, 'dependent');
     await git(hub, 'worktree', 'add', '--detach', dependent, 'HEAD');
     await expect(registry.disbandHub(hub)).rejects.toThrow(/worktree|checkout/i);
@@ -204,7 +205,8 @@ describe('task hub membership', () => {
     expect(await git(hub, 'status', '--porcelain')).toBe(before);
     expect(await git(checkout, 'status', '--porcelain')).toBe('');
     expect(await readHubMembers(api, api)).toBeUndefined();
-    const { path: old } = await registry.createHub({ root, name: 'old', memberRepresentation: 'worktree', memberPaths: [api] });
+    const old = join(root, 'old');
+    await seedLegacyWorktreeHub(old, [api]);
     await expect(readHubMembers(old, old)).rejects.toThrow(/worktree/i);
     await rm(join(old, manifest));
     await expect(readHubMembers(old, old)).rejects.toThrow(/worktree/i);

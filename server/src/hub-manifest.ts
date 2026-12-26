@@ -87,10 +87,6 @@ export async function hasWorktreeMarker(path: string): Promise<boolean> {
   return (await readHubMarker(path)) === 'worktree';
 }
 
-export async function writeWorktreeMarker(path: string): Promise<void> {
-  await writeFile(join(path, HUB_MARKER_FILE), `${WORKTREE_MARKER}\n`, { flag: 'wx' });
-}
-
 /** Literal root-anchored pattern for both links and directories. */
 export function memberIgnoreLine(name: string): string {
   const escaped = name.replaceAll(/([\\*?[\]!#])/g, String.raw`\$1`).replace(/ +$/, (run) => run.replaceAll(' ', String.raw`\ `));

@@ -958,9 +958,6 @@ export class WsHandler {
             root: await repoIndex.resolveWorkspaceParent(command.root),
             memberPaths: command.memberPaths,
           };
-          if (command.memberRepresentation !== undefined) {
-            hubInput.memberRepresentation = command.memberRepresentation;
-          }
           if (command.body !== undefined) {
             hubInput.body = command.body;
           }

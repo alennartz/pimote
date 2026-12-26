@@ -11,14 +11,12 @@ import { RepoIndex } from './repo-index.js';
 import { scanWorkspaceModel } from './workspace-model/index.js';
 import type { WorkspaceModelPort } from './manager/types.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
-import type { HubWorktreePort, WorktreeRecognition, WorktreeRemovalCheck } from './hub-worktrees.js';
+import type { HubWorktreePort } from './hub-worktrees.js';
+import { seedLegacyWorktreeHub } from '../test-utils/legacy-worktree-hub.js';
 import { HubActivity } from './hub-activity.js';
-import { hubAgentsMarkdown, seededMemberLine } from './hub-agents-md.js';
+import { seededMemberLine } from './hub-agents-md.js';
 
 const execFileAsync = promisify(execFile);
-
-// The worktree-hub mode marker this topic owns.
-const MARKER_FILE = '.pimote-hub.json';
 
 let tempDir: string;
 let storeDir: string;
@@ -83,20 +81,10 @@ async function gitWorktreeList(cwd: string): Promise<Array<string>> {
     .map((line) => line.slice('worktree '.length).trim());
 }
 
-/** A hand-built worktree hub on disk: the mode marker plus a nested detached
- *  worktree for repo-a. This is the shape the implementation must produce. */
-async function makeWorktreeHub(name = 'platform'): Promise<{ hubPath: string; worktreePath: string }> {
+async function makeWorktreeHub(name = 'platform', repos = [repoA]): Promise<{ hubPath: string; worktreePath: string }> {
   const hubPath = join(rootDir, name);
-  await mkdir(hubPath, { recursive: true });
-  const gitArgs = ['-c', 'init.defaultBranch=main', '-c', 'user.name=t', '-c', 'user.email=t@t'];
-  await execFileAsync('git', [...gitArgs, 'init'], { cwd: hubPath });
-  await execFileAsync('git', [...gitArgs, 'commit', '--allow-empty', '-m', 'init'], { cwd: hubPath });
-  await writeFile(join(hubPath, MARKER_FILE), JSON.stringify({ memberRepresentation: 'worktree' }), 'utf8');
-  await writeFile(join(hubPath, 'AGENTS.md'), hubAgentsMarkdown({ name, members: [{ name: 'repo-a', nature: 'code' }], representation: 'worktree' }), 'utf8');
-  await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n', 'utf8');
-  await new HubWorktrees(defaultWorktreeGitRunner).stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], true);
-  const worktreePath = await addNestedWorktree(hubPath, repoA, 'repo-a');
-  return { hubPath, worktreePath };
+  await seedLegacyWorktreeHub(hubPath, repos);
+  return { hubPath, worktreePath: join(hubPath, 'repo-a') };
 }
 
 /** A hand-built symlink hub on disk: symlinks only, no mode marker. */
@@ -129,171 +117,66 @@ describe('WorkspaceRegistry history membership — worktree mode', () => {
   });
 });
 
-describe('WorkspaceRegistry.createHub — worktree mode', () => {
-  it('preserves a selected linked-worktree source identity', async () => {
+describe('WorkspaceRegistry — hub layouts', () => {
+  it.each(['hub', 'team'])('shares both code and persona members in a new %s', async (kind) => {
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
+    const { path } = await registry.createHub({
+      name: 'platform',
+      root: rootDir,
+      memberPaths: [repoA, persona],
+      personaText: kind === 'team' ? 'Team lead' : undefined,
+    });
+
+    expect((await findRow(registry, path))?.hub).toEqual({ representation: 'symlink' });
+    expect(await readlink(join(path, 'repo-a'))).toBe(repoA);
+    expect(await readlink(join(path, 'ada'))).toBe(persona);
+    await expect(registry.disbandHub(path)).rejects.toThrow(/Not a worktree hub/);
+  });
+
+  it('resolves a legacy checkout to the selected linked source', async () => {
     const linkedSource = join(rootDir, 'linked-source');
     await execFileAsync('git', ['worktree', 'add', linkedSource], { cwd: repoA });
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-
-    const created = await registry.createHub({ name: 'platform-linked', root: rootDir, memberPaths: [linkedSource], memberRepresentation: 'worktree' });
-    const row = await findRow(registry, created.path);
+    const hubPath = join(rootDir, 'platform-linked');
+    await seedLegacyWorktreeHub(hubPath, [linkedSource]);
+    const row = await findRow(registry, hubPath);
 
     expect(row?.members?.find((member) => member.name === 'linked-source')?.path).toBe(linkedSource);
-    expect(row?.repos?.find((repo) => repo.worktreePath === join(created.path, 'linked-source'))?.path).toBe(linkedSource);
+    expect(row?.repos?.find((repo) => repo.worktreePath === join(hubPath, 'linked-source'))?.path).toBe(linkedSource);
   });
 
-  it('allows a second hub from the same canonical repository', async () => {
+  it('distinguishes two legacy hubs sharing the same source repository', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    await registry.createHub({ name: 'first', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-    const second = await registry.createHub({ name: 'second', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
+    await makeWorktreeHub('first');
+    const { hubPath, worktreePath } = await makeWorktreeHub('second');
 
-    const row = await findRow(registry, second.path);
-    expect(row?.members?.find((member) => member.path === repoA)?.worktreePath).toBe(join(second.path, 'repo-a'));
+    const row = await findRow(registry, hubPath);
+    expect(row?.members?.find((member) => member.path === repoA)?.worktreePath).toBe(worktreePath);
   });
 
-  it('rejects equal-basename linked sources before publishing an ambiguous hub', async () => {
-    const linkedSource = join(secondRoot, 'repo-a');
-    await execFileAsync('git', ['worktree', 'add', linkedSource], { cwd: repoA });
+  it('reports the legacy hub layout and member checkouts', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
+    const hubPath = join(rootDir, 'platform');
+    await seedLegacyWorktreeHub(hubPath, [repoA], [persona]);
 
-    await expect(registry.createHub({ name: 'ambiguous', root: rootDir, memberPaths: [linkedSource], memberRepresentation: 'worktree' })).rejects.toThrow(/ambiguous/i);
-
-    expect(existsSync(join(rootDir, 'ambiguous'))).toBe(false);
-    expect(await gitWorktreeList(repoA)).not.toContain(join(rootDir, 'ambiguous', 'repo-a'));
-  });
-
-  it('materializes code members as detached worktrees and persona members as symlinks', async () => {
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA, persona], memberRepresentation: 'worktree' });
-
-    const hubPath = created.path;
-    const marker = JSON.parse(await readFile(join(hubPath, MARKER_FILE), 'utf8')) as { memberRepresentation: string };
-    expect(marker).toEqual({ memberRepresentation: 'worktree' });
-    // The code member is a real nested checkout, not a symlink.
-    const codeChild = join(hubPath, 'repo-a');
-    expect((await lstat(codeChild)).isSymbolicLink()).toBe(false);
-    expect((await lstat(join(codeChild, '.git'))).isDirectory()).toBe(false);
-    expect(await gitWorktreeList(repoA)).toContain(codeChild);
-    // The persona member remains a symlink.
-    const personaChild = join(hubPath, 'ada');
-    expect((await lstat(personaChild)).isSymbolicLink()).toBe(true);
-    expect(await readlink(personaChild)).toBe(persona);
-  });
-
-  it('reports the worktree hub fact and per-member representation on the row', async () => {
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA, persona], memberRepresentation: 'worktree' });
-
-    const row = await findRow(registry, created.path);
+    const row = await findRow(registry, hubPath);
     expect(row?.hub).toEqual({ representation: 'worktree' });
-    const codeMember = row?.members?.find((member) => member.path === repoA);
-    expect(codeMember?.representation).toBe('worktree');
-    expect(codeMember?.worktreePath).toBe(join(created.path, 'repo-a'));
-    const personaMember = row?.members?.find((member) => member.path === persona);
-    expect(personaMember?.representation).toBe('symlink');
-  });
-
-  it('enriches code member repos with the nested checkout path', async () => {
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-
-    const row = await findRow(registry, created.path);
-    const repoRow = row?.repos?.find((repo) => repo.path === repoA);
-    expect(repoRow?.worktreePath).toBe(join(created.path, 'repo-a'));
-  });
-
-  it('starts at the source HEAD without changing its uncommitted files', async () => {
-    await writeFile(join(repoA, 'tracked.txt'), 'source changes\n', 'utf8');
-    await writeFile(join(repoA, 'untracked.txt'), 'source only\n', 'utf8');
-    const before = await execFileAsync('git', ['status', '--porcelain'], { cwd: repoA });
-    const sourceHead = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoA });
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-
-    const child = join(created.path, 'repo-a');
-    const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: child });
-    const branch = await execFileAsync('git', ['branch', '--show-current'], { cwd: child });
-    const after = await execFileAsync('git', ['status', '--porcelain'], { cwd: repoA });
-    expect(head.stdout.trim()).toBe(sourceHead.stdout.trim());
-    expect(branch.stdout.trim()).toBe('');
-    expect(after.stdout).toBe(before.stdout);
-    expect(await readFile(join(repoA, 'tracked.txt'), 'utf8')).toBe('source changes\n');
-    expect(await readFile(join(repoA, 'untracked.txt'), 'utf8')).toBe('source only\n');
-  });
-
-  it('ignores the marker and member children in the hub repository', async () => {
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA, persona], memberRepresentation: 'worktree' });
-
-    const ignored = await execFileAsync('git', ['check-ignore', '.pimote-hub.json', 'repo-a', 'ada'], { cwd: created.path });
-
-    expect(ignored.stdout.split('\n')).toEqual(expect.arrayContaining(['.pimote-hub.json', 'repo-a', 'ada']));
+    expect(row?.members).toContainEqual(expect.objectContaining({ path: repoA, representation: 'worktree', worktreePath: join(hubPath, 'repo-a') }));
+    expect(row?.members).toContainEqual(expect.objectContaining({ path: persona, representation: 'symlink' }));
+    expect(row?.repos).toContainEqual(expect.objectContaining({ path: repoA, worktreePath: join(hubPath, 'repo-a') }));
   });
 
   it('uses checkout status on the hub row while retaining canonical repo identity', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-    const child = join(created.path, 'repo-a');
+    const { hubPath, worktreePath: child } = await makeWorktreeHub();
     await execFileAsync('git', ['switch', '-c', 'feature'], { cwd: child });
     await writeFile(join(child, 'scratch.txt'), 'wip\n', 'utf8');
 
-    const row = await findRow(registry, created.path);
+    const row = await findRow(registry, hubPath);
     expect(row).toBeDefined();
     await registry.enrichRows([row!]);
     const repo = row?.repos?.find((entry) => entry.path === repoA);
     expect(repo).toMatchObject({ path: repoA, worktreePath: child, branch: 'feature', dirty: true });
-  });
-
-  it('reports the symlink hub fact on symlink-mode rows', async () => {
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-
-    const created = await registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA] });
-
-    const row = await findRow(registry, created.path);
-    expect(row?.hub).toEqual({ representation: 'symlink' });
-    expect((await lstat(join(created.path, 'repo-a'))).isSymbolicLink()).toBe(true);
-    expect(JSON.parse(await readFile(join(created.path, MARKER_FILE), 'utf8')).members).toEqual([{ name: 'repo-a', source: '../repo-a' }]);
-    await expect(registry.disbandHub(created.path)).rejects.toThrow(/Not a worktree hub/);
-  });
-
-  it('rolls back created worktrees and removes the hub when materialization fails', async () => {
-    const worktreesPresentBeforeRemoval: Array<string> = [];
-    const worktreePort: HubWorktreePort = {
-      async recognize(): Promise<WorktreeRecognition | null> {
-        return null;
-      },
-      async createDetached(input: { sourcePath: string; worktreePath: string }): Promise<void> {
-        if (input.sourcePath === repoB) {
-          throw new Error('worktree add failed');
-        }
-        await execFileAsync('git', ['worktree', 'add', '--detach', input.worktreePath, 'HEAD'], { cwd: input.sourcePath });
-      },
-      async validateRemoval(): Promise<WorktreeRemovalCheck> {
-        return { dirty: false, detached: true, headReachableFromBranchRef: true };
-      },
-      async remove(input: { sourcePath: string; worktreePath: string }): Promise<void> {
-        if (existsSync(input.worktreePath)) {
-          worktreesPresentBeforeRemoval.push(input.worktreePath);
-        }
-        await execFileAsync('git', ['worktree', 'remove', input.worktreePath], { cwd: input.sourcePath });
-      },
-      async stageGenerated(): Promise<void> {},
-      async isDirty(): Promise<boolean> {
-        return false;
-      },
-      async pruneStale(): Promise<void> {},
-    };
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), worktreePort);
-
-    await expect(registry.createHub({ name: 'platform', root: rootDir, memberPaths: [repoA, repoB], memberRepresentation: 'worktree' })).rejects.toThrow('worktree add failed');
-
-    expect(worktreesPresentBeforeRemoval).toContain(join(rootDir, 'platform', 'repo-a'));
-    expect(await gitWorktreeList(repoA)).not.toContain(join(rootDir, 'platform', 'repo-a'));
-    expect(existsSync(join(rootDir, 'platform'))).toBe(false);
   });
 });
 
@@ -301,32 +184,44 @@ describe('WorkspaceRegistry.addMember — worktree hubs', () => {
   it('rejects a selected source identity excluded as another hub child', async () => {
     const source = await makeWorktreeHub('source-hub');
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const target = await registry.createHub({ name: 'target-hub', root: rootDir, memberPaths: [], memberRepresentation: 'worktree' });
+    const target = join(rootDir, 'target-hub');
+    await seedLegacyWorktreeHub(target, []);
 
-    await expect(registry.addMember(target.path, source.worktreePath)).rejects.toThrow(/unknown or excluded/i);
-    expect(await gitWorktreeList(repoA)).not.toContain(join(target.path, 'repo-a'));
+    await expect(registry.addMember(target, source.worktreePath)).rejects.toThrow(/unknown or excluded/i);
+    expect(await gitWorktreeList(repoA)).not.toContain(join(target, 'repo-a'));
   });
 
   it('rejects equal-basename linked sources before creating an ambiguous checkout', async () => {
     const linkedSource = join(secondRoot, 'repo-a');
     await execFileAsync('git', ['worktree', 'add', linkedSource], { cwd: repoA });
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'empty', root: rootDir, memberPaths: [], memberRepresentation: 'worktree' });
+    const hubPath = join(rootDir, 'empty');
+    await seedLegacyWorktreeHub(hubPath, []);
 
-    await expect(registry.addMember(created.path, linkedSource)).rejects.toThrow(/ambiguous/i);
+    await expect(registry.addMember(hubPath, linkedSource)).rejects.toThrow(/ambiguous/i);
 
-    expect(await gitWorktreeList(repoA)).not.toContain(join(created.path, 'repo-a'));
+    expect(await gitWorktreeList(repoA)).not.toContain(join(hubPath, 'repo-a'));
   });
 
-  it('materializes a code member as a detached worktree in a worktree hub', async () => {
+  it('adds a detached worktree at the source HEAD without changing its uncommitted files', async () => {
+    await writeFile(join(repoB, 'tracked.txt'), 'source changes\n', 'utf8');
+    await writeFile(join(repoB, 'untracked.txt'), 'source only\n', 'utf8');
+    const before = await execFileAsync('git', ['status', '--porcelain'], { cwd: repoB });
+    const sourceHead = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoB });
     const { hubPath } = await makeWorktreeHub();
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
 
     await registry.addMember(hubPath, repoB);
 
     const child = join(hubPath, 'repo-b');
-    expect((await lstat(child)).isSymbolicLink()).toBe(false);
-    expect((await lstat(join(child, '.git'))).isDirectory()).toBe(false);
+    const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: child });
+    const branch = await execFileAsync('git', ['branch', '--show-current'], { cwd: child });
+    const after = await execFileAsync('git', ['status', '--porcelain'], { cwd: repoB });
+    expect(head.stdout.trim()).toBe(sourceHead.stdout.trim());
+    expect(branch.stdout.trim()).toBe('');
+    expect(after.stdout).toBe(before.stdout);
+    expect(await readFile(join(repoB, 'tracked.txt'), 'utf8')).toBe('source changes\n');
+    expect(await readFile(join(repoB, 'untracked.txt'), 'utf8')).toBe('source only\n');
     expect(await gitWorktreeList(repoB)).toContain(child);
     const row = await findRow(registry, hubPath);
     const member = row?.members?.find((entry) => entry.path === repoB);
@@ -511,18 +406,11 @@ describe('WorkspaceRegistry.disbandHub', () => {
   it.each(['a missing opening marker', 'a missing closing marker', 'a member line outside the block', 'a partial member line'] as const)(
     'rejects generated instructions with %s',
     async (problem) => {
-      const { hubPath, worktreePath } = await makeWorktreeHub();
-      const secondWorktree = await addNestedWorktree(hubPath, repoB, 'repo-b');
+      const { hubPath, worktreePath } = await makeWorktreeHub('platform', [repoA, repoB]);
+      const secondWorktree = join(hubPath, 'repo-b');
       const agentsPath = join(hubPath, 'AGENTS.md');
       const line = seededMemberLine('repo-b', 'code');
-      const content = hubAgentsMarkdown({
-        name: 'platform',
-        members: [
-          { name: 'repo-a', nature: 'code' },
-          { name: 'repo-b', nature: 'code' },
-        ],
-        representation: 'worktree',
-      });
+      const content = await readFile(agentsPath, 'utf8');
       const edited = {
         'a missing opening marker': content.replace('<!-- pimote:members (managed block) -->', ''),
         'a missing closing marker': content.replace('<!-- /pimote:members -->', ''),
@@ -530,7 +418,6 @@ describe('WorkspaceRegistry.disbandHub', () => {
         'a partial member line': content.replace(line, `quoted ${line}`),
       }[problem];
       await writeFile(agentsPath, edited, 'utf8');
-      await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n/repo-b\n', 'utf8');
       await new HubWorktrees(defaultWorktreeGitRunner).stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], true);
       const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
 
@@ -544,43 +431,44 @@ describe('WorkspaceRegistry.disbandHub', () => {
 
   it('rejects edited generated instructions even when Git ignores the file', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'ignored', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-    await writeFile(join(created.path, 'AGENTS.md'), `${await readFile(join(created.path, 'AGENTS.md'), 'utf8')}\nIgnored prose\n`, 'utf8');
-    await writeFile(join(created.path, '.git', 'info', 'exclude'), 'AGENTS.md\n', 'utf8');
+    const { hubPath } = await makeWorktreeHub('ignored');
+    await writeFile(join(hubPath, 'AGENTS.md'), `${await readFile(join(hubPath, 'AGENTS.md'), 'utf8')}\nIgnored prose\n`, 'utf8');
+    await writeFile(join(hubPath, '.git', 'info', 'exclude'), 'AGENTS.md\n', 'utf8');
 
-    await expect(registry.disbandHub(created.path)).rejects.toThrow(/hub repository has uncommitted changes|generated hub instructions/i);
-    expect(existsSync(created.path)).toBe(true);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/hub repository has uncommitted changes|generated hub instructions/i);
+    expect(existsSync(hubPath)).toBe(true);
   });
 
   it('updates a worktree baseline after removing a persona without absorbing prose', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'persona-removal', root: rootDir, memberPaths: [repoA, persona], memberRepresentation: 'worktree' });
-    await writeFile(join(created.path, 'AGENTS.md'), `${await readFile(join(created.path, 'AGENTS.md'), 'utf8')}\nUser prose\n`, 'utf8');
+    const hubPath = join(rootDir, 'persona-removal');
+    await seedLegacyWorktreeHub(hubPath, [repoA], [persona]);
+    await writeFile(join(hubPath, 'AGENTS.md'), `${await readFile(join(hubPath, 'AGENTS.md'), 'utf8')}\nUser prose\n`, 'utf8');
 
-    await registry.removeMember(created.path, persona);
+    await registry.removeMember(hubPath, persona);
 
-    await expect(registry.disbandHub(created.path)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
-    expect(existsSync(created.path)).toBe(true);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
+    expect(existsSync(hubPath)).toBe(true);
   });
 
   it('does not rebaseline user prose when adding a worktree member', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'created', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-    await writeFile(join(created.path, 'AGENTS.md'), `${await readFile(join(created.path, 'AGENTS.md'), 'utf8')}\nUser prose\n`, 'utf8');
+    const { hubPath } = await makeWorktreeHub('created');
+    await writeFile(join(hubPath, 'AGENTS.md'), `${await readFile(join(hubPath, 'AGENTS.md'), 'utf8')}\nUser prose\n`, 'utf8');
 
-    await registry.addMember(created.path, repoB);
+    await registry.addMember(hubPath, repoB);
 
-    await expect(registry.disbandHub(created.path)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
-    expect(existsSync(created.path)).toBe(true);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
+    expect(existsSync(hubPath)).toBe(true);
   });
 
-  it('rejects edits to generated files from registry creation', async () => {
+  it('rejects edits to generated files in a legacy hub', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const created = await registry.createHub({ name: 'created', root: rootDir, memberPaths: [repoA], memberRepresentation: 'worktree' });
-    await writeFile(join(created.path, 'AGENTS.md'), '# changed by user\n', 'utf8');
+    const { hubPath } = await makeWorktreeHub('created');
+    await writeFile(join(hubPath, 'AGENTS.md'), '# changed by user\n', 'utf8');
 
-    await expect(registry.disbandHub(created.path)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
-    expect(existsSync(created.path)).toBe(true);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
+    expect(existsSync(hubPath)).toBe(true);
   });
 
   it('rejects tracked edits to generated hub files', async () => {
@@ -654,22 +542,8 @@ describe('WorkspaceRegistry.disbandHub', () => {
   });
 
   it('validates every worktree before removing any', async () => {
-    const { hubPath, worktreePath } = await makeWorktreeHub();
-    const second = await addNestedWorktree(hubPath, repoB, 'repo-b');
-    await writeFile(
-      join(hubPath, 'AGENTS.md'),
-      hubAgentsMarkdown({
-        name: 'platform',
-        members: [
-          { name: 'repo-a', nature: 'code' },
-          { name: 'repo-b', nature: 'code' },
-        ],
-        representation: 'worktree',
-      }),
-      'utf8',
-    );
-    await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n/repo-b\n', 'utf8');
-    await new HubWorktrees(defaultWorktreeGitRunner).stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], false, true);
+    const { hubPath, worktreePath } = await makeWorktreeHub('platform', [repoA, repoB]);
+    const second = join(hubPath, 'repo-b');
     await writeFile(join(second, 'scratch.txt'), 'wip\n', 'utf8');
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
 
@@ -694,22 +568,8 @@ describe('WorkspaceRegistry.disbandHub', () => {
   });
 
   it('leaves the hub and remaining checkout discoverable after a removal failure, so retry succeeds', async () => {
-    const { hubPath, worktreePath } = await makeWorktreeHub();
-    const second = await addNestedWorktree(hubPath, repoB, 'repo-b');
-    await writeFile(
-      join(hubPath, 'AGENTS.md'),
-      hubAgentsMarkdown({
-        name: 'platform',
-        members: [
-          { name: 'repo-a', nature: 'code' },
-          { name: 'repo-b', nature: 'code' },
-        ],
-        representation: 'worktree',
-      }),
-      'utf8',
-    );
-    await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n/repo-b\n', 'utf8');
-    await new HubWorktrees(defaultWorktreeGitRunner).stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], false, true);
+    const { hubPath, worktreePath } = await makeWorktreeHub('platform', [repoA, repoB]);
+    const second = join(hubPath, 'repo-b');
     const sources = new Map([
       [worktreePath, repoA],
       [second, repoB],

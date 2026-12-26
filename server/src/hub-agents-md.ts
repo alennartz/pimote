@@ -1,6 +1,5 @@
 import { codeWorkspaceAgentsMd, personaAgentsMd } from './workspace-seeding.js';
 import type { WorkspaceNature } from './workspace-model/index.js';
-import type { HubMemberRepresentation } from '../../shared/dist/index.js';
 
 /**
  * The hub AGENTS.md managed-content mutator.
@@ -128,21 +127,16 @@ export function removeMemberLine(markdown: string, line: string): string {
  * optional persona text — both from the shared seed renderers, so the workspace
  * and hub paths cannot drift. Both then declare the members managed block,
  * seeded via `injectMemberLine` so creation and later removal use the same
- * byte strings. The intro describes the selected member representation;
- * source-listed hubs keep their `agentsMarkdown`.
+ * byte strings. Source-listed hubs keep their `agentsMarkdown`.
  */
 export function hubAgentsMarkdown(input: {
   name: string;
   members: Array<{ name: string; nature: 'code' | 'persona' }>;
-  representation?: HubMemberRepresentation;
   body?: string;
   persona?: { description: string; personaText: string };
 }): string {
   const head = input.persona ? personaAgentsMd(input.name, input.persona.description, input.persona.personaText) : codeWorkspaceAgentsMd(input.name, input.body ?? '');
-  const intro =
-    input.representation === 'worktree'
-      ? 'A hub is a workspace composed of its members. Code members are nested detached Git worktrees; persona members are symlinks:'
-      : 'A hub is a workspace composed of shortcuts to its members:';
+  const intro = 'A hub is a workspace composed of shortcuts to its members:';
   const seeded = `${head}\n${intro}\n\n${OPEN}\n${CLOSE}\n`;
   return input.members.reduce((markdown, member) => injectMemberLine(markdown, seededMemberLine(member.name, member.nature)), seeded);
 }

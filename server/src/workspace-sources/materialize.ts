@@ -4,14 +4,14 @@ import type { HubSourceEntry } from '@pimote/sdk/workspaces';
 import { checkHubMemberName, commitInitialHub, HUB_MARKER_FILE, memberIgnoreLine } from '../hub-manifest.js';
 import { gitInitDir } from './git-init.js';
 
-export { hasWorktreeMarker, HUB_MARKER_FILE, memberIgnoreLine, writeWorktreeMarker } from '../hub-manifest.js';
+export { hasWorktreeMarker, HUB_MARKER_FILE, memberIgnoreLine } from '../hub-manifest.js';
 
 /** Exclusively create the hub directory: the layout is only ever built into
  *  a directory this call created, and a failed build removes it again. Both
  *  entry paths get the same guarantees this way — a retry (e.g. after a
  *  failed `git init`) rebuilds fully instead of inheriting a half-built hub
  *  that open-time materialization would then leave git-less forever. */
-export async function createHubDirectory(path: string): Promise<void> {
+async function createHubDirectory(path: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   try {
     await mkdir(path);

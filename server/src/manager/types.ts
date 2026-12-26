@@ -1,4 +1,4 @@
-import type { WorkspaceInfo, HubMemberRepresentation, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
+import type { WorkspaceInfo, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
 import type { QueuePeers } from '../federation/queue-link.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
 import type { Rotation } from '../rotation.js';
@@ -122,17 +122,7 @@ export interface WorkspaceRegistryPort {
   /** Deliver requested git facts later through the workspace delta channel. */
   requestStatusRefresh?(rows: ReadonlyArray<WorkspaceInfo>): Promise<void>;
   update(patch: WorkspaceUpdatePatch): Promise<void>;
-  /** `memberRepresentation` selects the code-member layout: symlinks by
-   *  default, or nested detached worktrees. Persona members always symlink. */
-  createHub(input: {
-    name: string;
-    root: string;
-    memberPaths: Array<string>;
-    memberRepresentation?: HubMemberRepresentation;
-    body?: string;
-    description?: string;
-    personaText?: string;
-  }): Promise<{ path: string }>;
+  createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string; description?: string; personaText?: string }): Promise<{ path: string }>;
   addMember(hubPath: string, memberPath: string): Promise<void>;
   removeMember(hubPath: string, memberPath: string): Promise<void>;
   /** Disband a worktree hub: remove its nested worktrees and delete the hub
