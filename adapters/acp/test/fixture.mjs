@@ -298,6 +298,30 @@ agent()
       await sendUpdate(client, chunk('Updated'));
     } else if (text === 'recall') {
       await sendUpdate(client, chunk(state.history.join(' ')));
+    } else if (text.startsWith('/compact')) {
+      writeFileSync('compact-command.txt', text);
+      if (flags.compactMode === 'structured') {
+        await sendUpdate(client, { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' });
+        await sendUpdate(client, { sessionUpdate: 'compaction_summary_chunk', compactionId: 'c1', content: { type: 'text', text: 'Part 1. ' } });
+        await sendUpdate(client, { sessionUpdate: 'compaction_summary_chunk', compactionId: 'c1', content: { type: 'text', text: 'Part 2.' } });
+        await sendUpdate(client, { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' });
+      } else if (flags.compactMode === 'replace') {
+        await sendUpdate(client, { sessionUpdate: 'compaction_summary_chunk', compactionId: 'c2', content: { type: 'text', text: 'Draft' } });
+        await sendUpdate(client, {
+          sessionUpdate: 'compaction_update',
+          compactionId: 'c2',
+          status: 'completed',
+          summary: [{ type: 'text', text: 'Final summary' }],
+        });
+      } else if (flags.compactMode === 'failed') {
+        await sendUpdate(client, { sessionUpdate: 'compaction_update', compactionId: 'c3', status: 'failed', error: 'Nothing to compact' });
+      } else {
+        await sendUpdate(client, chunk('Fallback compact summary'));
+      }
+    } else if (text === 'auto-compact') {
+      await sendUpdate(client, { sessionUpdate: 'compaction_summary_chunk', compactionId: 'auto-1', content: { type: 'text', text: 'Auto summary' } });
+      await sendUpdate(client, { sessionUpdate: 'compaction_update', compactionId: 'auto-1', status: 'completed' });
+      await sendUpdate(client, chunk('After compact'));
     } else {
       state.history.push(text);
       writeFileSync(histories.get(state.sessionId), JSON.stringify(state.history));

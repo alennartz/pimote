@@ -49,6 +49,8 @@ const commandTypeList = [
   'new_session',
   'fork',
   'fork_conversation',
+  'switch_harness',
+  'handoff',
   'create_workspace',
   'task_workspace',
   'list_workspaces',

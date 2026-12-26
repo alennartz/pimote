@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { isPimoteTokenTotals } from '../../shared/dist/index.js';
-import type { PimoteAgentMessage, PimoteTokenTotals } from '../../shared/dist/index.js';
+import type { HandoffOrigin, PimoteAgentMessage, PimoteTokenTotals } from '../../shared/dist/index.js';
 import { FileSessionJsonStore } from './session-json-store.js';
 
 export interface ExternalStagedPost {
@@ -27,6 +27,8 @@ export interface ExternalSessionRecord {
   externalId: string;
   name?: string;
   harnessTitle?: string;
+  handedOffFrom?: HandoffOrigin;
+  pendingSeedContext?: string;
   tokenUsage?: PimoteTokenTotals;
   lifetimeCostUsd?: number;
   preferences?: ExternalSessionPreferences;
@@ -78,6 +80,19 @@ function isForkCursors(value: unknown): value is Record<string, string> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every((entry) => typeof entry === 'string' && entry.length > 0);
 }
 
+function isHandoffOrigin(value: unknown): value is HandoffOrigin {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'sessionId' in value &&
+    typeof value.sessionId === 'string' &&
+    value.sessionId.length > 0 &&
+    (!('entryId' in value) || value.entryId === undefined || typeof value.entryId === 'string') &&
+    (!('title' in value) || value.title === undefined || typeof value.title === 'string')
+  );
+}
+
 function isRecord(value: unknown): value is ExternalSessionRecord {
   if (typeof value === 'object' && value !== null && 'folderPath' in value && !('workspacePath' in value)) {
     Object.assign(value, { workspacePath: value.folderPath });
@@ -102,6 +117,8 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     typeof value.archived === 'boolean' &&
     (!('name' in value) || typeof value.name === 'string') &&
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
+    (!('handedOffFrom' in value) || isHandoffOrigin(value.handedOffFrom)) &&
+    (!('pendingSeedContext' in value) || typeof value.pendingSeedContext === 'string') &&
     (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
     (!('lifetimeCostUsd' in value) || (typeof value.lifetimeCostUsd === 'number' && Number.isFinite(value.lifetimeCostUsd) && value.lifetimeCostUsd >= 0)) &&
     (!('preferences' in value) || isPreferences(value.preferences)) &&
@@ -132,7 +149,9 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
 export async function listExternalSessionIds(directory: string): Promise<Array<string>> {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
-    return entries.filter((entry) => entry.isFile() && /^external-[0-9a-f-]{36}\.json$/.test(entry.name)).map(({ name }) => name.slice(0, -'.json'.length));
+    return entries
+      .filter((entry) => entry.isFile() && /^(?:external-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i.test(entry.name))
+      .map(({ name }) => name.slice(0, -'.json'.length));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       return [];

@@ -37,8 +37,9 @@ import { notifyDownloadOffer } from './file-download/notification.js';
 import { createSessionDoneExtension, createTaskGoalExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
 import { EventBuffer } from './event-buffer.js';
-import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
+import { extractMessageEntryIds, HANDED_OFF_FROM_CUSTOM_TYPE, rendererRegisteredVisibility } from './message-mapper.js';
 import type {
+  PimoteAgentMessage,
   PimoteEvent,
   Card,
   CommandInfo,
@@ -46,6 +47,8 @@ import type {
   DownloadSnapshotUpdateEvent,
   DownloadUpdateEvent,
   ExtensionUiResponseValue,
+  HandoffOrigin,
+  HarnessSwitchDetails,
   WorkspaceInfo,
   GitScope,
   SessionMeta,
@@ -85,6 +88,17 @@ import { CHAT_POST_REWOUND, projectChatEntries, stagedChatPosts } from './sessio
 export interface EventSocket {
   send(data: string, cb?: (err?: Error) => void): void;
   readonly readyState: number;
+}
+
+export interface OpenSessionOptions {
+  draftId?: string;
+  provider?: string;
+  modelId?: string;
+  handedOffFrom?: HandoffOrigin;
+  seedCompactionSummary?: string;
+  seedCompactionHarnessSwitch?: HarnessSwitchDetails;
+  priorDisplayMessages?: ReadonlyArray<PimoteAgentMessage>;
+  sessionName?: string;
 }
 
 export interface SessionManagerOptions {
@@ -1200,7 +1214,8 @@ export class PimoteSessionManager {
    * first. New sessions (no file) create a fresh file each time, so they need
    * no coalescing.
    */
-  async openSession(workspacePath: string, sessionFilePath?: string, draftId?: string): Promise<string> {
+  async openSession(workspacePath: string, sessionFilePath?: string, draftIdOrOptions?: string | OpenSessionOptions): Promise<string> {
+    const options: OpenSessionOptions = typeof draftIdOrOptions === 'string' ? { draftId: draftIdOrOptions } : (draftIdOrOptions ?? {});
     return withWorkspaceOpen(this.taskWorkspaces, workspacePath, async () => {
       const folder = await this.agentFolder(workspacePath);
       if (folder) {
@@ -1210,7 +1225,74 @@ export class PimoteSessionManager {
         return this.withSessionOperation(agentSessionId(folder), async () => (await this.loadAgent(folder)).id);
       }
       if (!sessionFilePath) {
-        return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath, undefined, { id: draftId }));
+        const piSessionManager = PiSessionManager.create(workspacePath, undefined, { id: options.draftId });
+        if (options.sessionName) {
+          piSessionManager.appendSessionInfo(options.sessionName);
+        }
+        if (options.handedOffFrom) {
+          piSessionManager.appendCustomEntry(HANDED_OFF_FROM_CUSTOM_TYPE, options.handedOffFrom);
+        }
+        if (options.seedCompactionSummary) {
+          if (options.priorDisplayMessages?.length) {
+            const snapshot = this.modelRuntime.getAvailableSnapshot();
+            const fallbackModel =
+              (options.modelId ? snapshot.find((candidate) => candidate.id === options.modelId && (!options.provider || candidate.provider === options.provider)) : undefined) ??
+              snapshot[0];
+            for (const message of options.priorDisplayMessages) {
+              const text = message.content
+                .flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))
+                .join('\n')
+                .trim();
+              const timestamp = typeof message.createdAtMs === 'number' && Number.isFinite(message.createdAtMs) ? message.createdAtMs : Date.now();
+              if (message.role === 'user' && text) {
+                piSessionManager.appendMessage({ role: 'user', content: [{ type: 'text', text }], timestamp });
+              } else if (message.role === 'assistant' && text && fallbackModel) {
+                piSessionManager.appendMessage({
+                  role: 'assistant',
+                  content: [{ type: 'text', text }],
+                  api: fallbackModel.api,
+                  provider: fallbackModel.provider,
+                  model: fallbackModel.id,
+                  usage: {
+                    input: 0,
+                    output: 0,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                    totalTokens: 0,
+                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                  },
+                  stopReason: 'stop',
+                  timestamp,
+                });
+              } else if (message.role === 'compactionSummary' && text) {
+                piSessionManager.appendCompaction(text, null, 0, message.harnessSwitch ? { harnessSwitch: message.harnessSwitch } : undefined);
+              }
+            }
+          }
+          piSessionManager.appendCompaction(
+            options.seedCompactionSummary,
+            null,
+            0,
+            options.seedCompactionHarnessSwitch ? { harnessSwitch: options.seedCompactionHarnessSwitch } : undefined,
+          );
+        }
+        const id = await this.openSessionRuntime(workspacePath, piSessionManager);
+        if (options.modelId) {
+          const slot = this.sessions.get(id);
+          if (slot) {
+            try {
+              const available = await this.modelRuntime.getAvailable();
+              const matched = available.find((candidate) => candidate.id === options.modelId && (!options.provider || candidate.provider === options.provider));
+              if (matched) {
+                await slot.session.setModel(matched);
+                slot.sessionSurface?.refreshSettings();
+              }
+            } catch (error) {
+              console.warn('[SessionManager] Could not select initial model:', error);
+            }
+          }
+        }
+        return id;
       }
       const id = await singleFlight(this.inFlightOpens, sessionFilePath, async () => {
         const alreadyOpenId = this.findSlotIdBySessionFile(sessionFilePath);

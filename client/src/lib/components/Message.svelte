@@ -40,7 +40,9 @@
   import SubagentContent from './SubagentContent.svelte';
   import { hasSubagentRenderer } from '#lib/subagent-card.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import AgentChip from './AgentChip.svelte';
+  import HarnessIcon from './HarnessIcon.svelte';
   import SessionSender, { readSessionMessage } from './SessionSender.svelte';
 
   const MAX_COLLAPSED_LINES = 10;
@@ -332,6 +334,7 @@
   let customNeedsCollapse = $derived(customLines.length > MAX_COLLAPSED_LINES);
   let systemSections = $derived(message.role === 'system' ? ((message as PimoteAgentMessage).sections ?? {}) : {});
   let systemSectionNames = $derived(Object.keys(systemSections));
+  const harnessSwitch = $derived(message.role === 'compactionSummary' && 'harnessSwitch' in message ? message.harnessSwitch : undefined);
 
   // Custom messages stay open while they stream. After streaming ends, keep
   // the body open until it first scrolls fully out of view.
@@ -687,7 +690,21 @@
       {:else}
         <ChevronRight size={12} />
       {/if}
-      <span>{message.role === 'branchSummary' ? 'branch summary' : 'context compacted'}</span>
+      {#if harnessSwitch}
+        <span class="inline-flex flex-wrap items-center gap-1.5">
+          <HarnessIcon harnessId={harnessSwitch.toHarnessId} icon={serverCapabilities.harnessById(harnessSwitch.toHarnessId)?.icon} class="size-3 shrink-0" />
+          <span>
+            <span class="text-foreground font-medium">
+              {harnessSwitch.freshSessionOnly
+                ? `fresh ${harnessSwitch.toHarnessLabel} session`
+                : `switched to ${harnessSwitch.toHarnessLabel}${harnessSwitch.toModel ? ` · ${harnessSwitch.toModel}` : ''}`}
+            </span>
+            <span class="text-muted-foreground"> · context compacted</span>
+          </span>
+        </span>
+      {:else}
+        <span>{message.role === 'branchSummary' ? 'branch summary' : 'context compacted'}</span>
+      {/if}
     </button>
     {#if summaryExpanded}
       <div class="system-chip-body">

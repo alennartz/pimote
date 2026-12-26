@@ -1,5 +1,57 @@
-import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable';
+import type { CompactionSummaryChunk, CompactionUpdate, ContentBlock, SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessEvent, ExternalTurnUsage } from '@pimote/sdk/pimote';
+
+export interface TrackedCompaction {
+  summary: string;
+  status: string;
+  error?: string;
+  emitted: boolean;
+}
+
+function textFromBlocks(blocks: ReadonlyArray<ContentBlock>): string {
+  return blocks.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+}
+
+export class CompactionTracker {
+  private readonly entries = new Map<string, TrackedCompaction>();
+
+  private getOrCreate(id: string): TrackedCompaction {
+    let entry = this.entries.get(id);
+    if (!entry) {
+      entry = { summary: '', status: 'in_progress', emitted: false };
+      this.entries.set(id, entry);
+    }
+    return entry;
+  }
+
+  onSummaryChunk(update: CompactionSummaryChunk): TrackedCompaction {
+    const entry = this.getOrCreate(update.compactionId);
+    if (update.content.type === 'text') {
+      entry.summary += update.content.text;
+    }
+    return entry;
+  }
+
+  onUpdate(update: CompactionUpdate): TrackedCompaction {
+    const entry = this.getOrCreate(update.compactionId);
+    entry.status = update.status;
+    if (update.summary === null) {
+      entry.summary = '';
+    } else if (Array.isArray(update.summary)) {
+      entry.summary = textFromBlocks(update.summary);
+    }
+    if (update.error === null) {
+      entry.error = undefined;
+    } else if (typeof update.error === 'string') {
+      entry.error = update.error;
+    }
+    return entry;
+  }
+
+  get(id: string): TrackedCompaction | undefined {
+    return this.entries.get(id);
+  }
+}
 
 function toTokenCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;

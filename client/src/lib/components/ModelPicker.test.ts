@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { SessionFeature } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import InputBar from './InputBar.svelte';
 
 const currentModel = { provider: 'Registered Tool', id: 'current', name: 'Current model' };
@@ -24,11 +26,13 @@ afterEach(async () => {
   }
   component = undefined;
   connection.ready = false;
+  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
   sessionRegistry.removeSession('root');
   sessionRegistry.viewedSessionId = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  await drainBodyScrollLockCleanup();
 });
 
 function externalSession(features: ReadonlyArray<SessionFeature> = ['modelSelection']) {
@@ -185,4 +189,125 @@ it('keeps Pi thinking and model controls, and refreshes metadata after changing 
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_session_meta', sessionId: 'root' })));
   expect(send).toHaveBeenCalledWith({ type: 'set_model', sessionId: 'root', provider: 'anthropic', modelId: piNextModel.id });
   expect(modelButton(target, piNextModel.name)).toBeDefined();
+});
+
+it('switches harness directly without a modal when picking another harness model on an empty draft', async () => {
+  const session = sessionRegistry.viewed!;
+  session.harnessId = 'pi';
+  session.harnessLabel = 'Pi';
+  session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
+  serverCapabilities.handleEvent({
+    type: 'server_capabilities',
+    voice: false,
+    tagSnippets: [],
+    harnesses: [
+      { id: 'pi', label: 'Pi', icon: 'pi', default: true, models: [{ provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }] },
+      { id: 'claude', label: 'Claude', icon: 'claude', models: [{ provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }] },
+    ],
+  });
+  const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    if (command.type === 'get_available_models') {
+      return { id: 'list', success: true, data: { models: [{ provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }] } };
+    }
+    if (command.type === 'switch_harness') {
+      return {
+        id: 'switch',
+        success: true,
+        data: {
+          sessionId: 'root',
+          harnessId: 'claude',
+          harnessLabel: 'Claude',
+          model: { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
+        },
+      };
+    }
+    return { id: 'ack', success: true };
+  });
+
+  const target = await render();
+  modelButton(target, 'Claude Sonnet 4')!.click();
+  const findClaude = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Claude Opus 4.6');
+  await vi.waitFor(() => expect(findClaude()).toBeDefined());
+  findClaude()!.click();
+
+  await vi.waitFor(() =>
+    expect(send).toHaveBeenCalledWith({
+      type: 'switch_harness',
+      sessionId: 'root',
+      harnessId: 'claude',
+      provider: 'anthropic',
+      modelId: 'claude-opus-4-6',
+    }),
+  );
+  await vi.waitFor(() => expect(session.harnessId).toBe('claude'));
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(session.harnessLabel).toBe('Claude');
+  expect(session.model?.id).toBe('claude-opus-4-6');
+});
+
+it('opens SwitchHarnessDialog with compaction prompt when switching harness on a non-empty conversation', async () => {
+  const session = sessionRegistry.viewed!;
+  session.harnessId = 'pi';
+  session.harnessLabel = 'Pi';
+  session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
+  session.messages = [{ role: 'user', content: [{ type: 'text', text: 'Existing work' }] }];
+  session.messageKeys = ['m1'];
+  serverCapabilities.handleEvent({
+    type: 'server_capabilities',
+    voice: false,
+    tagSnippets: [],
+    harnesses: [
+      { id: 'pi', label: 'Pi', icon: 'pi', default: true, models: [{ provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }] },
+      { id: 'claude', label: 'Claude', icon: 'claude', models: [{ provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }] },
+    ],
+  });
+  const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    if (command.type === 'get_available_models') {
+      return { id: 'list', success: true, data: { models: [{ provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }] } };
+    }
+    if (command.type === 'switch_harness') {
+      return {
+        id: 'switch',
+        success: true,
+        data: {
+          sessionId: 'root',
+          harnessId: 'claude',
+          harnessLabel: 'Claude',
+          model: { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
+        },
+      };
+    }
+    return { id: 'ack', success: true };
+  });
+
+  const target = await render();
+  modelButton(target, 'Claude Sonnet 4')!.click();
+  const findClaude = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Claude Opus 4.6');
+  await vi.waitFor(() => expect(findClaude()).toBeDefined());
+  findClaude()!.click();
+
+  await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
+  const dialog = document.body.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('Switch to Claude');
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'switch_harness' }));
+
+  const promptTextarea = dialog.querySelector('textarea')!;
+  promptTextarea.value = 'Focus on open PR tasks';
+  promptTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+
+  const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Switch & compact')!;
+  confirm.click();
+
+  await vi.waitFor(() =>
+    expect(send).toHaveBeenCalledWith({
+      type: 'switch_harness',
+      sessionId: 'root',
+      harnessId: 'claude',
+      provider: 'anthropic',
+      modelId: 'claude-opus-4-6',
+      compactionPrompt: 'Focus on open PR tasks',
+    }),
+  );
+  await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
 });

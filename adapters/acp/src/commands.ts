@@ -1,8 +1,22 @@
 import type { AvailableCommand } from '@agentclientprotocol/sdk';
 import type { ExternalPromptCommand } from '@pimote/sdk/pimote';
 
-export function readPromptCommands(commands: ReadonlyArray<AvailableCommand>): ReadonlyArray<ExternalPromptCommand> {
-  return commands.map(({ name, description, input }) => (input ? { name, description, argumentHint: input.hint } : { name, description }));
+export interface ParsedPromptCommands {
+  promptCommands: ReadonlyArray<ExternalPromptCommand>;
+  supportsNativeCompact: boolean;
+}
+
+export function readPromptCommands(commands: ReadonlyArray<AvailableCommand>): ParsedPromptCommands {
+  let supportsNativeCompact = false;
+  const promptCommands: Array<ExternalPromptCommand> = [];
+  for (const { name, description, input } of commands) {
+    if (name.toLowerCase() === 'compact') {
+      supportsNativeCompact = true;
+      continue;
+    }
+    promptCommands.push(input ? { name, description, argumentHint: input.hint } : { name, description });
+  }
+  return { promptCommands, supportsNativeCompact };
 }
 
 export function samePromptCommands(left: ReadonlyArray<ExternalPromptCommand>, right: ReadonlyArray<ExternalPromptCommand>): boolean {

@@ -376,3 +376,68 @@ describe('MessageList hidden messages', () => {
     expect(target.textContent).toContain('worker finished');
   });
 });
+
+describe('MessageList harness switch and handoff banner', () => {
+  it('renders harnessSwitch labels inside collapsible compactionSummary chips', async () => {
+    const session = sessionRegistry.viewed!;
+    session.messages = [
+      {
+        role: 'compactionSummary',
+        content: [{ type: 'text', text: 'Switched summary body' }],
+        harnessSwitch: {
+          fromHarnessId: 'pi',
+          toHarnessId: 'claude',
+          toHarnessLabel: 'Claude',
+          toModel: 'Claude Opus 4.6',
+        },
+      },
+      {
+        role: 'compactionSummary',
+        content: [{ type: 'text', text: 'Fresh session body' }],
+        harnessSwitch: {
+          fromHarnessId: 'claude',
+          toHarnessId: 'claude',
+          toHarnessLabel: 'Claude',
+          freshSessionOnly: true,
+        },
+      },
+    ];
+    session.messageKeys = ['c1', 'c2'];
+    flushSync();
+    await settle();
+
+    const chips = [...target.querySelectorAll<HTMLButtonElement>('.system-chip-header')];
+    expect(chips).toHaveLength(2);
+    expect(chips[0].textContent?.replaceAll(/\s+/g, ' ').trim()).toBe('switched to Claude · Claude Opus 4.6 · context compacted');
+    expect(chips[1].textContent?.replaceAll(/\s+/g, ' ').trim()).toBe('fresh Claude session · context compacted');
+
+    chips[0].click();
+    flushSync();
+    expect(target.textContent).toContain('Switched summary body');
+  });
+
+  it('renders the handoff origin banner and opens the source conversation', async () => {
+    sessionRegistry.addSession('source-1', '/workspace/project', 'project');
+    const session = sessionRegistry.sessions['s1'];
+    session.handedOffFrom = { sessionId: 'source-1', title: 'Initial design' };
+    flushSync();
+    await settle();
+
+    const banner = target.querySelector('.handoff-banner');
+    expect(banner?.textContent).toContain('Handed off from "Initial design"');
+    const openBtn = banner?.querySelector<HTMLButtonElement>('button');
+    expect(openBtn?.textContent?.trim()).toBe('Open source');
+    openBtn!.click();
+    flushSync();
+    expect(sessionRegistry.viewedSessionId).toBe('source-1');
+  });
+
+  it('uses fallback label when handedOffFrom has no title', async () => {
+    const session = sessionRegistry.viewed!;
+    session.handedOffFrom = { sessionId: 'source-2' };
+    flushSync();
+    await settle();
+
+    expect(target.querySelector('.handoff-banner')?.textContent).toContain('Handed off from "previous conversation"');
+  });
+});

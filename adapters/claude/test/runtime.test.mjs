@@ -402,3 +402,81 @@ void test('mid-turn steer writes priority now, accepts folded and continuation r
   await assert.rejects(session.steer('after dispose'));
   assert.deepEqual(exits, []);
 });
+
+void test('prepends seedContext to the first prompt of a new session only and clears it once sent', async (t) => {
+  const { open, queries } = harness(t);
+  const session = await open({ seedContext: 'Prior decisions:\n- Use SQLite' });
+  const stream = queries[0];
+  await assert.rejects(session.prompt('/clear'));
+
+  const first = session.prompt('Continue implementation');
+  const m1 = await stream.next();
+  assert.equal(m1.message.content, '<prior_conversation_checkpoint>\nPrior decisions:\n- Use SQLite\n</prior_conversation_checkpoint>\n\nContinue implementation');
+  stream.finish(m1.uuid);
+  assert.equal(await first, 'completed');
+
+  const second = session.prompt('Next step');
+  const m2 = await stream.next();
+  assert.equal(m2.message.content, 'Next step');
+  stream.finish(m2.uuid);
+  assert.equal(await second, 'completed');
+
+  await session.dispose();
+  const reopened = await open({ externalId: session.externalId, seedContext: 'Should not be injected on reopen' });
+  const reopenedStream = queries.at(-1);
+  const third = reopened.prompt('Follow-up');
+  const m3 = await reopenedStream.next();
+  assert.equal(m3.message.content, 'Follow-up');
+  reopenedStream.finish(m3.uuid);
+  assert.equal(await third, 'completed');
+  await reopened.dispose();
+});
+
+void test('compacts via /compact without client_composed, emits compacted with summary, and guards idle state', async (t) => {
+  const { open, queries, events, exits } = harness(t);
+  const session = await open();
+  const stream = queries[0];
+  assert.equal(typeof session.compact, 'function');
+
+  const compacting = session.compact('preserve schema decisions');
+  const m1 = await stream.next();
+  assert.equal(m1.message.content, '/compact preserve schema decisions');
+  assert.equal(m1.client_composed, undefined);
+  await assert.rejects(session.prompt('overlap'));
+  await assert.rejects(session.steer('cannot steer compact'));
+
+  stream.send({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 9000, post_tokens: 1500 } });
+  stream.finish(m1.uuid, 'Kept schema decisions.');
+  assert.deepEqual(await compacting, { summary: 'Kept schema decisions.' });
+  assert.deepEqual(
+    events.filter((e) => e.type === 'compacted' || e.type === 'text'),
+    [{ type: 'compacted', summary: 'Kept schema decisions.' }],
+  );
+
+  events.length = 0;
+  const plain = session.compact();
+  const m2 = await stream.next();
+  assert.equal(m2.message.content, '/compact');
+  stream.send({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 2000, post_tokens: 800 } });
+  stream.send({ type: 'system', subtype: 'local_command_output', content: 'Local compact summary' });
+  stream.finish(m2.uuid, '');
+  assert.deepEqual(await plain, { summary: 'Local compact summary' });
+  assert.deepEqual(
+    events.filter((e) => e.type === 'compacted'),
+    [{ type: 'compacted', summary: 'Local compact summary' }],
+  );
+
+  events.length = 0;
+  const failing = session.compact();
+  const m3 = await stream.next();
+  stream.send({ type: 'system', subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Nothing to compact' });
+  stream.finish(m3.uuid, '');
+  await assert.rejects(failing, /Could not compact/);
+  assert.deepEqual(
+    events.filter((e) => e.type === 'compacted'),
+    [],
+  );
+
+  await session.dispose();
+  assert.deepEqual(exits, []);
+});

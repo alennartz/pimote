@@ -38,7 +38,10 @@ import type {
   SessionInvitationEvent,
   ListSessionInviteesResponseData,
 } from '../../shared/dist/index.js';
-import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionResetShared, SessionObserver, EventSocket } from './session-manager.js';
+import type { PimoteSessionManager, ManagedSlot, OpenSessionOptions, SessionResetOutcome, SessionResetShared, SessionObserver, EventSocket } from './session-manager.js';
+import type { ConversationOrchestrator, HarnessSwitchedEvent } from './conversation-orchestrator.js';
+import type { ConversationStore } from './conversation-store.js';
+import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
 import type { SessionSurfaceCommand, SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { validateTranscriptRequest } from './transcript-request.js';
@@ -469,6 +472,7 @@ export interface WsSessionRecords {
 export interface WsSessionMetadataStore {
   delete: FileSessionMetadataStore['delete'];
   getArchivedLookup: FileSessionMetadataStore['getArchivedLookup'];
+  getHandedOffFrom?: FileSessionMetadataStore['getHandedOffFrom'];
   isArchived: FileSessionMetadataStore['isArchived'];
   setArchived: FileSessionMetadataStore['setArchived'];
 }
@@ -505,6 +509,9 @@ export interface WsServerDependencies {
   getExternalHarnesses?: () => ReadonlyArray<ExternalHarness>;
   externalSessionsDirectory?: string;
   externalReportStore?: StaticHostStore;
+  harnessModelCatalog?: HarnessModelCatalog;
+  conversationStore?: ConversationStore;
+  onModelsCatalogChanged?: () => void;
   topology?: Topology;
   workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
   rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'dispatch'>>;
@@ -676,8 +683,7 @@ interface OpenSessionResponsePayload {
 
 export class WsHandler {
   private subscribedSessions = new Set<string>();
-  private readonly agentObservers = new Map<string, AgentObserver>();
-  private readonly boardObservers = new Map<string, () => void>();
+  private windowedSessions = new Set<string>();
   private fdWarningEmitted = false;
   private viewedSessionId: string | null = null;
   /** Pending login prompt/select inputs keyed by requestId (mirrors pendingUiResponses). */
@@ -730,6 +736,7 @@ export class WsHandler {
     federationRole?: { shareManager: boolean } | Federation,
     localId?: string,
     private readonly externalSessions?: ExternalSessions,
+    private readonly conversationOrchestrator?: ConversationOrchestrator,
   ) {
     this.clientId = clientId;
     const peer = federationRole && !('gateway' in federationRole) ? federationRole : undefined;
@@ -1180,8 +1187,13 @@ export class WsHandler {
           if (command.sessionId && command.harnessId !== undefined) {
             throw new Error('The harness is fixed when a session is created');
           }
-          const externalRequested = command.harnessId !== undefined && command.harnessId !== NATIVE_HARNESS_ID;
-          if (externalRequested || (command.sessionId && this.externalSessions?.has(command.sessionId))) {
+          if (command.provider !== undefined && typeof command.provider !== 'string') {
+            throw new Error('Invalid model provider');
+          }
+          if (command.modelId !== undefined && typeof command.modelId !== 'string') {
+            throw new Error('Invalid model ID');
+          }
+          if (command.sessionId && this.externalSessions?.has(command.sessionId)) {
             await this.openExternalSession(id, command);
             break;
           }
@@ -1191,7 +1203,33 @@ export class WsHandler {
               this.sendResponse(id, false, undefined, 'workspace_required');
               break;
             }
-            const attached = await this.openNewSessionInWorkspace(command.workspacePath, command.transcript);
+            const target =
+              command.workspacePath === this.managerRoot && command.harnessId === undefined
+                ? { harnessId: NATIVE_HARNESS_ID, provider: command.provider, modelId: command.modelId }
+                : this.conversationOrchestrator
+                  ? this.conversationOrchestrator.resolveDefaultCreationTarget({
+                      harnessId: command.harnessId,
+                      provider: command.provider,
+                      modelId: command.modelId,
+                    })
+                  : {
+                      harnessId: command.harnessId ?? NATIVE_HARNESS_ID,
+                      provider: command.provider,
+                      modelId: command.modelId,
+                    };
+            if (target.harnessId !== NATIVE_HARNESS_ID) {
+              await this.openExternalSession(id, { ...command, harnessId: target.harnessId, modelId: target.modelId });
+              break;
+            }
+            const attached = await this.openNewSessionInWorkspace(command.workspacePath, command.transcript, {
+              provider: target.provider,
+              modelId: target.modelId,
+            });
+            if (command.transcript) {
+              this.windowedSessions.add(attached.sessionId);
+            } else {
+              this.windowedSessions.delete(attached.sessionId);
+            }
             const slot = this.sessionManager.getSession(attached.sessionId);
             if (attached.meta?.durable) {
               this.sendResponse(id, true, attached);
@@ -1204,6 +1242,11 @@ export class WsHandler {
 
           // Existing session: attach this observer to the live runtime when present.
           const requestedSessionId = command.sessionId;
+          if (command.transcript) {
+            this.windowedSessions.add(requestedSessionId);
+          } else {
+            this.windowedSessions.delete(requestedSessionId);
+          }
           await this.sessionManager.withSessionOperation(requestedSessionId, async () => {
             if (isTeamSessionId(requestedSessionId)) {
               this.sendResponse(id, true, await this.attachBoard(requestedSessionId, command.transcript));
@@ -2125,6 +2168,81 @@ export class WsHandler {
           break;
         }
 
+        case 'switch_harness': {
+          if (!this.conversationOrchestrator) {
+            throw new Error('Harness switching is not available.');
+          }
+          if (!isNonemptyString(command.sessionId)) {
+            throw new Error('sessionId is required');
+          }
+          if (!isNonemptyString(command.harnessId)) {
+            throw new Error('harnessId is required');
+          }
+          if (!isOptionalString(command.modelId) || !isOptionalString(command.provider) || !isOptionalString(command.compactionPrompt)) {
+            throw new Error('Invalid switch_harness parameters');
+          }
+          if (this.hiddenManager) {
+            const path = this.externalSessions?.getSummary(command.sessionId)?.cwd ?? this.sessionManager.getSession(command.sessionId)?.workspacePath;
+            if (path) {
+              this.hiddenManager.assertPath(path);
+            }
+          }
+          const result = await this.conversationOrchestrator.switchHarness(command.sessionId, {
+            harnessId: command.harnessId,
+            modelId: command.modelId,
+            provider: command.provider,
+            compactionPrompt: command.compactionPrompt,
+          });
+          this.sendResponse(id, true, result);
+          break;
+        }
+
+        case 'handoff': {
+          if (!this.conversationOrchestrator) {
+            throw new Error('Handoff is not available.');
+          }
+          if (!isNonemptyString(command.sessionId)) {
+            throw new Error('sessionId is required');
+          }
+          if (typeof command.prompt !== 'string' || !command.prompt.trim()) {
+            throw new Error('Handoff prompt must not be empty.');
+          }
+          if (
+            !isOptionalString(command.harnessId) ||
+            !isOptionalString(command.modelId) ||
+            !isOptionalString(command.provider) ||
+            !isOptionalString(command.workspacePath) ||
+            !isOptionalString(command.fromEntryId) ||
+            !isOptionalBoolean(command.openInComposer)
+          ) {
+            throw new Error('Invalid handoff parameters');
+          }
+          if (this.hiddenManager) {
+            const path = this.externalSessions?.getSummary(command.sessionId)?.cwd ?? this.sessionManager.getSession(command.sessionId)?.workspacePath;
+            if (path) {
+              this.hiddenManager.assertPath(path);
+            }
+            if (command.workspacePath) {
+              this.hiddenManager.assertPath(command.workspacePath);
+            }
+          }
+          const result = await this.conversationOrchestrator.handoff(
+            command.sessionId,
+            {
+              prompt: command.prompt,
+              harnessId: command.harnessId,
+              modelId: command.modelId,
+              provider: command.provider,
+              workspacePath: command.workspacePath,
+              fromEntryId: command.fromEntryId,
+              openInComposer: command.openInComposer,
+            },
+            this.user,
+          );
+          this.sendResponse(id, true, result);
+          break;
+        }
+
         // -- Global login commands (NOT session-scoped) --
         case 'login_list': {
           const providers = await this.sessionManager.getLoginOrchestrator().listProviders();
@@ -2648,10 +2766,15 @@ export class WsHandler {
       const tasks = this.globalSettings?.taskWorkspaces;
       slot = await withWorkspaceOpen(tasks, workspacePath, async () => {
         await prepareExternalWorkspace(workspacePath, this.workspaceRegistry, this.repoIndex, tasks);
-        return sessions.create(workspacePath, harnessId);
+        return sessions.create(workspacePath, harnessId, { modelId: command.modelId });
       });
     }
     const { id: sessionId, workspacePath } = slot;
+    if (command.transcript) {
+      this.windowedSessions.add(sessionId);
+    } else {
+      this.windowedSessions.delete(sessionId);
+    }
     const workspace = await this.resolveWorkspaceInfo(workspacePath);
     await this.linkSessionForUser(sessionId, workspacePath);
     this.attachExternalSlot(slot);
@@ -2677,8 +2800,94 @@ export class WsHandler {
     if (this.externalSessions?.getLive(slot.id) !== slot) {
       throw new Error('The external runtime closed while opening');
     }
-    slot.attach(this, (event) => this.sendEvent(event), this.user);
+    slot.attach(
+      this,
+      (event) => this.sendEvent(event),
+      this.user,
+      (reason) => this.resyncExternalSlot(slot, reason),
+    );
     this.subscribedSessions.add(slot.id);
+  }
+
+  private resyncExternalSlot(slot: ExternalSlot, reason?: FullResyncEvent['reason']): void {
+    if (!this.isCurrentConnection() || !slot.isAttached(this)) {
+      return;
+    }
+    if (this.windowedSessions.has(slot.id)) {
+      const synced = slot.sync(undefined, undefined, {});
+      if (synced.transcript) {
+        this.sendEvent(reason === undefined ? synced.transcript : { ...synced.transcript, reason });
+      }
+      return;
+    }
+    const snapshot = slot.sync().snapshot;
+    if (snapshot) {
+      const resync: FullResyncEvent = { ...snapshot, type: 'full_resync', sessionId: slot.id };
+      if (reason) {
+        resync.reason = reason;
+      }
+      sendFullResync(resync, (event) => this.sendEvent(event), this.projectSnapshot);
+    }
+  }
+
+  async reattachAfterHarnessSwitch(event: HarnessSwitchedEvent): Promise<void> {
+    if (!this.isCurrentConnection() || !this.subscribedSessions.has(event.sessionId)) {
+      return;
+    }
+    const { sessionId, toHarnessId, compacted, summary } = event;
+    const windowed = this.windowedSessions.has(sessionId);
+    const reason: FullResyncEvent['reason'] | undefined = compacted ? 'compaction' : undefined;
+
+    if (toHarnessId === NATIVE_HARNESS_ID) {
+      const slot = this.sessionManager.getSession(sessionId);
+      if (!slot) {
+        return;
+      }
+      const observer = this.makeSessionObserver(slot);
+      observer.windowed = windowed;
+      await this.claimSession(sessionId, slot, true, observer);
+      const meta = makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId));
+      if (compacted) {
+        this.sendEvent({
+          type: 'auto_compaction_end',
+          sessionId,
+          result: { summary: summary ?? '' },
+          aborted: false,
+          willRetry: false,
+          meta,
+          cursor: slot.sessionState.eventBuffer.currentCursor,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      this.sendSessionBaseline(sessionId, slot, reason);
+      this.sendEvent(this.makeSessionCommandsEvent(sessionId, slot));
+      return;
+    }
+
+    const slot = this.externalSessions?.getLive(sessionId);
+    if (!slot) {
+      return;
+    }
+    this.attachExternalSlot(slot);
+    if (compacted) {
+      this.sendEvent({
+        type: 'auto_compaction_end',
+        sessionId,
+        result: { summary: summary ?? '' },
+        aborted: false,
+        willRetry: false,
+        meta: slot.meta(),
+        cursor: slot.sync().cursor,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    this.resyncExternalSlot(slot, reason);
+    this.sendExternalSupplementalState(slot);
+    this.sendEvent({ type: 'session_commands_changed', sessionId, commands: [] });
+  }
+
+  hasSubscribedSession(sessionId: string): boolean {
+    return this.subscribedSessions.has(sessionId);
   }
 
   private syncExternalSlot(slot: ExternalSlot, wasLive: boolean, command?: OpenSessionCommand): RestoreMode {
@@ -2750,6 +2959,29 @@ export class WsHandler {
     const sessionId = command.sessionId;
     if (!sessionId) {
       throw new Error('sessionId is required');
+    }
+    if (this.conversationOrchestrator) {
+      if (command.type === 'get_tree') {
+        const tree = await this.conversationOrchestrator.getTree(sessionId);
+        if (tree) {
+          this.sendSurfaceResponse(id, tree);
+          return;
+        }
+      } else if (command.type === 'navigate_tree' && (await this.conversationOrchestrator.hasTree(sessionId))) {
+        if (!isNonemptyString(command.targetId)) {
+          throw new Error('targetId is required');
+        }
+        const result = await this.conversationOrchestrator.navigateTree(sessionId, command.targetId, {
+          summarize: command.summarize,
+          customInstructions: command.customInstructions,
+          replaceInstructions: command.replaceInstructions,
+          label: command.label,
+        });
+        if (result) {
+          this.sendResponse(id, true, result);
+          return;
+        }
+      }
     }
     if (this.externalSessions?.has(sessionId)) {
       const external = await this.requireExternalSlot(this.externalSessions, sessionId, command);
@@ -3395,9 +3627,9 @@ export class WsHandler {
    *  hooks run before the session does: a source can materialize a
    *  listed-but-missing workspace on first open. The caller sends its response
    *  first, then pushes the conflict event (response before conflict push). */
-  private async openNewSessionInWorkspace(workspacePath: string, attachment?: TranscriptAttachment): Promise<OpenSessionResponsePayload> {
+  private async openNewSessionInWorkspace(workspacePath: string, attachment?: TranscriptAttachment, options?: OpenSessionOptions): Promise<OpenSessionResponsePayload> {
     await this.runOpenHooks(workspacePath);
-    return this.attachCreatedSession(await this.sessionManager.openSession(workspacePath), attachment);
+    return this.attachCreatedSession(await this.sessionManager.openSession(workspacePath, undefined, options), attachment);
   }
 
   private readBoard(sessionId: string): BoardView {
@@ -3727,6 +3959,7 @@ export class WsHandler {
   sendSessionClosedEvent(sessionId: string, reason?: SessionClosedEvent['reason']): void {
     this.detachAgent(sessionId);
     this.subscribedSessions.delete(sessionId);
+    this.windowedSessions.delete(sessionId);
     this.forgetClosedSessionId(sessionId);
     if (this.viewedSessionId === sessionId) {
       this.viewedSessionId = null;
@@ -4192,12 +4425,7 @@ export class WsHandler {
       }
     }
     this.subscribedSessions.clear();
-    for (const id of this.agentObservers.keys()) {
-      this.detachAgent(id);
-    }
-    for (const id of this.boardObservers.keys()) {
-      this.detachBoard(id);
-    }
+    this.windowedSessions.clear();
     // Every root this connection opened a view on, subscribed or not.
     for (const slot of this.observedSlots()) {
       void this.detachViewObserver(slot).catch(() => undefined);

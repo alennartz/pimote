@@ -37,6 +37,13 @@ export class ServerCapabilitiesStore {
     return this.harnesses.find((harness) => harness.default);
   }
 
+  harnessById(id: string | undefined): SessionHarnessDescriptor | undefined {
+    if (!id) {
+      return undefined;
+    }
+    return this.harnesses.find((harness) => harness.id === id);
+  }
+
   handleEvent(event: ServerCapabilitiesEvent): void {
     this.advertised = { ...event };
   }

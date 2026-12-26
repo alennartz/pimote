@@ -16,6 +16,7 @@ import type {
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
   ForkConversationResponseData,
+  HandoffOrigin,
   PimoteAgentMessage,
   PimoteEvent,
   PimoteMessageContent,
@@ -29,6 +30,7 @@ import type {
   SessionState,
   TranscriptAttachment,
 } from '../../shared/dist/index.js';
+import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import { externalFirstPrompt, externalSettledReply } from './conversation-history.js';
 import type { SettledReply } from './conversation-history.js';
 import { sessionMessageHeader } from './session-message.js';
@@ -81,7 +83,7 @@ export interface ExternalSlot {
   readonly workspacePath: string;
   readonly harnessId: string;
   readonly harnessLabel: string;
-  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username?: string): void;
+  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username?: string, onResync?: (reason?: 'compaction') => void): void;
   detach(observer: ExternalObserver): void;
   isAttached(observer: ExternalObserver): boolean;
   attachedUsers(): Array<string>;
@@ -98,6 +100,8 @@ export interface ExternalSlot {
   steer(prompt: ExternalPrompt, observer?: ExternalObserver): Promise<'started' | 'queued'>;
   readonly canSteer: boolean;
   readonly isStreaming: boolean;
+  readonly isBusy: boolean;
+  compact(customInstructions?: string): Promise<{ summary: string }>;
   receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
@@ -119,6 +123,26 @@ export interface ExternalSlot {
   summary(): SessionInfo;
 }
 
+export interface ExternalCreateOptions {
+  id?: string;
+  modelId?: string;
+  seedContext?: string;
+  handedOffFrom?: HandoffOrigin;
+}
+
+export interface ExternalAdoptOptions {
+  modelId?: string;
+  seedContext?: string;
+  reuseExternalId?: boolean;
+}
+
+interface ExternalOpenOptions {
+  modelId?: string;
+  seedContext?: string;
+  handedOffFrom?: HandoffOrigin;
+  reuseExternalId?: boolean;
+}
+
 interface ExternalSessionsOptions {
   rotation?: Partial<Pick<Rotation, 'dispatch' | 'assertManualArchive'>>;
   rotationFacts?: RotationFacts;
@@ -132,6 +156,10 @@ interface ExternalSessionsOptions {
   notify?: (payload: PushNotificationPayload) => Promise<void>;
   recapAvailable?: () => boolean;
   recordParticipation?: (username: string, sessionId: string, entryId: string) => Promise<void>;
+  modelCatalog?: Pick<HarnessModelCatalog, 'record'>;
+  onModelsCatalogChanged?: () => void;
+  distillCompaction?: (options: { messages: ReadonlyArray<PimoteAgentMessage>; customInstructions?: string; signal?: AbortSignal }) => Promise<{ summary: string }>;
+  hasConversationTree?: (sessionId: string) => boolean;
 }
 
 type SlotIdentity = Pick<ExternalSessionRecord, 'id' | 'workspacePath' | 'harnessId' | 'harnessLabel'>;
@@ -161,6 +189,7 @@ interface PromptAdmissionOptions {
 interface ExternalAttachment {
   send(this: void, event: PimoteEvent): boolean;
   username: string;
+  onResync?: (reason?: 'compaction') => void;
 }
 
 interface PendingDialog {
@@ -248,6 +277,7 @@ function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveSta
     harnessLabel: record.harnessLabel,
     features,
     name: record.name ?? record.harnessTitle,
+    ...(record.handedOffFrom && { handedOffFrom: record.handedOffFrom }),
     created: record.created,
     modified: record.modified,
     messageCount: record.messages.length,
@@ -275,7 +305,7 @@ class LiveExternalSlot implements ExternalSlot {
   private queueEpoch = 0;
   private readonly observers = new Map<ExternalObserver, ExternalAttachment>();
   private readonly kickoff = new ExternalChatKickoff({
-    ready: () => this.isOpen && !this.turn && !this.staging && !this.changingSetting && !this.forking,
+    ready: () => this.isOpen && !this.turn && !this.staging && !this.changingSetting && !this.forking && !this.compacting,
     admit: (action) => this.promptAdmission.run(action),
     launch: (starterId, archiveAfterReplyBy) => this.launchKickoff(starterId, archiveAfterReplyBy),
     changed: () => this.publishChat(),
@@ -286,6 +316,7 @@ class LiveExternalSlot implements ExternalSlot {
   private workBinding?: ReturnType<RotationFacts['bindRuntime']>;
   private archiveAfterReplyBy?: string;
   private record: ExternalSessionRecord | undefined;
+  private harness: ExternalHarness | undefined;
   private runtime: ExternalHarnessSession | undefined;
   private canDelete = false;
   private mcp?: PimoteMcpBinding;
@@ -296,6 +327,8 @@ class LiveExternalSlot implements ExternalSlot {
   private changingSetting = false;
   private staging = false;
   private forking = false;
+  private compacting = false;
+  private manualCompactionEventSummary?: string;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
   private git?: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
   private gitRefresh?: Promise<boolean>;
@@ -317,6 +350,9 @@ class LiveExternalSlot implements ExternalSlot {
     private readonly recapAvailable?: ExternalSessionsOptions['recapAvailable'],
     private readonly recordParticipation?: ExternalSessionsOptions['recordParticipation'],
     private readonly hostContext?: ExternalSessionsOptions['hostContext'],
+    private readonly reportModels?: (harnessId: string, models: ReadonlyArray<ExternalModel>) => void,
+    private readonly distillCompaction?: ExternalSessionsOptions['distillCompaction'],
+    private readonly hasConversationTree?: ExternalSessionsOptions['hasConversationTree'],
   ) {
     this.id = identity.id;
     this.workspacePath = identity.workspacePath;
@@ -337,7 +373,11 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   get busy(): boolean {
-    return !!this.turn || this.changingSetting || this.staging || this.forking || this.followUps.hasWaiting || !!this.kickoff.snapshot();
+    return !!this.turn || this.changingSetting || this.staging || this.forking || this.compacting || this.followUps.hasWaiting || !!this.kickoff.snapshot();
+  }
+
+  get isBusy(): boolean {
+    return this.busy;
   }
 
   get requiresAbort(): boolean {
@@ -376,7 +416,8 @@ class LiveExternalSlot implements ExternalSlot {
     );
   }
 
-  async open(harness: ExternalHarness): Promise<void> {
+  async open(harness: ExternalHarness, openOptions?: ExternalOpenOptions): Promise<void> {
+    this.harness = harness;
     if (this.record?.turnPending) {
       await this.updateRecord((record) => ({
         ...record,
@@ -387,7 +428,9 @@ class LiveExternalSlot implements ExternalSlot {
     }
     const signal = this.scope.signal;
     signal.throwIfAborted();
-    const externalId = this.record?.externalId;
+    const externalId = openOptions?.reuseExternalId === false ? undefined : this.record?.externalId || undefined;
+    const requestedModelId = openOptions?.modelId ?? (!externalId ? this.record?.preferences?.modelId : undefined);
+    const seedContext = openOptions?.seedContext ?? (!externalId ? this.record?.pendingSeedContext : undefined);
     this.mcp = await this.registerMcp({
       sessionId: this.id,
       cwd: this.workspacePath,
@@ -405,6 +448,8 @@ class LiveExternalSlot implements ExternalSlot {
     const runtime = await harness.open({
       cwd: this.workspacePath,
       externalId,
+      ...(requestedModelId !== undefined && { modelId: requestedModelId }),
+      ...(seedContext !== undefined && { seedContext }),
       signal,
       mcpServers: [this.mcp.server],
       ...(context?.env && { env: context.env }),
@@ -419,6 +464,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!runtime.externalId || (externalId !== undefined && runtime.externalId !== externalId)) {
       throw new Error('The harness did not open the requested external conversation.');
     }
+    this.reportDiscoveredModels();
     if (!this.record) {
       const now = new Date().toISOString();
       const record: ExternalSessionRecord = {
@@ -428,6 +474,8 @@ class LiveExternalSlot implements ExternalSlot {
         harnessId: this.harnessId,
         harnessLabel: this.harnessLabel,
         externalId: runtime.externalId,
+        ...(openOptions?.handedOffFrom && { handedOffFrom: openOptions.handedOffFrom }),
+        ...(requestedModelId !== undefined && { preferences: { modelId: requestedModelId } }),
         created: now,
         modified: now,
         messages: [],
@@ -436,6 +484,28 @@ class LiveExternalSlot implements ExternalSlot {
       };
       await this.save(record);
       this.record = record;
+    } else if (externalId === undefined) {
+      const currentModel = this.currentModel();
+      const messages = this.record.messages.map((message, index, array) => {
+        if (index === array.length - 1 && message.role === 'compactionSummary' && message.harnessSwitch && !message.harnessSwitch.toModel && currentModel) {
+          return {
+            ...message,
+            harnessSwitch: { ...message.harnessSwitch, toModel: currentModel.name || currentModel.id },
+          };
+        }
+        return message;
+      });
+      const updated: ExternalSessionRecord = {
+        ...this.record,
+        harnessId: this.harnessId,
+        harnessLabel: this.harnessLabel,
+        externalId: runtime.externalId,
+        pendingSeedContext: undefined,
+        ...(requestedModelId !== undefined && { preferences: { ...this.record.preferences, modelId: requestedModelId } }),
+        messages,
+      };
+      await this.save(updated);
+      this.record = updated;
     }
     if (this.record.preferences) {
       await restoreExternalPreferences(runtime, this.record.preferences, signal);
@@ -468,6 +538,13 @@ class LiveExternalSlot implements ExternalSlot {
     await this.saveHarnessTitle({ reportStatus: false });
     signal.throwIfAborted();
     this.statusChanged(this);
+  }
+
+  private reportDiscoveredModels(): void {
+    const available = this.runtime?.models?.snapshot()?.available;
+    if (available && available.length > 0) {
+      this.reportModels?.(this.harnessId, available);
+    }
   }
 
   abortPendingLifecycle(): void {
@@ -508,11 +585,11 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username = 'default'): void {
+  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username = 'default', onResync?: (reason?: 'compaction') => void): void {
     if (!this.isOpen) {
       throw new Error(CLOSED);
     }
-    this.observers.set(observer, { send, username });
+    this.observers.set(observer, { send, username, onResync });
     this.publishChat();
   }
 
@@ -700,8 +777,19 @@ class LiveExternalSlot implements ExternalSlot {
       return;
     }
     if (event.type === 'models_changed' || event.type === 'settings_changed') {
+      this.reportDiscoveredModels();
       if (!this.changingSetting) {
         this.broadcastSettings();
+      }
+    } else if (event.type === 'compacted') {
+      if (this.compacting) {
+        if (event.summary !== undefined) {
+          this.manualCompactionEventSummary = event.summary;
+        }
+      } else {
+        void this.handleHarnessAutoCompacted(event.summary).catch((error: unknown) => {
+          console.error('[ExternalSessions] Auto-compaction update failed:', error);
+        });
       }
     } else if (event.type === 'context_usage') {
       this.updateContextUsage(event.used, event.size);
@@ -724,6 +812,173 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
+  private async handleHarnessAutoCompacted(summaryText?: string): Promise<void> {
+    if (!this.isOpen) {
+      return;
+    }
+    const summary = summaryText?.trim() ?? '';
+    const message: PimoteAgentMessage = {
+      role: 'compactionSummary',
+      entryId: randomUUID(),
+      content: [{ type: 'text', text: summary }],
+    };
+    await this.updateRecord((record) => ({
+      ...record,
+      messages: [...record.messages, message],
+      modified: new Date().toISOString(),
+    }));
+    if (!this.isOpen) {
+      return;
+    }
+    this.buffer.invalidateReplay();
+    this.publish({ type: 'auto_compaction_end', result: { summary }, aborted: false, willRetry: false, meta: this.meta() });
+    this.resyncObservers('compaction');
+    this.statusChanged(this, false);
+  }
+
+  private resyncObservers(reason?: 'compaction'): void {
+    let sharedSnapshot: ReturnType<LiveExternalSlot['sync']>['snapshot'];
+    for (const [observer, attachment] of this.observers) {
+      if (attachment.onResync) {
+        try {
+          attachment.onResync(reason);
+        } catch (error) {
+          console.error('[ExternalSessions] Observer resync failed:', error);
+        }
+        continue;
+      }
+      sharedSnapshot ??= this.sync().snapshot;
+      if (!sharedSnapshot) {
+        continue;
+      }
+      try {
+        const resyncEvent: Extract<PimoteEvent, { type: 'full_resync' }> = { ...sharedSnapshot, type: 'full_resync', sessionId: this.id };
+        if (reason) {
+          resyncEvent.reason = reason;
+        }
+        if (!attachment.send(resyncEvent)) {
+          this.observers.delete(observer);
+        }
+      } catch (error) {
+        console.error('[ExternalSessions] Observer resync send failed:', error);
+        this.observers.delete(observer);
+      }
+    }
+  }
+
+  async compact(customInstructions?: string): Promise<{ summary: string }> {
+    const runtime = this.runtime;
+    if (!this.isOpen || !runtime) {
+      throw new Error(CLOSED);
+    }
+    if (this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
+      throw new Error('Wait for the session to become idle before compacting.');
+    }
+    this.compacting = true;
+    this.manualCompactionEventSummary = undefined;
+    this.publish({ type: 'auto_compaction_start', reason: 'manual' });
+    try {
+      if (typeof runtime.compact === 'function') {
+        const result = await raceSignal(runtime.compact(customInstructions), this.scope.signal);
+        const summary = (result?.summary ?? this.manualCompactionEventSummary ?? '').trim();
+        const compactionMessage: PimoteAgentMessage = {
+          role: 'compactionSummary',
+          entryId: randomUUID(),
+          content: [{ type: 'text', text: summary }],
+        };
+        await this.updateRecord((record) => ({
+          ...record,
+          messages: [...record.messages, compactionMessage],
+          modified: new Date().toISOString(),
+        }));
+        this.buffer.invalidateReplay();
+        this.publish({ type: 'auto_compaction_end', result: { summary }, aborted: false, willRetry: false, meta: this.meta() });
+        this.resyncObservers('compaction');
+        this.statusChanged(this, false);
+        return { summary };
+      }
+
+      if (!this.distillCompaction || !this.harness || !this.mcp) {
+        throw new Error('Manual compaction is not available for this harness.');
+      }
+      const { summary } = await this.distillCompaction({
+        messages: this.messages(),
+        customInstructions,
+        signal: this.scope.signal,
+      });
+      this.scope.signal.throwIfAborted();
+      const currentModel = this.currentModel();
+      const preservedModelId = this.record?.preferences?.modelId ?? currentModel?.id;
+      const context = await this.hostContext?.(this.id, this.workspacePath);
+      this.scope.signal.throwIfAborted();
+
+      await runtime.dispose();
+      this.runtime = undefined;
+
+      const nextRuntime = await this.harness.open({
+        cwd: this.workspacePath,
+        externalId: undefined,
+        ...(preservedModelId !== undefined && { modelId: preservedModelId }),
+        seedContext: summary,
+        signal: this.scope.signal,
+        mcpServers: [this.mcp.server],
+        ...(context?.env && { env: context.env }),
+        ...(context?.instructions && { instructions: context.instructions }),
+        emit: (event) => this.receive(event),
+        askQuestion: (question) => this.select(question),
+        onExit: (message) => this.fail(message || 'The external harness exited.'),
+      });
+      this.runtime = nextRuntime;
+      this.scope.signal.throwIfAborted();
+      if (!nextRuntime.externalId) {
+        throw new Error('The harness did not return a session ID after compaction.');
+      }
+      this.reportDiscoveredModels();
+      if (this.record?.preferences) {
+        await restoreExternalPreferences(nextRuntime, this.record.preferences, this.scope.signal);
+      }
+      const nextModel = this.currentModel() ?? currentModel;
+      const harnessSwitch: NonNullable<PimoteAgentMessage['harnessSwitch']> = {
+        fromHarnessId: this.harnessId,
+        toHarnessId: this.harnessId,
+        toHarnessLabel: this.harnessLabel,
+        freshSessionOnly: true,
+      };
+      if (nextModel) {
+        harnessSwitch.toModel = nextModel.name || nextModel.id;
+      }
+      const compactionMessage: PimoteAgentMessage = {
+        role: 'compactionSummary',
+        entryId: randomUUID(),
+        content: [{ type: 'text', text: summary }],
+        harnessSwitch,
+      };
+      await this.updateRecord((record) => ({
+        ...record,
+        externalId: nextRuntime.externalId,
+        messages: [...record.messages, compactionMessage],
+        forkCursors: undefined,
+        modified: new Date().toISOString(),
+      }));
+      this.buffer.invalidateReplay();
+      this.publish({ type: 'auto_compaction_end', result: { summary }, aborted: false, willRetry: false, meta: this.meta() });
+      this.resyncObservers('compaction');
+      this.statusChanged(this, false);
+      return { summary };
+    } catch (error) {
+      if (this.isOpen) {
+        this.publish({ type: 'auto_compaction_end', result: null, aborted: true, willRetry: false, errorMessage: errorMessage(error), meta: this.meta() });
+      }
+      throw error;
+    } finally {
+      this.compacting = false;
+      this.manualCompactionEventSummary = undefined;
+      if (this.isOpen) {
+        this.kickoff.schedule();
+      }
+    }
+  }
+
   private updateContextUsage(used: number, size: number): void {
     if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(size) || size <= 0) {
       return;
@@ -741,8 +996,8 @@ class LiveExternalSlot implements ExternalSlot {
     if (!this.isOpen || !runtime) {
       throw new Error(CLOSED);
     }
-    if (this.archiving || this.changingSetting || this.forking) {
-      throw new Error('Wait for the setting change or fork to finish.');
+    if (this.archiving || this.changingSetting || this.forking || this.compacting) {
+      throw new Error('Wait for the setting change, compaction, or fork to finish.');
     }
     if (this.staging) {
       throw new Error('Wait for the staged message to finish saving.');
@@ -1406,7 +1661,14 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   meta(): SessionMeta {
-    return { gitBranch: null, ...this.git, contextUsage: this.contextUsage, tokenUsage: this.record?.tokenUsage, lifetimeCostUsd: this.record?.lifetimeCostUsd };
+    return {
+      gitBranch: null,
+      ...this.git,
+      contextUsage: this.contextUsage,
+      tokenUsage: this.record?.tokenUsage,
+      lifetimeCostUsd: this.record?.lifetimeCostUsd,
+      ...(this.record?.handedOffFrom && { handedOffFrom: this.record.handedOffFrom }),
+    };
   }
 
   private modelInfo({ id, name }: ExternalModel): NonNullable<SessionState['model']> {
@@ -1462,7 +1724,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (this.archiving || this.turn || this.changingSetting || this.forking || this.staging) {
+    if (this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
       throw new Error('Wait for the current session operation to finish.');
     }
     this.changingSetting = true;
@@ -1528,6 +1790,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.canDelete) {
       features.push('delete');
     }
+    if (this.hasConversationTree?.(this.id)) {
+      features.push('treeNavigation');
+    }
     return features;
   }
 
@@ -1556,7 +1821,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!runtime.forkConversation) {
       throw new Error('This harness cannot fork the conversation.');
     }
-    if (this.turn || this.changingSetting || this.forking || this.staging) {
+    if (this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
       throw new Error('Wait for the session to become idle before forking.');
     }
     const record = this.savedRecord();
@@ -1691,7 +1956,7 @@ class LiveExternalSlot implements ExternalSlot {
       ...this.settings(promptCommands),
       promptCommands,
       isStreaming: this.isStreaming,
-      isCompacting: false,
+      isCompacting: this.compacting,
       messageCount: messages.length,
     };
     const cursor = this.buffer.currentCursor;
@@ -1749,6 +2014,11 @@ export class ExternalSessions {
     return this.records.has(id);
   }
 
+  getRecord(id: string): ExternalSessionRecord | undefined {
+    const record = this.records.get(id);
+    return record ? { ...record, messages: [...record.messages] } : undefined;
+  }
+
   savedTranscript(id: string): ReadonlyArray<PimoteAgentMessage> | undefined {
     return this.records.get(id)?.messages;
   }
@@ -1793,17 +2063,106 @@ export class ExternalSessions {
     return summary(record, null, features);
   }
 
-  create(workspacePath: string, harnessId: string): Promise<ExternalSlot> {
-    const id = `external-${randomUUID()}`;
+  create(workspacePath: string, harnessId: string, options?: ExternalCreateOptions): Promise<ExternalSlot> {
+    const id = options?.id ?? `external-${randomUUID()}`;
     return this.serialize(
       id,
       async () => {
         this.assertRunning();
         const harness = this.findHarness(harnessId);
-        return this.open({ id, workspacePath, harnessId, harnessLabel: harness.label }, harness);
+        return this.open({ id, workspacePath, harnessId, harnessLabel: harness.label }, harness, undefined, {
+          modelId: options?.modelId,
+          seedContext: options?.seedContext,
+          handedOffFrom: options?.handedOffFrom,
+        });
       },
       workspacePath,
     );
+  }
+
+  /** Replace or adopt a session ID on an external harness (used for harness switching and cross-harness tree navigation). */
+  adoptSwitchedSession(record: ExternalSessionRecord, options?: ExternalAdoptOptions): Promise<ExternalSlot> {
+    return this.serialize(
+      record.id,
+      async () => {
+        this.assertRunning();
+        const harness = this.findHarness(record.harnessId);
+        await this.retire(record.id);
+        const reuseExternalId = options?.reuseExternalId === true;
+        const preparedRecord: ExternalSessionRecord = {
+          ...record,
+          harnessLabel: harness.label,
+        };
+        if (!reuseExternalId) {
+          preparedRecord.externalId = record.externalId || 'pending';
+        }
+        return this.open({ id: record.id, workspacePath: record.workspacePath, harnessId: record.harnessId, harnessLabel: harness.label }, harness, preparedRecord, {
+          modelId: options?.modelId,
+          seedContext: options?.seedContext,
+          reuseExternalId,
+        });
+      },
+      record.workspacePath,
+    );
+  }
+
+  /** Retire the live runtime and drop the local external JSON record without deleting the harness's backend conversation. */
+  removeLocalRecord(id: string): Promise<void> {
+    return this.serialize(id, async () => {
+      await this.retire(id);
+      this.records.delete(id);
+      await this.storage.remove(id);
+    });
+  }
+
+  /** Fork an external backend session (either currently live or temporarily opened) at an optional fork cursor. */
+  async forkExternalBackend(id: string, harnessId: string, workspacePath: string, externalId: string, cursor?: string): Promise<string> {
+    const live = this.slots.get(id);
+    if (live?.isOpen && live.harnessId === harnessId && this.records.get(id)?.externalId === externalId) {
+      const record = this.records.get(id);
+      if (record) {
+        const entryId = cursor ? Object.entries(record.forkCursors ?? {}).find(([, value]) => value === cursor)?.[0] : record.messages.at(-1)?.entryId;
+        if (entryId) {
+          const forked = await live.forkConversation(`temp-${randomUUID()}`, entryId);
+          return forked.externalId;
+        }
+      }
+    }
+    const harness = this.findHarness(harnessId);
+    const controller = new AbortController();
+    const mcp = await this.options.registerMcp({
+      sessionId: id,
+      cwd: workspacePath,
+      signal: controller.signal,
+      acceptsToolCalls: () => false,
+      send: () => {},
+    });
+    let runtime: ExternalHarnessSession | undefined;
+    try {
+      const context = await this.options.hostContext?.(id, workspacePath);
+      runtime = await harness.open({
+        cwd: workspacePath,
+        externalId,
+        signal: controller.signal,
+        mcpServers: [mcp.server],
+        ...(context?.env && { env: context.env }),
+        ...(context?.instructions && { instructions: context.instructions }),
+        emit: () => {},
+        onExit: () => {},
+      });
+      if (typeof runtime.forkConversation !== 'function') {
+        throw new Error('This harness cannot fork the conversation.');
+      }
+      const forkedId = await runtime.forkConversation(cursor);
+      if (typeof forkedId !== 'string' || !forkedId.trim() || forkedId === externalId) {
+        throw new Error('The harness did not return a distinct fork ID.');
+      }
+      return forkedId;
+    } finally {
+      controller.abort();
+      await runtime?.dispose().catch(() => undefined);
+      await mcp.dispose?.().catch(() => undefined);
+    }
   }
 
   forkConversation(sourceId: string, entryId: string): Promise<ForkConversationResponseData> {
@@ -2110,7 +2469,7 @@ export class ExternalSessions {
     return record;
   }
 
-  private async open(identity: SlotIdentity, harness: ExternalHarness, record?: ExternalSessionRecord): Promise<ExternalSlot> {
+  private async open(identity: SlotIdentity, harness: ExternalHarness, record?: ExternalSessionRecord, openOptions?: ExternalOpenOptions): Promise<ExternalSlot> {
     const slot = new LiveExternalSlot(
       identity,
       record,
@@ -2138,10 +2497,22 @@ export class ExternalSessions {
       this.options.recapAvailable,
       this.options.recordParticipation,
       this.options.hostContext,
+      (harnessId, models) => {
+        void this.options.modelCatalog
+          ?.record(harnessId, models)
+          .then((changed) => {
+            if (changed) {
+              this.options.onModelsCatalogChanged?.();
+            }
+          })
+          .catch(() => undefined);
+      },
+      this.options.distillCompaction,
+      this.options.hasConversationTree,
     );
     this.slots.set(identity.id, slot);
     try {
-      await slot.open(harness);
+      await slot.open(harness, openOptions);
       if (!slot.isOpen) {
         throw new Error(CLOSED);
       }

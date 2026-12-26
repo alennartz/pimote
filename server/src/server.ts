@@ -52,12 +52,16 @@ import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
 import { ExternalSessions } from './external-sessions.js';
-import { describeHarnesses } from './session-features.js';
+import { describeHarnesses, NATIVE_HARNESS_ID } from './session-features.js';
 import { buildExternalHostContext } from './session-host-context.js';
 import { resolveFallbackRecapModel } from './session-recap.js';
 import { createPimoteMcpEndpoint } from './pimote-mcp.js';
 import { createExternalSessionManagement } from './external-session-management.js';
 import { prepareExternalWorkspace } from './external-workspace.js';
+import { ConversationOrchestrator } from './conversation-orchestrator.js';
+import { ConversationStore } from './conversation-store.js';
+import { generateCompactionCheckpoint } from './conversation-distill.js';
+import { resolveSessionAcrossWorkspaces } from './session-records.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
@@ -381,6 +385,10 @@ async function serveFallback(req: http.IncomingMessage, res: http.ServerResponse
   }
 }
 
+interface OrchestratorRef {
+  current: ConversationOrchestrator | undefined;
+}
+
 export interface PimoteServer {
   httpServer: http.Server;
   wss: WebSocketServer;
@@ -618,6 +626,7 @@ export async function createServer(
       role,
       localId,
       externalSessions,
+      conversationOrchestrator,
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
     return handler;
@@ -691,6 +700,7 @@ export async function createServer(
         },
       })
     : undefined;
+  const conversationOrchestratorRef: OrchestratorRef = { current: undefined };
   const externalSessions: ExternalSessions | undefined =
     globalSettings?.getExternalHarnesses && globalSettings.externalSessionsDirectory && mcp
       ? await ExternalSessions.load({
@@ -700,6 +710,17 @@ export async function createServer(
           rotationFacts: globalSettings.rotationFacts,
           onArchiveAfterReply: globalSettings.onArchiveAfterReply,
           registerMcp: (scope) => mcp.register(scope),
+          modelCatalog: globalSettings.harnessModelCatalog,
+          onModelsCatalogChanged: globalSettings.onModelsCatalogChanged,
+          distillCompaction: ({ messages, customInstructions, signal }) =>
+            generateCompactionCheckpoint({
+              messages,
+              modelRuntime: sessionManager.getModelRuntime(),
+              recapModel: readConfig().recapModel,
+              customPrompt: customInstructions,
+              signal,
+            }),
+          hasConversationTree: (sessionId) => conversationOrchestratorRef.current?.hasTreeSync(sessionId) ?? false,
           hostContext: (sessionId, cwd) =>
             buildExternalHostContext(sessionId, cwd, {
               getTask: (path) => globalSettings.taskWorkspaces?.getByPath(path),
@@ -745,6 +766,91 @@ export async function createServer(
         })
       : undefined;
   const externalWorkspaceActivity = (workspacePath: string) => externalSessions?.workspaceActivity(workspacePath) ?? [];
+  const conversationStore = globalSettings?.conversationStore ?? new ConversationStore(join(PIMOTE_STATE_DIR, 'conversations'));
+  const conversationOrchestrator = new ConversationOrchestrator({
+    sessionManager,
+    externalSessions,
+    conversationStore,
+    sessionRecords,
+    sessionMetadataStore,
+    getExternalHarnesses: () => globalSettings?.getExternalHarnesses?.() ?? [],
+    getConfig: readConfig,
+    preparePiWorkspace: async (workspacePath) => {
+      const tasks = globalSettings?.taskWorkspaces;
+      if (tasks?.getByPath(workspacePath)) {
+        return;
+      }
+      await tasks?.verify(workspacePath);
+      await repoIndex?.runOpenHooks(workspacePath);
+    },
+    prepareExternalWorkspace: async (workspacePath) => {
+      const tasks = globalSettings?.taskWorkspaces;
+      await tasks?.verify(workspacePath);
+      await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks);
+    },
+    findPiSessionRecord: async (sessionId, workspacePath) => {
+      if (workspacePath) {
+        const filePath = await sessionRecords.resolveSessionPath(workspacePath, sessionId);
+        if (filePath) {
+          return { workspacePath, sessionFilePath: filePath };
+        }
+      }
+      const listed = workspaceRegistry ? (await workspaceRegistry.listLazy()).map((workspace) => workspace.path) : [];
+      const taskPaths = globalSettings?.taskWorkspaces?.paths() ?? [];
+      return resolveSessionAcrossWorkspaces(sessionRecords, [...listed, ...taskPaths], config.managerRoot, sessionId);
+    },
+    onHarnessSwitched: async (event) => {
+      for (const handler of clientRegistry.values()) {
+        if (handler.hasSubscribedSession(event.sessionId)) {
+          await handler.reattachAfterHarnessSwitch(event);
+        }
+      }
+      workspaceListing?.invalidateSessionMetadata([event.workspacePath]);
+      if (event.toHarnessId === NATIVE_HARNESS_ID) {
+        publishNativeSidebar(event.sessionId, event.workspacePath);
+      } else {
+        const slot = externalSessions?.getLive(event.sessionId);
+        if (slot) {
+          const summary = slot.summary();
+          const { gitBranch, gitScope } = slot.meta();
+          const native = sessionManager.getAllSessions().filter((live) => live.workspacePath === slot.workspacePath);
+          const activity = summarizeWorkspaceActivity([...native.map(({ sessionState }) => sessionState), ...externalWorkspaceActivity(slot.workspacePath)]);
+          for (const handler of clientRegistry.values()) {
+            handler.sendToClient({
+              type: 'session_state_changed',
+              sessionId: slot.id,
+              workspacePath: slot.workspacePath,
+              harnessId: slot.harnessId,
+              harnessLabel: slot.harnessLabel,
+              features: summary.features,
+              liveStatus: summary.liveStatus ?? null,
+              connectedClientId: null,
+              ...activity,
+              gitBranch: gitScope === undefined ? undefined : gitBranch,
+              gitScope,
+              sessionName: summary.name ?? '',
+              firstMessage: summary.firstMessage,
+              messageCount: summary.messageCount,
+            });
+          }
+        }
+      }
+    },
+    linkSessionForUser: async (username, sessionId, workspacePath) => {
+      if (userProfiles && (await userProfiles.link(username, { sessionId, workspacePath }))) {
+        WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, username);
+      }
+    },
+    broadcastSessionEvent: (sessionId, event) => {
+      for (const handler of clientRegistry.values()) {
+        if (handler.hasSubscribedSession(sessionId)) {
+          handler.sendToClient(event);
+        }
+      }
+    },
+  });
+  conversationOrchestratorRef.current = conversationOrchestrator;
+  await conversationOrchestrator.initialize();
   const externalSessionManagement =
     externalSessions &&
     createExternalSessionManagement(externalSessions, {

@@ -39,6 +39,12 @@ const { newSessionDialog, startSessionInWorkspace } = await import('#lib/stores/
 
 const defaultHarness = { id: 'built-in', label: 'Built-in Agent', default: true };
 const registeredHarness = { id: 'registered-tool', label: 'Registered Tool' };
+const claudeHarness = {
+  id: 'claude',
+  label: 'Claude',
+  icon: 'claude',
+  models: [{ provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }],
+};
 
 const alpha = { path: '/w/alpha' };
 
@@ -73,8 +79,8 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-describe('harness picker', () => {
-  it.each([undefined, registeredHarness.id])('uses the normal open command for harness selection "%s"', async (harnessId) => {
+describe('unified model and harness picker', () => {
+  it('defaults to the default harness and sends the normal open command without overriding model', async () => {
     serverCapabilities.handleEvent({
       type: 'server_capabilities',
       voice: false,
@@ -84,30 +90,49 @@ describe('harness picker', () => {
     destroy = render(alpha.path);
     await tick();
 
-    const select = document.querySelector<HTMLSelectElement>('select')!;
-    expect(select.value).toBe(defaultHarness.id);
-    expect(Array.from(select.options, (option) => option.text)).toEqual([registeredHarness.label, defaultHarness.label]);
-    if (harnessId) {
-      select.value = harnessId;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      await tick();
-    }
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Model"]');
+    expect(trigger?.textContent?.trim()).toBe(defaultHarness.label);
 
     button('Start session').click();
-    await vi.waitFor(() => {
-      const command = { type: 'open_session', workspacePath: alpha.path };
-      if (harnessId) {
-        expect(connection.send).toHaveBeenCalledWith({ ...command, harnessId });
-      } else {
-        expect(connection.send).toHaveBeenCalledWith(command);
-      }
-    });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
   });
-  it('offers no picker when the server lists only its default harness', async () => {
+
+  it('picks a harness and model in one dropdown and passes harnessId, provider, and modelId on open_session', async () => {
+    serverCapabilities.handleEvent({
+      type: 'server_capabilities',
+      voice: false,
+      tagSnippets: [],
+      harnesses: [defaultHarness, claudeHarness],
+    });
+    destroy = render(alpha.path);
+    await tick();
+
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!;
+    trigger.click();
+    const findOption = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Claude Opus 4.6');
+    await vi.waitFor(() => expect(findOption()).toBeDefined());
+    findOption()!.click();
+    await tick();
+
+    expect(trigger.textContent?.trim()).toBe('Claude · Claude Opus 4.6');
+
+    button('Start session').click();
+    await vi.waitFor(() =>
+      expect(connection.send).toHaveBeenCalledWith({
+        type: 'open_session',
+        workspacePath: alpha.path,
+        harnessId: 'claude',
+        provider: 'anthropic',
+        modelId: 'claude-opus-4-6',
+      }),
+    );
+  });
+
+  it('offers no picker when the server lists only its default harness with no models', async () => {
     serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [], harnesses: [defaultHarness] });
     destroy = render(alpha.path);
     await tick();
-    expect(document.querySelector('select')).toBeNull();
+    expect(document.querySelector('button[aria-label="Model"]')).toBeNull();
 
     button('Start session').click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));

@@ -82,6 +82,8 @@ export async function dispatchExternalCommand(
       return { level: await slot.selectThinkingLevel(command.level) };
     case 'cycle_thinking_level':
       return { level: await slot.cycleThinkingLevel() };
+    case 'compact':
+      return { result: await slot.compact(command.customInstructions) };
     case 'get_state':
       return { state: slot.sync().state };
     case 'get_session_meta':

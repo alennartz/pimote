@@ -148,7 +148,7 @@ export function createQueryOptions(open: ExternalHarnessOpenOptions, config: Ses
   return {
     ...profile,
     cwd: open.cwd,
-    model: config.model,
+    model: open.modelId?.trim() || config.model,
     maxBudgetUsd: config.maxBudgetUsd,
     systemPrompt: { type: 'preset', preset: 'claude_code', append, snapshot: false },
     persistSession: true,

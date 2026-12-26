@@ -164,3 +164,9 @@ void test('reports typed stops and API failures without disclosing synthetic ass
     assert.equal(turn.events[0].type, 'turn_usage');
   }
 });
+
+void test('emits compacted when a compact_boundary system message arrives during a turn', () => {
+  const turn = conversation();
+  turn.send({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 12_000, post_tokens: 3000 } });
+  assert.deepEqual(turn.events, [{ type: 'compacted' }]);
+});

@@ -1,12 +1,11 @@
 <script lang="ts">
-  import type { LauncherSessionHit, PromptCommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { LauncherSessionHit, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { ComposerCommandItem } from '#lib/composer-policy.js';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import Folder from '@lucide/svelte/icons/folder';
   import Slash from '@lucide/svelte/icons/slash';
-  import Bot from '@lucide/svelte/icons/bot';
-  import User from '@lucide/svelte/icons/user';
-  import { matchingMentions } from '#lib/conversation-mentions.js';
+  import HarnessIcon from './HarnessIcon.svelte';
   import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { shortSessionId } from '#lib/session-summary.js';
@@ -22,7 +21,7 @@
   }
 
   interface Props {
-    items: PromptCommandInfo[];
+    items: ComposerCommandItem[];
     query: string;
     visible: boolean;
     mode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions';
@@ -142,6 +141,9 @@
         name: '#' + s.name,
         value: sessionReference(s.name, s.id),
         description: s.workspace + ' · ' + shortSessionId(s.id),
+        externalHarnessId: undefined as string | undefined,
+        externalHarnessLabel: undefined as string | undefined,
+        externalHarnessIcon: undefined as string | undefined,
       }));
     }
     if (mode === 'command') {
@@ -149,20 +151,19 @@
         name: c.name,
         value: undefined,
         description: c.description,
+        externalHarnessId: c.externalHarnessId,
+        externalHarnessLabel: c.externalHarnessLabel,
+        externalHarnessIcon: c.externalHarnessIcon,
       }));
     }
-    const results: Completion[] = [];
-    if (visible && (mode === 'mentions' || mode === 'fileRefs')) {
-      const matching = matchingMentions(mentions, query);
-      for (const mention of mode === 'fileRefs' ? matching.slice(0, 6) : matching) {
-        const name = `@${mention.member.handle}`;
-        results.push({ name, value: name, mention });
-      }
-    }
-    if (mode !== 'mentions') {
-      for (const item of serverItems) results.push({ name: item.label, value: item.value, description: item.description });
-    }
-    return results;
+    return serverItems.map((a) => ({
+      name: a.label,
+      value: a.value,
+      description: a.description,
+      externalHarnessId: undefined as string | undefined,
+      externalHarnessLabel: undefined as string | undefined,
+      externalHarnessIcon: undefined as string | undefined,
+    }));
   });
 
   let highlightIndex = $state(0);
@@ -251,13 +252,15 @@
         onpointerdown={(event) => event.preventDefault()}
         onclick={() => onselect(item)}
       >
-        {#if item.mention}
-          {@render mentionRow(item.mention)}
-        {:else}
-          <Icon class="text-primary size-[17px] shrink-0" />
-          <span class="min-w-0">
-            <span class="block truncate">{mode === 'command' ? `/${item.name}` : path.slice(split)}</span>
-            <small class="text-foreground/70 block truncate text-xs">{mode === 'command' ? item.description : path.slice(0, split) || 'Workspace root'}</small>
+        <Icon class="text-primary size-[17px] shrink-0" />
+        <span class="min-w-0 flex-1">
+          <span class="block truncate">{mode === 'command' ? `/${item.name}` : path.slice(split)}</span>
+          <small class="text-foreground/70 block truncate text-xs">{mode === 'command' ? item.description : path.slice(0, split) || 'Workspace root'}</small>
+        </span>
+        {#if mode === 'command' && item.externalHarnessId}
+          {@const harnessTitle = `${item.externalHarnessLabel ?? item.externalHarnessId} command`}
+          <span class="ml-auto flex shrink-0 items-center" title={harnessTitle} aria-label={harnessTitle}>
+            <HarnessIcon harnessId={item.externalHarnessId} icon={item.externalHarnessIcon} class="size-3.5 shrink-0" />
           </span>
         {/if}
       </button>
@@ -277,7 +280,7 @@
   >
     {#each displayItems as item, i (item.name + '-' + i)}
       <button
-        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors max-md:min-h-11 {i === highlightIndex ? 'bg-accent' : 'hover:bg-accent/50'}"
+        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors {i === highlightIndex ? 'bg-accent' : 'hover:bg-accent/50'}"
         onpointerdown={(e) => e.preventDefault()}
         onclick={() => {
           highlightIndex = i;
@@ -295,6 +298,12 @@
           {#if item.description}
             <span class="text-muted-foreground min-w-0 flex-1 truncate text-xs">{item.description}</span>
           {/if}
+        {/if}
+        {#if mode === 'command' && item.externalHarnessId}
+          {@const harnessTitle = `${item.externalHarnessLabel ?? item.externalHarnessId} command`}
+          <span class="ml-auto flex shrink-0 items-center" title={harnessTitle} aria-label={harnessTitle}>
+            <HarnessIcon harnessId={item.externalHarnessId} icon={item.externalHarnessIcon} class="size-3.5 shrink-0" />
+          </span>
         {/if}
       </button>
     {/each}

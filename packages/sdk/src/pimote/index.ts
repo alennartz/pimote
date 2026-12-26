@@ -3,7 +3,11 @@ import type { WorkspaceSource } from '../workspaces/types.js';
 export interface ExternalHarness {
   id: string;
   label: string;
+  /** Optional inline SVG markup or built-in icon identifier for the UI. */
+  icon?: string;
   open(options: ExternalHarnessOpenOptions): Promise<ExternalHarnessSession>;
+  /** Optionally discover available models without opening a conversation. */
+  listModels?(): Promise<ReadonlyArray<ExternalModel>>;
   /** Permanently remove the harness's stored conversation when supported. */
   deleteConversation?(options: { cwd: string; externalId: string }): Promise<void>;
   /** Persist a renamed conversation title in the harness's own store when supported. */
@@ -14,6 +18,10 @@ export interface ExternalHarnessOpenOptions {
   cwd: string;
   /** If supplied, reopen this conversation or throw. Never create a replacement. */
   externalId?: string;
+  /** Preferred model ID when starting a new conversation. */
+  modelId?: string;
+  /** Optional plain-text context checkpoint to seed a fresh conversation. */
+  seedContext?: string;
   signal: AbortSignal;
   mcpServers: ReadonlyArray<ExternalMcpServer>;
   /** Session-scoped environment variables supplied by Pimote (for example AGENT_BROWSER_*). */
@@ -59,7 +67,13 @@ export interface ExternalHarnessSession {
   acceptsForkCursor?: boolean;
   /** Fork the whole conversation, or up to the given fork cursor when supported, into a distinct reopenable ID without changing the source session. */
   forkConversation?(cursor?: string): Promise<string>;
+  /** Compact the active conversation in place when the harness supports native compaction. */
+  compact?(instructions?: string): Promise<ExternalCompactionResult>;
   dispose(): Promise<void>;
+}
+
+export interface ExternalCompactionResult {
+  summary?: string;
 }
 
 export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed' | { failure: 'token_limit' | 'request_limit' | 'refused' };
@@ -123,6 +137,8 @@ export type ExternalHarnessEvent =
   | { type: 'thinking'; text: string }
   /** An opaque fork point for the current assistant reply, accepted by forkConversation(cursor). */
   | { type: 'fork_cursor'; cursor: string }
+  /** The harness compacted its context in place. */
+  | { type: 'compacted'; summary?: string }
   | { type: 'settings_changed' }
   | { type: 'models_changed' }
   /** The session has updated its promptCommands snapshot. */

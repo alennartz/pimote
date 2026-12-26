@@ -28,7 +28,7 @@ interface BaseField {
 
 export type Field = BaseField &
   (
-    | { type: 'text' | 'paragraph' | 'provider' | 'model' | 'modelRef'; placeholder?: string }
+    | { type: 'text' | 'paragraph' | 'provider' | 'model' | 'modelRef' | 'harnessModel'; placeholder?: string }
     | { type: 'number'; placeholder: string; min: number; max?: number; unit?: string }
     | { type: 'switch'; fallback: boolean }
     | { type: 'list'; item: string; placeholder: string }
@@ -84,6 +84,7 @@ const pimote: Array<Section> = [
     title: 'Sessions',
     icon: MessagesSquare,
     fields: [
+      { type: 'harnessModel', key: 'defaultModel', label: 'Default model', hint: 'Harness and model used for new conversations.', placeholder: 'Automatic' },
       { type: 'modelRef', key: 'recapModel', label: 'Recap model', hint: 'Model for session recaps. Append :level to set thinking effort.', placeholder: 'Session model' },
       {
         type: 'paragraph',

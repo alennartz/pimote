@@ -90,6 +90,7 @@ void test('selects Gemini authentication only after an explicit operator opt-in'
   const cached = await register({ executable });
   assert.equal(cached.id, 'antigravity');
   assert.equal(cached.label, 'Antigravity');
+  assert.equal(cached.icon, 'antigravity');
   await assert.rejects(cached.open(options), { code: -32_000 });
 
   const gemini = await register({ executable, authMethod: 'gemini-api-key' });

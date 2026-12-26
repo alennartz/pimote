@@ -125,6 +125,12 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   signal.throwIfAborted();
   const mode = config.apiKey === undefined ? 'ambient' : 'isolated';
   const startupOpen: Startup['open'] = { cwd, externalId, mcpServers };
+  if (open.modelId?.trim()) {
+    startupOpen.modelId = open.modelId.trim();
+  }
+  if (open.seedContext?.trim()) {
+    startupOpen.seedContext = open.seedContext;
+  }
   if (Object.keys(sessionEnv).length) {
     startupOpen.env = sessionEnv;
   }
@@ -270,7 +276,7 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   });
   const models = setting('models');
   const thinking = setting('thinking');
-  const { canFork, canSteer, ...identity } = await ready.promise.catch(async (error: unknown) => {
+  const { canFork, canSteer, canCompact, ...identity } = await ready.promise.catch(async (error: unknown) => {
     await closed.promise;
     throw error;
   });
@@ -307,6 +313,12 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
             throw new Error('Claude Agent could not fork this conversation.');
           }
           return forkId;
+        }
+      : undefined,
+    compact: canCompact
+      ? async (instructions?: string) => {
+          const { compaction } = await invoke({ type: 'compact', instructions });
+          return compaction ?? {};
         }
       : undefined,
     async dispose() {

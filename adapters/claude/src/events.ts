@@ -157,8 +157,18 @@ export class ClaudeTurn {
   private stopReason?: string;
   private usage?: ExternalTurnUsage;
   private lifetimeCostUsd?: number;
+  private localOutput = '';
+  private compactFailedFlag = false;
 
   constructor(private readonly emit: ExternalHarnessOpenOptions['emit']) {}
+
+  get localCommandOutput(): string | undefined {
+    return this.localOutput || undefined;
+  }
+
+  get compactFailed(): boolean {
+    return this.compactFailedFlag;
+  }
 
   receive(message: SDKMessage): void {
     if (('parent_tool_use_id' in message && message.parent_tool_use_id) || ('agent_id' in message && message.agent_id) || ('isReplay' in message && message.isReplay)) {
@@ -228,6 +238,12 @@ export class ClaudeTurn {
       case 'system':
         if (message.subtype === 'model_refusal_no_fallback') {
           this.stopReason = 'refusal';
+        } else if (message.subtype === 'compact_boundary') {
+          this.emit({ type: 'compacted' });
+        } else if (message.subtype === 'local_command_output' && typeof message.content === 'string') {
+          this.localOutput = this.localOutput ? `${this.localOutput}\n${message.content}` : message.content;
+        } else if (message.subtype === 'status' && message.compact_result === 'failed') {
+          this.compactFailedFlag = true;
         }
         break;
       default:

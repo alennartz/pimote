@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { TransformStream } from 'node:stream/web';
 import { forkSession, getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
 import type { Query, SDKControlInterruptResponse, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptContext, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import type { ExternalCompactionResult, ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptContext, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { ClaudeTurn } from './events.js';
 import { createQueryOptions } from './options.js';
 import type { SessionConfig } from './options.js';
@@ -32,6 +32,7 @@ interface ActiveTurn {
   result: PromiseWithResolvers<ExternalTurnOutcome>;
   ready: boolean;
   finished: boolean;
+  compacting?: boolean;
   cancellation?: NodeJS.Timeout;
   interrupt?: Promise<void>;
 }
@@ -83,6 +84,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
   const { id } = conversation;
   const lifetime = new AbortController();
   const state: SessionState = {};
+  let pendingSeedContext = open.externalId === undefined && open.seedContext?.trim() ? open.seedContext.trim() : undefined;
   const closeQuery = async () => session.close();
   const endOutput = async () => session.return();
 
@@ -182,7 +184,9 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     }
     // The CLI can acknowledge an interrupt before it has consumed stdin.
     // Wait for this turn's init or stamped reply, not merely a successful write.
-    if (matches || initializing) {
+    const compactEvent =
+      message.type === 'system' && (message.subtype === 'compact_boundary' || (turn.compacting && (message.subtype === 'local_command_output' || message.subtype === 'status')));
+    if (matches || initializing || compactEvent) {
       turn.ready = true;
       interrupt(turn);
     }
@@ -296,7 +300,12 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     },
     async prompt(text, images, context) {
       requireIdle();
-      const { uuid, message } = composeUserMessage(text, images, context);
+      const rawCommand = !context?.length ? /^\s*\/(\S*)/.exec(text)?.[1] : undefined;
+      if (rawCommand !== undefined && changesConversation(rawCommand)) {
+        throw new Error('Cannot reset a Claude conversation');
+      }
+      const effectiveText = pendingSeedContext ? `<prior_conversation_checkpoint>\n${pendingSeedContext}\n</prior_conversation_checkpoint>${text ? `\n\n${text}` : ''}` : text;
+      const { uuid, message } = composeUserMessage(effectiveText, images, context);
       const turn: ActiveTurn = {
         uuids: new Set([uuid]),
         pending: new Set([uuid]),
@@ -308,6 +317,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
       state.turn = turn;
       try {
         conversation.start();
+        pendingSeedContext = undefined;
         void input.write(message).catch(fail);
         const outcome = await turn.result.promise;
         await turn.interrupt;
@@ -325,7 +335,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     },
     async steer(text, images) {
       const turn = state.turn;
-      if (lifetime.signal.aborted || !turn || turn.finished || turn.cancellation) {
+      if (lifetime.signal.aborted || !turn || turn.finished || turn.cancellation || turn.compacting) {
         throw new Error('No active Claude turn to steer');
       }
       const { uuid, message } = composeUserMessage(text, images, undefined, 'now');
@@ -339,6 +349,56 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
         fail();
         throw error;
       }
+    },
+    async compact(instructions?: string): Promise<ExternalCompactionResult> {
+      requireIdle();
+      const trimmed = instructions?.trim();
+      const command = trimmed ? `/compact ${trimmed}` : '/compact';
+      const uuid = randomUUID();
+      const message = userMessage(id, uuid, command);
+      const chunks: Array<string> = [];
+      const events = new ClaudeTurn((event) => {
+        if (event.type === 'text') {
+          chunks.push(event.text);
+          return;
+        }
+        if (event.type === 'turn_usage') {
+          open.emit(event);
+        }
+      });
+      const turn: ActiveTurn = {
+        uuids: new Set([uuid]),
+        pending: new Set([uuid]),
+        events,
+        result: Promise.withResolvers(),
+        ready: false,
+        finished: false,
+        compacting: true,
+      };
+      state.turn = turn;
+      let outcome: ExternalTurnOutcome;
+      try {
+        conversation.start();
+        void input.write(message).catch(fail);
+        outcome = await turn.result.promise;
+        await turn.interrupt;
+      } catch {
+        fail();
+        throw new Error('Could not compact Claude conversation');
+      } finally {
+        clearTimeout(turn.cancellation);
+        state.turn = undefined;
+      }
+      if (lifetime.signal.aborted || outcome !== 'completed' || events.compactFailed) {
+        throw new Error('Could not compact Claude conversation');
+      }
+      const summary = chunks.join('').trim() || events.localCommandOutput?.trim() || undefined;
+      const result: ExternalCompactionResult = summary ? { summary } : {};
+      open.emit({ type: 'compacted', ...result });
+      if (!lifetime.signal.aborted) {
+        await refresh().catch(() => {});
+      }
+      return result;
     },
     async cancel() {
       const turn = state.turn;

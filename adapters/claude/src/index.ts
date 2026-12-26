@@ -46,6 +46,7 @@ export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd }:
     context.sessions.registerHarness({
       id: 'claude',
       label: 'Claude Agent',
+      icon: 'claude',
       async open(options) {
         options.signal.throwIfAborted();
         const cwd = await realpath(options.cwd);

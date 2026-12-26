@@ -1,7 +1,8 @@
 import { realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
-import type { GetGlobalSettingsResponseData, GlobalSettingsFile } from '../../shared/dist/index.js';
+import type { GetGlobalSettingsResponseData, GlobalSettingsFile, SessionHarnessDescriptor } from '../../shared/dist/index.js';
+import { NATIVE_HARNESS_ID } from './session-features.js';
 
 export interface GlobalSettingsCatalogOptions {
   home: string;
@@ -34,7 +35,7 @@ export class GlobalSettingsCatalog {
     this.extensionFiles = [...(options.extensionFiles ?? [])];
   }
 
-  async snapshot(modelRuntime?: Pick<ModelRuntime, 'getAvailableSnapshot'>): Promise<GetGlobalSettingsResponseData> {
+  async snapshot(modelRuntime?: Pick<ModelRuntime, 'getAvailableSnapshot'>, harnesses?: ReadonlyArray<SessionHarnessDescriptor>): Promise<GetGlobalSettingsResponseData> {
     const entries: Array<ManifestEntry> = [];
     const knownIdentities = new Set<string>();
 
@@ -49,6 +50,50 @@ export class GlobalSettingsCatalog {
 
     const labels = makeLabels(entries.map(({ path }) => path));
     const files = entries.map((entry, index) => ({ ...entry, label: labels[index] }));
+
+    if (harnesses) {
+      const models: NonNullable<GetGlobalSettingsResponseData['models']> = [];
+      const harnessesSnapshot: Array<SessionHarnessDescriptor> = harnesses.map((harness) => {
+        let harnessModels = harness.models;
+        if (harnessModels === undefined && harness.id === NATIVE_HARNESS_ID && modelRuntime) {
+          try {
+            harnessModels = modelRuntime.getAvailableSnapshot().map(({ provider, id, name }) => ({ provider, id, name }));
+          } catch {
+            harnessModels = [];
+          }
+        }
+        if (harnessModels) {
+          for (const model of harnessModels) {
+            models.push({
+              provider: model.provider,
+              id: model.id,
+              name: model.name,
+              harnessId: harness.id,
+              harnessLabel: harness.label,
+            });
+          }
+        }
+        const clone: SessionHarnessDescriptor = {
+          id: harness.id,
+          label: harness.label,
+        };
+        if (harness.icon !== undefined) {
+          clone.icon = harness.icon;
+        }
+        if (harness.default !== undefined) {
+          clone.default = harness.default;
+        }
+        if (harness.features !== undefined) {
+          clone.features = [...harness.features];
+        }
+        if (harnessModels !== undefined) {
+          clone.models = harnessModels.map((model) => ({ ...model }));
+        }
+        return clone;
+      });
+      return { files, models, harnesses: harnessesSnapshot };
+    }
+
     if (!modelRuntime) {
       return { files };
     }

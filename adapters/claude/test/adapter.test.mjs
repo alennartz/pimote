@@ -33,6 +33,7 @@ await test('registers by default and validates explicit overrides without requir
   const [harness] = register(extension);
   assert.equal(harness.id, 'claude');
   assert.equal(harness.label, 'Claude Agent');
+  assert.equal(harness.icon, 'claude');
   process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD = '-1';
   assert.throws(() => register(extension), /positive/);
   delete process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD;

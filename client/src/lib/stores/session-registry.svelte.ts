@@ -31,7 +31,11 @@ import type {
   SessionChatSnapshot,
   ChatPendingMessage,
   SessionMeta,
-  TeamInfo,
+  HandoffOrigin,
+  HandoffCommand,
+  HandoffResponseData,
+  SwitchHarnessCommand,
+  SwitchHarnessResponseData,
   GitScope,
   OpenSessionCommand,
   OpenSessionResponseData,
@@ -74,7 +78,7 @@ import { TeamBoards } from './team-boards.svelte.js';
 import { userIdentity } from './user-identity.svelte.js';
 import { downloadUi } from './download-ui.svelte.js';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
-import { isCommandInfoArray, isWorkspaceInfo, isObject, isSessionMeta } from '../wire-guards.js';
+import { isCommandInfoArray, isHandoffOrigin, isWorkspaceInfo, isObject, isSessionMeta } from '../wire-guards.js';
 import { followDecision, moveChipOrder, projectChipOrder } from './user-session-facts.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
@@ -523,7 +527,18 @@ export type ViewedSurface =
   | { readonly kind: 'root'; readonly rootSessionId: string; readonly session: PerSessionState }
   | { readonly kind: 'child'; readonly rootSessionId: string; readonly path: AgentPath; readonly attachment: SubagentAttachmentState };
 
-type SessionCapabilities = Pick<SessionState, 'harnessId' | 'harnessLabel' | 'features'>;
+type SessionCapabilities = Pick<SessionState, 'harnessId' | 'harnessLabel' | 'features'> & { handedOffFrom?: HandoffOrigin };
+
+export interface OpenNewSessionOptions {
+  harness?: SessionHarness;
+  harnessId?: string;
+  provider?: string;
+  modelId?: string;
+}
+
+function isSessionHarnessDescriptor(value: SessionHarness | OpenNewSessionOptions | undefined): value is SessionHarness {
+  return isObject(value) && 'id' in value && typeof value.id === 'string' && 'label' in value && typeof value.label === 'string';
+}
 
 function advertisedHarness(sessionId: string, harnessId?: string): SessionHarness | undefined {
   if (sessionId.includes('~') && !sessionId.startsWith(`${connection.serverId}~`)) {
@@ -920,6 +935,8 @@ export interface PerSessionState {
   harnessLabel?: string;
   features?: ReadonlyArray<SessionFeature>;
   promptCommands?: ReadonlyArray<PromptCommandInfo>;
+  /** Source conversation metadata when created via /handoff. */
+  handedOffFrom?: HandoffOrigin;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
   /** Whether this session belongs in the reconnect restore set. */
@@ -2641,6 +2658,10 @@ export class SessionRegistry {
         rebuilt.harnessLabel = state.harnessLabel ?? session.harnessLabel;
         rebuilt.features = state.features !== undefined ? [...state.features] : session.features;
         rebuilt.promptCommands = state.promptCommands === undefined ? undefined : [...state.promptCommands];
+        rebuilt.handedOffFrom =
+          ('handedOffFrom' in resync && isHandoffOrigin(resync.handedOffFrom) ? resync.handedOffFrom : undefined) ??
+          ('handedOffFrom' in state && isHandoffOrigin(state.handedOffFrom) ? state.handedOffFrom : undefined) ??
+          session.handedOffFrom;
         rebuilt.model = state.model;
         rebuilt.thinkingLevel = state.thinkingLevel;
         rebuilt.availableThinkingLevels = state.availableThinkingLevels;
@@ -2705,6 +2726,9 @@ export class SessionRegistry {
         }
         if (changed.features !== undefined) {
           session.features = [...changed.features];
+          if (!changed.features.includes('promptCommands')) {
+            session.promptCommands = undefined;
+          }
         }
         if (changed.sessionName !== undefined) {
           session.sessionName = changed.sessionName || null;
@@ -2829,6 +2853,9 @@ export class SessionRegistry {
       state.features = [...options.features];
     } else if (serverCapabilities.hasFeatureCatalog) {
       state.features = [];
+    }
+    if (options?.handedOffFrom !== undefined) {
+      state.handedOffFrom = options.handedOffFrom;
     }
     this.sessions[sessionId] = state;
     if (options?.restoreDraft) {
@@ -3088,6 +3115,9 @@ export class SessionRegistry {
       delete session.usageBreakdown;
     } else {
       session.usageBreakdown = meta.usageBreakdown;
+    }
+    if (meta.handedOffFrom !== undefined) {
+      session.handedOffFrom = meta.handedOffFrom;
     }
     // A child can have a different working directory. Only root metadata updates workspace-wide branch labels.
     if (isSubagentAttachmentState(session)) {
@@ -3596,6 +3626,126 @@ export class SessionRegistry {
     return connection.send(command);
   }
 
+  /** Switch an active conversation to a different harness in place. */
+  async switchHarness(sessionId: string, opts: { harnessId: string; modelId?: string; provider?: string; compactionPrompt?: string }): Promise<SwitchHarnessResponseData> {
+    const command: SwitchHarnessCommand = {
+      type: 'switch_harness',
+      sessionId,
+      harnessId: opts.harnessId,
+      ...(opts.modelId !== undefined && { modelId: opts.modelId }),
+      ...(opts.provider !== undefined && { provider: opts.provider }),
+      ...(opts.compactionPrompt !== undefined && { compactionPrompt: opts.compactionPrompt }),
+    };
+    const response = await connection.send(command);
+    if (!response.success) {
+      throw new Error(response.error || 'Could not switch harness.');
+    }
+    const data = isObject(response.data) ? (response.data as Partial<SwitchHarnessResponseData>) : undefined;
+    const session = this.sessions[sessionId];
+    const nextHarnessId = typeof data?.harnessId === 'string' ? data.harnessId : opts.harnessId;
+    const nextHarnessLabel = typeof data?.harnessLabel === 'string' ? data.harnessLabel : (serverCapabilities.harnessById(nextHarnessId)?.label ?? nextHarnessId);
+    const nextModel = data && 'model' in data && isModelInfo(data.model) ? data.model : (session?.model ?? null);
+    if (session) {
+      session.harnessId = nextHarnessId;
+      session.harnessLabel = nextHarnessLabel;
+      if (data && 'model' in data && isModelInfo(data.model)) {
+        session.model = data.model;
+      }
+    }
+    return {
+      sessionId: typeof data?.sessionId === 'string' ? data.sessionId : sessionId,
+      harnessId: nextHarnessId,
+      harnessLabel: nextHarnessLabel,
+      model: nextModel,
+    };
+  }
+
+  /** Distill and hand off an active conversation into a new linked conversation. */
+  async handoff(
+    sessionId: string,
+    opts: {
+      prompt: string;
+      harnessId?: string;
+      modelId?: string;
+      provider?: string;
+      workspacePath?: string;
+      fromEntryId?: string;
+      openInComposer?: boolean;
+    },
+  ): Promise<HandoffResponseData> {
+    const command: HandoffCommand = {
+      type: 'handoff',
+      sessionId,
+      prompt: opts.prompt,
+      ...(opts.harnessId !== undefined && { harnessId: opts.harnessId }),
+      ...(opts.modelId !== undefined && { modelId: opts.modelId }),
+      ...(opts.provider !== undefined && { provider: opts.provider }),
+      ...(opts.workspacePath !== undefined && { workspacePath: opts.workspacePath }),
+      ...(opts.fromEntryId !== undefined && { fromEntryId: opts.fromEntryId }),
+      ...(opts.openInComposer !== undefined && { openInComposer: opts.openInComposer }),
+    };
+    const response = await connection.send(command);
+    if (!response.success) {
+      throw new Error(response.error || 'Could not hand off conversation.');
+    }
+    const raw = isObject(response.data) ? response.data : undefined;
+    const data = validatedOpenSessionData(response.data);
+    const newSessionId = data.sessionId;
+    if (!newSessionId || newSessionId === sessionId) {
+      throw new Error('The server did not open a new session.');
+    }
+    const targetWorkspacePath = data.workspacePath ?? opts.workspacePath ?? this.sessions[sessionId]?.workspacePath ?? '';
+    const harnessId = raw && 'harnessId' in raw && typeof raw.harnessId === 'string' ? raw.harnessId : opts.harnessId;
+    const draftText = raw && 'draftText' in raw && typeof raw.draftText === 'string' ? raw.draftText : undefined;
+    const harness = harnessId ? advertisedHarness(newSessionId, harnessId) : undefined;
+    const sourceSession = this.sessions[sessionId];
+    const sourceTitle = sourceSession?.sessionName ?? sourceSession?.firstMessage;
+    const optimisticOrigin: HandoffOrigin = {
+      sessionId,
+      ...(opts.fromEntryId !== undefined && { entryId: opts.fromEntryId }),
+      ...(sourceTitle && { title: sourceTitle }),
+    };
+
+    const hasServerAttachment = Boolean(data.workspace || data.meta || data.initialSnapshot || attachedSessionIds.has(newSessionId));
+    if (hasServerAttachment) {
+      bindCreatedSession(newSessionId, data, targetWorkspacePath, harness);
+      if (data.initialSnapshot?.sessionId === newSessionId) {
+        this.handleEvent(data.initialSnapshot);
+        connection.recordAppliedInitialSnapshot(newSessionId, data.initialSnapshot);
+      }
+      attachedSessionIds.add(newSessionId);
+    } else {
+      const opened = await openExistingSession(newSessionId, targetWorkspacePath || undefined, {
+        switchTo: false,
+        harness: {
+          ...describeSessionHarness(harness),
+          ...(harnessId !== undefined && !harness && { harnessId }),
+          handedOffFrom: optimisticOrigin,
+        },
+      });
+      if (!opened) {
+        throw new Error('The handoff succeeded, but the new session could not be opened.');
+      }
+    }
+
+    const created = this.sessions[newSessionId];
+    if (created && !created.handedOffFrom) {
+      created.handedOffFrom = optimisticOrigin;
+    }
+    if (draftText !== undefined) {
+      this.setDraftText(newSessionId, draftText);
+    }
+    this.switchTo(newSessionId, { local: true });
+    this.selectSession(newSessionId);
+
+    return {
+      sessionId: newSessionId,
+      workspacePath: targetWorkspacePath,
+      ...(harnessId !== undefined && { harnessId }),
+      ...(draftText !== undefined && { draftText }),
+    };
+  }
+
   /** Dispatch to a session. Only the borrowed-view address differs. */
   async sendSurfaceCommand(sessionId: string, command: PimoteSessionSurfaceCommand): Promise<PimoteResponse> {
     const session = this.getSessionState(sessionId);
@@ -3869,8 +4019,13 @@ export async function openExistingSession(
     const harness = opts?.harness;
     const features = harness?.features ?? advertisedHarness(sessionId, harness?.harnessId)?.features;
     sessionRegistry.addSession(sessionId, workspacePath ?? '', workspaceName, { ...harness, features, restoreDraft: true });
-  } else if (existing.features === undefined && opts?.harness?.features !== undefined) {
-    existing.features = [...opts.harness.features];
+  } else {
+    if (existing.features === undefined && opts?.harness?.features !== undefined) {
+      existing.features = [...opts.harness.features];
+    }
+    if (existing.handedOffFrom === undefined && opts?.harness?.handedOffFrom !== undefined) {
+      existing.handedOffFrom = opts.harness.handedOffFrom;
+    }
   }
   connection.addSubscribedSession(sessionId, workspacePath ?? '');
   if (shouldSwitch) {
@@ -3970,8 +4125,9 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
   const workspacePath = workspace?.path ?? '';
   const existing = sessionRegistry.sessions[sessionId];
   const { harnessId, harnessLabel, features } = event;
+  const handedOffFrom = 'handedOffFrom' in event && isHandoffOrigin(event.handedOffFrom) ? event.handedOffFrom : undefined;
   if (!existing) {
-    sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true, harnessId, harnessLabel, features });
+    sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true, harnessId, harnessLabel, features, handedOffFrom });
   } else {
     if (harnessId !== undefined) {
       existing.harnessId = harnessId;
@@ -3981,6 +4137,9 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
     }
     if (features !== undefined) {
       existing.features = [...features];
+    }
+    if (handedOffFrom !== undefined) {
+      existing.handedOffFrom = handedOffFrom;
     }
     if (workspacePath && existing.workspacePath !== workspacePath) {
       sessionRegistry.setSessionWorkspace(sessionId, workspacePath);
@@ -4149,13 +4308,29 @@ export async function forkSession(sessionId: string, entryId: string, workspaceP
 
 /** Start a new session and return the server response. Each call owns one
  * placeholder and one continuation, so parallel opens can resolve in any order. */
-export async function openNewSession(workspacePath: string, harness?: SessionHarness): Promise<PimoteResponse> {
+export async function openNewSession(workspacePath: string, harnessOrOptions?: SessionHarness | OpenNewSessionOptions): Promise<PimoteResponse> {
   sessionRegistry.openError = null;
   const placeholderId = `pending-${crypto.randomUUID()}`;
   const workspaceName = workspacePath.split('/').pop() || 'Unknown';
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
   const previousIdle = sessionRegistry.idle;
-  const selectedHarness = harness ?? serverCapabilities.defaultHarness;
+  const explicitHarness = isSessionHarnessDescriptor(harnessOrOptions)
+    ? harnessOrOptions
+    : (harnessOrOptions?.harness ?? (harnessOrOptions?.harnessId ? serverCapabilities.harnessById(harnessOrOptions.harnessId) : undefined));
+  const provider = isSessionHarnessDescriptor(harnessOrOptions) ? undefined : harnessOrOptions?.provider;
+  const modelId = isSessionHarnessDescriptor(harnessOrOptions) ? undefined : harnessOrOptions?.modelId;
+  const explicitHarnessId = isSessionHarnessDescriptor(harnessOrOptions)
+    ? harnessOrOptions.default
+      ? undefined
+      : harnessOrOptions.id
+    : harnessOrOptions?.harnessId !== undefined
+      ? explicitHarness?.default && !modelId && !provider
+        ? undefined
+        : harnessOrOptions.harnessId
+      : explicitHarness && !explicitHarness.default
+        ? explicitHarness.id
+        : undefined;
+  const selectedHarness = explicitHarness ?? serverCapabilities.defaultHarness;
   sessionRegistry.addSession(placeholderId, workspacePath, workspaceName, describeSessionHarness(selectedHarness));
   const draftKey = openDraftKey(workspacePath, selectedHarness);
   const retryDraft = failedOpenDrafts.get(draftKey);
@@ -4175,8 +4350,14 @@ export async function openNewSession(workspacePath: string, harness?: SessionHar
 
   try {
     const command: OpenSessionCommand = { type: 'open_session', workspacePath };
-    if (harness && !harness.default) {
-      command.harnessId = harness.id;
+    if (explicitHarnessId) {
+      command.harnessId = explicitHarnessId;
+    }
+    if (provider) {
+      command.provider = provider;
+    }
+    if (modelId) {
+      command.modelId = modelId;
     }
     const response = await connection.send(command);
     return await reconcileNewSessionResponse(placeholderId, response);

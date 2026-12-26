@@ -12,10 +12,18 @@ import type {
   SessionConfigOption,
   StopReason,
 } from '@agentclientprotocol/sdk/unstable';
-import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptCommand, ExternalTurnOutcome, ExternalTurnUsage } from '@pimote/sdk/pimote';
+import type {
+  ExternalCompactionResult,
+  ExternalHarnessOpenOptions,
+  ExternalHarnessSession,
+  ExternalImage,
+  ExternalPromptCommand,
+  ExternalTurnOutcome,
+  ExternalTurnUsage,
+} from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
 import { handleFormElicitation } from './elicitation.js';
-import { liveEvents, mergeTurnUsage, readTurnUsage } from './events.js';
+import { CompactionTracker, liveEvents, mergeTurnUsage, readTurnUsage } from './events.js';
 import type { SelectCategory, SessionSettings } from './settings.js';
 import { readSettings, sameSelection } from './settings.js';
 
@@ -39,6 +47,10 @@ type Turn = {
   done: PromiseWithResolvers<ExternalTurnOutcome>;
   cancellation?: Promise<void>;
   elicitations: AbortController;
+  compacting?: {
+    ids: Array<string>;
+    fallbackText: Array<string>;
+  };
 };
 type SessionState = {
   sessionId?: string;
@@ -46,12 +58,13 @@ type SessionState = {
   forking: boolean;
   settings: SessionSettings;
   promptCommands: ReadonlyArray<ExternalPromptCommand>;
+  supportsNativeCompact: boolean;
   title?: string | null;
   openingMetadata?: Map<string, OpeningMetadata>;
   stopping: boolean;
   canClose: boolean;
 };
-type OpeningMetadata = Partial<Pick<SessionState, 'promptCommands' | 'title'>>;
+type OpeningMetadata = Partial<Pick<SessionState, 'promptCommands' | 'supportsNativeCompact' | 'title'>>;
 
 const useProcessGroup = process.platform !== 'win32';
 const authRequired = RequestError.authRequired().code;
@@ -134,7 +147,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   const closed = new Promise<void>((done) => {
     child.once('close', () => done());
   });
-  const state: SessionState = { settings: {}, promptCommands: [], forking: false, stopping: false, canClose: false };
+  const state: SessionState = { settings: {}, promptCommands: [], supportsNativeCompact: false, forking: false, stopping: false, canClose: false };
+  const compactions = new CompactionTracker();
+  let pendingSeedContext = externalId === undefined && options.seedContext?.trim() ? options.seedContext.trim() : undefined;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Node stdout carries bytes.
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
@@ -160,12 +175,17 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         return;
       }
       if (update.sessionUpdate === 'available_commands_update') {
-        const commands = readPromptCommands(update.availableCommands);
+        const { promptCommands: commands, supportsNativeCompact } = readPromptCommands(update.availableCommands);
         if (sessionId !== state.sessionId) {
-          saveOpeningMetadata(sessionId, { promptCommands: commands });
-        } else if (!samePromptCommands(state.promptCommands, commands)) {
+          saveOpeningMetadata(sessionId, { promptCommands: commands, supportsNativeCompact });
+        } else {
+          const commandsChanged = !samePromptCommands(state.promptCommands, commands);
+          const compactChanged = state.supportsNativeCompact !== supportsNativeCompact;
           state.promptCommands = commands;
-          options.emit({ type: 'commands_changed' });
+          state.supportsNativeCompact = supportsNativeCompact;
+          if (commandsChanged || compactChanged) {
+            options.emit({ type: 'commands_changed' });
+          }
         }
         return;
       }
@@ -189,10 +209,38 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         replaceSettings(update.configOptions);
         return;
       }
+      if (update.sessionUpdate === 'compaction_summary_chunk') {
+        compactions.onSummaryChunk(update);
+        if (state.turn?.compacting && !state.turn.compacting.ids.includes(update.compactionId)) {
+          state.turn.compacting.ids.push(update.compactionId);
+        }
+        return;
+      }
+      if (update.sessionUpdate === 'compaction_update') {
+        const entry = compactions.onUpdate(update);
+        if (state.turn?.compacting) {
+          if (!state.turn.compacting.ids.includes(update.compactionId)) {
+            state.turn.compacting.ids.push(update.compactionId);
+          }
+        } else if (entry.status === 'completed' && !entry.emitted) {
+          entry.emitted = true;
+          const summary = entry.summary.trim() || undefined;
+          options.emit(summary ? { type: 'compacted', summary } : { type: 'compacted' });
+        }
+        return;
+      }
       if (!state.turn && update.sessionUpdate !== 'usage_update') {
         return;
       }
       for (const event of liveEvents(update)) {
+        if (state.turn?.compacting) {
+          if (event.type === 'text') {
+            state.turn.compacting.fallbackText.push(event.text);
+          } else if (event.type === 'context_usage') {
+            options.emit(event);
+          }
+          continue;
+        }
         options.emit(event);
       }
     })
@@ -203,15 +251,17 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     opening?.set(id, { ...opening.get(id), ...patch });
   }
 
-  function replaceSettings(configOptions: ReadonlyArray<SessionConfigOption> | null | undefined): SessionSettings {
+  function replaceSettings(configOptions: ReadonlyArray<SessionConfigOption> | null | undefined, notify = true): SessionSettings {
     const previous = state.settings;
     const current = readSettings(configOptions);
     state.settings = current;
-    const modelsChanged = !sameSelection(previous.model?.selection, current.model?.selection);
-    if (modelsChanged) {
-      options.emit({ type: 'models_changed' });
-    } else if (!sameSelection(previous.thought_level?.selection, current.thought_level?.selection)) {
-      options.emit({ type: 'settings_changed' });
+    if (notify) {
+      const modelsChanged = !sameSelection(previous.model?.selection, current.model?.selection);
+      if (modelsChanged) {
+        options.emit({ type: 'models_changed' });
+      } else if (!sameSelection(previous.thought_level?.selection, current.thought_level?.selection)) {
+        options.emit({ type: 'settings_changed' });
+      }
     }
     return current;
   }
@@ -261,7 +311,12 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
 
   try {
     const agent = connection.agent;
-    const clientCapabilities: ClientCapabilities = options.askQuestion ? { elicitation: { form: {} } } : {};
+    const clientCapabilities: ClientCapabilities = {
+      session: { compaction: {} },
+    };
+    if (options.askQuestion) {
+      clientCapabilities.elicitation = { form: {} };
+    }
     const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities });
     if (init.protocolVersion !== PROTOCOL_VERSION) {
       throw new Error(`Unsupported ACP version: ${init.protocolVersion}`);
@@ -329,41 +384,56 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     const opening = state.openingMetadata?.get(sessionId);
     state.settings = readSettings(configOptions);
     state.promptCommands = opening?.promptCommands ?? [];
+    state.supportsNativeCompact = opening?.supportsNativeCompact ?? false;
     state.title = opening?.title;
     state.openingMetadata = undefined;
     state.sessionId = sessionId;
 
+    async function selectOption(category: SelectCategory, label: string, value: string, notify = true): Promise<void> {
+      if (state.stopping) {
+        throw new Error('ACP session closed');
+      }
+      const config = state.settings[category];
+      if (!config) {
+        throw new Error(`Agent does not advertise ACP ${label} selection`);
+      }
+      if (!config.selection.available.some(({ id }) => id === value)) {
+        throw new Error(`Unknown ACP ${label}: ${value}`);
+      }
+      const response = await agent.request(
+        'session/set_config_option',
+        { sessionId, configId: config.configId, value },
+        { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true },
+      );
+      if (state.stopping) {
+        throw new Error('ACP session closed');
+      }
+      if (!Array.isArray(response?.configOptions)) {
+        throw new Error('Agent did not return ACP configuration options');
+      }
+      const canonical = replaceSettings(response.configOptions, notify);
+      if (canonical[category]?.selection.current.id !== value) {
+        throw new Error(`Agent did not select ACP ${label}: ${value}`);
+      }
+    }
+
     function selectionControl(category: SelectCategory, label: string) {
       return {
         snapshot: () => state.settings[category]?.selection,
-        async select(value: string) {
-          if (state.stopping) {
-            throw new Error('ACP session closed');
-          }
-          const config = state.settings[category];
-          if (!config) {
-            throw new Error(`Agent does not advertise ACP ${label} selection`);
-          }
-          if (!config.selection.available.some(({ id }) => id === value)) {
-            throw new Error(`Unknown ACP ${label}: ${value}`);
-          }
-          const response = await agent.request(
-            'session/set_config_option',
-            { sessionId, configId: config.configId, value },
-            { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true },
-          );
-          if (state.stopping) {
-            throw new Error('ACP session closed');
-          }
-          if (!Array.isArray(response?.configOptions)) {
-            throw new Error('Agent did not return ACP configuration options');
-          }
-          const canonical = replaceSettings(response.configOptions);
-          if (canonical[category]?.selection.current.id !== value) {
-            throw new Error(`Agent did not select ACP ${label}: ${value}`);
-          }
-        },
+        select: (value: string) => selectOption(category, label, value),
       };
+    }
+
+    const requestedModelId = externalId === undefined ? options.modelId?.trim() : undefined;
+    if (
+      requestedModelId &&
+      state.settings.model?.selection.current.id !== requestedModelId &&
+      state.settings.model?.selection.available.some(({ id }) => id === requestedModelId)
+    ) {
+      await selectOption('model', 'model', requestedModelId, false).catch(() => {});
+      if (state.stopping) {
+        throw new Error('ACP session closed during startup');
+      }
     }
 
     async function forkConversation(cursor?: string): Promise<string> {
@@ -430,6 +500,55 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         });
     }
 
+    async function compact(instructions?: string): Promise<ExternalCompactionResult> {
+      if (state.stopping) {
+        throw new Error('ACP session closed');
+      }
+      if (!state.supportsNativeCompact) {
+        throw new Error('Agent does not advertise ACP compaction support');
+      }
+      if (state.turn) {
+        throw new Error('ACP turn already in progress');
+      }
+      if (state.forking) {
+        throw new Error('ACP fork already in progress');
+      }
+      const trimmed = instructions?.trim();
+      const text = trimmed ? `/compact ${trimmed}` : '/compact';
+      const compacting = { ids: [] as Array<string>, fallbackText: [] as Array<string> };
+      const turn: Turn = {
+        pending: 0,
+        outcome: 'completed',
+        done: Promise.withResolvers<ExternalTurnOutcome>(),
+        elicitations: new AbortController(),
+        compacting,
+      };
+      state.turn = turn;
+      let outcome: ExternalTurnOutcome;
+      try {
+        dispatchPrompt(turn, messageBlocks(text));
+        outcome = await turn.done.promise;
+      } finally {
+        turn.elicitations.abort();
+        state.turn = undefined;
+      }
+      if (state.stopping || outcome !== 'completed') {
+        throw new Error(outcome === 'cancelled' ? 'ACP compaction cancelled' : 'ACP compaction failed');
+      }
+      const latestId = compacting.ids.at(-1);
+      const tracked = latestId ? compactions.get(latestId) : undefined;
+      if (tracked && (tracked.status === 'failed' || tracked.status === 'cancelled')) {
+        throw new Error(tracked.error?.trim() || 'ACP compaction failed');
+      }
+      if (tracked) {
+        tracked.emitted = true;
+      }
+      const summary = tracked?.summary.trim() || compacting.fallbackText.join('').trim() || undefined;
+      const result: ExternalCompactionResult = summary ? { summary } : {};
+      options.emit({ type: 'compacted', ...result });
+      return result;
+    }
+
     const models = selectionControl('model', 'model');
     const thinking = selectionControl('thought_level', 'thinking level');
     const acceptsImages = init.agentCapabilities?.promptCapabilities?.image === true;
@@ -447,6 +566,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       get title() {
         return state.title;
       },
+      get compact() {
+        return state.supportsNativeCompact ? compact : undefined;
+      },
       acceptsImages,
       acceptsPromptContext: true,
       async prompt(text, images, context = []) {
@@ -462,7 +584,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         if (!acceptsImages && (images?.length || context.some((post) => post.images?.length))) {
           throw new Error('Agent does not advertise ACP image support');
         }
-        const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(text, images)];
+        const seed = pendingSeedContext;
+        const promptText = seed ? `<prior_conversation_checkpoint>\n${seed}\n</prior_conversation_checkpoint>${text ? `\n\n${text}` : ''}` : text;
+        const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(promptText, images)];
         const turn: Turn = {
           pending: 0,
           outcome: 'completed',
@@ -471,6 +595,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         };
         state.turn = turn;
         try {
+          pendingSeedContext = undefined;
           dispatchPrompt(turn, prompt);
           return await turn.done.promise;
         } finally {
@@ -492,7 +617,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     if (launch.supportsSteering) {
       session.steer = async (text: string, images?: ReadonlyArray<ExternalImage>) => {
         const turn = state.turn;
-        if (state.stopping || !turn || turn.cancellation) {
+        if (state.stopping || !turn || turn.cancellation || turn.compacting) {
           throw new Error('No active ACP turn to steer');
         }
         if (!acceptsImages && images?.length) {

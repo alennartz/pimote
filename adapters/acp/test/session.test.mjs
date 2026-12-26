@@ -773,3 +773,119 @@ void test('forwards raw tool input, raw output, and tool name fallback from ACP 
     },
   ]);
 });
+
+void test('applies preferred modelId on a new ACP session best-effort without failing open', { timeout: 5000 }, async (t) => {
+  const selected = await setup(t, {
+    newConfigOptions: [modelConfig(flash.value)],
+    configChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(carbon.value)] },
+  });
+  const session = await selected.open({ modelId: carbon.value });
+  assert.equal(session.models.snapshot().current.id, carbon.value);
+  assert.deepEqual(selected.events, []);
+
+  const unavailable = await setup(t, { newConfigOptions: [modelConfig(flash.value)] });
+  const fallback = await unavailable.open({ modelId: 'unknown-model' });
+  assert.equal(fallback.models.snapshot().current.id, flash.value);
+
+  const rejected = await setup(t, {
+    newConfigOptions: [modelConfig(flash.value)],
+    configChange: { configId: 'inference-model', value: carbon.value },
+  });
+  const stillOpen = await rejected.open({ modelId: carbon.value });
+  assert.equal(stillOpen.models.snapshot().current.id, flash.value);
+});
+
+void test('prepends seedContext to the first prompt of a new ACP session only', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { echoPromptContent: true });
+  const session = await fixture.open({ seedContext: 'Context checkpoint' });
+  assert.equal(await session.prompt('Continue work'), 'completed');
+  assert.deepEqual(JSON.parse(fixture.text().join('')), [
+    { type: 'text', text: '<prior_conversation_checkpoint>\nContext checkpoint\n</prior_conversation_checkpoint>\n\nContinue work' },
+  ]);
+  fixture.events.length = 0;
+  assert.equal(await session.prompt('Second prompt'), 'completed');
+  assert.deepEqual(JSON.parse(fixture.text().join('')), [{ type: 'text', text: 'Second prompt' }]);
+});
+
+void test('filters compact from promptCommands, exposes session.compact dynamically, and captures compaction updates', { timeout: 5000 }, async (t) => {
+  const compactCmd = { name: 'compact', description: 'Compact context' };
+  const reviewCmd = { name: 'review', description: 'Review changes' };
+
+  const structured = await setup(t, {
+    newCommandUpdates: [{ availableCommands: [compactCmd, reviewCmd] }],
+    compactMode: 'structured',
+  });
+  const session = await structured.open();
+  const caps = JSON.parse(await readFile(join(structured.cwd, 'init-client-capabilities.json'), 'utf8'));
+  assert.deepEqual(caps.session, { compaction: {} });
+  assert.deepEqual(session.promptCommands, [reviewCmd]);
+  assert.equal(typeof session.compact, 'function');
+
+  const result = await session.compact('focus on API');
+  assert.equal(await readFile(join(structured.cwd, 'compact-command.txt'), 'utf8'), '/compact focus on API');
+  assert.deepEqual(result, { summary: 'Part 1. Part 2.' });
+  assert.deepEqual(
+    structured.events.filter((e) => e.type === 'compacted' || e.type === 'text'),
+    [{ type: 'compacted', summary: 'Part 1. Part 2.' }],
+  );
+
+  // Unsolicited auto-compaction during a normal prompt emits compacted as well.
+  structured.events.length = 0;
+  assert.equal(await session.prompt('auto-compact'), 'completed');
+  assert.deepEqual(
+    structured.events.filter((e) => e.type === 'compacted' || e.type === 'text'),
+    [
+      { type: 'compacted', summary: 'Auto summary' },
+      { type: 'text', text: 'After compact' },
+    ],
+  );
+
+  // Replacement summary and failed compaction handling.
+  const replaced = await setup(t, {
+    newCommandUpdates: [{ availableCommands: [compactCmd] }],
+    compactMode: 'replace',
+  });
+  const replacedSession = await replaced.open();
+  assert.deepEqual(await replacedSession.compact(), { summary: 'Final summary' });
+  assert.equal(await readFile(join(replaced.cwd, 'compact-command.txt'), 'utf8'), '/compact');
+
+  const failed = await setup(t, {
+    newCommandUpdates: [{ availableCommands: [compactCmd] }],
+    compactMode: 'failed',
+  });
+  const failedSession = await failed.open();
+  await assert.rejects(failedSession.compact(), /Nothing to compact/);
+  assert.deepEqual(
+    failed.events.filter((e) => e.type === 'compacted'),
+    [],
+  );
+
+  // Fallback text summary when agent does not send compaction_update notifications.
+  const fallback = await setup(t, {
+    newCommandUpdates: [{ availableCommands: [compactCmd] }],
+  });
+  const fallbackSession = await fallback.open();
+  assert.deepEqual(await fallbackSession.compact(), { summary: 'Fallback compact summary' });
+
+  // Dynamic exposure via live available_commands_update while idle.
+  const dynamic = await setup(t, {
+    idleCommandUpdates: [{ availableCommands: [compactCmd] }, { availableCommands: [] }],
+  });
+  const changes = [];
+  const done = Promise.withResolvers();
+  const dynSession = await dynamic.open({
+    emit({ type }) {
+      if (type === 'commands_changed') {
+        changes.push(typeof dynSession.compact === 'function');
+        if (changes.length === 2) {
+          done.resolve();
+        }
+      }
+    },
+  });
+  assert.equal(typeof dynSession.compact, 'undefined');
+  await writeFile(join(dynamic.cwd, 'publish-commands-update'), '');
+  await done.promise;
+  assert.deepEqual(changes, [true, false]);
+  assert.equal(typeof dynSession.compact, 'undefined');
+});

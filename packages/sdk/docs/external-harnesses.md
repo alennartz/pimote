@@ -17,7 +17,7 @@ export default ((context) => {
 }) satisfies PimoteExtension;
 ```
 
-Use a stable `id` because Pimote stores it with each conversation. Pimote displays `label` when the user selects a harness. Both fields must be non-empty strings, and `open` must be a function. The ID `pi` is reserved. IDs must be unique, including across extensions. An invalid registration throws. If the error leaves the factory, Pimote discards that factory's registrations and continues loading other extensions.
+Use a stable `id` because Pimote stores it with each conversation. Pimote displays `label` when the user selects a harness, and optional `icon` supplies inline SVG markup or a built-in icon identifier for the UI. Both `id` and `label` must be non-empty strings, and `open` must be a function. Optionally implement `listModels()` to advertise available models before opening a conversation. The ID `pi` is reserved. IDs must be unique, including across extensions. An invalid registration throws. If the error leaves the factory, Pimote discards that factory's registrations and continues loading other extensions.
 
 ## Open or reopen a conversation
 
@@ -32,13 +32,17 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 `options.instructions` may contain Pimote host instructions (for example shipped docs pointers, browser defaults, task goals, or completion criteria). Append them to the harness’s native system prompt when the harness supports system-prompt appending; do not inject them into user messages.
 
+`options.modelId` supplies a preferred model ID when starting a new conversation. Apply it before or immediately after opening when available without failing open if the choice is unavailable.
+
+`options.seedContext` supplies an optional plain-text context checkpoint when seeding a fresh conversation (for example after handing off from another harness). Prepend it to the first `session.prompt` call wrapped in `<prior_conversation_checkpoint>` tags and clear it once dispatched so it ages out of context naturally rather than staying pinned in the system prompt.
+
 ## Report supported controls
 
 Expose `session.models` or `session.thinking` only for settings the harness can change. Each `snapshot()` returns the current choice and the available choices. Return `undefined` when the harness stops offering the setting. `select(id)` must reject unknown choices and report the harness's confirmed selection. Emit `settings_changed` after an unsolicited settings change. Pimote also accepts `models_changed` from earlier adapters. Pimote accepts selections between turns. On reopen, Pimote reads the settings and restores its last confirmed user selections when the harness still offers them.
 
 Set `session.acceptsImages` only when the harness negotiates image prompts. Set no flag for a text-only harness. Pimote validates image inputs before it calls the adapter. The web client uses the live session features to show controls, not the harness ID.
 
-Expose `session.promptCommands` for slash commands the harness accepts through `session.prompt`. Supply names without the leading slash, descriptions, and optional argument hints. The server sends the live list to clients for composer suggestions. Replace the list before emitting `commands_changed`. An empty list removes the suggestions. Pimote passes the submitted text to `session.prompt` without intercepting it as a native command.
+Expose `session.promptCommands` for slash commands the harness accepts through `session.prompt`. Supply names without the leading slash, descriptions, and optional argument hints. The server sends the live list to clients for composer suggestions. Replace the list before emitting `commands_changed`. An empty list removes the suggestions. Pimote passes the submitted text to `session.prompt` without intercepting it as a native command. Omit `compact` from `promptCommands` when exposing `session.compact()` so Pimote routes `/compact` natively.
 
 Set `session.readsFolderInstructions` when the harness reads the workspace’s `AGENTS.md` as instructions. Pimote then offers its workspace instructions editor. Set `session.acceptsFileReferences` for harnesses that can use literal `@path` references. Pimote provides path suggestions and submits the prompt text unchanged. The harness reads the file.
 
@@ -61,6 +65,8 @@ Expose `harness.deleteConversation({ cwd, externalId })` if the harness supports
 `session.prompt(text, images, context)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Set `session.acceptsPromptContext` when the adapter can send staged posts in the same turn. The optional `context` contains posts in submission order with their usernames, text, and images. Give the current message last. Do not send each post as a separate turn. Return `completed`, `cancelled`, or `failed` to report its outcome. For a reported refusal, token limit, or request limit, the adapter can return the corresponding `failure` value. Pimote displays the reason without exposing the harness’s raw error. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `input` when the harness exposes raw tool arguments for display. Set `output` to the current tool output, not a delta, and supply `rawOutput` as a fallback when a tool reports no visible text or diff. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
 `session.steer?(text, images)` injects a user message into the currently running turn. Expose it only when the harness can accept mid-turn user input without starting a separate overlapping turn. Pimote advertises `promptWhileRunning` when `steer` is present and routes mid-turn steer submissions and incoming session messages to it. Reject if no turn is active, if the turn is cancelling or finishing, or if the message cannot be accepted (for example a conversation-reset command). Any frames produced after the steered input belong to the active `session.prompt` turn.
+
+`session.compact?(instructions?: string)` compacts the active conversation in place between turns when the harness supports native compaction. Return `{ summary? }` with any summary produced and emit `{ type: 'compacted', summary? }`. Harnesses that compact automatically mid-turn should also emit `{ type: 'compacted', summary? }` when compaction completes.
 
 `session.cancel()` requests a stop for the active turn without closing the conversation. `session.dispose()` releases live resources without deleting harness history. Call `options.onExit(message)` if the live harness exits unexpectedly. Do not report normal disposal as an unexpected exit.
 

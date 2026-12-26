@@ -1,6 +1,7 @@
 import type {
   AppInfo,
   ChangeHistoryData,
+  HandoffOrigin,
   LauncherSessionHit,
   RotationArchive,
   RotationPark,
@@ -15,6 +16,7 @@ import type {
   PimoteSessionEvent,
   PimoteSurfaceEvent,
   SessionInfo,
+  SessionMeta,
   SubagentResurrectResponseData,
   TranscriptWindow,
 } from '../../../shared/dist/index.js';
@@ -136,6 +138,14 @@ function session<T extends { sessionId: string; cwd?: string }>(origin: Projecti
   return { ...row, sessionId: qualifyId(origin, row.sessionId), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
 }
 
+function projectHandoffOrigin(origin: Projection, handedOffFrom: HandoffOrigin | undefined): HandoffOrigin | undefined {
+  return handedOffFrom ? { ...handedOffFrom, sessionId: qualifyId(origin, handedOffFrom.sessionId) } : undefined;
+}
+
+function projectSessionMeta(origin: Projection, meta: SessionMeta | undefined): SessionMeta | undefined {
+  return meta?.handedOffFrom ? { ...meta, handedOffFrom: projectHandoffOrigin(origin, meta.handedOffFrom) } : meta;
+}
+
 export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = '', peerClientId = ''): PimoteEvent {
   if (!origin) {
     return event;
@@ -182,7 +192,13 @@ export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = ''
       case 'session_opened':
         return { ...frame, workspace: workspace(origin, frame.workspace) };
       case 'session_replaced':
-        return { ...frame, oldSessionId: id(frame.oldSessionId), newSessionId: id(frame.newSessionId), workspace: workspace(origin, frame.workspace) };
+        return {
+          ...frame,
+          oldSessionId: id(frame.oldSessionId),
+          newSessionId: id(frame.newSessionId),
+          workspace: workspace(origin, frame.workspace),
+          ...(frame.meta && { meta: projectSessionMeta(origin, frame.meta) }),
+        };
       case 'session_state_changed':
         return { ...frame, workspacePath: path(frame.workspacePath), connectedClientId: frame.connectedClientId === peerClientId ? clientId : frame.connectedClientId };
       case 'session_invitation':
@@ -230,6 +246,11 @@ export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = ''
         return { ...frame, cards: frame.cards.map((card) => (card.href ? { ...card, href: surfaceUrl(remoteOrigin(origin), 'href', card.href) } : card)) };
       case 'download_update':
         return { ...frame, downloads: frame.downloads.map((item) => ({ ...item, href: surfaceUrl(remoteOrigin(origin), 'href', item.href) })) };
+      case 'session_meta_updated':
+        return { ...frame, meta: projectSessionMeta(origin, frame.meta) ?? frame.meta };
+      case 'agent_settled':
+      case 'auto_compaction_end':
+        return frame.meta ? { ...frame, meta: projectSessionMeta(origin, frame.meta) } : frame;
       case 'pimote_navigate':
         return { ...frame, url: surfaceUrl(remoteOrigin(origin), 'url', frame.url) };
       default:
@@ -269,6 +290,10 @@ function history(value: unknown): value is GetChangeHistoryResponseData {
 
 function messages(value: unknown): value is Array<PimoteAgentMessage> {
   return Array.isArray(value) && value.every((row: unknown) => object(row) && 'content' in row && Array.isArray(row.content));
+}
+
+function isSessionMeta(value: unknown): value is SessionMeta {
+  return object(value) && 'gitBranch' in value && 'contextUsage' in value;
 }
 
 function sessions(value: unknown): value is Array<SessionInfo> {
@@ -325,6 +350,8 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
     case 'takeover_workspace':
     case 'fork':
     case 'fork_conversation':
+    case 'switch_harness':
+    case 'handoff':
     case 'prompt':
     case 'steer':
     case 'follow_up':
@@ -338,6 +365,7 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
         sessionId: id(data.sessionId),
         workspacePath: workspacePath && path(workspacePath),
         workspace: data.workspace && workspace(origin, data.workspace),
+        ...(data.meta && { meta: projectSessionMeta(origin, data.meta) }),
         initialSnapshot: initialSnapshot && {
           ...projectSnapshotContent(origin, initialSnapshot),
           sessionId: id(initialSnapshot.sessionId),
@@ -345,11 +373,24 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
         },
       };
     }
+    case 'get_session_meta':
+    case 'subagent_get_session_meta':
+      return 'meta' in data && isSessionMeta(data.meta) ? { ...data, meta: projectSessionMeta(origin, data.meta) } : data;
     case 'file_get':
     case 'file_put':
       return 'path' in data && typeof data.path === 'string' ? { ...data, path: path(data.path) } : data;
     case 'list_sessions':
-      return 'sessions' in data && sessions(data.sessions) ? { ...data, sessions: data.sessions.map((row) => ({ ...row, id: id(row.id), cwd: row.cwd && path(row.cwd) })) } : data;
+      return 'sessions' in data && sessions(data.sessions)
+        ? {
+            ...data,
+            sessions: data.sessions.map((row) => ({
+              ...row,
+              id: id(row.id),
+              cwd: row.cwd && path(row.cwd),
+              ...(row.handedOffFrom && { handedOffFrom: projectHandoffOrigin(origin, row.handedOffFrom) }),
+            })),
+          }
+        : data;
     case 'subagent_teardown':
     case 'subagent_resurrect':
       return childResult(data) ? { ...data, sessionId: data.sessionId && id(data.sessionId), node: data.node && session(origin, data.node) } : data;

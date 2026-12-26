@@ -35,6 +35,7 @@ function cloneConfig(config: PimoteConfig): PimoteConfig {
   return {
     ...config,
     roots: [...config.roots],
+    defaultModel: config.defaultModel ? { ...config.defaultModel } : undefined,
     voice: config.voice ? { ...config.voice } : undefined,
     apps: config.apps ? { ...config.apps } : undefined,
     settingsFiles: config.settingsFiles ? [...config.settingsFiles] : undefined,
@@ -146,6 +147,7 @@ export class ConfigRuntime {
     next.roots = [...candidate.roots];
     next.appName = candidate.appName;
     next.defaultTheme = candidate.defaultTheme ?? DEFAULT_THEME_ID;
+    next.defaultModel = candidate.defaultModel ? { ...candidate.defaultModel } : undefined;
     next.settingsFiles = candidate.settingsFiles ? [...candidate.settingsFiles] : undefined;
     next.idleTimeout = candidate.idleTimeout;
     next.updateCheck = candidate.updateCheck;

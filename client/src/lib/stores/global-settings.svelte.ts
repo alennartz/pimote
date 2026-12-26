@@ -1,7 +1,8 @@
-import type { GlobalSettingsFile, GetGlobalSettingsResponseData, PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type { GlobalSettingsFile, GetGlobalSettingsResponseData, PimoteCommand, PimoteResponse, SessionHarnessDescriptor } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
 import { isFileGetData, isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
+import { serverCapabilities } from './server-capabilities.svelte.js';
 
 export type { GlobalSettingsFile } from '@pimote/shared';
 
@@ -58,6 +59,10 @@ function isSettingsModel(value: unknown): value is SettingsModel {
   );
 }
 
+function isHarnessDescriptor(value: unknown): value is SessionHarnessDescriptor {
+  return isObject(value) && 'id' in value && typeof value.id === 'string' && 'label' in value && typeof value.label === 'string';
+}
+
 function isGlobalSettingsManifest(data: unknown): data is GetGlobalSettingsResponseData {
   return isObject(data) && 'files' in data && Array.isArray(data.files) && data.files.every(isGlobalSettingsFile);
 }
@@ -76,6 +81,7 @@ export class GlobalSettingsStore {
   models = $state.raw<Array<SettingsModel>>([]);
   discardConfirmation = $state(false);
 
+  #harnesses = $state.raw<ReadonlyArray<SessionHarnessDescriptor> | null>(null);
   #tab = $state<SettingsTab | null>(null);
   private readonly send: GlobalSettingsTransport;
   private generation = 0;
@@ -85,6 +91,26 @@ export class GlobalSettingsStore {
 
   constructor(send: GlobalSettingsTransport) {
     this.send = send;
+  }
+
+  get harnesses(): ReadonlyArray<SessionHarnessDescriptor> {
+    const source = this.#harnesses && this.#harnesses.length > 0 ? this.#harnesses : serverCapabilities.harnesses;
+    if (source.length > 0) {
+      if (this.models.length === 0) {
+        return source;
+      }
+      return source.map((harness) => {
+        if (harness.models && harness.models.length > 0) {
+          return harness;
+        }
+        const matching = this.models.filter((model) => (model.harnessId ?? 'pi') === harness.id);
+        return matching.length > 0 ? { ...harness, models: matching } : harness;
+      });
+    }
+    if (this.models.length > 0) {
+      return [{ id: 'pi', label: 'Pi', icon: 'pi', default: true, models: this.models }];
+    }
+    return [];
   }
 
   get activeBuiltInTab(): BuiltInSettingsTab | null {
@@ -124,6 +150,7 @@ export class GlobalSettingsStore {
       const data = response.data;
       this.files = data.files.map(createDraft);
       this.models = Array.isArray(data.models) ? data.models.filter(isSettingsModel) : [];
+      this.#harnesses = Array.isArray(data.harnesses) ? data.harnesses.filter(isHarnessDescriptor) : null;
       if (!this.activeBuiltInTab) {
         await this.select(this.activePath);
       }
@@ -331,6 +358,7 @@ export class GlobalSettingsStore {
   private resetStateForOpening(): void {
     this.files = [];
     this.models = [];
+    this.#harnesses = null;
     this.error = null;
     this.loading = false;
     this.discardConfirmation = false;

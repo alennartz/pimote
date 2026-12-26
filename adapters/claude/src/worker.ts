@@ -42,7 +42,7 @@ function snapshot(session: ExternalHarnessSession): Snapshot {
   return { models: session.models?.snapshot(), thinking: session.thinking?.snapshot(), title: session.title, promptCommands: session.promptCommands };
 }
 
-async function invoke(session: ExternalHarnessSession, action: Action): Promise<Partial<Pick<Reply, 'outcome' | 'forkId'>>> {
+async function invoke(session: ExternalHarnessSession, action: Action): Promise<Partial<Pick<Reply, 'outcome' | 'forkId' | 'compaction'>>> {
   switch (action.type) {
     case 'prompt':
       return { outcome: await session.prompt(...action.args) };
@@ -68,6 +68,11 @@ async function invoke(session: ExternalHarnessSession, action: Action): Promise<
         throw new Error('Fork is unavailable.');
       }
       return { forkId: await session.forkConversation(action.cursor) };
+    case 'compact':
+      if (!session.compact) {
+        throw new Error('Compact is unavailable.');
+      }
+      return { compaction: await session.compact(action.instructions) };
   }
 }
 
@@ -146,6 +151,7 @@ try {
         acceptsForkCursor,
         canFork: !!session.forkConversation,
         canSteer: !!session.steer,
+        canCompact: !!session.compact,
       },
       snapshot: snapshot(session),
     });

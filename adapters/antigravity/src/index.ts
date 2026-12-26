@@ -24,6 +24,7 @@ export function createAntigravityExtension({ executable, authMethod }: Antigravi
     context.sessions.registerHarness({
       id: 'antigravity',
       label: 'Antigravity',
+      icon: 'antigravity',
       async open(options) {
         const session = await openAcpSession(
           {

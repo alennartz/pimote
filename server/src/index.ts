@@ -27,7 +27,9 @@ import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
-import { describeHarnesses, NATIVE_HARNESS_ID } from './session-features.js';
+import { NATIVE_HARNESS_ID } from './session-features.js';
+import { HarnessModelCatalog } from './harness-model-catalog.js';
+import { ConversationStore } from './conversation-store.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -265,7 +267,9 @@ export async function main(options: StartOptions = {}) {
   // HTTP route handler. The registry is process-lifetime; sessions register
   // and unregister against it as they load and shut down.
   const externalSessionsDirectory = join(PIMOTE_STATE_DIR, 'external-sessions');
-  const inventory = await enumerateSessions(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths(), sessionMetadataStore, externalSessionsDirectory);
+  const conversationsDirectory = join(PIMOTE_STATE_DIR, 'conversations');
+  const conversationStore = new ConversationStore(conversationsDirectory);
+  const inventory = await enumerateSessions(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths(), sessionMetadataStore, externalSessionsDirectory, conversationStore);
   const validSessionIds = inventory?.validSessionIds ?? null;
   if (validSessionIds) {
     await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validSessionIds });
@@ -402,6 +406,12 @@ export async function main(options: StartOptions = {}) {
   });
 
   sessionManagerRef.current = sessionManager;
+
+  const harnessModelCatalog = new HarnessModelCatalog({
+    stateDirectory: PIMOTE_STATE_DIR,
+    modelRuntime: sessionManager.getModelRuntime(),
+  });
+  await harnessModelCatalog.load();
 
   // The workspace registry is constructed after the session manager so the hub
   // disband guard can close idle hub sessions through the manager's canonical
@@ -727,7 +737,7 @@ export async function main(options: StartOptions = {}) {
       },
     },
     sessions: {
-      listHarnesses: () => describeHarnesses(pimoteExtensionHost.harnesses),
+      listHarnesses: () => harnessModelCatalog.describeHarnesses(pimoteExtensionHost.harnesses, configRuntime.snapshot().defaultModel?.harnessId),
       getAllSessions: liveSessions,
       listDiskSessions: (path, signal) => listWorkspaceSessions(path, catalog, signal),
       // The same open path the open_session WS command uses; a firstMessage is
@@ -849,6 +859,18 @@ export async function main(options: StartOptions = {}) {
     });
   }
 
+  const getExternalHarnesses = () => pimoteExtensionHost.harnesses;
+  const describeCurrentHarnesses = () => harnessModelCatalog.describeHarnesses(getExternalHarnesses(), configRuntime.snapshot().defaultModel?.harnessId);
+  const serverCapabilities = () => ({
+    ...configRuntime.capabilities(),
+    harnesses: describeCurrentHarnesses(),
+  });
+  const broadcastServerCapabilities = (): void => {
+    const capabilities = serverCapabilities();
+    for (const handler of clientRegistryRef.current.values()) {
+      handler.sendToClient(capabilities);
+    }
+  };
   const reloadPimoteExtensions = async (): Promise<void> => {
     try {
       await packageSettings.reload();
@@ -861,16 +883,16 @@ export async function main(options: StartOptions = {}) {
     }
     await repoIndex.replaceUserSources(registry.sources);
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
+    broadcastServerCapabilities();
+    void harnessModelCatalog.probeHarnesses(getExternalHarnesses(), broadcastServerCapabilities);
   };
-  const getExternalHarnesses = () => pimoteExtensionHost.harnesses;
-  const serverCapabilities = () => ({
-    ...configRuntime.capabilities(),
-    harnesses: describeHarnesses(getExternalHarnesses()),
-  });
   const globalSettingsBase: WsServerDependencies = {
     getExternalHarnesses,
     externalSessionsDirectory,
     externalReportStore: staticHostStore,
+    harnessModelCatalog,
+    conversationStore,
+    onModelsCatalogChanged: broadcastServerCapabilities,
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -878,7 +900,7 @@ export async function main(options: StartOptions = {}) {
         configPath: PIMOTE_CONFIG_PATH,
         settingsFiles: configRuntime.snapshot().settingsFiles,
         extensionFiles: pimoteExtensionHost.getRegistry().settingsFiles,
-      }).snapshot(sessionManager.getModelRuntime()),
+      }).snapshot(sessionManager.getModelRuntime(), describeCurrentHarnesses()),
     configRuntime,
     capabilities: serverCapabilities,
     themeCatalog,
@@ -923,6 +945,7 @@ export async function main(options: StartOptions = {}) {
   );
   clientRegistryRef.current = server.clientRegistry;
   managerExternal.current = server.externalSessionManagement;
+  void harnessModelCatalog.probeHarnesses(getExternalHarnesses(), broadcastServerCapabilities);
 
   const wireVoiceOrchestrator = (orchestrator: VoiceOrchestrator): void => {
     // Suppress push notifications for sessions currently in a voice call.
@@ -1054,11 +1077,8 @@ export async function main(options: StartOptions = {}) {
       });
     }
 
-    if (isVoiceConfigured(current) !== isVoiceConfigured(previous)) {
-      const capabilities = serverCapabilities();
-      for (const handler of server.clientRegistry.values()) {
-        handler.sendToClient(capabilities);
-      }
+    if (isVoiceConfigured(current) !== isVoiceConfigured(previous) || JSON.stringify(current.defaultModel) !== JSON.stringify(previous.defaultModel)) {
+      broadcastServerCapabilities();
     }
 
     console.log('[pimote] Hot-reloaded config');
@@ -1222,6 +1242,7 @@ async function enumerateSessions(
   taskPaths: Array<string>,
   metadata: FileSessionMetadataStore,
   externalSessionsDirectory: string,
+  conversationStore: ConversationStore,
 ) {
   try {
     const warnings: Array<WorkspaceScanWarning> = [];
@@ -1236,7 +1257,7 @@ async function enumerateSessions(
       console.warn('[pimote] static-host GC: scan incomplete (root access or work budget), skipping sweep this boot');
       return null;
     }
-    const validSessionIds = new Set(await listExternalSessionIds(externalSessionsDirectory));
+    const validSessionIds = new Set([...(await listExternalSessionIds(externalSessionsDirectory)), ...(await conversationStore.listIds())]);
     const archivedSessionIds = new Set<string>();
     for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
       // Strict enumeration: one unlistable workspace voids completeness too.

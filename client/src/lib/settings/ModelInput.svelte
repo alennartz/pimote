@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Check from '@lucide/svelte/icons/check';
+  import { SvelteSet } from 'svelte/reactivity';
   import * as Menu from '#lib/components/ui/dropdown-menu/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import type { SettingsModel } from '#lib/stores/global-settings.svelte.js';
@@ -27,9 +28,21 @@
 
   let query = $state('');
   let search = $state<HTMLInputElement | null>(null);
+  const piModels = $derived.by(() => {
+    const seen = new SvelteSet<string>();
+    const list: Array<SettingsModel> = [];
+    for (const model of models) {
+      if (model.harnessId && model.harnessId !== 'pi') continue;
+      const key = `${model.provider}\0${model.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(model);
+    }
+    return list;
+  });
   const options = $derived.by(() => {
-    if (type === 'provider') return [...new Set(models.map((model) => model.provider))].map((name) => ({ name, id: name, provider: '' }));
-    return type === 'model' && provider ? models.filter((model) => model.provider === provider) : models;
+    if (type === 'provider') return [...new Set(piModels.map((model) => model.provider))].map((name) => ({ name, id: name, provider: '' }));
+    return type === 'model' && provider ? piModels.filter((model) => model.provider === provider) : piModels;
   });
   const filtered = $derived(fuzzyFilter(options, query, (model) => `${model.provider}/${model.id} ${model.name}`));
 </script>

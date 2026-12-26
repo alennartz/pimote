@@ -66,6 +66,7 @@ const unsupportedBuiltins = new Set([
   'bug',
   'chrome',
   'color',
+  'compact',
   'config',
   'copy',
   'desktop',

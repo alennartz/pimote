@@ -176,14 +176,45 @@ export const LEGACY_SESSION_FEATURES = [
   'cancel',
 ] as const;
 
-export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession' | 'stageContext';
+export type SessionFeature =
+  (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession' | 'stageContext' | 'manualCompaction' | 'switchHarness' | 'handoff';
+
+export interface HarnessModelInfo {
+  provider: string;
+  id: string;
+  name: string;
+}
+
+export interface DefaultModelConfig {
+  harnessId: string;
+  provider?: string;
+  modelId: string;
+}
+
+export interface HandoffOrigin {
+  sessionId: string;
+  entryId?: string;
+  title?: string;
+}
+
+export interface HarnessSwitchDetails {
+  fromHarnessId: string;
+  toHarnessId: string;
+  toHarnessLabel: string;
+  toModel?: string;
+  freshSessionOnly?: boolean;
+}
 
 export interface SessionHarnessDescriptor {
   id: string;
   label: string;
+  /** Trusted inline SVG markup or built-in icon identifier. */
+  icon?: string;
   default?: boolean;
   /** Features known before open. Live state supplies the negotiated features. */
   features?: ReadonlyArray<SessionFeature>;
+  /** Known models for this harness (live for Pi, cached/discovered for external harnesses). */
+  models?: ReadonlyArray<HarnessModelInfo>;
 }
 
 export interface SessionInfo {
@@ -194,6 +225,8 @@ export interface SessionInfo {
   features?: ReadonlyArray<SessionFeature>;
   openUsers?: Array<string>;
   name?: string;
+  /** Link to the source conversation when created via /handoff. */
+  handedOffFrom?: HandoffOrigin;
   /** ISO 8601 date string */
   created: string;
   /** ISO 8601 date string */
@@ -392,6 +425,8 @@ export interface PimoteAgentMessage {
   aborted?: boolean;
   /** Present on assistant messages whose turn failed before producing content. */
   errorMessage?: string;
+  /** Present on compactionSummary rows created by a harness switch or fresh-session fallback compaction. */
+  harnessSwitch?: HarnessSwitchDetails;
   /** Provider usage for assistant responses and nested tool-result model work. */
   usage?: PimoteUsage;
   /**
@@ -678,6 +713,8 @@ export interface SessionMeta {
   tokenUsage?: PimoteTokenTotals;
   /** Category rollup from persisted usage entries. Absent on older servers. */
   usageBreakdown?: PimoteUsageBreakdown;
+  /** Source conversation metadata when created via /handoff. */
+  handedOffFrom?: HandoffOrigin;
 }
 
 export interface GetCommandsCommand extends CommandBase {
@@ -759,6 +796,41 @@ export interface ForkConversationCommand extends CommandBase {
 export interface ForkConversationResponseData {
   sessionId: string;
   workspacePath: string;
+}
+
+export interface SwitchHarnessCommand extends CommandBase {
+  type: 'switch_harness';
+  sessionId: string;
+  harnessId: string;
+  modelId?: string;
+  provider?: string;
+  compactionPrompt?: string;
+}
+
+export interface SwitchHarnessResponseData {
+  sessionId: string;
+  harnessId: string;
+  harnessLabel: string;
+  model: SessionState['model'];
+}
+
+export interface HandoffCommand extends CommandBase {
+  type: 'handoff';
+  sessionId: string;
+  prompt: string;
+  harnessId?: string;
+  modelId?: string;
+  provider?: string;
+  workspacePath?: string;
+  fromEntryId?: string;
+  openInComposer?: boolean;
+}
+
+export interface HandoffResponseData {
+  sessionId: string;
+  workspacePath: string;
+  harnessId?: string;
+  draftText?: string;
 }
 
 export interface GetTreeCommand extends CommandBase {
@@ -1242,8 +1314,12 @@ export interface OpenSessionCommand extends CommandBase {
   /** Presence selects windowed delivery. An empty object attaches without history. */
   transcript?: TranscriptAttachment;
   type: 'open_session';
-  /** External harness to use at creation. Omit for Pi. */
+  /** External harness to use at creation. Omit for the configured default. */
   harnessId?: string;
+  /** Initial model provider when creating a new conversation. */
+  provider?: string;
+  /** Initial model ID when creating a new conversation. */
+  modelId?: string;
   /**
    * Workspace to open the session in. Required when creating a new session;
    * optional when `sessionId` names an existing one — the server then resolves
@@ -1399,8 +1475,10 @@ export interface GetGlobalSettingsCommand extends CommandBase {
 
 export interface GetGlobalSettingsResponseData {
   files: Array<GlobalSettingsFile>;
-  /** Available models from the local Pi runtime's last snapshot. */
-  models?: Array<{ provider: string; id: string; name: string }>;
+  /** Available models from the local Pi runtime's last snapshot (with optional harness metadata). */
+  models?: Array<{ provider: string; id: string; name: string; harnessId?: string; harnessLabel?: string }>;
+  /** Full harness descriptors including cached models and icons. */
+  harnesses?: Array<SessionHarnessDescriptor>;
 }
 
 export interface GetIntegrationsCommand extends CommandBase {
@@ -1917,6 +1995,8 @@ export type PimoteCommand =
   | NewSessionCommand
   | ForkCommand
   | ForkConversationCommand
+  | SwitchHarnessCommand
+  | HandoffCommand
   | CreateWorkspaceCommand
   | TaskWorkspaceCommand
   | ListWorkspaceParentsCommand

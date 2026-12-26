@@ -1,9 +1,11 @@
 <script lang="ts">
   import { untrack, tick, type Snippet } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { beforeNavigate } from '$app/navigation';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
   import { editorTextRequest } from '#lib/stores/input-bar.svelte.js';
@@ -34,6 +36,7 @@
   import ComposerTools from './ComposerTools.svelte';
   import ComposerUsage from './ComposerUsage.svelte';
   import CallButton from './CallButton.svelte';
+  import HandoffDialog, { type HandoffDialogPayload } from './HandoffDialog.svelte';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import { decodeReply, encodeReply, replyPreview } from '#lib/rich/interactive/replies.js';
@@ -107,6 +110,32 @@
   const argumentHint = $derived(policy.argumentHint(inputText));
   let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
+  let handoffState = $state<{
+    sessionId: string;
+    initialPrompt: string;
+    initialHarnessId?: string;
+    initialProvider?: string;
+    initialModelId?: string;
+    currentWorkspacePath: string;
+    previousDraft: string;
+  } | null>(null);
+  let handoffBusy = $state(false);
+  let handoffError = $state<string>();
+  const handoffWorkspaces = $derived.by(() => {
+    const list: Array<{ path: string; name: string }> = [];
+    const seen = new SvelteSet<string>();
+    for (const ws of workspaceStore.workspaces) {
+      if (ws.archived || ws.missing || seen.has(ws.path)) continue;
+      seen.add(ws.path);
+      list.push({ path: ws.path, name: ws.name });
+    }
+    for (const session of sessionRegistry.activeSessions) {
+      if (!session.workspacePath || seen.has(session.workspacePath)) continue;
+      seen.add(session.workspacePath);
+      list.push({ path: session.workspacePath, name: session.workspaceName });
+    }
+    return list;
+  });
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
 
   // Autocomplete state
@@ -712,6 +741,25 @@
       return;
     }
 
+    if (plan.kind === 'handoff') {
+      const submittedDraft = draftMessage;
+      clearSubmittedComposer(true);
+      handoffError = undefined;
+      handoffState = {
+        sessionId,
+        initialPrompt: plan.prompt ?? '',
+        initialHarnessId: origin.harnessId ?? serverCapabilities.defaultHarness?.id,
+        initialProvider: origin.model?.provider,
+        initialModelId: origin.model?.id,
+        currentWorkspacePath: origin.workspacePath,
+        previousDraft: submittedDraft,
+      };
+      if (workspaceStore.workspaces.length === 0 && connection.status === 'connected') {
+        void workspaceStore.ensureLoaded().catch(() => {});
+      }
+      return;
+    }
+
     const { delivery: chatDelivery, canUseTree } = plan;
     const submit = (images: string[], clientMessageId?: string) => {
       const input = { message: text, ...(images.length ? { images } : {}), ...(clientMessageId ? { clientMessageId } : {}) };
@@ -799,7 +847,42 @@
     if (canCancel && conversation) void abortSession(conversation.sessionId);
   }
 
-  function handleAutocompleteSelect(item: { name: string; value?: string; mention?: MentionChoice }) {
+  function cancelHandoff() {
+    if (handoffBusy) return;
+    const pending = handoffState;
+    handoffState = null;
+    handoffError = undefined;
+    if (pending) {
+      const currentSession = sessionRegistry.getSessionState(pending.sessionId);
+      if (currentSession && currentSession.draftText === '') {
+        sessionRegistry.setDraftText(pending.sessionId, pending.previousDraft);
+      }
+    }
+  }
+
+  async function confirmHandoff(payload: HandoffDialogPayload) {
+    const pending = handoffState;
+    if (!pending || handoffBusy) return;
+    handoffBusy = true;
+    handoffError = undefined;
+    try {
+      await sessionRegistry.handoff(pending.sessionId, {
+        prompt: payload.prompt,
+        ...(payload.harnessId ? { harnessId: payload.harnessId } : {}),
+        ...(payload.provider ? { provider: payload.provider } : {}),
+        ...(payload.modelId ? { modelId: payload.modelId } : {}),
+        ...(payload.workspacePath ? { workspacePath: payload.workspacePath } : {}),
+        openInComposer: payload.openInComposer,
+      });
+      handoffState = null;
+    } catch (error) {
+      handoffError = error instanceof Error ? error.message : 'Could not create handoff.';
+    } finally {
+      handoffBusy = false;
+    }
+  }
+
+  function handleAutocompleteSelect(item: { name: string; value?: string; label?: string; description?: string }) {
     if (autocompleteMode === 'command') {
       // Replace only the command name portion, preserving any text after it
       const afterSlash = inputText.slice(1);
@@ -1379,6 +1462,22 @@
     <p id="session-composer-argument-hint" class="text-muted-foreground mx-auto mt-1 max-w-3xl px-4 text-xs break-words">{argumentHint}</p>
   {/if}
 </div>
+
+{#if handoffState}
+  <HandoffDialog
+    open={true}
+    initialPrompt={handoffState.initialPrompt}
+    initialHarnessId={handoffState.initialHarnessId}
+    initialProvider={handoffState.initialProvider}
+    initialModelId={handoffState.initialModelId}
+    currentWorkspacePath={handoffState.currentWorkspacePath}
+    workspaces={handoffWorkspaces}
+    busy={handoffBusy}
+    error={handoffError}
+    onCancel={cancelHandoff}
+    onConfirm={confirmHandoff}
+  />
+{/if}
 
 <style>
   @media (min-width: 48rem) {

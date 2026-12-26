@@ -66,6 +66,7 @@ await workerTest('runs in bypassPermissions mode without permission lockdowns an
   assert.match(options.systemPrompt.append, /Use strict types/);
   assert.match(options.systemPrompt.append, /<pimote-docs>Read docs<\/pimote-docs>/);
   assert.equal(options.model, 'test-model');
+  assert.equal(isolatedOptions({ ...open, modelId: 'override-model' }, { model: 'test-model' }).model, 'override-model');
   assert.equal(options.maxBudgetUsd, 1.5);
   assert.equal(options.persistSession, true);
   assert.equal(options.includePartialMessages, true);

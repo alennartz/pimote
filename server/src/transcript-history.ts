@@ -1,7 +1,7 @@
 import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { PimoteAgentMessage, TranscriptAttachment, TranscriptEntry, TranscriptQuery, TranscriptWindow } from '../../shared/dist/index.js';
-import { mapAgentMessage, mapCustomEntry } from './message-mapper.js';
+import { extractHarnessSwitchDetails, mapAgentMessage, mapCustomEntry } from './message-mapper.js';
 import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, readChatPost, rewoundPostIds, userMessageForPost } from './session-chat-posts.js';
 import type { SessionSurfaceSync } from './session-surface.js';
 import { lightMessage } from './transcript-light.js';
@@ -151,6 +151,12 @@ function nativeMessage({ entry, role }: Item<SessionEntry>): PimoteAgentMessage 
   if (entry.type === 'message' && role === 'user' && entry.submission) {
     mapped.submissionId = entry.submission.id;
     mapped.username = entry.submission.username;
+  }
+  if (entry.type === 'compaction' && role === 'compactionSummary') {
+    const harnessSwitch = extractHarnessSwitchDetails(entry.details);
+    if (harnessSwitch) {
+      mapped.harnessSwitch = harnessSwitch;
+    }
   }
   return mapped;
 }

@@ -5,8 +5,10 @@ import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
 import InputBar from './InputBar.svelte';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
 import { dismissShare, queueSharedImages } from '#lib/stores/share-target.svelte.js';
+import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 
 // The composer settles its optimistic transcript entry and pending-steer pill
 // from the dispatch outcome the server reports (started | queued | handled).
@@ -92,8 +94,10 @@ afterEach(async () => {
   sessionRegistry.clearSubagentRoot('s1');
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
+  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
   connection.ready = false;
   branchTreeStore.close();
+  await drainBodyScrollLockCleanup();
 });
 
 describe('session capability dispatch', () => {
@@ -664,5 +668,148 @@ describe('steer dispatch outcome', () => {
     const textarea = await submit('/tree', [image]);
     expect(textarea.value).toBe('/tree');
     expect(document.querySelectorAll('img[alt="Staged"]')).toHaveLength(1);
+  });
+});
+
+describe('multi-harness compact, handoff, and slash command icons', () => {
+  it('intercepts /compact on external harnesses advertising manualCompaction', async () => {
+    const session = setupSession(false);
+    session.harnessId = 'claude';
+    session.harnessLabel = 'Claude';
+    session.features = ['cancel', 'manualCompaction', 'promptCommands'];
+    session.promptCommands = [
+      { name: 'compact', description: 'Claude compact' },
+      { name: 'review', description: 'Review PR' },
+    ];
+    const sent = respond({});
+
+    await submit('/compact focus on tests');
+
+    expect(sent).toContainEqual({ type: 'compact', sessionId: 's1', customInstructions: 'focus on tests' });
+    expect(sent).not.toContainEqual(expect.objectContaining({ type: 'prompt' }));
+  });
+
+  it('annotates only external prompt commands with a harness icon and excludes intercepted commands', async () => {
+    const session = setupSession(false);
+    session.harnessId = 'claude';
+    session.harnessLabel = 'Claude';
+    session.features = ['manualCompaction', 'handoff', 'pimoteNewSession', 'promptCommands'];
+    session.promptCommands = [
+      { name: 'compact', description: 'External compact' },
+      { name: 'handoff', description: 'External handoff' },
+      { name: 'review', description: 'Review code changes' },
+    ];
+    serverCapabilities.handleEvent({
+      type: 'server_capabilities',
+      voice: false,
+      tagSnippets: [],
+      harnesses: [{ id: 'claude', label: 'Claude', icon: 'claude' }],
+    });
+
+    const target = document.createElement('div');
+    document.body.append(target);
+    mounted.push(mount(InputBar, { target }));
+    await tick();
+
+    const textarea = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    await typeInto(textarea, '/');
+
+    const buttons = [...target.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.querySelector('span.font-medium'));
+    const byName = new Map(buttons.map((b) => [(b.querySelector('span.font-medium')?.textContent ?? '').trim(), b]));
+
+    expect(byName.has('review')).toBe(true);
+    expect(byName.has('compact')).toBe(true);
+    expect(byName.has('handoff')).toBe(true);
+    expect(byName.has('new')).toBe(true);
+
+    // External command gets the harness icon with accessible label and no text badge.
+    const reviewBtn = byName.get('review')!;
+    const iconWrapper = reviewBtn.querySelector('[aria-label="Claude command"]');
+    expect(iconWrapper).not.toBeNull();
+    expect(iconWrapper?.querySelector('svg')).not.toBeNull();
+    expect(iconWrapper?.textContent?.trim()).toBe('');
+
+    // Native Pimote commands have ZERO harness icon annotation.
+    for (const nativeName of ['compact', 'handoff', 'new']) {
+      expect(byName.get(nativeName)?.querySelector('svg')).toBeNull();
+    }
+  });
+
+  it('opens HandoffDialog on /handoff, hands off to a new conversation, and seeds draftText', async () => {
+    const session = setupSession(false);
+    session.harnessId = 'pi';
+    session.harnessLabel = 'Pi';
+    session.features = ['commands', 'handoff', 'autoCompaction'];
+    session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
+    serverCapabilities.handleEvent({
+      type: 'server_capabilities',
+      voice: false,
+      tagSnippets: [],
+      harnesses: [
+        { id: 'pi', label: 'Pi', icon: 'pi', default: true, models: [{ provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }] },
+        { id: 'claude', label: 'Claude', icon: 'claude', models: [{ provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }] },
+      ],
+    });
+    const sent: Array<PimoteCommand> = [];
+    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      sent.push(command);
+      if (command.type === 'handoff') {
+        return {
+          id: 'h1',
+          success: true,
+          data: {
+            sessionId: 's2',
+            workspacePath: '/workspace/s1',
+            harnessId: 'pi',
+            draftText: 'Generated handoff brief for the new session',
+          },
+        };
+      }
+      if (command.type === 'open_session') {
+        return {
+          id: 'o1',
+          success: true,
+          data: {
+            sessionId: 's2',
+            workspacePath: '/workspace/s1',
+            meta: {
+              gitBranch: 'main',
+              contextUsage: null,
+              handedOffFrom: { sessionId: 's1', title: 'Source session' },
+            },
+          },
+        };
+      }
+      return { id: 'ack', success: true, data: {} };
+    });
+
+    const textarea = await submit('/handoff implement the REST endpoint');
+    expect(textarea.value).toBe('');
+
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('textarea')?.value).toBe('implement the REST endpoint');
+
+    const createBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Create handoff')!;
+    createBtn.click();
+
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual(
+        expect.objectContaining({
+          type: 'handoff',
+          sessionId: 's1',
+          prompt: 'implement the REST endpoint',
+          harnessId: 'pi',
+          provider: 'anthropic',
+          modelId: 'claude-sonnet-4',
+          workspacePath: '/workspace/s1',
+          openInComposer: true,
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('s2'));
+    expect(sessionRegistry.sessions['s2'].draftText).toBe('Generated handoff brief for the new session');
+    expect(sessionRegistry.sessions['s2'].handedOffFrom).toEqual({ sessionId: 's1', title: 'Source session' });
+    await vi.waitFor(() => expect(textarea.value).toBe('Generated handoff brief for the new session'));
   });
 });

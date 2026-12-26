@@ -67,7 +67,7 @@ export type SessionSurfaceCommandResult =
   | SessionRecapResult
   | SessionRecapAnchor
   | { model: SessionState['model']; thinkingLevel: string; isScoped: boolean }
-  | { result: BashResult | Awaited<ReturnType<BorrowedAgentSession['compact']>> }
+  | { result: BashResult | Awaited<ReturnType<BorrowedAgentSession['compact']>> | { summary: string } }
   | { outcome: 'started' | 'queued' | 'handled' }
   | { model: SessionState['model']; thinkingLevel: string; availableThinkingLevels: ReadonlyArray<string> }
   | { models: ReadonlyArray<NonNullable<SessionState['model']>> }
@@ -715,6 +715,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       customType === CHAT_POST_HANDLED ||
       customType === CHAT_POST_REWOUND ||
       customType === CHAT_SHARED ||
+      customType === 'pimote:handed-off-from' ||
       capabilities.renderer?.visible === false
     ) {
       return false;

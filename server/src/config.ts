@@ -6,10 +6,9 @@ import { DEFAULT_APP_NAME } from './branding.js';
 import { DEFAULT_THEME_ID, normalizeBuiltinThemeId } from './theme-ids.js';
 import { parseAppsConfig } from './apps/validation.js';
 import type { AppsConfig } from './apps/types.js';
-import { parseAgentConfig } from './agents/config.js';
-import type { AgentConfig } from './agents/config.js';
+import type { DefaultModelConfig } from '../../shared/dist/index.js';
 
-export type { AppsConfig };
+export type { AppsConfig, DefaultModelConfig };
 
 export interface ModelRef {
   provider: string;
@@ -40,6 +39,8 @@ export interface PimoteConfig {
   appName?: string;
   /** Theme ID used by profiles that do not save an override. Defaults to `pimote/dark`. */
   defaultTheme?: string;
+  /** Default harness and model for new conversations. */
+  defaultModel?: DefaultModelConfig;
   /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the session model to pi. */
   defaultInterpreterModel?: string;
   recapModel?: string;
@@ -77,6 +78,7 @@ interface PimoteConfigInput {
   port?: unknown;
   appName?: unknown;
   defaultTheme?: unknown;
+  defaultModel?: unknown;
   defaultInterpreterModel?: unknown;
   recapModel?: unknown;
   sessionDoneCriteria?: unknown;
@@ -193,6 +195,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     port: typeof obj.port === 'number' ? obj.port : DEFAULTS.port,
     appName: typeof obj.appName === 'string' ? obj.appName : undefined,
     defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : DEFAULT_THEME_ID),
+    defaultModel: parseDefaultModel(obj.defaultModel, configPath),
     defaultInterpreterModel: normalizeModelRef(obj.defaultInterpreterModel),
     recapModel: normalizeModelRef(obj.recapModel)?.trim() || undefined,
     sessionDoneCriteria: obj.sessionDoneCriteria?.trim(),
@@ -215,6 +218,31 @@ function parseStringArray(value: unknown, field: string, configPath: string): Ar
     throw new Error(`Config "${field}" must be an array of strings in ${configPath}`);
   }
   return [...value];
+}
+
+function parseDefaultModel(value: unknown, configPath: string): DefaultModelConfig | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Config "defaultModel" must be an object in ${configPath}`);
+  }
+
+  const candidate = value as { harnessId?: unknown; provider?: unknown; modelId?: unknown };
+  if (typeof candidate.harnessId !== 'string' || !candidate.harnessId.trim()) {
+    throw new Error(`Config "defaultModel.harnessId" must be a non-empty string in ${configPath}`);
+  }
+  if (typeof candidate.modelId !== 'string' || !candidate.modelId.trim()) {
+    throw new Error(`Config "defaultModel.modelId" must be a non-empty string in ${configPath}`);
+  }
+  if (candidate.provider !== undefined && (typeof candidate.provider !== 'string' || !candidate.provider.trim())) {
+    throw new Error(`Config "defaultModel.provider" must be a non-empty string in ${configPath}`);
+  }
+
+  const harnessId = candidate.harnessId.trim();
+  const modelId = candidate.modelId.trim();
+  const provider = candidate.provider?.trim();
+  return provider ? { harnessId, provider, modelId } : { harnessId, modelId };
 }
 
 export async function loadConfig(): Promise<PimoteConfig> {

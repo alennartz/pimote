@@ -1,6 +1,7 @@
 import type { AgentSession, SessionStats, SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { Usage } from '@earendil-works/pi-ai';
 import type { GitScope, PimoteUsageBreakdown, SessionMeta } from '../../shared/dist/index.js';
+import { extractHandoffOriginFromEntries } from './message-mapper.js';
 
 interface CostTotals {
   input: number;
@@ -124,6 +125,10 @@ export function makeSessionMeta(
   };
   if (gitScope !== undefined) {
     meta.gitScope = gitScope;
+  }
+  const handedOffFrom = extractHandoffOriginFromEntries(entries);
+  if (handedOffFrom) {
+    meta.handedOffFrom = handedOffFrom;
   }
   return meta;
 }

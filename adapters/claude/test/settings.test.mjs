@@ -109,13 +109,13 @@ void test('effort choices require an applied value, track caps and disappear on 
 
 void test('command pushes replace suggestions, retaining only supported, non-terminal builtins', async () => {
   const command = (name) => ({ name, builtin: true, description: `Run ${name}`, argumentHint: '' });
-  const compact = { ...command('compact'), argumentHint: '[instructions]' };
-  const unsafe = ['clear', 'reset', 'new', 'login', 'config', 'loop', 'goal', 'exit', 'model'].map(command);
-  const { settings, events } = await session({ getContextUsage: async () => ({ model: 'opus' }) }, [compact, ...unsafe, { ...command('usage'), builtin: false }]);
-  assert.deepEqual(settings.promptCommands, [{ name: 'compact', description: 'Run compact', argumentHint: '[instructions]' }]);
-  settings.receive({ type: 'system', subtype: 'init', model: 'opus', slash_commands: ['compact'], terminal_slash_commands: ['compact'] });
+  const review = { ...command('review'), argumentHint: '[target]' };
+  const unsafe = ['compact', 'clear', 'reset', 'new', 'login', 'config', 'loop', 'goal', 'exit', 'model'].map(command);
+  const { settings, events } = await session({ getContextUsage: async () => ({ model: 'opus' }) }, [review, ...unsafe, { ...command('usage'), builtin: false }]);
+  assert.deepEqual(settings.promptCommands, [{ name: 'review', description: 'Run review', argumentHint: '[target]' }]);
+  settings.receive({ type: 'system', subtype: 'init', model: 'opus', slash_commands: ['review'], terminal_slash_commands: ['review'] });
   assert.deepEqual(settings.promptCommands, []);
-  const change = { type: 'system', subtype: 'commands_changed', commands: [compact, command('context'), ...unsafe] };
+  const change = { type: 'system', subtype: 'commands_changed', commands: [review, command('context'), ...unsafe] };
   settings.receive(change);
   settings.receive(change);
   assert.deepEqual(settings.promptCommands, [{ name: 'context', description: 'Run context' }]);
