@@ -14,15 +14,13 @@ import {
   writeJsonAtomic,
 } from './lib.mjs';
 
-const USAGE = `Usage: node migrate-workspaces.mjs --to <new-name> [options]
+const USAGE = `Usage: node migrate-workspaces.mjs [options]
 
-Migrate hub manifests, AGENTS.md managed block markers, generated baselines,
-and git refs (refs/<from>/* -> refs/<to>/*) across configured scan roots.
-Dry-run by default; pass --apply to make changes.
+Migrate hub manifests (.pimote-hub.json -> .apiary-hub.json), AGENTS.md managed
+block markers, generated baselines, and git refs (refs/pimote/* -> refs/apiary/*)
+across configured scan roots. Dry-run by default; pass --apply to make changes.
 
 Options:
-  --from <name>           Old lowercase brand slug (default: pimote)
-  --to <name>             New lowercase brand slug (required)
   --root <path>           Scan root to migrate (repeatable; defaults to config.json roots)
   --apply                 Apply changes (default: dry-run)
   --commit                Commit tracked hub manifest/AGENTS.md changes in hub repos

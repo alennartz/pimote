@@ -17,20 +17,16 @@ import {
   writeJsonAtomic,
 } from './lib.mjs';
 
-const USAGE = `Usage: node migrate-host-state.mjs --to <new-name> [options]
+const USAGE = `Usage: node migrate-host-state.mjs [options]
 
-Migrate XDG config, state, and cache directories, rewrite persisted JSON state
-and env files, repair moved task git worktrees, and optionally remove the old
-Caddy Apps server block. Run while the server is stopped.
-Dry-run by default; pass --apply to make changes.
+Migrate XDG config, state, and cache directories from pimote to apiary, rewrite
+persisted JSON state and env files, repair moved task git worktrees, and
+optionally remove the pimote_apps Caddy server block. Run while the server is
+stopped. Dry-run by default; pass --apply to make changes.
 
 Options:
-  --from <name>           Old lowercase brand slug (default: pimote)
-  --to <name>             New lowercase brand slug (required)
-  --display-from <label>  Old display name for appName match (default: Title Case of --from)
-  --display-to <label>    New display name for appName rewrite (default: Title Case of --to)
   --mode <move|copy>      Move or copy XDG directories (default: move)
-  --clean-caddy           Delete old Caddy Apps server block via Caddy loopback admin API
+  --clean-caddy           Delete pimote_apps Caddy server block via Caddy loopback admin API
   --apply                 Apply changes (default: dry-run)
   --home <path>           Override home directory
   --agent-dir <path>      Override Pi agent directory (default: ~/.pi/agent)
@@ -98,7 +94,7 @@ function transformConfig(doc, ctx) {
     }
   }
   if (typeof next.defaultTheme === 'string') {
-    const rewritten = rewriteThemeId(next.defaultTheme, ctx.from, ctx.to);
+    const rewritten = rewriteThemeId(next.defaultTheme);
     if (rewritten !== next.defaultTheme) {
       next.defaultTheme = rewritten;
       changed = true;
@@ -135,7 +131,7 @@ function transformThemes(doc, ctx) {
   const list = Array.isArray(next.themes) ? next.themes : Array.isArray(next) ? next : [];
   for (const theme of list) {
     if (theme && typeof theme === 'object' && typeof theme.extends === 'string') {
-      const rewritten = rewriteThemeId(theme.extends, ctx.from, ctx.to);
+      const rewritten = rewriteThemeId(theme.extends);
       if (rewritten !== theme.extends) {
         theme.extends = rewritten;
         changed = true;
@@ -183,7 +179,7 @@ function transformUserProfiles(doc, ctx) {
       continue;
     }
     if (typeof profile.selectedThemeId === 'string') {
-      const rewritten = rewriteThemeId(profile.selectedThemeId, ctx.from, ctx.to);
+      const rewritten = rewriteThemeId(profile.selectedThemeId);
       if (rewritten !== profile.selectedThemeId) {
         profile.selectedThemeId = rewritten;
         changed = true;

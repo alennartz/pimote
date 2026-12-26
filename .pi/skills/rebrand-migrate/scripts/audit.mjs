@@ -14,14 +14,12 @@ import {
   runGit,
 } from './lib.mjs';
 
-const USAGE = `Usage: node audit.mjs --to <new-name> [options]
+const USAGE = `Usage: node audit.mjs [options]
 
 Read-only inventory of host state, transcripts, hubs, git refs, extensions, and
-services that reference the old brand name.
+services that still reference pimote before migrating to apiary.
 
 Options:
-  --from <name>           Old lowercase brand slug (default: pimote)
-  --to <name>             New lowercase brand slug (required)
   --root <path>           Scan root to inspect (repeatable; defaults to config.json roots)
   --home <path>           Override home directory
   --agent-dir <path>      Override Pi agent directory (default: ~/.pi/agent)

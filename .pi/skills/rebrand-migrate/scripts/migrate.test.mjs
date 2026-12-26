@@ -257,10 +257,6 @@ async function createFixture() {
 
 function baseArgs(fixture, extra = []) {
   return [
-    '--from',
-    'pimote',
-    '--to',
-    'apiary',
     '--home',
     fixture.home,
     '--xdg-config-home',

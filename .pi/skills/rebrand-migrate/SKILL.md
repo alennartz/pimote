@@ -1,116 +1,94 @@
 ---
 name: rebrand-migrate
-description: Manager runbook and scripts to migrate an existing host, workspaces, hubs, git refs, transcripts, Caddy Apps, and systemd service from pimote to a new brand name.
+description: Manager runbook and scripts to migrate an existing host, workspaces, hubs, git refs, transcripts, Caddy Apps, and systemd service from Pimote to Apiary.
 ---
 
-# Rebrand Migration
+# Pimote to Apiary Migration
 
-Migrate a live host from `pimote` to a new brand slug (`<to>`). Every script defaults to dry-run; inspect its output before passing `--apply`.
+Migrate a live host from Pimote (`pimote`) to Apiary (`apiary`). Every script defaults to dry-run; inspect output before passing `--apply`.
 
-## Inputs
+## Execution Order
 
-Confirm these values with the user before mutating anything:
+| Stage | Server state | Who runs it | What happens |
+| --- | --- | --- | --- |
+| **1. Pre-Upgrade** | `pimote.service` running | Manager | Audit host, preview dry-runs, finish/archive open tasks, install Apiary binary & unit file (stopped), add non-breaking external prep |
+| **2. Cutover** | Stopped (no server running) | Local shell (`cutover.sh`) | Stop `pimote.service`, migrate hubs/refs, move XDG dirs & rewrite JSON/env, repair worktrees, clean Caddy `pimote_apps`, migrate transcripts, start `apiary.service` |
+| **3. Post-Upgrade** | `apiary.service` running | Manager | Verify host health, migrate external extensions & sibling repos, complete external cleanup & client cutover |
 
-- `--from` (default `pimote`) and `--to` (new lowercase slug, e.g. `apiary`)
-- `--display-from` / `--display-to` if the display name differs from Title Case
-- Whether to commit tracked hub metadata changes (`--commit` on `migrate-workspaces.mjs`)
-- Whether Caddy durable Apps are enabled (`--clean-caddy` during cutover)
-- Whether to rewrite all `<from>_*` tool names in historical transcripts (`--all-tools`) or only semantic display/link entries (default)
+Do not run `migrate-workspaces.mjs --apply`, `migrate-host-state.mjs --apply`, or `migrate-transcripts.mjs --apply` while `pimote.service` is running: active sessions can write new `refs/pimote/*` or overwrite JSON state on shutdown, and Pimote stops recognizing renamed `.apiary-hub.json` hubs.
+
+## Stage 1: Pre-Upgrade (Pimote running)
+
+Confirm choices with the user:
+
+- Whether to commit tracked hub metadata changes (`--commit-hubs`)
+- Whether Caddy durable Apps are enabled (`--clean-caddy`)
+- Whether to rewrite all `pimote_*` tool names in historical transcripts (`--all-tools`) or only `pimote_ask_manager` (default)
 - Whether any active task sessions should be finished or archived before cutover
 
-## Phase 1: Inventory
-
-Run a read-only audit first:
+Run the read-only inventory and full cutover dry-run:
 
 ```bash
-node .pi/skills/rebrand-migrate/scripts/audit.mjs --to <to>
+node .pi/skills/rebrand-migrate/scripts/audit.mjs
+bash .pi/skills/rebrand-migrate/scripts/cutover.sh --clean-caddy --commit-hubs
 ```
 
 Review the output for:
 
-- Existing destination XDG directories (`EXISTS!` means resolve conflicts before cutover)
-- Non-archived task worktrees that will move and require `git worktree repair`
-- Hubs with `.pimote-hub.json`, `<!-- pimote:members (managed block) -->`, or `.git/info/pimote-generated-baseline.json`
-- Repositories carrying `refs/pimote/*` (archived task refs and session change history)
-- Extensions in `~/.config/pimote/extensions`
+- Destination XDG directories marked `EXISTS!` (resolve conflicts before cutover)
+- Non-archived task worktrees under `~/.local/state/pimote/tasks/worktrees/`
+- Hubs carrying `.pimote-hub.json`, `<!-- pimote:members (managed block) -->`, or `.git/info/pimote-generated-baseline.json`
+- Repositories carrying `refs/pimote/*`
+- Extensions under `~/.config/pimote/extensions`
 - Federation peers (`federation.json` and `federation-id`)
 - Active Caddy Apps server block (`pimote_apps`)
 
-## Phase 2: Workspaces and Hubs (live server safe)
+Before stopping Pimote, complete safe additive prep that does not disturb the running service:
 
-Dry-run workspace and git ref migration across all scan roots from `config.json` (or pass `--root <path>`):
+- Build and install the Apiary package and write `~/.config/systemd/user/apiary.service` (do not start it yet).
+- Add Apiary Managed OAuth callback URLs (`com.apiary.android:/oauth/callback`, `https://wear.googleapis.com/3p_auth/com.apiary.android`, plus `.debug`) alongside the existing Pimote entries in Cloudflare Access.
+- Create the `@apiary` npm scope, npm Trusted Publishing bindings, GCP WIF/service account updates, and Play Console listing (`com.apiary.android`) if releasing externally.
 
-```bash
-node .pi/skills/rebrand-migrate/scripts/migrate-workspaces.mjs --to <to>
-```
+## Stage 2: Cutover (server stopped)
 
-Apply when the dry-run matches expectations (add `--commit` to commit tracked hub manifest and `AGENTS.md` marker updates in hub repos):
-
-```bash
-node .pi/skills/rebrand-migrate/scripts/migrate-workspaces.mjs --to <to> --apply --commit
-```
-
-This renames `.<from>-hub.json` → `.<to>-hub.json`, updates `AGENTS.md` managed block markers without altering surrounding prose, migrates `.git/info/<from>-generated-baseline.json`, and moves `refs/<from>/*` → `refs/<to>/*` atomically via `git update-ref`.
-
-## Phase 3: External Extensions and Local Configs
-
-Inspect and update external files outside the main app repository while workspaces are still live:
-
-- User extensions under `~/.config/<from>/extensions/` and sibling extension repos (such as `my-pi`): update `@<from>/sdk*` imports and `<from>:*` EventBus channels (`detect`, `panels`, `activity`, `subagents`, `navigate`, `downloads`, `voice`, `settings-changed`).
-- External agent harness MCP configs, user skills, `AGENTS.md` references, and persistent agent directories that reference the `<from>` MCP server or `<from>_*` tool names.
-- Local repo overrides (`Makefile.local`, `Deployment.md`) and shell aliases referencing `<from>` binaries, env vars, or Docker images (`<from>-android-builder:local`).
-
-## Phase 4: Stopped-Server Cutover
-
-Host state and Pi transcripts must migrate while the server is stopped so shutdown hooks do not overwrite migrated JSON files.
-
-If running inside the live server being migrated, stopping `<from>.service` terminates this Manager session. Preview the cutover dry-run now, then hand the `--apply` command to the user to run in a local shell:
+Stopping `pimote.service` terminates any Manager session running inside Pimote. Hand this exact command to the user to run in a local shell (drop `--clean-caddy` if Apps are unused; add `--all-tools` if desired):
 
 ```bash
-# Preview while running
-bash .pi/skills/rebrand-migrate/scripts/cutover.sh --to <to> --clean-caddy
-
-# Run from a local shell to perform the cutover
-bash .pi/skills/rebrand-migrate/scripts/cutover.sh --to <to> --clean-caddy --apply
+bash .pi/skills/rebrand-migrate/scripts/cutover.sh --clean-caddy --commit-hubs --apply
 ```
 
-`cutover.sh` performs four steps in order:
+`cutover.sh` executes in order while no server is running:
 
-1. Stops and disables `<from>.service`.
-2. Runs `migrate-host-state.mjs --apply`:
-   - Moves (or copies with `--mode copy`) `$XDG_CONFIG_HOME/<from>`, `$XDG_STATE_HOME/<from>`, and `$XDG_CACHE_HOME/<from>` to `<to>`, preserving `federation-id`.
-   - Rewrites `config.json`, `themes.json`, `env`, `user-profiles.json`, `projects/registry.json`, `session-metadata.json`, `rotation.json`, `tasks/records/*.json`, `apps.json`, `app-gateways.json`, `static-host/*.json`, and `file-downloads/*.json`.
-   - Runs `git worktree repair` for every non-archived task worktree moved under `<state>/tasks/worktrees/`.
-   - With `--clean-caddy`, deletes the old `<from>_apps` HTTP server block from Caddy's loopback admin API to prevent a port collision on `caddyListen`.
-3. Runs `migrate-transcripts.mjs --apply`:
-   - Renames encoded session folders under `~/.pi/agent/sessions/` whose paths pointed into the old XDG directories.
-   - Rewrites `.jsonl` files structurally via JSON parsing: header `cwd` and `parentSession`, semantic `customType` entries (`<from>-task-workspace`, `<from>:session-message`, `<from>:voice:interrupt`, `<from>:chat-post*`, `<from>:shared-chat`), `/<from>/attachments/` paths, and `<from>_ask_manager` (or all `<from>_*` tools with `--all-tools`).
-4. Installs/reloads systemd and starts `<to>.service` once the new package and unit file are in place.
+1. Stops and disables `pimote.service`.
+2. Runs `migrate-workspaces.mjs --apply`: renames `.pimote-hub.json` → `.apiary-hub.json` (using `git mv` when tracked), updates `AGENTS.md` managed block markers without changing surrounding prose, migrates `.git/info/pimote-generated-baseline.json` → `.git/info/apiary-generated-baseline.json`, moves `refs/pimote/*` → `refs/apiary/*` via `git update-ref`, and commits tracked hub changes when `--commit-hubs` is set.
+3. Runs `migrate-host-state.mjs --apply`: moves (or copies with `--mode copy`) `$XDG_CONFIG_HOME/pimote`, `$XDG_STATE_HOME/pimote`, and `$XDG_CACHE_HOME/pimote` to `apiary` (preserving `federation-id`), rewrites `config.json`, `themes.json`, `env`, `user-profiles.json`, `projects/registry.json`, `session-metadata.json`, `rotation.json`, `tasks/records/*.json`, `apps.json`, `app-gateways.json`, `static-host/*.json`, and `file-downloads/*.json`, runs `git worktree repair` for every moved non-archived task worktree, and deletes `pimote_apps` from Caddy's loopback admin API when `--clean-caddy` is set.
+4. Runs `migrate-transcripts.mjs --apply`: renames encoded session dirs under `~/.pi/agent/sessions/` pointing into Pimote XDG dirs and rewrites `.jsonl` entries via JSON parsing (header `cwd` and `parentSession`, semantic `customType`s, `/pimote/attachments/` paths, and `pimote_ask_manager` or all `pimote_*` tools with `--all-tools`).
+5. Reloads user systemd and enables/starts `apiary.service` if `~/.config/systemd/user/apiary.service` exists.
 
-Deploy the new package and write `<to>.service` before or immediately after running `cutover.sh --apply`, then start `<to>.service`.
+## Stage 3: Post-Upgrade (Apiary running)
 
-## Phase 5: Post-Cutover Verification
-
-Run after `<to>.service` is up:
+Once `apiary.service` is running, run Manager verification:
 
 ```bash
-systemctl --user status <to>.service
-node .pi/skills/rebrand-migrate/scripts/audit.mjs --to <to>
+systemctl --user status apiary.service
+node .pi/skills/rebrand-migrate/scripts/audit.mjs
 ```
 
-Check:
+Verify:
 
-- `audit.mjs` reports zero hubs needing migration, zero `refs/<from>/*`, zero state-bound `<from>` session dirs, and all XDG dirs present at `<to>`.
-- Workspaces, hubs, active task worktrees (`git status` inside each moved worktree), and past Manager/task sessions open normally.
+- `audit.mjs` reports zero hubs needing migration, zero `refs/pimote/*`, zero state-bound `pimote` session dirs, and all XDG dirs present at `apiary`.
+- Workspaces, hubs, moved task worktrees (`git status` inside each), and past Manager/task sessions open normally.
 - If Caddy Apps are enabled, **Settings → Apps** reports `synced` and app subdomains resolve.
 - Public endpoints return HTTP 200 without auth redirect: `/pwa/manifest.json`, `/pwa/icon-192.png`, `/pwa/icon-512.png`, `/pwa/badge-96.png`, and `/.well-known/assetlinks.json`.
 
-## Phase 6: External Release Channels and Hosting Checklist
+Update external extensions and host-local references (restart `apiary.service` after changing extensions):
 
-Complete outside the host after the code rebrand lands:
+- User extensions under `~/.config/apiary/extensions/` and sibling extension repos (such as `my-pi`): update `@pimote/sdk*` → `@apiary/sdk*` imports and `pimote:*` → `apiary:*` EventBus channels (`detect`, `panels`, `activity`, `subagents`, `navigate`, `downloads`, `voice`, `settings-changed`).
+- External agent harness MCP configs, user skills, `AGENTS.md` references, and persistent agent directories referencing the `pimote` MCP server or `pimote_*` tool names.
+- Local repo overrides (`Makefile.local`, `Deployment.md`) and shell aliases referencing `pimote` binaries, `PIMOTE_*` env vars, or `pimote-android-builder:local`.
 
-- **GitHub & npm:** Rename repository if applicable; claim `@<to>` npm scope; configure npm Trusted Publishing (OIDC) for the renamed app and SDK publish workflows; deprecate `@<from>/<from>` and `@<from>/sdk`; push new release tags.
-- **GCP & Google Play:** Update Workload Identity Pool / service account repository claims; create the new Play Console app listing (phone + Wear OS + Android Auto) if `applicationId` changed; update `client/static/.well-known/assetlinks.json` with the new Play App Signing SHA-256 fingerprints.
-- **Cloudflare / Reverse Proxy:** Update Tunnel hostname/routes, Access bypass rules (`/pwa/*`, `/.well-known/assetlinks.json`), and Managed OAuth callback allowlists (`<applicationId>:/oauth/callback` and `https://wear.googleapis.com/3p_auth/<applicationId>`, plus `.debug`).
-- **Federated peers:** Upgrade peer servers together or coordinate cutover so `federation-id`, peer URLs, and wire prefixes stay aligned.
-- **Clients:** Reinstall the PWA on each browser/device if the origin hostname changed, and sign in to the new Android/Wear app.
+Complete external cleanup after Apiary is verified:
+
+- Upgrade federated peer servers so `federation-id`, peer URLs, and `/.apiary/...` wire prefixes align.
+- Switch Cloudflare Tunnel/DNS routes and remove old Pimote OAuth callbacks once clients have moved.
+- Update `client/static/.well-known/assetlinks.json` with the Apiary Play App Signing SHA-256 fingerprints, deprecate `@pimote/pimote` and `@pimote/sdk` on npm, reinstall PWAs if the origin hostname changed, and sign in to the Apiary Android/Wear app.

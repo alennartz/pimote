@@ -6,33 +6,17 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-const NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
-
-export function validateBrandName(value, flag) {
-  if (typeof value !== 'string' || !NAME_PATTERN.test(value)) {
-    throw new Error(`${flag} must be a lowercase identifier matching ${NAME_PATTERN} (got ${JSON.stringify(value)})`);
-  }
-  return value;
-}
-
-export function titleCaseBrand(slug) {
-  return slug
-    .split('-')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-export function envPrefixFor(slug) {
-  return slug.replaceAll('-', '_').toUpperCase();
-}
+export const BRAND = {
+  from: 'pimote',
+  to: 'apiary',
+  displayFrom: 'Pimote',
+  displayTo: 'Apiary',
+  envFrom: 'PIMOTE',
+  envTo: 'APIARY',
+};
 
 export function parseCommonArgs(argv, extraFlags = {}) {
   const options = {
-    from: 'pimote',
-    to: undefined,
-    displayFrom: undefined,
-    displayTo: undefined,
     apply: false,
     json: false,
     help: false,
@@ -74,22 +58,6 @@ export function parseCommonArgs(argv, extraFlags = {}) {
       return next;
     };
 
-    if (arg === '--from') {
-      options.from = takeValue();
-      continue;
-    }
-    if (arg === '--to') {
-      options.to = takeValue();
-      continue;
-    }
-    if (arg === '--display-from') {
-      options.displayFrom = takeValue();
-      continue;
-    }
-    if (arg === '--display-to') {
-      options.displayTo = takeValue();
-      continue;
-    }
     if (arg === '--home') {
       options.home = resolve(takeValue());
       continue;
@@ -133,13 +101,6 @@ export function parseCommonArgs(argv, extraFlags = {}) {
     return options;
   }
 
-  options.from = validateBrandName(options.from, '--from');
-  options.to = validateBrandName(options.to, '--to');
-  if (options.from === options.to) {
-    throw new Error('--from and --to must differ');
-  }
-  options.displayFrom = options.displayFrom || titleCaseBrand(options.from);
-  options.displayTo = options.displayTo || titleCaseBrand(options.to);
   options.xdgConfigHome = options.xdgConfigHome || join(options.home, '.config');
   options.xdgStateHome = options.xdgStateHome || join(options.home, '.local', 'state');
   options.xdgCacheHome = options.xdgCacheHome || join(options.home, '.cache');
@@ -149,28 +110,21 @@ export function parseCommonArgs(argv, extraFlags = {}) {
 }
 
 export function buildBrandContext(options) {
-  const from = options.from;
-  const to = options.to;
   return {
-    from,
-    to,
-    displayFrom: options.displayFrom,
-    displayTo: options.displayTo,
-    envFrom: envPrefixFor(from),
-    envTo: envPrefixFor(to),
+    ...BRAND,
     home: options.home,
     agentDir: options.agentDir,
     fromDirs: {
-      config: join(options.xdgConfigHome, from),
-      state: join(options.xdgStateHome, from),
-      cache: join(options.xdgCacheHome, from),
-      data: join(options.xdgDataHome, from),
+      config: join(options.xdgConfigHome, BRAND.from),
+      state: join(options.xdgStateHome, BRAND.from),
+      cache: join(options.xdgCacheHome, BRAND.from),
+      data: join(options.xdgDataHome, BRAND.from),
     },
     toDirs: {
-      config: join(options.xdgConfigHome, to),
-      state: join(options.xdgStateHome, to),
-      cache: join(options.xdgCacheHome, to),
-      data: join(options.xdgDataHome, to),
+      config: join(options.xdgConfigHome, BRAND.to),
+      state: join(options.xdgStateHome, BRAND.to),
+      cache: join(options.xdgCacheHome, BRAND.to),
+      data: join(options.xdgDataHome, BRAND.to),
     },
     systemdDir: join(options.xdgConfigHome, 'systemd', 'user'),
   };
@@ -233,12 +187,12 @@ export function rewriteBrandPaths(input, ctx) {
   return out;
 }
 
-export function rewriteThemeId(id, from, to) {
+export function rewriteThemeId(id) {
   if (typeof id !== 'string') {
     return id;
   }
-  const prefix = `${from}/`;
-  return id.startsWith(prefix) ? `${to}/${id.slice(prefix.length)}` : id;
+  const prefix = `${BRAND.from}/`;
+  return id.startsWith(prefix) ? `${BRAND.to}/${id.slice(prefix.length)}` : id;
 }
 
 export async function exists(path) {
@@ -363,7 +317,6 @@ export async function findRepositories(roots, hubMarkerNames, maxDepth = 4) {
       hubs.add(resolved);
     }
 
-    // Don't recurse inside a standard git repo unless it's a hub (members are symlinks anyway).
     if (names.has('.git')) {
       return;
     }

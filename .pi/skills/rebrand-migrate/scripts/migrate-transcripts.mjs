@@ -12,19 +12,18 @@ import {
   writeFileAtomic,
 } from './lib.mjs';
 
-const USAGE = `Usage: node migrate-transcripts.mjs --to <new-name> [options]
+const USAGE = `Usage: node migrate-transcripts.mjs [options]
 
-Migrate Pi session directories and JSONL transcripts under ~/.pi/agent/sessions:
-  1. Rename encoded session directories referencing old XDG dirs
+Migrate Pi session directories and JSONL transcripts under ~/.pi/agent/sessions
+from pimote to apiary:
+  1. Rename encoded session directories referencing pimote XDG dirs
   2. Rewrite header cwd & parentSession paths
   3. Rewrite semantic customType entries, attachment cache paths, and tool names
 
 Dry-run by default; pass --apply to make changes.
 
 Options:
-  --from <name>           Old lowercase brand slug (default: pimote)
-  --to <name>             New lowercase brand slug (required)
-  --all-tools             Rewrite every <from>_* tool call/result name (default: semantic tool names only)
+  --all-tools             Rewrite every pimote_* tool call/result name (default: pimote_ask_manager only)
   --paths-only            Only rename session dirs and rewrite header cwd/parentSession
   --apply                 Apply changes (default: dry-run)
   --home <path>           Override home directory
