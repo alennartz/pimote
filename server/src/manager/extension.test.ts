@@ -1152,8 +1152,6 @@ describe('pimote_create_workspace', () => {
     { kind: 'persona', description: 'helpful agent' },
     { kind: 'persona', description: 'helpful agent', memberPaths: [] },
     { kind: 'hub', memberPaths: ['/w/api'] },
-    { kind: 'hub', memberPaths: ['/w/api'], memberRepresentation: 'worktree' },
-    { kind: 'team', description: 'crew lead', memberPaths: ['/w/ada'], memberRepresentation: 'worktree' },
     { kind: 'team', description: 'crew lead', memberPaths: ['/w/ada'] },
   ])('accepts valid creation arguments %j', (params) => {
     const schema = toolNamed(register(spyPorts()), 'pimote_create_workspace').parameters;
@@ -1169,7 +1167,6 @@ describe('pimote_create_workspace', () => {
     expect(schema).not.toHaveProperty('allOf');
     expect(serialized).not.toMatch(/"(?:if|then|else)"\s*:/);
     expect(schema.properties.kind.enum).toEqual(['repository', 'persona', 'hub', 'team']);
-    expect(schema.properties.memberRepresentation.enum).toEqual(['symlink', 'worktree']);
     expect(schema.properties.memberPaths).not.toHaveProperty('minItems');
     expect(schema.properties.description).not.toHaveProperty('pattern');
     expect(schema.required).toEqual(['kind', 'name', 'parentPath']);
@@ -1178,9 +1175,9 @@ describe('pimote_create_workspace', () => {
     expect(Value.Check(schema, { kind: 'hub', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
   });
 
-  it('rejects an unknown hub member representation in the schema', () => {
+  it('rejects requests to create legacy worktree hubs', () => {
     const schema = toolNamed(register(spyPorts()), 'pimote_create_workspace').parameters;
-    expect(Value.Check(schema, { kind: 'hub', name: 'h', parentPath: '/tmp', memberPaths: ['/w/api'], memberRepresentation: 'copy' })).toBe(false);
+    expect(Value.Check(schema, { kind: 'hub', name: 'h', parentPath: '/tmp', memberPaths: ['/w/api'], memberRepresentation: 'worktree' })).toBe(false);
   });
 
   /** Sandbox with a real scan root so parentPath resolution runs for real. */
@@ -1237,19 +1234,6 @@ describe('pimote_create_workspace', () => {
       // The registry owns both effects; the tool adds neither.
       expect(sandbox.ports.repos.invalidateListing).not.toHaveBeenCalled();
       expect(sandbox.ports.notifyWorkspacesChanged).not.toHaveBeenCalled();
-    } finally {
-      await sandbox.cleanup();
-    }
-  });
-
-  it('passes the worktree representation to hub creation', async () => {
-    const sandbox = await makeSandbox();
-    try {
-      const result = await sandbox.run({ kind: 'hub', name: 'platform', parentPath: sandbox.root, memberPaths: ['/w/api'], memberRepresentation: 'worktree' });
-
-      expect(result.isError ?? false).toBe(false);
-      expect(result.structuredContent.workspacePath).toBe('/w/hub');
-      expect(sandbox.ports.workspaces.createHub).toHaveBeenCalledWith(expect.objectContaining({ memberRepresentation: 'worktree', memberPaths: ['/w/api'] }));
     } finally {
       await sandbox.cleanup();
     }

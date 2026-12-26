@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { WorkspaceInfo, HubMemberRepresentation, ListWorkspaceParentsResponseData, PimoteCommand } from '@pimote/shared';
+  import type { WorkspaceInfo, ListWorkspaceParentsResponseData, PimoteCommand } from '@pimote/shared';
 
   import { workspaceKindLabels, type WorkspaceIconKind } from './WorkspaceNatureIcon.svelte';
 
@@ -27,24 +27,15 @@
   }
 
   /** The one creation command per kind, with the trimmed text step body. Persona
-   *  kinds always carry `description` and `personaText`, possibly empty. Hub
-   *  kinds carry the Members-phase layout choice; omission means symlinks. */
-  export function creationCommand(input: {
-    kind: WizardKind;
-    root: string;
-    name: string;
-    description: string;
-    text: string;
-    memberPaths: string[];
-    memberRepresentation?: HubMemberRepresentation;
-  }): PimoteCommand {
-    const { kind, root, name, description, text, memberPaths, memberRepresentation } = input;
+   *  kinds always carry `description` and `personaText`, possibly empty. */
+  export function creationCommand(input: { kind: WizardKind; root: string; name: string; description: string; text: string; memberPaths: string[] }): PimoteCommand {
+    const { kind, root, name, description, text, memberPaths } = input;
     const body = text.trim();
     if (kind === 'persona') {
       return { type: 'create_persona_workspace', root, name, description: description.trim(), personaText: body };
     }
     if (kind === 'hub') {
-      return { type: 'create_hub', root, name, memberPaths, body, ...(memberRepresentation === 'worktree' ? { memberRepresentation } : {}) };
+      return { type: 'create_hub', root, name, memberPaths, body };
     }
     if (kind === 'team') {
       return {
@@ -54,7 +45,6 @@
         memberPaths,
         description: description.trim(),
         personaText: body,
-        ...(memberRepresentation === 'worktree' ? { memberRepresentation } : {}),
       };
     }
     return { type: 'create_workspace', root, name, body };
@@ -62,7 +52,6 @@
 </script>
 
 <script lang="ts">
-  import { SvelteMap } from 'svelte/reactivity';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
@@ -91,11 +80,6 @@
   let description = $state('');
   let text = $state('');
   let selectedPaths: string[] = $state([]);
-  /** Code-member layout for hub kinds; personas always symlink. */
-  let memberRepresentation = $state<HubMemberRepresentation>('symlink');
-  /** Natures of search results by path — search-only rows are not yet in
-   *  the shared workspace list, and the worktree count must include them. */
-  const searchedNatures = new SvelteMap<string, WorkspaceInfo['nature']>();
   let parents = $state<string[]>([]);
   let selectedParent = $state('');
   let loadingParents = $state(false);
@@ -128,12 +112,7 @@
   /** Any workspace the server lists is a valid member, on disk or not. */
   const memberCandidates = $derived([...workspaceStore.workspaces].sort(byDisplayName));
   /** Server search results through the same ordering as the rows. */
-  const searchMembers = (query: string) =>
-    workspaceStore.searchCandidates(query).then((rows) => {
-      const sorted = rows.sort(byDisplayName);
-      for (const workspace of sorted) searchedNatures.set(workspace.path, workspace.nature);
-      return sorted;
-    });
+  const searchMembers = (query: string) => workspaceStore.searchCandidates(query).then((rows) => rows.sort(byDisplayName));
 
   /** Selecting a kind resets the flow to its identity step. */
   function selectKind(next: WizardKind): void {
@@ -143,8 +122,6 @@
     description = '';
     text = '';
     selectedPaths = [];
-    memberRepresentation = 'symlink';
-    searchedNatures.clear();
     if (!parents.length) void loadParents();
     createdWorkspacePath = '';
     error = '';
@@ -153,19 +130,6 @@
   function toggleMember(path: string): void {
     selectedPaths = selectedPaths.includes(path) ? selectedPaths.filter((p) => p !== path) : [...selectedPaths, path];
   }
-
-  /** Selected code members — the worktree count, search results included. */
-  const selectedCodeCount = $derived(
-    selectedPaths.filter((path) => {
-      const workspace = workspaceStore.workspaces.find((candidate) => candidate.path === path);
-      return (workspace?.nature ?? searchedNatures.get(path)) === 'code';
-    }).length,
-  );
-  const representationNote = $derived(
-    memberRepresentation === 'worktree'
-      ? `${selectedCodeCount} code member${selectedCodeCount === 1 ? '' : 's'} will use nested detached worktrees. Persona members remain symlinked.`
-      : 'Code members stay at their canonical workspaces. Persona members always use symlinks.',
-  );
 
   /** Validation lives in the click handlers, never in a DOM `disabled` gate on input-derived state. */
   function advanceStep(): void {
@@ -212,9 +176,7 @@
     try {
       let workspacePath = createdWorkspacePath;
       if (workspacePath === '') {
-        const response = await connection.send(
-          creationCommand({ kind, root: selectedParent, name: name.trim(), description, text, memberPaths: selectedPaths, memberRepresentation }),
-        );
+        const response = await connection.send(creationCommand({ kind, root: selectedParent, name: name.trim(), description, text, memberPaths: selectedPaths }));
         if (!response.success) {
           error = response.error ?? 'Failed to create workspace';
           return;
@@ -290,34 +252,6 @@
         </div>
       {:else if step === 'members'}
         <MemberPicker candidates={memberCandidates} {selectedPaths} onToggle={toggleMember} search={searchMembers} />
-        {#if isHubKind(kind)}
-          <div class="flex flex-col gap-1.5">
-            <div class="text-muted-foreground text-xs font-medium">Code member layout</div>
-            <div class="flex gap-2">
-              <button
-                type="button"
-                class="border-border hover:bg-accent hover:text-accent-foreground rounded-md border px-2.5 py-1 text-sm transition-colors {memberRepresentation === 'symlink'
-                  ? 'bg-accent text-accent-foreground'
-                  : ''}"
-                aria-pressed={memberRepresentation === 'symlink'}
-                onclick={() => (memberRepresentation = 'symlink')}
-              >
-                Symlinks
-              </button>
-              <button
-                type="button"
-                class="border-border hover:bg-accent hover:text-accent-foreground rounded-md border px-2.5 py-1 text-sm transition-colors {memberRepresentation === 'worktree'
-                  ? 'bg-accent text-accent-foreground'
-                  : ''}"
-                aria-pressed={memberRepresentation === 'worktree'}
-                onclick={() => (memberRepresentation = 'worktree')}
-              >
-                Detached worktrees
-              </button>
-            </div>
-            <p class="text-muted-foreground text-xs">{representationNote}</p>
-          </div>
-        {/if}
       {:else}
         <div class="flex flex-col gap-1.5">
           <div class="text-sm wrap-anywhere">{selectedParent.replace(/\/$/, '')}/{name.trim()}</div>

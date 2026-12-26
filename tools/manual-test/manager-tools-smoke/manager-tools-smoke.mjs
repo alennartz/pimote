@@ -15,9 +15,8 @@
 // (and the nature filter serves the team view; hub rows carry their member
 // lists), pimote_create_workspace (kind persona) materializes the persona
 // workspace (front matter + memory stub) and publishes it exactly on success
-// (discovery invalidation + workspaces_changed pairing), and the worktree-hub
-// lifecycle runs end-to-end through the manager seams: worktree creation
-// (detached checkouts + mode marker), representation-aware membership edits
+// (discovery invalidation + workspaces_changed pairing). Legacy worktree hubs
+// are exercised through discovery, representation-aware membership edits
 // via pimote_update_hub_members, and the guarded pimote_disband_hub
 // rejections (symlink hub, working-or-observed session, dirty checkout,
 // unreachable detached HEAD) followed by a successful disband that closes
@@ -43,6 +42,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve, basename } from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { seedLegacyWorktreeHub } from '../../../server/test-utils/legacy-worktree-hub.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -377,33 +377,11 @@ async function main() {
   // Worktree-hub lifecycle through the manager seams. The fixture is the
   // isolated sandbox root, so these run even when MTMS_ROOT supplies the
   // scan tree: disband deletes worktrees and the hub directory.
-  section('pimote_create_workspace: worktree hub (detached checkouts, marker, row facts)');
+  section('pimote_find_workspaces: legacy worktree hub');
   const wtHub = join(disbandRoot, 'wt-hub');
-  const wtCreate = await tools.get('pimote_create_workspace').execute('call-wt1', {
-    kind: 'hub',
-    name: 'wt-hub',
-    parentPath: disbandRoot,
-    memberPaths: [codeA],
-    memberRepresentation: 'worktree',
-    body: 'Worktree hub for the disband probe.',
-  });
-  assert(wtCreate.isError !== true, `create_workspace (kind hub, worktree) executes without error (${JSON.stringify(wtCreate.structuredContent ?? wtCreate.content)})`);
-  const wtHubC = wtCreate.structuredContent?.workspacePath;
-  assert(wtHubC === (await realpath(wtHub)), 'the worktree hub result path is canonical');
-  assert(
-    (await readFile(join(wtHub, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
-    'the hub carries the minimal worktree-mode marker',
-  );
-  assert((await isWorktreeCheckout(join(wtHub, 'code-a'))) === true, 'the code member materializes as a nested worktree (.git file, not a directory)');
+  await seedLegacyWorktreeHub(wtHub, [codeA]);
+  const wtHubC = await realpath(wtHub);
   const checkout = join(wtHubC, 'code-a');
-  const { stdout: checkoutRef } = await git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD');
-  const [{ stdout: checkoutSha }, { stdout: sourceSha }] = await Promise.all([git(checkout, 'rev-parse', 'HEAD'), git(codeAC, 'rev-parse', 'HEAD')]);
-  assert(checkoutRef.trim() === 'HEAD' && checkoutSha.trim() === sourceSha.trim(), 'the checkout is detached exactly at the source HEAD');
-  const { stdout: sourceBranch } = await git(codeAC, 'rev-parse', '--abbrev-ref', 'HEAD');
-  const { stdout: sourceStatus } = await git(codeAC, 'status', '--porcelain');
-  const { stdout: sourceWorktrees } = await git(codeAC, 'worktree', 'list', '--porcelain');
-  assert(sourceBranch.trim() === 'main' && sourceStatus.trim() === '', 'creation leaves the source repository on main and clean');
-  assert(sourceWorktrees.includes(checkout), 'git worktree list confirms the nested checkout from the source repository');
   const wtRows = (await tools.get('pimote_find_workspaces').execute('call-wt2', {})).structuredContent?.workspaces;
   const wtRow = wtRows?.find((row) => row.path === wtHubC);
   assert(wtRow?.hub?.representation === 'worktree', 'the workspace row carries the worktree hub fact');
@@ -421,7 +399,6 @@ async function main() {
   assert((await readlink(join(wtHub, 'guide')).catch(() => null)) === guideC, 'a persona member joins a worktree hub as a symlink');
   const wtAgents = await readFile(join(wtHub, 'AGENTS.md'), 'utf8').catch(() => '');
   assert(wtAgents.includes('- guide (persona): always spin a sub-agent in this workspace to interact with it.'), 'the exact seeded persona line lands in the managed block');
-  assert(wtAgents.includes('Code members are nested detached Git worktrees; persona members are symlinks'), 'the generated intro describes the worktree layout');
 
   const addCodeB = await tools.get('pimote_update_hub_members').execute('call-wt4', { hubPath: wtHubC, add: [codeBC] });
   assert(addCodeB.isError !== true, 'update_hub_members adds the code member');
@@ -507,8 +484,7 @@ async function main() {
   // generated-content safety: user files and prose survive every guard.
   section('generated-content safety (edited files and unrelated source content)');
   const safeHub = join(disbandRoot, 'safe-hub');
-  const safeCreated = await workspaces.createHub({ name: 'safe-hub', root: disbandRoot, memberPaths: [codeB, guideDir], memberRepresentation: 'worktree' });
-  assert(safeCreated.path === (await realpath(safeHub)), 'safety fixture creates a worktree hub');
+  await seedLegacyWorktreeHub(safeHub, [codeB], [guideDir]);
   const safeAgents = await readFile(join(safeHub, 'AGENTS.md'), 'utf8');
   const sourceNote = join(guideC, 'keep-user-file.txt');
   await writeFile(sourceNote, 'user-owned persona content\n', 'utf8');
@@ -557,21 +533,21 @@ async function main() {
     flakyWorktrees,
     new HubActivity({ closeIdleSessionsAt: async () => [], externalPiWorkingDirectories: async () => [] }),
   );
-  const retryCreated = await retryRegistry.createHub({ name: 'retry-hub', root: disbandRoot, memberPaths: [codeA, codeB], memberRepresentation: 'worktree' });
+  await seedLegacyWorktreeHub(retryHub, [codeA, codeB]);
   let partialError = '';
   try {
-    await retryRegistry.disbandHub(retryCreated.path);
+    await retryRegistry.disbandHub(retryHub);
   } catch (error) {
     partialError = error instanceof Error ? error.message : String(error);
   }
   assert(/injected worktree removal failure/i.test(partialError), 'a partial Git removal failure is reported');
   assert((await exists(join(retryHub, 'code-b'))) && !(await exists(join(retryHub, 'code-a'))), 'partial disband leaves the surviving checkout discoverable');
-  const partialRow = (await retryRegistry.list()).find((row) => row.path === retryCreated.path);
+  const partialRow = (await retryRegistry.list()).find((row) => row.path === retryHub);
   assert(
     partialRow?.members?.some((member) => member.path === codeB) && !partialRow?.members?.some((member) => member.path === codeA),
     'partial disband refreshes the remaining membership shape',
   );
-  const retryResult = await retryRegistry.disbandHub(retryCreated.path);
+  const retryResult = await retryRegistry.disbandHub(retryHub);
   assert(retryResult.removedWorktreePaths.length === 1 && !(await exists(retryHub)), 'retry removes the remaining checkout and hub');
   const { stdout: retryWorktrees } = await git(codeB, 'worktree', 'list', '--porcelain');
   assert(!retryWorktrees.includes(retryHub), 'retry leaves no stale Git worktree registration');

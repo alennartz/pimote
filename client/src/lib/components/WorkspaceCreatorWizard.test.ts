@@ -217,21 +217,13 @@ async function createHub(): Promise<void> {
   button('Create').click();
 }
 
-describe('WorkspaceCreatorWizard — code member layout choice', () => {
-  it('explains the code and persona layouts in the choice helper', async () => {
+describe('WorkspaceCreatorWizard — hub creation', () => {
+  it('selects members without a layout choice and opens a session in the returned workspace', async () => {
     destroy = render();
     await openMembersStep();
-    expect(document.body.textContent).toContain('Persona members always use symlinks.');
-
-    button('Detached worktrees').click();
-    await tick();
-    expect(document.body.textContent).toContain('code members will use nested detached worktrees.');
-    expect(document.body.textContent).toContain('Persona members remain symlinked.');
-  });
-
-  it('creates a symlink hub by default and opens a session in the returned workspace', async () => {
-    destroy = render();
-    await openMembersStep();
+    const buttons = [...document.querySelectorAll('button')].map((button) => button.textContent?.trim());
+    expect(buttons).not.toContain('Symlinks');
+    expect(buttons).not.toContain('Detached worktrees');
     let finishCreation!: (response: any) => void;
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
       if (command.type === 'create_hub') {
@@ -242,32 +234,10 @@ describe('WorkspaceCreatorWizard — code member layout choice', () => {
       return { id: '1', success: false, error: 'session_open_cancelled' };
     });
     await createHub();
-
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_hub', name: 'platform', memberPaths: ['/roots/alpha'] })));
-    const command = vi
-      .mocked(connection.send)
-      .mock.calls.map(([request]) => request)
-      .find((request) => request.type === 'create_hub');
-    expect(command?.type === 'create_hub' && (command.memberRepresentation === undefined || command.memberRepresentation === 'symlink')).toBe(true);
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'create_hub', root: '/roots', name: 'platform', memberPaths: ['/roots/alpha'], body: '' }));
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
     finishCreation({ id: '1', success: true, data: { workspacePath: '/canonical/platform' } });
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/canonical/platform' })));
-  });
-
-  it('sends create_hub with detached-worktree representation when that layout is chosen', async () => {
-    destroy = render();
-    await openMembersStep();
-
-    button('Detached worktrees').click();
-    await tick();
-    await createHub();
-
-    await vi.waitFor(() =>
-      expect(connection.send).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'create_hub', name: 'platform', memberPaths: ['/roots/alpha'], memberRepresentation: 'worktree' }),
-      ),
-    );
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/platform' })));
   });
 });
 

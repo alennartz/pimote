@@ -8,7 +8,7 @@ For a change spanning an API and its web client, put both repositories in a hub 
 
 Use `pimote_create_workspace` with `kind: "hub"` or `kind: "team"`. Choose member paths from `pimote_find_workspaces`. They must have unique basenames, must not collide with generated files, and must neither contain nor live inside the hub. See [Creation recipes](recipes.md).
 
-The default layout (`hub.representation: "symlink"`) shares all members. Editing a file through a link edits the original. For isolated work, create a [task workspace](tasks.md) under a hub instead.
+Primary hubs and teams share all members through symlinks. Editing a file through a link edits the original. For isolated work, create a [task workspace](tasks.md) under a hub instead.
 
 ```text
 /srv/repos/
@@ -22,7 +22,7 @@ The default layout (`hub.representation: "symlink"`) shares all members. Editing
 └── web/
 ```
 
-Pimote initializes Git in a new primary hub and commits only the generated `AGENTS.md`, `.gitignore`, and `.pimote-hub.json`. The manifest records member names and source paths relative to the primary hub. Git ignores the member links and checkouts. Tasks use the manifest at the chosen hub commit, resolving sources relative to the primary, not the task directory. Older symlink hubs without a tracked manifest use their current links.
+Pimote initializes Git in a new primary hub and commits only the generated `AGENTS.md`, `.gitignore`, and `.pimote-hub.json`. The manifest records member names and source paths relative to the primary hub. Git ignores the member links. Tasks use the manifest at the chosen hub commit, resolving sources relative to the primary, not the task directory. Older symlink hubs without a tracked manifest use their current links.
 
 A workspace source can list a hub before its directory exists. On first open Pimote creates the symlink layout. Its initial `AGENTS.md` lists members as prose; adding a member appends a managed block alongside that prose.
 
@@ -50,11 +50,11 @@ Removal leaves edited lines alone. If the markers are gone, adding a member appe
 
 ## Legacy worktree hubs
 
-`memberRepresentation: "worktree"` on hub or team creation selects the older layout. It is not a task workspace, and cannot be used as a task source. Each repository member is a nested detached worktree starting at its source `HEAD`; personas remain symlinks. The hub's `.gitignore` excludes the member names and the untracked `.pimote-hub.json` marker, `{"memberRepresentation":"worktree"}`. This marker keeps the layout even when the last worktree leaves. A verified nested Git worktree also identifies the layout, but does not by itself authorize disbanding.
+Older hubs and teams may still use nested worktrees. These workspaces are not tasks and cannot be used as task sources. Each repository member is a nested detached worktree starting at its source `HEAD`; personas remain symlinks. The hub's `.gitignore` excludes the member names and the untracked `.pimote-hub.json` marker, `{"memberRepresentation":"worktree"}`. This marker keeps the layout even when the last worktree leaves. A verified nested Git worktree also identifies the layout, but does not by itself authorize disbanding.
 
 A member's `path` identifies its source; `worktreePath` is the nested checkout. Git facts describe that checkout. Membership and inherited tags use the source identity.
 
-Adding a repository detaches it at its source `HEAD`. Removing it requires a clean checkout and runs `git worktree remove` without `--force`. **Ordinary member removal does not check detached commit reachability or protect ignored files.** Create a branch for any detached commits and back up ignored files first. If creation or a membership change fails, inspect the hub and source worktree registrations before retrying; cleanup can be partial.
+Adding a repository detaches it at its source `HEAD`. Removing it requires a clean checkout and runs `git worktree remove` without `--force`. **Ordinary member removal does not check detached commit reachability or protect ignored files.** Create a branch for any detached commits and back up ignored files first. If a membership change fails, inspect the hub and source worktree registrations before retrying; cleanup can be partial.
 
 ## Disband a worktree hub
 

@@ -1038,8 +1038,7 @@ export interface UpdateWorkspaceCommand extends CommandBase {
   removeTags?: Array<string>;
 }
 
-/** Create a hub workspace: mkdir + member materialization per representation +
- *  generated AGENTS.md. resp: CreateHubResponseData */
+/** Create a hub or team with member symlinks and generated AGENTS.md. resp: CreateHubResponseData */
 export interface CreateHubCommand extends CommandBase {
   type: 'create_hub';
   name: string;
@@ -1047,9 +1046,6 @@ export interface CreateHubCommand extends CommandBase {
   root: string;
   /** Every memberPath must be a discovered workspace-model entry (any nature). */
   memberPaths: Array<string>;
-  /** Code member layout: symlinks (default) or nested detached worktrees.
-   *  Persona members always use symlinks. */
-  memberRepresentation?: HubMemberRepresentation;
   /** Seeded as the AGENTS.md body (hub variant); stub even when empty. */
   body?: string;
   /** Persona-hub variant fields; the variant is marked by `personaText !== undefined`

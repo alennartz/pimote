@@ -12,7 +12,7 @@ import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { hasAllManagedMemberLines, hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeMemberLine, seededMemberLine } from './hub-agents-md.js';
 import { MEMORY_STUB } from './workspace-seeding.js';
-import { createHubDirectory, materializeHubWorkspace, worktreeHubIgnore } from './workspace-sources/materialize.js';
+import { materializeHubWorkspace, worktreeHubIgnore } from './workspace-sources/materialize.js';
 import {
   addMemberIgnore,
   assertUntrackedHubMarker,
@@ -22,9 +22,7 @@ import {
   HUB_MARKER_FILE,
   readHubMarker,
   removeMemberIgnore,
-  writeWorktreeMarker,
 } from './hub-manifest.js';
-import { gitInitDir } from './workspace-sources/git-init.js';
 import type { HubSourceEntry } from './workspace-sources/index.js';
 import type { PersonaSourceEntry, RepoIndex, WorkspaceFolderPaths } from './repo-index.js';
 
@@ -1181,53 +1179,30 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
     });
   }
 
-  /**
-   * Create a hub workspace: mkdir under `root`, materialize every member per
-   * the selected representation (member symlinks, or detached worktrees for
-   * code members plus persona symlinks), and generate the hub AGENTS.md with
-   * its managed member block (plus git init and member .gitignore). Members
-   * are any discovered workspace-model entry (code or persona); unknown members
-   * reject. The persona variant (`personaText !== undefined`) seeds a persona
-   * marker and memory.md. Returns the canonical path; callers read the row
-   * from the shared view.
-   */
-  async createHub(input: {
-    name: string;
-    root: string;
-    memberPaths: Array<string>;
-    memberRepresentation?: HubMemberRepresentation;
-    body?: string;
-    description?: string;
-    personaText?: string;
-  }): Promise<{ path: string }> {
+  /** Primary hubs and teams share all members. Only task workspaces isolate checkouts. */
+  async createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string; description?: string; personaText?: string }): Promise<{ path: string }> {
     return this.serialized(async () => {
       const { name, root } = input;
       if (!isValidWorkspaceName(name)) {
         throw new Error(`Invalid workspace name: ${name}`);
       }
       const discovered = await this.discoveredNatures();
-      const natures = new Map<string, WorkspaceNature>();
-      for (const memberPath of input.memberPaths) {
+      const memberPaths = [...input.memberPaths];
+      const members = [];
+      const seen = new Set<string>();
+      for (const memberPath of memberPaths) {
         const nature = await candidateWorkspaceNature(memberPath, discovered);
         if (nature === undefined) {
           throw new Error(`Unknown workspace: ${memberPath}`);
         }
-        natures.set(memberPath, nature);
-      }
-      const memberPaths = [...input.memberPaths];
-      // Two members with the same basename collide on one symlink target inside
-      // the hub — reject up front so no partial hub is ever built.
-      const seen = new Set<string>();
-      for (const memberPath of memberPaths) {
         const base = basename(memberPath);
         checkHubMemberName(base);
         if (seen.has(base)) {
           throw new Error(`Duplicate member name: ${base}`);
         }
         seen.add(base);
+        members.push({ name: base, nature });
       }
-      // Creation identifies the row by its real path; a symlinked root must
-      // not leak the alias into worktree registrations.
       const target = join(await realpath(root).catch(() => root), name);
       for (const memberPath of memberPaths) {
         if (isInside(memberPath, target) || isInside(target, memberPath)) {
@@ -1238,40 +1213,11 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         throw new Error(`Directory already exists: ${target}`);
       }
 
-      const members = memberPaths.map((memberPath) => {
-        const nature = natures.get(memberPath);
-        if (nature === undefined) {
-          throw new Error(`Unknown workspace: ${memberPath}`);
-        }
-        return { name: basename(memberPath), nature };
-      });
-      const representation = input.memberRepresentation ?? 'symlink';
-      if (representation === 'worktree' && this.worktrees.sourceCandidates) {
-        const knownWorkspaces = await this.knownWorkspaceNatures();
-        for (const memberPath of memberPaths) {
-          if (natures.get(memberPath) !== 'code') {
-            continue;
-          }
-          const candidates = await this.worktrees.sourceCandidates(memberPath);
-          const sameName = new Set(
-            await Promise.all(candidates.filter((candidate) => basename(candidate) === basename(memberPath)).map((candidate) => knownCanonicalSource(candidate, knownWorkspaces))),
-          );
-          sameName.delete(null);
-          if (sameName.size > 1) {
-            throw new Error(`Worktree source identity is ambiguous for ${memberPath}; use a uniquely named checkout.`);
-          }
-        }
-      }
       const agentsMd =
         input.personaText !== undefined
-          ? hubAgentsMarkdown({ name, members, representation, persona: { description: input.description ?? '', personaText: input.personaText } })
-          : hubAgentsMarkdown({ name, members, representation, body: input.body });
-
-      const persona = input.personaText !== undefined;
-      const canonicalTarget =
-        representation === 'worktree'
-          ? await this.createWorktreeHub(target, memberPaths, natures, agentsMd, persona)
-          : await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd, persona ? MEMORY_STUB : undefined);
+          ? hubAgentsMarkdown({ name, members, persona: { description: input.description ?? '', personaText: input.personaText } })
+          : hubAgentsMarkdown({ name, members, body: input.body });
+      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd, input.personaText !== undefined ? MEMORY_STUB : undefined);
       // No registry receipt (DR-064): the shape on disk is the hub's record.
       // Invalidate here so the next walk — not a persisted list — vouches for
       // the new row, then report the freshly materialized facts directly.
@@ -1280,69 +1226,6 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       this.fireChange({ changedPaths: [canonicalTarget], removedPaths: [] });
       return { path: canonicalTarget };
     });
-  }
-
-  /**
-   * Materialize the worktree layout: the mode marker, one detached worktree
-   * per code member, persona symlinks, the generated files, and the hub
-   * repository. Any failure removes every created worktree through Git
-   * before removing the fresh hub directory — all-or-nothing, like the
-   * symlink layout, so Git never keeps stale worktree metadata.
-   */
-  private async createWorktreeHub(target: string, memberPaths: Array<string>, natures: Map<string, WorkspaceNature>, agentsMd: string, personaMemory: boolean): Promise<string> {
-    await createHubDirectory(target);
-    const created: Array<{ sourcePath: string; worktreePath: string }> = [];
-    try {
-      await writeWorktreeMarker(target);
-      for (const memberPath of memberPaths) {
-        const child = join(target, basename(memberPath));
-        // Personas are never worktrees — only code members detach.
-        if (natures.get(memberPath) === 'persona') {
-          await symlink(memberPath, child);
-        } else {
-          await this.worktrees.createDetached({ sourcePath: memberPath, worktreePath: child });
-          created.push({ sourcePath: memberPath, worktreePath: child });
-        }
-      }
-      await writeFile(join(target, 'AGENTS.md'), agentsMd, 'utf8');
-      await writeFile(join(target, '.gitignore'), worktreeHubIgnore(memberPaths.map((memberPath) => basename(memberPath))), 'utf8');
-      await gitInitDir(target);
-      // The team variant is a persona: its marker AGENTS.md
-      // (rendered above) plus the memory stub, rolled back with the hub.
-      if (personaMemory) {
-        await writeFile(join(target, 'memory.md'), MEMORY_STUB, 'utf8');
-      }
-      if (this.worktrees.stageGenerated) {
-        await this.worktrees.stageGenerated(target, ['AGENTS.md', '.gitignore', 'memory.md'], true);
-      }
-      const canonicalTarget = await realpath(target);
-      // Resolve the freshly created shape before reporting success. If a
-      // linked source and its main checkout share the same basename, both
-      // candidates are exact matches and identity is ambiguous. Reject the
-      // creation and roll back instead of publishing a hub whose member
-      // disappears from discovery or points at the wrong source.
-      const expectedSources = new Set(await Promise.all(memberPaths.flatMap((memberPath) => (natures.get(memberPath) === 'code' ? [realpath(memberPath)] : []))));
-      const shape = (await probeHubShapes([canonicalTarget], this.worktrees, await this.knownWorkspaceNatures())).get(canonicalTarget);
-      const actualSources = new Set(shape?.members.filter((member) => member.representation === 'worktree').map((member) => member.target) ?? []);
-      if (actualSources.size !== expectedSources.size || [...expectedSources].some((source) => !actualSources.has(source))) {
-        throw new Error(`Worktree source identity is ambiguous for ${target}; use a uniquely named checkout.`);
-      }
-      return canonicalTarget;
-    } catch (error) {
-      for (const worktree of created) {
-        await this.worktrees.remove(worktree).catch(() => {});
-      }
-      await rm(target, { recursive: true, force: true }).catch(() => {});
-      // A failed create or a swallowed remove can leave stale worktree
-      // metadata behind the deleted checkout; prune each code source so
-      // Git's worktree list stays truthful.
-      for (const memberPath of memberPaths) {
-        if (natures.get(memberPath) !== 'persona') {
-          await this.worktrees.pruneStale(memberPath).catch(() => {});
-        }
-      }
-      throw error;
-    }
   }
 
   /**

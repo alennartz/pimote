@@ -9,9 +9,8 @@
 // WebSocket probe client (two-client `workspaces_changed` sync).
 //
 // Workspace-UX flows under test: the four-kind creation wizard (repository, persona,
-// hub, team — including the detached-worktree hub layout), hub
-// member add/remove with representation-aware materialization ("Manage
-// members…"), the guarded worktree-hub disband (dirty, observed-session, and
+// hub, team), hub member add/remove ("Manage members…"), the guarded
+// legacy worktree-hub disband (dirty, observed-session, and
 // detached-HEAD reachability rejections, then a successful disband that
 // closes the idle observerless hub session itself), and workspace
 // archive/restore from the row context menu.
@@ -42,6 +41,7 @@ import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, 
 import { WsProbe } from '../lib/ws-probe.mjs';
 import { WORKSPACE_INPUT, MANAGER_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
 import { existingSessionDirs } from '../lib/session-dir.mjs';
+import { seedLegacyWorktreeHub } from '../../../server/test-utils/legacy-worktree-hub.ts';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const BROWSER_SESSION = `project-management-${process.pid}`;
@@ -326,6 +326,8 @@ async function main() {
   const deepRepoDir = join(rootA, 'gamma', 'sub', 'deep-repo');
 
   try {
+    await seedLegacyWorktreeHub(vaneDir, [join(rootA, 'alpha')], [omegaDir]);
+    await seedLegacyWorktreeHub(onyxDir, [join(rootA, 'alpha')], [omegaDir]);
     child = startPimote({ port, sandboxHome, agentDir, configPath, logPath });
     await waitForListening(child, port, logPath);
 
@@ -449,37 +451,10 @@ async function main() {
     // The symlink hub stays; the browser phase observes it live via workspaces_changed
     // (two-client sync in the browser direction).
 
-    section('W — create_hub worktree mode (detached checkouts, marker, row facts)');
+    section('W — legacy worktree hub discovery');
     const alphaWorktree = join(vaneDir, 'alpha');
     const gitIn = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
-    const createWt = await probeB.send({ type: 'create_hub', name: 'vane', root: rootA, memberPaths: [join(rootA, 'alpha'), omegaDir], memberRepresentation: 'worktree' });
-    assert(createWt.success === true && createWt.data?.workspacePath === (await realpath(vaneDir)), 'worktree create_hub returns the canonical hub workspace path');
-    assert(
-      (await readFile(join(vaneDir, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
-      'the worktree hub carries the minimal .pimote-hub.json marker',
-    );
-    assert(
-      (await lstat(join(alphaWorktree, '.git')).then(
-        (s) => s.isFile(),
-        () => false,
-      )) === true,
-      'the code member materializes as a nested worktree (.git file, not a directory)',
-    );
-    const { stdout: checkoutRef } = await gitIn(alphaWorktree, 'rev-parse', '--abbrev-ref', 'HEAD');
-    const [{ stdout: checkoutSha }, { stdout: sourceSha }] = await Promise.all([gitIn(alphaWorktree, 'rev-parse', 'HEAD'), gitIn(join(rootA, 'alpha'), 'rev-parse', 'HEAD')]);
-    assert(checkoutRef.trim() === 'HEAD' && checkoutSha.trim() === sourceSha.trim(), 'the checkout is detached exactly at the source HEAD');
-    assert((await readlink(join(vaneDir, 'omega')).catch(() => null)) === omegaDir, 'a persona member in a worktree hub stays a symlink');
-    const vaneIgnore = (await readFile(join(vaneDir, '.gitignore'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
-    assert(
-      vaneIgnore.includes('/.pimote-hub.json') && vaneIgnore.includes('/alpha') && vaneIgnore.includes('/omega'),
-      `.gitignore covers the marker and both member names (got: ${JSON.stringify(vaneIgnore)})`,
-    );
-    const vaneAgents = await readFile(join(vaneDir, 'AGENTS.md'), 'utf8').catch(() => '');
-    assert(vaneAgents.includes('Code members are nested detached Git worktrees; persona members are symlinks'), 'the generated AGENTS.md describes the worktree layout');
-    const vaneDelta = await probeA.waitForEvent('workspaces_changed', (e) => e.changed?.some((f) => f.path === vaneDir && f.hub?.representation === 'worktree'));
-    assert(Boolean(vaneDelta), 'workspaces_changed carries the worktree hub fact (two-client sync)');
-    const list4 = await probeA.listWorkspaces({ repin: true });
-    const vane = list4.data.workspaces.find((f) => f.path === vaneDir);
+    const vane = byPath.get(vaneDir);
     assert(vane?.hub?.representation === 'worktree' && vane?.members?.length === 2, 'the vane row carries the hub fact and both members');
     const vaneAlpha = vane?.members?.find((m) => m.path === join(rootA, 'alpha'));
     const vaneOmega = vane?.members?.find((m) => m.path === omegaDir);
@@ -496,8 +471,6 @@ async function main() {
       'the member repo reports the nested checkout while keeping the canonical source identity (the detached checkout itself has no branch)',
     );
     assert(vane?.shortcutCount === 1, 'shortcutCount counts symlink members only (the persona link)');
-    const { stdout: alphaStatusAfterCreate } = await gitIn(join(rootA, 'alpha'), 'status', '--porcelain');
-    assert(alphaStatusAfterCreate.trim() === '', 'worktree creation leaves the source checkout clean');
 
     section('W — disband_hub guards (dirty, observed session, unreachable HEAD) and success with idle-session close');
     // Dirty guard: an untracked file rejects before any disk change.
@@ -1054,47 +1027,6 @@ async function main() {
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
 
-    section('B — wizard: detached-worktree hub flow (representation choice)');
-    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the detached-worktree hub flow');
-    assert((await clickWizardKind('hub')) === true, 'wizard kind row exposes the hub kind button');
-    await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'onyx');
-    assert((await clickDialogButton('Next')) === true, 'identity advances to the member step');
-    assert((await clickDialogWorkspaceRow(join(rootA, 'alpha'))) === 1, 'member picker offers alpha');
-    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'member picker offers the persona omega');
-    const defaultNote = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
-    assert(defaultNote.includes('Code members stay at their canonical workspaces'), 'the member step defaults to the symlink layout');
-    const worktreeChoice = await evalBrowser(
-      `(() => { const b = Array.from(document.querySelectorAll('[role="dialog"] button')).find((x) => x.textContent?.trim() === 'Detached worktrees'); if (!b) return false; b.click(); return true; })()`,
-    );
-    assert(worktreeChoice === true, 'the member step offers the Detached worktrees choice');
-    const worktreeNote = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
-    assert(
-      worktreeNote.includes('will use nested detached worktrees') && worktreeNote.includes('Persona members remain symlinked'),
-      'the helper text explains the worktree layout and persona symlinks',
-    );
-    assert((await clickDialogButton('Next')) === true, 'member step advances with the chosen members');
-    await fillSelector('[role="dialog"] textarea', 'Detached hub for the onyx workstream.');
-    assert((await clickDialogButton('Create')) === true, 'worktree hub flow creates from the Vision text step');
-    assert((await waitForSessionSurface()) === true, 'worktree hub flow opens the new session');
-    // Close session detaches (per-user unlink) and leaves the
-    // server runtime running, so the probe ends the slot with close_session
-    // before the guarded disband journey.
-    const onyxSessionId = await evalBrowser(`location.pathname.startsWith('/sessions/') ? location.pathname.split('/')[2] : null`);
-    assert((await closeViewedSession()) === true, 'closing the worktree-hub session returns to the dashboard');
-    await probeA.send({ type: 'close_session', sessionId: onyxSessionId });
-    assert(
-      (await readFile(join(onyxDir, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
-      'the wizard-created hub carries the worktree marker',
-    );
-    assert(
-      (await lstat(join(onyxDir, 'alpha', '.git')).then(
-        (s) => s.isFile(),
-        () => false,
-      )) === true,
-      'wizard creation detached the code member (worktree .git file)',
-    );
-    assert((await readlink(join(onyxDir, 'omega')).catch(() => null)) === omegaDir, 'wizard creation symlinked the persona member');
     assert((await rowText(onyxDir)).includes('onyx'), 'the worktree hub row renders on the dashboard');
 
     section('B — worktree hub members dialog (representations + edits)');

@@ -5843,7 +5843,7 @@ describe('WsHandler', () => {
       expect(invalidate).not.toHaveBeenCalled();
     });
 
-    it('passes the requested worktree representation to the registry', async () => {
+    it('rejects legacy requests for isolation rather than silently sharing members', async () => {
       const createHub = vi.fn(async () => workspaceRow('/home/user/projects/hub', { repos: [] }));
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [] });
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], createHub });
@@ -5860,8 +5860,8 @@ describe('WsHandler', () => {
         }),
       );
 
-      expect(createHub).toHaveBeenCalledWith(expect.objectContaining({ memberPaths: ['/home/user/projects/a'], memberRepresentation: 'worktree' }));
-      expect(findResponse(sent, 'req-worktree')).toMatchObject({ success: true, data: { workspacePath: '/home/user/projects/hub' } });
+      expect(createHub).not.toHaveBeenCalled();
+      expect(findResponse(sent, 'req-worktree')).toMatchObject({ success: false, error: expect.stringMatching(/task/i) });
     });
 
     it('surfaces hub validation errors without invalidating the index', async () => {
