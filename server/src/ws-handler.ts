@@ -952,10 +952,6 @@ export class WsHandler {
         }
 
         case 'create_hub': {
-          if ('memberRepresentation' in command && command.memberRepresentation === 'worktree') {
-            this.sendResponse(id, false, undefined, 'New hubs and teams share their members. Create a task from a hub for isolated worktrees.');
-            break;
-          }
           const { repoIndex, workspaceRegistry } = this.requireWorkspaceDeps();
           const hubInput: Parameters<typeof workspaceRegistry.createHub>[0] = {
             name: command.name,

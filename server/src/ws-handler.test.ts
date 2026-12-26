@@ -5843,27 +5843,6 @@ describe('WsHandler', () => {
       expect(invalidate).not.toHaveBeenCalled();
     });
 
-    it('rejects legacy requests for isolation rather than silently sharing members', async () => {
-      const createHub = vi.fn(async () => workspaceRow('/home/user/projects/hub', { repos: [] }));
-      const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [] });
-      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], createHub });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
-
-      await handler.handleMessage(
-        JSON.stringify({
-          type: 'create_hub',
-          id: 'req-worktree',
-          name: 'hub',
-          root: '/home/user/projects',
-          memberPaths: ['/home/user/projects/a'],
-          memberRepresentation: 'worktree',
-        }),
-      );
-
-      expect(createHub).not.toHaveBeenCalled();
-      expect(findResponse(sent, 'req-worktree')).toMatchObject({ success: false, error: expect.stringMatching(/task/i) });
-    });
-
     it('surfaces hub validation errors without invalidating the index', async () => {
       const invalidate = vi.fn();
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [], invalidate });
