@@ -335,9 +335,9 @@ To accept Done work, call `pimote_inspect_completion { sessionId }`. Review the 
 
 ## Read a response in a separate window
 
-Hover over a finished assistant message to reveal **…** and the message cost at the bottom right. On touchscreens, these controls stay visible. Select the cost for a breakdown.
+At the bottom right of a finished assistant message, choose **Pop out** next to **…** for long responses. For shorter responses, choose **…** → **Pop out**. Select the message cost for a breakdown.
 
-Choose **…** → **Pop out**. The response fills the new window. Resize it to give a diagram or table more room. The composer stays in the original window.
+The response fills the new window. Resize it to give a diagram or table more room. The composer stays in the original window.
 
 Interactive blocks start with your selections. Changes in the new window stay there until you choose **Add to reply**, which stages an answer in the original conversation without sending it. Keep that conversation selected in the original window. You can keep reading after closing it, but you can no longer add answers or open file links.
 

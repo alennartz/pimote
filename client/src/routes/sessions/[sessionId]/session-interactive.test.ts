@@ -104,6 +104,23 @@ it('stages and removes a titled answer without steering a running agent or distu
   expect(connection.send).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['prose', 'A long paragraph. '.repeat(320)],
+  ['lists', '- Item\n'.repeat(80)],
+])('offers Pop out directly for long %s without duplicating it in the menu', async (_, text) => {
+  sessionRegistry.viewed!.messages = [{ role: 'assistant', content: [{ type: 'text', text }] }];
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await click('Pop out');
+  expect(open).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Allow pop-ups');
+  expect(control('Assistant message actions')?.getAttribute('aria-expanded')).toBe('false');
+  await click('Assistant message actions');
+  expect(control('Copy message')).toBeDefined();
+  expect(control('Pop out', 1)).toBeUndefined();
+});
+
 it('pops out only rich text and stages answers in the originating conversation, never the next one', async () => {
   const root = sessionRegistry.viewed!;
   const chart = '```chart\n{"type":"bar","title":"Orders","items":[{"label":"Tea","value":3}]}\n```';
@@ -125,6 +142,7 @@ it('pops out only rich text and stages answers in the originating conversation, 
   await typeDraft('With milk.');
   await click('Tea');
   await click('Add to reply');
+  expect(control('Pop out')).toBeUndefined();
   await click('Assistant message actions');
   await click('Pop out');
   const previous = location.href;

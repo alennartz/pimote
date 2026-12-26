@@ -16,6 +16,7 @@
   import CollapsibleText from './CollapsibleText.svelte';
   import BashExecution, { type FinalBashExecutionMessage } from './BashExecution.svelte';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import ExternalLink from '@lucide/svelte/icons/external-link';
   import { openResponseWindow } from '#lib/rich/response-window.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
@@ -113,16 +114,21 @@
   let popupBlocked = $state(false);
   let actionsButton = $state<HTMLButtonElement>();
 
+  function closeActions() {
+    actionsOpen = false;
+    popupBlocked = false;
+  }
+
   $effect(() => {
-    if (!actionsOpen) return;
+    if (!actionsOpen && !popupBlocked) return;
     function dismiss(event: Event) {
-      if (event.target instanceof Node && !actionsButton?.parentElement?.contains(event.target)) actionsOpen = false;
+      if (event.target instanceof Node && !actionsButton?.parentElement?.contains(event.target)) closeActions();
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      actionsOpen = false;
-      actionsButton?.focus();
+      if (actionsOpen) actionsButton?.focus();
+      closeActions();
     }
     document.addEventListener('pointerdown', dismiss);
     document.addEventListener('focusin', dismiss);
@@ -181,7 +187,7 @@
   function popOut() {
     const blocks = keyedContent.flatMap(({ block, key }) => (block.type === 'text' && block.text ? [{ text: block.text, ...interactionKeys(key, block.text) }] : []));
     popupBlocked = !openResponseWindow(blocks, cwd, addToReply);
-    actionsOpen = popupBlocked;
+    if (!popupBlocked) actionsOpen = false;
   }
 
   const agentSpeakerPath = $derived(!hideSpeaker && agentPath?.length ? agentPath : null);
@@ -208,6 +214,21 @@
       .map((content) => content.text!)
       .join('\n\n'),
   );
+
+  const popOutPlacement = $derived.by(() => {
+    const text = textContent.trim();
+    if (!text || typeof BroadcastChannel === 'undefined') return null;
+
+    // Estimate two screens of text at a fixed width so resizing never moves the action.
+    const longReplyLines = 60;
+    const charactersPerLine = 80;
+    let lines = 0;
+    for (const line of text.split('\n', longReplyLines)) {
+      lines += Math.max(1, Math.ceil(line.length / charactersPerLine));
+      if (lines >= longReplyLines) return 'inline';
+    }
+    return 'menu';
+  });
 
   let assistantError = $derived.by(() => {
     if (message.role !== 'assistant') return null;
@@ -497,6 +518,11 @@
             >
               <Ellipsis size={17} />
             </button>
+            {#if popOutPlacement === 'inline'}
+              <button type="button" class="actions-trigger" title="Pop out" aria-label="Pop out" onclick={popOut}>
+                <ExternalLink size={15} aria-hidden="true" />
+              </button>
+            {/if}
             {#if actionsOpen || compactionOpen}
               <MessageActionMenu
                 open={actionsOpen}
@@ -510,10 +536,10 @@
                 {store}
                 {onRedo}
                 {onFork}
-                onClose={() => (actionsOpen = false)}
+                onClose={closeActions}
                 copyText={textContent || undefined}
                 ttsText={textContent || undefined}
-                onPopOut={textContent.trim() && typeof BroadcastChannel !== 'undefined' ? popOut : undefined}
+                onPopOut={popOutPlacement === 'menu' ? popOut : undefined}
                 {messageKey}
               />
             {/if}
@@ -530,7 +556,7 @@
           </div>
         {/if}
       </div>
-      {#if actionsOpen && popupBlocked}
+      {#if popupBlocked}
         <p class="text-muted-foreground text-right text-xs" role="alert">Allow pop-ups for this site, then try again.</p>
       {/if}
     {/if}
@@ -739,12 +765,6 @@
     display: flex;
     align-items: center;
     min-height: 28px;
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .message:not(:hover) > .assistant-actions:not(:has(:global(:focus-visible))) {
-      opacity: 0;
-    }
   }
 
   .actions-trigger {
