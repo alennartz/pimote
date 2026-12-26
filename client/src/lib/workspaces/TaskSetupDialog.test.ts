@@ -122,7 +122,7 @@ describe('task setup', () => {
     await press(/^Create & start session/);
     expect(taskWorkspace).toHaveBeenCalledWith({ op: 'create', primary, name: 'Polish', basedOn: base.id, overrides: [{ name: 'API', mode: 'shared' }] });
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-    expect(openNewSession).toHaveBeenCalledWith(created.path, undefined);
+    expect(openNewSession).toHaveBeenCalledWith(created.path);
   });
 
   it('filters worktree branches, previews root revisions, and drops obsolete overrides before returning to inherited', async () => {
@@ -198,6 +198,6 @@ describe('task setup', () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(taskWorkspace).not.toHaveBeenCalled();
     expect(openNewSession).toHaveBeenCalledTimes(3);
-    expect(openNewSession).toHaveBeenLastCalledWith(created.path, undefined);
+    expect(openNewSession).toHaveBeenLastCalledWith(created.path);
   });
 });

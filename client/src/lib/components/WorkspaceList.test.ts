@@ -40,6 +40,8 @@ const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: WorkspaceList } = await import('./WorkspaceList.svelte');
 const { WorkspaceStore, workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
+const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
+const { fileEditorStore } = await import('#lib/stores/file-editor.svelte.js');
 
 function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
@@ -339,7 +341,12 @@ describe('workspace rows', () => {
     expect(rows()).toHaveLength(0);
   });
 
-  it('starts a session from the collapsed header without expanding it', async () => {
+  it('starts a session directly from the collapsed header even with multiple harnesses', async ({ onTestFinished }) => {
+    const harnesses = vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([
+      { id: 'pi', label: 'Pi' },
+      { id: 'external', label: 'External', default: true },
+    ]);
+    onTestFinished(() => harnesses.mockRestore());
     workspaceStore.workspaces = [{ ...alpha, taskCount: 2, archivedTaskCount: 3 }];
     destroy = render();
     await tick();

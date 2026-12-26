@@ -6,8 +6,7 @@
   import type { WorkspaceInfo, SessionInfo } from '@pimote/shared';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { startSessionInWorkspace } from '#lib/stores/new-session-dialog.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
   import { normalizeProps, useMachine } from '@zag-js/svelte';
@@ -430,8 +429,8 @@
   async function startSession(workspace: WorkspaceInfo) {
     openError = '';
     try {
-      const response = await startSessionInWorkspace(workspace.path);
-      if (response && !response.success && !isSessionOpenCancelledResponse(response)) openError = response.error ?? 'Failed to open workspace';
+      const response = await openNewSession(workspace.path);
+      if (!response.success && !isSessionOpenCancelledResponse(response)) openError = response.error ?? 'Failed to open workspace';
     } catch (e) {
       openError = e instanceof Error ? e.message : 'Failed to open workspace';
     }

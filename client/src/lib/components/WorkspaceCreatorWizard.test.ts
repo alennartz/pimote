@@ -379,7 +379,7 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     expect(createCount).toBe(1);
   });
 
-  it('opens the created workspace with the selected harness', async () => {
+  it('opens the created workspace with the Pimote default when multiple harnesses are available', async () => {
     serverCapabilities.handleEvent({
       type: 'server_capabilities',
       voice: false,
@@ -391,15 +391,12 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     });
     destroy = render();
     await tick();
-    const select = document.querySelector<HTMLSelectElement>('select')!;
-    select.value = 'external';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
     await startCreation('repository');
     fillName('beta');
     button('Next').click();
     await tick();
     button('Create').click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/roots/beta', harnessId: 'external' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/roots/beta' }));
   });
 
   it('the repository flow seeds the text as the AGENTS.md body, then opens the session', async () => {

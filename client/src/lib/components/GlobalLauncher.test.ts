@@ -247,27 +247,17 @@ describe('GlobalLauncher contract', () => {
     }
   });
 
-  it('starts a workspace session with the inline harness choice and resets it on the next launch', async () => {
+  it('starts a workspace session directly with multiple harnesses available', async () => {
     const pi = { id: 'pi', label: 'Pi', default: true };
     const other = { id: 'external', label: 'External' };
     vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([pi, other]);
     const { actions } = renderLauncher();
-    async function open() {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
-      await settle();
-      return document.querySelector<HTMLSelectElement>('[role="dialog"] select')!;
-    }
-
-    const picker = await open();
-    expect(picker.value).toBe(pi.id);
-    picker.value = other.id;
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
-    await tick();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
     document.querySelector<HTMLElement>('[role="listbox"] [role="option"]')!.click();
     await settle();
-    expect(actions.startSessionInWorkspace).toHaveBeenCalledWith('/w/pimote', other);
+    expect(actions.startSessionInWorkspace).toHaveBeenCalledWith('/w/pimote');
     expect(findLauncherInput()).toBeNull();
-    expect((await open()).value).toBe(pi.id);
   });
 
   it('shows each session result with its harness label', async () => {

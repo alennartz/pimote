@@ -37,7 +37,6 @@ import type {
   SwitchHarnessCommand,
   SwitchHarnessResponseData,
   GitScope,
-  OpenSessionCommand,
   OpenSessionResponseData,
   SessionOpenedEvent,
   DownloadItem,
@@ -90,7 +89,7 @@ import { isStaticReportUrl } from '../static-report-navigation.js';
 import { localActivity } from '../local-activity.svelte.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';
 import type { PendingTranscriptJump } from '../transcript-navigation.js';
-import { getHarnessLabel, hasSessionFeature } from '../session-harness.js';
+import { hasSessionFeature } from '../session-harness.js';
 import type { SessionHarness } from '../session-harness.js';
 import { serverCapabilities } from './server-capabilities.svelte.js';
 
@@ -529,17 +528,6 @@ export type ViewedSurface =
 
 type SessionCapabilities = Pick<SessionState, 'harnessId' | 'harnessLabel' | 'features'> & { handedOffFrom?: HandoffOrigin };
 
-export interface OpenNewSessionOptions {
-  harness?: SessionHarness;
-  harnessId?: string;
-  provider?: string;
-  modelId?: string;
-}
-
-function isSessionHarnessDescriptor(value: SessionHarness | OpenNewSessionOptions | undefined): value is SessionHarness {
-  return isObject(value) && 'id' in value && typeof value.id === 'string' && 'label' in value && typeof value.label === 'string';
-}
-
 function advertisedHarness(sessionId: string, harnessId?: string): SessionHarness | undefined {
   if (sessionId.includes('~') && !sessionId.startsWith(`${connection.serverId}~`)) {
     return undefined;
@@ -571,10 +559,6 @@ const cancelledNewSessionIds = new Set<string>();
 const lifecycleAttachmentPromises = new Map<string, Promise<boolean>>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- attachment deduplication bookkeeping, not reactive UI state
 const attachedSessionIds = new Set<string>();
-
-function openDraftKey(workspacePath: string, harness?: SessionHarness): string {
-  return JSON.stringify([workspacePath, harness?.default ? undefined : harness?.id]);
-}
 
 function utf8ByteLength(value: string): number {
   return bashTextEncoder.encode(value).byteLength;
@@ -4160,7 +4144,7 @@ function cleanupFailedNewSession(placeholderId: string, request: PendingNewSessi
   const placeholder = sessionRegistry.sessions[placeholderId];
   if (placeholder) {
     if (!request.cancelled && placeholder.draftText) {
-      failedOpenDrafts.set(openDraftKey(request.workspacePath, request.harness), placeholder.draftText);
+      failedOpenDrafts.set(request.workspacePath, placeholder.draftText);
     }
     sessionRegistry.removeSessionQuietly(placeholderId);
   }
@@ -4187,7 +4171,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   const placeholder = sessionRegistry.sessions[tempId];
 
   if (!response.success) {
-    if (request.harness && !request.cancelled && sessionRegistry.viewedSessionId === tempId) {
+    if (!request.cancelled && sessionRegistry.viewedSessionId === tempId) {
       sessionRegistry.openError = response.error ? `Could not start session: ${response.error}` : 'Could not start session.';
     }
     cleanupFailedNewSession(tempId, request);
@@ -4308,40 +4292,23 @@ export async function forkSession(sessionId: string, entryId: string, workspaceP
 
 /** Start a new session and return the server response. Each call owns one
  * placeholder and one continuation, so parallel opens can resolve in any order. */
-export async function openNewSession(workspacePath: string, harnessOrOptions?: SessionHarness | OpenNewSessionOptions): Promise<PimoteResponse> {
+export async function openNewSession(workspacePath: string): Promise<PimoteResponse> {
   sessionRegistry.openError = null;
   const placeholderId = `pending-${crypto.randomUUID()}`;
   const workspaceName = workspacePath.split('/').pop() || 'Unknown';
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
   const previousIdle = sessionRegistry.idle;
-  const explicitHarness = isSessionHarnessDescriptor(harnessOrOptions)
-    ? harnessOrOptions
-    : (harnessOrOptions?.harness ?? (harnessOrOptions?.harnessId ? serverCapabilities.harnessById(harnessOrOptions.harnessId) : undefined));
-  const provider = isSessionHarnessDescriptor(harnessOrOptions) ? undefined : harnessOrOptions?.provider;
-  const modelId = isSessionHarnessDescriptor(harnessOrOptions) ? undefined : harnessOrOptions?.modelId;
-  const explicitHarnessId = isSessionHarnessDescriptor(harnessOrOptions)
-    ? harnessOrOptions.default
-      ? undefined
-      : harnessOrOptions.id
-    : harnessOrOptions?.harnessId !== undefined
-      ? explicitHarness?.default && !modelId && !provider
-        ? undefined
-        : harnessOrOptions.harnessId
-      : explicitHarness && !explicitHarness.default
-        ? explicitHarness.id
-        : undefined;
-  const selectedHarness = explicitHarness ?? serverCapabilities.defaultHarness;
-  sessionRegistry.addSession(placeholderId, workspacePath, workspaceName, describeSessionHarness(selectedHarness));
-  const draftKey = openDraftKey(workspacePath, selectedHarness);
-  const retryDraft = failedOpenDrafts.get(draftKey);
+  const harness = serverCapabilities.defaultHarness;
+  sessionRegistry.addSession(placeholderId, workspacePath, workspaceName, describeSessionHarness(harness));
+  const retryDraft = failedOpenDrafts.get(workspacePath);
   if (retryDraft) {
-    failedOpenDrafts.delete(draftKey);
+    failedOpenDrafts.delete(workspacePath);
     sessionRegistry.setDraftText(placeholderId, retryDraft, { notify: false });
   }
   sessionRegistry.switchTo(placeholderId);
   const request: PendingNewSessionRequest = {
     workspacePath,
-    harness: selectedHarness,
+    harness,
     previousViewedSessionId,
     previousIdle,
     cancelled: false,
@@ -4349,17 +4316,7 @@ export async function openNewSession(workspacePath: string, harnessOrOptions?: S
   pendingNewSessionRequests.set(placeholderId, request);
 
   try {
-    const command: OpenSessionCommand = { type: 'open_session', workspacePath };
-    if (explicitHarnessId) {
-      command.harnessId = explicitHarnessId;
-    }
-    if (provider) {
-      command.provider = provider;
-    }
-    if (modelId) {
-      command.modelId = modelId;
-    }
-    const response = await connection.send(command);
+    const response = await connection.send({ type: 'open_session', workspacePath });
     return await reconcileNewSessionResponse(placeholderId, response);
   } catch (error) {
     return reconcileNewSessionResponse(placeholderId, { id: '', success: false, error: error instanceof Error ? error.message : String(error) });
@@ -4597,20 +4554,13 @@ export function closeSession(sessionId: string): void {
   connection.send({ type: 'detach_session', sessionId }).catch(() => {});
 }
 
-/** Open another session in the same workspace with the same harness. */
+/** Open another session in the same workspace. */
 export function newSessionInWorkspace(sessionId: string): Promise<PimoteResponse | undefined> {
   const session = sessionRegistry.sessions[sessionId];
   if (!session?.workspacePath) {
     return Promise.resolve(undefined);
   }
-  const harness = session.harnessId
-    ? (advertisedHarness(sessionId, session.harnessId) ?? {
-        id: session.harnessId,
-        label: getHarnessLabel(session),
-        features: session.features,
-      })
-    : undefined;
-  return openNewSession(session.workspacePath, harness);
+  return openNewSession(session.workspacePath);
 }
 
 /** In-flight replacement per session: a fast double-fire (double-tap on the

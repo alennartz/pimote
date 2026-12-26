@@ -120,7 +120,7 @@ describe('composer-owned /new', () => {
     expect(sent.find((command) => command.type === 'detach_session')).toMatchObject({ type: 'detach_session', sessionId: 's1' });
   });
 
-  it('offers Pimote /new without native commands and opens the same external harness', async () => {
+  it('offers Pimote /new without native commands and opens the Pimote default', async () => {
     const session = setupSession();
     session.harnessId = 'registered-tool';
     session.features = ['pimoteNewSession'];
@@ -140,7 +140,7 @@ describe('composer-owned /new', () => {
     target.querySelector<HTMLButtonElement>('button[title="Send"]')!.click();
 
     await vi.waitFor(() => expect(flowVerbs(sent)).toEqual(['open_session', 'view_session', 'detach_session']));
-    expect(sent.find((command) => command.type === 'open_session')).toMatchObject({ workspacePath: '/workspace/s1', harnessId: 'registered-tool' });
+    expect(sent.find((command) => command.type === 'open_session')).toEqual({ type: 'open_session', workspacePath: '/workspace/s1' });
   });
 
   it('never sends /new to pi as a prompt, even while streaming', async () => {

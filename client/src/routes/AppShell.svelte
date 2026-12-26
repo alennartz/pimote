@@ -23,8 +23,6 @@
   import ConversationDialogs from '#lib/agents/ConversationDialogs.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
-  import NewSessionDialog from '#lib/components/NewSessionDialog.svelte';
-  import { newSessionDialog } from '#lib/stores/new-session-dialog.svelte.js';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
   import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
@@ -526,9 +524,6 @@
 
       <!-- Global launcher (Mod+K) -->
       <GlobalLauncher />
-      {#if newSessionDialog.workspacePath}
-        <NewSessionDialog workspacePath={newSessionDialog.workspacePath} onClose={() => (newSessionDialog.workspacePath = '')} />
-      {/if}
       <GlobalSettings />
 
       <RotationArchiveDialog />

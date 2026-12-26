@@ -16,8 +16,8 @@ import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
 import { hasSessionFeature } from '../session-harness.js';
 
 export const defaultActions: GlobalLauncherActions = {
-  async startSessionInWorkspace(path, harness) {
-    const response = await openNewSession(path, harness);
+  async startSessionInWorkspace(path) {
+    const response = await openNewSession(path);
     if (!response.success && !isSessionOpenCancelledResponse(response)) {
       throw new Error(response.error ?? 'Could not start a session.');
     }

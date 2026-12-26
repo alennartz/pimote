@@ -363,7 +363,7 @@ describe('creating a session from the launcher', () => {
     expect(operations.indexOf('archive_session')).toBeLessThan(operations.indexOf('open_session'));
   });
 
-  it.each([undefined, 'external'])('starts in the newly stacked checkout using the current harness (%s)', async (harnessId) => {
+  it.each([undefined, 'external'])('uses the Pimote default for a stacked checkout regardless of the current harness (%s)', async (harnessId) => {
     vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([
       { id: 'default', label: 'Default', default: true },
       { id: 'external', label: 'External' },
@@ -384,7 +384,7 @@ describe('creating a session from the launcher', () => {
     name.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     button('Create & start session')!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/created', ...(harnessId && { harnessId }) }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/created' }));
     expect(send).toHaveBeenCalledWith({
       type: 'task_workspace',
       request: { op: 'create', primary: primary.path, basedOn: task.id, name: 'Export presets', overrides: [] },

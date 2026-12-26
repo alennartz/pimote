@@ -565,7 +565,7 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Later', park: null });
   });
 
-  it('starts a sibling session with the same harness and hides unsupported actions', async () => {
+  it('starts a sibling session with the Pimote default and hides unsupported actions', async () => {
     add('Review', 'waiting', 1);
     Object.assign(sessionRegistry.sessions.Review, { harnessId: 'external', harnessLabel: 'External', features: [] });
     sessionRegistry.switchTo('Review');
@@ -577,7 +577,7 @@ describe('session rotation', () => {
     expect(document.body.textContent).not.toContain('Delete session');
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'list_session_invitees' }));
     await click('New session with External');
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Review', harnessId: 'external' });
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Review' });
     await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('sibling'));
     expect(sessionRegistry.sessions.Review).toBeDefined();
   });

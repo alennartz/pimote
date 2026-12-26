@@ -3148,14 +3148,18 @@ describe('parallel new sessions', () => {
     sessionRegistry.goHome();
   });
 
-  it('seeds the pending selection from the chosen default and replaces its hints with live features', async () => {
+  it('seeds the pending selection from the advertised default and replaces its hints with live features', async () => {
     let finishOpen!: (response: PimoteResponse) => void;
     const reply = new Promise<PimoteResponse>((resolve) => {
       finishOpen = resolve;
     });
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => (command.type === 'open_session' ? reply : { id: 'view', success: true }));
 
-    const opening = openNewSession('/repos/custom', { id: 'custom-default', label: 'Custom Default', default: true, features: ['imageInput', 'cancel'] });
+    vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([
+      { id: 'other', label: 'Other' },
+      { id: 'custom-default', label: 'Custom Default', default: true, features: ['imageInput', 'cancel'] },
+    ]);
+    const opening = openNewSession('/repos/custom');
     expect(sessionRegistry.viewed?.features).toEqual(['imageInput', 'cancel']);
     expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/repos/custom' });
 
@@ -3170,21 +3174,20 @@ describe('parallel new sessions', () => {
     expect(sessionRegistry.viewed?.features).toEqual(['cancel']);
   });
 
-  it('recovers a failed opening draft only when retrying the same harness and workspace', async () => {
+  it('recovers a failed opening draft only when retrying the same workspace', async () => {
     const path = '/repos/failed-open';
-    const harness = { id: 'external', label: 'External' };
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: false, error: 'Unavailable' });
-    const opening = openNewSession(path, harness);
-    sessionRegistry.setDraftText(sessionRegistry.viewedSessionId!, 'Only for the external session');
+    const opening = openNewSession(path);
+    sessionRegistry.setDraftText(sessionRegistry.viewedSessionId!, 'Draft for this workspace');
     await opening;
 
-    const native = openNewSession(path);
+    const other = openNewSession('/repos/other');
     expect(sessionRegistry.viewed?.draftText).toBe('');
-    await native;
+    await other;
 
     send.mockResolvedValue({ id: 'retry', success: true, data: { sessionId: 'parallel-retried' } });
-    await openNewSession(path, harness);
-    expect(sessionRegistry.viewed).toMatchObject({ harnessId: harness.id, draftText: 'Only for the external session' });
+    await openNewSession(path);
+    expect(sessionRegistry.viewed?.draftText).toBe('Draft for this workspace');
   });
 
   it('uses the initial snapshot and session facts carried by the open response', async () => {

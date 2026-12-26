@@ -12,21 +12,17 @@
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
-  import type { SessionHarness } from '#lib/session-harness.js';
-  import HarnessPicker from '#lib/components/HarnessPicker.svelte';
   import CreateTask from './CreateTask.svelte';
   import { fitKeyboard } from './TaskPicker.svelte';
   import { readTaskIndex } from './task-index.js';
 
   let {
     primary,
-    harness = $bindable(),
     stack,
     onClose,
     onBack,
   }: {
     primary: string;
-    harness?: SessionHarness;
     stack?: string;
     onClose: () => void;
     onBack?: () => void;
@@ -72,7 +68,7 @@
     try {
       if (!created && request) created = (await taskWorkspace(request)).task;
       if (!created) throw new Error('The new task was not returned.');
-      const response = await openNewSession(created.path, harness);
+      const response = await openNewSession(created.path);
       if (isSessionOpenCancelledResponse(response)) throw new Error('Session start cancelled.');
       if (!response.success) throw new Error(response.error || 'Could not start a session.');
       onClose();
@@ -131,7 +127,6 @@
             <button type="button" class="ml-auto" aria-label="Close" disabled={busy} onclick={onClose}><X /></button>
           </header>
           <fieldset disabled={busy} aria-busy={busy}>
-            <HarnessPicker bind:harness />
             {#if created}
               <p>Created <strong>{created.name}</strong>.</p>
             {:else if needsList && !listed}

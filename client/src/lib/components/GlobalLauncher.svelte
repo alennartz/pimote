@@ -26,8 +26,6 @@
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { matchingApps } from './AppTiles.svelte';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
-  import HarnessPicker from './HarnessPicker.svelte';
-  import type { SessionHarness } from '#lib/session-harness.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import type { GlobalLauncherProps, LauncherSnapshot } from '#lib/launcher/contracts.js';
   import { defaultActions, getDefaultLauncherCommands } from '#lib/launcher/commands.js';
@@ -41,10 +39,9 @@
   const titles = { global: 'Find or start work', pick: 'New session', primary: 'New session in primary', task: 'New task' };
   const id = $props.id();
   const defaultTransport = createWsLauncherTransport();
-  let harness = $state<SessionHarness>();
   function startSession(path: string) {
     open = false;
-    return harness ? actions.startSessionInWorkspace(path, harness) : actions.startSessionInWorkspace(path);
+    return actions.startSessionInWorkspace(path);
   }
   const controller = createLauncherSearch({
     getContext: launcherContext,
@@ -119,10 +116,6 @@
   function launch(target: RotationLaunch) {
     operation = undefined;
     error = '';
-    if (!open && !overlay) {
-      const current = sessionRegistry.viewed?.harnessId;
-      harness = serverCapabilities.harnesses.find((choice) => choice.id === current);
-    }
     if (target.view === 'create') {
       overlay = target;
       return;
@@ -448,16 +441,12 @@
         </footer>
       {/if}
     {/if}
-    {#if mode !== 'task'}
-      <HarnessPicker compact bind:harness disabled={busy} />
-    {/if}
   </Dialog.Content>
 </Dialog.Root>
 
 {#if overlay?.view === 'create'}
   {#key overlay}
     <TaskSetupDialog
-      bind:harness
       primary={overlay.primary}
       stack={overlay.stack}
       onClose={close}

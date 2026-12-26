@@ -32,8 +32,6 @@
   import { onMount } from 'svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
-  import HarnessPicker from './HarnessPicker.svelte';
-  import type { SessionHarness } from '#lib/session-harness.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -45,7 +43,6 @@
 
   type WizardStep = 'identity' | 'members' | 'text';
 
-  let harness = $state<SessionHarness>();
   const textId = $props.id();
   let codeKind = $state<(typeof KIND_ROW)[number] | null>(null);
   const kind = $derived(fixedKind ?? codeKind);
@@ -149,7 +146,6 @@
         return;
       }
     }
-    const selectedHarness = harness;
     creating = true;
     error = '';
     try {
@@ -163,7 +159,7 @@
         workspacePath = (response.data as { workspacePath: string }).workspacePath;
         createdWorkspacePath = workspacePath;
       }
-      const openResponse = await openNewSession(workspacePath, selectedHarness);
+      const openResponse = await openNewSession(workspacePath);
       if (!openResponse.success) {
         if (!isSessionOpenCancelledResponse(openResponse)) error = openResponse.error ?? 'Failed to open session';
         return;
@@ -181,7 +177,6 @@
 
 {#if workspaceStore.roots.length > 0}
   <div class="flex flex-col gap-4">
-    <HarnessPicker bind:harness disabled={creating} />
     <!-- Kind icon row: visible on every step, selected kind highlighted. -->
     <div class="flex flex-wrap gap-2">
       {#each KIND_ROW as entry (entry)}
