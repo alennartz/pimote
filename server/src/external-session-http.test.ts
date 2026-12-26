@@ -53,7 +53,7 @@ function onMessages(socket: WebSocket) {
 it('keeps both harnesses in the workspace count across sidebar updates and clears viewed attention', async () => {
   const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-mixed-sidebar-'));
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
-  const native = { workspacePath, sessionState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [] } };
+  const native = { workspacePath, sessionState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [], sessionManager: { getEntries: () => [] } } };
   const manager = {
     getAllSessions: () => [native],
     getSession: (id: string) => (id === 'native' ? native : undefined),
@@ -63,12 +63,20 @@ it('keeps both harnesses in the workspace count across sidebar updates and clear
   const harness: ExternalHarness = {
     id: 'fixture',
     label: 'Fixture',
-    async open() {
+    async open(options) {
+      expect(options).toMatchObject({ modelId: 'test-model', thinkingLevel: 'deep' });
       return { externalId: 'mixed-fixture', prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {} };
     },
   };
   const server = await createServer(
-    { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    {
+      roots: [workspacePath],
+      managerRoot: workspacePath,
+      defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
+      idleTimeout: 60_000,
+      bufferSize: 20,
+      port: 0,
+    },
     manager as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
@@ -86,7 +94,7 @@ it('keeps both harnesses in the workspace count across sidebar updates and clear
   try {
     const observer = await browser(await server.start(0, '127.0.0.1'));
     socket = observer.socket;
-    const opened = await observer.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
+    const opened = await observer.send({ type: 'open_session', workspacePath, harnessId: 'pi' });
     expect(opened).toMatchObject({ success: true, data: { workspace: { activeSessionCount: 2 } } });
     const sessionId = opened.data.sessionId;
     expect(await observer.send({ type: 'prompt', sessionId, message: 'Finish a turn' })).toMatchObject({ success: true });
@@ -128,7 +136,14 @@ it('keeps both harnesses in the workspace count across sidebar updates and clear
 function fixtureServer(workspacePath: string, harness: ExternalHarness, delivery?: SessionDelivery) {
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   return createServer(
-    { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    {
+      roots: [workspacePath],
+      managerRoot: workspacePath,
+      defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
+      idleTimeout: 60_000,
+      bufferSize: 20,
+      port: 0,
+    },
     { getAllSessions: () => [], delivery } as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
@@ -384,7 +399,14 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
   };
   const start = () =>
     createServer(
-      { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+      {
+        roots: [workspacePath],
+        managerRoot: workspacePath,
+        defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
+        idleTimeout: 60_000,
+        bufferSize: 20,
+        port: 0,
+      },
       { getAllSessions: () => [] } as any,
       { listSessionRecords: async () => [] } as any,
       {} as any,
@@ -510,7 +532,14 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
   const start = async () => {
     const downloads = await bootstrapFileDownloads({ storeDir: join(workspacePath, 'downloads'), validSessionIds: null });
     return createServer(
-      { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+      {
+        roots: [workspacePath],
+        managerRoot: workspacePath,
+        defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
+        idleTimeout: 60_000,
+        bufferSize: 20,
+        port: 0,
+      },
       { getAllSessions: () => [] } as any,
       { listSessionRecords: async () => [] } as any,
       { notify: async () => {} } as any,
@@ -636,7 +665,7 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
     },
   };
   const server = await createServer(
-    { roots: [workspacePath], managerRoot, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    { roots: [workspacePath], managerRoot, defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' }, idleTimeout: 60_000, bufferSize: 20, port: 0 },
     manager as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
@@ -661,7 +690,7 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
     const bob = onMessages(bobSocket);
     await once(bobSocket, 'open');
 
-    const opened = await alice.send({ type: 'open_session', workspacePath, harnessId: 'fixture' });
+    const opened = await alice.send({ type: 'open_session', workspacePath });
     expect(opened.success).toBe(true);
     const sessionId = opened.data.sessionId;
 

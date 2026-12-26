@@ -289,29 +289,27 @@ describe('Settings dialog rendering', () => {
     await vi.waitFor(() => expect(button('Save').disabled).toBe(true));
   });
 
-  it('creates missing Pi settings from model, enum and nested controls without materializing defaults', async () => {
-    const disk = new Map<string, string>();
+  it('saves the model and effort only in Pimote alongside independent Pi controls', async () => {
+    const disk = new Map([['/pimote.json', '{"roots":["/projects"]}']]);
     const store = await render('mobile', null, builtIns, disk);
     await store.loadManifest();
     await choosePane('Configuration');
-    control('Choose default model').click();
+    control('Default model').click();
     await tick();
     await tick();
     const model = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.includes('Model One'));
     expect(model).toBeDefined();
     model!.click();
     await tick();
-    expect(control('Default provider').value).toBe('local');
-    await choose('Thinking level', 'Extra high');
+    expect(document.querySelector('[aria-label="Default provider"]')).toBeNull();
+    await choose('Default effort', 'Extra high');
     await choose('Steering messages', 'All at once');
     control('Automatic compaction').click();
     await fill('Context reserve', '32000');
     button('Save').click();
     await tick();
+    expect(JSON.parse(disk.get('/pimote.json')!).defaultModel).toEqual({ harnessId: 'pi', provider: 'local', modelId: 'v1', thinkingLevel: 'xhigh' });
     expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({
-      defaultProvider: 'local',
-      defaultModel: 'v1',
-      defaultThinkingLevel: 'xhigh',
       steeringMode: 'all',
       compaction: { enabled: false, reserveTokens: 32_000 },
     });
@@ -641,7 +639,7 @@ describe('Settings dialog rendering', () => {
   it('opens Configuration by default on desktop and keeps other drafts visible', async () => {
     const store = await render();
     await store.loadManifest();
-    expect(control('Default provider')).toBeTruthy();
+    expect(control('Default model')).toBeTruthy();
     expect(control('Scan roots 1')).toBeTruthy();
     await choosePane('Instructions');
     store.edit('/agent/AGENTS.md', 'draft');
@@ -710,12 +708,12 @@ describe('Settings dialog rendering', () => {
     button('Add scan root').click();
     await tick();
     await fill('Scan roots 2', '/src,work');
-    await fill('Search configuration', 'thinking level');
-    await choose('Thinking level', 'High');
+    await fill('Search configuration', 'steering');
+    await choose('Steering messages', 'All at once');
     button('Save').click();
     await vi.waitFor(() => expect(control('User')).toBeTruthy());
     expect(JSON.parse(disk.get('/pimote.json')!)).toEqual({ roots: ['/projects', '/src,work'], defaultTheme: 'ext/night' });
-    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ defaultThinkingLevel: 'high' });
+    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ steeringMode: 'all' });
   });
 
   it('keeps only the failed configuration draft pending after a partial save', async () => {
@@ -724,7 +722,7 @@ describe('Settings dialog rendering', () => {
     await store.loadManifest();
     await choosePane('Configuration');
     await fill('App name', 'New name');
-    await choose('Thinking level', 'High');
+    await choose('Steering messages', 'All at once');
     const write = vi.spyOn(disk, 'set').mockImplementationOnce(() => {
       throw new Error('Read only');
     });
@@ -737,7 +735,7 @@ describe('Settings dialog rendering', () => {
     await vi.waitFor(() => expect(control('Configuration')).toBeTruthy());
     expect(write.mock.calls.map(([path]) => path)).toEqual([failedPath]);
     expect(JSON.parse(disk.get('/pimote.json')!).appName).toBe('New name');
-    expect(JSON.parse(disk.get('/agent/settings.json')!).defaultThinkingLevel).toBe('high');
+    expect(JSON.parse(disk.get('/agent/settings.json')!).steeringMode).toBe('all');
   });
 
   it('keeps contributed files separate even when they share built-in names', async () => {

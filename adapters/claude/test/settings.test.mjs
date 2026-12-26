@@ -25,7 +25,7 @@ void test('model aliases survive refresh only when confirmed by the CLI', async 
       // Other aliases leave the wire model unchanged.
     },
   });
-  assert.deepEqual(settings.models.snapshot().current, { id: 'opus', name: 'Opus' });
+  assert.deepEqual(settings.models.snapshot().current, { id: 'opus', name: 'Opus', availableThinkingLevels: ['low', 'high', 'max'] });
   assert.equal(settings.thinking, undefined);
   await assert.rejects(settings.models.select('missing'), /does not offer/);
   await settings.models.select('default');

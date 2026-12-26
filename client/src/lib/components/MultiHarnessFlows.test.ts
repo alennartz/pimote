@@ -35,7 +35,7 @@ const harnessesFixture: Array<SessionHarnessDescriptor> = [
     label: 'Claude',
     icon: 'claude',
     models: [
-      { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
+      { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6', availableThinkingLevels: ['high', 'max'] },
       { provider: 'anthropic', id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
     ],
   },
@@ -563,7 +563,7 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
 });
 
 describe('Global Settings hoisted defaultModel', () => {
-  it('renders Default model with all harnesses plus Automatic, writes defaultModel into config.json, and deletes it when switched back to Automatic', async () => {
+  it('saves one concrete harness, model and effort without offering Automatic', async () => {
     const configPath = '/xdg/pimote/config.json';
     const files: Array<GlobalSettingsFile> = [{ path: configPath, label: 'config.json', kind: 'pimote' }];
     const disk = new Map<string, string>([[configPath, '{\n  "appName": "Pimote"\n}\n']]);
@@ -614,12 +614,10 @@ describe('Global Settings hoisted defaultModel', () => {
 
     const trigger = target.querySelector<HTMLButtonElement>('button[aria-label="Default model"]')!;
     expect(trigger).not.toBeNull();
-    expect(trigger.textContent?.trim()).toBe('Automatic');
-
-    // Open picker and verify Automatic + all 3 harnesses' models are present.
+    expect(trigger.textContent?.trim()).toBe('Pi · Claude Sonnet 4');
     trigger.click();
     await vi.waitFor(() => expect(findMenuItem('Gemini 2.5 Pro')).toBeDefined());
-    expect(findMenuItem('Automatic')).toBeDefined();
+    expect(findMenuItem('Automatic')).toBeUndefined();
     expect(findMenuItem('Claude Sonnet 4')).toBeDefined();
     expect(findMenuItem('Claude Opus 4.6')).toBeDefined();
 
@@ -631,38 +629,17 @@ describe('Global Settings hoisted defaultModel', () => {
 
     const configFile = store.files.find((file) => file.path === configPath)!;
     expect(configFile.dirty).toBe(true);
-    expect(JSON.parse(configFile.draft)).toEqual({
+    expect(target.querySelector('[aria-label="Default effort"]')?.textContent?.trim()).toBe('High');
+    const expected = {
       appName: 'Pimote',
-      defaultModel: {
-        harnessId: 'claude',
-        provider: 'anthropic',
-        modelId: 'claude-opus-4-6',
-      },
-    });
+      defaultModel: { harnessId: 'claude', provider: 'anthropic', modelId: 'claude-opus-4-6', thinkingLevel: 'high' },
+    };
+    expect(JSON.parse(configFile.draft)).toEqual(expected);
     expect(await store.save(configPath)).toBe(true);
-    expect(JSON.parse(disk.get(configPath)!)).toEqual({
-      appName: 'Pimote',
-      defaultModel: {
-        harnessId: 'claude',
-        provider: 'anthropic',
-        modelId: 'claude-opus-4-6',
-      },
-    });
-
-    // Switch back to Automatic and verify defaultModel is deleted while other fields stay intact.
-    trigger.click();
-    await vi.waitFor(() => expect(findMenuItem('Automatic')).toBeDefined());
-    findMenuItem('Automatic')!.click();
-    await tick();
-
-    expect(trigger.textContent?.trim()).toBe('Automatic');
-    expect(JSON.parse(configFile.draft)).toEqual({ appName: 'Pimote' });
-    expect('defaultModel' in JSON.parse(configFile.draft)).toBe(false);
-    expect(await store.save(configPath)).toBe(true);
-    expect(JSON.parse(disk.get(configPath)!)).toEqual({ appName: 'Pimote' });
+    expect(JSON.parse(disk.get(configPath)!)).toEqual(expected);
   });
 
-  it('hydrates an existing defaultModel from config.json and clears it via the reset button', async () => {
+  it('shows the saved effort without offering a reset to harness defaults', async () => {
     const configPath = '/xdg/pimote/config.json';
     const files: Array<GlobalSettingsFile> = [{ path: configPath, label: 'config.json', kind: 'pimote' }];
     const disk = new Map<string, string>([
@@ -671,7 +648,7 @@ describe('Global Settings hoisted defaultModel', () => {
         JSON.stringify(
           {
             appName: 'Pimote',
-            defaultModel: { harnessId: 'antigravity', provider: 'google', modelId: 'gemini-2.5-pro' },
+            defaultModel: { harnessId: 'antigravity', provider: 'google', modelId: 'gemini-2.5-pro', thinkingLevel: 'high' },
           },
           null,
           2,
@@ -714,13 +691,7 @@ describe('Global Settings hoisted defaultModel', () => {
     expect(trigger.textContent?.trim()).toBe('Antigravity · Gemini 2.5 Pro');
     expect(trigger.querySelector('svg[stroke="var(--harness-antigravity, var(--primary))"]')).not.toBeNull();
 
-    const resetButton = target.querySelector<HTMLButtonElement>('button[aria-label="Reset Default model to default"]')!;
-    expect(resetButton).not.toBeNull();
-    resetButton.click();
-    await tick();
-
-    expect(trigger.textContent?.trim()).toBe('Automatic');
-    const configFile = store.files.find((file) => file.path === configPath)!;
-    expect(JSON.parse(configFile.draft)).toEqual({ appName: 'Pimote' });
+    expect(target.querySelector('[aria-label="Reset Default model to default"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Default effort"]')?.textContent?.trim()).toBe('High');
   });
 });

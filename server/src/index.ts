@@ -31,6 +31,7 @@ import { NATIVE_HARNESS_ID } from './session-features.js';
 import { HarnessModelCatalog } from './harness-model-catalog.js';
 import { ConversationStore } from './conversation-store.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
+import type { OpenSessionOptions } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { SessionSummaryIndex } from './session-summaries.js';
@@ -497,8 +498,14 @@ export async function main(options: StartOptions = {}) {
       const release = taskWorkspaces.beginOpen(workspacePath);
       try {
         const external = managerExternal.current;
-        const harnessId = external?.getSummary(source)?.harnessId;
-        const followUp = external && harnessId ? await external.createFollowUp(workspacePath, harnessId) : await createPiFollowUp(workspacePath);
+        const target = defaultTarget(workspacePath);
+        if (!external && target.harnessId !== NATIVE_HARNESS_ID) {
+          throw new Error('External harnesses are not available');
+        }
+        const followUp =
+          external && target.harnessId !== NATIVE_HARNESS_ID
+            ? await external.createFollowUp(workspacePath, target.harnessId, target)
+            : await createPiFollowUp(workspacePath, target);
         const { sessionId } = followUp;
         try {
           await userProfiles.linkFollowUp(user, { sessionId, workspacePath }, source, message);
@@ -584,20 +591,29 @@ export async function main(options: StartOptions = {}) {
       WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, username);
     }
   }
+  function defaultTarget(workspacePath: string, harnessId?: string) {
+    return harnessModelCatalog.defaultModel(
+      pimoteExtensionHost.harnesses,
+      configRuntime.snapshot().defaultModel,
+      harnessId ?? (workspacePath === config.managerRoot ? NATIVE_HARNESS_ID : undefined),
+    );
+  }
+
   async function startSession(workspacePath: string, firstMessage?: string, harnessId?: string, username?: string) {
     const release = taskWorkspaces.beginOpen(workspacePath);
     try {
-      if (harnessId && harnessId !== NATIVE_HARNESS_ID) {
+      const target = defaultTarget(workspacePath, harnessId);
+      if (target.harnessId !== NATIVE_HARNESS_ID) {
         const external = managerExternal.current;
         if (!external || workspacePath === config.managerRoot) {
           throw new Error('External harnesses are not available for this workspace');
         }
-        return await external.openSession(workspacePath, firstMessage, harnessId, username);
+        return await external.openSession(workspacePath, firstMessage, target.harnessId, username, target);
       }
       if (!taskWorkspaces.getByPath(workspacePath)) {
         await repoIndex.runOpenHooks(workspacePath);
       }
-      const sessionId = await sessionManager.openSession(workspacePath);
+      const sessionId = await sessionManager.openSession(workspacePath, undefined, target);
       const slot = sessionManager.getSession(sessionId);
       const agent = sessionManager.getAgent(sessionId);
       await announceSession(sessionId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username);
@@ -1086,11 +1102,11 @@ export async function main(options: StartOptions = {}) {
 
   await configRuntime.startWatching();
 
-  async function createPiFollowUp(workspacePath: string) {
+  async function createPiFollowUp(workspacePath: string, target: OpenSessionOptions) {
     if (!taskWorkspaces.getByPath(workspacePath)) {
       await repoIndex.runOpenHooks(workspacePath);
     }
-    const sessionId = await sessionManager.openSession(workspacePath);
+    const sessionId = await sessionManager.openSession(workspacePath, undefined, target);
     return { sessionId, close: () => sessionManager.closeSession(sessionId) };
   }
 
@@ -1103,7 +1119,7 @@ export async function main(options: StartOptions = {}) {
     if (file && sessionMetadataStore.isArchived(file)) {
       throw new Error('Follow-up is archived');
     }
-    await sessionManager.openSession(workspacePath, file, sessionId);
+    await sessionManager.openSession(workspacePath, file, file ? sessionId : { ...defaultTarget(workspacePath, NATIVE_HARNESS_ID), draftId: sessionId });
     const slot = sessionManager.getSession(sessionId);
     if (!slot) {
       throw new Error('Follow-up session unavailable');

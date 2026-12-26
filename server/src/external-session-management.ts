@@ -1,6 +1,6 @@
 import type { QuestionVote, RotationFact, SessionMessageDetails } from '../../shared/dist/index.js';
 import { externalSettledReply } from './conversation-history.js';
-import type { ExternalSessions, ExternalSlot } from './external-sessions.js';
+import type { ExternalCreateOptions, ExternalSessions, ExternalSlot } from './external-sessions.js';
 import type { ManagedSessionSummary, SessionArchiveOutcome, SessionResumeOutcome } from './manager/types.js';
 
 interface ManagerSessionEvents {
@@ -49,9 +49,9 @@ export function createExternalSessionManagement(sessions: ExternalSessions, even
       };
     },
 
-    async createFollowUp(workspacePath: string, harnessId: string) {
+    async createFollowUp(workspacePath: string, harnessId: string, options: ExternalCreateOptions) {
       await events.prepare(workspacePath);
-      const slot = await sessions.create(workspacePath, harnessId);
+      const slot = await sessions.create(workspacePath, harnessId, options);
       return { sessionId: slot.id, close: () => sessions.close(slot.id) };
     },
 
@@ -100,9 +100,9 @@ export function createExternalSessionManagement(sessions: ExternalSessions, even
     workspaceActivity: (path: string) => sessions.workspaceActivity(path),
     closeIdleSessionsAt: (paths: ReadonlyArray<string>, except?: ReadonlySet<string>) => sessions.closeIdleSessionsAt(paths, except),
 
-    async openSession(workspacePath: string, firstMessage: string | undefined, harnessId: string, username?: string): Promise<string> {
+    async openSession(workspacePath: string, firstMessage: string | undefined, harnessId: string, username?: string, options?: ExternalCreateOptions): Promise<string> {
       await events.prepare(workspacePath);
-      const slot = await sessions.create(workspacePath, harnessId);
+      const slot = await sessions.create(workspacePath, harnessId, options);
       await events.opened(slot, username);
       const text = firstMessage?.trim();
       if (text) {

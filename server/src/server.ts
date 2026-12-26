@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { HarnessModelCatalog } from './harness-model-catalog.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
 import { serverId } from './federation/config.js';
 import { qualifyId, unqualify } from './federation/identity.js';
@@ -775,6 +776,7 @@ export async function createServer(
     sessionMetadataStore,
     getExternalHarnesses: () => globalSettings?.getExternalHarnesses?.() ?? [],
     getConfig: readConfig,
+    modelCatalog: globalSettings?.harnessModelCatalog ?? new HarnessModelCatalog({ stateDirectory: PIMOTE_STATE_DIR, modelRuntime: sessionManager.getModelRuntime?.() }),
     preparePiWorkspace: async (workspacePath) => {
       const tasks = globalSettings?.taskWorkspaces;
       if (tasks?.getByPath(workspacePath)) {

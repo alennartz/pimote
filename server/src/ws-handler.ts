@@ -39,7 +39,7 @@ import type {
   ListSessionInviteesResponseData,
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, OpenSessionOptions, SessionResetOutcome, SessionResetShared, SessionObserver, EventSocket } from './session-manager.js';
-import type { ConversationOrchestrator, HarnessSwitchedEvent } from './conversation-orchestrator.js';
+import type { ConversationOrchestrator, CreationTarget, HarnessSwitchedEvent } from './conversation-orchestrator.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
@@ -1203,28 +1203,12 @@ export class WsHandler {
               this.sendResponse(id, false, undefined, 'workspace_required');
               break;
             }
-            const target =
-              command.workspacePath === this.managerRoot && command.harnessId === undefined
-                ? { harnessId: NATIVE_HARNESS_ID, provider: command.provider, modelId: command.modelId }
-                : this.conversationOrchestrator
-                  ? this.conversationOrchestrator.resolveDefaultCreationTarget({
-                      harnessId: command.harnessId,
-                      provider: command.provider,
-                      modelId: command.modelId,
-                    })
-                  : {
-                      harnessId: command.harnessId ?? NATIVE_HARNESS_ID,
-                      provider: command.provider,
-                      modelId: command.modelId,
-                    };
+            const target = this.newSessionTarget(command);
             if (target.harnessId !== NATIVE_HARNESS_ID) {
-              await this.openExternalSession(id, { ...command, harnessId: target.harnessId, modelId: target.modelId });
+              await this.openExternalSession(id, { ...command, ...target }, target.thinkingLevel);
               break;
             }
-            const attached = await this.openNewSessionInWorkspace(command.workspacePath, command.transcript, {
-              provider: target.provider,
-              modelId: target.modelId,
-            });
+            const attached = await this.openNewSessionInWorkspace(command.workspacePath, command.transcript, target);
             if (command.transcript) {
               this.windowedSessions.add(attached.sessionId);
             } else {
@@ -1648,8 +1632,9 @@ export class WsHandler {
 
         case 'takeover_workspace': {
           const result = await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, command.workspacePath, async () => {
+            const target = this.conversationOrchestrator?.nativeCreationTarget();
             const killedProcesses = await killExternalPiProcesses(command.workspacePath);
-            const { sessionId, workspacePath, workspace } = await this.attachCreatedSession(await this.sessionManager.openSession(command.workspacePath));
+            const { sessionId, workspacePath, workspace } = await this.attachCreatedSession(await this.sessionManager.openSession(command.workspacePath, undefined, target));
             return { sessionId, workspacePath, workspace, killedProcesses };
           });
           this.sendResponse(id, true, result);
@@ -2747,7 +2732,18 @@ export class WsHandler {
     return withWorkspaceOpen(tasks, workspacePath, () => sessions.reopen(sessionId));
   }
 
-  private async openExternalSession(id: CommandId, command: OpenSessionCommand): Promise<void> {
+  private newSessionTarget(command: OpenSessionCommand): CreationTarget {
+    const { workspacePath, harnessId, provider, modelId } = command;
+    if (workspacePath === this.managerRoot && harnessId === undefined) {
+      if (!modelId && this.conversationOrchestrator) {
+        return this.conversationOrchestrator.nativeCreationTarget();
+      }
+      return { harnessId: NATIVE_HARNESS_ID, provider, modelId };
+    }
+    return this.conversationOrchestrator?.resolveDefaultCreationTarget({ harnessId, provider, modelId }) ?? { harnessId: harnessId ?? NATIVE_HARNESS_ID, provider, modelId };
+  }
+
+  private async openExternalSession(id: CommandId, command: OpenSessionCommand, thinkingLevel?: string, detachId?: string): Promise<void> {
     const sessions = this.externalSessions;
     if (!sessions) {
       throw new Error('External harnesses are not available');
@@ -2766,7 +2762,7 @@ export class WsHandler {
       const tasks = this.globalSettings?.taskWorkspaces;
       slot = await withWorkspaceOpen(tasks, workspacePath, async () => {
         await prepareExternalWorkspace(workspacePath, this.workspaceRegistry, this.repoIndex, tasks);
-        return sessions.create(workspacePath, harnessId, { modelId: command.modelId });
+        return sessions.create(workspacePath, harnessId, { modelId: command.modelId, thinkingLevel });
       });
     }
     const { id: sessionId, workspacePath } = slot;
@@ -2780,6 +2776,9 @@ export class WsHandler {
     this.attachExternalSlot(slot);
     const restoreMode = existing || command.transcript ? this.syncExternalSlot(slot, wasLive, command) : undefined;
     const snapshot = restoreMode ? undefined : slot.sync().snapshot;
+    if (detachId) {
+      await this.detachSessionForUser(detachId);
+    }
     this.sendResponse(id, true, {
       sessionId,
       workspacePath,
@@ -3078,7 +3077,13 @@ export class WsHandler {
       // carries the new session pointer — otherwise the actor would display a
       // session it no longer receives until its next reconnect.
       const oldId = slot.sessionState.id;
-      const created = await this.openNewSessionInWorkspace(slot.workspacePath, slot.observers.get(this.clientId)?.windowed ? {} : undefined);
+      const open: OpenSessionCommand = { type: 'open_session', workspacePath: slot.workspacePath, transcript: slot.observers.get(this.clientId)?.windowed ? {} : undefined };
+      const target = this.newSessionTarget(open);
+      if (target.harnessId !== NATIVE_HARNESS_ID) {
+        await this.openExternalSession(id, { ...open, ...target }, target.thinkingLevel, oldId);
+        return;
+      }
+      const created = await this.openNewSessionInWorkspace(slot.workspacePath, open.transcript, target);
       await this.detachSessionForUser(oldId);
       this.sendResponse(id, true, { sessionId: created.sessionId, workspacePath: created.workspacePath });
       await this.sendConflictEventIfNeeded(created.sessionId, created.workspacePath);

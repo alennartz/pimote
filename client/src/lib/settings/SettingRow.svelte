@@ -17,15 +17,13 @@
     setting,
     themes,
     models,
-    provider,
     edit,
     showJson,
   }: {
     setting: Setting;
     themes: ResolvedTheme[];
     models: SettingsModel[];
-    provider?: string;
-    edit: (key: string, value: SettingValue, provider?: string) => void;
+    edit: (key: string, value: SettingValue) => void;
     showJson: () => void;
   } = $props();
 
@@ -35,8 +33,8 @@
   const id = $props.id();
   let inputs = $state<HTMLDivElement>();
 
-  function change(next: SettingValue, selectedProvider?: string) {
-    edit(field.key, next === '' ? undefined : next, selectedProvider);
+  function change(next: SettingValue) {
+    edit(field.key, next === '' ? undefined : next);
   }
 
   async function addEntry() {
@@ -114,8 +112,8 @@
         />
         {#if field.unit}<span class="text-muted-foreground pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs">{field.unit}</span>{/if}
       </div>
-    {:else if field.type === 'model' || field.type === 'provider' || field.type === 'modelRef'}
-      <ModelInput type={field.type} label={field.label} placeholder={field.placeholder} value={String(value ?? '')} {models} {provider} {change} />
+    {:else if field.type === 'modelRef'}
+      <ModelInput label={field.label} placeholder={field.placeholder} value={String(value ?? '')} {models} {change} />
     {:else if field.type === 'paragraph'}
       <textarea
         aria-label={field.label}

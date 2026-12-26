@@ -125,6 +125,9 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   signal.throwIfAborted();
   const mode = config.apiKey === undefined ? 'ambient' : 'isolated';
   const startupOpen: Startup['open'] = { cwd, externalId, mcpServers };
+  if (open.thinkingLevel?.trim()) {
+    startupOpen.thinkingLevel = open.thinkingLevel.trim();
+  }
   if (open.modelId?.trim()) {
     startupOpen.modelId = open.modelId.trim();
   }

@@ -42,7 +42,7 @@ import type { ExternalKickoffRecord, ExternalSessionPreferences, ExternalSession
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { accumulateTokenUsage } from './external-token-usage.js';
-import { restoreExternalPreferences } from './external-settings.js';
+import { applyInitialPreferences, restoreExternalPreferences } from './external-settings.js';
 import { addStagedPost, readStagedContext, stagedPrompt } from './external-staged-context.js';
 import { ExternalChatKickoff } from './external-chat-kickoff.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
@@ -125,6 +125,7 @@ export interface ExternalSlot {
 
 export interface ExternalCreateOptions {
   id?: string;
+  thinkingLevel?: string;
   modelId?: string;
   seedContext?: string;
   handedOffFrom?: HandoffOrigin;
@@ -138,6 +139,7 @@ export interface ExternalAdoptOptions {
 
 interface ExternalOpenOptions {
   modelId?: string;
+  thinkingLevel?: string;
   seedContext?: string;
   handedOffFrom?: HandoffOrigin;
   reuseExternalId?: boolean;
@@ -431,6 +433,7 @@ class LiveExternalSlot implements ExternalSlot {
     signal.throwIfAborted();
     const externalId = openOptions?.reuseExternalId === false ? undefined : this.record?.externalId || undefined;
     const requestedModelId = openOptions?.modelId ?? (!externalId ? this.record?.preferences?.modelId : undefined);
+    const thinkingLevel = openOptions?.thinkingLevel ?? (!externalId ? this.record?.preferences?.thinkingLevel : undefined);
     const seedContext = openOptions?.seedContext ?? (!externalId ? this.record?.pendingSeedContext : undefined);
     this.mcp = await this.registerMcp({
       sessionId: this.id,
@@ -450,6 +453,7 @@ class LiveExternalSlot implements ExternalSlot {
       cwd: this.workspacePath,
       externalId,
       ...(requestedModelId !== undefined && { modelId: requestedModelId }),
+      ...(thinkingLevel !== undefined && { thinkingLevel }),
       ...(seedContext !== undefined && { seedContext }),
       signal,
       mcpServers: [this.mcp.server],
@@ -465,8 +469,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (!runtime.externalId || (externalId !== undefined && runtime.externalId !== externalId)) {
       throw new Error('The harness did not open the requested external conversation.');
     }
-    this.reportDiscoveredModels();
+    const creating = !this.record;
     if (!this.record) {
+      await applyInitialPreferences(runtime, { modelId: requestedModelId, thinkingLevel }, signal);
       const now = new Date().toISOString();
       const record: ExternalSessionRecord = {
         version: 1,
@@ -476,7 +481,7 @@ class LiveExternalSlot implements ExternalSlot {
         harnessLabel: this.harnessLabel,
         externalId: runtime.externalId,
         ...(openOptions?.handedOffFrom && { handedOffFrom: openOptions.handedOffFrom }),
-        ...(requestedModelId !== undefined && { preferences: { modelId: requestedModelId } }),
+        ...((requestedModelId || thinkingLevel) && { preferences: { modelId: requestedModelId, thinkingLevel } }),
         created: now,
         modified: now,
         messages: [],
@@ -508,9 +513,10 @@ class LiveExternalSlot implements ExternalSlot {
       await this.save(updated);
       this.record = updated;
     }
-    if (this.record.preferences) {
+    if (!creating && this.record.preferences) {
       await restoreExternalPreferences(runtime, this.record.preferences, signal);
     }
+    this.reportDiscoveredModels();
     await this.refreshGitMeta();
     signal.throwIfAborted();
     if (this.record.archived) {
@@ -542,9 +548,13 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private reportDiscoveredModels(): void {
-    const available = this.runtime?.models?.snapshot()?.available;
-    if (available && available.length > 0) {
-      this.reportModels?.(this.harnessId, available);
+    const models = this.runtime?.models?.snapshot();
+    if (models?.available.length) {
+      const levels = this.runtime?.thinking?.snapshot()?.available.map(({ id }) => id);
+      this.reportModels?.(
+        this.harnessId,
+        models.available.map((model) => (model.id === models.current.id && levels && !model.availableThinkingLevels ? { ...model, availableThinkingLevels: levels } : model)),
+      );
     }
   }
 
@@ -2075,6 +2085,7 @@ export class ExternalSessions {
           modelId: options?.modelId,
           seedContext: options?.seedContext,
           handedOffFrom: options?.handedOffFrom,
+          thinkingLevel: options?.thinkingLevel,
         });
       },
       workspacePath,

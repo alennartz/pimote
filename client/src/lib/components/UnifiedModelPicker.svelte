@@ -59,7 +59,6 @@
     selectedLabel,
     variant = 'inline',
     showSwitchCue = false,
-    allowAutomatic = false,
     loading = false,
     disabled = false,
     title,
@@ -77,14 +76,13 @@
     selectedLabel?: string;
     variant?: 'inline' | 'pane' | 'field';
     showSwitchCue?: boolean;
-    allowAutomatic?: boolean;
     loading?: boolean;
     disabled?: boolean;
     title?: string;
     error?: string;
     ariaLabel?: string;
     onOpen?: () => void;
-    onSelect: (selection: UnifiedModelSelection | null) => void;
+    onSelect: (selection: UnifiedModelSelection) => void;
   } = $props();
 
   let open = $state(false);
@@ -156,10 +154,7 @@
     return [...groups.values()];
   });
 
-  const showAutomatic = $derived(allowAutomatic && (!filterQuery.trim() || fuzzyFilter(['Automatic'], filterQuery, (label) => label).length > 0));
-  const isAutomaticSelected = $derived(allowAutomatic && !selectedHarnessId && !selectedModelId);
-
-  const triggerHarnessId = $derived(isAutomaticSelected ? undefined : (selectedHarnessId ?? activeHarnessId));
+  const triggerHarnessId = $derived(selectedHarnessId ?? activeHarnessId);
   const triggerHarness = $derived(triggerHarnessId ? harnesses.find((harness) => harness.id === triggerHarnessId) : undefined);
 
   const matchedItem = $derived.by(() => {
@@ -173,21 +168,19 @@
 
   const triggerValue = $derived.by(() => {
     if (selectedLabel) return selectedLabel;
-    if (isAutomaticSelected) return 'Automatic';
     const modelDisplay = matchedItem?.name ?? selectedModelId;
     if (variant === 'field') {
       const harnessDisplay = triggerHarness?.label ?? selectedHarnessId;
       if (harnessDisplay && modelDisplay) return `${harnessDisplay} · ${modelDisplay}`;
       if (modelDisplay) return modelDisplay;
       if (harnessDisplay) return harnessDisplay;
-      return allowAutomatic ? 'Automatic' : 'Select model';
+      return 'Select model';
     }
-    return modelDisplay ?? (allowAutomatic ? 'Automatic' : 'No model');
+    return modelDisplay ?? 'No model';
   });
 
   const computedTitle = $derived.by(() => {
     if (title) return title;
-    if (isAutomaticSelected) return 'Automatic';
     const harnessDisplay = triggerHarness?.label ?? triggerHarnessId;
     const modelDisplay = matchedItem ? `${matchedItem.provider}/${matchedItem.name}` : selectedModelId;
     if (harnessDisplay && modelDisplay) return `${harnessDisplay} · ${modelDisplay}`;
@@ -222,12 +215,6 @@
     if (item.id !== selectedModelId) return false;
     if (selectedProvider && item.provider && item.provider !== selectedProvider) return false;
     return true;
-  }
-
-  function selectAutomatic() {
-    if (disabled) return;
-    onSelect(null);
-    open = false;
   }
 
   function selectItem(item: FlatModelItem) {
@@ -275,7 +262,7 @@
           {#if triggerHarnessId}
             <HarnessIcon harnessId={triggerHarnessId} icon={triggerHarness?.icon} />
           {/if}
-          <span class="truncate {isAutomaticSelected ? 'text-muted-foreground' : ''}">{triggerValue}</span>
+          <span class="truncate">{triggerValue}</span>
         </span>
         <ChevronDown class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       </DropdownMenuTrigger>
@@ -319,26 +306,17 @@
     </div>
     <DropdownMenuSeparator />
 
-    {#if showAutomatic}
-      <DropdownMenuItem {disabled} onSelect={selectAutomatic} class="flex items-center justify-between gap-2">
-        <span class="min-w-0 break-words">Automatic</span>
-        {#if isAutomaticSelected}
-          <Check class="text-primary size-3.5 shrink-0" />
-        {/if}
-      </DropdownMenuItem>
-    {/if}
-
     {#if loading && allItems.length === 0}
       <div class="flex items-center justify-center py-4">
         <Loader2 class="text-muted-foreground size-4 animate-spin" />
       </div>
-    {:else if allItems.length === 0 && !showAutomatic}
+    {:else if allItems.length === 0}
       <div class="text-muted-foreground px-2 py-4 text-center text-xs">No models available</div>
-    {:else if grouped.length === 0 && !showAutomatic}
+    {:else if grouped.length === 0}
       <div class="text-muted-foreground px-2 py-4 text-center text-xs">No matching models</div>
     {:else}
       {#each grouped as group, i (group.key)}
-        {#if i > 0 || showAutomatic}
+        {#if i > 0}
           <DropdownMenuSeparator />
         {/if}
         <DropdownMenuGroup>

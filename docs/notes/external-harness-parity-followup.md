@@ -4,7 +4,7 @@ See the [previous handoff update](external-harness-update.md) for the earlier An
 
 ## Done
 
-- **New** in the session chips opens another session in the same folder with the same harness. It keeps the source session open and skips the harness picker. Starting from a folder still offers a choice when multiple harnesses are available.
+- **New** in the session chips keeps the source open and starts a conversation in the same folder. Both the chips and the folder use the Pimote default model and effort.
 - External sessions use the existing follow-up queue, staged context, shared countdown, **Hold**, and **Run now** controls. Harness slash commands run separately and leave staged context waiting.
 - Git history, thinking summaries, session titles, and reported token usage use the existing session views. Pimote keeps manual titles and restores confirmed model and thinking choices on reopen.
 - The manager can find, start, archive, and resume external sessions. If an open runtime exits, the next command can reopen the same conversation without resending an earlier prompt.

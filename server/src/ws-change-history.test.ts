@@ -230,7 +230,7 @@ async function startExternalHistoryServer(workspacePath: string, harness: Extern
   const metadata = new FileSessionMetadataStore(join(directory, 'metadata.json'));
   await metadata.initialize();
   server = await createServer(
-    { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    { roots: [workspacePath], managerRoot: workspacePath, defaultModel: { harnessId: harness.id, modelId: 'test-model' }, idleTimeout: 60_000, bufferSize: 20, port: 0 },
     { getAllSessions: () => [], getSession: () => undefined } as never,
     sessionRecords as never,
     {} as never,

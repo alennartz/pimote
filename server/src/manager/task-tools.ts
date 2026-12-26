@@ -255,7 +255,7 @@ export function registerManagerTaskTools(
       goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all sessions in the task, default no goal.' })),
       overrides: opt(arr(override, { description: 'One choice per changed checkout; code is isolated by default, hub members may be shared, and Agents are always shared.' })),
       firstMessage: opt(str({ description: 'Initial user message dispatched in the background, default no message.' })),
-      harnessId: opt(str({ description: 'Registered harness ID from pimote_find_sessions. Omit or leave blank to use Pi.' })),
+      harnessId: opt(str({ description: 'Registered harness ID from pimote_find_sessions. Omit or leave blank to use the Pimote default model and effort.' })),
     }),
     prepareArguments: omitBlank('goal'),
     outputSchema: obj({ task: obj(taskFields), sessionId: opt(str()), firstMessageSent: opt(bool()), error: opt(str()) }),

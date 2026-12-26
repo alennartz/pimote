@@ -249,7 +249,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     provider: 'faux',
     models: [
       { id: 'alpha', name: 'Alpha', contextWindow: 128_000, maxTokens: 8192 },
-      { id: 'beta', name: 'Beta', contextWindow: 128_000, maxTokens: 8192 },
+      { id: 'beta', name: 'Beta', reasoning: true, contextWindow: 128_000, maxTokens: 8192 },
     ],
   });
   sessionManager.getModelRuntime().registerNativeProvider(faux.provider);
@@ -364,6 +364,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     sessionMetadataStore: metadataStore,
     getExternalHarnesses: () => allHarnesses,
     getConfig: () => config,
+    modelCatalog,
     findPiSessionRecord: async (sessionId, workspacePath) => {
       const rootsToSearch = workspacePath ? [workspacePath] : [workspaceA, workspaceB];
       for (const cwd of rootsToSearch) {
@@ -1098,17 +1099,13 @@ describe('4. Handoff (handoff)', () => {
 });
 
 describe('5. Hoisted defaultModel & HarnessModelCatalog', () => {
-  it('resolveDefaultCreationTarget honors config.defaultModel, explicit overrides, and falls back to pi', async () => {
+  it('uses the full default for ordinary launches and honors intentional model overrides', async () => {
     fixture = await createFixture({
-      defaultModel: { harnessId: 'ext-b', provider: 'ext-b', modelId: 'b-deep' },
+      defaultModel: { harnessId: 'ext-b', provider: 'ext-b', modelId: 'b-deep', thinkingLevel: 'deep' },
     });
 
-    // Omitting harnessId uses config.defaultModel
-    expect(fixture.orchestrator.resolveDefaultCreationTarget()).toEqual({
-      harnessId: 'ext-b',
-      provider: 'ext-b',
-      modelId: 'b-deep',
-    });
+    expect(fixture.orchestrator.resolveDefaultCreationTarget()).toEqual(fixture.config.defaultModel);
+    expect(fixture.orchestrator.resolveDefaultCreationTarget({ harnessId: 'ext-a' })).toEqual(fixture.config.defaultModel);
 
     // Explicit harnessId + modelId overrides config.defaultModel cleanly
     expect(fixture.orchestrator.resolveDefaultCreationTarget({ harnessId: 'ext-a', modelId: 'a-pro' })).toEqual({
@@ -1125,11 +1122,23 @@ describe('5. Hoisted defaultModel & HarnessModelCatalog', () => {
 
     // Unset defaultModel falls back to 'pi'
     delete fixture.config.defaultModel;
-    expect(fixture.orchestrator.resolveDefaultCreationTarget()).toEqual({ harnessId: 'pi' });
+    expect(fixture.orchestrator.resolveDefaultCreationTarget()).toMatchObject({ harnessId: 'pi', modelId: expect.any(String), thinkingLevel: expect.any(String) });
 
-    // Unregistered defaultModel harness falls back to 'pi'
     fixture.config.defaultModel = { harnessId: 'missing-harness', modelId: 'ghost' };
-    expect(fixture.orchestrator.resolveDefaultCreationTarget()).toEqual({ harnessId: 'pi' });
+    expect(() => fixture!.orchestrator.resolveDefaultCreationTarget()).toThrow(/missing-harness.*settings/);
+  });
+
+  it('starts Pi on the configured model and effort without changing existing sessions', async () => {
+    fixture = await createFixture({ defaultModel: { harnessId: 'pi', provider: 'faux', modelId: 'beta', thinkingLevel: 'high' } });
+    const target = fixture.orchestrator.resolveDefaultCreationTarget();
+    const id = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, target);
+    const session = fixture.sessionManager.getSession(id)!.session;
+    expect(session.model?.id).toBe('beta');
+    expect(session.thinkingLevel).toBe('high');
+    fixture.config.defaultModel!.thinkingLevel = 'low';
+    const next = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, fixture.orchestrator.resolveDefaultCreationTarget());
+    expect(fixture.sessionManager.getSession(next)!.session.thinkingLevel).toBe('low');
+    expect(session.thinkingLevel).toBe('high');
   });
 
   it('HarnessModelCatalog persists models to disk, reloads them, and reflects them in describeHarnesses()', async () => {
@@ -1167,8 +1176,8 @@ describe('5. Hoisted defaultModel & HarnessModelCatalog', () => {
     expect(piDescriptor?.default).toBeUndefined();
     expect(piDescriptor?.models).toEqual(
       expect.arrayContaining([
-        { provider: 'faux', id: 'alpha', name: 'Alpha' },
-        { provider: 'faux', id: 'beta', name: 'Beta' },
+        { provider: 'faux', id: 'alpha', name: 'Alpha', availableThinkingLevels: ['off'] },
+        { provider: 'faux', id: 'beta', name: 'Beta', availableThinkingLevels: expect.arrayContaining(['medium', 'high']) },
       ]),
     );
     expect(extADescriptor?.default).toBeUndefined();

@@ -180,12 +180,14 @@ export type SessionFeature =
   (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession' | 'stageContext' | 'manualCompaction' | 'switchHarness' | 'handoff';
 
 export interface HarnessModelInfo {
+  availableThinkingLevels?: ReadonlyArray<string>;
   provider: string;
   id: string;
   name: string;
 }
 
 export interface DefaultModelConfig {
+  thinkingLevel?: string;
   harnessId: string;
   provider?: string;
   modelId: string;

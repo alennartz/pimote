@@ -20,6 +20,8 @@ export interface ExternalHarnessOpenOptions {
   externalId?: string;
   /** Preferred model ID when starting a new conversation. */
   modelId?: string;
+  /** Preferred thinking level ID for the selected model on a new conversation. */
+  thinkingLevel?: string;
   /** Optional plain-text context checkpoint to seed a fresh conversation. */
   seedContext?: string;
   signal: AbortSignal;
@@ -110,6 +112,7 @@ export interface ExternalPromptCommand {
 export interface ExternalModel {
   id: string;
   name: string;
+  availableThinkingLevels?: ReadonlyArray<string>;
 }
 
 export interface ExternalModelSelection {

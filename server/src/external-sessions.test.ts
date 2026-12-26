@@ -205,6 +205,9 @@ describe('external sessions', () => {
       });
     });
     const service = await load(adapter);
+    await expect(service.create(folder, harnessId, { modelId: 'retired', thinkingLevel: low.id })).rejects.toThrow(/retired/);
+    const initial = await service.create(folder, harnessId, { modelId: carbon.id, thinkingLevel: low.id });
+    expect(initial.sync().state).toMatchObject({ model: carbon, thinkingLevel: low.id });
     const created = await service.create(folder, harnessId);
     await created.selectModel(created.harnessLabel, carbon.id);
     await created.selectThinkingLevel(low.id);

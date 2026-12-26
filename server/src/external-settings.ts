@@ -16,6 +16,25 @@ async function restoreChoice(setting: ExternalHarnessSession['models'], id: stri
   }
 }
 
+export async function applyInitialPreferences(runtime: ExternalHarnessSession, preferences: ExternalSessionPreferences, signal: AbortSignal): Promise<void> {
+  async function apply(setting: ExternalHarnessSession['models'], id: string | undefined, label: string) {
+    signal.throwIfAborted();
+    const selection = setting?.snapshot();
+    if (!setting || !selection || !id || selection.current.id === id) {
+      return;
+    }
+    if (selection.available.some((choice) => choice.id === id)) {
+      await raceSignal(setting.select(id), signal);
+      if (setting.snapshot()?.current.id === id) {
+        return;
+      }
+    }
+    throw new Error(`The harness could not select ${label} "${id}". Choose a default model in Pimote settings.`);
+  }
+  await apply(runtime.models, preferences.modelId, 'model');
+  await apply(runtime.thinking, preferences.thinkingLevel, 'thinking level');
+}
+
 export async function restoreExternalPreferences(runtime: ExternalHarnessSession, preferences: ExternalSessionPreferences, signal: AbortSignal): Promise<void> {
   await restoreChoice(runtime.models, preferences.modelId, 'model', signal);
   await restoreChoice(runtime.thinking, preferences.thinkingLevel, 'thinking level', signal);

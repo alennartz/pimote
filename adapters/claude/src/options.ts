@@ -143,12 +143,14 @@ function isolatedOptions(open: ExternalHarnessOpenOptions): Options {
 }
 
 export function createQueryOptions(open: ExternalHarnessOpenOptions, config: SessionConfig): Options {
+  const effort = open.thinkingLevel;
   const profile: Options = config.mode === 'ambient' ? {} : isolatedOptions(open);
   const append = [workspaceInstructions(open.cwd), open.instructions?.trim()].filter(Boolean).join('\n\n') || undefined;
   return {
     ...profile,
     cwd: open.cwd,
     model: open.modelId?.trim() || config.model,
+    ...((effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh' || effort === 'max') && { effort }),
     maxBudgetUsd: config.maxBudgetUsd,
     systemPrompt: { type: 'preset', preset: 'claude_code', append, snapshot: false },
     persistSession: true,

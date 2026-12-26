@@ -17,7 +17,7 @@ export default ((context) => {
 }) satisfies PimoteExtension;
 ```
 
-Use a stable `id` because Pimote stores it with each conversation. Pimote displays `label` when the user selects a harness, and optional `icon` supplies inline SVG markup or a built-in icon identifier for the UI. Both `id` and `label` must be non-empty strings, and `open` must be a function. Optionally implement `listModels()` to advertise available models before opening a conversation. The ID `pi` is reserved. IDs must be unique, including across extensions. An invalid registration throws. If the error leaves the factory, Pimote discards that factory's registrations and continues loading other extensions.
+Use a stable `id` because Pimote stores it with each conversation. Pimote displays `label` when the user selects a harness, and optional `icon` supplies inline SVG markup or a built-in icon identifier for the UI. Both `id` and `label` must be non-empty strings, and `open` must be a function. Implement `listModels()` to advertise models in Pimote Settings before opening a conversation. Include `availableThinkingLevels` on each model when known. Use an empty array for models without effort controls. The ID `pi` is reserved. IDs must be unique, including across extensions. An invalid registration throws. If the error leaves the factory, Pimote discards that factory's registrations and continues loading other extensions.
 
 ## Open or reopen a conversation
 
@@ -32,7 +32,7 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 `options.instructions` may contain Pimote host instructions (for example shipped docs pointers, browser defaults, task goals, or completion criteria). Append them to the harness’s native system prompt when the harness supports system-prompt appending; do not inject them into user messages.
 
-`options.modelId` supplies a preferred model ID when starting a new conversation. Apply it before or immediately after opening when available without failing open if the choice is unavailable.
+`options.modelId` and `options.thinkingLevel` carry Pimote’s model and effort selection. Apply the model first, then the effort, before accepting the first prompt. Report unsupported selections rather than silently substituting a different model.
 
 `options.seedContext` supplies an optional plain-text context checkpoint when seeding a fresh conversation (for example after handing off from another harness). Prepend it to the first `session.prompt` call wrapped in `<prior_conversation_checkpoint>` tags and clear it once dispatched so it ages out of context naturally rather than staying pinned in the system prompt.
 

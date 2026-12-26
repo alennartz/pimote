@@ -15,6 +15,7 @@ import type {
   SessionState,
   SwitchHarnessResponseData,
 } from '../../shared/dist/index.js';
+import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import type { PimoteConfig } from './config.js';
 import { generateCompactionCheckpoint, generateHandoffBrief } from './conversation-distill.js';
 import { buildConversationTree, fromExternalSessionRecord, getBranchEntries, getBranchMessages, promotePiSession } from './conversation-store.js';
@@ -30,6 +31,7 @@ import { projectChatEntries } from './session-chat-posts.js';
 
 export interface CreationTarget {
   harnessId: string;
+  thinkingLevel?: string;
   provider?: string;
   modelId?: string;
 }
@@ -84,6 +86,7 @@ export interface ConversationOrchestratorOptions {
   sessionMetadataStore?: Pick<FileSessionMetadataStore, 'getHandedOffFrom' | 'setHandedOffFrom'>;
   getExternalHarnesses: () => ReadonlyArray<ExternalHarness>;
   getConfig: () => PimoteConfig;
+  modelCatalog: HarnessModelCatalog;
   preparePiWorkspace?: (workspacePath: string) => Promise<void>;
   prepareExternalWorkspace?: (workspacePath: string) => Promise<void>;
   findPiSessionRecord?: (sessionId: string, workspacePath?: string) => Promise<{ workspacePath: string; sessionFilePath: string } | undefined>;
@@ -325,41 +328,22 @@ export class ConversationOrchestrator {
     return harnessId === NATIVE_HARNESS_ID || this.options.getExternalHarnesses().some((candidate) => candidate.id === harnessId);
   }
 
-  resolveDefaultCreationTarget(requested?: { harnessId?: string; provider?: string; modelId?: string }): CreationTarget {
-    if (requested?.harnessId) {
-      this.resolveHarnessLabel(requested.harnessId);
-      const target: CreationTarget = { harnessId: requested.harnessId };
-      if (requested.provider) {
-        target.provider = requested.provider;
-      }
-      if (requested.modelId) {
-        target.modelId = requested.modelId;
-      }
-      return target;
-    }
+  nativeCreationTarget(): CreationTarget {
+    return (
+      this.options.modelCatalog?.defaultModel(this.options.getExternalHarnesses(), this.options.getConfig().defaultModel, NATIVE_HARNESS_ID) ?? { harnessId: NATIVE_HARNESS_ID }
+    );
+  }
 
+  resolveDefaultCreationTarget(requested: Partial<CreationTarget> = {}): CreationTarget {
     const configured = this.options.getConfig().defaultModel;
-    if (configured && this.isHarnessRegistered(configured.harnessId)) {
-      const target: CreationTarget = { harnessId: configured.harnessId };
-      const provider = requested?.provider ?? configured.provider;
-      const modelId = requested?.modelId ?? configured.modelId;
-      if (provider) {
-        target.provider = provider;
+    if (requested.modelId) {
+      const harnessId = requested.harnessId ?? configured?.harnessId ?? NATIVE_HARNESS_ID;
+      this.resolveHarnessLabel(harnessId);
+      if (configured?.harnessId !== harnessId || configured.modelId !== requested.modelId || (requested.provider && requested.provider !== configured.provider)) {
+        return { harnessId, provider: requested.provider, modelId: requested.modelId };
       }
-      if (modelId) {
-        target.modelId = modelId;
-      }
-      return target;
     }
-
-    const fallback: CreationTarget = { harnessId: NATIVE_HARNESS_ID };
-    if (requested?.provider) {
-      fallback.provider = requested.provider;
-    }
-    if (requested?.modelId) {
-      fallback.modelId = requested.modelId;
-    }
-    return fallback;
+    return this.options.modelCatalog.defaultModel(this.options.getExternalHarnesses(), configured);
   }
 
   private emitCompactionStart(sessionId: string): void {
@@ -916,11 +900,8 @@ export class ConversationOrchestrator {
     // Resolve target harness + model: explicit > source > config.defaultModel > pi.
     let target: CreationTarget;
     if (options.harnessId) {
-      target = this.resolveDefaultCreationTarget({
-        harnessId: options.harnessId,
-        provider: options.provider,
-        modelId: options.modelId,
-      });
+      this.resolveHarnessLabel(options.harnessId);
+      target = { harnessId: options.harnessId, provider: options.provider, modelId: options.modelId };
     } else if (this.isHarnessRegistered(source.harnessId)) {
       target = { harnessId: source.harnessId };
       const provider = options.provider ?? source.model?.provider;
@@ -962,6 +943,7 @@ export class ConversationOrchestrator {
       newSessionId = await this.options.sessionManager.openSession(targetWorkspace, undefined, {
         provider: target.provider,
         modelId: target.modelId,
+        thinkingLevel: target.thinkingLevel,
         handedOffFrom,
       });
       const newSlot = this.options.sessionManager.getSession(newSessionId);
@@ -985,6 +967,7 @@ export class ConversationOrchestrator {
     await this.options.prepareExternalWorkspace?.(targetWorkspace);
     const slot = await externalSessions.create(targetWorkspace, target.harnessId, {
       modelId: target.modelId,
+      thinkingLevel: target.thinkingLevel,
       handedOffFrom,
     });
     newSessionId = slot.id;

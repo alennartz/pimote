@@ -28,7 +28,7 @@ interface BaseField {
 
 export type Field = BaseField &
   (
-    | { type: 'text' | 'paragraph' | 'provider' | 'model' | 'modelRef' | 'harnessModel'; placeholder?: string }
+    | { type: 'text' | 'paragraph' | 'modelRef' | 'harnessModel'; placeholder?: string }
     | { type: 'number'; placeholder: string; min: number; max?: number; unit?: string }
     | { type: 'switch'; fallback: boolean }
     | { type: 'list'; item: string; placeholder: string }
@@ -84,7 +84,7 @@ const pimote: Array<Section> = [
     title: 'Sessions',
     icon: MessagesSquare,
     fields: [
-      { type: 'harnessModel', key: 'defaultModel', label: 'Default model', hint: 'Harness and model used for new conversations.', placeholder: 'Automatic' },
+      { type: 'harnessModel', key: 'defaultModel', label: 'Default model', hint: 'Harness, model and thinking effort for new conversations.' },
       { type: 'modelRef', key: 'recapModel', label: 'Recap model', hint: 'Model for session recaps. Append :level to set thinking effort.', placeholder: 'Session model' },
       {
         type: 'paragraph',
@@ -149,17 +149,6 @@ const pi: Array<Section> = [
     title: 'Model & thinking',
     icon: Cpu,
     fields: [
-      { type: 'provider', key: 'defaultProvider', label: 'Default provider', hint: 'Provider Pi uses at startup.', placeholder: 'Automatic' },
-      { type: 'model', key: 'defaultModel', label: 'Default model', hint: 'Choose a model or enter its ID.', placeholder: 'Automatic' },
-      choice('defaultThinkingLevel', 'Thinking level', 'Default reasoning effort for new sessions.', 'medium', [
-        ['off', 'Off'],
-        ['minimal', 'Minimal'],
-        ['low', 'Low'],
-        ['medium', 'Medium'],
-        ['high', 'High'],
-        ['xhigh', 'Extra high'],
-        ['max', 'Maximum'],
-      ]),
       choice('cacheWarming', 'Cache warming', 'Keep eligible prompt caches warm during runs or for up to 30 minutes between runs.', 'idle', [
         ['off', 'Off'],
         ['streaming', 'During runs'],

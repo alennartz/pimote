@@ -424,16 +424,20 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       };
     }
 
-    const requestedModelId = externalId === undefined ? options.modelId?.trim() : undefined;
-    if (
-      requestedModelId &&
-      state.settings.model?.selection.current.id !== requestedModelId &&
-      state.settings.model?.selection.available.some(({ id }) => id === requestedModelId)
-    ) {
-      await selectOption('model', 'model', requestedModelId, false).catch(() => {});
+    async function applyInitialChoice(category: SelectCategory, label: string, value?: string) {
+      const choices = state.settings[category]?.selection;
+      if (!value || choices?.current.id === value || !choices?.available.some(({ id }) => id === value)) {
+        return;
+      }
+      await selectOption(category, label, value, false).catch(() => {});
       if (state.stopping) {
         throw new Error('ACP session closed during startup');
       }
+    }
+
+    if (externalId === undefined) {
+      await applyInitialChoice('model', 'model', options.modelId?.trim());
+      await applyInitialChoice('thought_level', 'thinking level', options.thinkingLevel?.trim());
     }
 
     async function forkConversation(cursor?: string): Promise<string> {

@@ -1,3 +1,4 @@
+import type { DefaultModelConfig } from '@pimote/shared';
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree } from 'jsonc-parser';
 import type { Node, ParseError } from 'jsonc-parser';
 import { isObject } from '#lib/wire-guards.js';
@@ -131,7 +132,7 @@ export function matchesConfiguration(query: string) {
 }
 
 /** Patch just the edited path. Unrelated values (including numbers beyond JS precision) stay in the source. */
-export function setSetting(draft: string, key: string, value: SettingValue): string {
+export function setSetting(draft: string, key: string, value: SettingValue | DefaultModelConfig): string {
   const source = draft || '{}\n';
   const path = key.split('.');
   if (value === undefined) {

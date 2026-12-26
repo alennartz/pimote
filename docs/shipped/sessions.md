@@ -1,10 +1,10 @@
 # Sessions
 
-A conversation (still called a session in older controls and IDs) is a durable tree of work tied to a workspace, spanning one or more harness-backed sessions across restarts, compactions, and harness switches. Pi is the default unless **Default model** is set in [Settings](settings.md). Pimote groups records by workspace, holds live runtimes in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, switch, hand off, or archive a session.
+A conversation (still called a session in older controls and IDs) is a durable tree of work tied to a workspace, spanning one or more harness-backed sessions across restarts, compactions, and harness switches. New conversations use **Default model** and its effort from [Settings](settings.md). Pimote groups records by workspace, holds live runtimes in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, switch, hand off, or archive a session.
 
 ## External harnesses
 
-If an operator installs an [adapter](../../packages/sdk/docs/external-harnesses.md), its models appear alongside Pi in the flattened **Model** picker when starting a session or working in one. Set a default harness and model under **Settings → Configuration → Sessions → Default model**. Pimote stores the conversation history and display transcript; each harness stores the backend context its active session needs to continue.
+If an operator installs an [adapter](../../packages/sdk/docs/external-harnesses.md), its models appear alongside Pi in the **Model** picker. Choose a model and effort under **Settings → Configuration → Sessions → Default model**. Starting a new conversation uses that model’s harness without another prompt. Pimote stores the conversation history and display transcript; each harness stores the backend context its active session needs to continue.
 
 You can switch to a model on another harness inside an existing conversation. Reopen the record from the same workspace after a browser disconnect or server restart. Pimote never resends an interrupted prompt or starts a replacement conversation. Archive closes the live slot and preserves the record and harness history. External sessions share workspace search, task history, the work queue, Git review and session messaging. The controls available in a conversation depend on its active harness. See [Claude Agent](claude.md) and [Antigravity](antigravity.md) for details.
 

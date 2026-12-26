@@ -692,10 +692,7 @@ void test('steers an active ACP turn with overlapping session/prompt and merges 
   await waiting.promise;
   await session.steer('steer:COBALT');
   assert.equal(await running, 'completed');
-  assert.equal(
-    events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''),
-    'waitingCOBALT',
-  );
+  assert.equal(events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''), 'waitingCOBALT');
   assert.ok(events.some((event) => event.type === 'fork_cursor' && event.cursor === 'step-steered'));
   assert.deepEqual(
     events.filter((event) => event.type === 'turn_usage'),
@@ -772,6 +769,15 @@ void test('forwards raw tool input, raw output, and tool name fallback from ACP 
       rawOutput: { ok: true, count: 1 },
     },
   ]);
+});
+
+void test('applies preferred thinking level before the first prompt', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newConfigOptions: [thinkingConfig(light.value)],
+    configChange: { configId: 'reasoning-effort', value: deep.value, configOptions: [thinkingConfig(deep.value)] },
+  });
+  const session = await fixture.open({ thinkingLevel: deep.value });
+  assert.equal(session.thinking.snapshot().current.id, deep.value);
 });
 
 void test('applies preferred modelId on a new ACP session best-effort without failing open', { timeout: 5000 }, async (t) => {

@@ -29,6 +29,7 @@ import type {
   SessionStartEvent,
   SessionMessageEntry,
 } from '@earendil-works/pi-coding-agent';
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat';
 import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
@@ -94,6 +95,7 @@ export interface OpenSessionOptions {
   draftId?: string;
   provider?: string;
   modelId?: string;
+  thinkingLevel?: string;
   handedOffFrom?: HandoffOrigin;
   seedCompactionSummary?: string;
   seedCompactionHarnessSwitch?: HarnessSwitchDetails;
@@ -1277,8 +1279,8 @@ export class PimoteSessionManager {
           );
           piSessionManager.appendCustomEntry(SESSION_IDLE_MARKER, { at: new Date().toISOString() });
         }
-        const id = await this.openSessionRuntime(workspacePath, piSessionManager);
-        if (options.modelId) {
+        const id = await this.openSessionRuntime(workspacePath, piSessionManager, undefined, options.seedCompactionSummary ? undefined : options);
+        if (options.modelId && options.seedCompactionSummary) {
           const slot = this.sessions.get(id);
           if (slot) {
             try {
@@ -1675,7 +1677,7 @@ export class PimoteSessionManager {
   }
 
   /** Open one session, serializing only the shared model-runtime startup & binding window. */
-  private async openSessionRuntime(requestedPath: string, sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent): Promise<string> {
+  private async openSessionRuntime(requestedPath: string, sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent, initial?: OpenSessionOptions): Promise<string> {
     const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
     const sharedModelRuntime = this.modelRuntime;
     const effectiveWorkspacePath = sessionManager.getCwd();
@@ -1693,6 +1695,7 @@ export class PimoteSessionManager {
       isRuntimeTeardown: () => this.isRuntimeTeardown(),
     });
 
+    let creatingInitialRuntime = true;
     const factory: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
       // Services load extension factories before constructing AgentSession.
       // Bind this explicit per-runtime holder before session_start is emitted
@@ -1801,7 +1804,18 @@ export class PimoteSessionManager {
         });
 
         const bash = await this.browserShell?.(services, sessionManager.getSessionId(), [], shellSections);
-        const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, customTools: bash ? [bash] : undefined });
+        const selection = creatingInitialRuntime ? initial : undefined;
+        const model = selection?.modelId
+          ? (await sharedModelRuntime.getAvailable()).find((candidate) => candidate.id === selection.modelId && (!selection.provider || candidate.provider === selection.provider))
+          : undefined;
+        if (selection?.modelId && !model) {
+          throw new Error(`Model not found: ${selection.modelId}`);
+        }
+        const thinkingLevel = model && selection?.thinkingLevel ? getSupportedThinkingLevels(model).find((level) => level === selection.thinkingLevel) : undefined;
+        if (selection?.thinkingLevel && !thinkingLevel) {
+          throw new Error(`Unsupported thinking level for ${selection.modelId}: ${selection.thinkingLevel}`);
+        }
+        const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, thinkingLevel, customTools: bash ? [bash] : undefined });
         createdSession = result.session;
         voiceSessionRef.current = result.session;
         return {
@@ -1832,7 +1846,6 @@ export class PimoteSessionManager {
       // The initial runtime is already inside this manager's startup lease. Later
       // replacements reuse the same factory after that lease has ended, so they
       // must acquire the lease themselves.
-      let creatingInitialRuntime = true;
       const serializedFactory: CreateAgentSessionRuntimeFactory = async (options) => {
         if (creatingInitialRuntime) {
           return factory(options);

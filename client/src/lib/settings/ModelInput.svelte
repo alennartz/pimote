@@ -12,18 +12,14 @@
     label,
     value,
     placeholder,
-    type,
-    provider,
     models,
     change,
   }: {
     label: string;
     value: string;
     placeholder?: string;
-    type: 'provider' | 'model' | 'modelRef';
-    provider?: string;
     models: SettingsModel[];
-    change: (value: string, provider?: string) => void;
+    change: (value: string) => void;
   } = $props();
 
   let query = $state('');
@@ -40,11 +36,7 @@
     }
     return list;
   });
-  const options = $derived.by(() => {
-    if (type === 'provider') return [...new Set(piModels.map((model) => model.provider))].map((name) => ({ name, id: name, provider: '' }));
-    return type === 'model' && provider ? piModels.filter((model) => model.provider === provider) : piModels;
-  });
-  const filtered = $derived(fuzzyFilter(options, query, (model) => `${model.provider}/${model.id} ${model.name}`));
+  const filtered = $derived(fuzzyFilter(piModels, query, (model) => `${model.provider}/${model.id} ${model.name}`));
 </script>
 
 <div class="relative min-w-0 flex-1">
@@ -57,7 +49,7 @@
     spellcheck={false}
     oninput={(event) => change(event.currentTarget.value)}
   />
-  {#if options.length}
+  {#if piModels.length}
     <Menu.Root onOpenChange={() => (query = '')}>
       <Menu.Trigger
         type="button"
@@ -75,22 +67,20 @@
           requestAnimationFrame(() => search?.focus());
         }}
       >
-        {#if type !== 'provider' || options.length > 8}
-          <div class="bg-popover sticky top-0 z-10 p-1">
-            <Input
-              bind:ref={search}
-              bind:value={query}
-              aria-label="Filter choices"
-              placeholder="Filter…"
-              onkeydown={(event) => {
-                if (!['ArrowDown', 'ArrowUp', 'Tab', 'Escape', 'Enter'].includes(event.key)) event.stopPropagation();
-              }}
-            />
-          </div>
-        {/if}
+        <div class="bg-popover sticky top-0 z-10 p-1">
+          <Input
+            bind:ref={search}
+            bind:value={query}
+            aria-label="Filter choices"
+            placeholder="Filter…"
+            onkeydown={(event) => {
+              if (!['ArrowDown', 'ArrowUp', 'Tab', 'Escape', 'Enter'].includes(event.key)) event.stopPropagation();
+            }}
+          />
+        </div>
         {#each filtered as model (`${model.provider}/${model.id}`)}
-          {@const id = type === 'modelRef' ? `${model.provider}/${model.id}` : model.id}
-          <Menu.Item class="min-h-9 cursor-pointer gap-2 px-2.5 py-1.5" onclick={() => change(id, type === 'model' ? model.provider : undefined)}>
+          {@const id = `${model.provider}/${model.id}`}
+          <Menu.Item class="min-h-9 cursor-pointer gap-2 px-2.5 py-1.5" onclick={() => change(id)}>
             <span class="min-w-0 flex-1 break-words">
               {model.name}
               {#if model.provider}<span class="text-muted-foreground block text-xs">{model.provider}/{model.id}</span>{/if}

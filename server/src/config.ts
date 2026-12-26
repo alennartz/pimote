@@ -228,7 +228,7 @@ function parseDefaultModel(value: unknown, configPath: string): DefaultModelConf
     throw new Error(`Config "defaultModel" must be an object in ${configPath}`);
   }
 
-  const candidate = value as { harnessId?: unknown; provider?: unknown; modelId?: unknown };
+  const candidate = value as { harnessId?: unknown; provider?: unknown; modelId?: unknown; thinkingLevel?: unknown };
   if (typeof candidate.harnessId !== 'string' || !candidate.harnessId.trim()) {
     throw new Error(`Config "defaultModel.harnessId" must be a non-empty string in ${configPath}`);
   }
@@ -239,10 +239,15 @@ function parseDefaultModel(value: unknown, configPath: string): DefaultModelConf
     throw new Error(`Config "defaultModel.provider" must be a non-empty string in ${configPath}`);
   }
 
+  if (candidate.thinkingLevel !== undefined && (typeof candidate.thinkingLevel !== 'string' || !candidate.thinkingLevel.trim())) {
+    throw new Error(`Config "defaultModel.thinkingLevel" must be a non-empty string in ${configPath}`);
+  }
+
   const harnessId = candidate.harnessId.trim();
   const modelId = candidate.modelId.trim();
   const provider = candidate.provider?.trim();
-  return provider ? { harnessId, provider, modelId } : { harnessId, modelId };
+  const thinkingLevel = candidate.thinkingLevel?.trim();
+  return { harnessId, modelId, ...(provider && { provider }), ...(thinkingLevel && { thinkingLevel }) };
 }
 
 export async function loadConfig(): Promise<PimoteConfig> {

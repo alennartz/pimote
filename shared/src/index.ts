@@ -1,4 +1,5 @@
 export * from './protocol.js';
+export * from './default-model.js';
 export * from './compaction.js';
 export * from './file-attachments.js';
 export * from './replies.js';

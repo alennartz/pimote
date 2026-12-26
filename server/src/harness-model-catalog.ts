@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
-import type { HarnessModelInfo, SessionHarnessDescriptor } from '../../shared/dist/index.js';
+import { resolvePimoteDefault } from '../../shared/dist/index.js';
+import type { DefaultModelConfig, HarnessModelInfo, SessionHarnessDescriptor } from '../../shared/dist/index.js';
 import { describeHarnesses as describeHarnessDescriptors, NATIVE_HARNESS_ID } from './session-features.js';
 
 export interface HarnessModelCatalogOptions {
@@ -15,6 +17,7 @@ export interface HarnessModelRecordInput {
   id: string;
   name: string;
   provider?: string;
+  availableThinkingLevels?: ReadonlyArray<string>;
 }
 
 interface PersistedHarnessModels {
@@ -50,7 +53,8 @@ function normalizeModels(harnessId: string, models: ReadonlyArray<HarnessModelRe
       continue;
     }
     seen.add(key);
-    normalized.push({ provider, id, name });
+    const levels = model.availableThinkingLevels;
+    normalized.push({ provider, id, name, ...(Array.isArray(levels) && { availableThinkingLevels: levels.filter((level) => typeof level === 'string' && level.trim()) }) });
   }
   return normalized;
 }
@@ -63,7 +67,12 @@ function modelsEqual(a: ReadonlyArray<HarnessModelInfo> | undefined, b: Readonly
     return false;
   }
   for (let index = 0; index < a.length; index += 1) {
-    if (a[index].provider !== b[index].provider || a[index].id !== b[index].id || a[index].name !== b[index].name) {
+    if (
+      a[index].provider !== b[index].provider ||
+      a[index].id !== b[index].id ||
+      a[index].name !== b[index].name ||
+      JSON.stringify(a[index].availableThinkingLevels) !== JSON.stringify(b[index].availableThinkingLevels)
+    ) {
       return false;
     }
   }
@@ -87,6 +96,7 @@ function parsePersistedHarnessMap(raw: unknown): Map<string, Array<HarnessModelI
       }
       inputs.push({
         id: entry.id,
+        availableThinkingLevels: 'availableThinkingLevels' in entry && Array.isArray(entry.availableThinkingLevels) ? entry.availableThinkingLevels : undefined,
         name: 'name' in entry && typeof entry.name === 'string' ? entry.name : entry.id,
         provider: 'provider' in entry && typeof entry.provider === 'string' ? entry.provider : undefined,
       });
@@ -156,6 +166,14 @@ export class HarnessModelCatalog {
     }
     const normalized = normalizeModels(harnessId, models);
     const existing = this.cached.get(harnessId);
+    for (const model of normalized) {
+      if (!model.availableThinkingLevels && existing) {
+        const cached = existing.find(({ id, provider }) => id === model.id && provider === model.provider);
+        if (cached?.availableThinkingLevels) {
+          model.availableThinkingLevels = cached.availableThinkingLevels;
+        }
+      }
+    }
     if (modelsEqual(existing, normalized)) {
       return false;
     }
@@ -176,7 +194,12 @@ export class HarnessModelCatalog {
         return [];
       }
       try {
-        return this.modelRuntime.getAvailableSnapshot().map(({ provider, id, name }) => ({ provider, id, name }));
+        return this.modelRuntime.getAvailableSnapshot().map((model) => ({
+          provider: model.provider,
+          id: model.id,
+          name: model.name,
+          availableThinkingLevels: getSupportedThinkingLevels(model),
+        }));
       } catch {
         return [];
       }
@@ -203,7 +226,29 @@ export class HarnessModelCatalog {
     for (const harness of harnesses) {
       modelsByHarness.set(harness.id, this.modelsFor(harness.id));
     }
-    return describeHarnessDescriptors(harnesses, modelsByHarness, defaultHarnessId);
+    const descriptors = describeHarnessDescriptors(harnesses, modelsByHarness, defaultHarnessId);
+    if (!defaultHarnessId || !descriptors.some(({ id }) => id === defaultHarnessId)) {
+      const fallback = resolvePimoteDefault(undefined, descriptors);
+      if (fallback && fallback.harnessId !== NATIVE_HARNESS_ID) {
+        return describeHarnessDescriptors(harnesses, modelsByHarness, fallback.harnessId);
+      }
+    }
+    return descriptors;
+  }
+
+  defaultModel(harnesses: ReadonlyArray<ExternalHarness>, configured?: DefaultModelConfig, harnessId?: string): DefaultModelConfig {
+    const descriptors = this.describeHarnesses(harnesses).filter(({ id }) => !harnessId || harnessId === id);
+    if (harnessId && harnessId !== configured?.harnessId) {
+      configured = undefined;
+    }
+    if (configured && !descriptors.some(({ id }) => id === configured.harnessId)) {
+      throw new Error(`Default harness "${configured.harnessId}" is unavailable. Choose a default model in Pimote settings.`);
+    }
+    const selection = resolvePimoteDefault(configured, descriptors);
+    if (!selection) {
+      throw new Error('No models available. Configure a default model in Pimote settings.');
+    }
+    return selection;
   }
 
   async probeHarnesses(harnesses: ReadonlyArray<ExternalHarness>, onChanged?: () => void): Promise<void> {

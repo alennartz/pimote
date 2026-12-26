@@ -130,7 +130,11 @@ export async function createSettings(
   emit: ExternalHarnessOpenOptions['emit'],
   mode: SessionConfig['mode'],
 ): Promise<ClaudeSettings> {
-  const available = init.models.map(({ value, displayName }) => ({ id: value, name: displayName }));
+  const available = init.models.map(({ value, displayName, supportsEffort, supportedEffortLevels }) => ({
+    id: value,
+    name: displayName,
+    ...((supportsEffort === false || supportedEffortLevels) && { availableThinkingLevels: supportsEffort === false ? [] : supportedEffortLevels }),
+  }));
   const state: SettingsState = { commands: init.commands, terminal: [], promptCommands: promptCommands(init.commands, [], mode) };
 
   function updateSelection(model: ModelInfo | undefined, thinking: ExternalModelSelection | undefined, notify: boolean) {

@@ -452,7 +452,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
               : `Primary or active task path (use the full queue path for remote work), or ${JSON.stringify(context.config.managerRoot)} for the local Manager.`,
         }),
         firstMessage: opt(str({ description: 'Initial user message dispatched in the background, omitted or blank for no dispatch.' })),
-        harnessId: opt(str({ description: 'Registered harness identifier. Omit or leave blank to use Pi.' })),
+        harnessId: opt(str({ description: 'Registered harness identifier. Omit or leave blank to use the Pimote default model and effort.' })),
       }),
       outputSchema: obj({
         sessionId: str(),

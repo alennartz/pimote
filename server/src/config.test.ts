@@ -31,6 +31,14 @@ it('accepts session completion criteria and rejects unusable overrides', () => {
   }
 });
 
+it('keeps harness-specific effort IDs in the default model and rejects malformed levels', () => {
+  const model = { harnessId: 'external', modelId: 'custom', thinkingLevel: 'deep-research' };
+  expect(parseConfig(configJson({ defaultModel: model })).defaultModel).toEqual(model);
+  for (const thinkingLevel of ['', '  ', false, 2, null]) {
+    expect(() => parseConfig(configJson({ defaultModel: { ...model, thinkingLevel } }))).toThrow(/defaultModel.thinkingLevel/);
+  }
+});
+
 describe('loadConfig — voice model references', () => {
   beforeEach(() => {
     fs.readFile.mockReset();
