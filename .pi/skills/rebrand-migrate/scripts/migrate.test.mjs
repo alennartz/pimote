@@ -496,9 +496,10 @@ test('stage-portable verifies Ed25519 signature and SHA-256 before extracting Bu
 
     const manifestBytes = Buffer.from(
       JSON.stringify({
+        schema: 1,
         version: '1.0.0',
         channel: 'latest',
-        portable: { assets: [{ target, name: archiveName, size, sha256 }] },
+        assets: [{ target, name: archiveName, size, sha256 }],
       }),
     );
     const sigBytes = cryptoSign(null, manifestBytes, privateKey);

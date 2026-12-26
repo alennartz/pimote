@@ -234,8 +234,8 @@ export async function writeFileAtomic(path, content, mode) {
   await rename(tmp, path);
 }
 
-export async function writeJsonAtomic(path, value) {
-  await writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+export async function writeJsonAtomic(path, value, mode) {
+  await writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, mode);
 }
 
 export async function copyTree(source, destination) {

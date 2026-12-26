@@ -113,6 +113,15 @@ async function createBackup(plan, ctx, backupDir) {
     await copyFile(plan.sourceUnitPath, join(backupDir, 'pimote.service'));
     manifest.unitBackedUp = true;
   }
+  manifest.dropInsBackedUp = [];
+  for (const dropIn of plan.dropInPaths ?? []) {
+    if (await exists(dropIn)) {
+      const name = dropIn.split('/').at(-1);
+      await mkdir(join(backupDir, 'drop-ins'), { recursive: true, mode: 0o700 });
+      await copyFile(dropIn, join(backupDir, 'drop-ins', name));
+      manifest.dropInsBackedUp.push({ source: dropIn, name });
+    }
+  }
 
   const worktreesDir = resolve(join(ctx.fromDirs.state, 'tasks', 'worktrees'));
   const exclusions = new Set([worktreesDir]);

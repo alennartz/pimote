@@ -82,7 +82,7 @@ export async function scheduleCutover(options) {
   ];
 
   if (options.apply) {
-    await writeJsonAtomic(planPath, plan);
+    await writeJsonAtomic(planPath, plan, 0o600);
     await execFileAsync('systemd-run', systemdArgs);
   }
 

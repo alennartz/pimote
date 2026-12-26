@@ -64,7 +64,11 @@ export function loadEd25519PublicKey(rawBuffer) {
 export function findPortableAsset(manifest, target) {
   const assets = manifest?.portable?.assets ?? manifest?.assets;
   if (Array.isArray(assets)) {
-    return assets.find((a) => a && typeof a === 'object' && a.target === target);
+    const matches = assets.filter((a) => a && typeof a === 'object' && a.target === target);
+    if (matches.length > 1) {
+      throw new Error(`Expected a unique portable asset for target ${target}, found ${matches.length}`);
+    }
+    return matches[0];
   }
   if (assets && typeof assets === 'object' && target in assets) {
     return assets[target];
@@ -87,6 +91,9 @@ export async function verifyReleaseAndArchive({ releaseJsonPath, releaseSigPath,
   }
 
   const manifest = JSON.parse(releaseBytes.toString('utf8'));
+  if (manifest.schema !== undefined && manifest.schema !== 1) {
+    throw new Error(`Unsupported release.json schema: ${manifest.schema}`);
+  }
   const resolvedTarget = target || detectTarget();
   const asset = findPortableAsset(manifest, resolvedTarget);
   if (!asset) {

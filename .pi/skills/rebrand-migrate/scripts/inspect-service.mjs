@@ -281,12 +281,15 @@ async function probeInstallation(launcher) {
     const { stdout } = await execFileAsync(cmd, [...prefix, 'installation', 'info', '--json'], { timeout: 5000 });
     return JSON.parse(stdout);
   } catch {
-    try {
-      const { stdout } = await execFileAsync(cmd, [...prefix, '--version'], { timeout: 5000 });
-      return { version: stdout.trim(), distribution: 'legacy-npm' };
-    } catch {
-      return null;
+    for (const versionArg of ['version', '--version']) {
+      try {
+        const { stdout } = await execFileAsync(cmd, [...prefix, versionArg], { timeout: 5000 });
+        return { version: stdout.trim(), distribution: 'legacy-npm' };
+      } catch {
+        // try next fallback
+      }
     }
+    return null;
   }
 }
 
@@ -386,7 +389,8 @@ async function main() {
   console.log(`Flags: ${info.flags.length > 0 ? info.flags.join(' ') : '(none)'}`);
   console.log(`Health endpoint: http://${info.endpoint.host}:${info.endpoint.port}/health`);
   console.log(`Target unit: ${info.targetUnitPath}`);
-  console.log('\n--- Generated apiary.service ---\n' + info.generatedUnit);
+  const redacted = info.generatedUnit.replaceAll(/^(Environment=[^=\s]+=).+$/gm, '$1<redacted>');
+  console.log('\n--- Generated apiary.service (env values redacted) ---\n' + redacted);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
