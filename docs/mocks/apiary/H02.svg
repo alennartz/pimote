@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="translate(50 26) rotate(0) scale(1)">
+    <path d="M0 -18 9 -2H-9ZM-11 2 -2 18H-20ZM11 2 20 18H2Z"/>
+  </g>
+  <g transform="translate(27 66) rotate(0) scale(1)">
+    <path d="M0 -18 9 -2H-9ZM-11 2 -2 18H-20ZM11 2 20 18H2Z"/>
+  </g>
+  <g transform="translate(73 66) rotate(0) scale(1)">
+    <path d="M0 -18 9 -2H-9ZM-11 2 -2 18H-20ZM11 2 20 18H2Z"/>
+  </g>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M47 48H26L5 27V15H23L47 39Z"/>
+  <g transform="translate(100) scale(-1 1)">
+    <path d="M47 48H26L5 27V15H23L47 39Z"/>
+  </g>
+  <path d="M58.66 24L50 29L41.34 24L41.34 14L50 9L58.66 14Z"/>
+  <path d="M23 54H77L69 66H31ZM35 72H65L50 87Z"/>
+</svg>

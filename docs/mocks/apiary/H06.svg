@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="translate(50 31) rotate(0) scale(1.75)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7ZM6.06 3.5L0 7L-6.06 3.5L-6.06 -3.5L0 -7L6.06 -3.5Z" fill-rule="evenodd"/>
+  </g>
+  <g transform="translate(22 63) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7ZM6.06 3.5L0 7L-6.06 3.5L-6.06 -3.5L0 -7L6.06 -3.5Z" fill-rule="evenodd"/>
+  </g>
+  <g transform="translate(78 63) rotate(0) scale(1)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7ZM6.06 3.5L0 7L-6.06 3.5L-6.06 -3.5L0 -7L6.06 -3.5Z" fill-rule="evenodd"/>
+  </g>
+  <g transform="translate(50 82) rotate(0) scale(0.65)">
+    <path d="M12.12 7L0 14L-12.12 7L-12.12 -7L0 -14L12.12 -7ZM6.06 3.5L0 7L-6.06 3.5L-6.06 -3.5L0 -7L6.06 -3.5Z" fill-rule="evenodd"/>
+  </g>
+</svg>

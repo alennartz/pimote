@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M26 29Q26 11 50 11T74 29Z"/>
+  <rect x="16" y="35" width="68" height="13" rx="6.5"/>
+  <rect x="9" y="54" width="38" height="14" rx="7"/>
+  <rect x="4" y="74" width="31" height="14" rx="7"/>
+  <g transform="translate(100) scale(-1 1)">
+    <rect x="9" y="54" width="38" height="14" rx="7"/>
+    <rect x="4" y="74" width="31" height="14" rx="7"/>
+  </g>
+</svg>

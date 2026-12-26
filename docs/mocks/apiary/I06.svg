@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="rotate(0 50 50)">
+    <path d="M10 9H73L91 27H28V63L10 45Z"/>
+  </g>
+  <g transform="rotate(180 50 50)">
+    <path d="M10 9H73L91 27H28V63L10 45Z"/>
+  </g>
+  <path d="M50 34l16 16 -16 16 -16 -16Z"/>
+</svg>

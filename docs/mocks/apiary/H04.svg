@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="rotate(0 50 50)">
+    <path d="M50 50V28M35 19.34 50 28 65 19.34" fill="none" stroke="black" stroke-width="8" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M35 8V19.34L25 25.11M65 8V19.34L75 25.11" fill="none" stroke="black" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"/>
+  </g>
+  <g transform="rotate(120 50 50)">
+    <path d="M50 50V28M35 19.34 50 28 65 19.34" fill="none" stroke="black" stroke-width="8" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M35 8V19.34L25 25.11M65 8V19.34L75 25.11" fill="none" stroke="black" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"/>
+  </g>
+  <g transform="rotate(240 50 50)">
+    <path d="M50 50V28M35 19.34 50 28 65 19.34" fill="none" stroke="black" stroke-width="8" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M35 8V19.34L25 25.11M65 8V19.34L75 25.11" fill="none" stroke="black" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"/>
+  </g>
+</svg>

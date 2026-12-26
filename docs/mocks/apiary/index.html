@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Apiary — Logo studies</title>
+    <link rel="icon" href="A01.svg" />
+    <link rel="stylesheet" href="study.css" />
+    <script src="study.js" defer></script>
+  </head>
+  <body>
+    <aside>
+      <header>
+        <h1>Apiary</h1>
+      </header>
+      <div class="collections">
+        <a id="studies" href="#A">Studies</a>
+        <a id="refinements" href="#K">Refinements</a>
+      </div>
+      <nav aria-labelledby="studies">
+        <a href="#A"><span>A</span>Flight</a>
+        <a href="#B"><span>B</span>Letterforms</a>
+        <a href="#C"><span>C</span>Honeycomb</a>
+        <a href="#D"><span>D</span>Hives</a>
+        <a href="#E"><span>E</span>Pollination</a>
+        <a href="#F"><span>F</span>Colony</a>
+        <a href="#G"><span>G</span>Queen</a>
+        <a href="#H"><span>H</span>Delegation</a>
+        <a href="#I"><span>I</span>Isolation</a>
+        <a href="#J"><span>J</span>Swarm</a>
+      </nav>
+      <nav aria-labelledby="refinements" hidden>
+        <a href="#K"><span>K</span><img src="A01.svg" alt="" /> A01</a>
+        <a href="#L"><span>L</span><img src="A08.svg" alt="" /> A08</a>
+        <a href="#M"><span>M</span><img src="D01.svg" alt="" /> D01</a>
+        <a href="#N"><span>N</span><img src="D07.svg" alt="" /> D07</a>
+        <a href="#O"><span>O</span><img src="E05.svg" alt="" /> E05</a>
+      </nav>
+      <button id="motion" type="button" hidden>
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path class="play" d="M5 3 16 10 5 17Z" fill="currentColor" />
+          <path class="pause" d="M6 3V17M14 3V17" stroke-width="4" />
+        </svg>
+        <span>Play spinners</span>
+      </button>
+      <div class="view">
+        <label title="Mark size">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4" /></svg>
+          <input type="range" id="size" min="0" max="100" value="64" aria-label="Mark size" />
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" /></svg>
+        </label>
+        <button type="button" id="invert" title="Invert black and white" aria-label="Invert black and white" aria-pressed="false">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" />
+            <path d="M10 2a8 8 0 0 1 0 16Z" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
+      <footer>
+        <button id="review" type="button" aria-pressed="false">
+          <span>Shortlist</span> <output id="count">0</output>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6" /></svg>
+        </button>
+        <p id="hint">Select marks to compare them.</p>
+        <button id="copy" type="button" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="7" y="7" width="10" height="11" rx="1.5" />
+            <path d="M13 5V3a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h1" />
+          </svg>
+          <span aria-live="polite">Copy IDs</span>
+        </button>
+      </footer>
+    </aside>
+    <main aria-label="Marks"></main>
+    <template id="tile">
+      <button class="tile" type="button">
+        <span></span>
+        <img alt="" />
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3.5 3.5L15 7" /></svg>
+      </button>
+    </template>
+    <dialog aria-labelledby="manual-title">
+      <form method="dialog">
+        <h2 id="manual-title">Copy selected IDs</h2>
+        <textarea readonly aria-label="Selected IDs"></textarea>
+        <button>Done</button>
+      </form>
+    </dialog>
+  </body>
+</html>
