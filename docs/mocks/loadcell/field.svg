@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <circle cx="22" cy="22" r="8"/><circle cx="50" cy="22" r="6.5"/><circle cx="78" cy="22" r="5"/><circle cx="106" cy="22" r="4"/>
-  <circle cx="22" cy="50" r="10"/><circle cx="50" cy="50" r="8"/><circle cx="78" cy="50" r="6.5"/><circle cx="106" cy="50" r="5"/>
-  <circle cx="22" cy="78" r="11.5"/><circle cx="50" cy="78" r="10"/><circle cx="78" cy="78" r="8"/><circle cx="106" cy="78" r="6.5"/>
-  <circle cx="22" cy="106" r="12.5"/><circle cx="50" cy="106" r="11.5"/><circle cx="78" cy="106" r="10"/><circle cx="106" cy="106" r="8"/>
-</svg>

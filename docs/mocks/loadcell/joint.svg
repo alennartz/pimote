@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <path id="hook" d="M7 21h68v39H51V45H31v38h8v24H7Z"/>
-  <use href="#hook" transform="rotate(180 64 64)"/>
-</svg>

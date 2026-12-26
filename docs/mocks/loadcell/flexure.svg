@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <path id="jaw" d="M6 30a10 10 0 0 1 10-10h14v27.03A18 18 0 1 0 52.97 70h22.06A18 18 0 0 0 86 80.97V108H16A10 10 0 0 1 6 98Z"/>
-  <use href="#jaw" transform="rotate(180 64 64)"/>
-</svg>

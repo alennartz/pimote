@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <path id="curl" d="M13 66C13 17 69-14 108 27 79 15 64 33 64 49c0 30-51 44-51 17Z"/>
-  <use href="#curl" transform="rotate(180 64 64)"/>
-</svg>

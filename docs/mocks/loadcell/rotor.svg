@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <path id="vane" d="M8 58A50 50 0 0 1 58 8H120L91 37H64A27 27 0 0 0 37 64V70L8 99Z"/>
-  <use href="#vane" transform="rotate(180 64 64)"/>
-  <circle cx="64" cy="64" r="16"/>
-</svg>

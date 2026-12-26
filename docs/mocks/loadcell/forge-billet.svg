@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <path d="M8 36 64 4l56 32-56 32Z"/>
-  <path id="leg" d="M8 48 58 77v47L28 107V80L8 68Z"/>
-  <use href="#leg" transform="translate(128 0) scale(-1 1)"/>
-</svg>
