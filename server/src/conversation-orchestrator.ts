@@ -143,7 +143,23 @@ function convertNewPiEntries(sessionId: string, entries: ReadonlyArray<SessionEn
     return lastId;
   };
 
-  for (const entry of entries) {
+  let startIndex = 0;
+  if (existingByBackendId.size > 0) {
+    const firstExistingIndex = entries.findIndex((entry) => existingByBackendId.has(entry.id));
+    if (firstExistingIndex > 0) {
+      startIndex = firstExistingIndex;
+      for (let i = 0; i < startIndex; i += 1) {
+        const skipped = entries[i];
+        if (skipped.type === 'message' && skipped.message.role === 'system') {
+          seenSystem = true;
+          break;
+        }
+      }
+    }
+  }
+
+  for (let index = startIndex; index < entries.length; index += 1) {
+    const entry = entries[index];
     if (entry.type === 'message' && entry.message.role === 'system' && !seenSystem) {
       seenSystem = true;
       continue;

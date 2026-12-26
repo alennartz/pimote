@@ -50,9 +50,25 @@ _Avoid_: manager working directory
 The shared direct chat at the Manager root. Manager’s management tools belong to that chat, not to its guest appearances.
 _Avoid_: ephemeral manager session
 
-**Session**:
-One conversation tied to a workspace and a fixed harness. Multiple connected clients can observe and send commands in the same live session.
+**Conversation**:
+The durable Pimote tree of work tied to a workspace, spanning one or more harness-backed **Sessions** across restarts, compactions, and **Harness switches**. Multiple connected clients can observe and send commands in the same live conversation.
 _Avoid_: session owner
+
+**Session**:
+One backend harness context handle — a Pi `.jsonl` file, Claude UUID, or ACP session ID — backing a branch or era of a **Conversation**. Legacy wire identifiers and UI labels still use `sessionId` for the Conversation ID.
+_Avoid_: conversation (when referring to a single harness backend handle)
+
+**Runtime**:
+The ephemeral live process or connection serving the active **Session**. Closing or reaping a runtime leaves the **Conversation** and its persisted **Sessions** intact.
+_Avoid_: session (when referring to the live process)
+
+**Harness switch**:
+Switching to a model on another harness inside the same **Conversation**. Pimote compacts context into a fresh **Session** on the target harness while keeping earlier branches intact.
+_Avoid_: handoff (handoff creates a new conversation)
+
+**Handoff**:
+Prompt-driven distillation from one **Conversation** into a new linked **Conversation** without writing a file on disk.
+_Avoid_: harness switch, fork (fork replays history rather than distilling from a prompt), review handoff (that is **Done**)
 
 **Session rotation**:
 A user's open root sessions, with three queues for action: **Done**, then **Waiting**, then **Drafts**, oldest first in each. Working sessions, **Active** Team boards and parked sessions stay outside those queues.
@@ -61,7 +77,7 @@ A user's open root sessions, with three queues for action: **Done**, then **Wait
 The one session a Manager subscription or Voice Interpreter call follows in a user’s rotation. Each subscription has its own focus, independent of browser selection; locks and parking belong to the user.
 
 **Done**:
-The root agent declared its assignment complete and its run settled. This is a handoff for review, not permission to remove a checkout.
+The root agent declared its assignment complete and its run settled. This is a turn settlement for review, not permission to remove a checkout.
 
 **Park**:
 Leave a session open but out of one user's rotation until that user returns it, a deadline passes, or all selected sessions or tasks are archived.
@@ -70,14 +86,14 @@ Leave a session open but out of one user's rotation until that user returns it, 
 Keep one user on a session after sending. Explicitly unlocking releases a deferred advance only if that user's contribution reached the agent during the lock. Leaving the session clears the lock and discards any deferred advance.
 
 **Session identity**:
-The identifier Pimote uses for one conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
+The identifier Pimote uses for one **Conversation**, independent of its display name. Legacy wire fields still carry it as `sessionId`. A different conversation, such as a fork or **Handoff**, has a different identity.
 _Avoid_: session name, workspace path
 
 **External harness**:
-A separate agent runtime that owns its conversation context. Pimote uses an adapter to control it. Pi remains the built-in default.
+A separate agent runtime that owns its session context. Pimote uses an adapter to control it. Pi remains the built-in default.
 
 **External conversation ID**:
-The opaque identifier a harness issues for one conversation. The adapter uses it to reopen that conversation. Pimote does not use it as the session identity.
+The opaque identifier a harness issues for one backend **Session**. The adapter uses it to reopen that session. Pimote does not use it as the conversation's **Session identity**.
 
 **Session change history**:
 An ordered set of Git working-tree observations owned by one root session, not an attribution of edits. Its root history covers any root checkout and direct Git hub members, while managed children outside that scope get separate histories.
@@ -395,6 +411,8 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - The **manager root** is distinct from scan roots; when nested inside one, its entry is excluded from the sparse tree
 - A **manager session** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
+- A **Conversation** spans one or more harness-backed **Sessions** across restarts, compactions, and **Harness switches**; a **Runtime** is the ephemeral live process or connection serving the active **Session**
+- A **Harness switch** compacts context into a fresh **Session** inside the same **Conversation**, preserving earlier branches. A **Handoff** distills context into a new linked **Conversation** instead
 - A **session** can have multiple **session observers**, but at most one **voice call holder**
 - Each **session observer** keeps its own **replay cursor** into the session's shared event buffer
 - A **session observer** can read and post to nested **subagent boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.
@@ -415,3 +433,5 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
 - **Chip order** is the profile's saved manual order, not the web session rotation. Workspace-row indicators are qualified (repo chips, tag chips, warning chip).
 - "user" also names pi's conversation message role — resolved: the role stays in message-content contracts, the identity sense stays in connection/profile contracts; they never share a wire type.
+- `session` / `sessionId` vs. **Conversation** / **Session** / **Runtime** — resolved: in the domain model, **Conversation** is the durable Pimote tree of work, **Session** is one backend harness context handle, and **Runtime** is the live process or connection. Legacy wire contracts still use `sessionId` for the Conversation ID.
+- "handoff" was used informally for **Done** review settlement — resolved: **Handoff** unambiguously refers to cross-conversation distillation (`/handoff`); **Done** marks turn settlement for review in **Session rotation**.

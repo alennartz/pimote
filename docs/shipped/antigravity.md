@@ -1,6 +1,6 @@
 # Antigravity in Pimote
 
-Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). It uses the normal folder session picker and transcript. **Pi** remains the default. You cannot change the harness of an existing conversation. The Pimote manager can find, archive, and resume external conversations. In `pimote_start_session`, choose a registered `harnessId` to start a new external conversation. Omitting it starts Pi.
+Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). Its models appear alongside Pi in the flattened **Model** picker. **Pi** remains the default unless **Default model** is set in [Settings](settings.md). You can switch to or from Antigravity inside an existing conversation from the **Model** picker, compacting context into a fresh session while keeping earlier branches intact. The Pimote manager can find, archive, and resume external conversations. In `pimote_start_session`, choose a registered `harnessId` to start a new external conversation. Omitting it starts the configured default.
 
 ## Install the adapter from source
 
@@ -10,15 +10,15 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 
 ## Start and reopen a conversation
 
-1. Choose **New session** in a disposable code folder and select **Antigravity** as the harness.
+1. Choose **New session** in a disposable code folder and pick an **Antigravity** model in the **Model** picker.
 2. Ask `Read the Pimote workspaces guide. What is a scan root?` Check that Antigravity reads the shipped doc and answers.
 3. Give Antigravity a phrase to remember. Leave the page, reopen the same session from the folder, and ask for the phrase without sending it again. To test a cold reopen, restart Pimote before reopening the record.
 
-Use **Model** and **Thinking** between turns to select choices that Antigravity offers. The next prompt uses those choices in the same conversation. Pimote remembers choices made through the pickers. On reopen, it restores choices that Antigravity still offers and shows the settings that Antigravity confirms.
+Use **Model** and **Thinking** between turns to select choices that Antigravity offers. Picking another Antigravity model applies to the next prompt in the same session; picking a model on another harness opens the switch dialog with an editable compaction prompt. Pimote remembers choices made through the pickers. On reopen, it restores choices that Antigravity still offers and shows the settings that Antigravity confirms.
 
 If Antigravity advertises image input, attach or paste an image in the composer. Pimote shows reported context-window usage separately from the recorded token totals. The usage disclosure lists tokens, not an estimated price. When Antigravity reports usage for a turn with a final reply, that reply also shows the turn’s totals.
 
-Type `/` to find Pimote’s `/new` and commands that Antigravity advertises, such as `/compact`. Pimote starts a new session with the same harness. If the harness advertises a command with the same name, that command goes to the harness instead. Pi commands only appear in Pi sessions.
+Type `/` to find Pimote’s `/compact [focus]`, `/handoff [prompt]`, and `/new` alongside commands that Antigravity advertises. Antigravity commands display the Antigravity icon beside the command name. `/compact [focus]` runs native in-session compaction when Antigravity advertises it (falling back to a fresh session otherwise), `/handoff [prompt]` distills into a new linked conversation on any harness, and `/new` starts a new session with the same harness. Pi commands only appear in Pi sessions.
 
 Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to complete a path. Antigravity reads the selected file through its own file tool.
 

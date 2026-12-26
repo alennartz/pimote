@@ -1,6 +1,6 @@
 # Claude Agent in Pimote
 
-In the web client, choose **New session** in a trusted workspace and select **Claude Agent**. Pi remains the default. You can’t switch harnesses in an existing session.
+In the web client, choose **New session** in a trusted workspace and pick a Claude model from the flattened **Model** picker, or set one as **Default model** in [Settings](settings.md). Pi remains the default when unset. You can switch to or from Claude mid-conversation from the **Model** picker; Pimote compacts context into a fresh session on the target harness while keeping earlier branches intact.
 
 By default, Claude Agent uses Claude Code as configured for the OS account running Pimote, not the person using the browser. That account’s authentication determines access, usage limits and billing. Pimote doesn’t sign you in to Claude Code. Pi’s `/login` doesn’t apply. Never paste credentials into chat or Settings.
 
@@ -9,8 +9,8 @@ If the choice is missing, the server operator can run `make install-claude` from
 ## Working in a session
 
 - Send text, attach images or use `@` to reference workspace files. The adapter reads the workspace’s top-level `AGENTS.md` on open. Use **With next message** to stage context, send a message while a turn is running to **Steer** it between tool calls, choose **Follow up** to queue a prompt for after the turn, and use **Stop** to interrupt.
-- Between turns, **Model** and **Thinking** show the model and effort choices the CLI can confirm. Effort isn’t available on every model. Expand **Thought process** to read thinking summaries that Claude publishes. Context occupancy, token counts and cumulative estimated cost come from the SDK when available, not an invoice.
-- Type `/` to see available commands, including user-invocable skills and non-terminal built-ins offered by the CLI. Pimote’s `/new` starts a separate session. An unrecognized slash-prefixed message can go to the model as ordinary text.
+- Between turns, **Model** lists models across all available harnesses, and **Thinking** shows the effort choices the CLI can confirm. Picking another Claude model switches in place; picking a model on another harness opens the harness-switch dialog with an editable compaction prompt. Effort isn’t available on every model. Expand **Thought process** to read thinking summaries that Claude publishes. Context occupancy, token counts and cumulative estimated cost come from the SDK when available, not an invoice.
+- Type `/` to see available commands, including user-invocable skills and non-terminal built-ins offered by the CLI. Claude-provided commands display the Claude icon beside the command name. `/compact [focus]` runs native in-session compaction, `/handoff [prompt]` distills the conversation into a new linked conversation on any harness, and `/new` starts a separate session. An unrecognized slash-prefixed message can go to the model as ordinary text.
 - Use **Fork from this message** on any assistant reply while idle to branch from that point in the same workspace. Deleting or renaming a session in Pimote syncs with Claude’s local store. Pi extensions, subagent views, and voice calls aren’t supported.
 
 Claude can exchange messages with other root sessions using `pimote_send_message` and the full session ID. During a turn, an incoming message steers the active turn.

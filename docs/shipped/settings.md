@@ -3,7 +3,7 @@
 Open **Settings** and choose a page. On a phone, use Back or tap **‹ Settings** to return to the list. Use Back again or tap **Done** to close it. On desktop, use the sidebar.
 
 - **User** changes your profile and session preferences. Preview [themes](themes.md) under **User → Appearance**.
-- **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
+- **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Set **Sessions → Default model** (`defaultModel` in `config.json`) to pick the default harness and model for new conversations across Pi and installed external harnesses. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
 - **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.
 - **Browser diagnostics** shows the last error the web app caught while loading or rendering a page. If you see **500 Internal Error**, go Back, then open this page to copy the error report. Reports stay in this browser unless you share them. Review the details before sharing, or choose **Clear report** to remove it.
 
@@ -33,25 +33,26 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 }
 ```
 
-| Field                                                 | Type                            | Default                          | Effect                                                                                                                           |
-| ----------------------------------------------------- | ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `roots`                                               | string[]                        | required                         | Scan roots for workspace discovery.                                                                                              |
-| `managerRoot`                                         | string                          | `$XDG_STATE_HOME/pimote/manager` | Working directory of the manager session. A leading `~` expands.                                                                 |
-| `port`                                                | number                          | `3000`                           | HTTP listen port.                                                                                                                |
-| `appName`                                             | string                          | `Pimote`                         | Display name for the browser tab, installed PWA and [shared origins](federation.md#server-names-and-local-aliases).              |
-| `defaultTheme`                                        | string                          | `pimote/dark`                    | Theme used by profiles that do not save an override. Applies after a native config save.                                         |
-| `idleTimeout`                                         | number                          | `1800000`                        | Milliseconds before the reaper closes an idle session.                                                                           |
-| `bufferSize`                                          | number                          | `1000`                           | Events retained per session replay buffer.                                                                                       |
-| `defaultInterpreterModel`                             | string or `{provider, modelId}` | automatic                        | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the session model to pi.        |
-| `sessionDoneCriteria`                                 | nonempty string                 | see criteria above               | Replaces the session completion criteria in the root agent’s system prompt. Does not bypass archive checks.                      |
-| `recapModel`                                          | string or `{provider, modelId}` | current session model            | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the session model. |
-| `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                      |
-| `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
-| `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
-| `agents`                                              | object                          | none                             | Persistent Agent providers, embeddings, extensions, skills, MCP and trust.                                                       |
-| `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                    |
-| `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
-| `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
+| Field                                                 | Type                              | Default                          | Effect                                                                                                                           |
+| ----------------------------------------------------- | --------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `roots`                                               | string[]                          | required                         | Scan roots for workspace discovery.                                                                                              |
+| `managerRoot`                                         | string                            | `$XDG_STATE_HOME/pimote/manager` | Working directory of the manager session. A leading `~` expands.                                                                 |
+| `port`                                                | number                            | `3000`                           | HTTP listen port.                                                                                                                |
+| `appName`                                             | string                            | `Pimote`                         | Display name for the browser tab, installed PWA and [shared origins](federation.md#server-names-and-local-aliases).              |
+| `defaultTheme`                                        | string                            | `pimote/dark`                    | Theme used by profiles that do not save an override. Applies after a native config save.                                         |
+| `defaultModel`                                        | `{harnessId, modelId, provider?}` | automatic                        | Default harness and model for new conversations.                                                                                 |
+| `idleTimeout`                                         | number                            | `1800000`                        | Milliseconds before the reaper closes an idle session.                                                                           |
+| `bufferSize`                                          | number                            | `1000`                           | Events retained per session replay buffer.                                                                                       |
+| `defaultInterpreterModel`                             | string or `{provider, modelId}`   | automatic                        | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the session model to pi.        |
+| `sessionDoneCriteria`                                 | nonempty string                   | see criteria above               | Replaces the session completion criteria in the root agent’s system prompt. Does not bypass archive checks.                      |
+| `recapModel`                                          | string or `{provider, modelId}`   | current session model            | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the session model. |
+| `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                            | none                             | Voice signalling and interpreter endpoints.                                                                                      |
+| `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                            | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
+| `settingsFiles`                                       | string[]                          | none                             | Extra files in the global Settings catalog.                                                                                      |
+| `personaExtensions`                                   | string[]                          | none                             | Extra Pi extensions for persona and team sessions.                                                                               |
+| `updateCheck`                                         | boolean                           | `true`                           | Check npm for newer releases.                                                                                                    |
+| `vapidPublicKey`, `vapidPrivateKey`                   | string                            | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
+| `vapidEmail`                                          | string                            | `pimote@localhost`               | Web push contact email.                                                                                                          |
 
 To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
 
@@ -64,6 +65,7 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - the JSON does not parse, or is not an object;
 - `roots` is not a non-empty array of strings;
 - `managerRoot` is set and is not a non-empty string;
+- `defaultModel` is set and is not an object with non-empty `harnessId` and `modelId` strings, or has a non-string or blank `provider`;
 - `sessionDoneCriteria` is set and is not a string with non-whitespace text;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
 - `settingsFiles` is not an array of strings.
@@ -79,6 +81,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `sessionDoneCriteria`                             | When Pimote creates a session runtime.                                                                         |
 | `recapModel`                                      | On the next recap request, including in open sessions.                                                         |
 | `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
+| `defaultModel`                                    | At once; applies to newly created conversations.                                                               |
 | `appName`                                         | At once for federation; on the next HTML shell or manifest request for the web app.                            |
 | `roots`                                           | At once; workspace discovery re-walks and broadcasts changes. Open sessions stay open.                         |
 | `idleTimeout`                                     | At the next reaper check.                                                                                      |

@@ -53,6 +53,20 @@ data class UserSummary(
 )
 
 @Serializable
+data class HarnessModelInfo(
+    val provider: String,
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+data class HandoffOrigin(
+    val sessionId: String,
+    val entryId: String? = null,
+    val title: String? = null,
+)
+
+@Serializable
 data class SessionInfo(
     val id: String,
     val name: String? = null,
@@ -66,6 +80,7 @@ data class SessionInfo(
     val harnessId: String? = null,
     val harnessLabel: String? = null,
     val features: List<String>? = null,
+    val handedOffFrom: HandoffOrigin? = null,
 )
 
 @Serializable
@@ -74,6 +89,8 @@ data class SessionHarnessDescriptor(
     val label: String,
     val default: Boolean? = null,
     val features: List<String>? = null,
+    val icon: String? = null,
+    val models: List<HarnessModelInfo>? = null,
 )
 
 // Commands (client → server)
@@ -143,8 +160,42 @@ data class ListSessionsCommand(
 data class OpenSessionCommand(
     override val id: String,
     val workspacePath: String,
+    val provider: String? = null,
+    val modelId: String? = null,
     override val type: String = "open_session",
 ) : PimoteCommand
+
+/**
+ * Mirrors `SwitchHarnessCommand` and `HandoffCommand` from `shared/src/protocol.ts`.
+ * Kept outside `sealed interface PimoteCommand` until the Android `WsClient` dispatches them,
+ * preserving exhaustive `when` matching in `WsClient.encodeCommand`.
+ */
+@Serializable
+@SerialName("switch_harness")
+data class SwitchHarnessCommand(
+    val id: String,
+    val sessionId: String,
+    val harnessId: String,
+    val modelId: String? = null,
+    val provider: String? = null,
+    val compactionPrompt: String? = null,
+    val type: String = "switch_harness",
+)
+
+@Serializable
+@SerialName("handoff")
+data class HandoffCommand(
+    val id: String,
+    val sessionId: String,
+    val prompt: String,
+    val harnessId: String? = null,
+    val modelId: String? = null,
+    val provider: String? = null,
+    val workspacePath: String? = null,
+    val fromEntryId: String? = null,
+    val openInComposer: Boolean? = null,
+    val type: String = "handoff",
+)
 
 @Serializable
 @SerialName("open_voice_interpreter")

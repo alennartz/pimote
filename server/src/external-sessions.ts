@@ -141,6 +141,7 @@ interface ExternalOpenOptions {
   seedContext?: string;
   handedOffFrom?: HandoffOrigin;
   reuseExternalId?: boolean;
+  persistRecord?: boolean;
 }
 
 interface ExternalSessionsOptions {
@@ -484,7 +485,7 @@ class LiveExternalSlot implements ExternalSlot {
       };
       await this.save(record);
       this.record = record;
-    } else if (externalId === undefined) {
+    } else if (externalId === undefined || openOptions?.persistRecord) {
       const currentModel = this.currentModel();
       const messages = this.record.messages.map((message, index, array) => {
         if (index === array.length - 1 && message.role === 'compactionSummary' && message.harnessSwitch && !message.harnessSwitch.toModel && currentModel) {
@@ -2100,6 +2101,7 @@ export class ExternalSessions {
           modelId: options?.modelId,
           seedContext: options?.seedContext,
           reuseExternalId,
+          persistRecord: true,
         });
       },
       record.workspacePath,

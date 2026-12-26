@@ -69,7 +69,7 @@ import { createSessionMessageExtension, SessionDelivery } from './session-messag
 import { quoteContext } from './quote-context.js';
 import { createRemoteManagerExtension } from './manager/ask-manager.js';
 import type { Topology } from './federation/topology.js';
-import { createSessionResumeExtension } from './session-resume.js';
+import { createSessionResumeExtension, SESSION_IDLE_MARKER } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { createManagerDiscoveryExtension, loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
@@ -1275,6 +1275,7 @@ export class PimoteSessionManager {
             0,
             options.seedCompactionHarnessSwitch ? { harnessSwitch: options.seedCompactionHarnessSwitch } : undefined,
           );
+          piSessionManager.appendCustomEntry(SESSION_IDLE_MARKER, { at: new Date().toISOString() });
         }
         const id = await this.openSessionRuntime(workspacePath, piSessionManager);
         if (options.modelId) {

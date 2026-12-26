@@ -35,6 +35,64 @@ class ProtocolJsonTest {
     }
 
     @Test
+    fun `OpenSessionCommand encodes optional provider and modelId`() {
+        val cmd = OpenSessionCommand(
+            id = "cmd-2",
+            workspacePath = "/work/repo",
+            provider = "anthropic",
+            modelId = "claude-sonnet-4-6",
+        )
+        val encoded = json.encodeToString(OpenSessionCommand.serializer(), cmd)
+        val decoded = json.decodeFromString(OpenSessionCommand.serializer(), encoded)
+        assertEquals(cmd, decoded)
+        val tree = json.encodeToJsonElement(OpenSessionCommand.serializer(), cmd).jsonObject
+        assertEquals("anthropic", tree["provider"]!!.jsonPrimitive.content)
+        assertEquals("claude-sonnet-4-6", tree["modelId"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `SwitchHarnessCommand round-trips with optional fields`() {
+        val cmd = SwitchHarnessCommand(
+            id = "sw-1",
+            sessionId = "conv-1",
+            harnessId = "claude",
+            provider = "anthropic",
+            modelId = "claude-opus-4-6",
+            compactionPrompt = "Keep test results",
+        )
+        val encoded = json.encodeToString(SwitchHarnessCommand.serializer(), cmd)
+        val decoded = json.decodeFromString(SwitchHarnessCommand.serializer(), encoded)
+        assertEquals(cmd, decoded)
+        val tree = json.encodeToJsonElement(SwitchHarnessCommand.serializer(), cmd).jsonObject
+        assertEquals("switch_harness", tree["type"]!!.jsonPrimitive.content)
+        assertEquals("conv-1", tree["sessionId"]!!.jsonPrimitive.content)
+        assertEquals("claude", tree["harnessId"]!!.jsonPrimitive.content)
+        assertEquals("Keep test results", tree["compactionPrompt"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `HandoffCommand round-trips with optional fields`() {
+        val cmd = HandoffCommand(
+            id = "ho-1",
+            sessionId = "conv-1",
+            prompt = "Implement the REST endpoint",
+            harnessId = "pi",
+            provider = "anthropic",
+            modelId = "claude-sonnet-4-6",
+            workspacePath = "/work/api",
+            fromEntryId = "entry-9",
+            openInComposer = true,
+        )
+        val encoded = json.encodeToString(HandoffCommand.serializer(), cmd)
+        val decoded = json.decodeFromString(HandoffCommand.serializer(), encoded)
+        assertEquals(cmd, decoded)
+        val tree = json.encodeToJsonElement(HandoffCommand.serializer(), cmd).jsonObject
+        assertEquals("handoff", tree["type"]!!.jsonPrimitive.content)
+        assertEquals("Implement the REST endpoint", tree["prompt"]!!.jsonPrimitive.content)
+        assertEquals(true, tree["openInComposer"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
     fun `ListSessionsCommand encodes includeArchived when set`() {
         val cmd = ListSessionsCommand(id = "x", workspacePath = "/p", includeArchived = false)
         val tree = json.encodeToJsonElement(ListSessionsCommand.serializer(), cmd).jsonObject
@@ -260,6 +318,19 @@ class ProtocolJsonTest {
             {"id":"voice","created":"","modified":"","messageCount":0,"features":["voice"]}]}"""
         val sessions = json.decodeFromString(ListSessionsResponseData.serializer(), raw).sessions
         assertEquals(listOf(null, emptyList<String>(), listOf("voice")), sessions.map { it.features })
+        assertEquals(listOf(null, null, null), sessions.map { it.handedOffFrom })
+    }
+
+    @Test
+    fun `SessionInfo decodes optional handedOffFrom origin`() {
+        val raw = """{"sessions":[
+            {"id":"s2","created":"2026-01-01T00:00:00Z","modified":"2026-01-01T00:00:00Z","messageCount":2,
+             "handedOffFrom":{"sessionId":"s1","entryId":"e4","title":"Initial design"}},
+            {"id":"s3","created":"2026-01-01T00:00:00Z","modified":"2026-01-01T00:00:00Z","messageCount":1,
+             "handedOffFrom":{"sessionId":"s2"}}]}""".replace("\n", " ")
+        val sessions = json.decodeFromString(ListSessionsResponseData.serializer(), raw).sessions
+        assertEquals(HandoffOrigin(sessionId = "s1", entryId = "e4", title = "Initial design"), sessions[0].handedOffFrom)
+        assertEquals(HandoffOrigin(sessionId = "s2", entryId = null, title = null), sessions[1].handedOffFrom)
     }
 
     @Test
@@ -342,6 +413,32 @@ class ProtocolJsonTest {
             {"id":"text-harness","label":"Text harness","features":["cancel"]}]}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw) as ServerCapabilitiesEvent
         assertEquals(listOf("voice"), ev.harnesses?.single { it.default == true }?.features)
+        assertEquals(null, ev.harnesses?.first()?.icon)
+        assertEquals(null, ev.harnesses?.first()?.models)
+    }
+
+    @Test
+    fun `decodes harness descriptors with icon and models`() {
+        val raw = """{"type":"server_capabilities","voice":true,
+            "harnesses":[
+              {"id":"pi","label":"Pi","icon":"pi","default":true,"features":["voice"],
+               "models":[{"provider":"anthropic","id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6"}]},
+              {"id":"claude","label":"Claude Agent","icon":"<svg/>","features":["manualCompaction"],
+               "models":[{"provider":"anthropic","id":"claude-opus-4-6","name":"Claude Opus 4.6"}]}
+            ]}""".replace("\n", " ")
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as ServerCapabilitiesEvent
+        val harnesses = ev.harnesses!!
+        assertEquals(2, harnesses.size)
+        assertEquals("pi", harnesses[0].icon)
+        assertEquals(
+            listOf(HarnessModelInfo(provider = "anthropic", id = "claude-sonnet-4-6", name = "Claude Sonnet 4.6")),
+            harnesses[0].models,
+        )
+        assertEquals("<svg/>", harnesses[1].icon)
+        assertEquals(
+            listOf(HarnessModelInfo(provider = "anthropic", id = "claude-opus-4-6", name = "Claude Opus 4.6")),
+            harnesses[1].models,
+        )
     }
 
     @Test
