@@ -1,4 +1,3 @@
-import { contentText } from '@earendil-works/pi-ai';
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { QuestionVote, RotationEvent, SessionMessageDetails } from '../../shared/dist/index.js';
@@ -9,7 +8,7 @@ import { compareRotationRows } from './rotation.js';
 import type { Rotation } from './rotation.js';
 import type { RotationFacts } from './rotation-facts.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import { projectChatEntries } from './session-chat-posts.js';
+import { piConversationMessages, recentConversationMessages } from './conversation-history.js';
 import { createRecapAccess } from './session-recap.js';
 import type { SessionRecords } from './session-records.js';
 import { readTaskTranscript } from './task-runtime.js';
@@ -59,45 +58,6 @@ export function previewQueueRow(row: QueueRow) {
     truncated: !!(message && message.truncated) || omitQuestions,
   };
   return omitQuestions ? { ...preview, questions: [] } : preview;
-}
-
-interface ConversationMessage {
-  role: 'user' | 'assistant';
-  text: string;
-}
-
-function* liveMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
-  const branch = slot.session.sessionManager.getBranch();
-  const entries = projectChatEntries(branch, branch);
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
-    if (entry.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
-      continue;
-    }
-    const text = contentText(entry.message.content);
-    if (text) {
-      yield { role: entry.message.role, text };
-    }
-  }
-}
-
-function recentMessages(newestFirst: Iterable<ConversationMessage>, limit: number) {
-  const messages: Array<ConversationMessage> = [];
-  let remaining = 16 * 1024;
-  for (const { role, text } of newestFirst) {
-    if (messages.length >= limit || !remaining) {
-      return { messages, truncated: true };
-    }
-    const preview = truncateTail(text, { maxBytes: remaining, maxLines: remaining });
-    if (preview.content) {
-      messages.unshift({ role, text: preview.content });
-    }
-    if (preview.truncated) {
-      return { messages, truncated: true };
-    }
-    remaining -= preview.outputBytes;
-  }
-  return { messages, truncated: false };
 }
 
 /** A subscription belongs to a live root incarnation, not a saved session address. */
@@ -477,7 +437,7 @@ export class RotationSubscriptions {
       if (slot.workspacePath !== workspacePath || !this.sessions.messageRecipient(id)) {
         throw new Error('This session is unavailable.');
       }
-      return { sessionId, ...recentMessages(liveMessagesNewestFirst(slot), limit) };
+      return { sessionId, ...recentConversationMessages(piConversationMessages(slot.session.sessionManager.getBranch(), 'newestFirst'), limit) };
     }
     const file = await this.records.resolveSessionPath(workspacePath, id);
     signal?.throwIfAborted();
@@ -489,7 +449,7 @@ export class RotationSubscriptions {
     if (this.target(subscription, target).workspacePath !== workspacePath) {
       throw new Error('The queue changed while reading this session.');
     }
-    return { sessionId, ...recentMessages(rows.reverse(), limit) };
+    return { sessionId, ...recentConversationMessages(rows.reverse(), limit) };
   }
 
   async answer(root: Root, username: string, target: string, requestId: string, vote: QuestionVote) {

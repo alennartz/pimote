@@ -960,11 +960,11 @@ describe('main — manager toolset port wiring', () => {
     mocks.sessionManagerCreate.mock.calls[0][2].askManagerFactory?.({ registerTool: (tool: FakeToolDef) => tools.push(tool), on() {} });
     const ask = toolNamed(tools, 'pimote_ask_manager');
     expect(ask).toMatchObject({ exposure: 'deferred' });
-    await expect(ask.execute('blank', { message: '  ' })).rejects.toThrow(/blank/);
+    const ctx = { cwd: '/workspace/alpha', sessionManager: { getSessionId: () => 'origin-1', getSessionName: () => 'Release planning' } };
+    await expect(ask.execute('blank', { message: '  ' }, undefined, undefined, ctx)).rejects.toThrow(/blank/);
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
 
-    const sessionManager = { getSessionId: () => 'origin-1', getSessionName: () => 'Release planning' };
-    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, { sessionManager });
+    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, ctx);
     expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
     expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
     expect(result.structuredContent).toEqual({ sessionId: publicId('manager-1'), url: `/sessions/${publicId('manager-1')}` });

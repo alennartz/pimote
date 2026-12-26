@@ -1,13 +1,12 @@
 import type { ExtensionFactory, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { oneOf, opt, str } from '@earendil-works/pi-schema';
-import type { Card } from '../../../shared/dist/index.js';
+import { createStaticHostSession } from './session.js';
+import type { StaticHostSession } from './session.js';
 import { jsonToolResult } from '../tool-result.js';
 import { toolObject } from '../tool-parameters.js';
 import type { StaticHostRegistry } from './registry.js';
 import type { StaticHostStore } from './store.js';
-import { executeRegisterTool, executeRemoveTool, resolveSlugCollision, withStaticHostMutation, RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
-import type { ToolDeps } from './tools.js';
-import type { StaticHostStoreEntry } from './store.js';
+import { RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
 import {
   STATIC_HOST_TOOL_DESCRIPTION,
   STATIC_HOST_TOOL_GUIDELINES,
@@ -33,67 +32,30 @@ export interface CreateStaticHostExtensionOptions {
   prepareFolder?: (folder: string) => Promise<string>;
 }
 
-function emitNavigate(pi: ExtensionAPI, url: string): void {
-  pi.events.emit('pimote:navigate', { url });
-}
-
-/**
- * Build the pi `ExtensionFactory` for the static-host extension.
- *
- * The returned factory is threaded into every pi session via
- * `resourceLoaderOptions.extensionFactories`. It captures `registry` and
- * `store` by closure and resolves the per-session `sessionId` lazily through
- * the `ctx.sessionManager.getSessionId()` available on event handlers (the pi
- * `ExtensionFactory` itself receives only `ExtensionAPI`, not the sessionId).
- *
- * Lifecycle for one session S:
- *   - First handler invocation (`session_start`): reads
- *     `${storeDir}/${S}.json` if present, replays each entry into the registry,
- *     emits a panel snapshot.
- *   - Tools (`pimote_static_host`, `pimote_static_host_remove`): update the
- *     in-memory list, atomically rewrite the file, update the registry,
- *     re-emit the panel snapshot.
- *   - `session_shutdown` => `registry.unregisterAllForSession(S)`. The file
- *     stays on disk for the next session load.
- */
+/** Build the Pi extension adapter for session-scoped static reports. */
 export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions): ExtensionFactory {
   const { registry, store } = opts;
 
-  function buildCardsFor(sessionId: string): Array<Card> {
-    return registry.listForSession(sessionId).map((entry) => {
-      const id = `static-host:${entry.slug}`;
-      const header: Card['header'] = { title: entry.cardMetadata.title };
-      if (entry.cardMetadata.tag !== undefined) {
-        header.tag = entry.cardMetadata.tag;
-      }
-      const card: Card = {
-        id,
-        header,
-        href: `/s/${entry.slug}/`,
-      };
-      if (entry.cardMetadata.color !== undefined) {
-        card.color = entry.cardMetadata.color;
-      }
-      return card;
-    });
-  }
-
-  function emitPanelCards(pi: ExtensionAPI, sessionId: string): void {
-    const cards = buildCardsFor(sessionId);
-    pi.events.emit('pimote:panels', { type: 'cards', namespace: 'static-host', cards });
-  }
-
-  function toolDeps(pi: ExtensionAPI, sessionId: string): ToolDeps {
-    return {
-      registry,
-      store,
-      sessionId,
-      emitPanelCards: () => emitPanelCards(pi, sessionId),
-      emitNavigate: (url) => emitNavigate(pi, url),
-    };
-  }
-
   return (pi: ExtensionAPI) => {
+    const sessions = new Map<string, StaticHostSession>();
+
+    function staticHostSession(ctx: ExtensionContext): StaticHostSession {
+      const sessionId = ctx.sessionManager.getSessionId();
+      const existing = sessions.get(sessionId);
+      if (existing) {
+        return existing;
+      }
+      const session = createStaticHostSession({
+        registry,
+        store,
+        sessionId,
+        emitCards: (cards) => pi.events.emit('pimote:panels', { type: 'cards', namespace: 'static-host', cards }),
+        emitNavigate: (url) => pi.events.emit('pimote:navigate', { url }),
+      });
+      sessions.set(sessionId, session);
+      return session;
+    }
+
     pi.registerTool({
       name: 'pimote_static_host',
       label: 'Host static bundle',
@@ -116,9 +78,9 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
       }),
       outputSchema: RegisterToolOutputSchema,
       execute: async (_callId, input, _abort, _meta, ctx) => {
-        const sessionId = ctx.sessionManager.getSessionId();
+        const session = staticHostSession(ctx);
         const folder = opts.prepareFolder ? await opts.prepareFolder(input.folder) : input.folder;
-        return jsonToolResult(await executeRegisterTool({ ...input, folder }, toolDeps(pi, sessionId)));
+        return jsonToolResult(await session.register({ ...input, folder }));
       },
     });
 
@@ -135,68 +97,20 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
       annotations: { destructiveHint: true },
       outputSchema: RemoveToolOutputSchema,
       execute: async (_callId, input, _abort, _meta, ctx) => {
-        const sessionId = ctx.sessionManager.getSessionId();
-        return jsonToolResult(await executeRemoveTool(input, toolDeps(pi, sessionId)));
+        return jsonToolResult(await staticHostSession(ctx).remove(input));
       },
     });
 
     pi.on('session_start', async (_ev: unknown, ctx: ExtensionContext) => {
-      const sessionId = ctx.sessionManager.getSessionId();
-      await withStaticHostMutation(registry, async () => {
-        const file = await store.read(sessionId);
-        if (!file) {
-          return;
-        }
-        // Replay persisted entries, re-suffixing any slug already taken by a
-        // different folder. An already-active folder is reused when this session
-        // already owns it, and dropped when another session owns it. This keeps
-        // old duplicate entries from creating another live copy.
-        const replayed: Array<StaticHostStoreEntry> = [];
-        let mutated = false;
-        for (const entry of file.entries) {
-          const activeFolder = registry.findByFolderPath(entry.folderPath);
-          if (activeFolder) {
-            if (activeFolder.sessionId === sessionId && !replayed.some((replayedEntry) => replayedEntry.slug === activeFolder.slug)) {
-              replayed.push(activeFolder.slug === entry.slug ? entry : { ...entry, slug: activeFolder.slug });
-              if (activeFolder.slug !== entry.slug) {
-                mutated = true;
-              }
-            } else {
-              mutated = true;
-            }
-            continue;
-          }
-
-          let slug = entry.slug;
-          if (registry.has(slug)) {
-            slug = resolveSlugCollision(slug, registry);
-            mutated = true;
-          }
-          try {
-            registry.register({ slug, folderPath: entry.folderPath, sessionId, cardMetadata: entry.cardMetadata });
-            replayed.push(slug === entry.slug ? entry : { ...entry, slug });
-          } catch (error) {
-            // Couldn't register even after re-suffixing — drop it from the file so
-            // it doesn't linger as a phantom on the next write.
-            mutated = true;
-            console.warn(`[static-host] session_start: dropping unregisterable entry ${entry.slug} for session ${sessionId}`, error);
-          }
-        }
-        // Persist the reconciled list only if something changed, so the common
-        // conflict-free replay performs no write.
-        if (mutated) {
-          await store.write(sessionId, { version: 1, entries: replayed });
-        }
-        emitPanelCards(pi, sessionId);
-      });
+      await staticHostSession(ctx).activate();
     });
 
     pi.on('session_shutdown', async (_ev: unknown, ctx: ExtensionContext) => {
       const sessionId = ctx.sessionManager.getSessionId();
+      const session = sessions.get(sessionId);
+      sessions.delete(sessionId);
       if (!opts.retainOnShutdown) {
-        await withStaticHostMutation(registry, async () => {
-          registry.unregisterAllForSession(sessionId);
-        });
+        await session?.deactivate();
       }
     });
   };

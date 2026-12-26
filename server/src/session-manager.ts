@@ -28,7 +28,8 @@ import type {
 import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
-import { attachmentPreview } from '../../shared/dist/index.js';
+import { firstPrompt } from './conversation-history.js';
+import { notifyDownloadOffer } from './file-download/notification.js';
 import { createSessionDoneExtension, createTaskGoalExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
 import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
@@ -660,30 +661,8 @@ export async function routeSlotDownloadUpdate(update: DownloadUpdateEvent, optio
   options.retainDownloads?.(update.sessionId, new Set(update.downloads.map((download) => download.id)));
   options.send(update);
 
-  if (update.cause !== 'offered') {
-    return;
-  }
-  const offered = update.downloads.find((download) => download.id === update.offeredDownloadId);
-  if (!offered) {
-    return;
-  }
-
-  const workspaceName = options.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unknown';
-  try {
-    await options.notify({
-      workspaceName,
-      workspacePath: options.workspacePath,
-      sessionId: options.sessionId,
-      sessionName: options.sessionName,
-      reason: 'download',
-      download: {
-        downloadId: offered.id,
-        filename: offered.filename,
-        sizeBytes: offered.sizeBytes,
-      },
-    });
-  } catch (error) {
-    console.error('[SessionManager] Download push notification error:', error);
+  if (update.cause === 'offered') {
+    await notifyDownloadOffer(update, options.workspacePath, options.sessionName, (payload) => options.notify(payload));
   }
 }
 
@@ -1841,7 +1820,7 @@ export class PimoteSessionManager {
   private notifyIdle(sessionId: string, slot: ManagedSlot): void {
     const workspacePath = slot.workspacePath;
     const workspaceName = workspacePath.split('/').pop() ?? 'Unknown';
-    const firstMessage = this.extractFirstMessage(slot);
+    const firstMessage = firstPrompt(slot.session)?.slice(0, 100);
     const lastAgentMessage = this.extractLastAgentMessage(slot);
     this.pushNotificationService
       .notify({
@@ -1869,28 +1848,6 @@ export class PimoteSessionManager {
         .join('');
       if (text) {
         return text.slice(0, 200);
-      }
-      break;
-    }
-    return undefined;
-  }
-
-  private extractFirstMessage(slot: ManagedSlot): string | undefined {
-    const messages = slot.session.messages ?? [];
-    for (const msg of messages) {
-      if (msg.role !== 'user') {
-        continue;
-      }
-      const { content } = msg;
-      if (typeof content === 'string') {
-        return attachmentPreview(content).slice(0, 100);
-      }
-      if (Array.isArray(content)) {
-        for (const c of content) {
-          if (c.type === 'text') {
-            return attachmentPreview(c.text).slice(0, 100);
-          }
-        }
       }
       break;
     }

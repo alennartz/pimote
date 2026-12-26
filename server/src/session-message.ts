@@ -3,6 +3,7 @@ import { obj, oneOf, str } from '@earendil-works/pi-schema';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import type { QueuePeers } from './federation/queue-link.js';
 import type { Dispatch, Reply } from './federation/wire.js';
+import type { SessionMessageDetails } from '../../shared/dist/index.js';
 import { matchesSessionFile } from './session-file.js';
 import type { PimoteSessionManager } from './session-manager.js';
 import type { SessionSurface } from './session-surface.js';
@@ -19,6 +20,11 @@ Your normal responses are visible to the user, not the sending agent. To reply t
 
 type Root = ExtensionContext['sessionManager'];
 type MessageScope = 'server' | 'queue';
+
+export function piSessionSender(root: Root, workspacePath: string): SessionMessageDetails {
+  return { sessionId: root.getSessionId(), sessionName: root.getSessionName(), workspacePath };
+}
+
 interface SavedRecipients {
   find(id: string): Promise<SessionRecordLocation | undefined>;
   isArchived(path: string): boolean;
@@ -51,8 +57,7 @@ export class SessionDelivery {
   }
 
   /** Private calls can exchange messages with the caller's open roots without becoming public slots. */
-  connectPrivateRoot(root: Root, recipient: Pick<SessionSurface, 'receiveSessionMessage'>, includes: (id: string) => boolean, peers?: QueuePeers) {
-    const id = root.getSessionId();
+  connectPrivateRoot(id: string, recipient: Pick<SessionSurface, 'receiveSessionMessage'>, includes: (id: string) => boolean, peers?: QueuePeers) {
     const controller = new AbortController();
     this.privateRecipients.set(id, { recipient, includes, peers, signal: controller.signal });
     return () => {
@@ -61,12 +66,17 @@ export class SessionDelivery {
     };
   }
 
-  private sender(root: Root, workspacePath: string) {
-    return { sessionId: qualifyId(this.serverId, root.getSessionId()), sessionName: root.getSessionName(), workspacePath };
+  private sender({ sessionId, sessionName, workspacePath }: SessionMessageDetails): SessionMessageDetails {
+    const id = localSessionId(this.serverId, sessionId);
+    return { sessionId: qualifyId(this.serverId, id), sessionName, workspacePath };
   }
 
-  async send(root: Root, workspacePath: string, target: string, message: string, scope: MessageScope = 'server') {
-    const sender = this.sender(root, workspacePath);
+  async sendFrom(local: SessionMessageDetails, recipient: string, message: string, scope: MessageScope = 'server') {
+    const sender = this.sender(local);
+    const target = recipient.trim();
+    if (!message.trim() || !target) {
+      throw new Error('Session ID and message cannot be blank.');
+    }
     const origin = originOf(target) || this.serverId;
     const sessionId = qualifyId(origin, localSessionId(origin, target));
     if (sessionId === sender.sessionId) {
@@ -77,7 +87,7 @@ export class SessionDelivery {
     if (scope === 'server') {
       data = await this.dispatch(origin, request);
     } else {
-      const call = this.privateRecipients.get(root.getSessionId());
+      const call = this.privateRecipients.get(localSessionId(this.serverId, sender.sessionId));
       if (!call) {
         throw new Error('No active interpreter call.');
       }
@@ -95,8 +105,12 @@ export class SessionDelivery {
     return { sessionId, outcome: data.outcome };
   }
 
-  async ask(root: Root, workspacePath: string, message: string, origin = this.serverId) {
-    const data = await this.dispatch(origin, { type: 'askManager', sender: this.sender(root, workspacePath), message });
+  async askFrom(local: SessionMessageDetails, message: string, origin = this.serverId) {
+    const request = message.trim();
+    if (!request) {
+      throw new Error('Manager message cannot be blank.');
+    }
+    const data = await this.dispatch(origin, { type: 'askManager', sender: this.sender(local), message: request });
     if (!data || typeof data !== 'object' || !('sessionId' in data) || typeof data.sessionId !== 'string' || originOf(data.sessionId) !== origin) {
       throw new Error('Missing Manager session acknowledgement');
     }
@@ -195,11 +209,7 @@ export function createSessionMessageExtension(root: Root, workspacePath: string,
         if (ctx.sessionManager !== root) {
           throw new Error('Only root sessions can send messages.');
         }
-        const sessionId = params.sessionId.trim();
-        if (!params.message.trim() || !sessionId) {
-          throw new Error('Session ID and message cannot be blank.');
-        }
-        return jsonToolResult(await delivery.send(root, workspacePath, sessionId, params.message, scope));
+        return jsonToolResult(await delivery.sendFrom(piSessionSender(root, workspacePath), params.sessionId, params.message, scope));
       },
     });
   };

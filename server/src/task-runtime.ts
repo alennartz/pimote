@@ -1,13 +1,12 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { contentText } from '@earendil-works/pi-ai';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
 import type { TaskResult, TaskWorkspace } from '../../shared/dist/index.js';
 import type { GoalAssessment } from './rotation-facts.js';
 import { checkedBranch } from './session-change-history/transcript.js';
-import { projectChatEntries } from './session-chat-posts.js';
+import { piConversationMessages } from './conversation-history.js';
 import { toolObject } from './tool-parameters.js';
 import { errorToolResult, jsonToolResult } from './tool-result.js';
 
@@ -166,22 +165,12 @@ export async function readTaskTranscript(path: string, cwd: string, id: string):
   }
   const transcript: NonNullable<TaskResult['transcript']> = [];
   let bytes = 0;
-  for (const entry of projectChatEntries(branch, branch)) {
-    if (entry.type !== 'message') {
-      continue;
+  for (const message of piConversationMessages(branch, 'oldestFirst')) {
+    bytes += Buffer.byteLength(message.text);
+    if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
+      throw new Error('Conversation is too large for a transcript');
     }
-    const m = entry.message;
-    if (m.role !== 'user' && m.role !== 'assistant') {
-      continue;
-    }
-    const text = contentText(m.content);
-    if (text) {
-      bytes += Buffer.byteLength(text);
-      if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
-        throw new Error('Conversation is too large for a transcript');
-      }
-      transcript.push({ role: m.role, text });
-    }
+    transcript.push(message);
   }
   return transcript;
 }

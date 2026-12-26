@@ -53,12 +53,13 @@ export const RemoveToolOutputSchema = Type.Object({
   removed: Type.Boolean(),
 });
 
-/** Per-session deps for the tool handlers, threaded by the extension factory. */
 export interface ToolDeps {
   registry: StaticHostRegistry;
   store: StaticHostStore;
   sessionId: string;
-  /** Push the current panel-card snapshot for this session onto the EventBus. */
+  /** Recheck that the session is open before changing the registry or store. */
+  assertOpen?: () => void;
+  /** Publish the current panel-card snapshot for this session. */
   emitPanelCards: () => void;
   /**
    * Request that the client open `url`. Fired once per successful
@@ -168,19 +169,19 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
   // Normalize before stat/persist/register: a trailing slash or internal `..`
   // segment would otherwise break the http-handler's containment and
   // duplicate-folder checks.
-  input.folder = resolve(input.folder);
+  const folder = resolve(input.folder);
 
   let folderStat;
   try {
-    folderStat = await stat(input.folder);
+    folderStat = await stat(folder);
   } catch (error) {
-    statFailure('folder', input.folder, error);
+    statFailure('folder', folder, error);
   }
   if (!folderStat.isDirectory()) {
-    throw new Error(`folder is not a directory: ${input.folder}`);
+    throw new Error(`folder is not a directory: ${folder}`);
   }
 
-  const indexPath = join(input.folder, 'index.html');
+  const indexPath = join(folder, 'index.html');
   let indexStat;
   try {
     indexStat = await stat(indexPath);
@@ -202,7 +203,8 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
   }
 
   return withStaticHostMutation(deps.registry, async () => {
-    const active = deps.registry.findByFolderPath(input.folder);
+    deps.assertOpen?.();
+    const active = deps.registry.findByFolderPath(folder);
     if (active) {
       const url = `/s/${active.slug}/`;
       return {
@@ -215,13 +217,13 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
 
     const resolved = resolveSlugCollision(validSlug, deps.registry);
     const existing = (await deps.store.read(deps.sessionId)) ?? { version: 1 as const, entries: [] };
-    const entries: Array<StaticHostStoreEntry> = [...existing.entries, { slug: resolved, folderPath: input.folder, cardMetadata }];
+    const entries: Array<StaticHostStoreEntry> = [...existing.entries, { slug: resolved, folderPath: folder, cardMetadata }];
     const file: StaticHostStoreFile = { version: 1, entries };
     await deps.store.write(deps.sessionId, file);
 
     deps.registry.register({
       slug: resolved,
-      folderPath: input.folder,
+      folderPath: folder,
       sessionId: deps.sessionId,
       cardMetadata,
     });
@@ -242,6 +244,7 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
  */
 export async function executeRemoveTool(input: RemoveToolInput, deps: ToolDeps): Promise<RemoveToolOutput> {
   return withStaticHostMutation(deps.registry, async () => {
+    deps.assertOpen?.();
     const existing = deps.registry.lookup(input.slug);
     if (!existing || existing.sessionId !== deps.sessionId) {
       return { removed: false };

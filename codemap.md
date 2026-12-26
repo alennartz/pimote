@@ -121,7 +121,7 @@ Manages persisted conversations, live pi runtimes and each user's session rotati
 
 - `server/src/session-change-history/**`
 - `server/src/{session-,rotation,user-profiles,subagent-,transcript-}*.ts`
-- `server/src/{codemode-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
+- `server/src/{codemode-,conversation-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
 - `server/src/{extension-ui-,file-references,login-,panel-,shared-,takeover}*.ts`
 - `server/src/{pi-,sdk-}*.test.ts`
 - `server/scripts/**`

@@ -1,6 +1,7 @@
 import type { ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { arr, obj, str } from '@earendil-works/pi-schema';
 import type { Topology } from '../federation/topology.js';
+import { piSessionSender } from '../session-message.js';
 import type { SessionDelivery } from '../session-message.js';
 import { toolObject } from '../tool-parameters.js';
 import { jsonToolResult } from '../tool-result.js';
@@ -10,11 +11,7 @@ const message = str({ minLength: 1, description: 'A self-contained request inclu
 const outputSchema = obj({ sessionId: str(), url: str() });
 
 async function ask(delivery: SessionDelivery, ctx: ExtensionContext, text: string, origin?: string) {
-  const request = text.trim();
-  if (!request) {
-    throw new Error('Manager message cannot be blank.');
-  }
-  const sessionId = await delivery.ask(ctx.sessionManager, ctx.cwd, request, origin);
+  const sessionId = await delivery.askFrom(piSessionSender(ctx.sessionManager, ctx.cwd), text, origin);
   return jsonToolResult({ sessionId, url: `/sessions/${encodeURIComponent(sessionId)}` }, { details: { sessionId } });
 }
 

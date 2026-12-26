@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { attachmentPreview, isPimoteCommandEnvelope, isTaskResult, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
+import { firstPrompt } from './conversation-history.js';
+import { summarizeWorkspaceActivity } from './workspace-live-activity.js';
+import { isPimoteCommandEnvelope, isTaskResult, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -1085,9 +1087,6 @@ export class WsHandler {
           for (const slot of activeSessions) {
             if (slot.workspacePath === command.workspacePath && !diskSessionIds.has(slot.sessionState.id)) {
               const session = slot.session;
-              const firstUserMsg = session.messages.find((m) => m.role === 'user');
-              const rawContent = firstUserMsg?.content;
-              const firstText = typeof rawContent === 'string' ? rawContent : Array.isArray(rawContent) ? rawContent.find((c) => c.type === 'text')?.text : undefined;
               const now = new Date().toISOString();
               enriched.push({
                 id: slot.sessionState.id,
@@ -1095,7 +1094,7 @@ export class WsHandler {
                 created: now,
                 modified: now,
                 messageCount: session.messages.length,
-                firstMessage: firstText ? attachmentPreview(firstText) : undefined,
+                firstMessage: firstPrompt(session) || undefined,
                 archived: false,
                 openUsers: open?.users(command.workspacePath, slot.sessionState.id),
                 liveStatus: slot.sessionState.status,
@@ -3552,15 +3551,7 @@ export class WsHandler {
 
     // Compute workspace aggregates
     const workspaceSessions = sessionManager.getAllSessions().filter((s) => s.workspacePath === workspacePath);
-    const workspaceActiveSessionCount = workspaceSessions.length;
-    let workspaceActiveStatus: 'working' | 'idle' | 'attention' | null = null;
-    if (workspaceSessions.some((s) => s.sessionState.status === 'working')) {
-      workspaceActiveStatus = 'working';
-    } else if (workspaceSessions.some((s) => s.sessionState.needsAttention)) {
-      workspaceActiveStatus = 'attention';
-    } else if (workspaceSessions.length > 0) {
-      workspaceActiveStatus = 'idle';
-    }
+    const activity = summarizeWorkspaceActivity(workspaceSessions.map(({ sessionState }) => sessionState));
 
     // Extract session metadata for sidebar display
     let sessionName: string | undefined;
@@ -3571,12 +3562,7 @@ export class WsHandler {
       // Empty string explicitly clears a previously displayed session name.
       sessionName = session.sessionName ?? '';
       messageCount = session.messages.length;
-      const firstUserMsg = session.messages.find((m) => m.role === 'user');
-      if (firstUserMsg) {
-        const rawContent = firstUserMsg.content;
-        const rawText = typeof rawContent === 'string' ? rawContent : Array.isArray(rawContent) ? rawContent.find((c) => c.type === 'text')?.text : undefined;
-        firstMessage = rawText !== undefined ? attachmentPreview(rawText).slice(0, 100) : undefined;
-      }
+      firstMessage = firstPrompt(session)?.slice(0, 100);
     }
 
     const event: SessionStateChangedEvent = {
@@ -3585,8 +3571,7 @@ export class WsHandler {
       workspacePath,
       liveStatus: slot ? slot.sessionState.status : null,
       connectedClientId: null,
-      workspaceActiveSessionCount,
-      workspaceActiveStatus,
+      ...activity,
       sessionName,
       firstMessage,
       messageCount,
