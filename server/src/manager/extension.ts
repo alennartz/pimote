@@ -27,7 +27,8 @@ const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
 /** One-line structural hint, embedded at the error sites where the workspace
  *  model's leaf rule decides between a retry and a different shape. */
 const NESTING_HINT =
-  'Included workspaces (code or persona) are leaves — nested directories inside them stay undiscovered. ' + 'New hubs and teams link to existing members by canonical path.';
+  'Included workspaces (code or persona) are leaves — nested directories inside them stay undiscovered. ' +
+  'Hub members join by canonical path (kind "hub"/"team") as symlinks, never nested inline.';
 
 /** Collapse whitespace and truncate to `maxLength` with an ellipsis. */
 function excerpt(text: string, maxLength = FIRST_MESSAGE_EXCERPT_LENGTH): string {
