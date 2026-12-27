@@ -125,19 +125,25 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     return nativeCommands.find((item) => item.name === name);
   }
 
-  function deliveries(input: string): ChatDelivery[] {
-    if (isBangCommand(input)) return [primaryDelivery];
+  function deliveries(input: string): Array<ChatDelivery> {
+    if (isBangCommand(input)) {
+      return [primaryDelivery];
+    }
     const text = input.trimStart();
     const canChooseDelivery = chatEnabled && queuedPrompts && canSteer;
     if (text.startsWith('/')) {
-      if (!canChooseDelivery || !streaming) return [primaryDelivery];
-      if (!supportsNativeCommands) return localCommand(text) ? ['steer'] : ['steer', 'followUp'];
+      if (!canChooseDelivery || !streaming) {
+        return [primaryDelivery];
+      }
+      if (!supportsNativeCommands) {
+        return localCommand(text) ? ['steer'] : ['steer', 'followUp'];
+      }
       const name = text.slice(1).split(/\s+/, 1)[0];
       const command = nativeCommand(name);
       return command?.source === 'skill' || command?.source === 'prompt' ? ['steer', 'followUp'] : ['steer'];
     }
     if (canChooseDelivery && streaming) {
-      return session?.harnessId && session.harnessId !== 'pi' ? ['steer', 'followUp'] : ['steer', 'followUp', 'nextTurn'];
+      return externalHarnessId ? ['steer', 'followUp'] : ['steer', 'followUp', 'nextTurn'];
     }
     return canChooseDelivery || canStageContext ? ['steer', 'nextTurn'] : [primaryDelivery];
   }
@@ -214,6 +220,7 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     publishesTyping: chatEnabled && canSend && hasSessionFeature(session, 'chatTyping'),
     recallsQueue: queuedPrompts && !chatEnabled,
     handlesDeliveryKeys: chatEnabled || queuesFollowUp || canStageContext,
+    streamingDelivery: streaming && (canSteer || queuesFollowUp),
     deliveries,
     placeholder,
     showModel: hasSessionFeature(session, 'modelSelection'),

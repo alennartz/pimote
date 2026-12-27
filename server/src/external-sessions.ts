@@ -33,7 +33,7 @@ import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import { externalFirstPrompt, externalSettledReply } from './conversation-history.js';
 import type { SettledReply } from './conversation-history.js';
 import { sessionMessageHeader } from './session-message.js';
-import { SESSION_MESSAGE_TYPE, isPimoteTokenTotals } from '../../shared/dist/index.js';
+import { SESSION_MESSAGE_TYPE, isPimoteTokenTotals, replyForModel } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
@@ -247,6 +247,10 @@ async function prepareImageInputs(images?: ReadonlyArray<string>, byteBudget?: n
     }),
   );
   return { payloads, blocks };
+}
+
+function promptForModel({ text, sender }: ExternalPrompt): string {
+  return sender ? sessionMessageHeader(sender.sessionId, sender.sessionName) + text : replyForModel(text);
 }
 
 function userMessage({ text, username, sender }: ExternalPrompt, blocks: Array<PimoteMessageContent>, entryId = randomUUID()): PimoteAgentMessage {
@@ -1266,8 +1270,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (typeof runtime.steer !== 'function') {
       throw new Error('This harness does not support steering.');
     }
-    const text = input.sender ? sessionMessageHeader(input.sender.sessionId, input.sender.sessionName) + input.text : input.text;
-    await raceSignal(runtime.steer(text, prepared.payloads), this.scope.signal);
+    await raceSignal(runtime.steer(promptForModel(input), prepared.payloads), this.scope.signal);
     const user = userMessage(input, prepared.blocks);
     if (this.turn === turn && turn.phase === 'running') {
       turn.transcript.appendUserMessage(user, input.clientMessageId);
@@ -1414,8 +1417,7 @@ class LiveExternalSlot implements ExternalSlot {
     };
     this.turn = turn;
     const admission = this.admitTurn(turn, input, options);
-    const text = input.sender ? sessionMessageHeader(input.sender.sessionId, input.sender.sessionName) + input.text : input.text;
-    turn.done = this.runTurn(turn, runtime, text, admission);
+    turn.done = this.runTurn(turn, runtime, promptForModel(input), admission);
     try {
       await admission;
     } catch (error) {
@@ -1567,7 +1569,8 @@ class LiveExternalSlot implements ExternalSlot {
         }
       }
       turn.dispatched = true;
-      const pending = runtime.prompt(text, admitted.images, admitted.context);
+      const context = admitted.context?.map((post) => ({ ...post, text: replyForModel(post.text) }));
+      const pending = runtime.prompt(text, admitted.images, context);
       turn.resolveReady();
       const users = new Set(admitted.context?.map(({ username }) => username));
       if (admitted.user.role === 'user' && admitted.user.username) {

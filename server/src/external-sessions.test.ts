@@ -2,6 +2,7 @@ import { cp, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExternalHarness, ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptContext } from '@pimote/sdk/pimote';
+import { encodeReply } from '../../shared/dist/index.js';
 import type { PimoteEvent } from '../../shared/dist/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ExternalSessions } from './external-sessions.js';
@@ -398,6 +399,37 @@ describe('external sessions', () => {
     await expect(slot.completeFileRefs('@')).rejects.toThrow('does not offer file references');
     await expect(slot.prompt({ text: 'Describe this.', images: ['data:image/png;base64,YQ=='] })).rejects.toThrow('does not accept image prompts');
     expect(transcript(slot)).toEqual([]);
+  });
+
+  it('keeps passage anchors in the transcript but out of external prompts and staged context', async () => {
+    const calls: Array<string> = [];
+    const service = await load(
+      harness(async () =>
+        session({
+          acceptsPromptContext: true,
+          async prompt(text, _images, context) {
+            calls.push(...(context ?? []).map((post) => post.text), text);
+            return 'completed';
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const observer = { clientId: 'mira' };
+    slot.attach(observer, () => true);
+    const passage = { sessionId: 'private', message: 'entry:1', block: 'b', start: 0, end: 6, excerpt: 'Quoted' };
+    const quote = encodeReply([{ ref: 'p', source: 'p', title: 'Title', body: '', passage }], '');
+    await slot.stageContext({ text: quote }, observer, 'Mira');
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: quote });
+    await settled;
+    const projected = '<quote>\n  <excerpt>Quoted</excerpt>\n</quote>';
+    expect(calls).toEqual([projected, projected]);
+    expect(
+      transcript(slot)
+        ?.filter(({ role }) => role === 'user')
+        .map(({ content }) => content[0]?.text),
+    ).toEqual([quote, quote]);
   });
 
   it('keeps attributed staged context across reopen and sends it once, without changing slash commands', async () => {

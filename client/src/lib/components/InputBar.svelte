@@ -1446,7 +1446,7 @@
               {deliveries}
               draft={chips.length ? replyPreview(draftMessage) : inputText}
               {attachmentCount}
-              streaming={conversation?.isStreaming ?? false}
+              streaming={policy.streamingDelivery}
               disabled={!canSubmit}
               onsubmit={(intent) => void sendMessage(intent)}
             />
