@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { parseConfig } from '../config.js';
@@ -20,6 +20,7 @@ import { Rotation } from '../rotation.js';
 import { RotationFacts } from '../rotation-facts.js';
 import { RotationSubscriptions } from '../rotation-subscriptions.js';
 import { UserProfiles } from '../user-profiles.js';
+import { respondToSlotUi } from '../session-slot.js';
 import { SessionRecords } from '../session-records.js';
 import type { ManagerToolContext } from '../manager/types.js';
 import type { PushNotificationService } from '../push-notification.js';
@@ -36,16 +37,24 @@ async function queue(dir: string, id: string, config: ReturnType<typeof parseCon
     facts,
     tasks: () => [],
     participants: () => [],
+    hasPeer: (username) => subscriptions.hasPeer(username),
     emit: (user, event) => {
-      if (event.type === 'rotation_changed') {
-        subscriptions.refresh(user);
-      }
+      subscriptions.onRotation(user, event);
     },
     cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
   });
-  const manager = await PimoteSessionManager.create(config, { notify: async () => {} } as unknown as PushNotificationService, { rotationFacts: facts });
-  const delivery = new SessionDelivery(id, () => manager);
+  const manager = await PimoteSessionManager.create(config, { notify: async () => {} } as unknown as PushNotificationService, {
+    rotationFacts: facts,
+    rotationDispatch: (sessionId, users) => void rotation.dispatch(sessionId, users),
+  });
   const subscriptions = new RotationSubscriptions(id, profiles, rotation, facts, manager, new SessionRecords());
+  const delivery = new SessionDelivery(
+    id,
+    () => manager,
+    undefined,
+    undefined,
+    (root, target) => subscriptions.sent(root, target),
+  );
   const taskPath = join(dir, 'task');
   const tasks = {
     primaryFor: (path: string) => (path === taskPath ? dir : undefined),
@@ -157,7 +166,7 @@ async function setup() {
       expect(requests).toHaveLength(2);
     });
     expect(manager.getSession(sessionId)).toBeFalsy();
-    expect(JSON.stringify(requests[0].messages)).toContain(`${username} queue item`);
+    expect(JSON.stringify(requests[0].messages)).toContain('Current work queue');
     expect(profiles.hasOpenSession(username, sessionId)).toBe(false);
     return { sessionId, messages: requests[0].messages, audio, peer: [...speech.clients].at(-1)! };
   }
@@ -219,6 +228,98 @@ async function federate(local: Awaited<ReturnType<typeof setup>>) {
   return remote;
 }
 
+it('uses one focus across servers and advances from a locked remote dispatch only on unlock', async () => {
+  const local = await setup();
+  const remote = await federate(local);
+  const source = await remote.open('Laptop');
+  const id = source.session.sessionId;
+  const sessionId = remote.id + '~' + id;
+  await remote.rotation.action('Laptop', { op: 'auto', enabled: false });
+  await remote.rotation.action('Laptop', { op: 'lock', sessionId: id, locked: true });
+  local.faux.setResponses([fauxAssistantMessage('Ready for review.')]);
+  await source.session.prompt('First task');
+  await source.session.waitForIdle();
+  const root = SessionManager.inMemory(local.dir);
+  const receiveSessionMessage = vi.fn(async () => 'started' as const);
+  const initial = await local.subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
+  expect(initial).toMatchObject({ total: 2, rows: [{ sessionId, locked: true }] });
+  const disconnect = local.delivery.connectPrivateRoot(root, { receiveSessionMessage }, () => false, local.subscriptions.peers(root));
+  const release = Promise.withResolvers<void>();
+  try {
+    void createExtensionUIBridge(local.alice).select('Local decision?', ['A', 'B'], { collectVotes: true });
+    local.faux.setResponses([
+      async () => {
+        await release.promise;
+        return fauxAssistantMessage('Finished remotely.');
+      },
+    ]);
+    await local.delivery.send(root, local.dir, sessionId, 'Continue.', 'queue');
+    const current = () => local.subscriptions.view(root, 'Alice');
+    await vi.waitFor(() => expect(current().rows).toMatchObject([{ sessionId, phase: 'working', locked: true }]));
+    expect(receiveSessionMessage).not.toHaveBeenCalled();
+    await remote.rotation.action('Laptop', { op: 'lock', sessionId: id, locked: false });
+    await vi.waitFor(() =>
+      expect(receiveSessionMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: local.id + '~' + local.alice.session.sessionId }),
+        expect.stringContaining('Local decision?'),
+        expect.any(AbortSignal),
+      ),
+    );
+    release.resolve();
+    await source.session.waitForIdle();
+    await vi.waitFor(() => expect(local.subscriptions.view(root, 'Alice', 'peek', sessionId).rows).toMatchObject([{ message: 'Finished remotely.' }]));
+    expect(receiveSessionMessage).toHaveBeenCalledTimes(1);
+    await local.rotation.action('Alice', { op: 'park', sessionId: local.alice.session.sessionId, park: { kind: 'manual' } });
+    await vi.waitFor(() =>
+      expect(receiveSessionMessage).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId }), expect.stringContaining('Finished remotely.'), expect.any(AbortSignal)),
+    );
+  } finally {
+    disconnect();
+    local.subscriptions.unsubscribe(root);
+    release.resolve();
+    await source.session.waitForIdle();
+  }
+});
+
+it('reflects a shared remote vote immediately but advances only after the agent resumes', async () => {
+  const local = await setup();
+  const remote = await federate(local);
+  const source = await remote.open('Laptop');
+  const id = source.session.sessionId;
+  const sessionId = remote.id + '~' + id;
+  const root = SessionManager.inMemory(local.dir);
+  const receiveSessionMessage = vi.fn(async (_sender, _body, _signal: AbortSignal) => 'started' as const);
+  const release = Promise.withResolvers<void>();
+  local.faux.setResponses([
+    async () => {
+      await release.promise;
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  const running = source.session.prompt('Work.');
+  try {
+    await vi.waitFor(() => expect(source.session.isStreaming).toBe(true));
+    await local.subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
+    local.subscriptions.view(root, 'Alice', 'switch', sessionId);
+    source.observers.set('bob', { clientId: 'bob', username: 'Bob', cursor: 0, onSessionReset: null, ws: { readyState: 1, send: () => {} } });
+    const dialog = createExtensionUIBridge(source).select('Which?', ['A', 'B'], { collectVotes: true });
+    const requestId = [...source.sessionState.pendingUiResponses.keys()][0];
+    await vi.waitFor(() => expect(receiveSessionMessage).toHaveBeenCalledTimes(1));
+    const vote = { optionIndex: 1 };
+    expect(await local.subscriptions.answer(root, 'Alice', sessionId, requestId, vote)).toMatchObject({ outcome: 'voted' });
+    const current = () => local.subscriptions.view(root, 'Alice');
+    await vi.waitFor(() => expect(current().rows).toMatchObject([{ sessionId, questions: [{ voteCount: 1, ownVote: vote }] }]));
+    expect(receiveSessionMessage.mock.calls[0][2].aborted).toBe(true);
+    respondToSlotUi(source, { type: 'extension_ui_response', sessionId: id, requestId, questionControl: 'finish' }, 'bob', 'Bob');
+    await dialog;
+    await vi.waitFor(() => expect(current().focusedSessionId).toBe(local.id + '~' + local.alice.session.sessionId));
+  } finally {
+    local.subscriptions.unsubscribe(root);
+    release.resolve();
+    await running;
+  }
+});
+
 it('uses the mapped peer queue for a call, reads only on request, and answers the exact open question at its origin', async () => {
   const local = await setup();
   const remote = await federate(local);
@@ -227,14 +328,16 @@ it('uses the mapped peer queue for a call, reads only on request, and answers th
   const privateManager = randomUUID();
   await remote.profiles.link('Laptop', { sessionId: privateManager, workspacePath: join(remote.dir, 'manager') });
   const sessionId = `${remote.id}~${source.session.sessionId}`;
-  local.faux.setResponses([fauxAssistantMessage('Finished the comparison.')]);
+  local.faux.setResponses([fauxAssistantMessage('Long output. '.repeat(900) + 'Finished the comparison.')]);
   await source.session.prompt('Compare the SQLite migrations.');
   await source.session.waitForIdle();
   const { audio, messages, peer, sessionId: interpreter } = await local.call('Alice', 'Ready');
   const snapshot = JSON.stringify(messages);
   expect(snapshot).toContain(sessionId);
   expect(snapshot).toContain('Office laptop');
+  expect(snapshot).not.toContain(local.alice.session.sessionId);
   expect(snapshot).toContain('Finished the comparison.');
+  expect(snapshot).not.toContain('Long output. '.repeat(800));
   expect(snapshot).not.toContain('SQLite migrations');
   expect(snapshot).not.toContain(hidden.session.sessionId);
   expect(snapshot).not.toContain(privateManager);
@@ -296,6 +399,9 @@ it.each(['local', 'remote'])('passes a spoken request to a %s queued session and
   const local = await setup();
   const owner = origin === 'local' ? local : await federate(local);
   const target = origin === 'local' ? local.alice : await owner.open('Laptop');
+  if (origin === 'remote') {
+    await local.profiles.unlink('Alice', local.alice.session.sessionId);
+  }
   const sessionId = `${owner.id}~${target.session.sessionId}`;
   const { audio, peer } = await local.call('Alice', 'Ready');
   const workerInputs: Array<string> = [];

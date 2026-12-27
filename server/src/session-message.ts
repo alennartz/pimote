@@ -43,6 +43,7 @@ export class SessionDelivery {
     private readonly sessions: () => PimoteSessionManager,
     private readonly records?: SavedRecipients,
     private readonly startManager?: (message: string) => Promise<string>,
+    private readonly onSent?: (root: Root, sessionId: string) => Promise<void>,
   ) {}
 
   connect(remote: Remote) {
@@ -90,6 +91,7 @@ export class SessionDelivery {
     if (!data || typeof data !== 'object' || !('outcome' in data) || (data.outcome !== 'started' && data.outcome !== 'queued')) {
       throw new Error('Missing session message acknowledgement');
     }
+    await this.onSent?.(root, sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
     return { sessionId, outcome: data.outcome };
   }
 
