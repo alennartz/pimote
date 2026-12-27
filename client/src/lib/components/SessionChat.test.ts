@@ -59,6 +59,9 @@ function key(element: HTMLElement, options: KeyboardEventInit = {}): void {
 }
 
 function touch(element: HTMLElement, type: string, y: number): void {
+  if (type === 'pointerdown') {
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(9, 84, 32, 32));
+  }
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 25, clientY: y });
   Object.defineProperties(event, { pointerType: { value: 'touch' }, pointerId: { value: 1 } });
   element.dispatchEvent(event);
@@ -287,6 +290,27 @@ it.each([
   expect(field.value).toBe('');
 });
 
+it.each([
+  { motion: [150, 101], delivery: 'nextTurn' },
+  { motion: [101, 53], delivery: 'followUp' },
+])('releases on the selected streaming action after sliding back to $delivery', async ({ motion, delivery }) => {
+  viewport.mobile = true;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  const target = await render(InputBar);
+  await draftIn(target, 'More context');
+  const steer = button(target, 'Steer')!;
+  touch(steer, 'pointerdown', 100);
+  for (const distance of motion) {
+    touch(steer, 'pointermove', 100 - distance);
+  }
+  await tick();
+  expect(target.textContent).toContain('Follow up');
+  expect(target.textContent).toContain('With next message');
+  touch(steer, 'pointerup', 100 - motion[1]);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'More context', delivery })));
+});
+
 it('previews an alternate while the finger moves and sends once on release past the threshold', async () => {
   chat({ participants: ['Ada'] });
   viewport.mobile = true;
@@ -319,6 +343,7 @@ it('previews an alternate while the finger moves and sends once on release past 
 });
 
 it.each([
+  { name: 'releases above both choices', motion: [-55], end: 'pointerup' },
   { name: 'releases before the threshold', motion: [85], end: 'pointerup' },
   { name: 'moves back to Send before releasing', motion: [35, 100], end: 'pointerup' },
   { name: 'loses the touch after the threshold', motion: [35], end: 'pointercancel' },

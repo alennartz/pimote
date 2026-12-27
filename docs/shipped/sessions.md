@@ -196,7 +196,7 @@ Pi sees the current participants in every chat, including solo chats. When membe
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. While idle, **Enter** sends and **Ctrl/⌘+Enter** posts context in both solo and shared chats. Pi receives the message that starts the run first, followed by the context in posting order.
 - While Pi runs, **Enter** steers after the current assistant turn and its tool calls. **Ctrl/⌘+Enter** queues a follow-up for when Pi would otherwise stop. You can recall your own pending messages before Pi takes them. Choose **With next message** from the delivery menu to save context for a fresh run instead.
 
-On touchscreens, tap for the **Enter** action or swipe up for the **Ctrl/⌘+Enter** action.
+On touchscreens, tap for the **Enter** action or swipe up and release on the highlighted option. While Pi runs, the first option is **Follow up**; slide higher for **With next message**. Slide back to the send button to cancel.
 
 Typing pauses the shared chat countdown. Each edit renews that user's typing status for 20 seconds. The countdown stays paused while any user has active typing status. Sending or clearing a draft removes that user's status. A lost connection lets the status expire. Draft text stays private. Typing does not interrupt an active Pi run.
 
