@@ -428,13 +428,15 @@
     async (event) => {
       if (isInsideDialog(event.target) || event.isComposing || !scrollContainer) return;
       event.preventDefault();
-      const index = promptJump?.top === scrollContainer.scrollTop ? displayEntries.findIndex((entry) => entry.key === promptJump?.key) : -1;
-      const key = index < 0 ? jumpEntryId : previousUserBefore(index);
+      const last = promptJump;
+      const index = last?.top === scrollContainer.scrollTop ? displayEntries.findIndex((entry) => entry.key === last.key) : -1;
+      const start = index >= 0 ? index : showingLatest() ? displayEntries.length : -1;
+      const key = start >= 0 ? previousUserBefore(start) : jumpEntryId;
       if (!key) return;
       focusedEntryKey = key;
       scrollToEntry(key);
       await tick();
-      promptJump = { key, top: scrollContainer.scrollTop };
+      if (scrollContainer && focusedEntryKey === key) promptJump = { key, top: scrollContainer.scrollTop };
     },
     { ignoreInputs: false, ignoreDefaultPrevented: true, preventDefault: false },
   );

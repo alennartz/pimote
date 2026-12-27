@@ -424,8 +424,8 @@ describe('MessageList transcript bottom shortcut contract', () => {
     flushSync();
   }
 
-  it('walks adjacent prompts across the window boundary without taking composer focus', async () => {
-    seedSession('s1', 200);
+  it.each([8, 200])('walks adjacent prompts without taking composer focus in a %i-row transcript', async (count) => {
+    seedSession('s1', count);
     for (const index of [5, 6]) {
       sessionRegistry.sessions.s1.messages[index] = { role: 'user', entryId: 'u' + index, content: [{ type: 'text', text: 'Prompt ' + index }] };
     }
