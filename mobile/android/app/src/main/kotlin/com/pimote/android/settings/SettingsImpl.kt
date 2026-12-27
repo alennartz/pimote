@@ -37,6 +37,7 @@ private class Keys(id: String) {
     val user = stringPreferencesKey("$id.user")
     val label = stringPreferencesKey("$id.label")
     val oauth = booleanPreferencesKey("$id.oauth")
+    val signedOut = booleanPreferencesKey("$id.signed_out")
     val signaling = stringPreferencesKey("$id.signaling")
     val notifications = booleanPreferencesKey("$id.notifications")
 
@@ -45,6 +46,7 @@ private class Keys(id: String) {
         prefs.remove(user)
         prefs.remove(label)
         prefs.remove(oauth)
+        prefs.remove(signedOut)
         prefs.remove(signaling)
         prefs.remove(notifications)
     }
@@ -134,6 +136,7 @@ class SettingsImpl internal constructor(
             label = prefs[keys.label] ?: origin.substringAfter("://"),
             notifications = prefs[keys.notifications] == true,
             oauth = prefs[keys.oauth] == true,
+            signedOut = prefs[keys.signedOut] == true,
         )
     }
 
@@ -207,6 +210,8 @@ class SettingsImpl internal constructor(
             prefs[keys.user] = account.user
             prefs[keys.label] = account.label
             prefs[keys.oauth] = account.oauth
+            prefs[keys.signedOut] = account.oauth && account.signedOut
+            if (account.oauth && account.signedOut) prefs[keys.notifications] = false
             prefs.remove(keys.signaling)
         }
         return requireServer(id)

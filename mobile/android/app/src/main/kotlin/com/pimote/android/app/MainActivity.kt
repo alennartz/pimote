@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.withResumed
 import com.pimote.android.car.DriveSheet
 import com.pimote.android.settings.Settings
@@ -48,13 +50,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private sealed interface WebLaunch {
-    data class Opening(val target: PhoneTarget?) : WebLaunch
+    data class Opening(val target: PhoneTarget?, val external: Boolean) : WebLaunch
     data object Launched : WebLaunch
 }
 
 class MainActivity : ComponentActivity() {
     private val app get() = pimoteContainer
-    private val signIn by viewModels<PhoneSignIn>()
+    private val signIn by viewModels<PhoneSignIn> { viewModelFactory { initializer { PhoneSignIn(app) } } }
     private val authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         signIn.receive(result.resultUri.takeIf { result.resultCode == AuthTabIntent.RESULT_OK })
     }
@@ -78,7 +80,8 @@ class MainActivity : ComponentActivity() {
             val server = savedInstanceState.getString("server")
             val url = savedInstanceState.getString("url")
             if (server != null && url != null) {
-                openWeb(PhoneTarget(server, Uri.parse(url)))
+                openWeb(PhoneTarget(server, Uri.parse(url)), restored = true,
+                    external = savedInstanceState.getBoolean("external"))
             } else if (savedInstanceState.getBoolean("resolving")) openWeb()
         }
         lifecycleScope.launch {
@@ -111,6 +114,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("contacts", contacts)
         val pending = web as? WebLaunch.Opening
         outState.putBoolean("resolving", pending != null && pending.target == null)
+        outState.putBoolean("external", pending?.external == true)
         pending?.target?.let {
             outState.putString("server", it.serverId)
             outState.putString("url", it.url.toString())
@@ -136,24 +140,27 @@ class MainActivity : ComponentActivity() {
 
     private fun cancelOpening() {
         opening?.cancel()
+        signIn.cancelOpening()
         web = null
     }
 
-    private fun openWeb(destination: PhoneTarget? = null) {
+    private fun openWeb(destination: PhoneTarget? = null, restored: Boolean = false, external: Boolean = false) {
         opening?.cancel()
         val request = intent
-        web = WebLaunch.Opening(destination)
+        web = WebLaunch.Opening(destination, external)
         opening = lifecycleScope.launch {
             settings.loaded.first { it }
             val target = destination ?: resolve(request)
-            if (target == null || settings.servers.value.none { it.id == target.serverId }) {
+            val server = settings.servers.value.find { it.id == target?.serverId }
+            if (target == null || server == null) {
                 web = null
                 return@launch
             }
             drive = false
             contacts = false
-            web = WebLaunch.Opening(target)
-            val launched = openTrustedWebActivity(target.url) || lifecycle.withResumed { browser(target.url) }
+            web = WebLaunch.Opening(target, external)
+            signIn.beforeOpen(server, restored, ::supportsSignIn)
+            val launched = (!external && openTrustedWebActivity(target.url)) || lifecycle.withResumed { browser(target.url) }
             web = if (launched) WebLaunch.Launched else null
         }
     }
@@ -207,7 +214,7 @@ class MainActivity : ComponentActivity() {
                         onOpen = { server -> openWeb(server.home()) },
                         onDrive = { drive = true; requestCallPermissions() },
                         onCalls = { contacts = true; requestCallPermissions() },
-                        onBrowser = { server -> browser(Uri.parse(server.pimoteOrigin)) },
+                        onBrowser = { server -> openWeb(server.home(), external = true) },
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= 33) alertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             else app.nativePush.refresh()
