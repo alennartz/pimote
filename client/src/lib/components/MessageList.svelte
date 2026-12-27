@@ -32,7 +32,6 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Pause from '@lucide/svelte/icons/pause';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
-  import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
 
   interface Props {
     /** When true, suppresses mutating actions and non-detached pointer interaction. */
@@ -75,29 +74,6 @@
   const canFork = $derived(!source && !readOnly && !childSurface && hasSessionFeature(session, 'fork'));
   const forkAction = $derived(canFork ? handleFork : undefined);
   let conversationForkPending = $state(false);
-  let openingHandoffSource = $state(false);
-  const handoffOrigin = $derived(!childSurface ? session?.handedOffFrom : undefined);
-
-  async function openHandoffSource() {
-    const origin = handoffOrigin;
-    if (!origin || openingHandoffSource) return;
-    if (sessionRegistry.isActiveSession(origin.sessionId)) {
-      switchToSession(origin.sessionId);
-      if (origin.entryId) {
-        void tick().then(() => sessionRegistry.showTranscriptEntry(origin.sessionId, origin.entryId!));
-      }
-      return;
-    }
-    openingHandoffSource = true;
-    try {
-      const opened = await openExistingSession(origin.sessionId, undefined, { switchTo: true, reportFailure: true });
-      if (opened && origin.entryId) {
-        void tick().then(() => sessionRegistry.showTranscriptEntry(origin.sessionId, origin.entryId!));
-      }
-    } finally {
-      openingHandoffSource = false;
-    }
-  }
   const canConversationFork = $derived(
     Boolean(
       session &&
@@ -997,16 +973,6 @@
     onscrollend={resumePaging}
   >
     <div class="message-list-inner" class:pointer-events-none={readOnly && !source}>
-      {#if handoffOrigin}
-        <div class="handoff-banner">
-          <CornerDownRight class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-          <span class="min-w-0 flex-1 truncate">Handed off from "{handoffOrigin.title || 'previous conversation'}"</span>
-          {#if !readOnly}
-            <button type="button" class="handoff-source-btn" disabled={openingHandoffSource} onclick={() => void openHandoffSource()}> Open source </button>
-          {/if}
-        </div>
-      {/if}
-
       {#if displayEntries.length === 0 && !session?.isStreaming}
         <div class="empty-state">
           <p>No messages yet</p>
@@ -1354,42 +1320,6 @@
     padding: 48px 16px;
     color: var(--muted-foreground);
     font-size: 0.9rem;
-  }
-
-  .handoff-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
-    padding: 8px 12px;
-    border-radius: 0.5rem;
-    border: 1px solid var(--border);
-    background: color-mix(in srgb, var(--secondary) 60%, transparent);
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-  }
-
-  .handoff-source-btn {
-    flex-shrink: 0;
-    cursor: pointer;
-    border: none;
-    background: none;
-    padding: 2px 6px;
-    border-radius: 0.375rem;
-    color: var(--primary);
-    font-size: 0.8125rem;
-    font-weight: 500;
-    transition: background-color 0.15s;
-  }
-
-  .handoff-source-btn:hover {
-    background: color-mix(in srgb, var(--primary) 12%, transparent);
-    text-decoration: underline;
-  }
-
-  .handoff-source-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
   }
 
   .streaming-indicator-row {

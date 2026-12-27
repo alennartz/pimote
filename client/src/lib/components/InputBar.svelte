@@ -15,7 +15,7 @@
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { composerPolicy } from '#lib/composer-policy.js';
-  import { compactSession, doneRevision } from './rotation-view.js';
+  import { dispatchSessionWork, doneRevision } from './rotation-view.js';
   import SessionReferences from './SessionReferences.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
@@ -119,8 +119,6 @@
     currentWorkspacePath: string;
     previousDraft: string;
   } | null>(null);
-  let handoffBusy = $state(false);
-  let handoffError = $state<string>();
   const handoffWorkspaces = $derived.by(() => {
     const list: Array<{ path: string; name: string }> = [];
     const seen = new SvelteSet<string>();
@@ -726,7 +724,7 @@
       clearSubmittedComposer(true);
       chatFailure = undefined;
       try {
-        await compactSession(origin, plan.customInstructions);
+        await dispatchSessionWork(sessionId, { type: 'compact', customInstructions: plan.customInstructions });
       } catch (error) {
         if (!connection.ready && isConnectionLossError(error)) {
           const session = sessionRegistry.getSessionState(sessionId);
@@ -744,7 +742,7 @@
     if (plan.kind === 'handoff') {
       const submittedDraft = draftMessage;
       clearSubmittedComposer(true);
-      handoffError = undefined;
+      chatFailure = undefined;
       handoffState = {
         sessionId,
         initialPrompt: plan.prompt ?? '',
@@ -848,10 +846,8 @@
   }
 
   function cancelHandoff() {
-    if (handoffBusy) return;
     const pending = handoffState;
     handoffState = null;
-    handoffError = undefined;
     if (pending) {
       const currentSession = sessionRegistry.getSessionState(pending.sessionId);
       if (currentSession && currentSession.draftText === '') {
@@ -862,23 +858,22 @@
 
   async function confirmHandoff(payload: HandoffDialogPayload) {
     const pending = handoffState;
-    if (!pending || handoffBusy) return;
-    handoffBusy = true;
-    handoffError = undefined;
+    if (!pending) return;
+    handoffState = null;
+    const { sessionId } = pending;
     try {
-      await sessionRegistry.handoff(pending.sessionId, {
+      await dispatchSessionWork(sessionId, {
+        type: 'handoff',
         prompt: payload.prompt,
         ...(payload.harnessId ? { harnessId: payload.harnessId } : {}),
         ...(payload.provider ? { provider: payload.provider } : {}),
         ...(payload.modelId ? { modelId: payload.modelId } : {}),
         ...(payload.workspacePath ? { workspacePath: payload.workspacePath } : {}),
-        openInComposer: payload.openInComposer,
       });
-      handoffState = null;
     } catch (error) {
-      handoffError = error instanceof Error ? error.message : 'Could not create handoff.';
-    } finally {
-      handoffBusy = false;
+      // The server may already be sending the brief. Let reconnect reconcile the queue.
+      if (isConnectionLossError(error)) return;
+      chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not hand off conversation.' };
     }
   }
 
@@ -1472,8 +1467,6 @@
     initialModelId={handoffState.initialModelId}
     currentWorkspacePath={handoffState.currentWorkspacePath}
     workspaces={handoffWorkspaces}
-    busy={handoffBusy}
-    error={handoffError}
     onCancel={cancelHandoff}
     onConfirm={confirmHandoff}
   />

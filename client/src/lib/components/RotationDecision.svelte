@@ -15,7 +15,7 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { newSessionInWorkspace, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { compactSession, doneRevision, type Entry, type View } from './rotation-view.js';
+  import { dispatchSessionWork, doneRevision, type Entry, type View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
   const done = $derived(
@@ -65,7 +65,7 @@
     rotation.error = null;
     if (!isMobileViewport()) document.getElementById('session-composer')?.focus({ preventScroll: true });
     try {
-      await compactSession(entry.session);
+      await dispatchSessionWork(entry.id, { type: 'compact' });
     } catch (error) {
       rotation.error = error instanceof Error ? error.message : 'Could not compact session.';
     }

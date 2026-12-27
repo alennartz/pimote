@@ -735,81 +735,47 @@ describe('multi-harness compact, handoff, and slash command icons', () => {
     }
   });
 
-  it('opens HandoffDialog on /handoff, hands off to a new conversation, and seeds draftText', async () => {
-    const session = setupSession(false);
-    session.harnessId = 'pi';
-    session.harnessLabel = 'Pi';
-    session.features = ['commands', 'handoff', 'autoCompaction'];
-    session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
-    serverCapabilities.handleEvent({
-      type: 'server_capabilities',
-      voice: false,
-      tagSnippets: [],
-      harnesses: [
-        { id: 'pi', label: 'Pi', icon: 'pi', default: true, models: [{ provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }] },
-        { id: 'claude', label: 'Claude', icon: 'claude', models: [{ provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }] },
-      ],
-    });
-    const sent: Array<PimoteCommand> = [];
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      sent.push(command);
-      if (command.type === 'handoff') {
-        return {
-          id: 'h1',
-          success: true,
-          data: {
-            sessionId: 's2',
-            workspacePath: '/workspace/s1',
-            harnessId: 'pi',
-            draftText: 'Generated handoff brief for the new session',
-          },
-        };
-      }
-      if (command.type === 'open_session') {
-        return {
-          id: 'o1',
-          success: true,
-          data: {
-            sessionId: 's2',
-            workspacePath: '/workspace/s1',
-            meta: {
-              gitBranch: 'main',
-              contextUsage: null,
-              handedOffFrom: { sessionId: 's1', title: 'Source session' },
-            },
-          },
-        };
-      }
-      return { id: 'ack', success: true, data: {} };
-    });
-
+  async function confirmHandoff() {
     const textarea = await submit('/handoff implement the REST endpoint');
+    const dialog = await vi.waitFor(() => {
+      const current = document.querySelector('[role="dialog"]');
+      expect(current).not.toBeNull();
+      return current!;
+    });
+    const create = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Create handoff');
+    create!.click();
+    await tick();
+    return textarea;
+  }
+
+  it('dismisses setup before acceptance and reports a rejection inline without overwriting new work', async () => {
+    const session = setupSession(false);
+    session.features = ['commands', 'handoff'];
+    const reply = Promise.withResolvers<PimoteResponse>();
+    vi.spyOn(connection, 'send').mockReturnValue(reply.promise);
+
+    const textarea = await confirmHandoff();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(textarea.value).toBe('');
+    await typeInto(textarea, 'new work');
 
-    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
-    const dialog = document.body.querySelector('[role="dialog"]')!;
-    expect(dialog.querySelector('textarea')?.value).toBe('implement the REST endpoint');
+    reply.resolve({ id: 'h', success: false, error: 'Session is busy' });
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Session is busy'));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(textarea.value).toBe('new work');
+  });
 
-    const createBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Create handoff')!;
-    createBtn.click();
+  it('does not report failure, restore a draft or retry when the socket drops before acknowledgement', async () => {
+    const session = setupSession(false);
+    session.features = ['commands', 'handoff'];
+    const send = vi.spyOn(connection, 'send').mockRejectedValue(new Error('WebSocket closed'));
 
-    await vi.waitFor(() =>
-      expect(sent).toContainEqual(
-        expect.objectContaining({
-          type: 'handoff',
-          sessionId: 's1',
-          prompt: 'implement the REST endpoint',
-          harnessId: 'pi',
-          provider: 'anthropic',
-          modelId: 'claude-sonnet-4',
-          workspacePath: '/workspace/s1',
-          openInComposer: true,
-        }),
-      ),
-    );
-    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('s2'));
-    expect(sessionRegistry.sessions['s2'].draftText).toBe('Generated handoff brief for the new session');
-    expect(sessionRegistry.sessions['s2'].handedOffFrom).toEqual({ sessionId: 's1', title: 'Source session' });
-    await vi.waitFor(() => expect(textarea.value).toBe('Generated handoff brief for the new session'));
+    const textarea = await confirmHandoff();
+    await tick();
+
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'handoff', sessionId: 's1' }));
+    expect(document.querySelector('[role="dialog"], [role="alert"]')).toBeNull();
+    expect(textarea.value).toBe('');
+    expect(session.draftText).toBe('');
   });
 });

@@ -1250,6 +1250,7 @@ export class ConnectionStore {
         command.type === 'steer' ||
         command.type === 'follow_up' ||
         command.type === 'compact' ||
+        command.type === 'handoff' ||
         (command.type === 'extension_ui_response' &&
           !command.cancelled &&
           !command.questionControl &&

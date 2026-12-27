@@ -5,8 +5,7 @@ import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
 import { readable } from 'svelte/store';
-import { isTeamSessionId } from '@pimote/shared';
-import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
+import type { CompactCommand, HandoffCommand, RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
 import { getHarnessLabel } from '#lib/session-harness.js';
 import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
 import { connection } from '#lib/stores/connection.svelte.js';
@@ -54,16 +53,19 @@ export function doneRevision(session: PerSessionState | null) {
   return row?.phase === 'done' && row.revision !== session.submittedDoneRevision ? row.revision : undefined;
 }
 
-export async function compactSession(session: PerSessionState, customInstructions?: string) {
-  const { sessionId } = session;
+export async function dispatchSessionWork(sessionId: string, command: CompactCommand | Omit<HandoffCommand, 'sessionId'>) {
+  const session = sessionRegistry.getSessionState(sessionId);
+  if (!session) {
+    throw new Error('Session view is closed.');
+  }
   const revision = doneRevision(session);
   if (revision) {
     session.submittedDoneRevision = revision;
   }
   try {
-    const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'compact', customInstructions });
+    const response = command.type === 'handoff' ? await connection.send({ ...command, sessionId }) : await sessionRegistry.sendSurfaceCommand(sessionId, command);
     if (!response.success) {
-      throw new Error(response.error ?? 'Could not compact session.');
+      throw new Error(response.error ?? (command.type === 'handoff' ? 'Could not hand off conversation.' : 'Could not compact session.'));
     }
   } catch (error) {
     const current = sessionRegistry.getSessionState(sessionId);

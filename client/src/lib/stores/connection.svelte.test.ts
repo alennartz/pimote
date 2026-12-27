@@ -516,11 +516,13 @@ describe('ConnectionStore — replay identities', () => {
 
     const prompt = store.send({ type: 'submit_chat_message', sessionId, delivery: 'nextTurn', message: 'continue' });
     const compact = store.send({ type: 'compact', sessionId });
+    const handoff = store.send({ type: 'handoff', sessionId, prompt: 'Continue' });
     const vote = store.send({ ...question, vote: { optionIndex: 2 } });
     const confirm = store.send({ ...question, confirmed: false });
     expect(submission.mock.calls).toEqual([
       [sessionId, prompt],
       [sessionId, compact],
+      [sessionId, handoff],
       [sessionId, vote],
       [sessionId, confirm],
     ]);

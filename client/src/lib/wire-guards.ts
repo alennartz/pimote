@@ -1,5 +1,5 @@
 import { isPimoteTokenTotals } from '@pimote/shared';
-import type { CommandInfo, FileGetResponseData, HandoffOrigin, WorkspaceInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
+import type { CommandInfo, FileGetResponseData, WorkspaceInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -153,17 +153,6 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
   );
 }
 
-export function isHandoffOrigin(value: unknown): value is HandoffOrigin {
-  return (
-    isObject(value) &&
-    'sessionId' in value &&
-    typeof value.sessionId === 'string' &&
-    value.sessionId.length > 0 &&
-    (!('entryId' in value) || value.entryId === undefined || typeof value.entryId === 'string') &&
-    (!('title' in value) || value.title === undefined || typeof value.title === 'string')
-  );
-}
-
 export function isSessionInfo(value: unknown): value is SessionInfo {
   return (
     isObject(value) &&
@@ -177,7 +166,6 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
     typeof value.messageCount === 'number' &&
     validDurableFlag(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
-    (!('handedOffFrom' in value) || value.handedOffFrom === undefined || isHandoffOrigin(value.handedOffFrom)) &&
     (!('firstMessage' in value) || value.firstMessage === undefined || typeof value.firstMessage === 'string') &&
     (!('archived' in value) || value.archived === undefined || typeof value.archived === 'boolean') &&
     (!('openUsers' in value) || value.openUsers === undefined || isStringArray(value.openUsers)) &&
@@ -239,8 +227,7 @@ export function isSessionMeta(value: unknown): value is SessionMeta {
       value.gitScope === 'unavailable') &&
     (!('lifetimeCostUsd' in value) || value.lifetimeCostUsd === undefined || typeof value.lifetimeCostUsd === 'number') &&
     (!('usageBreakdown' in value) || value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown)) &&
-    (!('tokenUsage' in value) || value.tokenUsage === undefined || isPimoteTokenTotals(value.tokenUsage)) &&
-    (!('handedOffFrom' in value) || value.handedOffFrom === undefined || isHandoffOrigin(value.handedOffFrom))
+    (!('tokenUsage' in value) || value.tokenUsage === undefined || isPimoteTokenTotals(value.tokenUsage))
   );
 }
 

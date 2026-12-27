@@ -418,46 +418,15 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     expect(sent).not.toContainEqual(expect.objectContaining({ type: 'submit_chat_message' }));
   });
 
-  it('opens HandoffDialog pre-filled on /handoff, defaults to current harness/model, allows switching target harness, and seeds composer draft when openInComposer is checked', async () => {
+  it('sends the edited handoff to the selected harness and workspace without opening a conversation or creating a draft', async () => {
     const session = sessionRegistry.viewed!;
     session.harnessId = 'claude';
     session.harnessLabel = 'Claude';
     session.model = { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' };
     session.features = ['cancel', 'pimoteNewSession', 'manualCompaction', 'switchHarness', 'handoff', 'promptCommands'];
 
-    const sent: Array<PimoteCommand> = [];
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      sent.push(command);
-      if (command.type === 'handoff') {
-        return {
-          id: 'h1',
-          success: true,
-          data: {
-            sessionId: 'handoff-2',
-            workspacePath: '/workspace/root',
-            harnessId: 'antigravity',
-            draftText: 'Brief: build the auth layer using JWT tokens',
-          },
-        };
-      }
-      if (command.type === 'open_session') {
-        return {
-          id: 'o1',
-          success: true,
-          data: {
-            sessionId: 'handoff-2',
-            workspacePath: '/workspace/root',
-            harnessId: 'antigravity',
-            meta: {
-              gitBranch: 'main',
-              contextUsage: null,
-              handedOffFrom: { sessionId: 'root', title: 'Auth planning' },
-            },
-          },
-        };
-      }
-      return { id: 'ack', success: true, data: {} };
-    });
+    sessionRegistry.addSession('other', '/workspace/other', 'other');
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'h1', success: true });
 
     const target = await mountInputBar();
     const composerTextarea = await submitComposer(target, '/handoff build the auth layer');
@@ -467,8 +436,12 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     const dialog = document.body.querySelector('[role="dialog"]')!;
     expect(dialog.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('build the auth layer');
 
-    const openInComposerCheckbox = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(openInComposerCheckbox.checked).toBe(true);
+    expect(dialog.querySelector('input[type="checkbox"]')).toBeNull();
+    await typeIntoInput(dialog.querySelector('textarea')!, 'build the auth layer with JWT');
+    const workspace = dialog.querySelector('select')!;
+    expect(workspace.value).toBe('/workspace/root');
+    workspace.value = '/workspace/other';
+    workspace.dispatchEvent(new Event('change', { bubbles: true }));
 
     // UnifiedModelPicker defaults to current harness + model and lists all harnesses.
     const modelTrigger = dialog.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!;
@@ -484,81 +457,19 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
 
     findButtonByText(dialog, 'Create handoff')!.click();
 
-    await vi.waitFor(() =>
-      expect(sent).toContainEqual(
-        expect.objectContaining({
-          type: 'handoff',
-          sessionId: 'root',
-          prompt: 'build the auth layer',
-          harnessId: 'antigravity',
-          provider: 'google',
-          modelId: 'gemini-2.5-pro',
-          workspacePath: '/workspace/root',
-          openInComposer: true,
-        }),
-      ),
-    );
-    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('handoff-2'));
-    expect(sessionRegistry.sessions['handoff-2'].draftText).toBe('Brief: build the auth layer using JWT tokens');
-    await vi.waitFor(() => expect(composerTextarea.value).toBe('Brief: build the auth layer using JWT tokens'));
-  });
-
-  it('sends openInComposer: false when unchecked in HandoffDialog and leaves the new session composer empty', async () => {
-    const session = sessionRegistry.viewed!;
-    session.harnessId = 'pi';
-    session.harnessLabel = 'Pi';
-    session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
-    session.features = [...LEGACY_SESSION_FEATURES, 'pimoteNewSession', 'manualCompaction', 'switchHarness', 'handoff'];
-
-    const sent: Array<PimoteCommand> = [];
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      sent.push(command);
-      if (command.type === 'handoff') {
-        return {
-          id: 'h2',
-          success: true,
-          data: {
-            sessionId: 'handoff-3',
-            workspacePath: '/workspace/root',
-            harnessId: 'pi',
-          },
-        };
-      }
-      if (command.type === 'open_session') {
-        return {
-          id: 'o2',
-          success: true,
-          data: { sessionId: 'handoff-3', workspacePath: '/workspace/root' },
-        };
-      }
-      return { id: 'ack', success: true, data: {} };
-    });
-
-    const target = await mountInputBar();
-    const composerTextarea = await submitComposer(target, '/handoff ship the fix');
-
-    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
-    const dialog = document.body.querySelector('[role="dialog"]')!;
-    const checkbox = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    checkbox.click();
     await tick();
-    expect(checkbox.checked).toBe(false);
-
-    findButtonByText(dialog, 'Create handoff')!.click();
-
-    await vi.waitFor(() =>
-      expect(sent).toContainEqual(
-        expect.objectContaining({
-          type: 'handoff',
-          sessionId: 'root',
-          prompt: 'ship the fix',
-          openInComposer: false,
-        }),
-      ),
-    );
-    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('handoff-3'));
-    expect(sessionRegistry.sessions['handoff-3'].draftText).toBe('');
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: 'handoff',
+      sessionId: 'root',
+      prompt: 'build the auth layer with JWT',
+      harnessId: 'antigravity',
+      provider: 'google',
+      modelId: 'gemini-2.5-pro',
+      workspacePath: '/workspace/other',
+    });
+    expect(sessionRegistry.viewedSessionId).toBe('root');
     expect(composerTextarea.value).toBe('');
+    expect(document.querySelector('[role="dialog"], [role="alert"]')).toBeNull();
   });
 });
 

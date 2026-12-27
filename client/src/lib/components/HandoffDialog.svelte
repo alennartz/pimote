@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Loader2 from '@lucide/svelte/icons/loader-2';
   import { SvelteSet } from 'svelte/reactivity';
   import { Button } from '#lib/components/ui/button/index.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -13,7 +12,6 @@
     provider: string;
     modelId: string;
     workspacePath: string;
-    openInComposer: boolean;
   }
 
   let {
@@ -25,8 +23,6 @@
     currentWorkspacePath,
     workspaces = [],
     harnesses,
-    busy = false,
-    error,
     onCancel,
     onConfirm,
   }: {
@@ -38,8 +34,6 @@
     currentWorkspacePath: string;
     workspaces?: ReadonlyArray<{ path: string; name: string }>;
     harnesses?: ReadonlyArray<SessionHarnessDescriptor>;
-    busy?: boolean;
-    error?: string;
     onCancel: () => void;
     onConfirm: (payload: HandoffDialogPayload) => void | Promise<void>;
   } = $props();
@@ -47,7 +41,6 @@
   const baseId = $props.id();
   const workspaceSelectId = `${baseId}-workspace`;
   const promptId = `${baseId}-prompt`;
-  const reviewId = `${baseId}-review`;
 
   const availableHarnesses = $derived(harnesses ?? serverCapabilities.harnesses);
 
@@ -56,7 +49,6 @@
   let selectedProvider = $state('');
   let selectedModelId = $state('');
   let workspacePath = $state('');
-  let openInComposer = $state(true);
   let wasOpen = false;
 
   function basename(path: string): string {
@@ -88,7 +80,6 @@
     if (open && !wasOpen) {
       prompt = initialPrompt;
       workspacePath = currentWorkspacePath;
-      openInComposer = true;
       const fallbackHarness = availableHarnesses.find((h) => h.id === initialHarnessId) ?? availableHarnesses.find((h) => h.default) ?? availableHarnesses[0];
       const targetHarnessId = initialHarnessId ?? fallbackHarness?.id ?? 'pi';
       const targetHarness = availableHarnesses.find((h) => h.id === targetHarnessId);
@@ -105,7 +96,7 @@
     wasOpen = open;
   });
 
-  const canSubmit = $derived(!busy && prompt.trim().length > 0);
+  const canSubmit = $derived(prompt.trim().length > 0);
 
   function handleModelSelect(selection: UnifiedModelSelection | null) {
     if (!selection) return;
@@ -122,7 +113,6 @@
       provider: selectedProvider,
       modelId: selectedModelId,
       workspacePath,
-      openInComposer,
     });
   }
 
@@ -137,13 +127,13 @@
 <Dialog.Root
   {open}
   onOpenChange={(value) => {
-    if (!value && !busy) onCancel();
+    if (!value) onCancel();
   }}
 >
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>Handoff to new conversation</Dialog.Title>
-      <Dialog.Description>Generates a fresh brief from your prompt and opens a new linked conversation.</Dialog.Description>
+      <Dialog.Description>Sends the generated brief to a new conversation and archives this one.</Dialog.Description>
     </Dialog.Header>
 
     <div class="grid gap-3 sm:grid-cols-2">
@@ -157,7 +147,6 @@
           selectedModelId={selectedModelId || undefined}
           variant="field"
           showSwitchCue={false}
-          disabled={busy}
           ariaLabel="Model"
           onSelect={handleModelSelect}
         />
@@ -168,7 +157,6 @@
         <select
           id={workspaceSelectId}
           bind:value={workspacePath}
-          disabled={busy}
           class="border-input bg-background focus-visible:ring-ring h-9 w-full min-w-0 truncate rounded-lg border px-3 text-sm outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
         >
           {#each workspaceOptions as option (option.path)}
@@ -183,7 +171,6 @@
       <textarea
         id={promptId}
         bind:value={prompt}
-        disabled={busy}
         rows="4"
         placeholder="What should the handoff brief capture?"
         onkeydown={handlePromptKeydown}
@@ -191,25 +178,9 @@
       ></textarea>
     </div>
 
-    <label for={reviewId} class="flex cursor-pointer items-center gap-2 text-sm select-none">
-      <input id={reviewId} type="checkbox" bind:checked={openInComposer} disabled={busy} class="accent-primary size-4 rounded" />
-      <span>Open in composer to review before sending</span>
-    </label>
-
-    {#if error}
-      <p role="alert" class="text-destructive text-xs">{error}</p>
-    {/if}
-
     <Dialog.Footer>
-      <Button type="button" variant="outline" disabled={busy} onclick={onCancel}>Cancel</Button>
-      <Button type="button" disabled={!canSubmit} onclick={handleConfirm}>
-        {#if busy}
-          <Loader2 class="size-4 animate-spin" />
-          Creating handoff…
-        {:else}
-          Create handoff
-        {/if}
-      </Button>
+      <Button type="button" variant="outline" onclick={onCancel}>Cancel</Button>
+      <Button type="button" disabled={!canSubmit} onclick={handleConfirm}>Create handoff</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
