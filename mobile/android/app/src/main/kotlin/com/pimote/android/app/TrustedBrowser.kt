@@ -37,18 +37,20 @@ internal fun ComponentActivity.trustedBrowser(): String? {
         .firstOrNull { packageManager.resolveService(service.setPackage(it), 0) != null }
 }
 
-/** Check the origin on the same browser session that will open the page. */
-internal suspend fun ComponentActivity.openVerified(url: Uri, files: List<Uri> = emptyList()): Boolean {
-    if (url.scheme != "https" || url.host.isNullOrEmpty() || url.userInfo != null) return false
-    val origin = url.buildUpon().path(null).clearQuery().fragment(null).build()
+internal fun Uri.isWebDestination() = scheme == "https" && !host.isNullOrEmpty() && userInfo == null
+
+internal suspend fun ComponentActivity.openTrustedWebActivity(url: Uri, files: List<Uri> = emptyList()): Boolean {
+    if (!url.isWebDestination()) return false
     val provider = trustedBrowser() ?: return false
-    val connection = Verification(applicationContext, provider, origin, pimoteContainer.trustedBrowserVisibility)
+    // The browser verifies navigation itself. Only file grants must wait for a trusted recipient.
+    val shareOrigin = if (files.isEmpty()) null else url.buildUpon().path(null).clearQuery().fragment(null).build()
+    val connection = BrowserConnection(applicationContext, provider, shareOrigin, pimoteContainer.trustedBrowserVisibility)
     try {
         if (!connection.bind()) return false
-        val session = withTimeoutOrNull(10_000) { connection.verified.await() } ?: return false
+        val session = withTimeoutOrNull(10_000) { connection.ready.await() } ?: return false
         lifecycle.withResumed {
             val builder = TrustedWebActivityIntentBuilder(url)
-            if (files.isNotEmpty()) builder.shareFiles(origin, files)
+            if (shareOrigin != null) builder.shareFiles(shareOrigin, files)
             builder.build(session).launchTrustedWebActivity(this)
             connection.launched = true
         }
@@ -62,13 +64,13 @@ internal suspend fun ComponentActivity.openVerified(url: Uri, files: List<Uri> =
     }
 }
 
-private class Verification(
+private class BrowserConnection(
     private val context: Context,
     private val provider: String,
-    private val origin: Uri,
+    private val shareOrigin: Uri?,
     private val visibility: TrustedBrowserVisibility,
 ) : CustomTabsServiceConnection() {
-    val verified = CompletableDeferred<CustomTabsSession?>()
+    val ready = CompletableDeferred<CustomTabsSession?>()
     var launched = false
     private var bound = false
     private var session: CustomTabsSession? = null
@@ -85,7 +87,7 @@ private class Verification(
     }
 
     override fun onCustomTabsServiceConnected(name: ComponentName, client: CustomTabsClient) {
-        if (verified.isCompleted) return
+        if (ready.isCompleted) return
         client.warmup(0)
         val callback = object : CustomTabsCallback() {
             override fun onNavigationEvent(navigationEvent: Int, extras: Bundle?) {
@@ -95,7 +97,7 @@ private class Verification(
                         // Watch for browser death only while the tab is visible. The tab's
                         // session can still call back after we unbind on TAB_HIDDEN.
                         val monitoring = try { bind() } catch (_: SecurityException) { false }
-                        visibility.setVisible(this@Verification, monitoring)
+                        visibility.setVisible(this@BrowserConnection, monitoring)
                     }
                     TAB_HIDDEN -> hidden()
                 }
@@ -104,14 +106,16 @@ private class Verification(
             override fun onRelationshipValidationResult(
                 relation: Int, requestedOrigin: Uri, result: Boolean, extras: Bundle?
             ) {
-                if (relation == CustomTabsService.RELATION_HANDLE_ALL_URLS && requestedOrigin == origin) {
-                    verified.complete(if (result) session else null)
+                if (relation == CustomTabsService.RELATION_HANDLE_ALL_URLS && requestedOrigin == shareOrigin) {
+                    ready.complete(if (result) session else null)
                 }
             }
         }
         session = client.newSession(callback)
-        if (session?.validateRelationship(CustomTabsService.RELATION_HANDLE_ALL_URLS, origin, null) != true) {
-            verified.complete(null)
+        if (shareOrigin == null) {
+            ready.complete(session)
+        } else if (session?.validateRelationship(CustomTabsService.RELATION_HANDLE_ALL_URLS, shareOrigin, null) != true) {
+            ready.complete(null)
         }
     }
 
@@ -121,7 +125,7 @@ private class Verification(
     }
 
     override fun onServiceDisconnected(name: ComponentName) {
-        verified.complete(null)
+        ready.complete(null)
         hidden()
     }
 

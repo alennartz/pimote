@@ -12,6 +12,7 @@
 
   let {
     chips,
+    openSource = $bindable(),
     staleQuotes = [],
     onchange,
     onPlainText,
@@ -19,6 +20,7 @@
     showPassage,
   }: {
     chips: ReplyChip[];
+    openSource?: string;
     staleQuotes?: readonly DiffQuote[];
     onchange?: (chips: ReplyChip[]) => void;
     onPlainText?: (index: number) => void;
@@ -27,8 +29,13 @@
   } = $props();
 
   let list = $state<HTMLDivElement>();
-  let open = $state<{ index: number; source: string }>();
-  const index = $derived(open && chips[open.index]?.source === open.source ? open.index : -1);
+  // Recalled answers can repeat a source. Prefer the clicked copy while it stays in place.
+  let preferredIndex = $state(-1);
+  const index = $derived.by(() => {
+    if (!openSource) return -1;
+    if (chips[preferredIndex]?.source === openSource) return preferredIndex;
+    return chips.findIndex((chip) => chip.source === openSource);
+  });
   const answer = $derived(chips[index]);
   const stale = (chip: ReplyChip) => !!chip.diff && staleQuotes.includes(chip.diff);
   const needsReview = $derived(answer && stale(answer) ? answer : chips.find(stale));
@@ -39,7 +46,8 @@
   export async function preview(chip: ReplyChip, focus: boolean) {
     const index = chips.indexOf(chip);
     if (index < 0) return;
-    open = { index, source: chip.source };
+    preferredIndex = index;
+    openSource = chip.source;
     await tick();
     if (focus && answer === chip) comment?.focus({ preventScroll: true });
   }
@@ -52,7 +60,8 @@
 
   function toggle(chip: ReplyChip, i: number) {
     if (index === i) return close();
-    open = { index: i, source: chip.source };
+    preferredIndex = i;
+    openSource = chip.source;
     if (chip.passage) void jump(chip);
   }
 
@@ -73,12 +82,12 @@
 
   function close() {
     list?.children[index]?.querySelector('button')?.focus();
-    open = undefined;
+    openSource = undefined;
   }
 
   function changeOrder(next: ReplyChip[]) {
-    const position = next.indexOf(answer);
-    open = position < 0 ? undefined : { index: position, source: answer.source };
+    preferredIndex = next.indexOf(answer);
+    if (preferredIndex < 0) openSource = undefined;
     onchange?.(next);
   }
 
@@ -270,7 +279,14 @@
             oninput={(event) => onchange?.(chips.with(index, { ...answer, body: event.currentTarget.value }))}></textarea>
           <div class="mt-1 flex flex-wrap justify-end gap-1 text-(--link)">
             {#if answer.passage}
-              <button type="button" class="hover:bg-destructive/10 me-auto min-h-9 rounded px-2 text-(--error-foreground)" onclick={() => onRemoveQuote?.(index)}>
+              <button
+                type="button"
+                class="hover:bg-destructive/10 me-auto min-h-9 rounded px-2 text-(--error-foreground)"
+                onclick={() => {
+                  onRemoveQuote?.(index);
+                  openSource = undefined;
+                }}
+              >
                 Remove quote
               </button>
               <button type="button" class="min-h-9 rounded px-2 hover:bg-(--link)/10 disabled:opacity-50" disabled={!answer.body} onclick={clearComment}>Clear comment</button>
@@ -284,7 +300,7 @@
                 class="min-h-8 rounded px-2 hover:bg-(--link)/10"
                 onclick={() => {
                   onPlainText?.(index);
-                  open = undefined;
+                  openSource = undefined;
                 }}
               >
                 Make text

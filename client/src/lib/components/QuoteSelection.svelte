@@ -1,13 +1,10 @@
 <script lang="ts">
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Quote from '@lucide/svelte/icons/quote';
   import { MAX_QUOTE_LENGTH, passageChip, type ReplyChip } from '#lib/rich/interactive/replies.js';
 
-  let { container, addToReply, inComposer = false }: { container: HTMLElement; addToReply: (chip: ReplyChip) => void; inComposer?: boolean } = $props();
-  let selection = $state.raw<{ block: HTMLElement; range: Range; excerpt: string; x?: number; y?: number }>();
-
-  export function composerAction() {
-    return inComposer && selection ? quoteButton : undefined;
-  }
+  let { container, addToReply }: { container: HTMLElement; addToReply: (chip: ReplyChip) => void } = $props();
+  let selection = $state.raw<{ block: HTMLElement; range: Range; excerpt: string; x: number; y: number }>();
 
   function update() {
     selection = undefined;
@@ -20,16 +17,15 @@
     if (!block || !container.contains(block) || element?.closest('button, input, textarea, [contenteditable]')) return;
     const excerpt = selected.toString().trim();
     if (!excerpt) return;
-    if (inComposer) {
-      selection = { block, range, excerpt };
-      return;
-    }
     const rect = range.getBoundingClientRect();
     const bounds = container.getBoundingClientRect();
     if (rect.bottom < bounds.top || rect.top > bounds.bottom) return;
-    const below = rect.top < bounds.top + 52 || window.matchMedia?.('(pointer: coarse)').matches;
+    const touch = isMobileViewport() || window.matchMedia?.('(pointer: coarse)').matches;
+    const above = rect.top - 50;
+    const below = rect.bottom + (touch ? 24 : 14);
+    const showBelow = (touch && below + 48 <= bounds.bottom) || above < bounds.top + 4;
     const x = Math.max(bounds.left + 52, Math.min(rect.left + rect.width / 2, bounds.right - 52));
-    const y = Math.max(bounds.top + 4, Math.min(below ? rect.bottom + 14 : rect.top - 46, bounds.bottom - 44));
+    const y = Math.max(bounds.top + 4, Math.min(showBelow ? below : above, bounds.bottom - 48));
     selection = { block, range, excerpt, x, y };
   }
 
@@ -40,7 +36,7 @@
   });
 
   function reposition() {
-    if (!inComposer && selection) update();
+    if (selection) update();
   }
 
   function quote() {
@@ -63,25 +59,17 @@
 <svelte:document onselectionchange={update} />
 <svelte:window onresize={update} />
 
-{#snippet quoteButton()}
-  {#if selection}
-    <button
-      type="button"
-      class="flex shrink-0 items-center gap-1.5 border font-medium select-none {inComposer
-        ? 'min-h-11 rounded-lg border-(--link)/35 bg-(--link)/10 px-2.5 text-[13px] text-(--link) active:bg-(--link)/20'
-        : 'bg-popover text-popover-foreground border-border hover:bg-accent fixed z-40 min-h-10 -translate-x-1/2 rounded-xl px-3.5 text-sm shadow-lg'}"
-      style:left={selection.x === undefined ? undefined : selection.x + 'px'}
-      style:top={selection.y === undefined ? undefined : selection.y + 'px'}
-      onpointerdown={(event) => event.preventDefault()}
-      onclick={quote}
-      disabled={selection.excerpt.length > MAX_QUOTE_LENGTH}
-    >
-      <Quote size={16} aria-hidden="true" />
-      {selection.excerpt.length > MAX_QUOTE_LENGTH ? 'Select less text' : 'Quote'}
-    </button>
-  {/if}
-{/snippet}
-
-{#if !inComposer}
-  {@render quoteButton()}
+{#if selection}
+  <button
+    type="button"
+    class="bg-popover text-popover-foreground border-border hover:bg-accent fixed z-40 flex min-h-11 -translate-x-1/2 items-center gap-1.5 rounded-xl border px-3.5 text-sm font-medium shadow-lg select-none"
+    style:left={selection.x + 'px'}
+    style:top={selection.y + 'px'}
+    onpointerdown={(event) => event.preventDefault()}
+    onclick={quote}
+    disabled={selection.excerpt.length > MAX_QUOTE_LENGTH}
+  >
+    <Quote size={16} aria-hidden="true" />
+    {selection.excerpt.length > MAX_QUOTE_LENGTH ? 'Select less text' : 'Quote'}
+  </button>
 {/if}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PimoteAgentMessage, PimoteResponse } from '@pimote/shared';
+import type { PimoteAgentMessage, PimoteResponse, SessionState } from '@pimote/shared';
 import { decodeReply } from '#lib/rich/interactive/replies.js';
 import MessageList from '#lib/components/MessageList.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
@@ -37,6 +37,20 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+function sessionState(sessionId: string): SessionState {
+  return {
+    sessionId,
+    sessionFile: undefined,
+    model: null,
+    thinkingLevel: 'high',
+    availableThinkingLevels: [],
+    isStreaming: false,
+    isCompacting: false,
+    autoCompactionEnabled: true,
+    messageCount: 1,
+  };
+}
+
 function attachWorker() {
   sessionRegistry.handleEvent({
     type: 'subagent_view_snapshot',
@@ -45,17 +59,7 @@ function attachWorker() {
     path: ['worker'],
     incarnation: 'inc',
     viewCursor: 0,
-    state: {
-      sessionId: 'child',
-      sessionFile: undefined,
-      model: null,
-      thinkingLevel: 'high',
-      availableThinkingLevels: [],
-      isStreaming: false,
-      isCompacting: false,
-      autoCompactionEnabled: false,
-      messageCount: 1,
-    },
+    state: sessionState('child'),
     messages: [question],
   });
 }
@@ -86,9 +90,87 @@ function submittedMessage() {
   return commands.find((command) => command.type === 'submit_chat_message')?.message;
 }
 
+async function select(node: Element) {
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event('selectionchange'));
+  await tick();
+  expect(control('Quote')?.closest('.session-composer')).toBeNull();
+  await click('Quote');
+}
+
+async function edit(field: string, value: string) {
+  const input = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${field}"]`)!;
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+}
+
+it('keeps a half-written comment open through a surface switch, resync and reload until Done', async () => {
+  viewport.mobile = true;
+  const messages: Array<PimoteAgentMessage> = [{ role: 'assistant', entryId: 'saved', content: [{ type: 'text', text: '**First** or *second*?' }] }];
+  sessionRegistry.viewed!.messages = messages;
+  attachWorker();
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await select(document.querySelector('.assistant-message strong')!);
+  await edit('Edit comment for First', 'Already finished');
+  await click('Done');
+  await select(document.querySelector('.assistant-message em')!);
+  const comment = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Edit comment for second"]');
+  await edit('Edit comment for second', 'What if we');
+  sessionRegistry.selectSubagentView('root', ['worker']);
+  await tick();
+  expect(comment()).toBeNull();
+  await typeDraft('Separate draft');
+  sessionRegistry.selectSubagentView('root', null);
+  await tick();
+  expect(comment()?.value).toBe('What if we');
+
+  connection.ready = false;
+  await edit('Edit comment for second', 'What if we\n  tried ');
+  connection.ready = true;
+  sessionRegistry.handleEvent({
+    type: 'full_resync',
+    sessionId: 'root',
+    state: sessionState('root'),
+    messages,
+  });
+  await tick();
+  expect(comment()?.value).toBe('What if we\n  tried ');
+
+  const reload = async () => {
+    await unmount(page);
+    sessionRegistry.sessions = {};
+    page = mount(SessionPage, { target: document.body });
+    await tick();
+    sessionRegistry.addSession('root', '/work', 'work', { restoreDraft: true });
+    await tick();
+  };
+  await reload();
+  expect(comment()?.value).toBe('What if we\n  tried ');
+  await click('Done');
+  await reload();
+  expect(comment()).toBeNull();
+  await click('Send');
+  expect(decodeReply(submittedMessage()!)).toMatchObject({
+    chips: [
+      { passage: { excerpt: 'First' }, body: 'Already finished' },
+      { passage: { excerpt: 'second' }, body: 'What if we\n  tried ' },
+    ],
+    text: '',
+  });
+  await reload();
+  expect(control('First')).toBeUndefined();
+  expect(control('second')).toBeUndefined();
+});
+
 it.each([false, true])('collects, revisits and annotates passages and keeps the excerpt when a source disappears (mobile: %s)', async (mobile) => {
   viewport.mobile = mobile;
-  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
   const root = sessionRegistry.viewed!;
   root.messages = [
     { role: 'assistant', entryId: 'first', content: [{ type: 'text', text: 'Check **A & B**. Then check **A & B** again.' }] },
@@ -101,25 +183,6 @@ it.each([false, true])('collects, revisits and annotates passages and keeps the 
   if (mobile) {
     expect(document.querySelector('[title="Slash commands"]')).not.toBeNull();
   }
-  const select = async (node: Element) => {
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    document.dispatchEvent(new Event('selectionchange'));
-    await tick();
-    if (mobile) {
-      expect(document.querySelector('[title="Slash commands"]')).toBeNull();
-    }
-    await click('Quote');
-  };
-  const edit = async (field: string, value: string) => {
-    const input = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${field}"]`)!;
-    input.value = value;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    await tick();
-  };
   await select(document.querySelectorAll('.assistant-message strong')[1]);
   await edit('Edit comment for A & B', 'Why twice?');
   await click('Remove quote');

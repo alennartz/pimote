@@ -39,7 +39,7 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
-  let { draft = false, beforeComposer, showPassage, quoteAction }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage; quoteAction?: Snippet } = $props();
+  let { draft = false, beforeComposer, showPassage }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage } = $props();
   let replies = $state<ReplyChips>();
   let inputText = $state('');
   const editor = $derived(projectReferences(inputText));
@@ -67,7 +67,8 @@
   const activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
   const conversation = $derived(sessionRegistry.viewedConversation);
   const rootSessionId = $derived(sessionRegistry.viewedSessionId);
-  const activeSurfaceKey = $derived(conversation?.sessionId ?? rootSessionId ?? '');
+  // On reload the route can select the root before its draft has been hydrated.
+  const activeSurfaceKey = $derived(conversation?.sessionId ?? '');
   const noSession = $derived(rootSessionId === null);
   const isPending = $derived(rootSessionId?.startsWith('pending-') ?? false);
   const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null);
@@ -572,6 +573,7 @@
     const text = prepared?.message ?? withAttachments(draftText, recalledFiles);
     historyStash = null;
     const originatingChild = activeChild;
+    const submittedOpenReply = origin.draftOpenReply;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
     const followUp = !originatingChild && !text.startsWith('/') && !isBangCommand && requestedDelivery !== 'nextTurn';
@@ -616,6 +618,7 @@
       if (items.length) session.draftFiles = submittedFiles;
       if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
+      sessionRegistry.setDraftOpenReply(sessionId, submittedOpenReply);
       if (!isCurrent()) return;
       loadDraft(draft);
       if (!preserveImages) stagedImages = images.filter((image) => image.startsWith('data:'));
@@ -860,6 +863,10 @@
     tick().then(() => {
       textareaEl!.selectionStart = textareaEl!.selectionEnd = cursorPos;
     });
+  }
+
+  function setOpenReply(source: string | undefined) {
+    if (conversation) sessionRegistry.setDraftOpenReply(conversation.sessionId, source);
   }
 
   function updateChips(next: ReplyChip[]) {
@@ -1119,7 +1126,16 @@
     {/if}
     {#if chips.length}
       {#key activeSurfaceKey}
-        <ReplyChips bind:this={replies} {chips} {showPassage} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} onRemoveQuote={removeQuote} />
+        <ReplyChips
+          bind:this={replies}
+          bind:openSource={() => conversation?.draftOpenReply, setOpenReply}
+          {chips}
+          {showPassage}
+          staleQuotes={quotes.stale}
+          onchange={updateChips}
+          onPlainText={makePlainText}
+          onRemoveQuote={removeQuote}
+        />
       {/key}
     {/if}
   {/snippet}
@@ -1127,9 +1143,7 @@
   {@render beforeComposer?.()}
   {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
-    {#if quoteAction}
-      {@render quoteAction()}
-    {:else if !noSession && !chips.length && !inputText.startsWith('/')}
+    {#if !noSession && !chips.length && !inputText.startsWith('/')}
       <button
         class="text-muted-foreground bg-secondary border-border hover:bg-accent active:bg-accent/70 flex shrink-0 items-center justify-center rounded-lg border px-3 py-3 transition-colors md:hidden"
         onpointerdown={(e) => e.preventDefault()}

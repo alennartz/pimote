@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import com.pimote.android.car.DriveSheet
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.setup.PhoneMenu
@@ -47,10 +48,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private sealed interface WebLaunch {
-    data object Resolving : WebLaunch
-    data class Verifying(val target: PhoneTarget) : WebLaunch
+    data class Opening(val target: PhoneTarget?) : WebLaunch
     data object Launched : WebLaunch
-    data class Failed(val target: PhoneTarget) : WebLaunch
 }
 
 class MainActivity : ComponentActivity() {
@@ -79,9 +78,7 @@ class MainActivity : ComponentActivity() {
             val server = savedInstanceState.getString("server")
             val url = savedInstanceState.getString("url")
             if (server != null && url != null) {
-                val target = PhoneTarget(server, Uri.parse(url))
-                if (savedInstanceState.getBoolean("failed")) web = WebLaunch.Failed(target)
-                else openWeb(target)
+                openWeb(PhoneTarget(server, Uri.parse(url)))
             } else if (savedInstanceState.getBoolean("resolving")) openWeb()
         }
         lifecycleScope.launch {
@@ -112,10 +109,9 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("drive", drive)
         outState.putBoolean("contacts", contacts)
-        outState.putBoolean("resolving", web == WebLaunch.Resolving)
-        outState.putBoolean("failed", web is WebLaunch.Failed)
-        val target = (web as? WebLaunch.Verifying)?.target ?: (web as? WebLaunch.Failed)?.target
-        target?.let {
+        val pending = web as? WebLaunch.Opening
+        outState.putBoolean("resolving", pending != null && pending.target == null)
+        pending?.target?.let {
             outState.putString("server", it.serverId)
             outState.putString("url", it.url.toString())
         }
@@ -146,7 +142,7 @@ class MainActivity : ComponentActivity() {
     private fun openWeb(destination: PhoneTarget? = null) {
         opening?.cancel()
         val request = intent
-        web = if (destination == null) WebLaunch.Resolving else WebLaunch.Verifying(destination)
+        web = WebLaunch.Opening(destination)
         opening = lifecycleScope.launch {
             settings.loaded.first { it }
             val target = destination ?: resolve(request)
@@ -156,8 +152,9 @@ class MainActivity : ComponentActivity() {
             }
             drive = false
             contacts = false
-            web = WebLaunch.Verifying(target)
-            web = if (openVerified(target.url)) WebLaunch.Launched else WebLaunch.Failed(target)
+            web = WebLaunch.Opening(target)
+            val launched = openTrustedWebActivity(target.url) || lifecycle.withResumed { browser(target.url) }
+            web = if (launched) WebLaunch.Launched else null
         }
     }
 
@@ -169,11 +166,17 @@ class MainActivity : ComponentActivity() {
         if (missing.isNotEmpty()) callPermissions.launch(missing.toTypedArray())
     }
 
-    private fun browser(url: Uri) {
-        try {
+    private fun browser(url: Uri): Boolean {
+        if (!url.isWebDestination()) return false
+        return try {
             startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+            true
         } catch (_: ActivityNotFoundException) {
             notice("No browser available.")
+            false
+        } catch (_: SecurityException) {
+            notice("Couldn’t open the browser.")
+            false
         }
     }
 
@@ -188,7 +191,7 @@ class MainActivity : ComponentActivity() {
         Surface(Modifier.fillMaxSize(), color = PimoteTheme.colors.void) {
             Box(Modifier.systemBarsPadding().imePadding()) {
                 val launch = web
-                if (launch != null && launch !is WebLaunch.Failed) {
+                if (launch != null) {
                     BackHandler(onBack = ::cancelOpening)
                     var slow by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) { delay(700); slow = true }
@@ -213,10 +216,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (drive) DriveSheet(app, onClose = { drive = false })
-                if (launch is WebLaunch.Failed) {
-                    val servers by settings.servers.collectAsState()
-                    servers.find { it.id == launch.target.serverId }?.let { VerificationError(it, launch.target) }
-                } else problem?.let { message ->
+                problem?.let { message ->
                     AlertDialog(
                         onDismissRequest = signIn::dismissError,
                         title = { Text("Native sign-in unavailable") },
@@ -226,22 +226,5 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    @Composable
-    private fun VerificationError(server: Settings.Config, destination: PhoneTarget) {
-        AlertDialog(
-            onDismissRequest = { web = null },
-            title = { Text("Couldn’t verify ${server.label}") },
-            text = {
-                SelectionContainer {
-                    Text("Your browser couldn’t verify this app at ${server.pimoteOrigin}/.well-known/assetlinks.json. The file must match this app and be accessible without sign-in. Calls and alerts use a separate sign-in.")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { web = null; browser(destination.url) }) { Text("Open in browser") }
-            },
-            dismissButton = { TextButton(onClick = { web = null }) { Text("Menu") } },
-        )
     }
 }

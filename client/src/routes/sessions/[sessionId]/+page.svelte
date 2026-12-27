@@ -326,7 +326,7 @@
         {/if}
         <PendingSteeringMessages />
         <ActiveSessionBar desktopQueue={draft ? 'draft' : 'auto'} />
-        <InputBar bind:this={composer} {draft} showPassage={transcript?.showPassage} quoteAction={transcript?.composerQuoteAction()}>
+        <InputBar bind:this={composer} {draft} showPassage={transcript?.showPassage}>
           {#snippet beforeComposer()}
             <InlineSelect />
           {/snippet}
