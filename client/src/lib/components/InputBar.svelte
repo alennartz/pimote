@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack, tick, type Snippet } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
@@ -126,7 +127,7 @@
     const queued = chatEnabled ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
-      if (message.role !== 'user') continue;
+      if (message.role !== 'user' || (message.username && message.username !== userIdentity.connectionName)) continue;
       const text = message.content
         .filter((content) => content.type === 'text' && content.text)
         .map((content) => content.text!)
@@ -981,6 +982,7 @@
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
     if (e.key === 'Enter' && e.isComposing) return;
+    if (e.key === 'ArrowUp' && e.altKey) return;
     if (chatEnabled && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!e.altKey && e.ctrlKey !== e.metaKey && delivery) void sendMessage(delivery);

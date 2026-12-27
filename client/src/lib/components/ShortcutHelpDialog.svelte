@@ -29,6 +29,7 @@
       rows: [
         { keys: 'Mod+K', label: 'Open or close the launcher' },
         { keys: 'Mod+L', label: 'Lock or unlock the current session' },
+        { keys: 'Mod+Shift+P', label: 'Park for the default duration' },
         { keys: '?', label: 'Show or hide this shortcut map' },
       ],
     },
@@ -80,6 +81,7 @@
       rows: [
         { keys: 'Mod+F', label: 'Find in conversation' },
         { keys: 'Escape', label: 'Close find' },
+        { keys: 'Alt+ArrowUp', label: 'Jump to the previous prompt' },
         { keys: 'Mod+End', label: 'Stick to the bottom' },
       ],
     },
@@ -90,7 +92,7 @@
         { keys: 'Shift+Enter', label: 'New line' },
         { keys: 'Tab', label: 'Accept autocomplete suggestion' },
         { keys: 'Escape', label: 'Dismiss suggestion or abort while streaming' },
-        { keys: 'ArrowUp', label: 'Recall previous message' },
+        { keys: 'ArrowUp', label: 'Recall your previous message' },
         { keys: 'ArrowDown', label: 'Next message or back to your draft' },
         { keys: 'End', label: 'From history: jump straight to your draft' },
       ],

@@ -424,6 +424,30 @@ describe('MessageList transcript bottom shortcut contract', () => {
     flushSync();
   }
 
+  it('walks adjacent prompts across the window boundary without taking composer focus', async () => {
+    seedSession('s1', 200);
+    for (const index of [5, 6]) {
+      sessionRegistry.sessions.s1.messages[index] = { role: 'user', entryId: 'u' + index, content: [{ type: 'text', text: 'Prompt ' + index }] };
+    }
+    sessionRegistry.switchTo('s1');
+    mountList();
+    flushSync();
+    await settle();
+    paint();
+    const composer = document.createElement('textarea');
+    document.body.append(composer);
+    composer.focus();
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    for (const key of ['m6', 'm5']) {
+      composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      paint();
+      expect(scroll.mock.contexts.at(-1)).toBe(container.querySelector('[data-message-key="' + key + '"]'));
+      expect(document.activeElement).toBe(composer);
+    }
+  });
+
   it('Mod+End scrolls a detached transcript to the bottom even when a textarea is focused', async () => {
     seedSession('s1', 40);
     sessionRegistry.switchTo('s1');

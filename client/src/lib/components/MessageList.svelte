@@ -251,7 +251,7 @@
       if (!scrollContainer) return;
       const top = scrollContainer.getBoundingClientRect().top;
       const positions = transcriptPositions();
-      const virtualizedTarget = virtualizedPreviousUser();
+      const virtualizedTarget = previousUserBefore(windowStart);
       // The sticky preview overlays the top of the viewport (~39px tall), so a
       // row is only truly visible once its bottom clears the band it covers.
       stickyEntryId = previousUserTarget(positions, top, 40, virtualizedTarget);
@@ -398,6 +398,25 @@
       closeFind();
     },
     () => ({ enabled: findOpen, ignoreInputs: false, ignoreDefaultPrevented: true }),
+  );
+
+  // Centering one prompt can bring several older prompts into view. Step
+  // through those too, until the reader scrolls away from the last jump.
+  let promptJump: { key: string; top: number } | undefined;
+  createHotkey(
+    'Alt+ArrowUp',
+    async (event) => {
+      if (isInsideDialog(event.target) || event.isComposing || !scrollContainer) return;
+      event.preventDefault();
+      const index = promptJump?.top === scrollContainer.scrollTop ? displayEntries.findIndex((entry) => entry.key === promptJump?.key) : -1;
+      const key = index < 0 ? jumpEntryId : previousUserBefore(index);
+      if (!key) return;
+      focusedEntryKey = key;
+      scrollToEntry(key);
+      await tick();
+      promptJump = { key, top: scrollContainer.scrollTop };
+    },
+    { ignoreInputs: false, ignoreDefaultPrevented: true, preventDefault: false },
   );
 
   // Mod+End pins the transcript to the bottom even while typing in a text field,
@@ -571,10 +590,8 @@
   });
   const visibleEntries = $derived(displayEntries.slice(windowStart));
 
-  /** The last user row before the rendered window is the logical previous
-   * message when the nearer rows have been virtualized away. */
-  function virtualizedPreviousUser(): string | null {
-    for (let index = Math.min(windowStart, displayEntries.length) - 1; index >= 0; index -= 1) {
+  function previousUserBefore(end: number): string | null {
+    for (let index = end - 1; index >= 0; index -= 1) {
       const entry = displayEntries[index];
       if (entry.kind === 'message' && entry.message.role === 'user') return entry.key;
     }
@@ -682,6 +699,7 @@
   });
 
   function scrollToBottom() {
+    promptJump = undefined;
     wheel.cancel();
     clearTimeout(scrollEndTimer);
     scrolling = false;

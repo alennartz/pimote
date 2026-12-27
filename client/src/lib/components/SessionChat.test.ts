@@ -97,6 +97,31 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it('recalls only my prompts and unattributed history even after a peer leaves', async () => {
+  for (const [username, text] of [
+    [undefined, 'Legacy'],
+    ['Ada', 'Mine'],
+    ['Sam', 'Theirs'],
+  ] as const) {
+    dispatch({ type: 'message_end', message: { role: 'user', username, content: [{ type: 'text', text }] } });
+  }
+  const field = await draftIn(await render(InputBar), 'Unfinished');
+  key(field, { key: 'ArrowUp', altKey: true });
+  await tick();
+  expect(field.value).toBe('Unfinished');
+  chat({ participants: ['Ada'] });
+  for (const [action, text] of [
+    ['ArrowUp', 'Mine'],
+    ['ArrowUp', 'Legacy'],
+    ['ArrowDown', 'Mine'],
+    ['ArrowDown', 'Unfinished'],
+  ]) {
+    key(field, { key: action });
+    await tick();
+    expect(field.value).toBe(text);
+  }
+});
+
 it('uses Ctrl or Command+Enter for the current alternate delivery as the agent starts', async () => {
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);

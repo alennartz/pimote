@@ -301,6 +301,24 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'lock', sessionId: 'Review', locked: !locked });
   });
 
+  it('quick parks once for the configured duration and leaves Print alone', async () => {
+    vi.useFakeTimers();
+    mobile.mockReturnValue(false);
+    rotation.snapshot.parkMinutes = 45;
+    add('Review', 'waiting', 1);
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    const press = (shiftKey: boolean, repeat = false) => {
+      const event = new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey, repeat, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(press(false)).toBe(false);
+    expect(press(true)).toBe(true);
+    press(true, true);
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: Date.now() + 45 * 60_000 } });
+  });
+
   it('reveals Lock and Park above Abort without aborting, and collapses after an action', async () => {
     add('Busy', 'working', 1);
     sessionRegistry.switchTo('Busy');
