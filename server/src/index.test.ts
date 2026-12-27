@@ -302,7 +302,7 @@ describe('main — file download bootstrap wiring', () => {
 
     expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['session-1']) }));
     expect(mocks.userProfiles.load).toHaveBeenCalledOnce();
-    expect(mocks.userProfiles.gc).toHaveBeenCalledWith(new Set(['session-1']));
+    expect(mocks.userProfiles.gc).toHaveBeenCalledWith(new Set(['session-1']), new Set());
     expect(mocks.scanWorkspaceModel).toHaveBeenCalledWith({ roots: ['/workspace'], onWarning: expect.any(Function) });
     expect(PimoteSessionManager.create).toHaveBeenCalledWith(
       mocks.config,
@@ -876,6 +876,39 @@ describe('main — manager toolset port wiring', () => {
         externalProcessCount: 0,
       },
     ]);
+  });
+
+  it('drops stale archived references from the work queue at boot', async () => {
+    const { UserProfiles } = await vi.importActual<typeof UserProfilesModule>('./user-profiles.js');
+    const path = join(testStateDir, 'stale-profiles.json');
+    const profiles = new UserProfiles(path);
+    const workspacePath = '/workspace/project';
+    const kept = { sessionId: 'kept', workspacePath };
+    await profiles.link('alice', { sessionId: 'archived', workspacePath });
+    await profiles.link('alice', kept);
+    await profiles.select('alice', 'archived');
+    mocks.UserProfiles.mockImplementationOnce(function () {
+      return new UserProfiles(path);
+    });
+    const records = ['archived', 'kept'].map((id) => ({
+      id,
+      path: `/sessions/${id}.jsonl`,
+      created: new Date(),
+      modified: new Date(),
+      messageCount: 2,
+      firstMessage: 'Hello',
+    }));
+    mocks.sessionRecords.listSessionRecords.mockImplementation(async (workspace: string) => (workspace === workspacePath ? records : []));
+    mocks.sessionMetadataStore.isArchived.mockImplementation((file: string) => file === '/sessions/archived.jsonl');
+
+    const queue = toolNamed(await registeredManagerTools(), 'pimote_get_rotation');
+    const result = await queue.execute('call-1', { username: 'alice' }, undefined, undefined, {});
+
+    expect(result.structuredContent.rows).toEqual([expect.objectContaining({ sessionId: publicId('kept') })]);
+    await profiles.load();
+    expect(profiles.get('alice')).toEqual([kept]);
+    expect(profiles.selection('alice')).toBeNull();
+    expect(mocks.gcStaticHostStore).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['archived', 'kept']) }));
   });
 
   it('wires listDiskSessions: search lists every workspace through SessionRecords and enriches with the archived lookup', async () => {

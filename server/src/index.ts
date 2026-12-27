@@ -258,22 +258,21 @@ export async function main(options: StartOptions = {}) {
   // registry/store/factory singletons shared by the session manager and the
   // HTTP route handler. The registry is process-lifetime; sessions register
   // and unregister against it as they load and shut down.
-  const validSessionIds = await enumerateValidSessionIds(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths());
+  const inventory = await enumerateSessions(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths(), sessionMetadataStore);
+  const validSessionIds = inventory?.validSessionIds ?? null;
   if (validSessionIds) {
     await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validSessionIds });
   }
 
-  // Per-user open-session profiles: load the store, then prune entries naming
-  // sessions the boot sweep could not validate (same sweep as the static-host
-  // store; a failed sweep keeps every entry).
+  // Archived records still own their artifacts but cannot be open in a user's queue.
   const userProfiles = new UserProfiles(PIMOTE_USER_PROFILES_PATH, (paths) => {
     workspaceListing.invalidateSessionMetadata(paths);
     const primaries = new Set(paths.map((path) => taskWorkspaces.getByPath(path)?.primary ?? path));
     WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], clientRegistryRef.current);
   });
   await userProfiles.load();
-  if (validSessionIds) {
-    await userProfiles.gc(validSessionIds);
+  if (inventory) {
+    await userProfiles.gc(inventory.validSessionIds, inventory.archivedSessionIds);
   }
   await userProfiles.dropAllViews();
   const topology = loadFederation();
@@ -1109,7 +1108,7 @@ function isDirectRun(): boolean {
  * against one would delete every persisted bundle on a transient I/O hiccup at
  * boot. The sweep is skipped instead and the next clean boot reclaims orphans.
  */
-async function enumerateValidSessionIds(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords, taskPaths: Array<string>): Promise<Set<string> | null> {
+async function enumerateSessions(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords, taskPaths: Array<string>, metadata: FileSessionMetadataStore) {
   try {
     const warnings: Array<WorkspaceScanWarning> = [];
     const tree = await scanWorkspaceModel({
@@ -1124,14 +1123,18 @@ async function enumerateValidSessionIds(roots: Array<string>, managerRoot: strin
       return null;
     }
     const validSessionIds = new Set<string>();
+    const archivedSessionIds = new Set<string>();
     for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
       // Strict enumeration: one unlistable workspace voids completeness too.
       const records = await sessionRecords.listSessionRecords(workspacePath, { failOnError: true });
       for (const record of records) {
         validSessionIds.add(record.id);
+        if (metadata.isArchived(record.path)) {
+          archivedSessionIds.add(record.id);
+        }
       }
     }
-    return validSessionIds;
+    return { validSessionIds, archivedSessionIds };
   } catch (error) {
     console.warn('[pimote] static-host GC: failed to enumerate sessions, skipping sweep this boot', error);
     return null;
