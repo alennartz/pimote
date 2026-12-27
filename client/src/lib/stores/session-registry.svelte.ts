@@ -878,6 +878,7 @@ export interface PerSessionState {
   usageBreakdown?: PimoteUsageBreakdown;
   /** Client-owned composer text, persisted per tab across reloads. */
   draftText: string;
+  draftOpenReply?: string;
   submittedDoneRevision?: string;
   /** Recalled uploads and locally staged images kept while reviewing changes. */
   chatDraftImages?: ReadonlyArray<string>;
@@ -1642,7 +1643,7 @@ export class SessionRegistry {
 
   private persistDraft(session: PerSessionState): void {
     if (!session.sessionId.startsWith('pending-')) {
-      setSessionDraft(session.sessionId, { text: session.draftText });
+      setSessionDraft(session.sessionId, { text: session.draftText, openReply: session.draftOpenReply });
     }
   }
 
@@ -1655,6 +1656,16 @@ export class SessionRegistry {
     }
     const draft = getSessionDraft(sessionId, connection.serverId);
     session.draftText = draft.text;
+    session.draftOpenReply = draft.openReply;
+  }
+
+  setDraftOpenReply(sessionId: string, source: string | undefined): void {
+    const session = this.getSessionState(sessionId);
+    if (!session || session.draftOpenReply === source) {
+      return;
+    }
+    session.draftOpenReply = source;
+    this.persistDraft(session);
   }
 
   /** Save draft text for a session and optionally notify a mounted composer. */
@@ -1662,6 +1673,9 @@ export class SessionRegistry {
     const session = this.getSessionState(sessionId);
     if (session) {
       session.draftText = text;
+      if (!text) {
+        session.draftOpenReply = undefined;
+      }
       this.persistDraft(session);
     }
     if (options?.notify !== false) {
@@ -1866,6 +1880,7 @@ export class SessionRegistry {
     const ambiguousRebind = current && !current.closed && sameIncarnation && !rebind && current.cwdAwaitingRebind !== undefined && current.cwdAwaitingGeneration === undefined;
     const attachment = current && !rebind ? current : this.createSubagentAttachment(snapshot.sessionId, snapshot);
     attachment.draftText = current?.draftText ?? attachment.draftText;
+    attachment.draftOpenReply = current?.draftOpenReply;
     attachment.draftFiles = current?.draftFiles ?? attachment.draftFiles;
     attachment.incarnation = snapshot.incarnation;
     attachment.sessionId = snapshot.childSessionId;
@@ -2449,6 +2464,7 @@ export class SessionRegistry {
           this.clearBashOutputBytes(sessionId);
         }
         rebuilt.draftText = session.draftText;
+        rebuilt.draftOpenReply = session.draftOpenReply;
         rebuilt.draftFiles = session.draftFiles;
         rebuilt.submittedDoneRevision = session.submittedDoneRevision;
         if (session.chatDraftImages !== undefined) {

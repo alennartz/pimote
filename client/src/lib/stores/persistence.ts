@@ -23,6 +23,7 @@ export interface PersistedSession {
  *  can edit the same server session without sharing unsent text. */
 export interface SessionDraft {
   text: string;
+  openReply?: string;
 }
 
 const emptySessionDraft = (): SessionDraft => ({ text: '' });
@@ -63,7 +64,7 @@ function readSessionDrafts(): Record<string, SessionDraft> {
     const drafts = emptyDraftMap();
     for (const [sessionId, value] of Object.entries(parsed)) {
       if (isSessionDraft(value) && value.text !== '') {
-        drafts[sessionId] = { text: value.text };
+        drafts[sessionId] = { text: value.text, openReply: typeof value.openReply === 'string' ? value.openReply : undefined };
       }
     }
     return drafts;
@@ -120,7 +121,7 @@ export function setSessionDraft(sessionId: string, draft: SessionDraft): void {
     if (draft.text === '') {
       delete drafts[key];
     } else {
-      drafts[key] = { text: draft.text };
+      drafts[key] = draft;
     }
     if (Object.keys(drafts).length === 0) {
       sessionStorage.removeItem(KEY_SESSION_DRAFTS);
