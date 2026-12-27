@@ -40,7 +40,7 @@ class PhoneMenuTest {
         val app = RuntimeEnvironment.getApplication() as PimoteApp
         val settings = app.container.settings
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
-        WorkManager.initialize(app, Configuration.Builder().build())
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
         val (home, work) = runBlocking {
             val home = settings.save(Settings.Config("https://personal.example", label = "Personal"))
             val work = settings.save(Settings.Config("https://office.example", label = "Office"))
@@ -78,9 +78,13 @@ class PhoneMenuTest {
         val launch = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val activity = Robolectric.buildActivity(MainActivity::class.java, launch).setup()
         fun back() = compose.runOnIdle { activity.get().onBackPressedDispatcher.onBackPressed() }
+        fun nextDestination(): String? {
+            compose.waitUntil(5_000) { compose.runOnIdle { shadowOf(app).peekNextStartedActivity() != null } }
+            return shadowOf(app).nextStartedActivity?.dataString
+        }
         try {
             // No TWA provider is installed. Native sign-in must not gate the web launch.
-            assertEquals(home.pimoteOrigin, shadowOf(activity.get()).nextStartedActivity?.dataString)
+            assertEquals(home.pimoteOrigin, nextDestination())
             activity.pause().resume()
             compose.onNodeWithText("Return to Pimote").assertExists()
             compose.onNodeWithText("Drive").assertExists()
@@ -103,7 +107,7 @@ class PhoneMenuTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Return to Pimote").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(work.id, settings.current.value?.id)
             compose.onNodeWithText("Return to Pimote").performClick()
-            assertEquals(work.pimoteOrigin, shadowOf(activity.get()).nextStartedActivity?.dataString)
+            assertEquals(work.pimoteOrigin, nextDestination())
             activity.pause().resume()
             back()
             assertTrue(activity.get().isFinishing)

@@ -1,7 +1,7 @@
 package com.pimote.wear
 
 import com.pimote.android.protocol.normalizeUserName
-import com.pimote.wear.auth.Credentials
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal data class PhoneSelection(val id: String, val origin: String, val profile: String, val access: String) {
+internal data class PhoneSelection(val id: String, val origin: String, val profile: String, val access: String, val node: String? = null) {
     val host get() = origin.removePrefix("https://")
     val oauth get() = access == "oauth"
 
@@ -29,14 +29,14 @@ internal data class PhoneState(
     val previews: String = "[]",
 ) {
     companion object {
-        fun parse(id: String?, origin: String?, profile: String?, access: String?, allowed: Set<String>): PhoneState {
+        fun parse(id: String?, origin: String?, profile: String?, access: String?, allowed: Set<String>, node: String? = null): PhoneState {
             val url = origin?.toHttpUrlOrNull()
             if (id.isNullOrBlank() || url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.encodedPath != "/" || url.query != null || url.fragment != null || url.toString() != "$origin/" ||
                 profile.isNullOrBlank() || profile != normalizeUserName(profile) ||
                 access.isNullOrBlank() || access !in listOf("direct", "oauth", "pending") ||
                 (access == "oauth" && id !in allowed)) return PhoneState(null, allowed)
-            return PhoneState(PhoneSelection(id, origin, profile, access), allowed)
+            return PhoneState(PhoneSelection(id, origin, profile, access, node), allowed)
         }
     }
 }
@@ -44,13 +44,28 @@ internal data class PhoneState(
 /** A fresh identity even when switching away and back to the same profile. */
 internal class WatchConnection(val selection: PhoneSelection?) {
     val id = UUID.randomUUID().toString()
+    private val lock = Mutex()
+    private var cached: Credentials? = null
+
+    suspend fun credentials(
+        rejected: String? = null,
+        request: suspend (PhoneSelection, String?) -> Credentials?,
+    ): Credentials? = selection?.credentials {
+        lock.withLock {
+            val existing = cached
+            if (existing != null && existing.token != rejected && existing.expiresAt > System.currentTimeMillis() + 5_000) {
+                return@withLock existing
+            }
+            cached = null
+            request(selection, rejected)?.also { cached = it }
+        }
+    }
 }
 
 internal class SelectionSync(
     cached: PhoneState,
     private val readPhone: suspend (PhoneState) -> PhoneState,
     private val save: suspend (PhoneState) -> Unit,
-    private val retain: suspend (Set<String>) -> Unit,
     private val disconnect: (PhoneSelection?) -> Unit,
     private val refreshTile: () -> Unit,
 ) {
@@ -70,21 +85,15 @@ internal class SelectionSync(
 
     suspend fun receive(state: PhoneState) = lock.withLock { apply(state) }
 
-    suspend fun signOut(expected: WatchConnection, revoke: suspend () -> Unit) = lock.withLock {
-        if (expected === current.value) apply(last, revoke)
-    }
-
-    private suspend fun apply(next: PhoneState, revoke: (suspend () -> Unit)? = null): WatchConnection {
-        if (next == last && revoke == null) return checkNotNull(current.value)
+    private suspend fun apply(next: PhoneState): WatchConnection {
+        if (next == last) return checkNotNull(current.value)
         return withContext(NonCancellable) {
-            val changed = last.selection != next.selection || revoke != null
+            val changed = last.selection != next.selection
             if (changed) {
                 current.value = null
                 disconnect(last.selection)
             }
             try {
-                revoke?.invoke()
-                if (next.allowed != last.allowed) retain(next.allowed)
                 save(next)
                 last = next
                 if (changed) current.value = WatchConnection(next.selection)

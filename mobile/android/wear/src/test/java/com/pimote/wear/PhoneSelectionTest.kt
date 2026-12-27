@@ -1,6 +1,6 @@
 package com.pimote.wear
 
-import com.pimote.wear.auth.Credentials
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import com.pimote.wear.tile.QueueComplication
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -28,7 +28,7 @@ class PhoneSelectionTest {
         assertNull(account.credentials { error("No authorization while pending") })
     }
 
-    @Test fun `OAuth uses only the selected watch grant and rejects a changed port or profile`() = runTest {
+    @Test fun `OAuth uses only the selected phone grant and rejects a changed port or profile`() = runTest {
         val selected = checkNotNull(home.selection)
         val approved = Credentials("example.org:8443", "alex", "watch")
         assertSame(approved, selected.credentials { approved })
@@ -40,29 +40,46 @@ class PhoneSelectionTest {
         }
     }
 
-    @Test fun `cached selection works offline, switches retain grants and logout revokes them`() = runTest {
-        val retained = mutableListOf<Set<String>>()
+    @Test fun `cached selection works offline and switching or signing out drops access`() = runTest {
         val disconnected = mutableListOf<PhoneSelection?>()
         val saved = mutableListOf<PhoneState>()
-        val sync = SelectionSync(home, { it }, saved::add, { retained.add(it) }, disconnected::add, {})
+        val sync = SelectionSync(home, { it }, saved::add, disconnected::add, {})
         val first = sync.refresh()
         assertEquals(home.selection, first.selection)
         assertSame(first, sync.receive(home))
         sync.receive(work)
-        sync.signOut(first) { error("Stale sign-out") }
         assertEquals(work.selection, sync.refresh().selection)
         val returned = sync.receive(home)
         assertNotEquals(first.id, returned.id)
-        assertTrue(retained.isEmpty())
         assertEquals(listOf(home.selection, work.selection), disconnected)
         sync.receive(PhoneState.parse("", "", "", "", emptySet()))
         assertNull(sync.refresh().selection)
         assertNull(saved.last().selection)
-        assertEquals(listOf(emptySet<String>()), retained)
+    }
+
+    @Test fun `phone sign-in unlocks the watch and a rejected token renews without a second login`() = runTest {
+        val pending = PhoneState.parse("home", origin, "alex", "pending", emptySet())
+        val sync = SelectionSync(pending, { it }, {}, {}, {})
+        assertNull(sync.refresh().credentials { _, _ -> error("Phone not signed in") })
+        val connected = sync.receive(home)
+        val initial = connected.credentials { selected, rejected ->
+            assertNull(rejected)
+            Credentials(selected.host, selected.profile, "first")
+        }
+        assertEquals("first", initial?.token)
+        assertSame(initial, sync.refresh().credentials { _, _ -> error("Already authorized") })
+        val renewed = connected.credentials("first") { selected, rejected ->
+            assertEquals("first", rejected)
+            Credentials(selected.host, selected.profile, "second")
+        }
+        assertEquals("second", renewed?.token)
+        assertSame(renewed, connected.credentials("first") { _, _ -> error("Already renewed") })
+        assertNull(sync.receive(pending).credentials { _, _ -> error("Signed out") })
+        assertNull(sync.receive(home).credentials { _, _ -> null })
     }
 
     @Test fun `a live change cancels authority immediately and beats an older cold-start query`() = runTest {
-        val sync = SelectionSync(home, { delay(500); home }, {}, {}, {}, {})
+        val sync = SelectionSync(home, { delay(500); home }, {}, {}, {})
         val cold = async { sync.refresh() }
         delay(10)
         val active = sync.receive(work)
@@ -74,7 +91,7 @@ class PhoneSelectionTest {
         val summary = Summary(1, 0, "private")
         val complication = QueueComplication({ 0L }) {}
         val queue = ForegroundQueue()
-        val sync = SelectionSync(home, { it }, {}, {}, {
+        val sync = SelectionSync(home, { it }, {}, {
             complication.clear()
             queue.reset(WatchState(Page.Loading("Checking queue")))
         }, {})

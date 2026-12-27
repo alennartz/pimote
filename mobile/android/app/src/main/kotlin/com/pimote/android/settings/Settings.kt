@@ -14,8 +14,9 @@ interface Settings {
         val label: String = "",
         val notifications: Boolean = false,
         val oauth: Boolean = false,
+        val signedOut: Boolean = false,
     ) {
-        fun hasRequiredGrant(signedIn: Map<String, Boolean>) = !oauth || signedIn[id] == true
+        fun hasRequiredGrant(signedIn: Map<String, Boolean>) = !oauth || (!signedOut && signedIn[id] == true)
 
         override fun toString() = "Config(id=$id)"
     }

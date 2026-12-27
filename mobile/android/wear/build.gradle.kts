@@ -37,7 +37,6 @@ dependencies {
             because("Activity Result permission requests require Fragment 1.3 or newer")
         }
     }
-    implementation("androidx.wear:wear-phone-interactions:1.1.1")
     implementation("androidx.wear:wear-remote-interactions:1.2.0")
     implementation(project(":client"))
     implementation("com.google.android.gms:play-services-wearable:20.0.1")

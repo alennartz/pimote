@@ -27,7 +27,6 @@ fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
     }
     val type = rememberInput("Reply", confirm = "Send", onResult = send)
     val dictate = rememberDictation(type, send)
-    var signingOut by remember((state.page as? Page.Queue)?.item?.key?.connectionId) { mutableStateOf(false) }
 
     WatchTheme(theme) {
         AppScaffold {
@@ -35,15 +34,6 @@ fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
                 val page = state.page
                 when {
                     page is Page.Loading -> WatchList(state.notice) { heading(page.label) }
-                    page is Page.Login -> {
-                        LaunchedEffect(Unit) {
-                            destination = null
-                            signingOut = false
-                        }
-                        WatchList(state.notice, PrimaryAction("Sign in on phone", run = watch::signIn)) {
-                            heading(page.host, page.profile)
-                        }
-                    }
                     page is Page.Setup -> {
                         WatchList(primary = PrimaryAction("Retry", run = watch::retry)) {
                             heading("Pimote")
@@ -53,17 +43,11 @@ fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
                     page is Page.Unavailable -> {
                         LaunchedEffect(Unit) {
                             destination = null
-                            signingOut = false
                         }
                         WatchList(primary = PrimaryAction("Watch queue", run = watch::retry)) {
                             heading(page.reason, "Pimote")
                             item { Text("Check Pimote on your phone.") }
                         }
-                    }
-                    signingOut && state.canSignOut -> Confirm("Sign out?", "Sign out", cancel = { signingOut = false }) {
-                        destination = null
-                        signingOut = false
-                        watch.signOut()
                     }
                     state.offline || page is Page.Offline -> {
                         val item = (page as? Page.Queue)?.item
@@ -76,7 +60,6 @@ fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
                                 heading(item.title ?: item.workspace)
                                 message?.invoke(this)
                             }
-                            if (state.canSignOut) command("Sign out", Tone.Quiet) { signingOut = true }
                         }
                     }
                     page is Page.Queue -> Queue(
@@ -85,7 +68,6 @@ fun WatchScreen(watch: Watch, theme: UiTheme = fallback(dark = true)) {
                             destination = key
                             if (voice) dictate() else type()
                         },
-                        signOut = if (state.canSignOut) ({ signingOut = true }) else null,
                     )
                 }
             }
@@ -99,14 +81,12 @@ private fun Queue(
     page: Page.Queue,
     notice: String?,
     reply: (Decision, Boolean) -> Unit,
-    signOut: (() -> Unit)?,
 ) {
     val current = page.item
     if (current == null) {
         WatchList(notice, PrimaryAction("Refresh", run = watch::retry)) {
             heading("All caught up", "Pimote")
             counts(page.summary, done = false)
-            if (signOut != null) command("Sign out", Tone.Quiet, run = signOut)
         }
         return
     }
@@ -142,7 +122,6 @@ private fun Queue(
                         if (current.previous == null) act(Action.Previous)
                     }
                     if (!current.done && current.canArchive) command("Archive session") { archiving = true }
-                    if (signOut != null) command("Sign out", Tone.Quiet, run = signOut)
                 }
             }
             else -> key(current.deferred) {

@@ -2,6 +2,7 @@ package com.pimote.wear
 
 import android.content.Context
 import android.net.Uri
+import com.pimote.android.auth.WatchAccess
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.wearable.DataClient
@@ -24,7 +25,7 @@ private fun DataItem.phoneState(): PhoneState = runCatching {
     val map = DataMapItem.fromDataItem(this).dataMap
     PhoneState.parse(
         map.getString("id"), map.getString("origin"), map.getString("profile"), map.getString("access"),
-        map.getStringArrayList("allowed").orEmpty().toSet(),
+        map.getStringArrayList("allowed").orEmpty().toSet(), uri.host,
     ).copy(notifications = map.getBoolean("notifications"), previews = map.getString("previews") ?: "[]")
 }.getOrDefault(PhoneState())
 
@@ -38,16 +39,27 @@ internal class PhoneLink(private val context: WearApp) {
     fun cached() = PhoneState.parse(
         prefs.getString("id", null), prefs.getString("origin", null), prefs.getString("profile", null),
         prefs.getString("access", null), prefs.getStringSet("allowed", emptySet()).orEmpty(),
+        prefs.getString("node", null),
     )
 
-    suspend fun save(state: PhoneState) {
+    suspend fun credentials(account: WatchConnection, rejected: String? = null) =
+        account.credentials(rejected) { selection, token ->
+            val node = checkNotNull(selection.node)
+            val request = WatchAccess(selection.id, selection.origin, selection.profile, token)
+            val reply = withTimeoutOrNull(12_000) {
+                Wearable.getMessageClient(context).sendRequest(node, WatchAccess.PATH, request.request()).await()
+            } ?: error("Phone unavailable")
+            request.credentials(reply)
+        }
+
+    fun save(state: PhoneState) {
         val selection = state.selection
         val enabled = state.notifications && selection != null && selection.access != "pending"
         notifications.value = enabled
-        val signedIn = enabled && (selection?.oauth != true || context.auth(selection).isSignedIn())
-        context.alerts.sync(if (signedIn) state else PhoneState())
+        context.alerts.sync(state)
         prefs.edit().putString("id", selection?.id).putString("origin", selection?.origin)
             .putString("profile", selection?.profile).putString("access", selection?.access)
+            .putString("node", selection?.node)
             .putStringSet("allowed", state.allowed).putBoolean("notifications", enabled).apply()
     }
 
@@ -79,7 +91,9 @@ internal class PhoneLink(private val context: WearApp) {
 
     fun report(selection: PhoneSelection, status: String) {
         val payload = JSONObject().put("origin", selection.origin).put("profile", selection.profile).put("status", status)
-        if (status == "ready") payload.put("alerts", context.alerts.allowed())
+        if (status == "ready" || status == "received") {
+            payload.put("alerts", selection.access != "pending" && context.alerts.allowed())
+        }
         send("/pimote/selection-status", payload.toString().toByteArray())
     }
 
@@ -106,7 +120,7 @@ class SelectionListener : WearableListenerService() {
                     app.selection.receive(state)
                     state.selection?.let { app.phone.report(it, "received") }
                 } catch (_: Exception) {
-                    // Sign-out failed; leave the watch disconnected until the next sync.
+                    // Leave the watch disconnected until the next sync.
                 }
             }
         }

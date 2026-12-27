@@ -47,11 +47,7 @@ class ManagedOAuth internal constructor(
         private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
             .callTimeout(20, TimeUnit.SECONDS).build()
 
-        /** Reconcile both persisted grants and pending sign-ins with the paired phone's account list. */
-        suspend fun retain(context: Context, allowed: Set<String>) = withContext(Dispatchers.IO) {
-            val known = EncryptedGrantStore.savedIds(context) + connections.keys
-            for (id in known - allowed) ManagedOAuth(context, id).signOut()
-        }
+        fun clearLegacyWatchGrants(context: Context) = EncryptedGrantStore.clear(context)
     }
 
     init { require(store.connectionId.isNotBlank()) }
@@ -178,11 +174,11 @@ class ManagedOAuth internal constructor(
     /** Retry a rejected bearer once, reusing a concurrent refresh if it already rotated the token. */
     suspend fun refresh(rejectedToken: String): String? = credentials(rejectedToken = rejectedToken)?.token
 
-    class Credentials(val host: String, val profile: String, val token: String?)
+    class Credentials(val host: String, val profile: String, val token: String?, val expiresAt: Long = Long.MAX_VALUE)
 
     private fun JSONObject.credentials(): Credentials {
         val host = required("resource").removePrefix("https://").removeSuffix("/")
-        return Credentials(host, required("profile"), required("access_token"))
+        return Credentials(host, required("profile"), required("access_token"), getLong("expires_at"))
     }
 
     suspend fun credentials(

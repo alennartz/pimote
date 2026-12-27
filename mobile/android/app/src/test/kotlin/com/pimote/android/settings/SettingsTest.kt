@@ -124,6 +124,25 @@ class SettingsTest {
         }
     }
 
+    @Test fun `explicit sign-out disables alerts and persists only for that OAuth profile`() = runBlocking {
+        launchApp { app, _ ->
+            val work = app.save(Settings.Config("https://work.example", oauth = true))
+            app.save(Settings.Config(work.pimoteOrigin, user = "personal", oauth = true))
+            app.setNotifications(work.id, true)
+            app.save(work.copy(signedOut = true))
+        }
+        launchApp { app, _ ->
+            val work = checkNotNull(app.current.value)
+            assertTrue(work.oauth)
+            assertTrue(work.signedOut)
+            assertFalse(work.notifications)
+            assertFalse(work.hasRequiredGrant(mapOf(work.id to true)))
+            assertFalse(app.servers.value.single { it.user == "personal" }.signedOut)
+            app.save(work.copy(signedOut = false))
+        }
+        launchApp { app, _ -> assertFalse(checkNotNull(app.current.value).signedOut) }
+    }
+
     @Test fun `changing sign-in mode on the phone persists across restarts`() = runBlocking {
         launchApp { app, _ -> app.save(Settings.Config("https://work.example", oauth = true)) }
         launchApp { app, _ ->
