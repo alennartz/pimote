@@ -1110,7 +1110,7 @@ export class SessionRegistry {
   }
 
   getSessionState(sessionId: string): PerSessionState | null {
-    if (this.sessions[sessionId]) {
+    if (this.sessions[sessionId] && Object.hasOwn(this.sessions, sessionId)) {
       return this.sessions[sessionId];
     }
     for (const root of Object.values(this.subagentRoots)) {
