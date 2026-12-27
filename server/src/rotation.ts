@@ -63,7 +63,7 @@ function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySe
 /** Session facts are shared. Navigation receipts and deferrals belong to one profile. */
 export class Rotation {
   private readonly pending = new Map<string, Pending>();
-  private readonly archivingReplies = new Map<string, string>();
+  private readonly finishing = new Map<string, string>();
   private readonly wakes = new Map<string, NodeJS.Timeout>();
   private readonly summaries = new Map<string, { read: Promise<RotationRow['task']>; expires: number }>();
   private readonly users: UserProfiles;
@@ -185,11 +185,8 @@ export class Rotation {
     const team = isTeamSessionId(sessionId);
     const phase = fact && this.archivingReplies.get(sessionId) === fact.revision ? 'working' : (fact?.phase ?? 'draft');
     return {
-      durable: team || isAgentSessionId(sessionId) ? (true as const) : undefined,
-      teamName: team ? this.ports.teamName?.(sessionId) : undefined,
-      mentioned: attention?.mentioned ? (true as const) : undefined,
-      phase: attention?.mentioned ? ('waiting' as const) : team ? ('active' as const) : phase,
-      since: attention?.since ?? fact?.since ?? 0,
+      phase: fact && this.finishing.get(sessionId) === fact.revision ? ('working' as const) : (fact?.phase ?? 'draft'),
+      since: fact?.since ?? 0,
       revision: fact?.revision ?? '',
     };
   }
@@ -460,19 +457,54 @@ export class Rotation {
     return { sessionId, scope, archivedCount: review.ids.length, taskId: task?.id };
   }
 
+  startHandoff(by: string, sessionId: string, send: (checkSource: () => void) => Promise<void>) {
+    const path = this.openPath(by, sessionId);
+    const fact = this.ports.facts.get(sessionId);
+    if (this.finishing.has(sessionId) || [...this.pending.values()].some((item) => item.state.sessionIds.includes(sessionId))) {
+      throw new Error('A handoff or archive is already in progress.');
+    }
+    if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done') || this.ports.requiresAbort?.(sessionId)) {
+      throw new Error('Wait for the session to become idle before handing off.');
+    }
+    const checkSource = () => {
+      if (this.ports.facts.get(sessionId)?.revision !== fact.revision || !this.users.hasOpenSession(by, sessionId)) {
+        throw new Error('The source session changed during handoff.');
+      }
+    };
+    let sent = false;
+    void this.finishAndArchive(by, sessionId, path, fact.revision, async () => {
+      this.changed(sessionId);
+      await this.messageSent(by, sessionId);
+      await this.dispatch(sessionId, [by]);
+      await send(checkSource);
+      sent = true;
+    }).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      const message = sent ? 'Handoff sent, but the source could not be archived' : 'Handoff failed';
+      this.ports.emit(by, { type: 'rotation_error', message: `${message}: ${reason}` });
+    });
+  }
+
   async archiveAfterReply(by: string, sessionId: string, path: string) {
     const fact = this.ports.facts.get(sessionId);
     if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done')) {
       throw new Error('The session is no longer idle.');
     }
-    // Keep the overview from opening the reply while archive admission is in flight.
-    this.archivingReplies.set(sessionId, fact.revision);
+    await this.finishAndArchive(by, sessionId, path, fact.revision);
+  }
+
+  // Keep the overview from opening the source, but never hide or archive newer work.
+  private async finishAndArchive(by: string, sessionId: string, path: string, revision: string, finish?: () => Promise<void>) {
+    this.finishing.set(sessionId, revision);
     try {
+      if (finish) {
+        await finish();
+      }
       const task = await this.ports.cleanup.summary(path);
-      await this.archive(by, path, { op: 'archive', sessionId, scope: 'session', revision: fact.revision, token: task?.token });
+      await this.archive(by, path, { op: 'archive', sessionId, scope: 'session', revision, token: task?.token });
     } finally {
-      if (this.archivingReplies.get(sessionId) === fact.revision) {
-        this.archivingReplies.delete(sessionId);
+      if (this.finishing.get(sessionId) === revision) {
+        this.finishing.delete(sessionId);
       }
       for (const user of this.interested([sessionId])) {
         this.invalidate(user);

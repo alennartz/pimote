@@ -3,10 +3,8 @@ import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
-import type { HandoffOrigin, HarnessSwitchDetails, PimoteAgentMessage, PimoteImageContent, PimoteMessageContent, PimoteUsage } from '../../shared/dist/index.js';
+import type { HarnessSwitchDetails, PimoteAgentMessage, PimoteImageContent, PimoteMessageContent, PimoteUsage } from '../../shared/dist/index.js';
 import { registerImage } from './image-registry.js';
-
-export const HANDED_OFF_FROM_CUSTOM_TYPE = 'pimote:handed-off-from';
 
 export function extractHarnessSwitchDetails(details: unknown): HarnessSwitchDetails | undefined {
   if (!isRecord(details)) {
@@ -28,23 +26,6 @@ export function extractHarnessSwitchDetails(details: unknown): HarnessSwitchDeta
     parsed.freshSessionOnly = candidate.freshSessionOnly;
   }
   return parsed;
-}
-
-export function extractHandoffOriginFromEntries(entries: ReadonlyArray<SessionEntry>): HandoffOrigin | undefined {
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index];
-    if (entry.type === 'custom' && entry.customType === HANDED_OFF_FROM_CUSTOM_TYPE && isRecord(entry.data) && typeof entry.data.sessionId === 'string' && entry.data.sessionId) {
-      const origin: HandoffOrigin = { sessionId: entry.data.sessionId };
-      if (typeof entry.data.entryId === 'string' && entry.data.entryId) {
-        origin.entryId = entry.data.entryId;
-      }
-      if (typeof entry.data.title === 'string' && entry.data.title) {
-        origin.title = entry.data.title;
-      }
-      return origin;
-    }
-  }
-  return undefined;
 }
 
 /** The SDK usage carried by assistant and tool-result messages. */

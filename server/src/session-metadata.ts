@@ -1,11 +1,9 @@
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { HandoffOrigin } from '../../shared/dist/index.js';
 
 export interface SessionMetadataEntry {
-  archived?: boolean;
+  archived: boolean;
   archivedAt?: string;
-  handedOffFrom?: HandoffOrigin;
 }
 
 interface SessionMetadataFile {
@@ -17,28 +15,11 @@ function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isHandoffOrigin(value: unknown): value is HandoffOrigin {
-  if (!isObject(value)) {
-    return false;
-  }
-  const sessionId = 'sessionId' in value ? value.sessionId : undefined;
-  const entryId = 'entryId' in value ? value.entryId : undefined;
-  const title = 'title' in value ? value.title : undefined;
-  return typeof sessionId === 'string' && sessionId.length > 0 && (entryId === undefined || typeof entryId === 'string') && (title === undefined || typeof title === 'string');
-}
-
 function isMetadataEntry(value: unknown): value is SessionMetadataEntry {
   if (!isObject(value)) {
     return false;
   }
-  const archived = 'archived' in value ? value.archived : undefined;
-  const archivedAt = 'archivedAt' in value ? value.archivedAt : undefined;
-  const handedOffFrom = 'handedOffFrom' in value ? value.handedOffFrom : undefined;
-  return (
-    (archived === undefined || typeof archived === 'boolean') &&
-    (archivedAt === undefined || typeof archivedAt === 'string') &&
-    (handedOffFrom === undefined || isHandoffOrigin(handedOffFrom))
-  );
+  return 'archived' in value && typeof value.archived === 'boolean' && (!('archivedAt' in value) || typeof value.archivedAt === 'string');
 }
 
 function parseMetadataEntries(value: unknown): Map<string, SessionMetadataEntry> {
@@ -49,7 +30,7 @@ function parseMetadataEntries(value: unknown): Map<string, SessionMetadataEntry>
   for (const path of Object.keys(value)) {
     const entry: unknown = Object.getOwnPropertyDescriptor(value, path)?.value;
     if (isMetadataEntry(entry)) {
-      sessions.set(resolve(path), entry);
+      sessions.set(resolve(path), { archived: entry.archived, archivedAt: entry.archivedAt });
     }
   }
   return sessions;
@@ -104,20 +85,6 @@ export class FileSessionMetadataStore {
     return new Map(paths.map((path) => [path, this.isArchived(path)]));
   }
 
-  getHandedOffFrom(path: string): HandoffOrigin | undefined {
-    const origin = this.sessions.get(resolve(path))?.handedOffFrom;
-    return origin ? { ...origin } : undefined;
-  }
-
-  setHandedOffFrom(path: string, handedOffFrom: HandoffOrigin): Promise<void> {
-    const key = resolve(path);
-    return this.enqueueMutation((sessions) => {
-      const existing = sessions.get(key);
-      sessions.set(key, { ...existing, handedOffFrom: { ...handedOffFrom } });
-      return true;
-    });
-  }
-
   setArchived(path: string, archived: boolean): Promise<void> {
     return this.setArchivedMany([path], archived);
   }
@@ -130,22 +97,10 @@ export class FileSessionMetadataStore {
       let dirty = false;
       for (const key of keys) {
         if (archived) {
-          const existing = sessions.get(key);
-          sessions.set(key, { ...existing, archived: true, archivedAt: existing?.archivedAt ?? now });
+          sessions.set(key, { archived: true, archivedAt: sessions.get(key)?.archivedAt ?? now });
           dirty = true;
-        } else {
-          const existing = sessions.get(key);
-          if (!existing) {
-            continue;
-          }
-          if (existing.handedOffFrom) {
-            if (existing.archived || existing.archivedAt !== undefined) {
-              sessions.set(key, { handedOffFrom: existing.handedOffFrom });
-              dirty = true;
-            }
-          } else if (sessions.delete(key)) {
-            dirty = true;
-          }
+        } else if (sessions.delete(key)) {
+          dirty = true;
         }
       }
       return dirty;

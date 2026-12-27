@@ -5,16 +5,7 @@ import type { Api, Model } from '@earendil-works/pi-ai';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
-import type {
-  GetTreeResponseData,
-  HandoffOrigin,
-  HandoffResponseData,
-  HarnessSwitchDetails,
-  PimoteAgentMessage,
-  PimoteEvent,
-  SessionState,
-  SwitchHarnessResponseData,
-} from '../../shared/dist/index.js';
+import type { GetTreeResponseData, HarnessSwitchDetails, PimoteAgentMessage, PimoteEvent, SessionState, SwitchHarnessResponseData } from '../../shared/dist/index.js';
 import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import type { PimoteConfig } from './config.js';
 import { generateCompactionCheckpoint, generateHandoffBrief } from './conversation-distill.js';
@@ -22,10 +13,10 @@ import { buildConversationTree, fromExternalSessionRecord, getBranchEntries, get
 import type { ConversationRecord, ConversationSessionBinding, ConversationStore, ConversationTreeEntry } from './conversation-store.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import type { ExternalSessions } from './external-sessions.js';
-import { extractHandoffOriginFromEntries, extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
+import { extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
 import { NATIVE_HARNESS_ID } from './session-features.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import type { FileSessionMetadataStore } from './session-metadata.js';
+import { dispatchPrompt } from './session-surface.js';
 import type { SessionRecords } from './session-records.js';
 import { projectChatEntries } from './session-chat-posts.js';
 
@@ -50,7 +41,6 @@ export interface HandoffOptions {
   provider?: string;
   workspacePath?: string;
   fromEntryId?: string;
-  openInComposer?: boolean;
 }
 
 export interface NavigateTreeOptions {
@@ -72,7 +62,6 @@ export interface HarnessSwitchedEvent {
 interface HandoffSource {
   messages: Array<PimoteAgentMessage>;
   workspacePath: string;
-  title?: string;
   harnessId: string;
   model?: { provider?: string; id?: string };
   piModel?: Model<Api>;
@@ -83,7 +72,7 @@ export interface ConversationOrchestratorOptions {
   externalSessions?: ExternalSessions;
   conversationStore: ConversationStore;
   sessionRecords: Pick<SessionRecords, 'resolveSessionPath'>;
-  sessionMetadataStore?: Pick<FileSessionMetadataStore, 'getHandedOffFrom' | 'setHandedOffFrom'>;
+  beginOpen?: (workspacePath: string) => (() => void) | undefined;
   getExternalHarnesses: () => ReadonlyArray<ExternalHarness>;
   getConfig: () => PimoteConfig;
   modelCatalog: HarnessModelCatalog;
@@ -91,7 +80,7 @@ export interface ConversationOrchestratorOptions {
   prepareExternalWorkspace?: (workspacePath: string) => Promise<void>;
   findPiSessionRecord?: (sessionId: string, workspacePath?: string) => Promise<{ workspacePath: string; sessionFilePath: string } | undefined>;
   onHarnessSwitched?: (event: HarnessSwitchedEvent) => Promise<void>;
-  linkSessionForUser?: (username: string, sessionId: string, workspacePath: string) => Promise<void>;
+  linkSessionForUser: (username: string, sessionId: string, workspacePath: string) => Promise<void>;
   broadcastSessionEvent?: (sessionId: string, event: PimoteEvent) => void;
 }
 
@@ -474,7 +463,6 @@ export class ConversationOrchestrator {
       currentHarnessId: string;
       workspacePath: string;
       name?: string;
-      handedOffFrom?: HandoffOrigin;
       piSlot?: ManagedSlot;
       piSessionFile?: string;
       externalRecord?: ExternalSessionRecord;
@@ -485,9 +473,6 @@ export class ConversationOrchestrator {
       this.syncActiveSessionIntoRecord(existing);
       if (context.name !== undefined) {
         existing.name = context.name;
-      }
-      if (context.handedOffFrom && !existing.handedOffFrom) {
-        existing.handedOffFrom = { ...context.handedOffFrom };
       }
       return existing;
     }
@@ -501,7 +486,6 @@ export class ConversationOrchestrator {
         id: sessionId,
         workspacePath: context.workspacePath,
         name: context.name,
-        handedOffFrom: context.handedOffFrom,
         piSessionFile,
         entries,
         leafId,
@@ -509,11 +493,7 @@ export class ConversationOrchestrator {
     }
 
     if (context.externalRecord) {
-      const record = fromExternalSessionRecord(context.externalRecord);
-      if (context.handedOffFrom && !record.handedOffFrom) {
-        record.handedOffFrom = { ...context.handedOffFrom };
-      }
-      return record;
+      return fromExternalSessionRecord(context.externalRecord);
     }
 
     throw new Error(`Session not found: ${sessionId}`);
@@ -534,7 +514,6 @@ export class ConversationOrchestrator {
       let currentHarnessLabel: string;
       let workspacePath: string;
       let name: string | undefined;
-      let handedOffFrom: HandoffOrigin | undefined;
       let piSessionFile: string | undefined;
       let messages: Array<PimoteAgentMessage>;
       let currentPiModel: Model<Api> | undefined;
@@ -548,7 +527,6 @@ export class ConversationOrchestrator {
         currentHarnessLabel = liveExternalSlot?.harnessLabel ?? record?.harnessLabel ?? currentHarnessId;
         workspacePath = liveExternalSlot?.workspacePath ?? record?.workspacePath ?? '';
         name = record?.name ?? record?.harnessTitle;
-        handedOffFrom = record?.handedOffFrom ?? storedConversation?.handedOffFrom;
         messages = [...(liveExternalSlot ? liveExternalSlot.messages() : (record?.messages ?? []))];
       } else if (livePiSlot) {
         assertPiSlotIdle(livePiSlot, 'switching harnesses');
@@ -557,10 +535,6 @@ export class ConversationOrchestrator {
         workspacePath = livePiSlot.workspacePath;
         name = livePiSlot.session.sessionName;
         piSessionFile = livePiSlot.session.sessionFile;
-        handedOffFrom =
-          extractHandoffOriginFromEntries(livePiSlot.session.sessionManager.getEntries()) ??
-          (piSessionFile ? this.options.sessionMetadataStore?.getHandedOffFrom(piSessionFile) : undefined) ??
-          storedConversation?.handedOffFrom;
         messages = mapPiEntriesToMessages(livePiSlot.session.sessionManager.getBranch());
         currentPiModel = livePiSlot.session.model;
       } else {
@@ -572,10 +546,6 @@ export class ConversationOrchestrator {
           piSessionFile = piLocation.sessionFilePath;
           const reopened = PiSessionManager.open(piLocation.sessionFilePath);
           name = reopened.getSessionName();
-          handedOffFrom =
-            extractHandoffOriginFromEntries(reopened.getEntries()) ??
-            this.options.sessionMetadataStore?.getHandedOffFrom(piLocation.sessionFilePath) ??
-            storedConversation?.handedOffFrom;
           messages = mapPiEntriesToMessages(reopened.getBranch());
         } else if (storedConversation) {
           const activeBinding = storedConversation.sessions.find((s) => s.id === storedConversation.activeSessionId);
@@ -583,7 +553,6 @@ export class ConversationOrchestrator {
           currentHarnessLabel = activeBinding?.harnessLabel ?? 'Pi';
           workspacePath = storedConversation.workspacePath;
           name = storedConversation.name ?? storedConversation.harnessTitle;
-          handedOffFrom = storedConversation.handedOffFrom;
           messages = getBranchMessages(storedConversation);
         } else {
           throw new Error(`Session not found: ${sessionId}`);
@@ -639,7 +608,6 @@ export class ConversationOrchestrator {
           provider: options.provider,
           modelId: options.modelId,
           name,
-          handedOffFrom,
         });
         await this.options.onHarnessSwitched?.({
           sessionId,
@@ -671,7 +639,6 @@ export class ConversationOrchestrator {
           currentHarnessId,
           workspacePath,
           name,
-          handedOffFrom,
           piSlot: livePiSlot,
           piSessionFile,
           externalRecord: savedExternalRecord,
@@ -708,7 +675,6 @@ export class ConversationOrchestrator {
             draftId: sessionId,
             provider: options.provider,
             modelId: options.modelId,
-            handedOffFrom,
             sessionName: name,
             seedCompactionSummary: summary,
             seedCompactionHarnessSwitch: harnessSwitch,
@@ -727,9 +693,6 @@ export class ConversationOrchestrator {
           if (compactionEntry) {
             switchEntryId = compactionEntry.id;
             switchBackendEntryId = compactionEntry.id;
-          }
-          if (handedOffFrom && newBackendRef) {
-            await this.options.sessionMetadataStore?.setHandedOffFrom(newBackendRef, handedOffFrom);
           }
           // Remove local external record while keeping the external backend conversation intact for tree navigation.
           await externalSessions?.removeLocalRecord(sessionId);
@@ -754,7 +717,6 @@ export class ConversationOrchestrator {
             harnessLabel: targetHarnessLabel,
             externalId: 'pending',
             ...(name !== undefined && { name }),
-            ...(handedOffFrom && { handedOffFrom }),
             ...(options.modelId && { preferences: { modelId: options.modelId } }),
             archived: false,
             created: record.created,
@@ -837,9 +799,8 @@ export class ConversationOrchestrator {
     provider?: string;
     modelId?: string;
     name?: string;
-    handedOffFrom?: HandoffOrigin;
   }): Promise<SessionState['model']> {
-    const { sessionId, workspacePath, fromHarnessId, toHarnessId, provider, modelId, name, handedOffFrom } = params;
+    const { sessionId, workspacePath, fromHarnessId, toHarnessId, provider, modelId, name } = params;
     const externalSessions = this.options.externalSessions;
 
     if (toHarnessId === NATIVE_HARNESS_ID) {
@@ -848,16 +809,12 @@ export class ConversationOrchestrator {
         draftId: sessionId,
         provider,
         modelId,
-        handedOffFrom,
         sessionName: name,
       });
       if (fromHarnessId !== NATIVE_HARNESS_ID) {
         await externalSessions?.removeLocalRecord(sessionId);
       }
       const slot = this.options.sessionManager.getSession(sessionId);
-      if (handedOffFrom && slot?.session.sessionFile) {
-        await this.options.sessionMetadataStore?.setHandedOffFrom(slot.session.sessionFile, handedOffFrom);
-      }
       return mapPiModel(slot?.session.model);
     }
 
@@ -871,7 +828,6 @@ export class ConversationOrchestrator {
     const slot = await externalSessions.create(workspacePath, toHarnessId, {
       id: sessionId,
       modelId,
-      handedOffFrom,
     });
     if (name) {
       await slot.rename(name);
@@ -882,21 +838,13 @@ export class ConversationOrchestrator {
     return slot.sync().state.model;
   }
 
-  async handoff(sourceSessionId: string, options: HandoffOptions, username: string): Promise<HandoffResponseData> {
+  async sendHandoff(sourceSessionId: string, options: HandoffOptions, username: string, checkSource: () => void): Promise<void> {
     const prompt = options.prompt.trim();
     if (!prompt) {
       throw new Error('Handoff prompt must not be empty.');
     }
 
     const source = await this.readSourceForHandoff(sourceSessionId, options.fromEntryId);
-    const { text: brief } = await generateHandoffBrief({
-      messages: source.messages,
-      prompt,
-      modelRuntime: this.options.sessionManager.getModelRuntime(),
-      model: source.piModel,
-      recapModel: this.options.getConfig().recapModel,
-    });
-
     // Resolve target harness + model: explicit > source > config.defaultModel > pi.
     let target: CreationTarget;
     if (options.harnessId) {
@@ -927,58 +875,65 @@ export class ConversationOrchestrator {
       targetWorkspace = resolve(options.workspacePath);
     }
 
-    const handedOffFrom: HandoffOrigin = {
-      sessionId: sourceSessionId,
-    };
-    if (options.fromEntryId) {
-      handedOffFrom.entryId = options.fromEntryId;
-    }
-    if (source.title) {
-      handedOffFrom.title = source.title;
-    }
+    const { text: brief } = await generateHandoffBrief({
+      messages: source.messages,
+      prompt,
+      modelRuntime: this.options.sessionManager.getModelRuntime(),
+      model: source.piModel,
+      recapModel: this.options.getConfig().recapModel,
+    });
 
-    let newSessionId: string;
+    checkSource();
+    const release = this.options.beginOpen?.(targetWorkspace);
+    try {
+      const sessionId = await this.startHandoffTarget(targetWorkspace, target, brief, username);
+      await this.options.linkSessionForUser(username, sessionId, targetWorkspace);
+    } finally {
+      release?.();
+    }
+  }
+
+  private async startHandoffTarget(workspace: string, target: CreationTarget, brief: string, username: string): Promise<string> {
     if (target.harnessId === NATIVE_HARNESS_ID) {
-      await this.options.preparePiWorkspace?.(targetWorkspace);
-      newSessionId = await this.options.sessionManager.openSession(targetWorkspace, undefined, {
+      await this.options.preparePiWorkspace?.(workspace);
+      const manager = this.options.sessionManager;
+      const id = await manager.openSession(workspace, undefined, {
         provider: target.provider,
         modelId: target.modelId,
         thinkingLevel: target.thinkingLevel,
-        handedOffFrom,
       });
-      const newSlot = this.options.sessionManager.getSession(newSessionId);
-      if (newSlot?.session.sessionFile) {
-        await this.options.sessionMetadataStore?.setHandedOffFrom(newSlot.session.sessionFile, handedOffFrom);
+      const slot = manager.getSession(id);
+      if (!slot) {
+        throw new Error('The new session closed before receiving the handoff.');
       }
-      await this.options.linkSessionForUser?.(username, newSessionId, targetWorkspace);
-      if (options.openInComposer === false && newSlot) {
-        void newSlot.session.prompt(brief).catch((error: unknown) => {
-          console.error('[ConversationOrchestrator] Handoff auto-send on Pi failed:', error);
-        });
-        return { sessionId: newSessionId, workspacePath: targetWorkspace, harnessId: NATIVE_HARNESS_ID };
+      try {
+        const outcome = await dispatchPrompt(slot.session, brief, { expandPromptTemplates: false, submission: { id: randomUUID(), username } });
+        if (outcome !== 'started') {
+          throw new Error('The new session did not start the handoff.');
+        }
+      } catch (error) {
+        await manager.closeSession(id);
+        throw error;
       }
-      return { sessionId: newSessionId, workspacePath: targetWorkspace, harnessId: NATIVE_HARNESS_ID, draftText: brief };
+      return id;
     }
 
     const externalSessions = this.options.externalSessions;
     if (!externalSessions) {
       throw new Error('External harnesses are not available.');
     }
-    await this.options.prepareExternalWorkspace?.(targetWorkspace);
-    const slot = await externalSessions.create(targetWorkspace, target.harnessId, {
+    await this.options.prepareExternalWorkspace?.(workspace);
+    const slot = await externalSessions.create(workspace, target.harnessId, {
       modelId: target.modelId,
       thinkingLevel: target.thinkingLevel,
-      handedOffFrom,
     });
-    newSessionId = slot.id;
-    await this.options.linkSessionForUser?.(username, newSessionId, targetWorkspace);
-    if (options.openInComposer === false) {
-      void slot.prompt({ text: brief, username }).catch((error: unknown) => {
-        console.error('[ConversationOrchestrator] Handoff auto-send on external harness failed:', error);
-      });
-      return { sessionId: newSessionId, workspacePath: targetWorkspace, harnessId: target.harnessId };
+    try {
+      await slot.prompt({ text: brief, username });
+    } catch (error) {
+      await externalSessions.removeLocalRecord(slot.id);
+      throw error;
     }
-    return { sessionId: newSessionId, workspacePath: targetWorkspace, harnessId: target.harnessId, draftText: brief };
+    return slot.id;
   }
 
   private async readSourceForHandoff(sourceSessionId: string, fromEntryId?: string): Promise<HandoffSource> {
@@ -1006,7 +961,6 @@ export class ConversationOrchestrator {
       return {
         messages,
         workspacePath: storedConversation.workspacePath,
-        title: storedConversation.name ?? storedConversation.harnessTitle,
         harnessId: activeBinding?.harnessId ?? NATIVE_HARNESS_ID,
         model,
         piModel,
@@ -1021,7 +975,6 @@ export class ConversationOrchestrator {
       const result: HandoffSource = {
         messages,
         workspacePath: liveExternalSlot?.workspacePath ?? savedExternalRecord?.workspacePath ?? '',
-        title: savedExternalRecord?.name ?? savedExternalRecord?.harnessTitle,
         harnessId: liveExternalSlot?.harnessId ?? savedExternalRecord?.harnessId ?? NATIVE_HARNESS_ID,
       };
       if (modelId) {
@@ -1040,7 +993,6 @@ export class ConversationOrchestrator {
       const result: HandoffSource = {
         messages: mapPiEntriesToMessages(branch),
         workspacePath: livePiSlot.workspacePath,
-        title: livePiSlot.session.sessionName,
         harnessId: NATIVE_HARNESS_ID,
         piModel,
       };
@@ -1061,7 +1013,6 @@ export class ConversationOrchestrator {
       const result: HandoffSource = {
         messages: mapPiEntriesToMessages(branch),
         workspacePath: piLocation.workspacePath,
-        title: piManager.getSessionName(),
         harnessId: NATIVE_HARNESS_ID,
       };
       if (ctx.model) {
@@ -1372,7 +1323,6 @@ function makeExternalRecordFromConversation(
     externalId,
     ...(record.name !== undefined && { name: record.name }),
     ...(record.harnessTitle !== undefined && { harnessTitle: record.harnessTitle }),
-    ...(record.handedOffFrom && { handedOffFrom: record.handedOffFrom }),
     ...(record.tokenUsage && { tokenUsage: record.tokenUsage }),
     ...(record.lifetimeCostUsd !== undefined && { lifetimeCostUsd: record.lifetimeCostUsd }),
     ...(binding.model ? { preferences: { modelId: binding.model.id } } : record.preferences ? { preferences: record.preferences } : {}),

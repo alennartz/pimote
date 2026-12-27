@@ -15,7 +15,7 @@
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { composerPolicy } from '#lib/composer-policy.js';
-  import { dispatchSessionWork, doneRevision } from './rotation-view.js';
+  import { compactSession, doneRevision } from './rotation-view.js';
   import SessionReferences from './SessionReferences.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
@@ -724,7 +724,7 @@
       clearSubmittedComposer(true);
       chatFailure = undefined;
       try {
-        await dispatchSessionWork(sessionId, { type: 'compact', customInstructions: plan.customInstructions });
+        await compactSession(origin, plan.customInstructions);
       } catch (error) {
         if (!connection.ready && isConnectionLossError(error)) {
           const session = sessionRegistry.getSessionState(sessionId);
@@ -862,14 +862,16 @@
     handoffState = null;
     const { sessionId } = pending;
     try {
-      await dispatchSessionWork(sessionId, {
+      const response = await connection.send({
         type: 'handoff',
+        sessionId,
         prompt: payload.prompt,
         ...(payload.harnessId ? { harnessId: payload.harnessId } : {}),
         ...(payload.provider ? { provider: payload.provider } : {}),
         ...(payload.modelId ? { modelId: payload.modelId } : {}),
         ...(payload.workspacePath ? { workspacePath: payload.workspacePath } : {}),
       });
+      if (!response.success) throw new Error(response.error ?? 'Could not hand off conversation.');
     } catch (error) {
       // The server may already be sending the brief. Let reconnect reconcile the queue.
       if (isConnectionLossError(error)) return;

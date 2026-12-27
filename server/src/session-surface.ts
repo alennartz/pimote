@@ -619,7 +619,7 @@ function snapshotStateFor(
   return snapshot;
 }
 
-function dispatchPrompt(session: BorrowedAgentSession, text: string, options: PromptOptions, onStarted: () => void): Promise<'started' | 'queued' | 'handled'> {
+export function dispatchPrompt(session: BorrowedAgentSession, text: string, options: PromptOptions, onStarted?: () => void): Promise<'started' | 'queued' | 'handled'> {
   return new Promise((resolve, reject) => {
     let dispatched = false;
     const prompt = session.prompt(text, {
@@ -627,7 +627,7 @@ function dispatchPrompt(session: BorrowedAgentSession, text: string, options: Pr
       preflightResult: (disposition: 'started' | 'queued' | 'handled') => {
         dispatched = true;
         if (disposition === 'started') {
-          onStarted();
+          onStarted?.();
         }
         resolve(disposition);
       },
@@ -715,7 +715,6 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       customType === CHAT_POST_HANDLED ||
       customType === CHAT_POST_REWOUND ||
       customType === CHAT_SHARED ||
-      customType === 'pimote:handed-off-from' ||
       capabilities.renderer?.visible === false
     ) {
       return false;

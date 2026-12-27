@@ -193,12 +193,6 @@ export interface DefaultModelConfig {
   modelId: string;
 }
 
-export interface HandoffOrigin {
-  sessionId: string;
-  entryId?: string;
-  title?: string;
-}
-
 export interface HarnessSwitchDetails {
   fromHarnessId: string;
   toHarnessId: string;
@@ -227,8 +221,6 @@ export interface SessionInfo {
   features?: ReadonlyArray<SessionFeature>;
   openUsers?: Array<string>;
   name?: string;
-  /** Link to the source conversation when created via /handoff. */
-  handedOffFrom?: HandoffOrigin;
   /** ISO 8601 date string */
   created: string;
   /** ISO 8601 date string */
@@ -715,8 +707,6 @@ export interface SessionMeta {
   tokenUsage?: PimoteTokenTotals;
   /** Category rollup from persisted usage entries. Absent on older servers. */
   usageBreakdown?: PimoteUsageBreakdown;
-  /** Source conversation metadata when created via /handoff. */
-  handedOffFrom?: HandoffOrigin;
 }
 
 export interface GetCommandsCommand extends CommandBase {
@@ -825,14 +815,6 @@ export interface HandoffCommand extends CommandBase {
   provider?: string;
   workspacePath?: string;
   fromEntryId?: string;
-  openInComposer?: boolean;
-}
-
-export interface HandoffResponseData {
-  sessionId: string;
-  workspacePath: string;
-  harnessId?: string;
-  draftText?: string;
 }
 
 export interface GetTreeCommand extends CommandBase {

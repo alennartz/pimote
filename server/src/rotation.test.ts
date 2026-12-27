@@ -151,6 +151,31 @@ describe('session rotation', () => {
     expect(profiles.hasFollowUp('next')).toBe(false);
   });
 
+  it('returns the source to the queue on handoff failure and allows a retry', async () => {
+    const { rotation, events, commit } = await fixture();
+    rotation.startHandoff('Alice', 'a', async () => {
+      throw new Error('No model available');
+    });
+    await vi.waitFor(() => expect(events).toContainEqual({ user: 'Alice', event: { type: 'rotation_error', message: expect.stringContaining('No model available') } }));
+    expect(commit).not.toHaveBeenCalled();
+    expect(rotation.workRows('Alice')[0]).toMatchObject({ sessionId: 'a', phase: 'done' });
+    rotation.startHandoff('Alice', 'a', async () => {});
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce());
+  });
+
+  it('cancels a stale handoff instead of sending a brief or archiving new work', async () => {
+    const { rotation, events, commit, rows } = await fixture();
+    const sent = vi.fn();
+    rotation.startHandoff('Alice', 'a', async (checkSource) => {
+      rows.set('a', { phase: 'working', revision: 'new', since: 20 });
+      checkSource();
+      sent();
+    });
+    await vi.waitFor(() => expect(events.some(({ event }) => event.type === 'rotation_error')).toBe(true));
+    expect(sent).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it('cancels a scheduled prompt on manual unpark', async () => {
     const { rotation, profiles } = await fixture();
     const start = vi.fn();

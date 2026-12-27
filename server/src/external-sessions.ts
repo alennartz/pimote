@@ -16,7 +16,6 @@ import type {
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
   ForkConversationResponseData,
-  HandoffOrigin,
   PimoteAgentMessage,
   PimoteEvent,
   PimoteMessageContent,
@@ -128,7 +127,6 @@ export interface ExternalCreateOptions {
   thinkingLevel?: string;
   modelId?: string;
   seedContext?: string;
-  handedOffFrom?: HandoffOrigin;
 }
 
 export interface ExternalAdoptOptions {
@@ -141,7 +139,6 @@ interface ExternalOpenOptions {
   modelId?: string;
   thinkingLevel?: string;
   seedContext?: string;
-  handedOffFrom?: HandoffOrigin;
   reuseExternalId?: boolean;
   persistRecord?: boolean;
 }
@@ -280,7 +277,6 @@ function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveSta
     harnessLabel: record.harnessLabel,
     features,
     name: record.name ?? record.harnessTitle,
-    ...(record.handedOffFrom && { handedOffFrom: record.handedOffFrom }),
     created: record.created,
     modified: record.modified,
     messageCount: record.messages.length,
@@ -480,7 +476,6 @@ class LiveExternalSlot implements ExternalSlot {
         harnessId: this.harnessId,
         harnessLabel: this.harnessLabel,
         externalId: runtime.externalId,
-        ...(openOptions?.handedOffFrom && { handedOffFrom: openOptions.handedOffFrom }),
         ...((requestedModelId || thinkingLevel) && { preferences: { modelId: requestedModelId, thinkingLevel } }),
         created: now,
         modified: now,
@@ -1678,7 +1673,6 @@ class LiveExternalSlot implements ExternalSlot {
       contextUsage: this.contextUsage,
       tokenUsage: this.record?.tokenUsage,
       lifetimeCostUsd: this.record?.lifetimeCostUsd,
-      ...(this.record?.handedOffFrom && { handedOffFrom: this.record.handedOffFrom }),
     };
   }
 
@@ -2084,7 +2078,6 @@ export class ExternalSessions {
         return this.open({ id, workspacePath, harnessId, harnessLabel: harness.label }, harness, undefined, {
           modelId: options?.modelId,
           seedContext: options?.seedContext,
-          handedOffFrom: options?.handedOffFrom,
           thinkingLevel: options?.thinkingLevel,
         });
       },

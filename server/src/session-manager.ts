@@ -38,7 +38,7 @@ import { notifyDownloadOffer } from './file-download/notification.js';
 import { createSessionDoneExtension, createTaskGoalExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
 import { EventBuffer } from './event-buffer.js';
-import { extractMessageEntryIds, HANDED_OFF_FROM_CUSTOM_TYPE, rendererRegisteredVisibility } from './message-mapper.js';
+import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
 import type {
   PimoteAgentMessage,
   PimoteEvent,
@@ -48,7 +48,6 @@ import type {
   DownloadSnapshotUpdateEvent,
   DownloadUpdateEvent,
   ExtensionUiResponseValue,
-  HandoffOrigin,
   HarnessSwitchDetails,
   WorkspaceInfo,
   GitScope,
@@ -96,7 +95,6 @@ export interface OpenSessionOptions {
   provider?: string;
   modelId?: string;
   thinkingLevel?: string;
-  handedOffFrom?: HandoffOrigin;
   seedCompactionSummary?: string;
   seedCompactionHarnessSwitch?: HarnessSwitchDetails;
   priorDisplayMessages?: ReadonlyArray<PimoteAgentMessage>;
@@ -1230,9 +1228,6 @@ export class PimoteSessionManager {
         const piSessionManager = PiSessionManager.create(workspacePath, undefined, { id: options.draftId });
         if (options.sessionName) {
           piSessionManager.appendSessionInfo(options.sessionName);
-        }
-        if (options.handedOffFrom) {
-          piSessionManager.appendCustomEntry(HANDED_OFF_FROM_CUSTOM_TYPE, options.handedOffFrom);
         }
         if (options.seedCompactionSummary) {
           if (options.priorDisplayMessages?.length) {

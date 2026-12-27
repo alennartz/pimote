@@ -472,7 +472,6 @@ export interface WsSessionRecords {
 export interface WsSessionMetadataStore {
   delete: FileSessionMetadataStore['delete'];
   getArchivedLookup: FileSessionMetadataStore['getArchivedLookup'];
-  getHandedOffFrom?: FileSessionMetadataStore['getHandedOffFrom'];
   isArchived: FileSessionMetadataStore['isArchived'];
   setArchived: FileSessionMetadataStore['setArchived'];
 }
@@ -514,7 +513,7 @@ export interface WsServerDependencies {
   onModelsCatalogChanged?: () => void;
   topology?: Topology;
   workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
-  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'dispatch'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'dispatch' | 'startHandoff'>>;
   rotationFacts?: RotationFacts;
   onArchiveAfterReply?: (by: string, sessionId: string, workspacePath: string) => Promise<void>;
   onSessionDeleted?: (id: string) => void;
@@ -2183,7 +2182,9 @@ export class WsHandler {
         }
 
         case 'handoff': {
-          if (!this.conversationOrchestrator) {
+          const rotation = this.globalSettings?.rotation;
+          const orchestrator = this.conversationOrchestrator;
+          if (!orchestrator || !rotation?.startHandoff) {
             throw new Error('Handoff is not available.');
           }
           if (!isNonemptyString(command.sessionId)) {
@@ -2197,8 +2198,7 @@ export class WsHandler {
             !isOptionalString(command.modelId) ||
             !isOptionalString(command.provider) ||
             !isOptionalString(command.workspacePath) ||
-            !isOptionalString(command.fromEntryId) ||
-            !isOptionalBoolean(command.openInComposer)
+            !isOptionalString(command.fromEntryId)
           ) {
             throw new Error('Invalid handoff parameters');
           }
@@ -2211,20 +2211,9 @@ export class WsHandler {
               this.hiddenManager.assertPath(command.workspacePath);
             }
           }
-          const result = await this.conversationOrchestrator.handoff(
-            command.sessionId,
-            {
-              prompt: command.prompt,
-              harnessId: command.harnessId,
-              modelId: command.modelId,
-              provider: command.provider,
-              workspacePath: command.workspacePath,
-              fromEntryId: command.fromEntryId,
-              openInComposer: command.openInComposer,
-            },
-            this.user,
-          );
-          this.sendResponse(id, true, result);
+          const user = this.user;
+          rotation.startHandoff(user, command.sessionId, (checkSource) => orchestrator.sendHandoff(command.sessionId, command, user, checkSource));
+          this.sendResponse(id, true);
           break;
         }
 

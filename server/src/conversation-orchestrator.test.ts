@@ -1,5 +1,7 @@
+import { once } from 'node:events';
+import { WebSocket } from 'ws';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contentText, fauxAssistantMessage, fauxProvider, InMemoryCredentialStore, InMemoryModelsStore } from '@earendil-works/pi-ai';
@@ -17,7 +19,15 @@ import { ConversationStore } from './conversation-store.js';
 import { ExternalSessions } from './external-sessions.js';
 import type { ExternalSlot } from './external-sessions.js';
 import { HarnessModelCatalog } from './harness-model-catalog.js';
-import { extractHandoffOriginFromEntries, extractHarnessSwitchDetails } from './message-mapper.js';
+import { extractHarnessSwitchDetails } from './message-mapper.js';
+import { bootstrapFileDownloads } from './file-download/bootstrap.js';
+import { Rotation } from './rotation.js';
+import { RotationCleanup } from './rotation-cleanup.js';
+import { RotationFacts } from './rotation-facts.js';
+import { createServer } from './server.js';
+import { InMemoryStaticHostRegistry } from './static-host/index.js';
+import { TaskWorkspaces } from './task-workspaces.js';
+import { UserProfiles } from './user-profiles.js';
 import type { PushNotificationService } from './push-notification.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
 import { SessionRecords } from './session-records.js';
@@ -212,6 +222,7 @@ interface TestFixture {
   modelCatalog: HarnessModelCatalog;
   sessionRecords: SessionRecords;
   metadataStore: FileSessionMetadataStore;
+  facts: RotationFacts;
   orchestrator: ConversationOrchestrator;
   harnessA: FakeHarnessControl;
   harnessB: FakeHarnessControl;
@@ -244,7 +255,8 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     ...configOverrides,
   };
 
-  const sessionManager = await PimoteSessionManager.create(config, createPushStub(), { configSupplier: () => config });
+  const facts = new RotationFacts(join(stateDir, 'rotation.json'), () => {});
+  const sessionManager = await PimoteSessionManager.create(config, createPushStub(), { configSupplier: () => config, rotationFacts: facts });
   const faux = fauxProvider({
     provider: 'faux',
     models: [
@@ -361,7 +373,6 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     externalSessions,
     conversationStore,
     sessionRecords,
-    sessionMetadataStore: metadataStore,
     getExternalHarnesses: () => allHarnesses,
     getConfig: () => config,
     modelCatalog,
@@ -400,6 +411,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     modelCatalog,
     sessionRecords,
     metadataStore,
+    facts,
     orchestrator,
     harnessA,
     harnessB,
@@ -414,6 +426,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     dispose: async () => {
       await externalSessions.shutdown();
       await sessionManager.dispose();
+      await facts.flush();
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     },
@@ -917,184 +930,154 @@ describe('3. Cross-session tree navigation (getTree / navigateTree)', () => {
 });
 
 describe('4. Handoff (handoff)', () => {
-  it('distills using only the user prompt without rigid checkpoint headers or <modified-files>, and supports openInComposer: true', async () => {
+  it('acknowledges immediately, starts one Pi turn and archives the source while the phone is disconnected', async () => {
     fixture = await createFixture();
-    fixture.setLlmResponder(() => 'Brief: Only open API questions remain: pagination and rate limits.');
+    const { stateDir, sessionManager, sessionRecords, metadataStore, workspaceA, facts, config, conversationStore } = fixture;
+    const id = await sessionManager.openSession(workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
+    const source = sessionManager.getSession(id)!.session;
+    await source.prompt('Investigate the flaky CI step');
+    await source.agent.waitForIdle();
+    const profiles = new UserProfiles(join(stateDir, 'profiles.json'));
+    await profiles.load();
+    await profiles.link('default', { workspacePath: workspaceA, sessionId: id });
+    const tasks = await TaskWorkspaces.load(join(stateDir, 'tasks'), {
+      discover: async () => [],
+      closeIdle: async () => [],
+      sharing: () => [],
+      sessions: async () => [],
+      transcript: async () => [],
+    });
+    const cleanup = new RotationCleanup({
+      tasks,
+      facts,
+      manager: sessionManager,
+      metadata: metadataStore,
+      records: sessionRecords,
+      closed: () => {},
+      recover: async () => {},
+      archived: async (sessionId) => {
+        await profiles.unlinkAll(sessionId, 'archive');
+      },
+    });
+    const errors: Array<string> = [];
+    const rotation = new Rotation({
+      profiles,
+      facts,
+      cleanup,
+      tasks: () => [],
+      participants: () => [],
+      emit: (_, event) => {
+        if (event.type === 'rotation_error') {
+          errors.push(event.message);
+        }
+      },
+    });
+    const server = await createServer(
+      config,
+      sessionManager,
+      sessionRecords,
+      createPushStub(),
+      metadataStore,
+      undefined,
+      new InMemoryStaticHostRegistry(),
+      (await bootstrapFileDownloads({ storeDir: join(stateDir, 'downloads'), validSessionIds: null })).manager,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { rotation, conversationStore },
+      profiles,
+    );
+    const brief = Promise.withResolvers<string>();
+    const reply = Promise.withResolvers<string>();
+    fixture.setLlmResponder((context) => (context.messages.some((m) => contentText(m.content).includes('<conversation>')) ? brief.promise : reply.promise));
+    const port = await server.start(0, '127.0.0.1');
+    const phone = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const responses: Array<{ id: string; success: boolean }> = [];
+    phone.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString());
+      if (typeof frame.success === 'boolean') {
+        responses.push(frame);
+      }
+    });
+    try {
+      await once(phone, 'open');
+      const command = { type: 'handoff', sessionId: id, prompt: 'Send a bug fix brief.', harnessId: 'pi', provider: 'faux', modelId: 'beta' };
+      phone.send(JSON.stringify({ ...command, id: 'first' }));
+      await expect.poll(() => responses).toMatchObject([{ id: 'first', success: true }]);
+      expect(rotation.workRows('default')).toMatchObject([{ sessionId: id, phase: 'working' }]);
+      phone.send(JSON.stringify({ ...command, id: 'duplicate' }));
+      await expect.poll(() => responses[1]).toMatchObject({ id: 'duplicate', success: false });
+      phone.terminate();
+      await once(phone, 'close');
+
+      brief.resolve('Fix the flaky CI step by isolating the test database.');
+      await expect.poll(() => errors[0] ?? !profiles.hasOpenSession('default', id)).toBe(true);
+      expect(metadataStore.isArchived(source.sessionFile!)).toBe(true);
+      const rows = rotation.workRows('default');
+      expect(rows).toMatchObject([{ phase: 'working', workspacePath: workspaceA }]);
+      const target = sessionManager.getSession(rows[0].sessionId)!.session;
+      expect(target.model?.id).toBe('beta');
+      expect(target.messages.filter((m) => m.role === 'user').map((m) => contentText(m.content))).toEqual([await brief.promise]);
+      reply.resolve('Fixed.');
+      await expect.poll(() => rotation.workRows('default')).toMatchObject([{ sessionId: target.sessionId, phase: 'waiting' }]);
+
+      const reconnect = new WebSocket(phone.url);
+      const sessions = Promise.withResolvers<Array<{ sessionId: string }>>();
+      reconnect.on('message', (raw) => {
+        const frame = JSON.parse(raw.toString());
+        if (frame.type === 'user_sessions_changed') {
+          sessions.resolve(frame.sessions);
+        }
+      });
+      try {
+        expect(await sessions.promise).toEqual([expect.objectContaining({ sessionId: expect.stringContaining(target.sessionId) })]);
+      } finally {
+        reconnect.terminate();
+      }
+    } finally {
+      phone.terminate();
+      brief.resolve('Brief');
+      reply.resolve('Reply');
+      await server.close();
+      rotation.dispose();
+    }
+  });
+
+  it('distills the requested brief and sends it as the first message in the selected external workspace and model', async () => {
+    fixture = await createFixture();
+    const brief = 'Brief: Only open API questions remain: pagination and rate limits.';
+    fixture.setLlmResponder(() => brief);
 
     const source = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
-    await source.rename('API Design');
     await sendExternalTurn(source, 'Should pagination use cursors or offsets?');
-
-    const userPrompt = 'List only the open API questions in 2 bullets.';
-    const response = await fixture.orchestrator.handoff(
-      source.id,
-      {
-        prompt: userPrompt,
-        harnessId: 'ext-b',
-        modelId: 'b-deep',
-        workspacePath: fixture.workspaceB,
-        openInComposer: true,
-      },
-      'alice',
-    );
+    const prompt = 'List only the open API questions in 2 bullets.';
+    await fixture.orchestrator.sendHandoff(source.id, { prompt, harnessId: 'ext-b', modelId: 'b-deep', workspacePath: fixture.workspaceB }, 'alice', () => {});
 
     expect(fixture.llmCalls).toHaveLength(1);
     const distillationCall = fixture.llmCalls[0];
     expect(distillationCall.userText).toContain('Should pagination use cursors or offsets?');
-    expect(distillationCall.userText).toContain(userPrompt);
-    expect(distillationCall.userText).not.toContain('## Goal');
-    expect(distillationCall.userText).not.toContain('## Progress');
-    expect(distillationCall.userText).not.toContain('## Next Steps');
-    expect(distillationCall.userText).not.toContain('<modified-files>');
+    expect(distillationCall.userText).toContain(prompt);
     expect(distillationCall.userText).not.toContain(DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT);
     expect(distillationCall.systemPrompt).not.toContain('## Goal');
     expect(distillationCall.systemPrompt).not.toContain('<modified-files>');
 
-    expect(response).toEqual({
-      sessionId: expect.any(String),
-      workspacePath: fixture.workspaceB,
-      harnessId: 'ext-b',
-      draftText: 'Brief: Only open API questions remain: pagination and rate limits.',
-    });
-    expect(response.sessionId).not.toBe(source.id);
-
-    // openInComposer: true must NOT send a prompt to the target harness
-    expect(fixture.harnessB.prompts).toHaveLength(0);
-    expect(fixture.harnessB.openCalls.at(-1)).toMatchObject({
-      cwd: fixture.workspaceB,
-      modelId: 'b-deep',
-    });
-
-    const targetRecord = fixture.externalSessions.getRecord(response.sessionId);
-    expect(targetRecord?.handedOffFrom).toEqual({
-      sessionId: source.id,
-      title: 'API Design',
-    });
-    expect(fixture.linkedUsers).toContainEqual({
-      username: 'alice',
-      sessionId: response.sessionId,
-      workspacePath: fixture.workspaceB,
-    });
+    expect(fixture.harnessB.openCalls.at(-1)).toMatchObject({ cwd: fixture.workspaceB, modelId: 'b-deep' });
+    expect(fixture.linkedUsers).toEqual([{ username: 'alice', sessionId: expect.any(String), workspacePath: fixture.workspaceB }]);
+    const id = fixture.linkedUsers[0].sessionId;
+    expect(id).not.toBe(source.id);
+    expect(fixture.externalSessions.getRecord(id)?.messages[0]).toMatchObject({ role: 'user', username: 'alice', content: [{ type: 'text', text: brief }] });
+    await expect.poll(() => fixture.harnessB.prompts.map((p) => p.text)).toEqual([brief]);
   });
 
-  it('sends the generated brief as the first prompt when openInComposer is false (External and Pi targets)', async () => {
+  it('does not publish an empty session if the model fails to produce a brief', async () => {
     fixture = await createFixture();
-    fixture.setLlmResponder((context) => {
-      const text = context.messages.map((msg) => contentText(msg.content)).join('\n');
-      if (text.includes('<conversation>')) {
-        return 'Generated handoff brief for follow-up implementation.';
-      }
-      return 'Pi received the handoff brief!';
-    });
-
+    fixture.setLlmResponder(() => ' ');
     const source = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
     await sendExternalTurn(source, 'Investigate flaky CI step');
-
-    // Target: External B
-    const extHandoff = await fixture.orchestrator.handoff(
-      source.id,
-      {
-        prompt: 'Write a concise bug fix brief.',
-        harnessId: 'ext-b',
-        modelId: 'b-fast',
-        openInComposer: false,
-      },
-      'alice',
-    );
-    expect(extHandoff.draftText).toBeUndefined();
-    await expect.poll(() => fixture.harnessB.prompts.length).toBe(1);
-    expect(fixture.harnessB.prompts[0]?.text).toBe('Generated handoff brief for follow-up implementation.');
-    const extTargetSlot = fixture.externalSessions.getLive(extHandoff.sessionId)!;
-    await expect.poll(() => extTargetSlot.isStreaming).toBe(false);
-
-    // Target: Pi
-    const piHandoff = await fixture.orchestrator.handoff(
-      source.id,
-      {
-        prompt: 'Write a concise bug fix brief for Pi.',
-        harnessId: 'pi',
-        provider: 'faux',
-        modelId: 'beta',
-        workspacePath: fixture.workspaceB,
-        openInComposer: false,
-      },
-      'bob',
-    );
-    expect(piHandoff.draftText).toBeUndefined();
-    expect(piHandoff.harnessId).toBe('pi');
-    expect(piHandoff.workspacePath).toBe(fixture.workspaceB);
-
-    const piSlot = fixture.sessionManager.getSession(piHandoff.sessionId)!;
-    await expect.poll(() => piSlot.session.messages.some((m) => m.role === 'assistant')).toBe(true);
-    await piSlot.session.agent.waitForIdle();
-
-    const firstUser = piSlot.session.messages.find((m) => m.role === 'user');
-    expect(contentText(firstUser!.content)).toBe('Generated handoff brief for follow-up implementation.');
-    expect(extractHandoffOriginFromEntries(piSlot.session.sessionManager.getEntries())).toEqual({
-      sessionId: source.id,
-    });
-    expect(fixture.metadataStore.getHandedOffFrom(piSlot.session.sessionFile!)).toEqual({
-      sessionId: source.id,
-    });
-  });
-
-  it('works when the source conversation is idle (closed) or archived without mutating the source', async () => {
-    fixture = await createFixture();
-    fixture.setLlmResponder((context) => {
-      const text = context.messages.map((msg) => contentText(msg.content)).join('\n');
-      if (text.includes('<conversation>')) {
-        return 'Archived source handoff brief';
-      }
-      return 'Pi reply before archiving';
-    });
-
-    // 1. Archived External source
-    const extSource = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
-    await extSource.rename('Old Experiment');
-    await sendExternalTurn(extSource, 'Prototype the queue worker');
-    await fixture.externalSessions.archive(extSource.id, fixture.workspaceA, true);
-    expect(fixture.externalSessions.getLive(extSource.id)).toBeUndefined();
-
-    const snapshotBefore = JSON.stringify(fixture.externalSessions.getRecord(extSource.id));
-    const extHandoff = await fixture.orchestrator.handoff(
-      extSource.id,
-      {
-        prompt: 'Extract the worker design constraints.',
-        harnessId: 'ext-b',
-        openInComposer: true,
-      },
-      'alice',
-    );
-
-    expect(extHandoff.draftText).toBe('Archived source handoff brief');
-    expect(fixture.externalSessions.getLive(extSource.id)).toBeUndefined();
-    expect(fixture.externalSessions.getRecord(extSource.id)?.archived).toBe(true);
-    expect(JSON.stringify(fixture.externalSessions.getRecord(extSource.id))).toBe(snapshotBefore);
-
-    // 2. Idle & archived Pi source (closed runtime, read from disk via findPiSessionRecord)
-    const piSourceId = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
-    const piSourceSlot = fixture.sessionManager.getSession(piSourceId)!;
-    await piSourceSlot.session.prompt('Document the rollback plan');
-    await piSourceSlot.session.agent.waitForIdle();
-    const piSourceFile = piSourceSlot.session.sessionFile!;
-    await fixture.sessionManager.closeSession(piSourceId);
-    await fixture.metadataStore.setArchived(piSourceFile, true);
-    const piFileBefore = await readFile(piSourceFile, 'utf8');
-
-    const piHandoff = await fixture.orchestrator.handoff(
-      piSourceId,
-      {
-        prompt: 'Summarize the rollback plan steps.',
-        harnessId: 'ext-b',
-        openInComposer: true,
-      },
-      'alice',
-    );
-
-    expect(piHandoff.draftText).toBe('Archived source handoff brief');
-    expect(fixture.sessionManager.getSession(piSourceId)).toBeUndefined();
-    expect(fixture.metadataStore.isArchived(piSourceFile)).toBe(true);
-    expect(await readFile(piSourceFile, 'utf8')).toBe(piFileBefore);
+    await expect(fixture.orchestrator.sendHandoff(source.id, { prompt: 'Write a fix brief.', harnessId: 'ext-b' }, 'alice', () => {})).rejects.toThrow(/empty handoff brief/);
+    expect(fixture.linkedUsers).toEqual([]);
+    expect(fixture.harnessB.openCalls).toEqual([]);
   });
 });
 

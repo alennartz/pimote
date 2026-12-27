@@ -773,7 +773,7 @@ export async function createServer(
     externalSessions,
     conversationStore,
     sessionRecords,
-    sessionMetadataStore,
+    beginOpen: (path) => globalSettings?.taskWorkspaces?.beginOpen(path),
     getExternalHarnesses: () => globalSettings?.getExternalHarnesses?.() ?? [],
     getConfig: readConfig,
     modelCatalog: globalSettings?.harnessModelCatalog ?? new HarnessModelCatalog({ stateDirectory: PIMOTE_STATE_DIR, modelRuntime: sessionManager.getModelRuntime?.() }),
@@ -839,7 +839,10 @@ export async function createServer(
       }
     },
     linkSessionForUser: async (username, sessionId, workspacePath) => {
-      if (userProfiles && (await userProfiles.link(username, { sessionId, workspacePath }))) {
+      if (!userProfiles) {
+        throw new Error('The work queue is unavailable.');
+      }
+      if (await userProfiles.link(username, { sessionId, workspacePath })) {
         WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, username);
       }
     },

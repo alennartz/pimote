@@ -67,7 +67,7 @@ Switching to a model on another harness inside the same **Conversation**. Pimote
 _Avoid_: handoff (handoff creates a new conversation)
 
 **Handoff**:
-Prompt-driven distillation from one **Conversation** into a new linked **Conversation** without writing a file on disk.
+A background transfer of work from one **Conversation** to another. Pimote distills the source into the first message of a new **Conversation** and archives the source once the new turn starts.
 _Avoid_: harness switch, fork (fork replays history rather than distilling from a prompt), review handoff (that is **Done**)
 
 **Session rotation**:
@@ -412,7 +412,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **manager session** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A **Conversation** spans one or more harness-backed **Sessions** across restarts, compactions, and **Harness switches**; a **Runtime** is the ephemeral live process or connection serving the active **Session**
-- A **Harness switch** compacts context into a fresh **Session** inside the same **Conversation**, preserving earlier branches. A **Handoff** distills context into a new linked **Conversation** instead
+- A **Harness switch** compacts context into a fresh **Session** inside the same **Conversation**, preserving earlier branches. A **Handoff** starts a new **Conversation** instead
 - A **session** can have multiple **session observers**, but at most one **voice call holder**
 - Each **session observer** keeps its own **replay cursor** into the session's shared event buffer
 - A **session observer** can read and post to nested **subagent boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.

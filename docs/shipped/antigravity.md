@@ -18,7 +18,7 @@ Use **Model** and **Thinking** between turns to select choices that Antigravity 
 
 If Antigravity advertises image input, attach or paste an image in the composer. Pimote shows reported context-window usage separately from the recorded token totals. The usage disclosure lists tokens, not an estimated price. When Antigravity reports usage for a turn with a final reply, that reply also shows the turn’s totals.
 
-Type `/` to find Pimote’s `/compact [focus]`, `/handoff [prompt]`, and `/new` alongside commands that Antigravity advertises. Antigravity commands display the Antigravity icon beside the command name. `/compact [focus]` runs native in-session compaction when Antigravity advertises it (falling back to a fresh session otherwise), `/handoff [prompt]` distills into a new linked conversation on any harness, and `/new` starts a new conversation using the Pimote default model and effort. Pi commands only appear in Pi sessions.
+Type `/` to find Pimote’s `/compact [focus]`, `/handoff [prompt]`, and `/new` alongside commands that Antigravity advertises. Antigravity commands display the Antigravity icon beside the command name. `/compact [focus]` runs native in-session compaction when Antigravity advertises it (falling back to a fresh session otherwise), `/handoff [prompt]` sends a brief to a new conversation on any harness and archives the source, and `/new` starts a new conversation using the Pimote default model and effort. Pi commands only appear in Pi sessions.
 
 Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to complete a path. Antigravity reads the selected file through its own file tool.
 

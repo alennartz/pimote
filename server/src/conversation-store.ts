@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, appendFile, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
-import type { HandoffOrigin, HarnessSwitchDetails, PimoteAgentMessage, PimoteMessageContent, PimoteTokenTotals, PimoteTreeNode } from '../../shared/dist/index.js';
+import type { HarnessSwitchDetails, PimoteAgentMessage, PimoteMessageContent, PimoteTokenTotals, PimoteTreeNode } from '../../shared/dist/index.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
 import { NATIVE_HARNESS_ID } from './session-features.js';
@@ -41,7 +41,6 @@ export interface ConversationRecord {
   archived: boolean;
   created: string;
   modified: string;
-  handedOffFrom?: HandoffOrigin;
   sessions: Array<ConversationSessionBinding>;
   entries: Array<ConversationTreeEntry>;
   leafId: string | null;
@@ -68,7 +67,6 @@ export interface ConversationMetaPatch {
   harnessTitle?: string | null;
   archived?: boolean;
   modified?: string;
-  handedOffFrom?: HandoffOrigin | null;
   leafId?: string | null;
   activeSessionId?: string;
   pendingSeedContext?: string | null;
@@ -92,7 +90,6 @@ interface ConversationHeaderLine {
   archived: boolean;
   created: string;
   modified: string;
-  handedOffFrom?: HandoffOrigin;
   leafId: string | null;
   activeSessionId: string;
   pendingSeedContext?: string;
@@ -229,13 +226,6 @@ function applyMetaPatch(record: ConversationRecord, patch: ConversationMetaPatch
   if (typeof patch.modified === 'string') {
     record.modified = patch.modified;
   }
-  if ('handedOffFrom' in patch) {
-    if (patch.handedOffFrom === null || patch.handedOffFrom === undefined) {
-      delete record.handedOffFrom;
-    } else {
-      record.handedOffFrom = patch.handedOffFrom;
-    }
-  }
   if ('leafId' in patch && (typeof patch.leafId === 'string' || patch.leafId === null)) {
     record.leafId = patch.leafId;
   }
@@ -347,9 +337,6 @@ function parseConversationJsonl(raw: string): ConversationRecord | undefined {
       if (parsed.harnessTitle !== undefined) {
         record.harnessTitle = parsed.harnessTitle;
       }
-      if (parsed.handedOffFrom !== undefined) {
-        record.handedOffFrom = parsed.handedOffFrom;
-      }
       if (parsed.pendingSeedContext !== undefined) {
         record.pendingSeedContext = parsed.pendingSeedContext;
       }
@@ -441,9 +428,6 @@ function serializeConversationRecord(record: ConversationRecord): string {
   }
   if (record.harnessTitle !== undefined) {
     header.harnessTitle = record.harnessTitle;
-  }
-  if (record.handedOffFrom !== undefined) {
-    header.handedOffFrom = record.handedOffFrom;
   }
   if (record.pendingSeedContext !== undefined) {
     header.pendingSeedContext = record.pendingSeedContext;
@@ -858,9 +842,6 @@ export function fromExternalSessionRecord(legacy: ExternalSessionRecord): Conver
   if (legacy.harnessTitle !== undefined) {
     record.harnessTitle = legacy.harnessTitle;
   }
-  if (legacy.handedOffFrom !== undefined) {
-    record.handedOffFrom = { ...legacy.handedOffFrom };
-  }
   if (legacy.pendingSeedContext !== undefined) {
     record.pendingSeedContext = legacy.pendingSeedContext;
   }
@@ -887,7 +868,6 @@ export interface PromotePiSessionInput {
   id: string;
   workspacePath: string;
   name?: string;
-  handedOffFrom?: HandoffOrigin;
   piSessionFile: string;
   entries: ReadonlyArray<SessionEntry>;
   leafId: string | null;
@@ -1071,9 +1051,6 @@ export function promotePiSession(input: PromotePiSessionInput): ConversationReco
   };
   if (input.name !== undefined) {
     record.name = input.name;
-  }
-  if (input.handedOffFrom !== undefined) {
-    record.handedOffFrom = { ...input.handedOffFrom };
   }
 
   return record;
