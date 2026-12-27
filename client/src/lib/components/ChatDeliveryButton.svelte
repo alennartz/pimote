@@ -9,8 +9,6 @@
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import Check from '@lucide/svelte/icons/check';
 
-  import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
-
   type Swipe = { id: number; x: number; y: number; delivery: ChatDelivery; moved: boolean; phase: 'rest' | 'preview' | 'armed' };
   const REVEAL_DISTANCE = 6;
   const SEND_DISTANCE = 48;
@@ -153,10 +151,7 @@
     aria-label={title}
   >
     <span class:nudge={nudge && mobile && Boolean(alternate)} onanimationend={() => (nudge = false)}>
-      {#if !mobile}{title}{:else if deliveries[0] === 'nextTurn'}<MessageSquarePlus class="size-5" aria-hidden="true" />{:else if streaming}<MessageSquare
-          class="size-5"
-          aria-hidden="true"
-        />{:else}<Send class="size-5" aria-hidden="true" />{/if}
+      {#if !mobile}{title}{:else if streaming}<MessageSquare class="size-5" aria-hidden="true" />{:else}<Send class="size-5" aria-hidden="true" />{/if}
     </span>
   </button>
   {#if mobile && swipe && swipe.phase !== 'rest'}

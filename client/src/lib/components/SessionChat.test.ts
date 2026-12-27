@@ -167,15 +167,15 @@ it('uses Ctrl or Command+Enter for the current alternate delivery as the agent s
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Immediately', delivery: 'steer' })));
 });
 
-it('switches idle defaults with membership, keeping explicit Send on the shared chat path', async () => {
+it('keeps Enter for Send and Mod+Enter for context when sharing an idle chat', async () => {
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
   const field = await draftIn(target, 'Context');
-  expect(button(target, 'With next message')).toBeDefined();
-  key(field);
+  expect(button(target, 'Send')).toBeDefined();
+  key(field, { metaKey: true });
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
   await draftIn(target, 'Start');
-  key(field, { metaKey: true });
+  key(field);
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Start', delivery: 'steer' })));
   await draftIn(target, 'Solo');
   chat({ participants: ['Ada'] });
@@ -347,20 +347,20 @@ it.each([
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it('taps to contribute context and swipes to send in shared chat', async () => {
+it('taps to send and swipes to contribute context in shared chat', async () => {
   viewport.mobile = true;
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
-  await draftIn(target, 'Context');
-  const sendButton = button(target, 'With next message')!;
+  await draftIn(target, 'Send now');
+  const sendButton = button(target, 'Send')!;
   touch(sendButton, 'pointerdown', 100);
   touch(sendButton, 'pointerup', 99);
   sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
-  await draftIn(target, 'Send now');
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Send now', delivery: 'steer' })));
+  await draftIn(target, 'Context');
   touch(sendButton, 'pointerdown', 100);
   touch(sendButton, 'pointerup', 35);
-  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Send now', delivery: 'steer' })));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
   expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(2);
 });
 
@@ -540,7 +540,7 @@ it('clears typing on send and does not renew it when a rejected draft returns', 
   const target = await render(InputBar);
   await draftIn(target, 'Retain this');
   send.mockClear();
-  button(target, 'With next message')!.click();
+  button(target, 'Send')!.click();
   await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toBe('Message rejected'));
   expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'root', typing: false });
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_typing', typing: true }));

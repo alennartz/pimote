@@ -88,8 +88,8 @@
     {
       title: 'Composer',
       rows: [
-        { keys: 'Enter', label: 'Solo: send · Shared: with next message' },
-        { keys: 'Mod+Enter', label: 'Solo: with next message · Shared: send' },
+        { keys: 'Enter', label: 'While idle: send' },
+        { keys: 'Mod+Enter', label: 'While idle: with next message' },
         { keys: 'Enter', label: 'While running: steer' },
         { keys: 'Mod+Enter', label: 'While running: follow up' },
         { keys: 'Shift+Enter', label: 'New line' },

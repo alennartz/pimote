@@ -193,7 +193,7 @@ Opening a session from a browser adds it only to that user's open sessions. To i
 Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. If everyone disconnects, Pi keeps the last nonempty list. Reconnecting with the same participants sends no update. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
 
 - **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
-- **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. While idle, **Enter** sends in solo chat and posts context in shared chat. **Ctrl/⌘+Enter** does the opposite.
+- **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. While idle, **Enter** sends and **Ctrl/⌘+Enter** posts context in both solo and shared chats. Pi receives the message that starts the run first, followed by the context in posting order.
 - While Pi runs, **Enter** steers after the current assistant turn and its tool calls. **Ctrl/⌘+Enter** queues a follow-up for when Pi would otherwise stop. You can recall your own pending messages before Pi takes them. Choose **With next message** from the delivery menu to save context for a fresh run instead.
 
 On touchscreens, tap for the **Enter** action or swipe up for the **Ctrl/⌘+Enter** action.

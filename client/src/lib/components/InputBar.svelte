@@ -119,8 +119,7 @@
       const command = commandItems.find((item) => item.name === name);
       return command?.source === 'skill' || command?.source === 'prompt' ? ['steer', 'followUp'] : ['steer'];
     }
-    if (surfaceStreaming()) return ['steer', 'followUp', 'nextTurn'];
-    return (conversation?.chat?.participants.length ?? 0) > 1 ? ['nextTurn', 'steer'] : ['steer', 'nextTurn'];
+    return surfaceStreaming() ? ['steer', 'followUp', 'nextTurn'] : ['steer', 'nextTurn'];
   });
 
   // Oldest → newest recall entries: queued steering messages (pending, not yet
@@ -1063,7 +1062,6 @@
     if (noSession) return undefined;
     if (isPending) return 'Starting session…';
     if (!activeChild && doneRevision(conversation)) return 'Type to continue…';
-    if (deliveries[0] === 'nextTurn') return 'Add context for the next message…';
     if (isMobileViewport()) return surfaceStreaming() ? 'Steer the conversation…' : 'Send a message…';
     if (surfaceStreaming()) return 'Steer the agent…';
     return draft ? 'Describe a task…' : 'Message the agent…';

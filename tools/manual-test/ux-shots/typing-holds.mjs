@@ -35,16 +35,16 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
       await peer.open();
       await send(peer, { type: 'open_session', workspacePath: workspaceDir });
     }
-    await browser('wait', 'button[title="With next message"]');
+    await browser('wait', 'button[title="Send"]');
     await browser('fill', '#session-composer', 'Focus on the synthetic fixture.');
-    await browser('press', 'Enter');
+    await browser('press', 'Control+Enter');
     await browser('wait', '[aria-label="Conversation transcript"]');
     await send(bob, { type: 'set_chat_typing', typing: true });
     await send(sam, { type: 'set_chat_typing', typing: true });
     await browser('wait', '--text', 'Bob and Sam are typing…');
     await checkStatusPlacement();
     await browser('fill', '#session-composer', 'Review the synthetic fixture and report the results.');
-    await browser('press', 'Control+Enter');
+    await browser('press', 'Enter');
     const initial = await chatWhere((chat) => chat.kickoff?.autoHeld && chat.typingUsers?.length === 2);
     assert.deepEqual(initial.typingUsers, ['Bob', 'Sam']);
     await browser('wait', '--text', 'Bob and Sam are typing…');
