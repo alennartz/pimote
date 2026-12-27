@@ -36,7 +36,7 @@ class ShareActivity : ComponentActivity() {
             val server = settings.current.value
             when {
                 server == null -> endShare("Set up a server in Pimote, then share the files again.")
-                openVerified(Uri.parse(server.pimoteOrigin), files) -> finish()
+                openTrustedWebActivity(Uri.parse(server.pimoteOrigin), files) -> finish()
                 else -> endShare("Pimote couldn’t open a verified browser for ${server.label}. Open Pimote to check the connection, then share again.")
             }
         }

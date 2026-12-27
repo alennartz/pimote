@@ -69,7 +69,7 @@ class PhoneMenuTest {
     }
 
     @Test
-    fun `launcher verifies the selected server, recovers to the menu and follows the new selection`() {
+    fun `launcher falls back to the browser without a TWA provider and follows the selected server`() {
         val app = RuntimeEnvironment.getApplication() as PimoteApp
         val settings = app.container.settings
         val home = runBlocking { settings.save(Settings.Config("https://home.example", label = "Home", oauth = true)) }
@@ -80,8 +80,8 @@ class PhoneMenuTest {
         fun back() = compose.runOnIdle { activity.get().onBackPressedDispatcher.onBackPressed() }
         try {
             // No TWA provider is installed. Native sign-in must not gate the web launch.
-            compose.onNodeWithText("Couldn’t verify Home").assertExists()
-            compose.onNodeWithText("Menu").performClick()
+            assertEquals(home.pimoteOrigin, shadowOf(activity.get()).nextStartedActivity?.dataString)
+            activity.pause().resume()
             compose.onNodeWithText("Return to Pimote").assertExists()
             compose.onNodeWithText("Drive").assertExists()
             compose.onNodeWithText("Sign in").assertDoesNotExist()
@@ -103,9 +103,8 @@ class PhoneMenuTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Return to Pimote").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(work.id, settings.current.value?.id)
             compose.onNodeWithText("Return to Pimote").performClick()
-            compose.onNodeWithText("Couldn’t verify Work").assertExists()
-            compose.onNodeWithText("Open in browser").performClick()
             assertEquals(work.pimoteOrigin, shadowOf(activity.get()).nextStartedActivity?.dataString)
+            activity.pause().resume()
             back()
             assertTrue(activity.get().isFinishing)
         } finally {
