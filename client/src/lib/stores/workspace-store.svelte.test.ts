@@ -101,6 +101,20 @@ describe('WorkspaceStore', () => {
       workspaceStore.workspaces = [];
     });
 
+    it('keeps the restored Pi identity in the tree when an older external listing arrives afterwards', async () => {
+      const path = '/r/switch';
+      const row = { ...makeSession('switched', '2026-01-01T00:00:00Z'), harnessId: 'claude', harnessLabel: 'Claude', features: ['promptCommands'] as const };
+      workspaceStore.sessions.set(path, [row]);
+      fakeConnection.send.mockResolvedValue({ success: true, data: { sessions: [row] } });
+      const listing = workspaceStore.loadSessions(path);
+      const pi = { harnessId: 'pi', harnessLabel: 'Pi', features: ['shell'] };
+      const listener = [...eventListeners].at(-1)!;
+      listener({ type: 'connection_restored', sessionId: row.id, state: { sessionId: row.id, ...pi } });
+      await listing;
+      expect(workspaceStore.sessions.get(path)).toEqual([expect.objectContaining(pi)]);
+      workspaceStore.sessions.delete(path);
+    });
+
     it('a workspaces_changed delta does not wipe live session indicators', () => {
       const listener = [...eventListeners].at(-1)!;
       workspaceStore.sessions.delete('/r/live');
@@ -292,7 +306,7 @@ describe('WorkspaceStore', () => {
         expect.objectContaining({ id: 'live', harnessId: 'registered-tool', harnessLabel: 'Registered Tool', features: ['imageInput', 'cancel'] }),
       );
 
-      store.applySessionFeatures('live', []);
+      store.applySessionCapabilities('live', { features: [] });
       expect(store.sessions.get('/r/a')?.find((session) => session.id === 'live')?.features).toEqual([]);
     });
 

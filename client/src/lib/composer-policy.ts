@@ -11,7 +11,7 @@ export interface ComposerCommandItem extends PromptCommandInfo {
 }
 
 interface ComposerContext {
-  session: Pick<PerSessionState, 'harnessId' | 'harnessLabel' | 'features' | 'promptCommands' | 'isStreaming' | 'isRestoring' | 'chat'> | null;
+  session: Pick<PerSessionState, 'harnessId' | 'harnessLabel' | 'features' | 'promptCommands' | 'isStreaming' | 'isRestoring' | 'isSwitchingHarness' | 'chat'> | null;
   rootSessionId: string | null;
   child: boolean;
   connected: boolean;
@@ -35,7 +35,7 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
   const chatEnabled = sharedChat && hasChatSnapshot;
   const queuesFollowUp = streaming && queuedPrompts && hasChatSnapshot && !canSteer;
   const canStageContext = !streaming && hasSessionFeature(session, 'stageContext');
-  const canSend = !noSession && !isPending && connected && !!session && (canSteer || (!session.isRestoring && (!streaming || queuesFollowUp)));
+  const canSend = !noSession && !isPending && connected && !!session && !session.isSwitchingHarness && (canSteer || (!session.isRestoring && (!streaming || queuesFollowUp)));
   const primaryDelivery = queuesFollowUp ? 'followUp' : 'steer';
 
   const supportsShell = hasSessionFeature(session, 'shell');
@@ -97,6 +97,9 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     }
     if (isPending) {
       return 'Starting session…';
+    }
+    if (session?.isSwitchingHarness) {
+      return 'Switching harness…';
     }
     if (done) {
       return 'Type to continue…';

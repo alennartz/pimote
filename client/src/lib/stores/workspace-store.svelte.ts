@@ -6,7 +6,6 @@ import type {
   WorkspacesChangedEvent,
   PimoteEvent,
   SessionInfo,
-  SessionFeature,
   SessionStateChangedEvent,
   SessionDeletedEvent,
   SessionRenamedEvent,
@@ -118,6 +117,16 @@ function toTimestamp(value: string): number {
 interface SortedSessions {
   readonly sorted: Array<SessionInfo>;
   readonly maxModified: number;
+}
+
+type SessionCapabilities = Pick<SessionInfo, 'harnessId' | 'harnessLabel' | 'features'>;
+
+function mergedCapabilities(session: SessionInfo, update: SessionCapabilities): SessionCapabilities {
+  return {
+    harnessId: update.harnessId ?? session.harnessId,
+    harnessLabel: update.harnessLabel ?? session.harnessLabel,
+    features: update.features !== undefined ? [...update.features] : session.features,
+  };
 }
 
 function sortSessionsByRecency(sessions: ReadonlyArray<SessionInfo>): SortedSessions {
@@ -726,9 +735,7 @@ export class WorkspaceStore {
             ? {
                 ...s,
                 liveStatus: event.liveStatus,
-                harnessId: event.harnessId ?? s.harnessId,
-                harnessLabel: event.harnessLabel ?? s.harnessLabel,
-                features: event.features !== undefined ? [...event.features] : s.features,
+                ...mergedCapabilities(s, event),
                 name: event.sessionName ?? s.name,
                 firstMessage: event.firstMessage ?? s.firstMessage,
                 messageCount: event.messageCount ?? s.messageCount,
@@ -767,7 +774,7 @@ export class WorkspaceStore {
     }
   }
 
-  applySessionFeatures(sessionId: string, features: ReadonlyArray<SessionFeature>): void {
+  applySessionCapabilities(sessionId: string, update: SessionCapabilities): void {
     for (const [workspacePath, sessions] of this.sessions) {
       if (!sessions.some((session) => session.id === sessionId)) {
         continue;
@@ -775,7 +782,7 @@ export class WorkspaceStore {
       this.touchSession(workspacePath, sessionId);
       this.sessions.set(
         workspacePath,
-        sessions.map((session) => (session.id === sessionId ? { ...session, features: [...features] } : session)),
+        sessions.map((session) => (session.id === sessionId ? { ...session, ...mergedCapabilities(session, update) } : session)),
       );
     }
   }
@@ -853,9 +860,7 @@ export class WorkspaceStore {
           ...row,
           ...localEntry,
           openUsers: row.openUsers,
-          harnessId: localEntry.harnessId ?? row.harnessId,
-          harnessLabel: localEntry.harnessLabel ?? row.harnessLabel,
-          features: localEntry.features ?? row.features,
+          ...mergedCapabilities(row, localEntry),
         };
       });
       for (const id of touched) {
@@ -965,11 +970,13 @@ connection.onEvent((event: PimoteEvent) => {
     workspaceStore.applyWorkspacesChanged(event);
   } else if (event.type === 'session_state_changed') {
     workspaceStore.applySessionStateChange(event, connection.clientId);
+  } else if ((event.type === 'full_resync' || event.type === 'connection_restored') && event.state) {
+    workspaceStore.applySessionCapabilities(event.sessionId, event.state);
   } else if (
-    (event.type === 'session_opened' || event.type === 'session_settings_changed' || event.type === 'session_context_usage' || event.type === 'session_prompt_commands') &&
-    event.features !== undefined
+    event.type === 'session_opened' ||
+    ((event.type === 'session_settings_changed' || event.type === 'session_context_usage' || event.type === 'session_prompt_commands') && event.features !== undefined)
   ) {
-    workspaceStore.applySessionFeatures(event.sessionId, event.features);
+    workspaceStore.applySessionCapabilities(event.sessionId, event);
   } else if (event.type === 'session_deleted') {
     workspaceStore.applySessionDeleted(event);
   } else if (event.type === 'session_renamed') {

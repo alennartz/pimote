@@ -936,6 +936,9 @@ export interface PerSessionState {
   workspace: WorkspaceInfo | null;
   firstMessage: string | undefined;
   messages: Array<PimoteAgentMessage>;
+  /** An unhydrated session also starts with an empty message array. */
+  transcriptLoaded?: boolean;
+  isSwitchingHarness?: boolean;
   /** Raw native branch at the last root snapshot boundary. */
   branchEntryIds?: ReadonlyArray<string>;
   isStreaming: boolean;
@@ -2615,6 +2618,8 @@ export class SessionRegistry {
         rebuilt.extensionTitle = session.extensionTitle;
         rebuilt.restoreMode = session.restoreMode;
         rebuilt.isRestoring = session.isRestoring;
+        rebuilt.isSwitchingHarness = session.isSwitchingHarness;
+        rebuilt.transcriptLoaded = true;
         rebuilt.workspace = session.workspace;
         rebuilt.contextUsage = state.contextUsage !== undefined ? state.contextUsage : session.contextUsage;
         rebuilt.tokenUsage = state.tokenUsage;
@@ -3605,7 +3610,24 @@ export class SessionRegistry {
       ...(opts.provider !== undefined && { provider: opts.provider }),
       ...(opts.compactionPrompt !== undefined && { compactionPrompt: opts.compactionPrompt }),
     };
-    const response = await connection.send(command);
+    const origin = this.sessions[sessionId];
+    if (!origin) {
+      throw new Error('Session view is closed.');
+    }
+    if (origin.isSwitchingHarness) {
+      throw new Error('A harness switch is already in progress.');
+    }
+    origin.isSwitchingHarness = true;
+    let response: PimoteResponse;
+    try {
+      response = await connection.send(command);
+    } finally {
+      // The switch can replace the session snapshot before its acknowledgement.
+      const current = this.sessions[sessionId];
+      if (current) {
+        current.isSwitchingHarness = false;
+      }
+    }
     if (!response.success) {
       throw new Error(response.error || 'Could not switch harness.');
     }
@@ -3614,7 +3636,7 @@ export class SessionRegistry {
     const nextHarnessId = typeof data?.harnessId === 'string' ? data.harnessId : opts.harnessId;
     const nextHarnessLabel = typeof data?.harnessLabel === 'string' ? data.harnessLabel : (serverCapabilities.harnessById(nextHarnessId)?.label ?? nextHarnessId);
     const nextModel = data && 'model' in data && isModelInfo(data.model) ? data.model : (session?.model ?? null);
-    if (session) {
+    if (session === origin) {
       session.harnessId = nextHarnessId;
       session.harnessLabel = nextHarnessLabel;
       if (data && 'model' in data && isModelInfo(data.model)) {
@@ -3636,13 +3658,19 @@ export class SessionRegistry {
       throw new Error('session view is closed');
     }
     const type = command.type;
+    if (session.isSwitchingHarness && (type === 'prompt' || type === 'submit_chat_message')) {
+      throw new Error('A harness switch is in progress.');
+    }
+    const harnessId = session.harnessId ?? 'pi';
     const child = isSubagentAttachmentState(session) ? session : null;
     const streamingRevision = session.streamingRevision;
     const cwdRevision = session.cwdRevision;
     const singleDequeue = command.type === 'dequeue_steering' && typeof command.message === 'string';
     const request: PimoteCommand = child ? makeSubagentSurfaceCommand(command, child) : { ...command, sessionId: session.sessionId };
     const response = await connection.send(request);
-    this.applySurfaceCommandResponse(sessionId, type, response, session, streamingRevision, cwdRevision, singleDequeue);
+    if ((this.getSessionState(sessionId)?.harnessId ?? 'pi') === harnessId) {
+      this.applySurfaceCommandResponse(sessionId, type, response, session, streamingRevision, cwdRevision, singleDequeue);
+    }
     return response;
   }
 
@@ -3738,9 +3766,7 @@ export class SessionRegistry {
       this.clearBash(sessionId);
       this.clearAssistantUsageTracking(sessionId);
       session.messages = [...data.messages];
-      if ('hasOlder' in data && typeof data.hasOlder === 'boolean') {
-        session.hasOlder = data.hasOlder;
-      }
+      session.transcriptLoaded = true;
       session.messageKeys = this.generateMessageKeys(session.messages.length);
       session.messageCount = session.messages.length;
       session.firstMessage = this.firstUserMessage(session.messages);

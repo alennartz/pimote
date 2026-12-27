@@ -191,6 +191,44 @@ describe('SessionRegistry', () => {
     });
   });
 
+  it('rejects late prompt dispatch only on the switching session and releases it after a failed switch', async () => {
+    registry.addSession('switching', '/workspace', 'workspace');
+    registry.addSession('other', '/workspace', 'workspace');
+    const pending = Promise.withResolvers<PimoteResponse>();
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'ack', success: true }).mockReturnValueOnce(pending.promise);
+    try {
+      const switching = registry.switchHarness('switching', { harnessId: 'claude' });
+      const prompt = { type: 'prompt', message: 'finished uploading' } as const;
+      await expect(registry.sendSurfaceCommand('switching', prompt)).rejects.toThrow('switch');
+      await registry.sendSurfaceCommand('other', prompt);
+      expect(send).toHaveBeenCalledWith({ ...prompt, sessionId: 'other' });
+      expect(send).not.toHaveBeenCalledWith({ ...prompt, sessionId: 'switching' });
+      pending.resolve({ id: 'switch', success: false, error: 'Switch rejected' });
+      await expect(switching).rejects.toThrow('Switch rejected');
+      await registry.sendSurfaceCommand('switching', prompt);
+      expect(send).toHaveBeenCalledWith({ ...prompt, sessionId: 'switching' });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it('keeps the Pi snapshot when a prior harness state request arrives after another tab switches', async () => {
+    const sessionId = 'shared';
+    const external = { ...makeRuntimeState(sessionId), harnessId: 'claude', harnessLabel: 'Claude', features: ['promptCommands'] as const };
+    const pi = { ...makeRuntimeState(sessionId), harnessId: 'pi', harnessLabel: 'Pi', features: ['shell'] as const };
+    registry.addSession(sessionId, '/workspace', 'workspace');
+    registry.handleEvent({ type: 'full_resync', sessionId, state: external, messages: [] });
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'old', success: true, data: { state: external } });
+    try {
+      const pending = registry.sendSurfaceCommand(sessionId, { type: 'get_state' });
+      registry.handleEvent({ type: 'full_resync', sessionId, state: pi, messages: [] });
+      await pending;
+      expect(registry.sessions[sessionId]).toMatchObject({ harnessId: 'pi', harnessLabel: 'Pi', features: ['shell'] });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it('projects negotiated features from snapshots, push updates, and reconnect', async () => {
     const sessionId = 'capabilities';
     const identity = { harnessId: 'registered-tool', harnessLabel: 'Registered Tool' };

@@ -1,16 +1,21 @@
 import type { DefaultModelConfig, SessionHarnessDescriptor } from './protocol.js';
 
+export const HARNESS_DEFAULT_MODEL_ID = '@pimote/harness-default';
+
 export function modelEfforts(selection: DefaultModelConfig, harnesses: ReadonlyArray<SessionHarnessDescriptor>): ReadonlyArray<string> {
   const model = harnesses
     .find(({ id }) => id === selection.harnessId)
     ?.models?.find(({ id, provider }) => id === selection.modelId && (!selection.provider || selection.provider === provider));
-  return model?.availableThinkingLevels ?? ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+  return model?.availableThinkingLevels ?? (selection.harnessId === 'pi' ? ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] : []);
 }
 
 export function resolvePimoteDefault(configured: DefaultModelConfig | undefined, harnesses: ReadonlyArray<SessionHarnessDescriptor>): DefaultModelConfig | undefined {
   let selection = configured;
   if (!selection) {
-    const harness = harnesses.find(({ id, models }) => id === 'pi' && models?.length) ?? harnesses.find(({ models }) => models?.length);
+    const harness =
+      harnesses.find(({ id, models }) => id === 'pi' && models?.length) ??
+      harnesses.find(({ models }) => models?.length && models[0].id !== HARNESS_DEFAULT_MODEL_ID) ??
+      harnesses.find(({ models }) => models?.length);
     const model = harness?.models?.[0];
     if (!harness || !model) {
       return undefined;
@@ -21,5 +26,8 @@ export function resolvePimoteDefault(configured: DefaultModelConfig | undefined,
     return selection;
   }
   const levels = modelEfforts(selection, harnesses);
-  return { ...selection, thinkingLevel: levels.includes('medium') ? 'medium' : (levels[0] ?? 'off') };
+  if (!levels.length) {
+    return selection;
+  }
+  return { ...selection, thinkingLevel: levels.includes('medium') ? 'medium' : levels[0] };
 }

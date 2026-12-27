@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT, LEGACY_SESSION_FEATURES } from '@pimote/shared';
-import type { GlobalSettingsFile, PimoteCommand, SessionHarnessDescriptor } from '@pimote/shared';
+import { DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT, HARNESS_DEFAULT_MODEL_ID, LEGACY_SESSION_FEATURES } from '@pimote/shared';
+import type { GlobalSettingsFile, PimoteCommand, PimoteResponse, SessionHarnessDescriptor, SessionState } from '@pimote/shared';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
@@ -44,11 +44,27 @@ const harnessesFixture: Array<SessionHarnessDescriptor> = [
     label: 'Antigravity',
     icon: 'antigravity',
     models: [
-      { provider: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+      { provider: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', availableThinkingLevels: ['low', 'high'] },
       { provider: 'anthropic', id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
     ],
   },
 ];
+
+function snapshot(harness: SessionHarnessDescriptor): SessionState {
+  return {
+    sessionId: 'root',
+    sessionFile: undefined,
+    harnessId: harness.id,
+    harnessLabel: harness.label,
+    model: harness.models![0],
+    thinkingLevel: 'off',
+    availableThinkingLevels: [],
+    isStreaming: false,
+    isCompacting: false,
+    autoCompactionEnabled: false,
+    messageCount: 0,
+  };
+}
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 
@@ -199,27 +215,34 @@ describe('flattened multi-harness ModelPicker and SwitchHarnessDialog', () => {
     await vi.waitFor(() => expect(findButtonByText(target, 'GPT-4.1')).toBeDefined());
   });
 
-  it('calls switch_harness immediately without a dialog when switching harnesses on an empty draft', async () => {
-    const session = sessionRegistry.viewed!;
-    session.harnessId = 'pi';
-    session.harnessLabel = 'Pi';
-    session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
-
-    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type === 'get_available_models') {
-        return { id: 'list', success: true, data: { models: harnessesFixture[0].models } };
+  it.each(['before restore', 'during restore', 'with a nonzero count'])('requires confirmation for a seemingly empty transcript %s', async (phase) => {
+    if (phase === 'before restore') {
+      sessionRegistry.viewed!.model = harnessesFixture[0].models![0];
+    } else {
+      const state = snapshot(harnessesFixture[0]);
+      if (phase === 'with a nonzero count') {
+        state.messageCount = 2;
       }
+      sessionRegistry.handleEvent({ type: 'full_resync', sessionId: 'root', state, messages: [] });
+      if (phase === 'during restore') {
+        sessionRegistry.handleEvent({ type: 'session_restore', sessionId: 'root', mode: 'disk_full_resync', status: 'started' });
+      }
+    }
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'ack', success: true });
+    const target = await mountInputBar();
+    findButtonByText(target, 'Claude Sonnet 4')!.click();
+    await vi.waitFor(() => expect(findMenuItem('Gemini 2.5 Pro')).toBeDefined());
+    findMenuItem('Gemini 2.5 Pro')!.click();
+    await vi.waitFor(() => expect(findButtonByText(document.body, 'Switch & compact')).toBeDefined());
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'switch_harness' }));
+  });
+
+  it('switches an empty draft immediately and holds its prompt through the new snapshot until acknowledgement', async () => {
+    sessionRegistry.handleEvent({ type: 'full_resync', sessionId: 'root', state: snapshot(harnessesFixture[0]), messages: [] });
+    const pending = Promise.withResolvers<PimoteResponse>();
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type === 'switch_harness') {
-        return {
-          id: 'sw',
-          success: true,
-          data: {
-            sessionId: 'root',
-            harnessId: 'antigravity',
-            harnessLabel: 'Antigravity',
-            model: { provider: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
-          },
-        };
+        return pending.promise;
       }
       return { id: 'ack', success: true };
     });
@@ -239,8 +262,18 @@ describe('flattened multi-harness ModelPicker and SwitchHarnessDialog', () => {
       }),
     );
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-    await vi.waitFor(() => expect(session.harnessId).toBe('antigravity'));
-    expect(session.model?.id).toBe('gemini-2.5-pro');
+    const textarea = await submitComposer(target, 'first prompt');
+    expect(textarea.value).toBe('first prompt');
+    const state = snapshot(harnessesFixture[2]);
+    sessionRegistry.handleEvent({ type: 'full_resync', sessionId: 'root', state, messages: [] });
+    await tick();
+    const sendButton = () => target.querySelector<HTMLButtonElement>('button[title="Send"]')!;
+    expect(sendButton().disabled).toBe(true);
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ message: 'first prompt' }));
+    pending.resolve({ id: 'sw', success: true, data: state });
+    await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+    sendButton().click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 'root', message: 'first prompt' })));
   });
 
   it('opens SwitchHarnessDialog pre-filled with the default compaction prompt on a non-empty session, supports editing and Reset default, and submits switch_harness', async () => {
@@ -418,6 +451,24 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     expect(sent).not.toContainEqual(expect.objectContaining({ type: 'submit_chat_message' }));
   });
 
+  it('defaults handoff from an implicit Pi session to Pi even when new sessions default to Claude', async () => {
+    serverCapabilities.handleEvent({
+      type: 'server_capabilities',
+      voice: false,
+      tagSnippets: [],
+      harnesses: harnessesFixture.map((harness) => ({ ...harness, default: harness.id === 'claude' })),
+    });
+    const session = sessionRegistry.viewed!;
+    session.model = harnessesFixture[0].models![0];
+    session.features = ['handoff'];
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'h1', success: true });
+    const target = await mountInputBar();
+    await submitComposer(target, '/handoff continue');
+    await vi.waitFor(() => expect(findButtonByText(document.body, 'Create handoff')).toBeDefined());
+    findButtonByText(document.body, 'Create handoff')!.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'handoff', harnessId: 'pi', modelId: 'claude-sonnet-4' })));
+  });
+
   it('sends the edited handoff to the selected harness and workspace without opening a conversation or creating a draft', async () => {
     const session = sessionRegistry.viewed!;
     session.harnessId = 'claude';
@@ -550,7 +601,7 @@ describe('Global Settings hoisted defaultModel', () => {
     expect(JSON.parse(disk.get(configPath)!)).toEqual(expected);
   });
 
-  it('shows the saved effort without offering a reset to harness defaults', async () => {
+  it('shows the saved effort but does not carry it into a new harness before model discovery', async () => {
     const configPath = '/xdg/pimote/config.json';
     const files: Array<GlobalSettingsFile> = [{ path: configPath, label: 'config.json', kind: 'pimote' }];
     const disk = new Map<string, string>([
@@ -569,7 +620,9 @@ describe('Global Settings hoisted defaultModel', () => {
 
     const store = new GlobalSettingsStore(async (command) => {
       if (command.type === 'get_global_settings') {
-        return { id: 'gs', success: true, data: { files, harnesses: harnessesFixture } };
+        const models = [{ provider: 'claude', id: HARNESS_DEFAULT_MODEL_ID, name: 'Harness default', availableThinkingLevels: [] }];
+        const harnesses = harnessesFixture.map((harness) => (harness.id === 'claude' ? { ...harness, models } : harness));
+        return { id: 'gs', success: true, data: { files, harnesses } };
       }
       if (command.type === 'file_get') {
         return { id: 'fg', success: true, data: { path: command.path, exists: disk.has(command.path), content: disk.get(command.path) ?? '' } };
@@ -604,5 +657,14 @@ describe('Global Settings hoisted defaultModel', () => {
 
     expect(target.querySelector('[aria-label="Reset Default model to default"]')).toBeNull();
     expect(target.querySelector('[aria-label="Default effort"]')?.textContent?.trim()).toBe('High');
+
+    trigger.click();
+    await vi.waitFor(() => expect(findMenuItem('Harness default')).toBeDefined());
+    findMenuItem('Harness default')!.click();
+    await tick();
+    expect(trigger.textContent?.trim()).toBe('Claude · Harness default');
+    expect(target.querySelector('[aria-label="Default effort"]')).toBeNull();
+    expect(await store.save(configPath)).toBe(true);
+    expect(JSON.parse(disk.get(configPath)!).defaultModel).toEqual({ harnessId: 'claude', provider: 'claude', modelId: HARNESS_DEFAULT_MODEL_ID });
   });
 });

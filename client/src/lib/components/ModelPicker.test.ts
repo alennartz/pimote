@@ -193,6 +193,7 @@ it('keeps Pi thinking and model controls, and refreshes metadata after changing 
 
 it('switches harness directly without a modal when picking another harness model on an empty draft', async () => {
   const session = sessionRegistry.viewed!;
+  session.transcriptLoaded = true;
   session.harnessId = 'pi';
   session.harnessLabel = 'Pi';
   session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };

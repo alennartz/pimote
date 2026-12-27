@@ -18,7 +18,7 @@
   import { Input } from '#lib/components/ui/input/index.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import HarnessIcon from './HarnessIcon.svelte';
-  import type { HarnessModelInfo, SessionHarnessDescriptor } from '@pimote/shared';
+  import { HARNESS_DEFAULT_MODEL_ID, type HarnessModelInfo, type SessionHarnessDescriptor } from '@pimote/shared';
 
   export interface UnifiedModelSelection {
     harnessId: string;
@@ -112,6 +112,7 @@
       const models = isActiveHarness && liveModels !== undefined && (liveModels.length > 0 || !harness.models?.length) ? liveModels : (harness.models ?? []);
       const seen = new SvelteSet<string>();
       for (const model of models) {
+        if (isActiveHarness && variant !== 'field' && model.id === HARNESS_DEFAULT_MODEL_ID) continue;
         const dedupeKey = `${model.provider}\0${model.id}`;
         if (seen.has(dedupeKey)) continue;
         seen.add(dedupeKey);

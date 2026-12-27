@@ -746,7 +746,7 @@
       handoffState = {
         sessionId,
         initialPrompt: plan.prompt ?? '',
-        initialHarnessId: origin.harnessId ?? serverCapabilities.defaultHarness?.id,
+        initialHarnessId: origin.harnessId ?? 'pi',
         initialProvider: origin.model?.provider,
         initialModelId: origin.model?.id,
         currentWorkspacePath: origin.workspacePath,

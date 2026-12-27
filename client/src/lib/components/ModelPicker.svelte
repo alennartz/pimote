@@ -27,12 +27,12 @@
   let loading = $state(false);
   let changeError = $state<string>();
   let pendingSwitch = $state<PendingHarnessSwitch | null>(null);
-  let switchBusy = $state(false);
   let switchError = $state<string>();
   let fetchController: AbortController | null = null;
 
   const isChild = $derived(!!sessionRegistry.viewedSubagentAttachment);
   const conversation = $derived(sessionRegistry.viewedConversation);
+  const switchBusy = $derived((pendingSwitch ? sessionRegistry.sessions[pendingSwitch.sessionId] : conversation)?.isSwitchingHarness === true);
   const activeModel = $derived(conversation?.model);
   const activeHarnessId = $derived(conversation?.harnessId ?? 'pi');
   const activeHarnessLabel = $derived(conversation ? getHarnessLabel(conversation) : 'Pi');
@@ -114,7 +114,6 @@
   }
 
   async function switchEmptyDraftHarness(sessionId: string, selection: UnifiedModelSelection) {
-    switchBusy = true;
     changeError = undefined;
     try {
       await sessionRegistry.switchHarness(sessionId, {
@@ -124,8 +123,6 @@
       });
     } catch (error) {
       changeError = (error instanceof Error && error.message) || 'Could not switch harness';
-    } finally {
-      switchBusy = false;
     }
   }
 
@@ -142,7 +139,13 @@
       return;
     }
 
-    const isEmptyDraft = (conversation?.messages.length ?? 0) === 0 && !conversation?.streamingMessage;
+    const isEmptyDraft =
+      conversation?.transcriptLoaded &&
+      !conversation.isRestoring &&
+      conversation.messageCount === 0 &&
+      conversation.messages.length === 0 &&
+      !conversation.isStreaming &&
+      !conversation.streamingMessage;
     if (isEmptyDraft) {
       void switchEmptyDraftHarness(sessionId, selection);
       return;
@@ -165,7 +168,6 @@
   async function confirmSwitch(compactionPrompt: string) {
     const target = pendingSwitch;
     if (!target || switchBusy) return;
-    switchBusy = true;
     switchError = undefined;
     try {
       await sessionRegistry.switchHarness(target.sessionId, {
@@ -177,8 +179,6 @@
       pendingSwitch = null;
     } catch (error) {
       switchError = (error instanceof Error && error.message) || 'Could not switch harness';
-    } finally {
-      switchBusy = false;
     }
   }
 </script>
