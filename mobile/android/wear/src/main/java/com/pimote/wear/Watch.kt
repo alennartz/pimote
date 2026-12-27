@@ -38,7 +38,6 @@ data class Item(
 
 sealed interface Page {
     data class Setup(val instruction: String) : Page
-    data class Login(val host: String, val profile: String) : Page
     data class Loading(val label: String) : Page
     data class Queue(val summary: Summary, val item: Item?) : Page {
         val hasNext get() = summary.waiting + summary.done > 1
@@ -53,7 +52,6 @@ data class WatchState(
     val notice: String? = null,
     val refreshing: Boolean = false,
     val offline: Boolean = false,
-    val canSignOut: Boolean = false,
 )
 
 sealed interface Action {
@@ -69,8 +67,6 @@ sealed interface Action {
 
 interface Watch {
     val state: StateFlow<WatchState>
-    fun signIn()
-    fun signOut()
     fun retry()
     fun act(key: Decision, action: Action)
 }

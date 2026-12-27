@@ -4,7 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
-import com.pimote.wear.auth.Credentials
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout

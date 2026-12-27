@@ -3,6 +3,8 @@ package com.pimote.android.app
 import android.content.Context
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -10,6 +12,8 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import com.pimote.android.auth.ManagedOAuth
+import com.pimote.android.auth.WatchAccess
 import com.pimote.android.net.PhoneAccess
 import com.pimote.android.notifications.AlertCard
 import com.pimote.android.notifications.NotificationTray
@@ -42,9 +46,9 @@ internal data class WatchSelection(
     companion object {
         fun from(servers: List<Settings.Config>, current: Settings.Config?, grants: Map<String, Boolean>): WatchSelection? {
             val oauth = servers.filter { it.oauth }
-            // Don't evict a watch grant while the phone's Keystore is still loading.
+            // Don't announce sign-out while the phone's Keystore is still loading.
             if (oauth.any { it.id !in grants }) return null
-            val allowed = oauth.filter { grants[it.id] == true }.map { it.id }.sorted()
+            val allowed = oauth.filter { !it.signedOut && grants[it.id] == true }.map { it.id }.sorted()
             if (current != null && current !in servers) return null
             val server = current?.takeIf { it.pimoteOrigin.startsWith("https://") }
             if (server == null) {
@@ -142,21 +146,52 @@ internal class WatchSync(
         val data = runCatching { JSONObject(payload.decodeToString()) }.getOrNull() ?: return
         if (data.optString("origin") != selection.origin || data.optString("profile") != selection.profile) return
         val status = data.optString("status")
-        if (status == "ready" || status == "sign-in") {
-            val id = selection.id.takeIf { status == "ready" && data.optBoolean("alerts") }
+        // A paired watch can resume alerts in the background after phone sign-in.
+        if (status == "ready" || status == "sign-in" || (status == "received" && data.has("alerts"))) {
+            val id = selection.id.takeIf { status != "sign-in" && selection.access != "pending" && data.optBoolean("alerts") }
             prefs.edit().putString("ready", id).apply()
             ready.value = id
         }
         report.value = when (status) {
             "ready" -> "Watch connected"
-            "sign-in" -> "Open Pimote on your watch to authorize it"
+            "sign-in" -> "Check sign-in on this phone"
             "received" -> report.value?.takeUnless { it == "Watch sync unavailable" } ?: "Watch synced"
             else -> return
         }
     }
 }
 
+internal suspend fun watchAccessReply(
+    request: WatchAccess,
+    current: () -> Settings.Config?,
+    token: suspend (Settings.Config, String?) -> ManagedOAuth.Credentials?,
+): ByteArray {
+    val server = current()?.takeIf {
+        it.oauth && !it.signedOut && it.pimoteOrigin.startsWith("https://") && it.id == request.id &&
+            it.pimoteOrigin == request.origin && it.user == request.profile
+    } ?: return byteArrayOf()
+    val grant = token(server, request.rejected) ?: return byteArrayOf()
+    // The phone may have switched profiles or signed out during refresh.
+    return if (current() == server) request.reply(grant) else byteArrayOf()
+}
+
 class WatchRequests : WearableListenerService() {
+    override fun onRequest(nodeId: String, path: String, request: ByteArray): Task<ByteArray>? {
+        if (path != WatchAccess.PATH) return null
+        val app = pimoteContainer
+        val result = TaskCompletionSource<ByteArray>()
+        app.applicationScope.launch {
+            try {
+                app.settings.loaded.first { it }
+                val query = WatchAccess.parse(request)
+                result.setResult(watchAccessReply(query, { app.settings.current.value }, app.access::watchToken))
+            } catch (_: Exception) {
+                result.setException(IllegalStateException("Phone access unavailable"))
+            }
+        }
+        return result.task
+    }
+
     override fun onDataChanged(events: DataEventBuffer) {
         for (event in events) {
             val uri = event.dataItem.uri

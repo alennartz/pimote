@@ -36,7 +36,7 @@ internal class ForegroundQueue {
             approved != null -> "Offline. Your reply wasn’t sent."
             else -> "Offline"
         }
-        reset(WatchState(queue ?: Page.Offline, notice = notice, offline = true, canSignOut = state.value.canSignOut))
+        reset(WatchState(queue ?: Page.Offline, notice = notice, offline = true))
     }
 
     fun act(key: Decision, action: Action) {

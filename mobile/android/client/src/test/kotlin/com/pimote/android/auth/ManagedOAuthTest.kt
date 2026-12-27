@@ -158,13 +158,12 @@ class ManagedOAuthTest {
         assertEquals("oauth:initial", oauth().accessToken())
     }
 
-    @Test fun `tile and foreground share one refresh and persist rotation even when the next response omits the refresh token`() = runBlocking {
+    @Test fun `watch and phone share one refresh and persist rotation even when the next response omits the refresh token`() = runBlocking {
         val ui = oauth()
-        val tile = oauth()
-        val watchRedirect = "https://wear.googleapis.com/3p_auth/com.pimote.android"
-        ui.login(server, watchRedirect, "Pimote Wear", "me") { url ->
-            assertEquals(watchRedirect, url.queryParameter("redirect_uri"))
-            "state=${url.queryParameter("state")}&code=watch"
+        val watch = oauth()
+        ui.login(server, redirect, "Pimote Android", "me") { url ->
+            assertEquals(redirect, url.queryParameter("redirect_uri"))
+            "state=${url.queryParameter("state")}&code=phone"
         }
         now += 901_000
         assertTrue(ui.isSignedIn())
@@ -175,13 +174,14 @@ class ManagedOAuthTest {
             check(finish.await(5, TimeUnit.SECONDS))
             200 to """{"access_token":"new","expires_in":900,"refresh_token":"r2"}"""
         }
-        val first = async(start = CoroutineStart.UNDISPATCHED) { tile.credentials() }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { watch.credentials(rejectedToken = "oauth:initial") }
         assertTrue(started.await(5, TimeUnit.SECONDS))
-        val other = async(start = CoroutineStart.UNDISPATCHED) { ui.credentials(force = true) }
+        val other = async(start = CoroutineStart.UNDISPATCHED) { ui.credentials() }
         finish.countDown()
         val credentials = first.await()!!
         assertEquals("pimote.example:8443", credentials.host)
         assertEquals("new", credentials.token)
+        assertEquals(now + 900_000L, credentials.expiresAt)
         assertFalse(credentials.toString().contains("new"))
         assertEquals("new", other.await()?.token)
         assertEquals("new", oauth().refresh("oauth:initial"))

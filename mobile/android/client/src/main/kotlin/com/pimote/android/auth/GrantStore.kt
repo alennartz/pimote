@@ -15,8 +15,7 @@ internal class EncryptedGrantStore(context: Context, override val connectionId: 
     companion object {
         private const val PREFIX = "grant."
 
-        fun savedIds(context: Context): Set<String> = context.getSharedPreferences("oauth", Context.MODE_PRIVATE)
-            .all.keys.filter { it.startsWith(PREFIX) }.map { it.removePrefix(PREFIX) }.toSet()
+        fun clear(context: Context) = context.getSharedPreferences("oauth", Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     private val key = PREFIX + connectionId

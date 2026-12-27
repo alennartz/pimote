@@ -5,7 +5,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.net.Uri
 import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
-import com.pimote.wear.auth.Credentials
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -52,7 +52,10 @@ class WatchAlertsTest {
         val open = shadowOf(card.contentIntent).savedIntent
         assertEquals(MainActivity::class.java.name, open.component?.className)
         assertEquals(Uri.parse(uri(24)), open.data)
-        val transfer = shadowOf(card.actions.single().actionIntent).savedIntent
+        val watch = card.actions.single { it.title == "Open on watch" }
+        assertEquals(card.contentIntent, watch.actionIntent)
+        val phone = card.actions.single { it.title == "Open on phone" }
+        val transfer = shadowOf(phone.actionIntent).savedIntent
         assertEquals(OpenOnPhoneActivity::class.java.name, transfer.component?.className)
         assertEquals("$HANDOFF_SCHEME://phone/ref-24", transfer.dataString)
         manager.cancelAll()

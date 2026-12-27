@@ -48,11 +48,10 @@ After changing access rules, verify that a signed-out visitor outside the truste
 
 **The page loads but sessions won't connect.** Check that the proxy forwards authenticated WebSocket upgrades to `/ws`. If only the shared browser fails, check `/ws/browser`. Don't fix a failed upgrade by making the socket public.
 
-**The web client works but native calls, alerts or Wear OS don't.** Website verification doesn't sign in native clients. The phone and watch each need network access and their own authorization. A proxy that only accepts browser cookies can block them. For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted application and allow these exact callback URLs:
+**The web client works but native calls, alerts or Wear OS don't.** Website verification doesn't sign in native clients. Both devices need network access. The watch uses the phone app’s native authorization. A proxy that only accepts browser cookies can block them. For [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), enable Managed OAuth on the self-hosted application and allow this exact callback URL:
 
 ```text
 com.pimote.android:/oauth/callback
-https://wear.googleapis.com/3p_auth/com.pimote.android
 ```
 
-Use **Sign in** in the phone app's settings. The proxy must accept the native grant for HTTP and WebSocket upgrades. The Android app uses the voice signaling URL returned by Pimote for each call. With browser sign-in it sends the access token to that endpoint, so configure a secure WebSocket URL under the same authentication application.
+Choose browser sign-in for the server in the phone app. Opening it checks native access and starts sign-in when needed. If you explicitly signed out, choose **Settings → Sign in**. The proxy must accept the native grant for HTTP and WebSocket upgrades. The Android app uses the voice signaling URL returned by Pimote for each call. With browser sign-in it sends the access token to that endpoint, so configure a secure WebSocket URL under the same authentication application.
