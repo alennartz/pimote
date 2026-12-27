@@ -339,7 +339,9 @@ To accept Done work, call `pimote_inspect_completion { sessionId }`. Review the 
 
 At the bottom right of a finished assistant message, choose **Pop out** next to **…** for long responses. For shorter responses, choose **…** → **Pop out**. Select the message cost for a breakdown.
 
-In the conversation or the separate window, select a passage in an assistant response and choose **Quote**. Add a comment or choose **Edit quote**. Your edited version appears alongside the original excerpt. You can collect passages from several messages, reorder or remove them, and send them together with your reply. Select a quote to return to the original passage. The excerpt stays in your reply even if the original is no longer available.
+Select text in an assistant response and choose **Quote**. On a phone, **Quote** takes the place of the composer’s **/** button. On desktop and in a separate response window, it appears beside the selection. Add an optional comment and choose **Done**. You can collect passages from several messages, reorder them, and send them together with your reply.
+
+Select a quote to revisit its source or change the comment. **Clear comment** keeps the excerpt. **Remove quote** removes both; **Undo** restores them together. Even if the source disappears, your saved excerpt stays in the reply. The agent receives each excerpt with its comment, followed by your main message.
 
 The response fills the new window. Resize it to give a diagram or table more room. The composer stays in the original window.
 

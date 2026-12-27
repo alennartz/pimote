@@ -39,13 +39,14 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
-  let { draft = false, beforeComposer, showPassage }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage } = $props();
+  let { draft = false, beforeComposer, showPassage, quoteAction }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage; quoteAction?: Snippet } = $props();
   let replies = $state<ReplyChips>();
   let inputText = $state('');
   const editor = $derived(projectReferences(inputText));
   let mirror: HTMLDivElement | undefined = $state();
   let sessionQuery = $state('');
   let chips = $state.raw<ReplyChip[]>([]);
+  let removedQuote = $state.raw<{ chip: ReplyChip; index: number }>();
   let recalledFiles = $state.raw<FileAttachment[]>([]);
   const draftMessage = $derived(withAttachments(encodeReply(chips, inputText), recalledFiles));
   const commandWithAnswers = $derived(chips.length > 0 && /^[!/]/.test(inputText.trimStart()));
@@ -184,6 +185,7 @@
   }
 
   function loadDraft(message: string) {
+    removedQuote = undefined;
     const attached = splitAttachments(message);
     recalledFiles = attached.files;
     const decoded = decodeReply(attached.text);
@@ -866,6 +868,20 @@
     setSurfaceDraft(draftMessage);
   }
 
+  function removeQuote(index: number) {
+    removedQuote = { chip: chips[index], index };
+    updateChips(chips.toSpliced(index, 1));
+  }
+
+  async function undoRemoveQuote() {
+    if (!removedQuote) return;
+    const { chip, index } = removedQuote;
+    removedQuote = undefined;
+    updateChips(chips.toSpliced(index, 0, chip));
+    await tick();
+    await replies?.preview(chip, !isMobileViewport());
+  }
+
   export function addToReply(sessionId: string, chip: ReplyChip, focus = true): boolean {
     if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey) return false;
     if (/^[!/]/.test(inputText.trimStart())) {
@@ -873,6 +889,7 @@
       return false;
     }
     handleAutocompleteDismiss();
+    removedQuote = undefined;
     const index = chips.findIndex((answer) => !answer.diff && !answer.passage && answer.source === chip.source);
     updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
     if (chip.passage) {
@@ -1095,10 +1112,26 @@
     </div>
   {/if}
 
+  {#snippet attachedReplies()}
+    {#if removedQuote && !/^[!/]/.test(inputText.trimStart())}
+      <div role="status" class="text-muted-foreground mb-1 flex items-center gap-1 text-[13px]">
+        Quote removed
+        <button type="button" class="min-h-9 rounded px-2 font-medium text-(--link) hover:bg-(--link)/10" onclick={undoRemoveQuote}>Undo</button>
+      </div>
+    {/if}
+    {#if chips.length}
+      {#key activeSurfaceKey}
+        <ReplyChips bind:this={replies} {chips} {showPassage} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} onRemoveQuote={removeQuote} />
+      {/key}
+    {/if}
+  {/snippet}
+
   {@render beforeComposer?.()}
+  {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
-    <!-- Slash shortcut button (mobile only) -->
-    {#if !noSession && !chips.length && !inputText.startsWith('/')}
+    {#if quoteAction}
+      {@render quoteAction()}
+    {:else if !noSession && !chips.length && !inputText.startsWith('/')}
       <button
         class="text-muted-foreground bg-secondary border-border hover:bg-accent active:bg-accent/70 flex shrink-0 items-center justify-center rounded-lg border px-3 py-3 transition-colors md:hidden"
         onpointerdown={(e) => e.preventDefault()}
@@ -1146,11 +1179,7 @@
         ondismiss={handleAutocompleteDismiss}
       />
 
-      {#if chips.length}
-        {#key activeSurfaceKey}
-          <ReplyChips bind:this={replies} {chips} {showPassage} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} />
-        {/key}
-      {/if}
+      {#if !isMobileViewport()}{@render attachedReplies()}{/if}
       {#if commandWithFiles}
         <p class="text-destructive mb-1 text-xs" role="alert">Remove attached files before running a command.</p>
       {:else if commandWithAnswers}

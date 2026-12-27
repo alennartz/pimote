@@ -7,19 +7,22 @@
   import X from '@lucide/svelte/icons/x';
   import Quote from '@lucide/svelte/icons/quote';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
-  import { MAX_QUOTE_LENGTH, type DiffQuote, type ReplyChip, type ShowPassage } from './replies.js';
+  import Pencil from '@lucide/svelte/icons/pencil';
+  import type { DiffQuote, ReplyChip, ShowPassage } from './replies.js';
 
   let {
     chips,
     staleQuotes = [],
     onchange,
     onPlainText,
+    onRemoveQuote,
     showPassage,
   }: {
     chips: ReplyChip[];
     staleQuotes?: readonly DiffQuote[];
     onchange?: (chips: ReplyChip[]) => void;
     onPlainText?: (index: number) => void;
+    onRemoveQuote?: (index: number) => void;
     showPassage?: ShowPassage;
   } = $props();
 
@@ -53,9 +56,9 @@
     if (chip.passage) void jump(chip);
   }
 
-  function editPassage(chip: ReplyChip, edited?: string) {
-    if (!chip.passage) return;
-    onchange?.(chips.with(index, { ...chip, passage: { ...chip.passage, edited } }));
+  function clearComment() {
+    onchange?.(chips.with(index, { ...answer, body: '' }));
+    comment?.focus({ preventScroll: true });
   }
 
   function question(source: string) {
@@ -143,7 +146,9 @@
         {@const lifted = drag?.from === i}
         {@const position = (lifted && drag.to >= 0 ? drag.to : i) + 1}
         <div
-          class="chip flex max-w-full items-stretch rounded-lg bg-(--link)/10 text-[13px] font-medium text-(--link) select-none"
+          class="chip flex max-w-full items-stretch rounded-lg bg-(--link)/10 text-[13px] font-medium text-(--link) select-none {chip.passage && chips.length > 1
+            ? 'max-md:max-w-[calc(50%-0.1875rem)]'
+            : ''}"
           class:lifted
           class:target={drag?.to === i && !lifted}
           class:active={index === i}
@@ -179,7 +184,11 @@
             onclick={() => toggle(chip, i)}
           >
             {#if chip.passage}
-              <Quote size={14} class="me-1 inline-block" aria-hidden="true" />{chip.title}
+              <span class="flex min-w-0 items-center gap-1.5">
+                <Quote size={14} class="shrink-0" aria-hidden="true" />
+                <span class="max-w-48 truncate">{chip.title}</span>
+                {#if chip.body.trim()}<Pencil size={13} class="shrink-0" aria-label="Has comment" />{/if}
+              </span>
             {:else if chip.diff}
               {#if stale(chip)}<span class="me-1 text-(--status-reconnecting)">Stale</span>{/if}
               <FileDiff size={14} class="me-1 inline-block" aria-hidden="true" />{chip.title}
@@ -187,7 +196,7 @@
               {chip.title.trim().split(/\s+/, 2).join(' ')}
             {/if}
           </button>
-          {#if onchange}
+          {#if onchange && !chip.passage}
             <button type="button" class="grid w-8 shrink-0 place-items-center rounded-r-lg hover:bg-(--link)/10" aria-label="Remove {chip.title}" onclick={() => remove(i)}>
               <X size={15} aria-hidden="true" />
             </button>
@@ -202,7 +211,11 @@
       </div>
     {/if}
     {#if answer}
-      <div class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]" class:quote-editor={(answer.diff || answer.passage) && onchange}>
+      <div
+        class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]"
+        class:quote-editor={(answer.diff || answer.passage) && onchange}
+        class:passage-editor={answer.passage && onchange}
+      >
         {#if answer.passage}
           {@const passage = answer.passage}
           <div class="mb-2 flex items-start gap-1">
@@ -215,15 +228,6 @@
               <ArrowUpRight size={15} class="float-right ml-1 text-(--link)" aria-hidden="true" />
               <span class="block max-h-28 overflow-auto whitespace-pre-wrap">{passage.excerpt}</span>
             </button>
-            {#if onchange}
-              <button
-                type="button"
-                class="min-h-8 shrink-0 rounded px-2 text-xs text-(--link) hover:bg-(--link)/10"
-                onclick={() => editPassage(answer, passage.edited === undefined ? passage.excerpt : undefined)}
-              >
-                {passage.edited === undefined ? 'Edit quote' : 'Undo edit'}
-              </button>
-            {/if}
           </div>
           {#if unavailable === answer.source}
             <p class="text-muted-foreground mb-1 text-xs" role="status">Original passage unavailable</p>
@@ -231,17 +235,7 @@
           {#if passage.edited !== undefined}
             <div class="mb-2">
               <span class="text-muted-foreground text-xs">Edited quote</span>
-              {#if onchange}
-                <textarea
-                  class="text-foreground block max-h-40 w-full resize-y rounded-md bg-(--surface-subtle) px-2 py-1.5 text-base md:text-sm"
-                  aria-label="Edited quote"
-                  rows="3"
-                  maxlength={MAX_QUOTE_LENGTH}
-                  value={passage.edited}
-                  oninput={(event) => editPassage(answer, event.currentTarget.value)}></textarea>
-              {:else}
-                <div class="whitespace-pre-wrap">{passage.edited}</div>
-              {/if}
+              <div class="whitespace-pre-wrap">{passage.edited}</div>
             </div>
           {/if}
         {:else}
@@ -275,6 +269,12 @@
             value={answer.body}
             oninput={(event) => onchange?.(chips.with(index, { ...answer, body: event.currentTarget.value }))}></textarea>
           <div class="mt-1 flex flex-wrap justify-end gap-1 text-(--link)">
+            {#if answer.passage}
+              <button type="button" class="hover:bg-destructive/10 me-auto min-h-9 rounded px-2 text-(--error-foreground)" onclick={() => onRemoveQuote?.(index)}>
+                Remove quote
+              </button>
+              <button type="button" class="min-h-9 rounded px-2 hover:bg-(--link)/10 disabled:opacity-50" disabled={!answer.body} onclick={clearComment}>Clear comment</button>
+            {/if}
             {#if !answer.diff && !answer.passage && question(answer.source)}
               <button type="button" class="me-auto min-h-8 rounded px-2 hover:bg-(--link)/10" onclick={showQuestion}>Show question ↑</button>
             {/if}
@@ -305,6 +305,14 @@
     max-height: 40dvh;
     overflow: auto;
     overscroll-behavior: contain;
+  }
+  .passage-editor {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 13px;
+  }
+  .passage-editor textarea {
+    border: 1px solid color-mix(in srgb, var(--link) 55%, transparent);
   }
   .added {
     background: color-mix(in srgb, var(--status-connected) 12%, transparent);

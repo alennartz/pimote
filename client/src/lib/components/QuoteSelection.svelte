@@ -2,8 +2,12 @@
   import Quote from '@lucide/svelte/icons/quote';
   import { MAX_QUOTE_LENGTH, passageChip, type ReplyChip } from '#lib/rich/interactive/replies.js';
 
-  let { container, addToReply }: { container: HTMLElement; addToReply: (chip: ReplyChip) => void } = $props();
-  let selection = $state.raw<{ block: HTMLElement; range: Range; excerpt: string; x: number; y: number }>();
+  let { container, addToReply, inComposer = false }: { container: HTMLElement; addToReply: (chip: ReplyChip) => void; inComposer?: boolean } = $props();
+  let selection = $state.raw<{ block: HTMLElement; range: Range; excerpt: string; x?: number; y?: number }>();
+
+  export function composerAction() {
+    return inComposer && selection ? quoteButton : undefined;
+  }
 
   function update() {
     selection = undefined;
@@ -16,6 +20,10 @@
     if (!block || !container.contains(block) || element?.closest('button, input, textarea, [contenteditable]')) return;
     const excerpt = selected.toString().trim();
     if (!excerpt) return;
+    if (inComposer) {
+      selection = { block, range, excerpt };
+      return;
+    }
     const rect = range.getBoundingClientRect();
     const bounds = container.getBoundingClientRect();
     if (rect.bottom < bounds.top || rect.top > bounds.bottom) return;
@@ -32,7 +40,7 @@
   });
 
   function reposition() {
-    if (selection) update();
+    if (!inComposer && selection) update();
   }
 
   function quote() {
@@ -55,17 +63,25 @@
 <svelte:document onselectionchange={update} />
 <svelte:window onresize={update} />
 
-{#if selection}
-  <button
-    type="button"
-    class="bg-popover text-popover-foreground border-border hover:bg-accent fixed z-40 flex min-h-10 -translate-x-1/2 items-center gap-2 rounded-xl border px-3.5 text-sm font-medium shadow-lg select-none"
-    style:left={selection.x + 'px'}
-    style:top={selection.y + 'px'}
-    onpointerdown={(event) => event.preventDefault()}
-    onclick={quote}
-    disabled={selection.excerpt.length > MAX_QUOTE_LENGTH}
-  >
-    <Quote size={15} aria-hidden="true" />
-    {selection.excerpt.length > MAX_QUOTE_LENGTH ? 'Select less text' : 'Quote'}
-  </button>
+{#snippet quoteButton()}
+  {#if selection}
+    <button
+      type="button"
+      class="flex shrink-0 items-center gap-1.5 border font-medium select-none {inComposer
+        ? 'min-h-11 rounded-lg border-(--link)/35 bg-(--link)/10 px-2.5 text-[13px] text-(--link) active:bg-(--link)/20'
+        : 'bg-popover text-popover-foreground border-border hover:bg-accent fixed z-40 min-h-10 -translate-x-1/2 rounded-xl px-3.5 text-sm shadow-lg'}"
+      style:left={selection.x === undefined ? undefined : selection.x + 'px'}
+      style:top={selection.y === undefined ? undefined : selection.y + 'px'}
+      onpointerdown={(event) => event.preventDefault()}
+      onclick={quote}
+      disabled={selection.excerpt.length > MAX_QUOTE_LENGTH}
+    >
+      <Quote size={16} aria-hidden="true" />
+      {selection.excerpt.length > MAX_QUOTE_LENGTH ? 'Select less text' : 'Quote'}
+    </button>
+  {/if}
+{/snippet}
+
+{#if !inComposer}
+  {@render quoteButton()}
 {/if}

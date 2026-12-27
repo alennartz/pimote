@@ -348,6 +348,12 @@
     });
   }
 
+  let quoteSelection = $state<QuoteSelection>();
+
+  export function composerQuoteAction() {
+    return quoteSelection?.composerAction();
+  }
+
   let clearPassage: (() => void) | undefined;
 
   export async function showPassage(quote: PassageQuote): Promise<boolean> {
@@ -880,7 +886,7 @@
     </div>
   </div>
   {#if scrollContainer && addToReply}
-    {#key windowViewKey}<QuoteSelection container={scrollContainer} {addToReply} />{/key}
+    {#key windowViewKey}<QuoteSelection bind:this={quoteSelection} container={scrollContainer} {addToReply} inComposer={isMobileViewport()} />{/key}
   {/if}
   {#if !source && !readOnly && !mobileViewport && stickyEntryId}
     {@const stickyEntry = displayEntries.find((entry) => entry.kind === 'message' && entry.key === stickyEntryId)}

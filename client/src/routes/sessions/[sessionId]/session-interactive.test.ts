@@ -10,6 +10,8 @@ import SessionPage from './+page.svelte';
 import ResponsePage from '../../response/+page.svelte';
 
 vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' } } }));
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
 
 const text = '```interactive\nchosen = pick(["Tea", "Coffee"], "Drinks")\nreply("Drinks", chosen, id: "drinks")\n```';
 const question: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'text', text }] };
@@ -31,6 +33,7 @@ afterEach(async () => {
   sessionRegistry.clearSubagentRoot('root');
   sessionRegistry.viewedSessionId = null;
   connection.ready = false;
+  viewport.mobile = false;
   vi.restoreAllMocks();
 });
 
@@ -83,7 +86,8 @@ function submittedMessage() {
   return commands.find((command) => command.type === 'submit_chat_message')?.message;
 }
 
-it('collects, revisits and annotates passages across responses and keeps the excerpt when a source disappears', async () => {
+it.each([false, true])('collects, revisits and annotates passages and keeps the excerpt when a source disappears (mobile: %s)', async (mobile) => {
+  viewport.mobile = mobile;
   Range.prototype.getBoundingClientRect ??= () => new DOMRect();
   const root = sessionRegistry.viewed!;
   root.messages = [
@@ -94,6 +98,9 @@ it('collects, revisits and annotates passages across responses and keeps the exc
   page = mount(SessionPage, { target: document.body });
   await tick();
   await typeDraft('My main reply');
+  if (mobile) {
+    expect(document.querySelector('[title="Slash commands"]')).not.toBeNull();
+  }
   const select = async (node: Element) => {
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -102,6 +109,9 @@ it('collects, revisits and annotates passages across responses and keeps the exc
     selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
     await tick();
+    if (mobile) {
+      expect(document.querySelector('[title="Slash commands"]')).toBeNull();
+    }
     await click('Quote');
   };
   const edit = async (field: string, value: string) => {
@@ -112,11 +122,18 @@ it('collects, revisits and annotates passages across responses and keeps the exc
   };
   await select(document.querySelectorAll('.assistant-message strong')[1]);
   await edit('Edit comment for A & B', 'Why twice?');
-  await click('Edit quote');
-  await edit('Edited quote', 'A only');
+  await click('Remove quote');
+  expect(control('A & B')).toBeUndefined();
+  expect(root.draftText).toBe('My main reply');
+  await click('Undo');
+  await vi.waitFor(() => expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Edit comment for A & B"]')?.value).toBe('Why twice?'));
   await select(document.querySelector('.assistant-message em')!);
   await select(document.querySelectorAll('.assistant-message strong')[2]);
-  await click('Remove skip');
+  await edit('Edit comment for skip', 'Temporary');
+  await click('Clear comment');
+  expect(decodeReply(root.draftText).chips.at(-1)).toMatchObject({ title: 'skip', body: '' });
+  await click('Remove quote');
+  expect(control('skip')).toBeUndefined();
   expect(composer().value).toBe('My main reply');
   expect(submittedMessage()).toBeUndefined();
 
@@ -135,9 +152,10 @@ it('collects, revisits and annotates passages across responses and keeps the exc
   expect(document.body.textContent).toContain('Original passage unavailable');
   await edit('Edit comment for another option', 'Keep </comment> verbatim');
   await click('Send');
+  expect(control('Undo')).toBeUndefined();
   expect(decodeReply(submittedMessage()!)).toMatchObject({
     chips: [
-      { passage: { excerpt: 'A & B', edited: 'A only' }, body: 'Why twice?' },
+      { passage: { excerpt: 'A & B' }, body: 'Why twice?' },
       { passage: { excerpt: 'another option' }, body: 'Keep </comment> verbatim' },
     ],
     text: 'My main reply',
