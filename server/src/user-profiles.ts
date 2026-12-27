@@ -399,10 +399,10 @@ export class UserProfiles {
     }
   }
 
-  /** Prune entries naming sessions outside `validSessionIds` (boot-time sweep).
+  /** Prune missing and archived sessions at boot.
    *  Throws on persist failure — a boot sweep that cannot be written aborts
    *  coherently; runtime mutators use persistOrLog instead. */
-  async gc(validSessionIds: Set<string>): Promise<void> {
+  async gc(validSessionIds: Set<string>, archivedSessionIds: ReadonlySet<string> = new Set()): Promise<void> {
     // Scheduled drafts intentionally have no transcript until their first run.
     validSessionIds = new Set(validSessionIds);
     for (const profile of Object.values(this.document.users)) {
@@ -411,6 +411,9 @@ export class UserProfiles {
           validSessionIds.add(row.sessionId);
         }
       }
+    }
+    for (const id of archivedSessionIds) {
+      validSessionIds.delete(id);
     }
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
