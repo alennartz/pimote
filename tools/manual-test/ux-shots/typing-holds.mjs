@@ -10,9 +10,14 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
   const sam = new WsProbe(new URL(url).port, 'typing-sam', 'Sam');
   const peers = [bob, sam];
   const cursor = { next: 0 };
-  const transcriptBounds = async () => JSON.parse(await browser('eval',
-    'document.querySelector(\'[aria-label="Conversation transcript"]\').getBoundingClientRect().toJSON()',
-  ));
+  async function checkStatusPlacement() {
+    const fits = await browser('eval', `(() => {
+      const transcript = document.querySelector('[aria-label="Conversation transcript"]').getBoundingClientRect();
+      const status = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent.includes('typing…')).getBoundingClientRect();
+      return transcript.bottom <= status.top && status.bottom <= document.querySelector('#session-composer').getBoundingClientRect().top;
+    })()`);
+    assert.equal(fits, 'true', 'shared status fits between the transcript and the composer');
+  }
   async function send(peer, command) {
     const response = await peer.send({ sessionId, ...command });
     assert.equal(response.success, true, JSON.stringify(response));
@@ -30,11 +35,14 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
       await peer.open();
       await send(peer, { type: 'open_session', workspacePath: workspaceDir });
     }
-    const idleBounds = await transcriptBounds();
+    await browser('wait', 'button[title="Send"]');
+    await browser('fill', '#session-composer', 'Focus on the synthetic fixture.');
+    await browser('press', 'Control+Enter');
+    await browser('wait', '[aria-label="Conversation transcript"]');
     await send(bob, { type: 'set_chat_typing', typing: true });
     await send(sam, { type: 'set_chat_typing', typing: true });
     await browser('wait', '--text', 'Bob and Sam are typing…');
-    assert.deepEqual(await transcriptBounds(), idleBounds, 'typing does not resize the transcript');
+    await checkStatusPlacement();
     await browser('fill', '#session-composer', 'Review the synthetic fixture and report the results.');
     await browser('press', 'Enter');
     const initial = await chatWhere((chat) => chat.kickoff?.autoHeld && chat.typingUsers?.length === 2);
@@ -42,11 +50,10 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
     await browser('wait', '--text', 'Bob and Sam are typing…');
     await capture('two-typing');
 
-    const kickoffBounds = await transcriptBounds();
     await send(bob, { type: 'set_chat_hold', held: true });
     await chatWhere((chat) => chat.kickoff?.heldBy === 'Bob' && chat.kickoff.autoHeld);
     await browser('wait', '--text', 'Held by Bob');
-    assert.deepEqual(await transcriptBounds(), kickoffBounds, 'manual hold does not resize the transcript');
+    await checkStatusPlacement();
     await capture('manual-and-typing');
 
     await send(bob, { type: 'set_chat_typing', typing: false });

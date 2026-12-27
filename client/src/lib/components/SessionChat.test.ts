@@ -59,6 +59,9 @@ function key(element: HTMLElement, options: KeyboardEventInit = {}): void {
 }
 
 function touch(element: HTMLElement, type: string, y: number): void {
+  if (type === 'pointerdown') {
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(9, 84, 32, 32));
+  }
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 25, clientY: y });
   Object.defineProperties(event, { pointerType: { value: 'touch' }, pointerId: { value: 1 } });
   element.dispatchEvent(event);
@@ -97,7 +100,33 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it('recalls only my prompts and unattributed history even after a peer leaves', async () => {
+  for (const [username, text] of [
+    [undefined, 'Legacy'],
+    ['Ada', 'Mine'],
+    ['Sam', 'Theirs'],
+  ] as const) {
+    dispatch({ type: 'message_end', message: { role: 'user', username, content: [{ type: 'text', text }] } });
+  }
+  const field = await draftIn(await render(InputBar), 'Unfinished');
+  key(field, { key: 'ArrowUp', altKey: true });
+  await tick();
+  expect(field.value).toBe('Unfinished');
+  chat({ participants: ['Ada'] });
+  for (const [action, text] of [
+    ['ArrowUp', 'Mine'],
+    ['ArrowUp', 'Legacy'],
+    ['ArrowDown', 'Mine'],
+    ['ArrowDown', 'Unfinished'],
+  ]) {
+    key(field, { key: action });
+    await tick();
+    expect(field.value).toBe(text);
+  }
+});
+
 it('uses Ctrl or Command+Enter for the current alternate delivery as the agent starts', async () => {
+  chat({ participants: ['Ada'] });
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
   const field = await draftIn(target, 'Context first');
@@ -123,7 +152,7 @@ it('uses Ctrl or Command+Enter for the current alternate delivery as the agent s
   await draftIn(target, 'When done');
   button(target, 'Message delivery options')!.click();
   await tick();
-  expect(button(document, 'With next message')).toBeUndefined();
+  expect(button(document, 'With next message')?.hasAttribute('aria-keyshortcuts')).toBe(false);
   expect(button(document, 'Follow up')?.getAttribute('aria-keyshortcuts')).toBe('Control+Enter Meta+Enter');
   key(field, { altKey: true });
   await tick();
@@ -139,6 +168,38 @@ it('uses Ctrl or Command+Enter for the current alternate delivery as the agent s
   await draftIn(target, 'Immediately');
   key(field);
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Immediately', delivery: 'steer' })));
+});
+
+it('keeps Enter for Send and Mod+Enter for context when sharing an idle chat', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'Context');
+  expect(button(target, 'Send')).toBeDefined();
+  key(field, { metaKey: true });
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
+  await draftIn(target, 'Start');
+  key(field);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Start', delivery: 'steer' })));
+  await draftIn(target, 'Solo');
+  chat({ participants: ['Ada'] });
+  await tick();
+  expect(button(target, 'Send')).toBeDefined();
+  key(field);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Solo', delivery: 'steer' })));
+});
+
+it.each([false, true])('posts context from the delivery menu without steering or following up (mobile: %s)', async (mobile) => {
+  viewport.mobile = mobile;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  const target = await render(InputBar);
+  await draftIn(target, 'For later');
+  button(target, 'Message delivery options')!.click();
+  await tick();
+  expect(button(document, 'Follow up')).toBeDefined();
+  button(document, 'With next message')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'For later', delivery: 'nextTurn' })));
+  expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(1);
 });
 
 it('routes uncached slash drafts through chat and opens the tree from a server response', async () => {
@@ -229,7 +290,29 @@ it.each([
   expect(field.value).toBe('');
 });
 
+it.each([
+  { motion: [150, 101], delivery: 'nextTurn' },
+  { motion: [101, 53], delivery: 'followUp' },
+])('releases on the selected streaming action after sliding back to $delivery', async ({ motion, delivery }) => {
+  viewport.mobile = true;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  const target = await render(InputBar);
+  await draftIn(target, 'More context');
+  const steer = button(target, 'Steer')!;
+  touch(steer, 'pointerdown', 100);
+  for (const distance of motion) {
+    touch(steer, 'pointermove', 100 - distance);
+  }
+  await tick();
+  expect(target.textContent).toContain('Follow up');
+  expect(target.textContent).toContain('With next message');
+  touch(steer, 'pointerup', 100 - motion[1]);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'More context', delivery })));
+});
+
 it('previews an alternate while the finger moves and sends once on release past the threshold', async () => {
+  chat({ participants: ['Ada'] });
   viewport.mobile = true;
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
@@ -260,6 +343,7 @@ it('previews an alternate while the finger moves and sends once on release past 
 });
 
 it.each([
+  { name: 'releases above both choices', motion: [-55], end: 'pointerup' },
   { name: 'releases before the threshold', motion: [85], end: 'pointerup' },
   { name: 'moves back to Send before releasing', motion: [35, 100], end: 'pointerup' },
   { name: 'loses the touch after the threshold', motion: [35], end: 'pointercancel' },
@@ -288,7 +372,7 @@ it.each([
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it('preserves ordinary tap-to-send on phones', async () => {
+it('taps to send and swipes to contribute context in shared chat', async () => {
   viewport.mobile = true;
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
@@ -298,10 +382,15 @@ it('preserves ordinary tap-to-send on phones', async () => {
   touch(sendButton, 'pointerup', 99);
   sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Send now', delivery: 'steer' })));
-  expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(1);
+  await draftIn(target, 'Context');
+  touch(sendButton, 'pointerdown', 100);
+  touch(sendButton, 'pointerup', 35);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
+  expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(2);
 });
 
 it('preserves the mobile draft when a tap dismisses the accessible delivery sheet', async () => {
+  chat({ participants: ['Ada'] });
   viewport.mobile = true;
   vi.useFakeTimers();
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
@@ -364,7 +453,7 @@ it('keeps a chat send rejection visible and restores the draft', async () => {
   vi.spyOn(connection, 'send').mockResolvedValue({ success: false, id: 'sent', error: 'Message rejected' });
   const target = await render(InputBar);
   const field = await draftIn(target, 'Retain this');
-  button(target, 'Send')!.click();
+  key(field);
   await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toBe('Message rejected'));
   expect(field.value).toBe('Retain this');
 });

@@ -78,6 +78,8 @@ describe('ShortcutHelpDialog', () => {
     expect(text).toContain(formatForDisplay('Mod+/'));
     expect(text).toContain(formatForDisplay('Mod+F'));
     expect(text).toContain(formatForDisplay('Mod+End'));
+    expect(text).toContain(formatForDisplay('Alt+ArrowUp'));
+    expect(text).toContain(formatForDisplay('Mod+Shift+P'));
   });
 
   it('? does not fire while a text field or another dialog owns focus', async () => {

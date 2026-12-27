@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { contentText, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall, InMemoryCredentialStore, InMemoryModelsStore } from '@earendil-works/pi-ai';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
+import { encodeReply } from '../../shared/dist/index.js';
 import { CHAT_POST, CHAT_SHARED } from './session-chat-posts.js';
 import { createRecapAccess, generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
 import { recapTranscript as formatRecap, selectRecapConversation } from './recap-transcript.js';
@@ -176,10 +177,15 @@ it('keeps newer participation when marking an old recap and rejects an abandoned
 it('uses the configured model, active branch, and only valid cited sources', async () => {
   const sessionManager = SessionManager.inMemory();
   sessionManager.appendCustomEntry(CHAT_SHARED, {});
-  const common = user(sessionManager, 'Common request');
+  const quoted = (text: string) =>
+    encodeReply(
+      [{ ref: 'p', source: 'p', title: 'Private title', body: '', passage: { sessionId: 's', message: 'row:1', block: 'b', start: 0, end: 7, excerpt: 'Excerpt' } }],
+      text,
+    );
+  const common = user(sessionManager, quoted('Common request'));
   const abandoned = user(sessionManager, 'Abandoned work');
   sessionManager.branch(common);
-  const active = user(sessionManager, 'Current work');
+  const active = sessionManager.appendCustomEntry(CHAT_POST, { submission: { id: 'm', username: 'Bob' }, message: quoted('Current work'), delivery: 'nextTurn', timestamp: 1 });
   const faux = fauxProvider({ provider: 'models', models: [{ id: 'session' }, { id: 'custom/recap', reasoning: true }] });
   const modelRuntime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsStore: new InMemoryModelsStore(), modelsPath: null, refreshOnCreate: false });
   modelRuntime.registerNativeProvider(faux.provider);
@@ -199,9 +205,9 @@ it('uses the configured model, active branch, and only valid cited sources', asy
   const recap = await generateSessionRecap({ model: faux.getModel(), sessionManager, modelRuntime }, abandoned, 'alice', 'models/custom/recap:high');
   expect(modelId).toBe('custom/recap');
   expect(effort).toBe('high');
-  expect(request).toContain('Common request');
-  expect(request).toContain('Current work');
-  expect(request).not.toMatch(/Abandoned work|Work during generation/);
+  expect(request).toContain('<quote>\n  <excerpt>Excerpt</excerpt>\n</quote>\n\nCommon request');
+  expect(request).toContain('User Bob: <quote>\n  <excerpt>Excerpt</excerpt>\n</quote>\n\nCurrent work');
+  expect(request).not.toMatch(/<passage|Private title|Abandoned work|Work during generation/);
   expect(recap.text).toBe('Current report');
   expect(recap.sources.map(({ entryId }) => entryId)).toEqual([active]);
   expect(recap.throughId).toBe(active);

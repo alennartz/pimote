@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack, tick, type Snippet } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
@@ -33,17 +34,19 @@
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import { decodeReply, encodeReply, replyPreview } from '#lib/rich/interactive/replies.js';
-  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
-  let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
+  let { draft = false, beforeComposer, showPassage, quoteAction }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage; quoteAction?: Snippet } = $props();
+  let replies = $state<ReplyChips>();
   let inputText = $state('');
   const editor = $derived(projectReferences(inputText));
   let mirror: HTMLDivElement | undefined = $state();
   let sessionQuery = $state('');
   let chips = $state.raw<ReplyChip[]>([]);
+  let removedQuote = $state.raw<{ chip: ReplyChip; index: number }>();
   let recalledFiles = $state.raw<FileAttachment[]>([]);
   const draftMessage = $derived(withAttachments(encodeReply(chips, inputText), recalledFiles));
   const commandWithAnswers = $derived(chips.length > 0 && /^[!/]/.test(inputText.trimStart()));
@@ -107,16 +110,17 @@
     ...(recapDialog.isEligible(conversation?.sessionId ?? null) ? [recapCommand] : []),
     ...commandStore.getCommands(activeSurfaceKey).filter((command) => command.name !== 'new' && command.name !== recapCommand.name),
   ]);
-  const delivery = $derived.by(() => {
-    if (!chatEnabled || isBangCommand) return undefined;
+  // Enter / tap, Mod+Enter / swipe, then menu-only choices.
+  const deliveries = $derived.by((): ChatDelivery[] => {
+    if (!chatEnabled || isBangCommand) return ['steer'];
     const text = inputText.trimStart();
     if (text.startsWith('/')) {
-      if (!surfaceStreaming()) return undefined;
+      if (!surfaceStreaming()) return ['steer'];
       const name = text.slice(1).split(/\s+/, 1)[0];
       const command = commandItems.find((item) => item.name === name);
-      return command?.source === 'skill' || command?.source === 'prompt' ? 'followUp' : undefined;
+      return command?.source === 'skill' || command?.source === 'prompt' ? ['steer', 'followUp'] : ['steer'];
     }
-    return surfaceStreaming() ? 'followUp' : 'nextTurn';
+    return surfaceStreaming() ? ['steer', 'followUp', 'nextTurn'] : ['steer', 'nextTurn'];
   });
 
   // Oldest → newest recall entries: queued steering messages (pending, not yet
@@ -126,7 +130,7 @@
     const queued = chatEnabled ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
-      if (message.role !== 'user') continue;
+      if (message.role !== 'user' || (message.username && message.username !== userIdentity.connectionName)) continue;
       const text = message.content
         .filter((content) => content.type === 'text' && content.text)
         .map((content) => content.text!)
@@ -181,6 +185,7 @@
   }
 
   function loadDraft(message: string) {
+    removedQuote = undefined;
     const attached = splitAttachments(message);
     recalledFiles = attached.files;
     const decoded = decodeReply(attached.text);
@@ -510,9 +515,9 @@
     stagedImages = [];
   });
 
-  async function sendMessage(requestedDelivery: ChatDelivery = 'steer') {
+  async function sendMessage(requestedDelivery: ChatDelivery = deliveries[0]) {
     if (!canSubmit) return;
-    if (requestedDelivery !== 'steer' && requestedDelivery !== delivery) return;
+    if (!deliveries.includes(requestedDelivery)) return;
     const draftText = encodeReply(chips, inputText.trim());
     const origin = conversation;
     if (!origin) return;
@@ -544,7 +549,7 @@
         draftMessage === draft &&
         draftImages === images &&
         submittedFiles.items === items &&
-        (requestedDelivery === 'steer' || requestedDelivery === delivery);
+        deliveries.includes(requestedDelivery);
       preparingDraft = attached;
       chatFailure = undefined;
       try {
@@ -863,6 +868,20 @@
     setSurfaceDraft(draftMessage);
   }
 
+  function removeQuote(index: number) {
+    removedQuote = { chip: chips[index], index };
+    updateChips(chips.toSpliced(index, 1));
+  }
+
+  async function undoRemoveQuote() {
+    if (!removedQuote) return;
+    const { chip, index } = removedQuote;
+    removedQuote = undefined;
+    updateChips(chips.toSpliced(index, 0, chip));
+    await tick();
+    await replies?.preview(chip, !isMobileViewport());
+  }
+
   export function addToReply(sessionId: string, chip: ReplyChip, focus = true): boolean {
     if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey) return false;
     if (/^[!/]/.test(inputText.trimStart())) {
@@ -870,9 +889,12 @@
       return false;
     }
     handleAutocompleteDismiss();
-    const index = chips.findIndex((answer) => !answer.diff && answer.source === chip.source);
+    removedQuote = undefined;
+    const index = chips.findIndex((answer) => !answer.diff && !answer.passage && answer.source === chip.source);
     updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
-    if (focus && !isMobileViewport()) focusTextarea();
+    if (chip.passage) {
+      void tick().then(() => replies?.preview(chip, focus && !isMobileViewport()));
+    } else if (focus && !isMobileViewport()) focusTextarea();
     return true;
   }
 
@@ -981,9 +1003,10 @@
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
     if (e.key === 'Enter' && e.isComposing) return;
+    if (e.key === 'ArrowUp' && e.altKey) return;
     if (chatEnabled && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      if (!e.altKey && e.ctrlKey !== e.metaKey && delivery) void sendMessage(delivery);
+      if (!e.altKey && e.ctrlKey !== e.metaKey && deliveries[1]) void sendMessage(deliveries[1]);
       return;
     }
 
@@ -1087,10 +1110,26 @@
     </div>
   {/if}
 
+  {#snippet attachedReplies()}
+    {#if removedQuote && !/^[!/]/.test(inputText.trimStart())}
+      <div role="status" class="text-muted-foreground mb-1 flex items-center gap-1 text-[13px]">
+        Quote removed
+        <button type="button" class="min-h-9 rounded px-2 font-medium text-(--link) hover:bg-(--link)/10" onclick={undoRemoveQuote}>Undo</button>
+      </div>
+    {/if}
+    {#if chips.length}
+      {#key activeSurfaceKey}
+        <ReplyChips bind:this={replies} {chips} {showPassage} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} onRemoveQuote={removeQuote} />
+      {/key}
+    {/if}
+  {/snippet}
+
   {@render beforeComposer?.()}
+  {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
-    <!-- Slash shortcut button (mobile only) -->
-    {#if !noSession && !chips.length && !inputText.startsWith('/')}
+    {#if quoteAction}
+      {@render quoteAction()}
+    {:else if !noSession && !chips.length && !inputText.startsWith('/')}
       <button
         class="text-muted-foreground bg-secondary border-border hover:bg-accent active:bg-accent/70 flex shrink-0 items-center justify-center rounded-lg border px-3 py-3 transition-colors md:hidden"
         onpointerdown={(e) => e.preventDefault()}
@@ -1138,15 +1177,13 @@
         ondismiss={handleAutocompleteDismiss}
       />
 
-      {#if chips.length}
-        {#key activeSurfaceKey}
-          <ReplyChips {chips} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} />
-        {/key}
-      {/if}
+      {#if !isMobileViewport()}{@render attachedReplies()}{/if}
       {#if commandWithFiles}
         <p class="text-destructive mb-1 text-xs" role="alert">Remove attached files before running a command.</p>
       {:else if commandWithAnswers}
-        <p class="text-destructive mb-1 text-xs" role="alert">Remove attached {quotes.state === 'none' ? 'answers' : 'replies'} before running a command.</p>
+        <p class="text-destructive mb-1 text-xs" role="alert">
+          Remove attached {chips.some((chip) => chip.diff || chip.passage) ? 'replies' : 'answers'} before running a command.
+        </p>
       {:else if quotes.state === 'wrongSession'}
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other sessions before sending.</p>
       {:else if quotes.state === 'tooMany'}
@@ -1178,7 +1215,7 @@
             />
           {/each}
           {#if files}
-            <FileTray {files} input={textareaEl} retry={() => void sendMessage(files?.retryDelivery === delivery ? delivery : 'steer')} />
+            <FileTray {files} input={textareaEl} retry={() => void sendMessage(files && deliveries.includes(files.retryDelivery) ? files.retryDelivery : undefined)} />
           {/if}
           {#each draftImages as src, i (i)}
             <div class="group relative shrink-0">
@@ -1271,9 +1308,9 @@
               <CallButton sessionId={conversation?.sessionId} />
             {/if}
           {/if}
-          {#key `${activeSurfaceKey}:${delivery ?? ''}:${isMobileViewport()}`}
+          {#key `${activeSurfaceKey}:${deliveries.join(':')}:${isMobileViewport()}`}
             <ChatDeliveryButton
-              alternate={delivery}
+              {deliveries}
               draft={chips.length ? replyPreview(draftMessage) : inputText}
               {attachmentCount}
               streaming={surfaceStreaming()}

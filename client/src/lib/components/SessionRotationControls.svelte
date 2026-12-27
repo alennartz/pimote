@@ -61,6 +61,16 @@
     { ignoreInputs: false, ignoreDefaultPrevented: true, preventDefault: false },
   );
 
+  createHotkey(
+    'Mod+Shift+P',
+    (event) => {
+      if (!row || row.park || event.isComposing || (event.target instanceof Element && event.target.closest('[role="dialog"], [aria-modal="true"]'))) return;
+      event.preventDefault();
+      if (!event.repeat) toggleQuickPark();
+    },
+    { ignoreInputs: false, ignoreDefaultPrevented: true, preventDefault: false },
+  );
+
   function toggleQuickPark() {
     if (row) void rotation.act({ op: 'park', sessionId: row.sessionId, park: row.park ? null : shortcut.park() });
   }
@@ -98,7 +108,7 @@
         <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={toggleQuickPark}><Clock size={16} /></button>
       {:else}
         <div class="flex items-center">
-          <button type="button" class="{icon} rounded-r-none" aria-label={shortcut.label} title={shortcut.label} onclick={toggleQuickPark}>
+          <button type="button" class="{icon} rounded-r-none" aria-label={shortcut.label} title="{shortcut.label} ({formatForDisplay('Mod+Shift+P')})" onclick={toggleQuickPark}>
             <Clock size={16} />
           </button>
           <button

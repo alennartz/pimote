@@ -5,18 +5,25 @@
   import FileDiff from '@lucide/svelte/icons/file-diff';
   import GripVertical from '@lucide/svelte/icons/grip-vertical';
   import X from '@lucide/svelte/icons/x';
-  import type { DiffQuote, ReplyChip } from './replies.js';
+  import Quote from '@lucide/svelte/icons/quote';
+  import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+  import Pencil from '@lucide/svelte/icons/pencil';
+  import type { DiffQuote, ReplyChip, ShowPassage } from './replies.js';
 
   let {
     chips,
     staleQuotes = [],
     onchange,
     onPlainText,
+    onRemoveQuote,
+    showPassage,
   }: {
     chips: ReplyChip[];
     staleQuotes?: readonly DiffQuote[];
     onchange?: (chips: ReplyChip[]) => void;
     onPlainText?: (index: number) => void;
+    onRemoveQuote?: (index: number) => void;
+    showPassage?: ShowPassage;
   } = $props();
 
   let list = $state<HTMLDivElement>();
@@ -25,6 +32,34 @@
   const answer = $derived(chips[index]);
   const stale = (chip: ReplyChip) => !!chip.diff && staleQuotes.includes(chip.diff);
   const needsReview = $derived(answer && stale(answer) ? answer : chips.find(stale));
+
+  let comment = $state<HTMLTextAreaElement>();
+  let unavailable = $state<string>();
+
+  export async function preview(chip: ReplyChip, focus: boolean) {
+    const index = chips.indexOf(chip);
+    if (index < 0) return;
+    open = { index, source: chip.source };
+    await tick();
+    if (focus && answer === chip) comment?.focus({ preventScroll: true });
+  }
+
+  async function jump(chip: ReplyChip) {
+    if (!chip.passage) return;
+    unavailable = undefined;
+    if (!(await showPassage?.(chip.passage))) unavailable = chip.source;
+  }
+
+  function toggle(chip: ReplyChip, i: number) {
+    if (index === i) return close();
+    open = { index: i, source: chip.source };
+    if (chip.passage) void jump(chip);
+  }
+
+  function clearComment() {
+    onchange?.(chips.with(index, { ...answer, body: '' }));
+    comment?.focus({ preventScroll: true });
+  }
 
   function question(source: string) {
     return list?.closest('.session-column')?.querySelector<HTMLElement>(`[data-reply-source="${source}"]`);
@@ -111,7 +146,9 @@
         {@const lifted = drag?.from === i}
         {@const position = (lifted && drag.to >= 0 ? drag.to : i) + 1}
         <div
-          class="chip flex max-w-full items-stretch rounded-lg bg-(--link)/10 text-[13px] font-medium text-(--link) select-none"
+          class="chip flex max-w-full items-stretch rounded-lg bg-(--link)/10 text-[13px] font-medium text-(--link) select-none {chip.passage && chips.length > 1
+            ? 'max-md:max-w-[calc(50%-0.1875rem)]'
+            : ''}"
           class:lifted
           class:target={drag?.to === i && !lifted}
           class:active={index === i}
@@ -144,16 +181,22 @@
             aria-label={stale(chip) ? `Stale quote: ${chip.title}` : chip.title}
             title={chip.title}
             aria-expanded={index === i}
-            onclick={() => (open = index === i ? undefined : { index: i, source: chip.source })}
+            onclick={() => toggle(chip, i)}
           >
-            {#if chip.diff}
+            {#if chip.passage}
+              <span class="flex min-w-0 items-center gap-1.5">
+                <Quote size={14} class="shrink-0" aria-hidden="true" />
+                <span class="max-w-48 truncate">{chip.title}</span>
+                {#if chip.body.trim()}<Pencil size={13} class="shrink-0" aria-label="Has comment" />{/if}
+              </span>
+            {:else if chip.diff}
               {#if stale(chip)}<span class="me-1 text-(--status-reconnecting)">Stale</span>{/if}
               <FileDiff size={14} class="me-1 inline-block" aria-hidden="true" />{chip.title}
             {:else}
               {chip.title.trim().split(/\s+/, 2).join(' ')}
             {/if}
           </button>
-          {#if onchange}
+          {#if onchange && !chip.passage}
             <button type="button" class="grid w-8 shrink-0 place-items-center rounded-r-lg hover:bg-(--link)/10" aria-label="Remove {chip.title}" onclick={() => remove(i)}>
               <X size={15} aria-hidden="true" />
             </button>
@@ -168,16 +211,44 @@
       </div>
     {/if}
     {#if answer}
-      <div class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]" class:diff-editor={answer.diff && onchange}>
-        <div class="text-muted-foreground mb-1 text-xs font-medium">
-          {#if answer.diff}
-            <span class="text-foreground">{answer.diff.repoLabel} / {answer.diff.oldPath ? `${answer.diff.oldPath} → ` : ''}{answer.diff.path}</span>
-            · Snapshots {answer.diff.from} → {answer.diff.to}
-          {:else}
-            {answer.title}{#if answer.ref !== answer.source}
-              · {answer.ref}{/if}
+      <div
+        class="text-card-foreground bg-card mt-1.5 rounded-lg p-2.5 [overflow-wrap:anywhere]"
+        class:quote-editor={(answer.diff || answer.passage) && onchange}
+        class:passage-editor={answer.passage && onchange}
+      >
+        {#if answer.passage}
+          {@const passage = answer.passage}
+          <div class="mb-2 flex items-start gap-1">
+            <button
+              type="button"
+              class="min-w-0 flex-1 rounded-r-md border-l-2 border-(--link) px-2 py-1 text-left hover:bg-(--link)/5"
+              title="Show original passage"
+              onclick={() => jump(answer)}
+            >
+              <ArrowUpRight size={15} class="float-right ml-1 text-(--link)" aria-hidden="true" />
+              <span class="block max-h-28 overflow-auto whitespace-pre-wrap">{passage.excerpt}</span>
+            </button>
+          </div>
+          {#if unavailable === answer.source}
+            <p class="text-muted-foreground mb-1 text-xs" role="status">Original passage unavailable</p>
           {/if}
-        </div>
+          {#if passage.edited !== undefined}
+            <div class="mb-2">
+              <span class="text-muted-foreground text-xs">Edited quote</span>
+              <div class="whitespace-pre-wrap">{passage.edited}</div>
+            </div>
+          {/if}
+        {:else}
+          <div class="text-muted-foreground mb-1 text-xs font-medium">
+            {#if answer.diff}
+              <span class="text-foreground">{answer.diff.repoLabel} / {answer.diff.oldPath ? `${answer.diff.oldPath} → ` : ''}{answer.diff.path}</span>
+              · Snapshots {answer.diff.from} → {answer.diff.to}
+            {:else}
+              {answer.title}{#if answer.ref !== answer.source}
+                · {answer.ref}{/if}
+            {/if}
+          </div>
+        {/if}
         {#if answer.diff}
           <pre
             class="mb-2 max-h-40 overflow-auto rounded-md bg-(--surface-subtle) py-1 font-mono text-xs leading-5 whitespace-pre-wrap">{#each answer.diff.patch.split(/(?<=\n)/) as line, i (i)}<span
@@ -190,16 +261,24 @@
         {#if onchange}
           <textarea
             class="text-foreground block max-h-40 w-full resize-y rounded-md bg-(--surface-subtle) px-2 py-1.5 text-base md:text-sm"
-            aria-label={answer.diff ? `Edit comment for ${answer.title}` : `Edit answer for ${answer.title}`}
+            bind:this={comment}
+            placeholder={answer.passage ? 'Add a comment…' : undefined}
+            aria-label={answer.diff || answer.passage ? `Edit comment for ${answer.title}` : `Edit answer for ${answer.title}`}
             rows="2"
             maxlength="8192"
             value={answer.body}
             oninput={(event) => onchange?.(chips.with(index, { ...answer, body: event.currentTarget.value }))}></textarea>
           <div class="mt-1 flex flex-wrap justify-end gap-1 text-(--link)">
-            {#if !answer.diff && question(answer.source)}
+            {#if answer.passage}
+              <button type="button" class="hover:bg-destructive/10 me-auto min-h-9 rounded px-2 text-(--error-foreground)" onclick={() => onRemoveQuote?.(index)}>
+                Remove quote
+              </button>
+              <button type="button" class="min-h-9 rounded px-2 hover:bg-(--link)/10 disabled:opacity-50" disabled={!answer.body} onclick={clearComment}>Clear comment</button>
+            {/if}
+            {#if !answer.diff && !answer.passage && question(answer.source)}
               <button type="button" class="me-auto min-h-8 rounded px-2 hover:bg-(--link)/10" onclick={showQuestion}>Show question ↑</button>
             {/if}
-            {#if !answer.diff && onPlainText}
+            {#if !answer.diff && !answer.passage && onPlainText}
               <button
                 type="button"
                 class="min-h-8 rounded px-2 hover:bg-(--link)/10"
@@ -222,10 +301,18 @@
 {/if}
 
 <style>
-  .diff-editor {
+  .quote-editor {
     max-height: 40dvh;
     overflow: auto;
     overscroll-behavior: contain;
+  }
+  .passage-editor {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 13px;
+  }
+  .passage-editor textarea {
+    border: 1px solid color-mix(in srgb, var(--link) 55%, transparent);
   }
   .added {
     background: color-mix(in srgb, var(--status-connected) 12%, transparent);

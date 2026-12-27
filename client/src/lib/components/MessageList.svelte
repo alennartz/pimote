@@ -15,7 +15,9 @@
   import { createTranscriptWheel } from '#lib/transcript-wheel.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
-  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import QuoteSelection from './QuoteSelection.svelte';
+  import { passageRange, revealPassage } from '#lib/passage-navigation.js';
+  import type { PassageQuote, ReplyChip } from '#lib/rich/interactive/replies.js';
   import Message from './Message.svelte';
   import StickyUserPreview from './StickyUserPreview.svelte';
   import ConversationFindBar from './ConversationFindBar.svelte';
@@ -251,7 +253,7 @@
       if (!scrollContainer) return;
       const top = scrollContainer.getBoundingClientRect().top;
       const positions = transcriptPositions();
-      const virtualizedTarget = virtualizedPreviousUser();
+      const virtualizedTarget = previousUserBefore(windowStart);
       // The sticky preview overlays the top of the viewport (~39px tall), so a
       // row is only truly visible once its bottom clears the band it covers.
       stickyEntryId = previousUserTarget(positions, top, 40, virtualizedTarget);
@@ -346,6 +348,30 @@
     });
   }
 
+  let quoteSelection = $state<QuoteSelection>();
+
+  export function composerQuoteAction() {
+    return quoteSelection?.composerAction();
+  }
+
+  let clearPassage: (() => void) | undefined;
+
+  export async function showPassage(quote: PassageQuote): Promise<boolean> {
+    if (session?.sessionId !== quote.sessionId) return false;
+    const key = quote.message.startsWith('entry:') ? messageEntryIds.get(quote.message.slice(6)) : quote.message.slice(4);
+    if (!key) return false;
+    wheel.cancel();
+    mountEntryPage(key);
+    await tick();
+    const row = rowElements.get(key);
+    if (!scrollContainer || !row?.isConnected || session?.sessionId !== quote.sessionId) return false;
+    const range = passageRange(row, quote);
+    if (!range) return false;
+    clearPassage?.();
+    clearPassage = revealPassage(scrollContainer, range);
+    return true;
+  }
+
   function showViewedEntry(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean {
     if (source || !scrollContainer?.isConnected || session?.sessionId !== sessionId || sessionRegistry.viewedConversation?.sessionId !== sessionId) return false;
     if (turnEndEntryId !== undefined && !currentBranchContainsTurn(entryId, turnEndEntryId)) return false;
@@ -398,6 +424,27 @@
       closeFind();
     },
     () => ({ enabled: findOpen, ignoreInputs: false, ignoreDefaultPrevented: true }),
+  );
+
+  // Centering one prompt can bring several older prompts into view. Step
+  // through those too, until the reader scrolls away from the last jump.
+  let promptJump: { key: string; top: number } | undefined;
+  createHotkey(
+    'Alt+ArrowUp',
+    async (event) => {
+      if (isInsideDialog(event.target) || event.isComposing || !scrollContainer) return;
+      event.preventDefault();
+      const last = promptJump;
+      const index = last?.top === scrollContainer.scrollTop ? displayEntries.findIndex((entry) => entry.key === last.key) : -1;
+      const start = index >= 0 ? index : showingLatest() ? displayEntries.length : -1;
+      const key = start >= 0 ? previousUserBefore(start) : jumpEntryId;
+      if (!key) return;
+      focusedEntryKey = key;
+      scrollToEntry(key);
+      await tick();
+      if (scrollContainer && focusedEntryKey === key) promptJump = { key, top: scrollContainer.scrollTop };
+    },
+    { ignoreInputs: false, ignoreDefaultPrevented: true, preventDefault: false },
   );
 
   // Mod+End pins the transcript to the bottom even while typing in a text field,
@@ -571,10 +618,8 @@
   });
   const visibleEntries = $derived(displayEntries.slice(windowStart));
 
-  /** The last user row before the rendered window is the logical previous
-   * message when the nearer rows have been virtualized away. */
-  function virtualizedPreviousUser(): string | null {
-    for (let index = Math.min(windowStart, displayEntries.length) - 1; index >= 0; index -= 1) {
+  function previousUserBefore(end: number): string | null {
+    for (let index = end - 1; index >= 0; index -= 1) {
       const entry = displayEntries[index];
       if (entry.kind === 'message' && entry.message.role === 'user') return entry.key;
     }
@@ -682,6 +727,7 @@
   });
 
   function scrollToBottom() {
+    promptJump = undefined;
     wheel.cancel();
     clearTimeout(scrollEndTimer);
     scrolling = false;
@@ -694,6 +740,7 @@
   $effect(() => {
     void windowViewKey;
     focusedEntryKey = null;
+    clearPassage?.();
     scrollToBottom();
   });
 
@@ -731,6 +778,7 @@
     now = Date.now();
   }, 15_000);
   onDestroy(() => {
+    clearPassage?.();
     wheel.cancel();
     clearInterval(activityInterval);
     clearTimeout(scrollEndTimer);
@@ -795,6 +843,7 @@
               messageKey={entry.key}
               {assistantRowUsage}
               {addToReply}
+              {showPassage}
               sessionId={session?.sessionId ?? ''}
               cwd={session?.cwd}
               subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}
@@ -836,6 +885,9 @@
       {/if}
     </div>
   </div>
+  {#if scrollContainer && addToReply}
+    {#key windowViewKey}<QuoteSelection bind:this={quoteSelection} container={scrollContainer} {addToReply} inComposer={isMobileViewport()} />{/key}
+  {/if}
   {#if !source && !readOnly && !mobileViewport && stickyEntryId}
     {@const stickyEntry = displayEntries.find((entry) => entry.kind === 'message' && entry.key === stickyEntryId)}
     {#if stickyEntry && stickyEntry.kind === 'message' && stickyEntry.message.role === 'user' && session?.sessionId}

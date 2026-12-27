@@ -13,6 +13,7 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
     assert.equal(open.success, true, JSON.stringify(open));
     const message = 'Run the fixture checks, then report both successful cases and any failures that need attention. Keep the output concise and use only the synthetic files supplied with this session. Start with the transcript and do not inspect anything outside the fixture repository.';
     await browser('fill', '#session-composer', message);
+    await browser('wait', 'button[title="Send"]');
     if ((await browser('eval', 'innerWidth < 768')) === 'true') {
       const drag = (type, distance) => browser('eval', `(() => {
         const button = document.querySelector('button[title="Send"]');
@@ -45,9 +46,10 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
       assert.equal(await draftStillFocused(), 'true');
       assert.equal(peer.events.some(({ event }) => event.type === 'session_chat' && event.chat.kickoff), false);
       await browser('fill', '#session-composer', message);
+      await browser('click', 'button[title="Send"]');
+    } else {
+      await browser('press', 'Enter');
     }
-    await browser('find', 'role', 'textbox', 'click', '--name', 'Message');
-    await browser('press', 'Enter');
     await peer.waitForEvent('session_chat', (event) => event.sessionId === id && event.chat.kickoff && !event.chat.kickoff.held);
     await browser('find', 'role', 'button', 'click', '--name', 'Hold');
     await peer.waitForEvent('session_chat', (event) => event.sessionId === id && event.chat.kickoff?.held);
