@@ -5,7 +5,7 @@
   import { createRawSnippet, mount, unmount } from 'svelte';
   import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
-  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import type { PassageSource, ReplyChip } from '#lib/rich/interactive/replies.js';
   import { richBlocks } from '../rich/blocks.js';
   import '#lib/highlight-theme.css';
 
@@ -19,6 +19,7 @@
     addToReply,
     interactionKey,
     savedInteractionKey,
+    passageSource,
   }: {
     cwd?: string | null;
     rich?: boolean;
@@ -26,6 +27,7 @@
     addToReply?: (chip: ReplyChip) => void;
     interactionKey?: string;
     savedInteractionKey?: string;
+    passageSource?: PassageSource;
     text: string;
     streaming?: boolean;
     decorate?: (node: HTMLElement) => () => void;
@@ -113,9 +115,19 @@
   });
 </script>
 
-<div class="text-block markdown-content" bind:this={container}></div>
+<div
+  class="text-block markdown-content"
+  bind:this={container}
+  data-passage-session={passageSource?.sessionId}
+  data-passage-message={passageSource?.message}
+  data-passage-block={passageSource?.block}
+></div>
 
 <style>
+  :global(::highlight(quoted-passage)) {
+    background-color: color-mix(in srgb, var(--link) 30%, transparent);
+  }
+
   .text-block {
     line-height: 1.6;
     word-wrap: break-word;

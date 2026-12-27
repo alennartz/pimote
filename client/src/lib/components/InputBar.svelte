@@ -34,12 +34,13 @@
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import { decodeReply, encodeReply, replyPreview } from '#lib/rich/interactive/replies.js';
-  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
-  let { draft = false, beforeComposer }: { draft?: boolean; beforeComposer?: Snippet } = $props();
+  let { draft = false, beforeComposer, showPassage }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage } = $props();
+  let replies = $state<ReplyChips>();
   let inputText = $state('');
   const editor = $derived(projectReferences(inputText));
   let mirror: HTMLDivElement | undefined = $state();
@@ -873,9 +874,11 @@
       return false;
     }
     handleAutocompleteDismiss();
-    const index = chips.findIndex((answer) => !answer.diff && answer.source === chip.source);
+    const index = chips.findIndex((answer) => !answer.diff && !answer.passage && answer.source === chip.source);
     updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
-    if (focus && !isMobileViewport()) focusTextarea();
+    if (chip.passage) {
+      void tick().then(() => replies?.preview(chip, focus && !isMobileViewport()));
+    } else if (focus && !isMobileViewport()) focusTextarea();
     return true;
   }
 
@@ -1147,13 +1150,15 @@
 
       {#if chips.length}
         {#key activeSurfaceKey}
-          <ReplyChips {chips} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} />
+          <ReplyChips bind:this={replies} {chips} {showPassage} staleQuotes={quotes.stale} onchange={updateChips} onPlainText={makePlainText} />
         {/key}
       {/if}
       {#if commandWithFiles}
         <p class="text-destructive mb-1 text-xs" role="alert">Remove attached files before running a command.</p>
       {:else if commandWithAnswers}
-        <p class="text-destructive mb-1 text-xs" role="alert">Remove attached {quotes.state === 'none' ? 'answers' : 'replies'} before running a command.</p>
+        <p class="text-destructive mb-1 text-xs" role="alert">
+          Remove attached {chips.some((chip) => chip.diff || chip.passage) ? 'replies' : 'answers'} before running a command.
+        </p>
       {:else if quotes.state === 'wrongSession'}
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other sessions before sending.</p>
       {:else if quotes.state === 'tooMany'}

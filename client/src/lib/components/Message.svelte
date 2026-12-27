@@ -2,7 +2,7 @@
   import SessionReferences from './SessionReferences.svelte';
   import { projectReferences } from '#lib/session-reference.js';
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
-  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
   import AttachmentChip from './AttachmentChip.svelte';
   import { splitAttachments } from '@pimote/shared';
   import { decodeReply } from '#lib/rich/interactive/replies.js';
@@ -72,6 +72,7 @@
     onRedo,
     onFork,
     addToReply,
+    showPassage,
     toolExecutions = {},
   }: {
     message: PimoteAgentMessage | StreamingMessage;
@@ -95,6 +96,7 @@
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
     addToReply?: (chip: ReplyChip, focus?: boolean) => boolean;
+    showPassage?: ShowPassage;
     /** Tool executions for the selected surface, not the root registry by default. */
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
   } = $props();
@@ -179,6 +181,7 @@
 
   function interactionKeys(key: string, text?: string) {
     return {
+      passageSource: sessionId && (entryId || messageKey) ? { sessionId, message: entryId ? `entry:${entryId}` : `row:${messageKey}`, block: key } : undefined,
       interactionKey: addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined,
       savedInteractionKey: addToReply && entryId && text?.includes('interactive') ? JSON.stringify([sessionId, 'entry', entryId, key]) : undefined,
     };
@@ -367,7 +370,7 @@
     <div class="message-body">
       {#if userReply?.chips.length}
         <div class="user-body">
-          <ReplyChips chips={userReply.chips} />
+          <ReplyChips chips={userReply.chips} {showPassage} />
           {#if userText}<div class="user-text"><SessionReferences projection={projectReferences(userText)} /></div>{/if}
         </div>
       {:else if skillBlock}

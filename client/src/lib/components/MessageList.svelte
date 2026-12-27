@@ -15,7 +15,9 @@
   import { createTranscriptWheel } from '#lib/transcript-wheel.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
-  import type { ReplyChip } from '#lib/rich/interactive/replies.js';
+  import QuoteSelection from './QuoteSelection.svelte';
+  import { passageRange, revealPassage } from '#lib/passage-navigation.js';
+  import type { PassageQuote, ReplyChip } from '#lib/rich/interactive/replies.js';
   import Message from './Message.svelte';
   import StickyUserPreview from './StickyUserPreview.svelte';
   import ConversationFindBar from './ConversationFindBar.svelte';
@@ -344,6 +346,24 @@
       // Offscreen blocks fold and correct scrollTop, interrupting smooth scroll mid-jump.
       row.scrollIntoView({ behavior: 'auto', block: 'center' });
     });
+  }
+
+  let clearPassage: (() => void) | undefined;
+
+  export async function showPassage(quote: PassageQuote): Promise<boolean> {
+    if (session?.sessionId !== quote.sessionId) return false;
+    const key = quote.message.startsWith('entry:') ? messageEntryIds.get(quote.message.slice(6)) : quote.message.slice(4);
+    if (!key) return false;
+    wheel.cancel();
+    mountEntryPage(key);
+    await tick();
+    const row = rowElements.get(key);
+    if (!scrollContainer || !row?.isConnected || session?.sessionId !== quote.sessionId) return false;
+    const range = passageRange(row, quote);
+    if (!range) return false;
+    clearPassage?.();
+    clearPassage = revealPassage(scrollContainer, range);
+    return true;
   }
 
   function showViewedEntry(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean {
@@ -712,6 +732,7 @@
   $effect(() => {
     void windowViewKey;
     focusedEntryKey = null;
+    clearPassage?.();
     scrollToBottom();
   });
 
@@ -749,6 +770,7 @@
     now = Date.now();
   }, 15_000);
   onDestroy(() => {
+    clearPassage?.();
     wheel.cancel();
     clearInterval(activityInterval);
     clearTimeout(scrollEndTimer);
@@ -813,6 +835,7 @@
               messageKey={entry.key}
               {assistantRowUsage}
               {addToReply}
+              {showPassage}
               sessionId={session?.sessionId ?? ''}
               cwd={session?.cwd}
               subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}
@@ -854,6 +877,9 @@
       {/if}
     </div>
   </div>
+  {#if scrollContainer && addToReply}
+    {#key windowViewKey}<QuoteSelection container={scrollContainer} {addToReply} />{/key}
+  {/if}
   {#if !source && !readOnly && !mobileViewport && stickyEntryId}
     {@const stickyEntry = displayEntries.find((entry) => entry.kind === 'message' && entry.key === stickyEntryId)}
     {#if stickyEntry && stickyEntry.kind === 'message' && stickyEntry.message.role === 'user' && session?.sessionId}

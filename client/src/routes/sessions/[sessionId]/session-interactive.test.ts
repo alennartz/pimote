@@ -2,6 +2,7 @@
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PimoteAgentMessage, PimoteResponse } from '@pimote/shared';
+import { decodeReply } from '#lib/rich/interactive/replies.js';
 import MessageList from '#lib/components/MessageList.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -81,6 +82,67 @@ function submittedMessage() {
   const commands = vi.mocked(connection.send).mock.calls.map(([command]) => command);
   return commands.find((command) => command.type === 'submit_chat_message')?.message;
 }
+
+it('collects, revisits and annotates passages across responses and keeps the excerpt when a source disappears', async () => {
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  const root = sessionRegistry.viewed!;
+  root.messages = [
+    { role: 'assistant', entryId: 'first', content: [{ type: 'text', text: 'Check **A & B**. Then check **A & B** again.' }] },
+    { role: 'assistant', entryId: 'second', content: [{ type: 'text', text: 'Try *another option* or **skip**.' }] },
+  ];
+  root.messageKeys = sessionRegistry.generateMessageKeys(2);
+  page = mount(SessionPage, { target: document.body });
+  await tick();
+  await typeDraft('My main reply');
+  const select = async (node: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    await tick();
+    await click('Quote');
+  };
+  const edit = async (field: string, value: string) => {
+    const input = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${field}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+  };
+  await select(document.querySelectorAll('.assistant-message strong')[1]);
+  await edit('Edit comment for A & B', 'Why twice?');
+  await click('Edit quote');
+  await edit('Edited quote', 'A only');
+  await select(document.querySelector('.assistant-message em')!);
+  await select(document.querySelectorAll('.assistant-message strong')[2]);
+  await click('Remove skip');
+  expect(composer().value).toBe('My main reply');
+  expect(submittedMessage()).toBeUndefined();
+
+  root.messageKeys = sessionRegistry.generateMessageKeys(2);
+  await tick();
+  await click('A & B');
+  await tick();
+  const original = document.querySelectorAll('.assistant-message strong')[1];
+  expect(window.getSelection()?.anchorNode).toBe(original.firstChild);
+  expect(window.getSelection()?.toString()).toBe('A & B');
+  window.getSelection()?.removeAllRanges();
+  root.messages = root.messages.slice(0, 1);
+  await tick();
+  await click('another option');
+  await tick();
+  expect(document.body.textContent).toContain('Original passage unavailable');
+  await edit('Edit comment for another option', 'Keep </comment> verbatim');
+  await click('Send');
+  expect(decodeReply(submittedMessage()!)).toMatchObject({
+    chips: [
+      { passage: { excerpt: 'A & B', edited: 'A only' }, body: 'Why twice?' },
+      { passage: { excerpt: 'another option' }, body: 'Keep </comment> verbatim' },
+    ],
+    text: 'My main reply',
+  });
+});
 
 it('stages and removes a titled answer without steering a running agent or disturbing the draft and attachments', async () => {
   const root = sessionRegistry.viewed!;

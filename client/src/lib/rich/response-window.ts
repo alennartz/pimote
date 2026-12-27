@@ -1,9 +1,9 @@
 import { resolve } from '$app/paths';
 import { fileEditorStore } from '../stores/file-editor.svelte.js';
 import { snapshotInteractions } from './interactive/mount.js';
-import type { ReplyChip } from './interactive/replies.js';
+import type { PassageSource, ReplyChip } from './interactive/replies.js';
 
-export type ResponseBlock = { text: string; interactionKey?: string; savedInteractionKey?: string };
+export type ResponseBlock = { text: string; passageSource?: PassageSource; interactionKey?: string; savedInteractionKey?: string };
 export type ResponseSnapshot = {
   blocks: Array<ResponseBlock>;
   cwd?: string | null;
