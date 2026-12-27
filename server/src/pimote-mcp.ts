@@ -6,15 +6,17 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { PimoteEvent, TaskWorkspace } from '../../shared/dist/index.js';
 import type { AppService } from './apps/service.js';
 import type { DeliveryScope, DeliveryServices } from './pimote-delivery-session.js';
-import { openDeliverySession } from './pimote-delivery-session.js';
+import { createDeliverySessions } from './pimote-delivery-session.js';
 import { registerMcpTool } from './pimote-mcp-tools.js';
 import { askManagerTool } from './manager/ask-manager.js';
 import type { GoalAssessment } from './rotation-facts.js';
+import type { SessionHostContext } from './session-host-context.js';
 import { sessionMessageTool } from './session-message.js';
-import { DEFAULT_DONE_CRITERIA, goalVersion, parseSessionDoneParams, sessionDoneToolDefinition, validateLandedCheckouts } from './task-runtime.js';
+import { parseSessionDoneParams, sessionDoneToolDefinition, validateLandedCheckouts } from './task-runtime.js';
 import { jsonToolResult } from './tool-result.js';
 import { registerAppTools } from './pimote-mcp-apps.js';
 import { registerDeliveryTools } from './pimote-mcp-delivery.js';
+import type { DeliveryActions } from './pimote-mcp-delivery.js';
 import { getVersion } from './version.js';
 
 export interface PimoteMcpBinding {
@@ -31,15 +33,15 @@ interface PimoteMcpOptions {
   askManager?: (scope: DeliveryScope, message: string) => Promise<{ sessionId: string; url: string }>;
   declareDone?: (scope: DeliveryScope, landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void;
   getTask?: (cwd: string) => TaskWorkspace | undefined;
-  doneCriteria?: () => string | undefined;
   getAppService?: () => AppService | undefined;
 }
 
 export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>, options: PimoteMcpOptions = {}) {
   const version = await getVersion();
-  const grants = new Map<string, { scope: DeliveryScope; delivery?: Awaited<ReturnType<typeof openDeliverySession>> }>();
+  const acquireDelivery = options.delivery && createDeliverySessions(options.delivery);
+  const grants = new Map<string, { scope: DeliveryScope; delivery?: DeliveryActions; completion?: SessionHostContext['completion'] }>();
   return {
-    async register(scope: DeliveryScope): Promise<PimoteMcpBinding> {
+    async register(scope: DeliveryScope, context?: SessionHostContext): Promise<PimoteMcpBinding> {
       const { signal } = scope;
       signal.throwIfAborted();
       const address = listener.address();
@@ -47,8 +49,8 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         throw new Error('Pimote needs a listening TCP port for MCP.');
       }
       const bearer = `Bearer ${randomBytes(32).toString('base64url')}`;
-      const delivery = options.delivery && (await openDeliverySession(options.delivery, scope));
-      grants.set(bearer, { scope, delivery });
+      const delivery = await acquireDelivery?.(scope);
+      grants.set(bearer, { scope, delivery: delivery?.actions, completion: context?.completion });
       signal.addEventListener('abort', () => grants.delete(bearer), { once: true });
       if (signal.aborted) {
         grants.delete(bearer);
@@ -101,10 +103,10 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         });
       }
       if (options.declareDone) {
-        const task = options.getTask?.(grant.scope.cwd);
-        const assessedGoalVersion = goalVersion(task);
-        const criteria = options.doneCriteria?.()?.trim() || DEFAULT_DONE_CRITERIA;
-        const doneDef = sessionDoneToolDefinition(assessedGoalVersion, { criteria, taskGoal: task?.goal });
+        // tools/list and tools/call are separate requests, but both must describe the goal the harness received.
+        const { completion } = grant;
+        const assessedGoalVersion = completion?.assessedGoalVersion;
+        const doneDef = sessionDoneToolDefinition(assessedGoalVersion, completion);
         registerMcpTool(tools, doneDef, async (params, { signal }) => {
           signal.throwIfAborted();
           grant.scope.signal.throwIfAborted();
@@ -113,7 +115,9 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
           }
           try {
             const { landed, assessment } = parseSessionDoneParams(params, assessedGoalVersion);
-            validateLandedCheckouts(task, landed);
+            if (params.landed?.length) {
+              validateLandedCheckouts(options.getTask?.(grant.scope.cwd), landed);
+            }
             options.declareDone?.(grant.scope, landed, assessment);
             const result = { declared: true };
             return { content: jsonToolResult(result).content, structuredContent: result };
@@ -123,7 +127,7 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         });
       }
       if (grant.delivery) {
-        registerDeliveryTools(tools, grant.delivery.actions);
+        registerDeliveryTools(tools, grant.delivery);
       }
       if (options.getAppService) {
         const { sessionId, cwd, signal, acceptsToolCalls } = grant.scope;

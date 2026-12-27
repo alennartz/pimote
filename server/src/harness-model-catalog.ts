@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
-import { resolvePimoteDefault } from '../../shared/dist/index.js';
+import { HARNESS_DEFAULT_MODEL_ID, resolvePimoteDefault } from '../../shared/dist/index.js';
 import type { DefaultModelConfig, HarnessModelInfo, SessionHarnessDescriptor } from '../../shared/dist/index.js';
 import { describeHarnesses as describeHarnessDescriptors, NATIVE_HARNESS_ID } from './session-features.js';
 
@@ -207,13 +207,21 @@ export class HarnessModelCatalog {
     return (this.cached.get(harnessId) ?? []).map((model) => ({ ...model }));
   }
 
+  private externalChoices(harness: ExternalHarness): Array<HarnessModelInfo> {
+    const models = this.modelsFor(harness.id);
+    if (harness.supportsDefaultModel) {
+      models.push({ provider: harness.id, id: HARNESS_DEFAULT_MODEL_ID, name: 'Harness default', availableThinkingLevels: [] });
+    }
+    return models;
+  }
+
   allModels(harnesses: ReadonlyArray<ExternalHarness>): Array<HarnessModelInfo & { harnessId: string; harnessLabel: string }> {
     const result: Array<HarnessModelInfo & { harnessId: string; harnessLabel: string }> = [];
     for (const model of this.modelsFor(NATIVE_HARNESS_ID)) {
       result.push({ ...model, harnessId: NATIVE_HARNESS_ID, harnessLabel: 'Pi' });
     }
     for (const harness of harnesses) {
-      for (const model of this.modelsFor(harness.id)) {
+      for (const model of this.externalChoices(harness)) {
         result.push({ ...model, harnessId: harness.id, harnessLabel: harness.label });
       }
     }
@@ -224,7 +232,7 @@ export class HarnessModelCatalog {
     const modelsByHarness = new Map<string, ReadonlyArray<HarnessModelInfo>>();
     modelsByHarness.set(NATIVE_HARNESS_ID, this.modelsFor(NATIVE_HARNESS_ID));
     for (const harness of harnesses) {
-      modelsByHarness.set(harness.id, this.modelsFor(harness.id));
+      modelsByHarness.set(harness.id, this.externalChoices(harness));
     }
     const descriptors = describeHarnessDescriptors(harnesses, modelsByHarness, defaultHarnessId);
     if (!defaultHarnessId || !descriptors.some(({ id }) => id === defaultHarnessId)) {

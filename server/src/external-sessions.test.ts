@@ -43,10 +43,12 @@ async function load(
   path = directory,
   pushes?: Array<PushNotificationPayload>,
   rotation?: Parameters<typeof ExternalSessions.load>[0]['rotation'],
+  distillCompaction?: Parameters<typeof ExternalSessions.load>[0]['distillCompaction'],
 ): Promise<ExternalSessions> {
   const service = await ExternalSessions.load({
     directory: path,
     rotation,
+    distillCompaction,
     harnesses: () => [adapter],
     registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
     notify: async (payload) => {
@@ -87,6 +89,214 @@ function collect(slot: ExternalSlot) {
 function transcript(slot: ExternalSlot) {
   return slot.sync().snapshot?.messages;
 }
+
+async function sendTurn(slot: ExternalSlot, text: string) {
+  const settled = expectEvent(slot, 'agent_settled');
+  await slot.prompt({ text });
+  await settled;
+}
+
+describe('external session replacement', () => {
+  const summary = 'The migration is complete. Check the logs.';
+
+  it.each(['switch', 'compaction'] as const)('keeps the %s checkpoint through cold opens and a rejected first prompt, without duplicating it in the transcript', async (action) => {
+    const prompts: Array<string> = [];
+    let nextId = 0;
+    const adapter = harness(async ({ externalId }) =>
+      session({
+        externalId: externalId ?? `new-${++nextId}`,
+        async prompt(text) {
+          prompts.push(text);
+          if (prompts.length === 1) {
+            throw new Error('Not connected');
+          }
+          return 'completed';
+        },
+      }),
+    );
+    const service = await load(adapter, directory, undefined, undefined, async () => ({ summary }));
+    const slot = await service.create(folder, harnessId);
+    if (action === 'switch') {
+      const saved = service.getRecord(slot.id)!;
+      await service.adoptSwitchedSession({ ...saved, externalId: 'pending' }, { seedContext: summary });
+    } else {
+      const { events } = collect(slot);
+      await slot.compact();
+      expect(events.find(({ type }) => type === 'full_resync')).toMatchObject({ reason: 'compaction', state: { isCompacting: false } });
+    }
+    await service.shutdown();
+    for (const text of ['Rejected', 'Continue', 'Next']) {
+      const restarted = await load(adapter);
+      const reopened = await restarted.reopen(slot.id);
+      expect(restarted.getRecord(slot.id)?.externalId).toBe('new-2');
+      await sendTurn(reopened, text);
+      expect(
+        transcript(reopened)
+          ?.filter(({ role }) => role === 'user')
+          .at(-1)?.content,
+      ).toEqual([{ type: 'text', text }]);
+      await restarted.shutdown();
+    }
+    const prefix = `<prior_conversation_checkpoint>\n${summary}\n</prior_conversation_checkpoint>\n\n`;
+    expect(prompts).toEqual([`${prefix}Rejected`, `${prefix}Continue`, 'Next']);
+  });
+
+  it('resyncs a non-compacting snapshot immediately after native compaction, even with a separate summary event', async () => {
+    const service = await load(
+      harness(async ({ emit }) =>
+        session({
+          async compact() {
+            emit({ type: 'compacted', summary });
+            return {};
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const { events } = collect(slot);
+    const snapshots: Array<boolean> = [];
+    slot.attach(
+      { clientId: 'surface' },
+      () => true,
+      'tester',
+      () => snapshots.push(slot.sync().state.isCompacting),
+    );
+    await slot.compact();
+    expect(snapshots).toEqual([false]);
+    expect(events.filter(({ type }) => type === 'full_resync')).toMatchObject([
+      {
+        reason: 'compaction',
+        state: { isCompacting: false },
+        messages: [{ role: 'compactionSummary', content: [{ text: summary }] }],
+      },
+    ]);
+  });
+
+  it.each(['open', 'save'] as const)('keeps the original runtime usable when fresh-session compaction fails during %s', async (failure) => {
+    const attempts: Array<ExternalHarnessOpenOptions> = [];
+    const prompted: Array<string> = [];
+    const adapter = harness(async (options) => {
+      attempts.push(options);
+      const id = `backend-${attempts.length}`;
+      if (attempts.length === 2 && failure === 'open') {
+        options.onExit('Cannot start a replacement');
+      }
+      return session({
+        externalId: id,
+        async prompt() {
+          prompted.push(id);
+          return 'completed';
+        },
+      });
+    });
+    const service = await load(adapter, directory, undefined, undefined, async () => ({ summary }));
+    const slot = await service.create(folder, harnessId);
+    const { events } = collect(slot);
+    const saved = join(temporary, 'saved-state');
+    if (failure === 'save') {
+      await rename(directory, saved);
+      await writeFile(directory, 'Storage blocked');
+    }
+    await expect(slot.compact()).rejects.toThrow();
+    if (failure === 'save') {
+      await rm(directory);
+      await rename(saved, directory);
+    }
+    expect(attempts.map(({ signal }) => signal.aborted)).toEqual([false, true]);
+    expect(events.find(({ type }) => type === 'auto_compaction_end')).toMatchObject({ aborted: true });
+    expect(service.getRecord(slot.id)).toMatchObject({ externalId: 'backend-1', messages: [] });
+    expect(slot.sync().state.isCompacting).toBe(false);
+    await sendTurn(slot, 'Still there?');
+    expect(prompted).toEqual(['backend-1']);
+    await slot.compact();
+    attempts[0].onExit('Late exit of a superseded runtime');
+    await sendTurn(slot, 'Still there?');
+    expect(prompted).toEqual(['backend-1', 'backend-3']);
+    expect(attempts.map(({ signal }) => signal.aborted)).toEqual([true, true, false]);
+  });
+
+  it('publishes neither a prepared replacement nor its metadata when saving the conversation binding fails', async () => {
+    const attempts: Array<ExternalHarnessOpenOptions> = [];
+    const adapter = harness(async (options) => {
+      attempts.push(options);
+      const id = options.externalId ?? `backend-${attempts.length}`;
+      return session({ externalId: id, title: `Title of ${id}` });
+    });
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const source = service.getRecord(slot.id)!;
+    const { events } = collect(slot);
+    const pending = Promise.withResolvers<void>();
+    const saving = Promise.withResolvers<void>();
+    const switching = service.adoptSwitchedSession(
+      { ...source, externalId: 'pending' },
+      {
+        seedContext: summary,
+        beforeCommit: async (record, target) => {
+          expect(record.externalId).toBe('backend-2');
+          expect(target.sync().state.sessionName).toBe('Title of backend-2');
+          saving.resolve();
+          await pending.promise;
+        },
+      },
+    );
+    await saving.promise;
+    expect(service.getLive(slot.id)).toBe(slot);
+    expect(service.getRecord(slot.id)).toEqual(source);
+    await expect(slot.prompt({ text: 'Too early' })).rejects.toThrow();
+    pending.reject(new Error('Could not save binding'));
+    await expect(switching).rejects.toThrow('Could not save binding');
+    expect(attempts.map(({ signal }) => signal.aborted)).toEqual([false, true]);
+    expect(service.getLive(slot.id)).toBe(slot);
+    const persisted = await load(adapter);
+    expect(persisted.getRecord(slot.id)).toEqual(source);
+    await sendTurn(slot, 'Continue here');
+    expect(events.some(({ type }) => type === 'agent_settled')).toBe(true);
+  });
+
+  it('leaves no shadow external session after a failed first switch and retains the source if its removal is blocked', async () => {
+    const adapter = harness(async () => session());
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const record = service.getRecord(slot.id)!;
+    const saved = join(temporary, 'saved-state');
+    await rename(directory, saved);
+    await writeFile(directory, 'Storage blocked');
+    await expect(service.removeLocalRecord(slot.id)).rejects.toThrow();
+    expect(service.getLive(slot.id)).toBe(slot);
+    await rm(directory);
+    await rename(saved, directory);
+    await sendTurn(slot, 'Continue on the original harness');
+    await service.removeLocalRecord(slot.id);
+    await expect(
+      service.adoptSwitchedSession(record, {
+        beforeCommit: async () => {
+          throw new Error('Tree write failed');
+        },
+      }),
+    ).rejects.toThrow('Tree write failed');
+    expect(service.has(slot.id)).toBe(false);
+    expect(service.getLive(slot.id)).toBeUndefined();
+    expect((await load(adapter)).has(slot.id)).toBe(false);
+  });
+
+  it('keeps a committed binding reopenable if the new backend exits while the binding is being saved', async () => {
+    const attempts: Array<ExternalHarnessOpenOptions> = [];
+    const adapter = harness(async (options) => {
+      attempts.push(options);
+      return session({ externalId: options.externalId ?? `backend-${attempts.length}` });
+    });
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    await service.adoptSwitchedSession(service.getRecord(slot.id)!, {
+      seedContext: summary,
+      beforeCommit: async () => attempts[1].onExit('Connection lost'),
+    });
+    const reopened = await service.reopen(slot.id);
+    expect(attempts.at(-1)?.externalId).toBe('backend-2');
+    expect(service.getRecord(reopened.id)?.pendingSeedContext).toBe(summary);
+  });
+});
 
 describe('external sessions', () => {
   it('uses the harness title as a durable fallback, never over a Pimote name', async () => {
@@ -1595,6 +1805,9 @@ describe('external sessions', () => {
             throw new Error('Cannot reset a Claude conversation');
           }
           steered.push({ text, images });
+          if (images?.length) {
+            emit({ type: 'text', text: 'Fixing typo.' });
+          }
         },
       }),
     );
@@ -1656,6 +1869,10 @@ describe('external sessions', () => {
       'queued',
     );
 
+    const corrected = events.findLast((event) => event.type === 'full_resync');
+    expect(corrected?.messages.at(-1)?.content[0]?.text).toBe('Actually fix the typo too');
+    expect(corrected?.streamingMessage?.content[0]?.text).toBe('Fixing typo.');
+
     // Mid-turn incoming session message steers when steer() is supported.
     await expect(slot.receiveSessionMessage({ sessionId: 'peer-1', sessionName: 'Reviewer' }, 'Check edge cases')).resolves.toBe('queued');
 
@@ -1665,10 +1882,11 @@ describe('external sessions', () => {
     // Reconnect snapshot mid-turn preserves chronological order without duplicates.
     const midSnapshot = slot.sync().snapshot;
     expect(midSnapshot?.streamingMessage).toBeUndefined();
-    expect(midSnapshot?.messages.slice(-4).map((m) => [m.role, m.content[0]?.text])).toEqual([
+    expect(midSnapshot?.messages.slice(-5).map((m) => [m.role, m.content[0]?.text])).toEqual([
       ['user', 'Thanks!'],
       ['assistant', 'Opening part.'],
       ['user', 'Actually fix the typo too'],
+      ['assistant', 'Fixing typo.'],
       ['custom', expect.stringContaining('Reviewer')],
     ]);
 

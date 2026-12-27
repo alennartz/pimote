@@ -193,6 +193,14 @@ agent()
       }
       return { stopReason: 'cancelled' };
     }
+    if (state.active && text === 'reject steer') {
+      throw RequestError.invalidParams('Overlapping prompt rejected');
+    }
+    if (state.active && text === 'hold steer') {
+      await sendUpdate(client, chunk('steer pending'));
+      await state.active.promise;
+      return { stopReason: 'cancelled' };
+    }
     if (text.startsWith('steer:')) {
       if (state.active) {
         state.active.resolve('steered');

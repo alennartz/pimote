@@ -199,6 +199,10 @@ export class SessionRecords {
     if (!cached || !allowedWorkspaces.has(cached.workspacePath)) {
       return undefined;
     }
+    if (!(await this.summaries.isActiveFile(sessionId, cached.sessionFilePath))) {
+      this.sessionIdCache.delete(sessionId);
+      return undefined;
+    }
     if (this.summaries.isTaskPath?.(cached.workspacePath)) {
       return (await matchesSessionFile(cached.sessionFilePath, sessionId, cached.workspacePath)) ? cached : undefined;
     }

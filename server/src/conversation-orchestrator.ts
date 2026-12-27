@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { unlink } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
+import { HARNESS_DEFAULT_MODEL_ID } from '../../shared/dist/index.js';
 import type { GetTreeResponseData, HarnessSwitchDetails, PimoteAgentMessage, PimoteEvent, SessionState, SwitchHarnessResponseData } from '../../shared/dist/index.js';
 import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import type { PimoteConfig } from './config.js';
@@ -14,6 +16,7 @@ import type { ConversationRecord, ConversationSessionBinding, ConversationStore,
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import type { ExternalSessions } from './external-sessions.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
+import { matchesSessionFile } from './session-file.js';
 import { NATIVE_HARNESS_ID } from './session-features.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import { dispatchPrompt } from './session-surface.js';
@@ -94,7 +97,14 @@ function hasLivePiSubagents(slot: ManagedSlot): boolean {
 }
 
 function assertPiSlotIdle(slot: ManagedSlot, action: string): void {
-  if (slot.session.isStreaming || slot.session.isCompacting || slot.sessionState.treeNavigationInProgress || slot.session.isBashRunning || hasLivePiSubagents(slot)) {
+  if (
+    slot.sessionSurface?.hasUncommittedChat ||
+    slot.session.isStreaming ||
+    slot.session.isCompacting ||
+    slot.sessionState.treeNavigationInProgress ||
+    slot.session.isBashRunning ||
+    hasLivePiSubagents(slot)
+  ) {
     throw new Error(`Wait for the session to become idle before ${action}.`);
   }
 }
@@ -275,31 +285,96 @@ function buildExternalEntry(
 }
 
 export class ConversationOrchestrator {
-  private readonly knownTreeIds = new Set<string>();
+  private readonly transitions = new Set<string>();
+  private readonly admissions = new Map<string, number>();
+
+  // Do not queue a browser prompt across a switch: it was addressed to a particular harness.
+  async admitPrompt<T>(sessionId: string, send: () => Promise<T>): Promise<T> {
+    if (this.transitions.has(sessionId)) {
+      throw new Error('Wait for the conversation to finish switching before sending.');
+    }
+    this.admissions.set(sessionId, (this.admissions.get(sessionId) ?? 0) + 1);
+    try {
+      return await send();
+    } finally {
+      const count = (this.admissions.get(sessionId) ?? 1) - 1;
+      if (count) {
+        this.admissions.set(sessionId, count);
+      } else {
+        this.admissions.delete(sessionId);
+      }
+    }
+  }
+
+  async withTransition<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    if (this.transitions.has(sessionId) || this.admissions.has(sessionId)) {
+      throw new Error('Wait for the session to become idle before switching.');
+    }
+    this.transitions.add(sessionId);
+    try {
+      return await this.options.sessionManager.withSessionOperation(sessionId, operation);
+    } finally {
+      this.transitions.delete(sessionId);
+    }
+  }
+
+  async deleteHistory(sessionId: string, workspacePath: string, deleteActive: () => Promise<boolean>, clearMetadata: (file: string) => Promise<void>): Promise<boolean> {
+    const record = await this.options.conversationStore.read(sessionId);
+    if (!record) {
+      return deleteActive();
+    }
+    if (record.workspacePath !== workspacePath) {
+      return false;
+    }
+    this.syncActiveSessionIntoRecord(record);
+    const active = record.sessions.find((binding) => binding.id === record.activeSessionId);
+    if (!active) {
+      throw new Error('Missing active conversation binding');
+    }
+    const external = this.options.externalSessions;
+    if (active.harnessId !== NATIVE_HARNESS_ID) {
+      if (!external?.has(sessionId)) {
+        return false;
+      }
+      if (!this.options.getExternalHarnesses().some((harness) => harness.id === active.harnessId && typeof harness.deleteConversation === 'function')) {
+        throw new Error('External conversation history cannot be deleted from Pimote');
+      }
+    }
+    for (const { harnessId, backendRef } of record.sessions) {
+      if (!backendRef || (harnessId === active.harnessId && backendRef === active.backendRef)) {
+        continue;
+      }
+      if (harnessId === NATIVE_HARNESS_ID) {
+        if (existsSync(backendRef)) {
+          if (!(await matchesSessionFile(backendRef, sessionId, workspacePath))) {
+            throw new Error('The saved Pi session changed before deletion.');
+          }
+          await unlink(backendRef);
+        }
+        await clearMetadata(backendRef);
+      } else {
+        await external?.deleteBackend(harnessId, workspacePath, backendRef);
+      }
+    }
+    if (!(await deleteActive())) {
+      return false;
+    }
+    await this.options.conversationStore.remove(sessionId);
+    return true;
+  }
 
   constructor(private readonly options: ConversationOrchestratorOptions) {}
 
-  async initialize(): Promise<void> {
-    const ids = await this.options.conversationStore.listIds();
-    this.knownTreeIds.clear();
-    for (const id of ids) {
-      this.knownTreeIds.add(id);
-    }
+  initialize(): Promise<void> {
+    return this.options.conversationStore.initialize();
   }
 
   hasTreeSync(sessionId: string): boolean {
-    return this.knownTreeIds.has(sessionId);
+    return this.options.conversationStore.has(sessionId);
   }
 
   async hasTree(sessionId: string): Promise<boolean> {
-    if (this.knownTreeIds.has(sessionId)) {
-      return true;
-    }
-    const exists = await this.options.conversationStore.exists(sessionId);
-    if (exists) {
-      this.knownTreeIds.add(sessionId);
-    }
-    return exists;
+    return this.hasTreeSync(sessionId) || this.options.conversationStore.exists(sessionId);
   }
 
   private resolveHarnessLabel(harnessId: string): string {
@@ -361,13 +436,8 @@ export class ConversationOrchestrator {
     this.options.broadcastSessionEvent?.(sessionId, event);
   }
 
-  private async saveConversationRecord(record: ConversationRecord): Promise<void> {
-    await this.options.conversationStore.write(record);
-    this.knownTreeIds.add(record.id);
-  }
-
   private syncActiveSessionIntoRecord(record: ConversationRecord): boolean {
-    const activeBinding = record.sessions.find((session) => session.id === record.activeSessionId);
+    let activeBinding = record.sessions.find((session) => session.id === record.activeSessionId);
     if (!activeBinding) {
       return false;
     }
@@ -418,9 +488,6 @@ export class ConversationOrchestrator {
     if (!externalRecord || externalRecord.harnessId !== activeBinding.harnessId) {
       return false;
     }
-    if (externalRecord.externalId) {
-      activeBinding.backendRef = externalRecord.externalId;
-    }
     if (externalRecord.name !== undefined) {
       record.name = externalRecord.name;
     }
@@ -429,6 +496,11 @@ export class ConversationOrchestrator {
     }
 
     const existingIds = new Set(record.entries.map((entry) => entry.id));
+    // Fallback compaction replaces the linear backend, not the history preceding the checkpoint.
+    const replacement =
+      activeBinding.backendRef === externalRecord.externalId
+        ? undefined
+        : [...externalRecord.messages].reverse().find((message) => message.entryId && !existingIds.has(message.entryId) && message.harnessSwitch?.freshSessionOnly);
     let parentId = record.leafId;
     for (let index = 0; index < externalRecord.messages.length; index += 1) {
       const message = externalRecord.messages[index];
@@ -444,6 +516,18 @@ export class ConversationOrchestrator {
         }
         continue;
       }
+      if (message === replacement) {
+        activeBinding = {
+          harnessId: externalRecord.harnessId,
+          harnessLabel: externalRecord.harnessLabel,
+          model: activeBinding.model,
+          id: `session-${record.sessions.length + 1}`,
+          created: externalRecord.modified,
+          backendRef: externalRecord.externalId,
+        };
+        record.sessions.push(activeBinding);
+        record.activeSessionId = activeBinding.id;
+      }
       const entry = buildExternalEntry(message, entryId, parentId, activeBinding.id, externalRecord.modified || now, forkCursor);
       record.entries.push(entry);
       existingIds.add(entryId);
@@ -454,6 +538,10 @@ export class ConversationOrchestrator {
       changed = true;
     }
 
+    if (activeBinding.pendingSeedContext !== externalRecord.pendingSeedContext) {
+      activeBinding.pendingSeedContext = externalRecord.pendingSeedContext;
+      changed = true;
+    }
     return changed;
   }
 
@@ -502,8 +590,11 @@ export class ConversationOrchestrator {
   async switchHarness(sessionId: string, options: SwitchHarnessOptions): Promise<SwitchHarnessResponseData> {
     const targetHarnessId = options.harnessId;
     const targetHarnessLabel = this.resolveHarnessLabel(targetHarnessId);
+    if (options.modelId === HARNESS_DEFAULT_MODEL_ID && this.options.getExternalHarnesses().some((harness) => harness.id === targetHarnessId && harness.supportsDefaultModel)) {
+      options = { ...options, modelId: undefined };
+    }
 
-    return this.options.sessionManager.withSessionOperation(sessionId, async () => {
+    return this.withTransition(sessionId, async () => {
       const externalSessions = this.options.externalSessions;
       const livePiSlot = this.options.sessionManager.getSession(sessionId);
       const liveExternalSlot = externalSessions?.getLive(sessionId);
@@ -519,7 +610,10 @@ export class ConversationOrchestrator {
       let currentPiModel: Model<Api> | undefined;
 
       if (savedExternalRecord || liveExternalSlot) {
-        if (liveExternalSlot?.isBusy) {
+        if (savedExternalRecord?.archived) {
+          throw new Error('session_archived');
+        }
+        if (liveExternalSlot?.isBusy || savedExternalRecord?.stagedContext?.length) {
           throw new Error('Wait for the session to become idle before switching harnesses.');
         }
         const record = savedExternalRecord;
@@ -659,6 +753,37 @@ export class ConversationOrchestrator {
           toHarnessLabel: targetHarnessLabel,
         };
 
+        const commitSwitch = async () => {
+          const newBinding: ConversationSessionBinding = {
+            id: nextSessionBindingId,
+            harnessId: targetHarnessId,
+            harnessLabel: targetHarnessLabel,
+            backendRef: newBackendRef,
+            ...(targetHarnessId !== NATIVE_HARNESS_ID && { pendingSeedContext: summary }),
+            ...(resolvedModel && { model: resolvedModel }),
+            created: now,
+            tipEntryId: switchEntryId,
+          };
+          const switchEntry: ConversationTreeEntry = {
+            id: switchEntryId,
+            parentId: record.leafId,
+            sessionId: nextSessionBindingId,
+            timestamp: now,
+            kind: 'harness_switch',
+            summary,
+            harnessSwitch,
+            ...(switchBackendEntryId && { backendEntryId: switchBackendEntryId }),
+            ...(options.compactionPrompt && { customPrompt: options.compactionPrompt }),
+          };
+
+          record.sessions.push(newBinding);
+          record.entries.push(switchEntry);
+          record.leafId = switchEntryId;
+          record.activeSessionId = nextSessionBindingId;
+          record.modified = now;
+          await this.options.conversationStore.write(record);
+        };
+
         if (targetHarnessId === NATIVE_HARNESS_ID) {
           const snapshotModels = this.options.sessionManager.getModelRuntime().getAvailableSnapshot();
           const preResolvedPiModel = options.modelId
@@ -694,8 +819,21 @@ export class ConversationOrchestrator {
             switchEntryId = compactionEntry.id;
             switchBackendEntryId = compactionEntry.id;
           }
-          // Remove local external record while keeping the external backend conversation intact for tree navigation.
-          await externalSessions?.removeLocalRecord(sessionId);
+          try {
+            if (!externalSessions) {
+              throw new Error('External harnesses are not available.');
+            }
+            if (options.modelId && (resolvedModel?.id !== options.modelId || (options.provider && options.provider !== resolvedModel.provider))) {
+              throw new Error(`Could not select Pi model: ${options.modelId}`);
+            }
+            await externalSessions.removeLocalRecord(sessionId, commitSwitch);
+          } catch (error) {
+            await this.options.sessionManager.closeSession(sessionId);
+            if (newBackendRef && (await matchesSessionFile(newBackendRef, sessionId, workspacePath))) {
+              await unlink(newBackendRef);
+            }
+            throw error;
+          }
         } else {
           if (!externalSessions) {
             throw new Error('External harnesses are not available.');
@@ -725,48 +863,23 @@ export class ConversationOrchestrator {
             turnPending: false,
           };
           await this.options.prepareExternalWorkspace?.(workspacePath);
-          const nextExternalSlot = await externalSessions.adoptSwitchedSession(nextExternalRecord, {
+          await externalSessions.adoptSwitchedSession(nextExternalRecord, {
             modelId: options.modelId,
             seedContext: summary,
             reuseExternalId: false,
+            beforeCommit: async (updated, slot) => {
+              resolvedModel = slot.sync().state.model;
+              if (resolvedModel && !harnessSwitch.toModel) {
+                harnessSwitch.toModel = resolvedModel.name || resolvedModel.id;
+              }
+              newBackendRef = updated.externalId;
+              await commitSwitch();
+            },
           });
-          resolvedModel = nextExternalSlot.sync().state.model;
-          if (resolvedModel && !harnessSwitch.toModel) {
-            harnessSwitch.toModel = resolvedModel.name || resolvedModel.id;
-          }
-          newBackendRef = externalSessions.getRecord(sessionId)?.externalId ?? '';
           if (currentHarnessId === NATIVE_HARNESS_ID && livePiSlot) {
             await this.options.sessionManager.closeSession(sessionId);
           }
         }
-
-        const newBinding: ConversationSessionBinding = {
-          id: nextSessionBindingId,
-          harnessId: targetHarnessId,
-          harnessLabel: targetHarnessLabel,
-          backendRef: newBackendRef,
-          ...(resolvedModel && { model: resolvedModel }),
-          created: now,
-          tipEntryId: switchEntryId,
-        };
-        const switchEntry: ConversationTreeEntry = {
-          id: switchEntryId,
-          parentId: record.leafId,
-          sessionId: nextSessionBindingId,
-          timestamp: now,
-          kind: 'harness_switch',
-          summary,
-          harnessSwitch,
-          ...(switchBackendEntryId && { backendEntryId: switchBackendEntryId }),
-          ...(options.compactionPrompt && { customPrompt: options.compactionPrompt }),
-        };
-
-        record.sessions.push(newBinding);
-        record.entries.push(switchEntry);
-        record.leafId = switchEntryId;
-        record.activeSessionId = nextSessionBindingId;
-        record.modified = now;
-        await this.saveConversationRecord(record);
 
         await this.options.onHarnessSwitched?.({
           sessionId,
@@ -811,8 +924,11 @@ export class ConversationOrchestrator {
         modelId,
         sessionName: name,
       });
-      if (fromHarnessId !== NATIVE_HARNESS_ID) {
+      try {
         await externalSessions?.removeLocalRecord(sessionId);
+      } catch (error) {
+        await this.options.sessionManager.closeSession(sessionId);
+        throw error;
       }
       const slot = this.options.sessionManager.getSession(sessionId);
       return mapPiModel(slot?.session.model);
@@ -822,16 +938,24 @@ export class ConversationOrchestrator {
       throw new Error('External harnesses are not available.');
     }
     await this.options.prepareExternalWorkspace?.(workspacePath);
-    if (fromHarnessId !== NATIVE_HARNESS_ID) {
-      await externalSessions.removeLocalRecord(sessionId);
-    }
-    const slot = await externalSessions.create(workspacePath, toHarnessId, {
-      id: sessionId,
-      modelId,
-    });
-    if (name) {
-      await slot.rename(name);
-    }
+    const now = new Date().toISOString();
+    const slot = await externalSessions.adoptSwitchedSession(
+      {
+        version: 1,
+        id: sessionId,
+        workspacePath,
+        harnessId: toHarnessId,
+        harnessLabel: this.resolveHarnessLabel(toHarnessId),
+        externalId: 'pending',
+        created: now,
+        modified: now,
+        name,
+        messages: [],
+        archived: false,
+        turnPending: false,
+      },
+      { modelId },
+    );
     if (fromHarnessId === NATIVE_HARNESS_ID) {
       await this.options.sessionManager.closeSession(sessionId);
     }
@@ -1025,26 +1149,23 @@ export class ConversationOrchestrator {
   }
 
   async getTree(sessionId: string): Promise<GetTreeResponseData | undefined> {
-    const record = await this.options.conversationStore.read(sessionId);
-    if (!record) {
+    if (!(await this.hasTree(sessionId))) {
       return undefined;
     }
-    if (this.syncActiveSessionIntoRecord(record)) {
-      await this.saveConversationRecord(record);
-    }
-    return {
-      tree: buildConversationTree(record),
-      currentLeafId: record.leafId,
-    };
+    return this.options.sessionManager.withSessionOperation(sessionId, async () => {
+      const record = await this.options.conversationStore.read(sessionId);
+      if (!record) {
+        return undefined;
+      }
+      if (this.syncActiveSessionIntoRecord(record)) {
+        await this.options.conversationStore.write(record);
+      }
+      return { tree: buildConversationTree(record), currentLeafId: record.leafId };
+    });
   }
 
   async navigateTree(sessionId: string, targetEntryId: string, options: NavigateTreeOptions = {}): Promise<{ cancelled: boolean; editorText?: string } | undefined> {
-    const existingRecord = await this.options.conversationStore.read(sessionId);
-    if (!existingRecord) {
-      return undefined;
-    }
-
-    return this.options.sessionManager.withSessionOperation(sessionId, async () => {
+    return this.withTransition(sessionId, async () => {
       const record = await this.options.conversationStore.read(sessionId);
       if (!record) {
         return undefined;
@@ -1068,7 +1189,7 @@ export class ConversationOrchestrator {
         assertPiSlotIdle(livePiSlot, 'navigating the tree');
       }
       const liveExternalSlot = this.options.externalSessions?.getLive(sessionId);
-      if (liveExternalSlot?.isBusy) {
+      if (liveExternalSlot?.isBusy || this.options.externalSessions?.getRecord(sessionId)?.stagedContext?.length) {
         throw new Error('Wait for the session to become idle before navigating the tree.');
       }
 
@@ -1082,46 +1203,54 @@ export class ConversationOrchestrator {
             record.leafId = targetEntry.id;
             record.activeSessionId = targetBinding.id;
             record.modified = now;
-            await this.saveConversationRecord(record);
+            await this.options.conversationStore.write(record);
             await this.options.sessionManager.applySessionReset(livePiSlot);
           }
           return result;
         }
 
-        if (!targetBinding.backendRef || !existsSync(targetBinding.backendRef)) {
+        if (!targetBinding.backendRef || !(await matchesSessionFile(targetBinding.backendRef, sessionId, record.workspacePath))) {
           throw new Error('The target Pi session file is no longer available on disk.');
         }
-
-        if (fromHarnessId !== NATIVE_HARNESS_ID) {
-          await this.options.externalSessions?.removeLocalRecord(sessionId);
-        } else if (livePiSlot) {
+        await this.options.preparePiWorkspace?.(record.workspacePath);
+        const previousFile = livePiSlot?.session.sessionFile;
+        if (livePiSlot) {
           await this.options.sessionManager.closeSession(sessionId);
         }
-
-        await this.options.preparePiWorkspace?.(record.workspacePath);
-        await this.options.sessionManager.openSession(record.workspacePath, targetBinding.backendRef);
-        const reopenedPiSlot = this.options.sessionManager.getSession(sessionId);
-        if (!reopenedPiSlot) {
-          throw new Error(`Could not reopen Pi session for ${sessionId}`);
-        }
-        const navResult =
-          targetEntry.backendEntryId && reopenedPiSlot.session.sessionManager.getLeafId() !== targetEntry.backendEntryId
-            ? await reopenedPiSlot.session.navigateTree(targetEntry.backendEntryId, options)
-            : { cancelled: false };
-        if (!navResult.cancelled) {
+        let committed = false;
+        try {
+          await this.options.sessionManager.openSession(record.workspacePath, targetBinding.backendRef);
+          const reopened = this.options.sessionManager.getSession(sessionId);
+          if (!reopened) {
+            throw new Error(`Could not reopen Pi session for ${sessionId}`);
+          }
+          const result =
+            targetEntry.backendEntryId && reopened.session.sessionManager.getLeafId() !== targetEntry.backendEntryId
+              ? await reopened.session.navigateTree(targetEntry.backendEntryId, options)
+              : { cancelled: false };
+          if (result.cancelled) {
+            return result;
+          }
           record.leafId = targetEntry.id;
           record.activeSessionId = targetBinding.id;
           record.modified = now;
-          await this.saveConversationRecord(record);
-          await this.options.onHarnessSwitched?.({
-            sessionId,
-            fromHarnessId,
-            toHarnessId: NATIVE_HARNESS_ID,
-            workspacePath: record.workspacePath,
-            compacted: false,
-          });
+          if (fromHarnessId !== NATIVE_HARNESS_ID && this.options.externalSessions) {
+            await this.options.externalSessions.removeLocalRecord(sessionId, () => this.options.conversationStore.write(record));
+          } else {
+            await this.options.conversationStore.write(record);
+          }
+          committed = true;
+          await this.options.onHarnessSwitched?.({ sessionId, fromHarnessId, toHarnessId: NATIVE_HARNESS_ID, workspacePath: record.workspacePath, compacted: false });
+          return result;
+        } finally {
+          if (!committed) {
+            await this.options.sessionManager.closeSession(sessionId);
+            if (previousFile) {
+              await this.options.sessionManager.openSession(record.workspacePath, previousFile);
+              await this.options.onHarnessSwitched?.({ sessionId, fromHarnessId, toHarnessId: NATIVE_HARNESS_ID, workspacePath: record.workspacePath, compacted: false });
+            }
+          }
         }
-        return navResult;
       }
 
       // Target entry belongs to an external harness session.
@@ -1132,70 +1261,49 @@ export class ConversationOrchestrator {
 
       const branchEntries = getBranchEntries(record, targetEntry.id);
       const branchMessages = getBranchMessages(record, targetEntry.id);
-      const branchForkCursors = collectForkCursors(branchEntries);
-
-      // Case 2: Target is the exact tip of that external Session -> reopen its exact externalId.
-      if (targetEntry.id === targetBinding.tipEntryId && targetBinding.backendRef) {
-        const nextExternalRecord = makeExternalRecordFromConversation(record, targetBinding, targetBinding.backendRef, branchMessages, branchForkCursors, now);
+      const branchForkCursors = collectForkCursors(branchEntries.filter((entry) => entry.sessionId === targetBinding.id));
+      const adopt = async (binding: ConversationSessionBinding, checkpoint?: ConversationTreeEntry) => {
+        const summary = checkpoint?.summary;
+        const next = makeExternalRecordFromConversation(record, binding, binding.backendRef, branchMessages, checkpoint ? undefined : branchForkCursors, now);
         await this.options.prepareExternalWorkspace?.(record.workspacePath);
-        await externalSessions.adoptSwitchedSession(nextExternalRecord, { reuseExternalId: true });
-        if (fromHarnessId === NATIVE_HARNESS_ID && livePiSlot) {
+        await externalSessions.adoptSwitchedSession(next, {
+          modelId: binding.model?.id,
+          seedContext: summary,
+          reuseExternalId: !checkpoint,
+          beforeCommit: async (updated, slot) => {
+            binding.backendRef = updated.externalId;
+            binding.pendingSeedContext = updated.pendingSeedContext;
+            binding.model = slot.sync().state.model ?? binding.model;
+            if (binding !== targetBinding) {
+              record.sessions.push(binding);
+            }
+            if (checkpoint) {
+              record.entries.push(checkpoint);
+            }
+            record.leafId = checkpoint?.id ?? targetEntry.id;
+            record.activeSessionId = binding.id;
+            record.modified = now;
+            await this.options.conversationStore.write(record);
+          },
+        });
+        if (livePiSlot) {
           await this.options.sessionManager.closeSession(sessionId);
         }
-        record.leafId = targetEntry.id;
-        record.activeSessionId = targetBinding.id;
-        record.modified = now;
-        await this.saveConversationRecord(record);
-        await this.options.onHarnessSwitched?.({
-          sessionId,
-          fromHarnessId,
-          toHarnessId: targetBinding.harnessId,
-          workspacePath: record.workspacePath,
-          compacted: false,
-        });
+        await this.options.onHarnessSwitched?.({ sessionId, fromHarnessId, toHarnessId: binding.harnessId, workspacePath: record.workspacePath, compacted: !!checkpoint, summary });
         return { cancelled: false };
+      };
+      if (targetEntry.id === targetBinding.tipEntryId && targetBinding.backendRef) {
+        return adopt(targetBinding);
       }
 
-      // Case 3: Interior node on a linear external Session with a recorded forkCursor -> forkConversation(cursor).
+      const freshBindingId = `session-${record.sessions.length + 1}`;
       if (targetEntry.forkCursor && targetBinding.backendRef) {
-        try {
-          const forkedExternalId = await externalSessions.forkExternalBackend(
-            sessionId,
-            targetBinding.harnessId,
-            record.workspacePath,
-            targetBinding.backendRef,
-            targetEntry.forkCursor,
-          );
-          const forkedBinding: ConversationSessionBinding = {
-            id: `session-${record.sessions.length + 1}`,
-            harnessId: targetBinding.harnessId,
-            harnessLabel: targetBinding.harnessLabel,
-            backendRef: forkedExternalId,
-            ...(targetBinding.model && { model: targetBinding.model }),
-            created: now,
-            tipEntryId: targetEntry.id,
-          };
-          const nextExternalRecord = makeExternalRecordFromConversation(record, forkedBinding, forkedExternalId, branchMessages, branchForkCursors, now);
-          await this.options.prepareExternalWorkspace?.(record.workspacePath);
-          await externalSessions.adoptSwitchedSession(nextExternalRecord, { reuseExternalId: true });
-          if (fromHarnessId === NATIVE_HARNESS_ID && livePiSlot) {
-            await this.options.sessionManager.closeSession(sessionId);
-          }
-          record.sessions.push(forkedBinding);
-          record.leafId = targetEntry.id;
-          record.activeSessionId = forkedBinding.id;
-          record.modified = now;
-          await this.saveConversationRecord(record);
-          await this.options.onHarnessSwitched?.({
-            sessionId,
-            fromHarnessId,
-            toHarnessId: forkedBinding.harnessId,
-            workspacePath: record.workspacePath,
-            compacted: false,
-          });
-          return { cancelled: false };
-        } catch {
-          // Fall through to compaction-seeded fresh session when forkCursor is unsupported or unavailable.
+        // A missing cursor can fall back to a checkpoint. A failed adoption must not start another session.
+        const forked = await externalSessions
+          .forkExternalBackend(sessionId, targetBinding.harnessId, record.workspacePath, targetBinding.backendRef, targetEntry.forkCursor)
+          .catch(() => undefined);
+        if (forked) {
+          return adopt({ ...targetBinding, id: freshBindingId, backendRef: forked, created: now, tipEntryId: targetEntry.id, pendingSeedContext: undefined });
         }
       }
 
@@ -1222,35 +1330,16 @@ export class ConversationOrchestrator {
           content: [{ type: 'text', text: summary }],
           harnessSwitch,
         };
-        const freshBindingId = `session-${record.sessions.length + 1}`;
-        const nextExternalRecord = makeExternalRecordFromConversation(
-          record,
-          { ...targetBinding, id: freshBindingId },
-          'pending',
-          [...branchMessages, compactionMessage],
-          undefined,
-          now,
-        );
-        await this.options.prepareExternalWorkspace?.(record.workspacePath);
-        const nextSlot = await externalSessions.adoptSwitchedSession(nextExternalRecord, {
-          modelId: targetBinding.model?.id,
-          seedContext: summary,
-          reuseExternalId: false,
-        });
-        if (fromHarnessId === NATIVE_HARNESS_ID && livePiSlot) {
-          await this.options.sessionManager.closeSession(sessionId);
-        }
-        const resolvedModel = nextSlot.sync().state.model;
-        const freshBinding: ConversationSessionBinding = {
+        branchMessages.push(compactionMessage);
+        const binding: ConversationSessionBinding = {
+          ...targetBinding,
           id: freshBindingId,
-          harnessId: targetBinding.harnessId,
-          harnessLabel: targetBinding.harnessLabel,
-          backendRef: externalSessions.getRecord(sessionId)?.externalId ?? '',
-          ...(resolvedModel && { model: resolvedModel }),
+          backendRef: 'pending',
+          pendingSeedContext: summary,
           created: now,
           tipEntryId: compactionEntryId,
         };
-        const compactionEntry: ConversationTreeEntry = {
+        await adopt(binding, {
           id: compactionEntryId,
           parentId: targetEntry.id,
           sessionId: freshBindingId,
@@ -1258,20 +1347,6 @@ export class ConversationOrchestrator {
           kind: 'compaction',
           summary,
           harnessSwitch,
-        };
-        record.sessions.push(freshBinding);
-        record.entries.push(compactionEntry);
-        record.leafId = compactionEntryId;
-        record.activeSessionId = freshBindingId;
-        record.modified = now;
-        await this.saveConversationRecord(record);
-        await this.options.onHarnessSwitched?.({
-          sessionId,
-          fromHarnessId,
-          toHarnessId: freshBinding.harnessId,
-          workspacePath: record.workspacePath,
-          compacted: true,
-          summary,
         });
         return { cancelled: false };
       } catch (error) {
@@ -1325,6 +1400,7 @@ function makeExternalRecordFromConversation(
     ...(record.harnessTitle !== undefined && { harnessTitle: record.harnessTitle }),
     ...(record.tokenUsage && { tokenUsage: record.tokenUsage }),
     ...(record.lifetimeCostUsd !== undefined && { lifetimeCostUsd: record.lifetimeCostUsd }),
+    ...(binding.pendingSeedContext && { pendingSeedContext: binding.pendingSeedContext }),
     ...(binding.model ? { preferences: { modelId: binding.model.id } } : record.preferences ? { preferences: record.preferences } : {}),
     archived: false,
     created: record.created,

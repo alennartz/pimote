@@ -7,6 +7,8 @@ Open **Settings** and choose a page. On a phone, use Back or tap **‹ Settings*
 - **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.
 - **Browser diagnostics** shows the last error the web app caught while loading or rendering a page. If you see **500 Internal Error**, go Back, then open this page to copy the error report. Reports stay in this browser unless you share them. Review the details before sharing, or choose **Clear report** to remove it.
 
+For a newly installed [Claude Agent](claude.md) or [Antigravity](antigravity.md) adapter, choose **Harness default** under its name and save. Start a session, then reopen Settings to see the models it reported. Keep **Harness default** to let the harness choose the model and effort for each new conversation.
+
 Choose a model or type an ID if it isn’t listed. The reset arrow removes an explicit value so the default applies again. **Edit advanced settings in JSON** opens the original files for values such as per-model overrides or packages with resource filters. The form and JSON editors share the same drafts.
 
 **Save** writes the edited files on the current page. If one write fails, correct the error and save again. Files already saved aren’t rewritten. **Revert** restores the last saved versions on that page. Other pages keep their drafts, marked with a dot.

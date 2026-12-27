@@ -231,9 +231,9 @@ async function startExternalHistoryServer(workspacePath: string, harness: Extern
   await metadata.initialize();
   server = await createServer(
     { roots: [workspacePath], managerRoot: workspacePath, defaultModel: { harnessId: harness.id, modelId: 'test-model' }, idleTimeout: 60_000, bufferSize: 20, port: 0 },
-    { getAllSessions: () => [], getSession: () => undefined } as never,
+    { getAllSessions: () => [], getSession: () => undefined, withSessionOperation: <T>(_id: string, run: () => Promise<T>) => run() } as never,
     sessionRecords as never,
-    {} as never,
+    { notify: async () => {} } as never,
     metadata,
     undefined,
     {} as never,

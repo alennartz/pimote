@@ -689,7 +689,6 @@ export async function createServer(
             slot.declareDone(landed, assessment);
           }),
         getTask: (cwd) => globalSettings.taskWorkspaces?.getByPath(cwd),
-        doneCriteria: () => globalSettings.configRuntime?.snapshot().sessionDoneCriteria ?? config.sessionDoneCriteria,
         delivery: reportStore && {
           downloads: fileDownloads,
           registry: staticHostRegistry,
@@ -710,7 +709,7 @@ export async function createServer(
           rotation: globalSettings.rotation,
           rotationFacts: globalSettings.rotationFacts,
           onArchiveAfterReply: globalSettings.onArchiveAfterReply,
-          registerMcp: (scope) => mcp.register(scope),
+          registerMcp: (scope, context) => mcp.register(scope, context),
           modelCatalog: globalSettings.harnessModelCatalog,
           onModelsCatalogChanged: globalSettings.onModelsCatalogChanged,
           distillCompaction: ({ messages, customInstructions, signal }) =>

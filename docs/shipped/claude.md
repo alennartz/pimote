@@ -1,6 +1,6 @@
 # Claude Agent in Pimote
 
-In [Settings](settings.md), choose a Claude model and effort under **Default model**, then choose **New session** in a trusted workspace. You can switch to or from Claude mid-conversation from the **Model** picker; Pimote compacts context into a fresh session on the target harness while keeping earlier branches intact.
+In [Settings](settings.md), set **Default model** to **Claude Agent · Harness default**, save, then choose **New session** in a trusted workspace. Once Claude opens, you can pick a specific model and effort from the choices it reports. You can switch to or from Claude mid-conversation from the **Model** picker; Pimote compacts context into a fresh session on the target harness while keeping earlier branches intact.
 
 By default, Claude Agent uses Claude Code as configured for the OS account running Pimote, not the person using the browser. That account’s authentication determines access, usage limits and billing. Pimote doesn’t sign you in to Claude Code. Pi’s `/login` doesn’t apply. Never paste credentials into chat or Settings.
 

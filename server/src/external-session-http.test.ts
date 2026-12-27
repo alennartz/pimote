@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { ExternalHarness, ExternalMcpServer } from '@pimote/sdk/pimote';
 import { expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import type { PimoteCommand, PimoteEvent } from '../../shared/dist/index.js';
+import type { PimoteCommand, PimoteEvent, TaskWorkspace } from '../../shared/dist/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { FileStaticHostStore, InMemoryStaticHostRegistry } from './static-host/index.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
@@ -133,6 +133,15 @@ it('keeps both harnesses in the workspace count across sidebar updates and clear
   }
 });
 
+function fixtureManager(delivery?: SessionDelivery) {
+  return {
+    getAllSessions: () => [],
+    getSession: () => undefined,
+    withSessionOperation: <T>(_id: string, fn: () => Promise<T>) => fn(),
+    delivery,
+  };
+}
+
 function fixtureServer(workspacePath: string, harness: ExternalHarness, delivery?: SessionDelivery) {
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   return createServer(
@@ -144,7 +153,7 @@ function fixtureServer(workspacePath: string, harness: ExternalHarness, delivery
       bufferSize: 20,
       port: 0,
     },
-    { getAllSessions: () => [], delivery } as any,
+    fixtureManager(delivery) as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
     { getArchivedLookup: () => new Map() } as any,
@@ -167,9 +176,7 @@ it('delivers a scoped agent message after the active external turn without imper
   let target: string;
   const delivery: SessionDelivery = new SessionDelivery(
     serverId(PIMOTE_STATE_DIR),
-    () => {
-      throw new Error('Unexpected Pi lookup');
-    },
+    () => fixtureManager() as any,
     undefined,
     undefined,
     () => server.externalSessionManagement,
@@ -407,7 +414,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
         bufferSize: 20,
         port: 0,
       },
-      { getAllSessions: () => [] } as any,
+      fixtureManager() as any,
       { listSessionRecords: async () => [] } as any,
       {} as any,
       { getArchivedLookup: () => new Map() } as any,
@@ -540,7 +547,7 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
         bufferSize: 20,
         port: 0,
       },
-      { getAllSessions: () => [] } as any,
+      fixtureManager() as any,
       { listSessionRecords: async () => [] } as any,
       { notify: async () => {} } as any,
       { getArchivedLookup: () => new Map() } as any,
@@ -618,41 +625,47 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
   const managerRoot = await mkdtemp(join(await realpath(tmpdir()), 'pimote-ext-manager-'));
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   const asked: Array<string> = [];
+  const task: TaskWorkspace = {
+    id: 'migration',
+    name: 'Migration',
+    path: workspacePath,
+    primary: workspacePath,
+    state: 'active',
+    createdAt: 1,
+    checkouts: [],
+    goal: 'Plan the migration',
+    goalUpdatedAt: 2,
+  };
   const { RotationFacts } = await import('./rotation-facts.js');
   const rotationFacts = new RotationFacts(join(workspacePath, 'facts.json'), () => {});
   const localId = serverId(PIMOTE_STATE_DIR);
   const delivery = new SessionDelivery(
     localId,
-    () => ({ getSession: () => undefined, withSessionOperation: <T>(_id: string, fn: () => Promise<T>) => fn() }) as any,
+    () => fixtureManager() as any,
     undefined,
     async (message) => {
       asked.push(message);
       return 'manager-1';
     },
   );
-  const manager = {
-    delivery,
-    getAllSessions: () => [],
-    getSession: () => undefined,
-    getLastKnownGitBranch: () => null,
-  };
-  let mcpServer: ExternalMcpServer | undefined;
+  const manager = { ...fixtureManager(delivery), getLastKnownGitBranch: () => null };
+  let doneDescription: string | undefined;
   const harness: ExternalHarness = {
     id: 'fixture',
     label: 'Fixture',
     async open(options) {
-      mcpServer = options.mcpServers[0];
+      expect(options.instructions).toContain('Plan the migration');
       return {
         externalId: 'parity-ext',
         acceptsPromptContext: true,
         async prompt() {
-          const client = new Client({ name: 'test', version: '1.0.0' });
-          const headers = Object.fromEntries(mcpServer!.headers.map(({ name, value }) => [name, value]));
-          await client.connect(new StreamableHTTPClientTransport(new URL(mcpServer!.url), { requestInit: { headers } }));
+          const client = await connectMcp(options.mcpServers[0]);
           try {
             const askRes = await client.callTool({ name: 'pimote_ask_manager', arguments: { message: 'Need triage' } });
             expect(askRes.isError).not.toBe(true);
-            const doneRes = await client.callTool({ name: 'pimote_session_done', arguments: {} });
+            const { tools } = await client.listTools();
+            doneDescription = tools.find((tool) => tool.name === 'pimote_session_done')?.description;
+            const doneRes = await client.callTool({ name: 'pimote_session_done', arguments: { taskGoalComplete: true } });
             expect(doneRes.isError).not.toBe(true);
           } finally {
             await client.close();
@@ -677,7 +690,18 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
     undefined,
     { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
     undefined,
-    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(workspacePath, 'state'), rotationFacts },
+    {
+      getExternalHarnesses: () => [harness],
+      externalSessionsDirectory: join(workspacePath, 'state'),
+      rotationFacts,
+      taskWorkspaces: {
+        getByPath: (path) => (path === workspacePath ? task : undefined),
+        paths: () => [workspacePath],
+        beginOpen: () => () => {},
+        verify: async () => {},
+        request: vi.fn(),
+      },
+    },
   );
   let aliceSocket: WebSocket | undefined;
   let bobSocket: WebSocket | undefined;
@@ -702,16 +726,20 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
     const browsers = await alice.send({ type: 'get_session_browsers', sessionId });
     expect(browsers).toMatchObject({ success: true, data: { names: expect.any(Array), key: expect.any(String) } });
 
+    task.goal = 'Ship the migration';
+    task.goalUpdatedAt = 3;
     expect(await alice.send({ type: 'prompt', sessionId, message: 'Run MCP tools' })).toMatchObject({ success: true });
     await alice.frame('agent_settled');
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('Need triage');
+    expect(doneDescription).toContain('Plan the migration');
     const localSession = sessionId.includes('~') ? sessionId.split('~')[1] : sessionId;
-    expect(rotationFacts.get(localSession)?.phase).toBe('done');
+    expect(rotationFacts.get(localSession)).toMatchObject({ phase: 'done', taskGoalComplete: true, assessedGoalVersion: 2 });
   } finally {
     aliceSocket?.terminate();
     bobSocket?.terminate();
     await server.close();
+    await rotationFacts.flush();
     await rm(workspacePath, { recursive: true, force: true });
     await rm(managerRoot, { recursive: true, force: true });
   }

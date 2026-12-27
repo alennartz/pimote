@@ -16,6 +16,7 @@ export interface ConversationSessionBinding {
   thinkingLevel?: string;
   created: string;
   tipEntryId?: string;
+  pendingSeedContext?: string;
 }
 
 export interface ConversationTreeEntry {
@@ -463,6 +464,44 @@ function serializeConversationRecord(record: ConversationRecord): string {
 export class ConversationStore {
   constructor(private readonly directory: string) {}
 
+  // A promoted conversation may have several Pi files with the same public ID.
+  // Only the active binding belongs in the catalog, regardless of file mtime.
+  private readonly bindings = new Map<string, string | null | undefined>();
+  private loading?: Promise<void>;
+
+  initialize(): Promise<void> {
+    this.loading ??= this.listIds().then((ids) => {
+      for (const id of ids) {
+        this.bindings.set(id, undefined);
+      }
+    });
+    return this.loading;
+  }
+
+  has(id: string): boolean {
+    return this.bindings.has(id);
+  }
+
+  private activePiFile(record: ConversationRecord): string | null {
+    const active = record.sessions.find(({ id }) => id === record.activeSessionId);
+    return active?.harnessId === NATIVE_HARNESS_ID ? active.backendRef : null;
+  }
+
+  async isActivePiFile(id: string, path: string): Promise<boolean> {
+    await this.initialize();
+    const index = this.bindings;
+    if (!index.has(id)) {
+      return true;
+    }
+    if (index.get(id) === undefined) {
+      const record = await this.read(id);
+      if (index.has(id) && index.get(id) === undefined) {
+        index.set(id, record ? this.activePiFile(record) : null);
+      }
+    }
+    return !index.has(id) || index.get(id) === path;
+  }
+
   pathFor(id: string): string {
     return join(this.directory, `${assertSafeConversationId(id)}.jsonl`);
   }
@@ -473,6 +512,9 @@ export class ConversationStore {
     }
     try {
       await access(this.pathFor(id));
+      if (!this.bindings.has(id)) {
+        this.bindings.set(id, undefined);
+      }
       return true;
     } catch {
       return false;
@@ -497,6 +539,7 @@ export class ConversationStore {
   }
 
   async write(record: ConversationRecord): Promise<void> {
+    await this.initialize();
     const filePath = this.pathFor(record.id);
     await mkdir(this.directory, { recursive: true });
     const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
@@ -504,6 +547,7 @@ export class ConversationStore {
     try {
       await writeFile(tmpPath, serialized, 'utf8');
       await rename(tmpPath, filePath);
+      this.bindings.set(record.id, this.activePiFile(record));
     } catch (error) {
       await unlink(tmpPath).catch(() => undefined);
       throw error;
@@ -550,14 +594,15 @@ export class ConversationStore {
     if (!isSafeConversationId(id)) {
       return;
     }
+    await this.initialize();
     try {
       await unlink(this.pathFor(id));
     } catch (error) {
-      if (isErrnoException(error) && error.code === 'ENOENT') {
-        return;
+      if (!isErrnoException(error) || error.code !== 'ENOENT') {
+        throw error;
       }
-      throw error;
     }
+    this.bindings.delete(id);
   }
 
   async listIds(): Promise<Array<string>> {
@@ -597,7 +642,9 @@ export class ConversationStore {
 
   private async appendLine(id: string, line: ConversationJsonlLine): Promise<void> {
     const filePath = this.pathFor(id);
+    await this.initialize();
     await appendFile(filePath, `${JSON.stringify(line)}\n`, 'utf8');
+    this.bindings.set(id, undefined);
   }
 }
 
@@ -817,6 +864,7 @@ export function fromExternalSessionRecord(legacy: ExternalSessionRecord): Conver
     harnessId: legacy.harnessId,
     harnessLabel: legacy.harnessLabel,
     backendRef: legacy.externalId,
+    ...(legacy.pendingSeedContext && { pendingSeedContext: legacy.pendingSeedContext }),
     created: legacy.created,
   };
   if (parentId !== null) {

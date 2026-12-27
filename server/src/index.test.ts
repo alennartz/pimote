@@ -14,6 +14,7 @@ import type * as ServerModule from './server.js';
 import { agentSessionId } from './agents/id.js';
 import type * as SessionManagerModule from './session-manager.js';
 import type { PimoteResponse, PimoteCommand } from '../../shared/dist/index.js';
+import { HARNESS_DEFAULT_MODEL_ID } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
 import { serverId } from './federation/config.js';
 import { ExternalSessions } from './external-sessions.js';
@@ -58,7 +59,7 @@ const mocks = vi.hoisted(() => {
   const sessionManager = {
     startIdleCheck: vi.fn(),
     dispose: vi.fn(async () => undefined),
-    getModelRuntime: vi.fn(() => ({})),
+    getModelRuntime: vi.fn(() => ({ getAvailableSnapshot: () => [{ provider: 'local', id: 'm1', name: 'Model One' }] })),
     getAllSessions: vi.fn(() => []),
     getSession: vi.fn(() => undefined),
     getAgent: vi.fn(),
@@ -239,6 +240,8 @@ function resetMocks(): void {
   vi.spyOn(FileAppGatewayStore.prototype, 'read').mockResolvedValue([]);
   vi.spyOn(FileAppGatewayStore.prototype, 'write').mockResolvedValue(undefined);
   mocks.config.updateCheck = undefined;
+  mocks.extensionDirectory = join(testStateDir, 'empty-extensions');
+  mocks.sessionManager.getModelRuntime.mockReset();
   mocks.sessionRecords.listSessionRecords.mockReset().mockResolvedValue([{ id: 'session-1' }]);
   mocks.sessionRecords.resolveSessionPath.mockReset().mockResolvedValue(undefined);
   mocks.scanWorkspaceModel.mockReset().mockImplementation(async () => ({
@@ -335,19 +338,19 @@ describe('main — file download bootstrap wiring', () => {
   });
 
   it('offers only cached model choices in global settings without opening a session', async () => {
-    await main();
-    const manifest = mocks.createServer.mock.calls[0][12]!.manifest!;
     const choice = { provider: 'local', id: 'm1', name: 'Model One' };
     const getAvailableSnapshot = vi.fn(() => [{ ...choice, headers: { Authorization: 'private' } }]);
     mocks.sessionManager.getModelRuntime.mockReturnValueOnce({ getAvailableSnapshot });
+    await main();
+    const manifest = mocks.createServer.mock.calls[0][12]!.manifest!;
     const settings = await manifest();
-    expect(settings.models).toEqual([choice]);
+    expect(settings.models).toEqual([{ ...choice, harnessId: 'pi', harnessLabel: 'Pi' }]);
+    expect(settings.harnesses?.[0].models).toEqual([{ ...choice, availableThinkingLevels: ['off'] }]);
 
     getAvailableSnapshot.mockImplementationOnce(() => {
       throw new Error('snapshot unavailable');
     });
-    mocks.sessionManager.getModelRuntime.mockReturnValueOnce({ getAvailableSnapshot });
-    expect(await manifest()).toEqual({ files: settings.files, models: [] });
+    expect(await manifest()).toMatchObject({ files: settings.files, models: [], harnesses: [{ id: 'pi', models: [] }] });
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
   });
 
@@ -1013,9 +1016,15 @@ describe('main — manager toolset port wiring', () => {
     await expect(ask.execute('blank', { message: '  ' }, undefined, undefined, ctx)).rejects.toThrow(/blank/);
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
 
-    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, ctx);
-    expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
-    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
+    const sessionManager = { getSessionId: () => 'origin-1', getSessionName: () => 'Release planning' };
+    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, { sessionManager });
+    expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot, undefined, {
+      harnessId: 'pi',
+      provider: 'local',
+      modelId: 'm1',
+      thinkingLevel: 'off',
+    });
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
     expect(result.structuredContent).toEqual({ sessionId: publicId('manager-1'), url: `/sessions/${publicId('manager-1')}` });
     expect(result.details).toEqual({ sessionId: publicId('manager-1') });
   });
@@ -1090,8 +1099,8 @@ describe('main — manager toolset port wiring', () => {
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_start_session').execute('call-1', { workspacePath, firstMessage: 'Hello' }, undefined, undefined, {});
 
-    expect(submit).toHaveBeenCalledWith('Hello');
-    expect(result.structuredContent).toEqual({ sessionId: publicId(sessionId), workspacePath, firstMessageSent: true });
+    expect(mocks.sessionManager.openSession).toHaveBeenCalledWith('/workspace/personas/ada', undefined, expect.objectContaining({ harnessId: 'pi', modelId: 'm1' }));
+    expect(result.structuredContent).toEqual({ sessionId: publicId('sess-10'), workspacePath: '/workspace/personas/ada', firstMessageSent: false });
   });
 
   it('wires archiveSessions for an open session: canonical archive on the slot file, slot evicted, clients notified', async () => {
@@ -1541,7 +1550,19 @@ describe('main — manager toolset port wiring', () => {
     expect(broadcast).not.toHaveBeenCalled();
   });
 
+  async function installFixtureHarness() {
+    mocks.extensionDirectory = await mkdtemp(join(testStateDir, 'extensions-'));
+    await writeFile(
+      join(mocks.extensionDirectory, 'fixture.mjs'),
+      `export default ({ sessions }) => sessions.registerHarness({
+        id: 'fixture', label: 'Fixture', supportsDefaultModel: true,
+        async open() { throw new Error('Only the external session service opens conversations'); },
+      });`,
+    );
+  }
+
   it('routes manager actions on external conversations through the external session service', async () => {
+    await installFixtureHarness();
     const sessionId = 'external-fixture';
     const workspacePath = alphaWorkspace.path;
     mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
@@ -1563,7 +1584,7 @@ describe('main — manager toolset port wiring', () => {
           archived: false,
         },
       ],
-      openSession: async () => sessionId,
+      openSession: vi.fn(async () => sessionId),
       archiveSession: async () => ({ sessionId, outcome: 'archived' }),
       resumeSession: async () => ({ sessionId, workspacePath, outcome: 'resumed' }),
       unarchiveSession: async () => ({ sessionId, workspacePath, changed: true }),
@@ -1575,6 +1596,11 @@ describe('main — manager toolset port wiring', () => {
     const id = publicId(sessionId);
     expect(found.structuredContent).toMatchObject({ sessions: [expect.objectContaining({ id, harnessId: 'fixture' })] });
     expect((await call('pimote_start_session', { workspacePath, harnessId: 'fixture' })).structuredContent).toMatchObject({ sessionId: id });
+    expect(external.openSession).toHaveBeenCalledWith(workspacePath, undefined, 'fixture', undefined, {
+      harnessId: 'fixture',
+      provider: 'fixture',
+      modelId: HARNESS_DEFAULT_MODEL_ID,
+    });
     expect((await call('pimote_archive_sessions', { sessionIds: [id] })).structuredContent).toMatchObject({ results: [{ sessionId: id, outcome: 'archived' }] });
     expect((await call('pimote_unarchive_session', { sessionId: id })).structuredContent).toMatchObject({ sessionId: id, changed: true });
     expect((await call('pimote_resume_session', { sessionId: id })).structuredContent).toMatchObject({ sessionId: id, outcome: 'resumed' });
@@ -1583,6 +1609,8 @@ describe('main — manager toolset port wiring', () => {
   });
 
   it('schedules a fresh external conversation and reopens the draft on the same harness when the source is archived', async ({ onTestFinished }) => {
+    await installFixtureHarness();
+    mocks.loadConfig.mockResolvedValueOnce({ ...mocks.config, defaultModel: { harnessId: 'fixture', modelId: HARNESS_DEFAULT_MODEL_ID } });
     const directory = await mkdtemp(join(testStateDir, 'follow-up-'));
     const { UserProfiles } = await vi.importActual<typeof UserProfilesModule>('./user-profiles.js');
     const profiles = new UserProfiles(join(testStateDir, 'follow-up-profiles.json'));
@@ -1596,6 +1624,7 @@ describe('main — manager toolset port wiring', () => {
         {
           id: 'fixture',
           label: 'Fixture',
+          supportsDefaultModel: true,
           open: async ({ externalId = randomUUID() }) => ({
             externalId,
             async prompt(text) {

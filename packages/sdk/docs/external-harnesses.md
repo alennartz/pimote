@@ -34,7 +34,9 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 `options.modelId` and `options.thinkingLevel` carry Pimote’s model and effort selection. Apply the model first, then the effort, before accepting the first prompt. Report unsupported selections rather than silently substituting a different model.
 
-`options.seedContext` supplies an optional plain-text context checkpoint when seeding a fresh conversation (for example after handing off from another harness). Prepend it to the first `session.prompt` call wrapped in `<prior_conversation_checkpoint>` tags and clear it once dispatched so it ages out of context naturally rather than staying pinned in the system prompt.
+Set `harness.supportsDefaultModel` if a new conversation can start without a model selection. Pimote can then offer the harness default before discovering specific models.
+
+After a handoff or fresh-session compaction, Pimote includes the prior conversation checkpoint in the first `session.prompt` text.
 
 ## Report supported controls
 

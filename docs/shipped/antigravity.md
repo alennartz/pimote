@@ -10,7 +10,7 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 
 ## Start and reopen a conversation
 
-1. With an Antigravity model set as your default, choose **New session** in a disposable code folder.
+1. Set **Default model** to **Antigravity · Harness default** in Settings, save, then choose **New session** in a disposable code folder. Pimote adds the models Antigravity reports to the picker.
 2. Ask `Read the Pimote workspaces guide. What is a scan root?` Check that Antigravity reads the shipped doc and answers.
 3. Give Antigravity a phrase to remember. Leave the page, reopen the same session from the folder, and ask for the phrase without sending it again. To test a cold reopen, restart Pimote before reopening the record.
 
@@ -22,7 +22,7 @@ Type `/` to find Pimote’s `/compact [focus]`, `/handoff [prompt]`, and `/new` 
 
 Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to complete a path. Antigravity reads the selected file through its own file tool.
 
-Use **Fork from this message** on any assistant reply while idle to branch from that point in the conversation. The original stays open.
+If Antigravity offers **Fork from this message**, use it on the last assistant reply while idle. It copies the whole conversation and leaves the original open. You can’t fork from earlier replies.
 
 During a turn, Antigravity can use `pimote_send_message` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
 

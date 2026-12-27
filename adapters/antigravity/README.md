@@ -23,6 +23,8 @@ The adapter always passes `--dangerously-skip-permissions` to `agy` and auto-app
 
 Restart Pimote after configuration changes. Select **Antigravity** when you create a folder conversation. The harness runs with the service account's local permissions. ACP is not a sandbox.
 
+When `agy` advertises ACP fork support, you can fork the whole idle conversation from the last assistant reply. Forking from an earlier reply is not supported.
+
 To supply configuration in a trusted extension module instead of service environment variables, use the packaged factory:
 
 ```js

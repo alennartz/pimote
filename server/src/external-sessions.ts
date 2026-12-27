@@ -33,7 +33,7 @@ import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import { externalFirstPrompt, externalSettledReply } from './conversation-history.js';
 import type { SettledReply } from './conversation-history.js';
 import { sessionMessageHeader } from './session-message.js';
-import { SESSION_MESSAGE_TYPE, isPimoteTokenTotals, replyForModel } from '../../shared/dist/index.js';
+import { HARNESS_DEFAULT_MODEL_ID, SESSION_MESSAGE_TYPE, isPimoteTokenTotals, replyForModel } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
@@ -51,6 +51,7 @@ import { FollowUpQueue } from './follow-up-queue.js';
 import type { FollowUp } from './follow-up-queue.js';
 import { MAX_CHAT_CONTENT_BYTES, PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 import type { PimoteMcpBinding } from './pimote-mcp.js';
+import type { SessionHostContext } from './session-host-context.js';
 import type { DeliveryScope } from './pimote-delivery-session.js';
 import type { PushNotificationPayload } from './push-notification.js';
 import { assertArchiveAllowed } from './session-archive.js';
@@ -131,16 +132,26 @@ export interface ExternalCreateOptions {
 
 export interface ExternalAdoptOptions {
   modelId?: string;
-  seedContext?: string;
-  reuseExternalId?: boolean;
-}
-
-interface ExternalOpenOptions {
-  modelId?: string;
   thinkingLevel?: string;
   seedContext?: string;
   reuseExternalId?: boolean;
-  persistRecord?: boolean;
+  beforeCommit?: (updated: ExternalSessionRecord, slot: ExternalSlot) => Promise<void>;
+}
+
+interface ExternalRuntime {
+  controller: AbortController;
+  signal: AbortSignal;
+  session: ExternalHarnessSession;
+  mcp: PimoteMcpBinding;
+}
+
+async function disposeRuntime(runtime: ExternalRuntime): Promise<void> {
+  runtime.controller.abort();
+  try {
+    await runtime.session.dispose();
+  } finally {
+    await runtime.mcp.dispose?.();
+  }
 }
 
 interface ExternalSessionsOptions {
@@ -149,8 +160,8 @@ interface ExternalSessionsOptions {
   onArchiveAfterReply?: (by: string, sessionId: string, workspacePath: string) => Promise<void>;
   directory: string;
   harnesses: () => ReadonlyArray<ExternalHarness>;
-  registerMcp: (scope: DeliveryScope) => Promise<PimoteMcpBinding>;
-  hostContext?: (sessionId: string, cwd: string) => Promise<{ env?: Record<string, string>; instructions?: string }>;
+  registerMcp: (scope: DeliveryScope, context?: SessionHostContext) => Promise<PimoteMcpBinding>;
+  hostContext?: (sessionId: string, cwd: string) => Promise<SessionHostContext>;
   changeHistoryRecorder?: SessionChangeRecorder;
   onStatusChange?: (slot: ExternalSlot, activityChanged: boolean) => void;
   notify?: (payload: PushNotificationPayload) => Promise<void>;
@@ -208,6 +219,7 @@ interface ActiveTurn {
   tokenUsage?: PimoteTokenTotals;
   lifetimeCostUsd?: number;
   cancel?: Promise<void>;
+  steering?: Promise<void>;
 }
 
 const CLOSED = 'External session closed.';
@@ -320,9 +332,12 @@ class LiveExternalSlot implements ExternalSlot {
   private archiveAfterReplyBy?: string;
   private record: ExternalSessionRecord | undefined;
   private harness: ExternalHarness | undefined;
-  private runtime: ExternalHarnessSession | undefined;
+  private binding?: ExternalRuntime;
   private canDelete = false;
-  private mcp?: PimoteMcpBinding;
+  private replacing = false;
+  private get runtime(): ExternalHarnessSession | undefined {
+    return this.binding?.session;
+  }
   private ready = false;
   private turn?: ActiveTurn;
   private needsAttention = false;
@@ -330,7 +345,10 @@ class LiveExternalSlot implements ExternalSlot {
   private changingSetting = false;
   private staging = false;
   private forking = false;
-  private compacting = false;
+  private compaction?: Promise<string>;
+  private get compacting(): boolean {
+    return !!this.compaction;
+  }
   private manualCompactionEventSummary?: string;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
   private git?: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
@@ -341,7 +359,7 @@ class LiveExternalSlot implements ExternalSlot {
   constructor(
     identity: SlotIdentity,
     record: ExternalSessionRecord | undefined,
-    private readonly save: (record: ExternalSessionRecord) => Promise<void>,
+    private readonly save: (record: ExternalSessionRecord, beforeCommit?: () => void) => Promise<void>,
     private readonly registerMcp: ExternalSessionsOptions['registerMcp'],
     private readonly statusChanged: (slot: ExternalSlot, activityChanged?: boolean) => void,
     private readonly retire: () => void,
@@ -376,7 +394,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   get busy(): boolean {
-    return !!this.turn || this.changingSetting || this.staging || this.forking || this.compacting || this.followUps.hasWaiting || !!this.kickoff.snapshot();
+    return this.replacing || !!this.turn || this.changingSetting || this.staging || this.forking || this.compacting || this.followUps.hasWaiting || !!this.kickoff.snapshot();
   }
 
   get isBusy(): boolean {
@@ -419,112 +437,148 @@ class LiveExternalSlot implements ExternalSlot {
     );
   }
 
-  async open(harness: ExternalHarness, openOptions?: ExternalOpenOptions): Promise<void> {
-    this.harness = harness;
-    if (this.record?.turnPending) {
-      await this.updateRecord((record) => ({
-        ...record,
-        turnPending: false,
-        messages: [...record.messages, interruptedMessage(INTERRUPTED)],
-        modified: new Date().toISOString(),
-      }));
+  async holdForReplacement(): Promise<void> {
+    if (this.busy || this.record?.stagedContext?.length) {
+      throw new Error('Wait for the session to become idle before switching.');
     }
-    const signal = this.scope.signal;
-    signal.throwIfAborted();
-    const externalId = openOptions?.reuseExternalId === false ? undefined : this.record?.externalId || undefined;
-    const requestedModelId = openOptions?.modelId ?? (!externalId ? this.record?.preferences?.modelId : undefined);
-    const thinkingLevel = openOptions?.thinkingLevel ?? (!externalId ? this.record?.preferences?.thinkingLevel : undefined);
-    const seedContext = openOptions?.seedContext ?? (!externalId ? this.record?.pendingSeedContext : undefined);
-    this.mcp = await this.registerMcp({
-      sessionId: this.id,
-      cwd: this.workspacePath,
-      signal,
-      acceptsToolCalls: () => this.isOpen && this.turn?.phase === 'running' && this.turn.dispatched && !this.turn.cancelRequested,
-      send: (event) => {
-        if (this.isOpen) {
-          this.broadcast(event);
-        }
-      },
-    });
-    signal.throwIfAborted();
+    this.replacing = true;
+    await this.writes;
+  }
+
+  releaseReplacement(): void {
+    this.replacing = false;
+  }
+
+  private async openRuntime(harness: ExternalHarness, externalId: string | undefined, preferences: ExternalSessionPreferences): Promise<ExternalRuntime> {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.scope.signal, controller.signal]);
+    const active = () => this.binding?.controller === controller && this.isOpen && !this.replacing;
     const context = await this.hostContext?.(this.id, this.workspacePath);
     signal.throwIfAborted();
-    const runtime = await harness.open({
-      cwd: this.workspacePath,
-      externalId,
-      ...(requestedModelId !== undefined && { modelId: requestedModelId }),
-      ...(thinkingLevel !== undefined && { thinkingLevel }),
-      ...(seedContext !== undefined && { seedContext }),
-      signal,
-      mcpServers: [this.mcp.server],
-      ...(context?.env && { env: context.env }),
-      ...(context?.instructions && { instructions: context.instructions }),
-      emit: (event) => this.receive(event),
-      askQuestion: (question) => this.select(question),
-      onExit: (message) => this.fail(message || 'The external harness exited.'),
-    });
-    this.runtime = runtime;
-    this.canDelete = typeof harness.deleteConversation === 'function';
-    signal.throwIfAborted();
-    if (!runtime.externalId || (externalId !== undefined && runtime.externalId !== externalId)) {
-      throw new Error('The harness did not open the requested external conversation.');
-    }
-    const creating = !this.record;
-    if (!this.record) {
-      await applyInitialPreferences(runtime, { modelId: requestedModelId, thinkingLevel }, signal);
-      const now = new Date().toISOString();
-      const record: ExternalSessionRecord = {
-        version: 1,
-        id: this.id,
-        workspacePath: this.workspacePath,
-        harnessId: this.harnessId,
-        harnessLabel: this.harnessLabel,
-        externalId: runtime.externalId,
-        ...((requestedModelId || thinkingLevel) && { preferences: { modelId: requestedModelId, thinkingLevel } }),
-        created: now,
-        modified: now,
-        messages: [],
-        archived: false,
-        turnPending: false,
-      };
-      await this.save(record);
-      this.record = record;
-    } else if (externalId === undefined || openOptions?.persistRecord) {
-      const currentModel = this.currentModel();
-      const messages = this.record.messages.map((message, index, array) => {
-        if (index === array.length - 1 && message.role === 'compactionSummary' && message.harnessSwitch && !message.harnessSwitch.toModel && currentModel) {
-          return {
-            ...message,
-            harnessSwitch: { ...message.harnessSwitch, toModel: currentModel.name || currentModel.id },
-          };
-        }
-        return message;
+    const mcp = await this.registerMcp(
+      {
+        sessionId: this.id,
+        cwd: this.workspacePath,
+        signal,
+        acceptsToolCalls: () => active() && this.turn?.phase === 'running' && this.turn.dispatched && !this.turn.cancelRequested,
+        send: (event) => {
+          if (active()) {
+            this.broadcast(event);
+          }
+        },
+      },
+      context,
+    );
+    let session: ExternalHarnessSession | undefined;
+    try {
+      signal.throwIfAborted();
+      session = await harness.open({
+        cwd: this.workspacePath,
+        externalId,
+        ...(preferences.modelId && { modelId: preferences.modelId }),
+        ...(preferences.thinkingLevel && { thinkingLevel: preferences.thinkingLevel }),
+        signal,
+        mcpServers: [mcp.server],
+        ...(context?.env && { env: context.env }),
+        ...(context?.instructions && { instructions: context.instructions }),
+        emit: (event) => {
+          if (active()) {
+            this.receive(event);
+          }
+        },
+        askQuestion: (question) => (active() ? this.select(question) : Promise.resolve(undefined)),
+        onExit: (message) => {
+          const reason = message || 'The external harness exited.';
+          controller.abort(new Error(reason));
+          if (this.binding?.controller === controller) {
+            this.fail(reason);
+          }
+        },
       });
-      const updated: ExternalSessionRecord = {
-        ...this.record,
-        harnessId: this.harnessId,
-        harnessLabel: this.harnessLabel,
-        externalId: runtime.externalId,
-        pendingSeedContext: undefined,
-        ...(requestedModelId !== undefined && { preferences: { ...this.record.preferences, modelId: requestedModelId } }),
-        messages,
-      };
-      await this.save(updated);
-      this.record = updated;
+      signal.throwIfAborted();
+      if (!session.externalId?.trim() || (externalId !== undefined && session.externalId !== externalId)) {
+        throw new Error('The harness did not open the requested external conversation.');
+      }
+      if (!externalId) {
+        await applyInitialPreferences(session, preferences, signal);
+      }
+      signal.throwIfAborted();
+      return { controller, signal, session, mcp };
+    } catch (error) {
+      controller.abort();
+      await session?.dispose().catch(() => undefined);
+      await mcp.dispose?.().catch(() => undefined);
+      throw error;
     }
-    if (!creating && this.record.preferences) {
+  }
+
+  async prepare(harness: ExternalHarness, options?: ExternalAdoptOptions): Promise<ExternalSessionRecord> {
+    this.harness = harness;
+    this.canDelete = typeof harness.deleteConversation === 'function';
+    this.scope.signal.throwIfAborted();
+    const externalId = options?.reuseExternalId === false ? undefined : this.record?.externalId;
+    let modelId = options?.modelId ?? (!externalId ? this.record?.preferences?.modelId : undefined);
+    let thinkingLevel = options?.thinkingLevel ?? (!externalId ? this.record?.preferences?.thinkingLevel : undefined);
+    if (harness.supportsDefaultModel && modelId === HARNESS_DEFAULT_MODEL_ID) {
+      modelId = undefined;
+      thinkingLevel = undefined;
+    }
+    this.binding = await this.openRuntime(harness, externalId, { modelId, thinkingLevel });
+    const { session: runtime, signal } = this.binding;
+    if (externalId && this.record?.preferences) {
       await restoreExternalPreferences(runtime, this.record.preferences, signal);
     }
+    const now = new Date().toISOString();
+    let record: ExternalSessionRecord = this.record ?? {
+      version: 1,
+      id: this.id,
+      workspacePath: this.workspacePath,
+      harnessId: this.harnessId,
+      harnessLabel: this.harnessLabel,
+      externalId: runtime.externalId,
+      created: now,
+      modified: now,
+      messages: [],
+      archived: false,
+      turnPending: false,
+    };
+    if (record.turnPending) {
+      record = { ...record, turnPending: false, messages: [...record.messages, interruptedMessage(INTERRUPTED)], modified: now };
+    }
+    if (!externalId) {
+      const messages = [...record.messages];
+      const last = messages.at(-1);
+      const currentModel = this.currentModel();
+      if (last?.role === 'compactionSummary' && last.harnessSwitch && !last.harnessSwitch.toModel && currentModel) {
+        messages[messages.length - 1] = { ...last, harnessSwitch: { ...last.harnessSwitch, toModel: currentModel.name || currentModel.id } };
+      }
+      record = {
+        ...record,
+        externalId: runtime.externalId,
+        pendingSeedContext: options?.seedContext?.trim() || record.pendingSeedContext,
+        preferences: modelId || thinkingLevel ? { modelId, thinkingLevel } : undefined,
+        messages,
+      };
+    }
+    if (record.archived) {
+      record = { ...record, archived: false };
+    }
+    const title = runtime.title;
+    this.record = title === undefined ? record : withHarnessTitle(record, title);
     this.reportDiscoveredModels();
     await this.refreshGitMeta();
     signal.throwIfAborted();
-    if (this.record.archived) {
-      await this.updateRecord((record) => {
-        const title = runtime.title;
-        signal.throwIfAborted();
-        return { ...(title === undefined ? record : withHarnessTitle(record, title)), archived: false };
-      });
-      signal.throwIfAborted();
+    return this.record;
+  }
+
+  assertReady(): void {
+    this.scope.signal.throwIfAborted();
+    this.binding?.signal.throwIfAborted();
+  }
+
+  activate(): void {
+    if (this.scope.signal.aborted) {
+      return;
     }
     this.ready = true;
     this.workBinding = this.rotationFacts?.bindRuntime({
@@ -538,11 +592,9 @@ class LiveExternalSlot implements ExternalSlot {
       hasStagedPosts: () => (this.record?.stagedContext?.length ?? 0) > 0,
       settledReply: () => this.settledReply(),
     });
-    if (runtime.acceptsPromptContext === true && this.record.kickoff) {
+    if (this.runtime?.acceptsPromptContext === true && this.record?.kickoff) {
       this.kickoff.restore(this.record.kickoff.starterEntryId, this.record.kickoff.startedAtMs);
     }
-    await this.saveHarnessTitle({ reportStatus: false });
-    signal.throwIfAborted();
     this.statusChanged(this);
   }
 
@@ -578,14 +630,13 @@ class LiveExternalSlot implements ExternalSlot {
     this.recoverFollowUps();
     this.dismissDialogs();
     await this.turn?.done;
+    await this.compaction?.catch(() => undefined);
     await this.writes;
     this.workBinding?.close();
     this.workBinding = undefined;
     try {
-      try {
-        await this.runtime?.dispose();
-      } finally {
-        await this.mcp?.dispose?.();
+      if (this.binding) {
+        await disposeRuntime(this.binding);
       }
     } finally {
       this.observers.clear();
@@ -661,7 +712,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   deliverySnapshot(): Array<PimoteEvent> {
-    return this.mcp?.snapshot?.() ?? [];
+    return this.binding?.mcp.snapshot?.() ?? [];
   }
 
   answerVote(id: string, vote: QuestionVote): boolean {
@@ -823,20 +874,48 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private async handleHarnessAutoCompacted(summaryText?: string): Promise<void> {
-    if (!this.isOpen) {
-      return;
-    }
     const summary = summaryText?.trim() ?? '';
+    await this.saveCompaction(summary);
+    this.publishCompaction(summary);
+  }
+
+  private async saveCompaction(summary: string, replacement?: ExternalRuntime): Promise<void> {
     const message: PimoteAgentMessage = {
       role: 'compactionSummary',
       entryId: randomUUID(),
       content: [{ type: 'text', text: summary }],
     };
-    await this.updateRecord((record) => ({
-      ...record,
-      messages: [...record.messages, message],
-      modified: new Date().toISOString(),
-    }));
+    if (replacement) {
+      const model = replacement.session.models?.snapshot()?.current;
+      message.harnessSwitch = {
+        fromHarnessId: this.harnessId,
+        toHarnessId: this.harnessId,
+        toHarnessLabel: this.harnessLabel,
+        freshSessionOnly: true,
+        ...(model && { toModel: model.name || model.id }),
+      };
+    }
+    await this.updateRecord(
+      (record) => ({
+        ...record,
+        ...(replacement && {
+          externalId: replacement.session.externalId,
+          pendingSeedContext: summary,
+          forkCursors: undefined,
+        }),
+        messages: [...record.messages, message],
+        modified: new Date().toISOString(),
+      }),
+      replacement &&
+        (() => {
+          replacement.signal.throwIfAborted();
+          this.binding = replacement;
+          this.contextUsage = null;
+        }),
+    );
+  }
+
+  private publishCompaction(summary: string): void {
     if (!this.isOpen) {
       return;
     }
@@ -877,116 +956,72 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   async compact(customInstructions?: string): Promise<{ summary: string }> {
-    const runtime = this.runtime;
-    if (!this.isOpen || !runtime) {
+    const previous = this.binding;
+    if (!this.isOpen || !previous) {
       throw new Error(CLOSED);
     }
-    if (this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
+    if (this.archiving || this.busy) {
       throw new Error('Wait for the session to become idle before compacting.');
     }
-    this.compacting = true;
-    this.manualCompactionEventSummary = undefined;
-    this.publish({ type: 'auto_compaction_start', reason: 'manual' });
-    try {
-      if (typeof runtime.compact === 'function') {
+    this.compaction = Promise.resolve()
+      .then(async () => {
+        this.scope.signal.throwIfAborted();
+        const runtime = previous.session;
+        if (!runtime.compact) {
+          return this.compactIntoFreshSession(previous, customInstructions);
+        }
         const result = await raceSignal(runtime.compact(customInstructions), this.scope.signal);
         const summary = (result?.summary ?? this.manualCompactionEventSummary ?? '').trim();
-        const compactionMessage: PimoteAgentMessage = {
-          role: 'compactionSummary',
-          entryId: randomUUID(),
-          content: [{ type: 'text', text: summary }],
-        };
-        await this.updateRecord((record) => ({
-          ...record,
-          messages: [...record.messages, compactionMessage],
-          modified: new Date().toISOString(),
-        }));
-        this.buffer.invalidateReplay();
-        this.publish({ type: 'auto_compaction_end', result: { summary }, aborted: false, willRetry: false, meta: this.meta() });
-        this.resyncObservers('compaction');
-        this.statusChanged(this, false);
-        return { summary };
-      }
-
-      if (!this.distillCompaction || !this.harness || !this.mcp) {
-        throw new Error('Manual compaction is not available for this harness.');
-      }
-      const { summary } = await this.distillCompaction({
-        messages: this.messages(),
-        customInstructions,
-        signal: this.scope.signal,
+        await this.saveCompaction(summary);
+        return summary;
+      })
+      .finally(() => {
+        this.compaction = undefined;
+        this.manualCompactionEventSummary = undefined;
+        if (this.isOpen) {
+          this.kickoff.schedule();
+        }
       });
-      this.scope.signal.throwIfAborted();
-      const currentModel = this.currentModel();
-      const preservedModelId = this.record?.preferences?.modelId ?? currentModel?.id;
-      const context = await this.hostContext?.(this.id, this.workspacePath);
-      this.scope.signal.throwIfAborted();
-
-      await runtime.dispose();
-      this.runtime = undefined;
-
-      const nextRuntime = await this.harness.open({
-        cwd: this.workspacePath,
-        externalId: undefined,
-        ...(preservedModelId !== undefined && { modelId: preservedModelId }),
-        seedContext: summary,
-        signal: this.scope.signal,
-        mcpServers: [this.mcp.server],
-        ...(context?.env && { env: context.env }),
-        ...(context?.instructions && { instructions: context.instructions }),
-        emit: (event) => this.receive(event),
-        askQuestion: (question) => this.select(question),
-        onExit: (message) => this.fail(message || 'The external harness exited.'),
-      });
-      this.runtime = nextRuntime;
-      this.scope.signal.throwIfAborted();
-      if (!nextRuntime.externalId) {
-        throw new Error('The harness did not return a session ID after compaction.');
-      }
-      this.reportDiscoveredModels();
-      if (this.record?.preferences) {
-        await restoreExternalPreferences(nextRuntime, this.record.preferences, this.scope.signal);
-      }
-      const nextModel = this.currentModel() ?? currentModel;
-      const harnessSwitch: NonNullable<PimoteAgentMessage['harnessSwitch']> = {
-        fromHarnessId: this.harnessId,
-        toHarnessId: this.harnessId,
-        toHarnessLabel: this.harnessLabel,
-        freshSessionOnly: true,
-      };
-      if (nextModel) {
-        harnessSwitch.toModel = nextModel.name || nextModel.id;
-      }
-      const compactionMessage: PimoteAgentMessage = {
-        role: 'compactionSummary',
-        entryId: randomUUID(),
-        content: [{ type: 'text', text: summary }],
-        harnessSwitch,
-      };
-      await this.updateRecord((record) => ({
-        ...record,
-        externalId: nextRuntime.externalId,
-        messages: [...record.messages, compactionMessage],
-        forkCursors: undefined,
-        modified: new Date().toISOString(),
-      }));
-      this.buffer.invalidateReplay();
-      this.publish({ type: 'auto_compaction_end', result: { summary }, aborted: false, willRetry: false, meta: this.meta() });
-      this.resyncObservers('compaction');
-      this.statusChanged(this, false);
+    this.publish({ type: 'auto_compaction_start', reason: 'manual' });
+    try {
+      const summary = await this.compaction;
+      this.publishCompaction(summary);
       return { summary };
     } catch (error) {
       if (this.isOpen) {
         this.publish({ type: 'auto_compaction_end', result: null, aborted: true, willRetry: false, errorMessage: errorMessage(error), meta: this.meta() });
       }
       throw error;
-    } finally {
-      this.compacting = false;
-      this.manualCompactionEventSummary = undefined;
-      if (this.isOpen) {
-        this.kickoff.schedule();
-      }
     }
+  }
+
+  private async compactIntoFreshSession(previous: ExternalRuntime, customInstructions?: string): Promise<string> {
+    if (!this.distillCompaction || !this.harness) {
+      throw new Error('Manual compaction is not available for this harness.');
+    }
+    const { signal } = this.scope;
+    const { summary } = await raceSignal(this.distillCompaction({ messages: this.messages(), customInstructions, signal }), signal);
+    signal.throwIfAborted();
+    if (!summary.trim()) {
+      throw new Error('The compaction checkpoint is empty.');
+    }
+    const preferences = this.record?.preferences;
+    const replacement = await this.openRuntime(this.harness, undefined, {
+      modelId: preferences?.modelId ?? this.currentModel()?.id,
+      thinkingLevel: preferences?.thinkingLevel,
+    });
+    try {
+      if (replacement.session.externalId === previous.session.externalId) {
+        throw new Error('The harness did not return a distinct conversation after compaction.');
+      }
+      await this.saveCompaction(summary, replacement);
+    } catch (error) {
+      await disposeRuntime(replacement).catch((error_: unknown) => console.warn('[ExternalSessions] Replacement cleanup failed:', error_));
+      throw error;
+    }
+    await disposeRuntime(previous).catch((error: unknown) => console.warn('[ExternalSessions] Compacted runtime cleanup failed:', error));
+    this.reportDiscoveredModels();
+    return summary;
   }
 
   private updateContextUsage(used: number, size: number): void {
@@ -1005,6 +1040,9 @@ class LiveExternalSlot implements ExternalSlot {
     const runtime = this.runtime;
     if (!this.isOpen || !runtime) {
       throw new Error(CLOSED);
+    }
+    if (this.replacing) {
+      throw new Error('Wait for the harness switch to finish.');
     }
     if (this.archiving || this.changingSetting || this.forking || this.compacting) {
       throw new Error('Wait for the setting change, compaction, or fork to finish.');
@@ -1270,17 +1308,22 @@ class LiveExternalSlot implements ExternalSlot {
     if (typeof runtime.steer !== 'function') {
       throw new Error('This harness does not support steering.');
     }
-    await raceSignal(runtime.steer(promptForModel(input), prepared.payloads), this.scope.signal);
+    if (this.turn !== turn || turn.phase !== 'running' || turn.cancelRequested) {
+      throw new Error('The turn stopped before it could accept the message.');
+    }
+    // An overlapping prompt can stream its reply before acknowledging the steer.
+    const position = turn.transcript.markSteerPosition();
+    turn.steering = raceSignal(runtime.steer(promptForModel(input), prepared.payloads), this.scope.signal);
+    try {
+      await turn.steering;
+    } finally {
+      turn.steering = undefined;
+    }
     const user = userMessage(input, prepared.blocks);
-    if (this.turn === turn && turn.phase === 'running') {
-      turn.transcript.appendUserMessage(user, input.clientMessageId);
-    } else {
-      await this.updateRecord((record) => ({
-        ...record,
-        messages: [...record.messages, user],
-        modified: new Date().toISOString(),
-      }));
-      this.publishUserMessage(user, input.clientMessageId);
+    const { needsResync } = turn.transcript.insertSteer(position, user, input.clientMessageId);
+    if (needsResync) {
+      this.buffer.invalidateReplay();
+      this.resyncObservers();
     }
     this.archiveAfterReplyBy = undefined;
     this.workBinding?.userInput();
@@ -1476,6 +1519,9 @@ class LiveExternalSlot implements ExternalSlot {
       return;
     }
     const result = await this.executeTurn(turn, runtime, text, admitted);
+    if (turn.steering) {
+      await turn.steering.catch(() => {});
+    }
     turn.phase = 'settling';
     this.dismissDialogs();
     turn.transcript.finish(result, turn.tokenUsage);
@@ -1489,6 +1535,7 @@ class LiveExternalSlot implements ExternalSlot {
           messages: [...record.messages, ...turn.transcript.messages],
           tokenUsage: accumulateTokenUsage(record.tokenUsage, turn.tokenUsage),
           lifetimeCostUsd: turn.lifetimeCostUsd ?? record.lifetimeCostUsd,
+          pendingSeedContext: result.type === 'completed' ? undefined : record.pendingSeedContext,
           turnPending: false,
           modified: new Date().toISOString(),
         };
@@ -1570,7 +1617,9 @@ class LiveExternalSlot implements ExternalSlot {
       }
       turn.dispatched = true;
       const context = admitted.context?.map((post) => ({ ...post, text: replyForModel(post.text) }));
-      const pending = runtime.prompt(text, admitted.images, context);
+      const checkpoint = this.record?.pendingSeedContext;
+      const prompt = checkpoint ? `<prior_conversation_checkpoint>\n${checkpoint}\n</prior_conversation_checkpoint>${text ? `\n\n${text}` : ''}` : text;
+      const pending = runtime.prompt(prompt, admitted.images, context);
       turn.resolveReady();
       const users = new Set(admitted.context?.map(({ username }) => username));
       if (admitted.user.role === 'user' && admitted.user.username) {
@@ -1732,7 +1781,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
+    if (this.replacing || this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
       throw new Error('Wait for the current session operation to finish.');
     }
     this.changingSetting = true;
@@ -1829,7 +1878,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!runtime.forkConversation) {
       throw new Error('This harness cannot fork the conversation.');
     }
-    if (this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
+    if (this.replacing || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
       throw new Error('Wait for the session to become idle before forking.');
     }
     const record = this.savedRecord();
@@ -1873,24 +1922,20 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   async rename(name: string): Promise<void> {
-    if (!this.isOpen) {
+    if (!this.isOpen || this.replacing) {
       throw new Error(CLOSED);
     }
     await this.updateRecord((record) => ({ ...record, name }));
   }
 
-  restoreArchive(): Promise<void> {
-    return this.updateRecord((record) => (record.archived ? record : { ...record, archived: true }));
-  }
-
-  private async saveHarnessTitle({ reportStatus = true } = {}): Promise<void> {
+  private async saveHarnessTitle(): Promise<void> {
     const reported = this.runtime?.title;
     if (reported === undefined) {
       return;
     }
     try {
       await this.updateRecord((record) => withHarnessTitle(record, reported));
-      if (reportStatus && this.isOpen) {
+      if (this.isOpen) {
         this.statusChanged(this, false);
       }
     } catch (error) {
@@ -1898,12 +1943,12 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private updateRecord(update: (record: ExternalSessionRecord) => ExternalSessionRecord): Promise<void> {
+  private updateRecord(update: (record: ExternalSessionRecord) => ExternalSessionRecord, beforeCommit?: () => void): Promise<void> {
     const write = this.writes.then(async () => {
       const previous = this.savedRecord();
       const record = update(previous);
       if (record !== previous) {
-        await this.save(record);
+        await this.save(record, beforeCommit);
         this.record = record;
       }
     });
@@ -2000,6 +2045,7 @@ function containsFolder(base: string, workspacePath: string): boolean {
 export class ExternalSessions {
   private readonly records = new Map<string, ExternalSessionRecord>();
   private readonly slots = new Map<string, LiveExternalSlot>();
+  private readonly opening = new Set<LiveExternalSlot>();
   private readonly operations = new Map<string, ExternalSessionOperation>();
   private shutdownTask?: Promise<void>;
   private refreshingGit = false;
@@ -2095,32 +2141,35 @@ export class ExternalSessions {
       async () => {
         this.assertRunning();
         const harness = this.findHarness(record.harnessId);
-        await this.retire(record.id);
-        const reuseExternalId = options?.reuseExternalId === true;
-        const preparedRecord: ExternalSessionRecord = {
-          ...record,
-          harnessLabel: harness.label,
-        };
-        if (!reuseExternalId) {
-          preparedRecord.externalId = record.externalId || 'pending';
-        }
-        return this.open({ id: record.id, workspacePath: record.workspacePath, harnessId: record.harnessId, harnessLabel: harness.label }, harness, preparedRecord, {
-          modelId: options?.modelId,
-          seedContext: options?.seedContext,
-          reuseExternalId,
-          persistRecord: true,
-        });
+        const preparedRecord = { ...record, harnessLabel: harness.label };
+        return this.open(preparedRecord, harness, preparedRecord, { ...options, reuseExternalId: options?.reuseExternalId === true });
       },
       record.workspacePath,
     );
   }
 
   /** Retire the live runtime and drop the local external JSON record without deleting the harness's backend conversation. */
-  removeLocalRecord(id: string): Promise<void> {
+  removeLocalRecord(id: string, commit?: () => Promise<void>): Promise<void> {
     return this.serialize(id, async () => {
-      await this.retire(id);
+      const previous = this.slots.get(id);
+      await previous?.holdForReplacement();
+      try {
+        await this.storage.remove(id);
+        if (commit) {
+          try {
+            await commit();
+          } catch (error) {
+            await this.storage.write(id, this.requireRecord(id));
+            throw error;
+          }
+        }
+      } catch (error) {
+        previous?.releaseReplacement();
+        throw error;
+      }
       this.records.delete(id);
-      await this.storage.remove(id);
+      this.slots.delete(id);
+      await previous?.stop().catch((error: unknown) => console.warn('[ExternalSessions] Removed runtime cleanup failed:', error));
     });
   }
 
@@ -2139,16 +2188,19 @@ export class ExternalSessions {
     }
     const harness = this.findHarness(harnessId);
     const controller = new AbortController();
-    const mcp = await this.options.registerMcp({
-      sessionId: id,
-      cwd: workspacePath,
-      signal: controller.signal,
-      acceptsToolCalls: () => false,
-      send: () => {},
-    });
+    const context = await this.options.hostContext?.(id, workspacePath);
+    const mcp = await this.options.registerMcp(
+      {
+        sessionId: id,
+        cwd: workspacePath,
+        signal: controller.signal,
+        acceptsToolCalls: () => false,
+        send: () => {},
+      },
+      context,
+    );
     let runtime: ExternalHarnessSession | undefined;
     try {
-      const context = await this.options.hostContext?.(id, workspacePath);
       runtime = await harness.open({
         cwd: workspacePath,
         externalId,
@@ -2161,6 +2213,9 @@ export class ExternalSessions {
       });
       if (typeof runtime.forkConversation !== 'function') {
         throw new Error('This harness cannot fork the conversation.');
+      }
+      if (cursor && !runtime.acceptsForkCursor) {
+        throw new Error('Only the final assistant message can fork this conversation.');
       }
       const forkedId = await runtime.forkConversation(cursor);
       if (typeof forkedId !== 'string' || !forkedId.trim() || forkedId === externalId) {
@@ -2390,6 +2445,11 @@ export class ExternalSessions {
     });
   }
 
+  async deleteBackend(harnessId: string, cwd: string, externalId: string): Promise<void> {
+    const harness = this.options.harnesses().find((candidate) => candidate.id === harnessId);
+    await harness?.deleteConversation?.({ cwd, externalId });
+  }
+
   deleteSession(id: string, workspacePath: string): Promise<boolean> {
     return this.serialize(id, async () => {
       this.assertRunning();
@@ -2438,7 +2498,7 @@ export class ExternalSessions {
     if (this.shutdownTask) {
       return this.shutdownTask;
     }
-    for (const slot of this.slots.values()) {
+    for (const slot of [...this.opening, ...this.slots.values()]) {
       slot.abortPendingLifecycle();
     }
     const ids = new Set([...this.slots.keys(), ...this.operations.keys()]);
@@ -2478,13 +2538,16 @@ export class ExternalSessions {
     return record;
   }
 
-  private async open(identity: SlotIdentity, harness: ExternalHarness, record?: ExternalSessionRecord, openOptions?: ExternalOpenOptions): Promise<ExternalSlot> {
+  private async open(identity: SlotIdentity, harness: ExternalHarness, record?: ExternalSessionRecord, openOptions?: ExternalAdoptOptions): Promise<ExternalSlot> {
     const slot = new LiveExternalSlot(
       identity,
       record,
-      (updated) => this.save(updated),
+      (updated, beforeCommit) => this.save(updated, beforeCommit),
       this.options.registerMcp,
       (changed, activityChanged = true) => {
+        if (this.slots.get(identity.id) !== changed) {
+          return;
+        }
         try {
           this.options.onStatusChange?.(changed, activityChanged);
         } catch (error) {
@@ -2519,23 +2582,30 @@ export class ExternalSessions {
       this.options.distillCompaction,
       this.options.hasConversationTree,
     );
-    this.slots.set(identity.id, slot);
+    const previous = this.slots.get(identity.id);
+    this.opening.add(slot);
     try {
-      await slot.open(harness, openOptions);
-      if (!slot.isOpen) {
-        throw new Error(CLOSED);
+      await previous?.holdForReplacement();
+      const updated = await slot.prepare(harness, openOptions);
+      if (updated !== this.records.get(identity.id)) {
+        await this.save(updated, async () => {
+          slot.assertReady();
+          if (openOptions?.beforeCommit) {
+            await openOptions.beforeCommit(updated, slot);
+          }
+        });
       }
-      return slot;
     } catch (error) {
-      try {
-        if (record?.archived && this.records.get(identity.id)?.archived === false) {
-          await slot.restoreArchive();
-        }
-      } finally {
-        await this.retire(identity.id);
-      }
+      previous?.releaseReplacement();
+      await slot.stop().catch((error_: unknown) => console.warn('[ExternalSessions] Failed open cleanup:', error_));
       throw error;
+    } finally {
+      this.opening.delete(slot);
     }
+    this.slots.set(identity.id, slot);
+    slot.activate();
+    await previous?.stop().catch((error: unknown) => console.warn('[ExternalSessions] Previous runtime cleanup failed:', error));
+    return slot;
   }
 
   private async retire(id: string): Promise<void> {
@@ -2543,12 +2613,31 @@ export class ExternalSessions {
     if (!slot) {
       return;
     }
-    await slot.stop();
-    this.slots.delete(id);
+    try {
+      await slot.stop();
+    } finally {
+      this.slots.delete(id);
+    }
   }
 
-  private async save(record: ExternalSessionRecord): Promise<void> {
+  private async save(record: ExternalSessionRecord, beforeCommit?: () => void | Promise<void>): Promise<void> {
     await this.storage.write(record.id, record);
+    if (beforeCommit) {
+      try {
+        const commit = beforeCommit();
+        if (commit) {
+          await commit;
+        }
+      } catch (error) {
+        const previous = this.records.get(record.id);
+        if (previous) {
+          await this.storage.write(record.id, previous);
+        } else {
+          await this.storage.remove(record.id);
+        }
+        throw error;
+      }
+    }
     this.records.set(record.id, record);
   }
 

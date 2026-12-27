@@ -667,9 +667,10 @@ void test('forwards standard ACP systemPrompt append and safe AGENT_BROWSER_* en
   assert.deepEqual(second.systemPrompt, { mode: 'append', content: [{ type: 'text', text: '<pimote-docs>guides</pimote-docs>' }] });
 });
 
-void test('steers an active ACP turn with overlapping session/prompt and merges usage', { timeout: 5000 }, async (t) => {
+async function startSteerableTurn(t) {
   const fixture = await setup(t);
   const waiting = Promise.withResolvers();
+  const steerPending = Promise.withResolvers();
   const events = [];
   const session = await openAcpSession(
     { ...launch, supportsSteering: true },
@@ -682,6 +683,9 @@ void test('steers an active ACP turn with overlapping session/prompt and merges 
         if (event.type === 'text' && event.text === 'waiting') {
           waiting.resolve();
         }
+        if (event.type === 'text' && event.text === 'steer pending') {
+          steerPending.resolve();
+        }
       },
       onExit: () => {},
     },
@@ -690,14 +694,35 @@ void test('steers an active ACP turn with overlapping session/prompt and merges 
   await assert.rejects(session.steer('too early'), /No active ACP turn/);
   const running = session.prompt('hold');
   await waiting.promise;
+  return { session, running, events, steerPending: steerPending.promise };
+}
+
+void test('steers an active ACP turn with overlapping session/prompt and merges usage', { timeout: 5000 }, async (t) => {
+  const { session, running, events } = await startSteerableTurn(t);
   await session.steer('steer:COBALT');
   assert.equal(await running, 'completed');
   assert.equal(events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join(''), 'waitingCOBALT');
-  assert.ok(events.some((event) => event.type === 'fork_cursor' && event.cursor === 'step-steered'));
   assert.deepEqual(
     events.filter((event) => event.type === 'turn_usage'),
     [{ type: 'turn_usage', tokens: { input: 30, output: 13, total: 43 } }],
   );
+});
+
+void test('reports a rejected steer before the original prompt completes and retains the failure despite a later success', { timeout: 5000 }, async (t) => {
+  const { session, running } = await startSteerableTurn(t);
+  await assert.rejects(session.steer('reject steer'), /steering failed/);
+  await session.steer('steer:finish');
+  assert.equal(await running, 'failed');
+  assert.equal(await session.prompt('next'), 'completed');
+});
+
+void test('continues streaming while a steer is pending and cancels both requests', { timeout: 5000 }, async (t) => {
+  const { session, running, steerPending } = await startSteerableTurn(t);
+  const cancelled = assert.rejects(session.steer('hold steer'), /steering cancelled/);
+  await steerPending;
+  await session.cancel();
+  await cancelled;
+  assert.equal(await running, 'cancelled');
 });
 
 void test('routes ACP form elicitations to askQuestion when supported', { timeout: 5000 }, async (t) => {
@@ -799,18 +824,6 @@ void test('applies preferred modelId on a new ACP session best-effort without fa
   });
   const stillOpen = await rejected.open({ modelId: carbon.value });
   assert.equal(stillOpen.models.snapshot().current.id, flash.value);
-});
-
-void test('prepends seedContext to the first prompt of a new ACP session only', { timeout: 5000 }, async (t) => {
-  const fixture = await setup(t, { echoPromptContent: true });
-  const session = await fixture.open({ seedContext: 'Context checkpoint' });
-  assert.equal(await session.prompt('Continue work'), 'completed');
-  assert.deepEqual(JSON.parse(fixture.text().join('')), [
-    { type: 'text', text: '<prior_conversation_checkpoint>\nContext checkpoint\n</prior_conversation_checkpoint>\n\nContinue work' },
-  ]);
-  fixture.events.length = 0;
-  assert.equal(await session.prompt('Second prompt'), 'completed');
-  assert.deepEqual(JSON.parse(fixture.text().join('')), [{ type: 'text', text: 'Second prompt' }]);
 });
 
 void test('filters compact from promptCommands, exposes session.compact dynamically, and captures compaction updates', { timeout: 5000 }, async (t) => {

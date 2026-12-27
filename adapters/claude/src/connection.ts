@@ -131,9 +131,6 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   if (open.modelId?.trim()) {
     startupOpen.modelId = open.modelId.trim();
   }
-  if (open.seedContext?.trim()) {
-    startupOpen.seedContext = open.seedContext;
-  }
   if (Object.keys(sessionEnv).length) {
     startupOpen.env = sessionEnv;
   }

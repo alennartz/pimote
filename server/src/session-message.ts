@@ -159,19 +159,16 @@ export class SessionDelivery {
       return { success: true, data: { sessionId: qualifyId(this.serverId, id) } };
     }
     const id = localSessionId(this.serverId, request.sessionId);
-    const recipients = this.additionalRecipients?.();
-    if (recipients?.has(id)) {
-      if (allowed && !allowed()) {
-        return { success: false, error: 'Session unavailable.' };
-      }
-      const outcome = await recipients.receiveSessionMessage(id, sender, message, allowed);
-      return { success: true, data: { outcome } };
-    }
     const sessions = this.sessions();
     // Keep the archive check, any reopen, and turn admission together with respect to idle reaping and archiving.
     return sessions.withSessionOperation(id, async () => {
       if (allowed && !allowed()) {
         return { success: false, error: 'Session unavailable.' };
+      }
+      const recipients = this.additionalRecipients?.();
+      if (recipients?.has(id)) {
+        const outcome = await recipients.receiveSessionMessage(id, sender, message, allowed);
+        return { success: true, data: { outcome } };
       }
       const call = this.privateRecipients.get(id);
       if (call) {

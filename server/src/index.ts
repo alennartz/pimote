@@ -146,7 +146,9 @@ export async function main(options: StartOptions = {}) {
     packageManager,
   });
 
-  const sessionSummaries = new SessionSummaryIndex(undefined, (path) => taskWorkspaces.getByPath(path) !== undefined);
+  const conversationsDirectory = join(PIMOTE_STATE_DIR, 'conversations');
+  const conversationStore = new ConversationStore(conversationsDirectory);
+  const sessionSummaries = new SessionSummaryIndex(undefined, (path) => taskWorkspaces.getByPath(path) !== undefined, conversationStore);
   const sessionRecords = new SessionRecords(sessionSummaries);
 
   // Workspace management: the repo index over the configured roots plus any
@@ -268,8 +270,6 @@ export async function main(options: StartOptions = {}) {
   // HTTP route handler. The registry is process-lifetime; sessions register
   // and unregister against it as they load and shut down.
   const externalSessionsDirectory = join(PIMOTE_STATE_DIR, 'external-sessions');
-  const conversationsDirectory = join(PIMOTE_STATE_DIR, 'conversations');
-  const conversationStore = new ConversationStore(conversationsDirectory);
   const inventory = await enumerateSessions(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths(), sessionMetadataStore, externalSessionsDirectory, conversationStore);
   const validSessionIds = inventory?.validSessionIds ?? null;
   if (validSessionIds) {

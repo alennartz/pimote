@@ -4,7 +4,7 @@ import type { TaskWorkspace } from '../../shared/dist/index.js';
 import { browserCapability, browserEnv, browserNamespace, browserSessionName } from './browser/runtime.js';
 import { AGENT_BROWSER_SECTION } from './browser/shell.js';
 import { outputGuidance, pimoteDocsSection } from './pimote-docs/index.js';
-import { DEFAULT_DONE_CRITERIA, taskGoalInstruction } from './task-runtime.js';
+import { DEFAULT_DONE_CRITERIA, goalVersion, taskGoalInstruction } from './task-runtime.js';
 
 export interface ExternalHostContextOptions {
   getTask?: (cwd: string) => TaskWorkspace | undefined;
@@ -17,6 +17,7 @@ export interface ExternalHostContextOptions {
 export interface SessionHostContext {
   env?: Record<string, string>;
   instructions?: string;
+  completion?: { criteria: string; taskGoal?: string; assessedGoalVersion?: number };
 }
 
 function formatSection(name: string, body: string): string {
@@ -58,8 +59,10 @@ export async function buildExternalHostContext(sessionId: string, cwd: string, o
     sections.push(formatSection('task-goal', goal));
   }
 
+  let completion: SessionHostContext['completion'];
   if (options.doneEnabled?.()) {
     const criteria = options.doneCriteria?.()?.trim() || DEFAULT_DONE_CRITERIA;
+    completion = { criteria, taskGoal: task?.goal, assessedGoalVersion: goalVersion(task) };
     sections.push(formatSection('session-completion-criteria', criteria));
   }
 
@@ -73,6 +76,7 @@ export async function buildExternalHostContext(sessionId: string, cwd: string, o
 
   return {
     env,
+    completion,
     instructions: sections.join('\n\n'),
   };
 }

@@ -47,6 +47,7 @@ export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd }:
       id: 'claude',
       label: 'Claude Agent',
       icon: 'claude',
+      supportsDefaultModel: true,
       async open(options) {
         options.signal.throwIfAborted();
         const cwd = await realpath(options.cwd);

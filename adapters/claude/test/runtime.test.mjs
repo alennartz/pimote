@@ -54,10 +54,10 @@ function harness(t) {
         [Symbol.asyncIterator]: () => iterator,
         initializationResult: () => sdk.initialize(),
         getContextUsage: async () => ({}),
-        async interrupt() {
+        async interrupt(options) {
           stream.interrupts++;
-          started.resolve();
-          await sdk.interrupt();
+          started.resolve(options);
+          return sdk.interrupt();
         },
         close() {
           stream.closed = true;
@@ -403,33 +403,45 @@ void test('mid-turn steer writes priority now, accepts folded and continuation r
   assert.deepEqual(exits, []);
 });
 
-void test('prepends seedContext to the first prompt of a new session only and clears it once sent', async (t) => {
-  const { open, queries } = harness(t);
-  const session = await open({ seedContext: 'Prior decisions:\n- Use SQLite' });
+void test('a failed turn drops outstanding steers before allowing another prompt and retains the failure', { timeout: 5000 }, async (t) => {
+  const { open, queries, sdk, events } = harness(t);
+  const session = await open();
+  t.after(() => session.dispose());
   const stream = queries[0];
-  await assert.rejects(session.prompt('/clear'));
+  const receipt = Promise.withResolvers();
+  sdk.interrupt = () => receipt.promise;
+  const running = session.prompt('first');
+  const first = await stream.next();
+  await session.steer('must not run after failure');
+  const pending = await stream.next();
+  stream.send({ type: 'result', subtype: 'error_max_turns', is_error: true, user_message_uuid: first.uuid, queued_turn_count: 1 });
+  assert.deepEqual(await stream.interrupted, { cancelQueued: true });
+  await assert.rejects(session.prompt('too soon'));
+  receipt.resolve({ still_queued: [], cancelled: [pending.uuid] });
+  assert.deepEqual(await running, { failure: 'request_limit' });
 
-  const first = session.prompt('Continue implementation');
-  const m1 = await stream.next();
-  assert.equal(m1.message.content, '<prior_conversation_checkpoint>\nPrior decisions:\n- Use SQLite\n</prior_conversation_checkpoint>\n\nContinue implementation');
-  stream.finish(m1.uuid);
-  assert.equal(await first, 'completed');
+  const next = session.prompt('next');
+  const current = await stream.next();
+  stream.finish(pending.uuid, 'stale');
+  stream.finish(current.uuid, 'ok');
+  assert.equal(await next, 'completed');
+  assert.deepEqual(events.filter((event) => event.type === 'text'), [{ type: 'text', text: 'ok' }]);
+});
 
-  const second = session.prompt('Next step');
-  const m2 = await stream.next();
-  assert.equal(m2.message.content, 'Next step');
-  stream.finish(m2.uuid);
-  assert.equal(await second, 'completed');
-
+void test('a refusal with a queued steer closes a CLI that cannot drop it', { timeout: 5000 }, async (t) => {
+  const { open, queries, sdk, exits } = harness(t);
+  const session = await open();
+  const stream = queries[0];
+  const running = session.prompt('first');
+  const first = await stream.next();
+  await session.steer('queued');
+  const pending = await stream.next();
+  sdk.interrupt = async () => ({ still_queued: [pending.uuid] });
+  stream.send({ type: 'result', subtype: 'success', stop_reason: 'refusal', result: '', user_message_uuid: first.uuid });
+  assert.deepEqual(await running, { failure: 'refused' });
+  await assert.rejects(session.prompt('next'));
+  assert.equal(exits.length, 1);
   await session.dispose();
-  const reopened = await open({ externalId: session.externalId, seedContext: 'Should not be injected on reopen' });
-  const reopenedStream = queries.at(-1);
-  const third = reopened.prompt('Follow-up');
-  const m3 = await reopenedStream.next();
-  assert.equal(m3.message.content, 'Follow-up');
-  reopenedStream.finish(m3.uuid);
-  assert.equal(await third, 'completed');
-  await reopened.dispose();
 });
 
 void test('compacts via /compact without client_composed, emits compacted with summary, and guards idle state', async (t) => {

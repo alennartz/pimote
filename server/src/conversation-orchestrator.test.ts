@@ -30,7 +30,9 @@ import { TaskWorkspaces } from './task-workspaces.js';
 import { UserProfiles } from './user-profiles.js';
 import type { PushNotificationService } from './push-notification.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
-import { SessionRecords } from './session-records.js';
+import { resolveSessionAcrossWorkspaces, SessionRecords } from './session-records.js';
+import { SessionSummaryIndex } from './session-summaries.js';
+import type { WorkspaceRegistry } from './workspace-registry.js';
 
 vi.mock('./git-branch.js', () => ({ getGitBranch: vi.fn(async () => null) }));
 vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
@@ -63,7 +65,6 @@ interface FakeHarnessOpenCall {
   cwd: string;
   externalId?: string;
   modelId?: string;
-  seedContext?: string;
 }
 
 interface FakeHarnessControl {
@@ -111,7 +112,6 @@ function createFakeHarness(options: FakeHarnessOptions): FakeHarnessControl {
           cwd: openOptions.cwd,
           externalId: openOptions.externalId,
           modelId: openOptions.modelId,
-          seedContext: openOptions.seedContext,
         });
         const externalId = openOptions.externalId ?? `${options.id}-conv-${++seq}`;
         let currentModel = options.models.find((candidate) => candidate.id === openOptions.modelId) ?? options.models[0];
@@ -341,7 +341,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     modelRuntime: sessionManager.getModelRuntime(),
   });
   const conversationStore = new ConversationStore(conversationsDir);
-  const sessionRecords = new SessionRecords();
+  const sessionRecords = new SessionRecords(new SessionSummaryIndex(undefined, undefined, conversationStore));
   const metadataStore = new FileSessionMetadataStore(join(stateDir, 'session-metadata.json'));
   const switchedEvents: Array<HarnessSwitchedEvent> = [];
   const broadcastEvents: Array<{ sessionId: string; event: PimoteEvent }> = [];
@@ -482,7 +482,7 @@ describe('1. Unified /compact on external harnesses', () => {
     expect(resyncEvent).toMatchObject({ reason: 'compaction' });
   });
 
-  it('runs Pimote distillation compaction and opens a fresh backend session with seedContext and preserved modelId when native compact() is absent', async () => {
+  it('runs Pimote distillation compaction and opens a fresh backend session with the selected model when native compact() is absent', async () => {
     fixture = await createFixture();
     fixture.setLlmResponder(() => 'Checkpoint: auth middleware refactored, next step is tests.');
     const slot = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
@@ -503,13 +503,11 @@ describe('1. Unified /compact on external harnesses', () => {
     expect(fixture.llmCalls[0]?.userText).toContain('Refactor the auth middleware');
     expect(fixture.llmCalls[0]?.userText).toContain('Preserve middleware decisions');
 
-    // Opened a fresh backend session (externalId undefined -> new ID), carrying seedContext and preserved modelId.
     expect(fixture.harnessA.openCalls).toHaveLength(2);
     expect(fixture.harnessA.openCalls[1]).toEqual({
       cwd: fixture.workspaceA,
       externalId: undefined,
       modelId: 'a-pro',
-      seedContext: 'Checkpoint: auth middleware refactored, next step is tests.',
     });
 
     const newExternalId = fixture.externalSessions.getRecord(slot.id)?.externalId;
@@ -549,7 +547,6 @@ describe('2. Harness switching (switchHarness)', () => {
     expect(fixture.harnessB.openCalls.at(-1)).toMatchObject({
       cwd: fixture.workspaceA,
       modelId: 'b-deep',
-      seedContext: undefined,
     });
     expect(fixture.externalSessions.getLive(extSlot.id)?.harnessId).toBe('ext-b');
     expect(fixture.externalSessions.getLive(extSlot.id)?.messages()).toEqual([]);
@@ -607,7 +604,6 @@ describe('2. Harness switching (switchHarness)', () => {
       cwd: fixture.workspaceA,
       externalId: undefined,
       modelId: 'b-deep',
-      seedContext: 'Cross-harness checkpoint summary v1',
     });
 
     const liveB = fixture.externalSessions.getLive(slot.id)!;
@@ -658,7 +654,6 @@ describe('2. Harness switching (switchHarness)', () => {
     expect(fixture.llmCalls[1]?.userText).not.toContain(DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT);
     expect(fixture.harnessA.openCalls.at(-1)).toMatchObject({
       modelId: 'a-pro',
-      seedContext: 'Custom prompt checkpoint v2',
     });
 
     const updatedRecord = await fixture.conversationStore.read(slot.id);
@@ -691,7 +686,7 @@ describe('2. Harness switching (switchHarness)', () => {
 
     await piSlot.session.prompt('Start migrating the billing queue');
     await piSlot.session.agent.waitForIdle();
-    expect(existsSync(originalPiFile)).toBe(true);
+    expect(await fixture.sessionRecords.resolveSessionPath(fixture.workspaceA, sessionId)).toBe(originalPiFile);
 
     // 2. Switch Pi -> External A
     const toExternal = await fixture.orchestrator.switchHarness(sessionId, {
@@ -706,6 +701,7 @@ describe('2. Harness switching (switchHarness)', () => {
     expect(fixture.sessionManager.getSession(sessionId)).toBeUndefined();
     expect(existsSync(originalPiFile)).toBe(true);
 
+    expect(await resolveSessionAcrossWorkspaces(fixture.sessionRecords, [fixture.workspaceA], fixture.config.managerRoot, sessionId)).toBeUndefined();
     const afterPiToExt = await fixture.conversationStore.read(sessionId);
     expect(afterPiToExt?.id).toBe(sessionId);
     expect(afterPiToExt?.sessions[0]).toMatchObject({
@@ -767,6 +763,11 @@ describe('2. Harness switching (switchHarness)', () => {
     await newPiSlot.session.prompt('Finish billing migration on Pi');
     await newPiSlot.session.agent.waitForIdle();
     const treeAfterPiTurn = await fixture.orchestrator.getTree(sessionId);
+    const cold = new SessionRecords(new SessionSummaryIndex(undefined, undefined, new ConversationStore(join(fixture.stateDir, 'conversations'))));
+    for (const records of [fixture.sessionRecords, cold]) {
+      expect((await records.listSessionRecords(fixture.workspaceA)).map((row) => row.path)).toEqual([newPiSlot.session.sessionFile]);
+      expect((await resolveSessionAcrossWorkspaces(records, [fixture.workspaceA], fixture.config.managerRoot, sessionId))?.sessionFilePath).toBe(newPiSlot.session.sessionFile);
+    }
     const nodesAfterPiTurn = collectTreeNodes(treeAfterPiTurn!.tree);
     const switchNodeAfterTurn = nodesAfterPiTurn.find((node) => node.id === compactionEntry!.id);
     expect(switchNodeAfterTurn?.children).toHaveLength(1);
@@ -780,6 +781,142 @@ describe('2. Harness switching (switchHarness)', () => {
       type: 'message',
       role: 'assistant',
     });
+  });
+
+  it('resumes each side of a fallback compaction at its own backend, including an unsent checkpoint', async () => {
+    fixture = await createFixture();
+    const { workspaceA, externalSessions, orchestrator, harnessB } = fixture;
+    const source = await externalSessions.create(workspaceA, 'ext-a');
+    await sendExternalTurn(source, 'origin');
+    await orchestrator.switchHarness(source.id, { harnessId: 'ext-b' });
+    const before = externalSessions.getLive(source.id)!;
+    await sendExternalTurn(before, 'first branch');
+    const tip = before.messages().at(-1)!.entryId!;
+    const originalId = externalSessions.getRecord(source.id)!.externalId;
+    fixture.setLlmResponder(() => 'remember the checkout');
+    await before.compact();
+    const checkpoint = before.messages().at(-1)!.entryId!;
+    const replacementId = externalSessions.getRecord(source.id)!.externalId;
+    expect(replacementId).not.toBe(originalId);
+    await orchestrator.navigateTree(source.id, tip);
+    expect(externalSessions.getRecord(source.id)?.externalId).toBe(originalId);
+    await orchestrator.navigateTree(source.id, checkpoint);
+    await sendExternalTurn(externalSessions.getLive(source.id)!, 'continue');
+    expect(harnessB.prompts.at(-1)).toEqual({ externalId: replacementId, text: expect.stringContaining('remember the checkout') });
+  });
+
+  it('retains the external runtime and backend when the switch cannot be persisted', async () => {
+    fixture = await createFixture();
+    const { workspaceA, externalSessions, orchestrator, conversationStore, harnessA } = fixture;
+    const slot = await externalSessions.create(workspaceA, 'ext-a');
+    await sendExternalTurn(slot, 'first');
+    const original = externalSessions.getRecord(slot.id)?.externalId;
+    for (const harnessId of ['ext-b', 'pi']) {
+      vi.spyOn(conversationStore, 'write').mockRejectedValueOnce(new Error('no space'));
+      await expect(orchestrator.switchHarness(slot.id, { harnessId })).rejects.toThrow('no space');
+      expect(externalSessions.getLive(slot.id)).toBe(slot);
+      expect(fixture.sessionManager.getSession(slot.id)).toBeUndefined();
+      expect(await fixture.sessionRecords.listSessionRecords(workspaceA)).toEqual([]);
+      await sendExternalTurn(slot, 'continue');
+      expect(harnessA.prompts.at(-1)).toMatchObject({ externalId: original, text: 'continue' });
+    }
+  });
+
+  it('keeps draft prompts on the selected harness and deletes the whole conversation after a round trip', async () => {
+    fixture = await createFixture();
+    const { workspaceA, config, stateDir, sessionManager, sessionRecords, metadataStore, conversationStore, harnessA } = fixture;
+    const id = await sessionManager.openSession(workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
+    const original = sessionManager.getSession(id)!.session;
+    const opening = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const open = harnessA.harness.open;
+    harnessA.harness.open = async (options) => {
+      opening.resolve();
+      await release.promise;
+      return open(options);
+    };
+    const deleted = vi.fn(async () => {});
+    harnessA.harness.deleteConversation = deleted;
+    const workspace = { path: workspaceA, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+    const server = await createServer(
+      config,
+      sessionManager,
+      sessionRecords,
+      createPushStub(),
+      metadataStore,
+      undefined,
+      new InMemoryStaticHostRegistry(),
+      (await bootstrapFileDownloads({ storeDir: join(stateDir, 'downloads'), validSessionIds: null })).manager,
+      undefined,
+      undefined,
+      { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
+      undefined,
+      { conversationStore, getExternalHarnesses: () => [harnessA.harness], externalSessionsDirectory: join(stateDir, 'http-external') },
+    );
+    const port = await server.start(0, '127.0.0.1');
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const observer = new WebSocket(client.url);
+    const snapshots: Array<string> = [];
+    const settled = Promise.withResolvers<void>();
+    const responses = new Map<string, (value: { success: boolean; error?: string }) => void>();
+    for (const socket of [client, observer]) {
+      socket.on('message', (raw) => {
+        const frame = JSON.parse(raw.toString());
+        if (typeof frame.success === 'boolean') {
+          responses.get(frame.id)?.(frame);
+          responses.delete(frame.id);
+        }
+        if (socket === observer) {
+          for (const event of frame.type === 'event_batch' ? frame.events : [frame]) {
+            if (event.type === 'full_resync') {
+              snapshots.push(event.state.harnessId);
+            }
+            if (event.type === 'agent_settled') {
+              settled.resolve();
+            }
+          }
+        }
+      });
+    }
+    const send = (type: string, params: Record<string, string> = {}, socket = client) => {
+      const requestId = crypto.randomUUID();
+      const response = Promise.withResolvers<{ success: boolean; error?: string }>();
+      responses.set(requestId, response.resolve);
+      socket.send(JSON.stringify({ type, sessionId: id, id: requestId, ...params }));
+      return response.promise;
+    };
+    try {
+      await Promise.all([once(client, 'open'), once(observer, 'open')]);
+      expect(await send('open_session')).toMatchObject({ success: true });
+      expect(await send('open_session', {}, observer)).toMatchObject({ success: true });
+      const switching = send('switch_harness', { harnessId: 'ext-a' });
+      await opening.promise;
+      expect(await send('prompt', { message: 'not for Pi' }, observer)).toMatchObject({ success: false, error: expect.stringMatching(/switching/) });
+      expect(original.messages.some((m) => m.role === 'user')).toBe(false);
+      release.resolve();
+      expect(await switching).toMatchObject({ success: true });
+      expect(await send('prompt', { message: 'external work' })).toMatchObject({ success: true });
+      await settled.promise;
+      expect(harnessA.prompts.at(-1)?.text).toBe('external work');
+      expect(snapshots.at(-1)).toBe('ext-a');
+      expect(await send('switch_harness', { harnessId: 'pi', modelId: 'alpha', provider: 'faux' })).toMatchObject({ success: true });
+      await expect.poll(() => snapshots.at(-1)).toBe('pi');
+      const pi = sessionManager.getSession(id)!.session;
+      await pi.prompt('continue on Pi');
+      await pi.agent.waitForIdle();
+      expect(await send('switch_harness', { harnessId: 'ext-a' })).toMatchObject({ success: true });
+      expect(await send('delete_session', { workspacePath: workspaceA })).toMatchObject({ success: true });
+      expect(deleted).toHaveBeenCalledTimes(2);
+      expect(existsSync(pi.sessionFile!)).toBe(false);
+      expect(await conversationStore.read(id)).toBeUndefined();
+      expect(await sessionRecords.listSessionRecords(workspaceA)).toEqual([]);
+      expect(await send('open_session')).toMatchObject({ success: false, error: 'session_not_found' });
+    } finally {
+      release.resolve();
+      observer.terminate();
+      client.terminate();
+      await server.close();
+    }
   });
 
   it('rejects switchHarness while a turn is actively streaming on either External or Pi', async () => {

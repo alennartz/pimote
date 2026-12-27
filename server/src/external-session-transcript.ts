@@ -206,11 +206,17 @@ export class ExternalTurnTranscript {
     this.publish({ type: 'message_update', contentIndex, subtype: 'delta', content: { type, text } });
   }
 
-  appendUserMessage(message: PimoteAgentMessage, clientMessageId?: string): void {
+  markSteerPosition(): number {
     this.flushBlocks();
-    this.rows.push(message);
+    return this.rows.length;
+  }
+
+  insertSteer(position: number, message: PimoteAgentMessage, clientMessageId?: string) {
+    const needsResync = position < this.rows.length || this.blocks.length > 0;
+    this.rows.splice(position, 0, message);
     this.publish({ type: 'message_start', role: message.role, clientMessageId });
     this.publish({ type: 'message_end', message, clientMessageId });
+    return { needsResync };
   }
 
   finish(result: TurnResult, tokenUsage?: PimoteTokenTotals): void {

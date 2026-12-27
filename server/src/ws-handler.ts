@@ -1192,10 +1192,6 @@ export class WsHandler {
           if (command.modelId !== undefined && typeof command.modelId !== 'string') {
             throw new Error('Invalid model ID');
           }
-          if (command.sessionId && this.externalSessions?.has(command.sessionId)) {
-            await this.openExternalSession(id, command);
-            break;
-          }
           // New session creation
           if (!command.sessionId) {
             if (!command.workspacePath) {
@@ -1231,23 +1227,8 @@ export class WsHandler {
             this.windowedSessions.delete(requestedSessionId);
           }
           await this.sessionManager.withSessionOperation(requestedSessionId, async () => {
-            if (isTeamSessionId(requestedSessionId)) {
-              this.sendResponse(id, true, await this.attachBoard(requestedSessionId, command.transcript));
-              return;
-            }
-            if (isAgentSessionId(requestedSessionId)) {
-              const folder = command.workspacePath
-                ? await this.sessionManager.agentFolder?.(command.workspacePath)
-                : await this.sessionManager.resolveAgentFolder?.(requestedSessionId);
-              if (!folder || agentSessionId(folder) !== requestedSessionId) {
-                throw new Error('session_not_found');
-              }
-              this.hiddenManager?.assertPath(folder);
-              const agent = await this.sessionManager.openAgent?.(folder);
-              if (!agent || agent.id !== requestedSessionId) {
-                throw new Error('session_not_found');
-              }
-              this.sendResponse(id, true, await this.attachAgent(agent, command.transcript, true));
+            if (this.externalSessions?.has(requestedSessionId)) {
+              await this.openExternalSession(id, command);
               return;
             }
             const existing = this.sessionManager.getSession(requestedSessionId);
@@ -1419,93 +1400,55 @@ export class WsHandler {
             break;
           }
 
-          if (this.externalSessions?.has(deleteSessionId)) {
+          const remove = async () => {
+            const slot = this.sessionManager.getSession(deleteSessionId);
+            if (slot) {
+              this.hiddenManager?.assertPath(slot.workspacePath);
+            }
             const tasks = this.globalSettings?.taskWorkspaces;
-            if (tasks?.getByPath(deleteWorkspacePath)) {
-              this.sendResponse(id, false, undefined, 'Task sessions cannot be deleted. Archive the session instead.');
-              break;
+            if (tasks?.getByPath(deleteWorkspacePath) || (slot && tasks?.getByPath(slot.workspacePath))) {
+              throw new Error('Task sessions cannot be deleted. Archive the session instead.');
             }
-            const deleted = await this.externalSessions.deleteSession(deleteSessionId, deleteWorkspacePath);
-            if (!deleted) {
-              this.sendResponse(id, false, undefined, `Session not found: ${deleteSessionId}`);
-              break;
-            }
-            this.globalSettings?.onSessionDeleted?.(deleteSessionId);
-            await this.globalSettings?.changeHistoryRecorder?.delete(deleteSessionId);
-            if (this.userProfiles) {
-              for (const affectedUser of await this.userProfiles.unlinkAll(deleteSessionId, 'delete')) {
-                WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
-                WsHandler.sendToUser(this.clientRegistry, affectedUser, { type: 'rotation_changed' });
+            const deleteActive = async () => {
+              if (this.externalSessions?.has(deleteSessionId)) {
+                return this.externalSessions.deleteSession(deleteSessionId, deleteWorkspacePath);
               }
-            }
-            WsHandler.broadcastEvent(this.clientRegistry, {
-              type: 'session_deleted' as const,
-              sessionId: deleteSessionId,
-              workspacePath: deleteWorkspacePath,
-            });
-            this.subscribedSessions.delete(deleteSessionId);
-            if (this.viewedSessionId === deleteSessionId) {
-              this.viewedSessionId = null;
-            }
-            this.workspaceListing?.invalidateSessionMetadata([deleteWorkspacePath]);
-            this.sendResponse(id, true);
+              const file = slot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(deleteWorkspacePath, deleteSessionId));
+              if (slot) {
+                await this.closeSessionForObservers(deleteSessionId, slot, 'killed');
+              }
+              const deleted = await this.sessionRecords.deleteSession(deleteWorkspacePath, deleteSessionId);
+              if (deleted && file) {
+                await this.sessionMetadataStore.delete(file);
+              }
+              return deleted;
+            };
+            return this.conversationOrchestrator
+              ? this.conversationOrchestrator.deleteHistory(deleteSessionId, deleteWorkspacePath, deleteActive, (file) => this.sessionMetadataStore.delete(file))
+              : deleteActive();
+          };
+          const deleted = this.conversationOrchestrator
+            ? await this.conversationOrchestrator.withTransition(deleteSessionId, remove)
+            : await this.sessionManager.withSessionOperation(deleteSessionId, remove);
+          if (!deleted) {
+            this.sendResponse(id, false, undefined, `Session not found: ${deleteSessionId}`);
             break;
           }
-          await this.sessionManager.withSessionOperation(deleteSessionId, async () => {
-            const deleteSlot = this.sessionManager.getSession(deleteSessionId);
-            if (deleteSlot) {
-              this.hiddenManager?.assertPath(deleteSlot.workspacePath);
+          this.globalSettings?.onSessionDeleted?.(deleteSessionId);
+          await this.globalSettings?.changeHistoryRecorder?.delete(deleteSessionId);
+          if (this.userProfiles) {
+            for (const user of await this.userProfiles.unlinkAll(deleteSessionId, 'delete')) {
+              WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, user);
+              WsHandler.sendToUser(this.clientRegistry, user, { type: 'rotation_changed' });
             }
-            const tasks = this.globalSettings?.taskWorkspaces;
-            if (tasks?.getByPath(deleteWorkspacePath) || (deleteSlot && tasks?.getByPath(deleteSlot.workspacePath))) {
-              this.sendResponse(id, false, undefined, 'Task sessions cannot be deleted. Archive the session instead.');
-              return;
-            }
-            const deleteSessionPath = deleteSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(deleteWorkspacePath, deleteSessionId));
-
-            // If the session is active in memory, close it first.
-            if (deleteSlot) {
-              await this.closeSessionForObservers(deleteSessionId, deleteSlot, 'killed');
-            }
-
-            // Delete the file from disk
-            const deleted = await this.sessionRecords.deleteSession(deleteWorkspacePath, deleteSessionId);
-            if (!deleted) {
-              this.sendResponse(id, false, undefined, `Session not found: ${deleteSessionId}`);
-              return;
-            }
-
-            this.globalSettings?.onSessionDeleted?.(deleteSessionId);
-            await this.globalSettings?.changeHistoryRecorder?.delete(deleteSessionId);
-            if (deleteSessionPath) {
-              await this.sessionMetadataStore.delete(deleteSessionPath);
-            }
-
-            // Deleted sessions leave every user's profile; each affected
-            // user's connections are told alongside session_deleted.
-            if (this.userProfiles) {
-              for (const affectedUser of await this.userProfiles.unlinkAll(deleteSessionId, 'delete')) {
-                WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
-                WsHandler.sendToUser(this.clientRegistry, affectedUser, { type: 'rotation_changed' });
-              }
-            }
-
-            // Broadcast deletion to all clients so sidebar lists update
-            const deleteEvent = {
-              type: 'session_deleted' as const,
-              sessionId: deleteSessionId,
-              workspacePath: deleteWorkspacePath,
-            };
-            WsHandler.broadcastEvent(this.clientRegistry, deleteEvent);
-
-            this.subscribedSessions.delete(deleteSessionId);
-            if (this.viewedSessionId === deleteSessionId) {
-              this.viewedSessionId = null;
-            }
-
-            this.workspaceListing?.invalidateSessionMetadata([deleteWorkspacePath]);
-            this.sendResponse(id, true);
-          });
+          }
+          WsHandler.broadcastEvent(this.clientRegistry, { type: 'session_deleted', sessionId: deleteSessionId, workspacePath: deleteWorkspacePath });
+          this.subscribedSessions.delete(deleteSessionId);
+          if (this.viewedSessionId === deleteSessionId) {
+            this.viewedSessionId = null;
+          }
+          this.workspaceListing?.invalidateSessionMetadata([deleteWorkspacePath]);
+          this.sendResponse(id, true);
           break;
         }
 
@@ -1522,21 +1465,21 @@ export class WsHandler {
           }
           let archivedCount = 0;
           for (const archiveSessionId of archiveSessionIds) {
-            const external = this.externalSessions;
-            if (external?.has(archiveSessionId)) {
-              const update = () => external.archive(archiveSessionId, archiveWorkspacePath, command.archived, this.user, command.abort);
-              const found = command.archived ? await update() : await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, update);
-              if (found) {
-                if (command.archived) {
-                  await this.unlinkExternalSession(archiveSessionId, 'archived');
-                }
-                this.globalSettings?.refreshRotation?.(archiveSessionId, archiveWorkspacePath);
-                this.broadcastSessionArchived(archiveSessionId, archiveWorkspacePath, command.archived);
-                archivedCount++;
-              }
-              continue;
-            }
             await this.sessionManager.withSessionOperation(archiveSessionId, async () => {
+              const external = this.externalSessions;
+              if (external?.has(archiveSessionId)) {
+                const update = () => external.archive(archiveSessionId, archiveWorkspacePath, command.archived, this.user, command.abort);
+                const found = command.archived ? await update() : await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, update);
+                if (found) {
+                  if (command.archived) {
+                    await this.unlinkExternalSession(archiveSessionId, 'archived');
+                  }
+                  this.globalSettings?.refreshRotation?.(archiveSessionId, archiveWorkspacePath);
+                  this.broadcastSessionArchived(archiveSessionId, archiveWorkspacePath, command.archived);
+                  archivedCount++;
+                }
+                return;
+              }
               const archiveSlot = this.sessionManager.getSession(archiveSessionId);
               if (archiveSlot) {
                 this.hiddenManager?.assertPath(archiveSlot.workspacePath);
@@ -2107,7 +2050,12 @@ export class WsHandler {
           if (bytes > MAX_PROMPT_FRAME_BYTES) {
             throw new Error('Prompt command is too large');
           }
-          await this.handleSessionCommand(command, id, bytes);
+          const send = () => this.handleSessionCommand(command, id, bytes);
+          if (this.conversationOrchestrator && command.sessionId) {
+            await this.conversationOrchestrator.admitPrompt(command.sessionId, send);
+          } else {
+            await send();
+          }
           break;
         }
         case 'recall_chat_message':
@@ -2170,6 +2118,9 @@ export class WsHandler {
             if (path) {
               this.hiddenManager.assertPath(path);
             }
+          }
+          if (!this.hasSubscribedSession(command.sessionId)) {
+            throw new Error('Open the session before switching harnesses.');
           }
           const result = await this.conversationOrchestrator.switchHarness(command.sessionId, {
             harnessId: command.harnessId,
@@ -2949,6 +2900,9 @@ export class WsHandler {
       throw new Error('sessionId is required');
     }
     if (this.conversationOrchestrator) {
+      if ((command.type === 'get_tree' || command.type === 'navigate_tree') && !this.hasSubscribedSession(sessionId) && (await this.conversationOrchestrator.hasTree(sessionId))) {
+        throw new Error('Open the session before accessing its tree.');
+      }
       if (command.type === 'get_tree') {
         const tree = await this.conversationOrchestrator.getTree(sessionId);
         if (tree) {
@@ -4202,7 +4156,7 @@ export class WsHandler {
     taskWorkspaces?: Pick<TaskWorkspaces, 'getByPath'>,
   ): Promise<WorkspaceInfo> {
     const workspace = await resolveWorkspaceInfoForSession(workspacePath, sessionManager, workspaceRegistry, taskWorkspaces, true);
-    const event: PimoteEvent = { type: 'session_opened', sessionId, workspace, features: NATIVE_SESSION_FEATURES };
+    const event: PimoteEvent = { type: 'session_opened', sessionId, workspace, harnessId: NATIVE_HARNESS_ID, harnessLabel: 'Pi', features: NATIVE_SESSION_FEATURES };
     WsHandler.broadcastEvent(clientRegistry, event, audience ? (handler, clientId) => clientId !== audience.excludeClientId && handler.user === audience.user : undefined);
     return workspace;
   }
@@ -4364,6 +4318,8 @@ export class WsHandler {
     const event: SessionStateChangedEvent = {
       type: 'session_state_changed',
       sessionId,
+      harnessId: NATIVE_HARNESS_ID,
+      harnessLabel: 'Pi',
       features: NATIVE_SESSION_FEATURES,
       workspacePath,
       liveStatus: slot?.sessionState.status ?? agent?.sessionState.status ?? null,

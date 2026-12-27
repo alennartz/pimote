@@ -6,6 +6,8 @@ export interface ExternalHarness {
   /** Optional inline SVG markup or built-in icon identifier for the UI. */
   icon?: string;
   open(options: ExternalHarnessOpenOptions): Promise<ExternalHarnessSession>;
+  /** Offer the harness default before any specific models are discovered. */
+  supportsDefaultModel?: boolean;
   /** Optionally discover available models without opening a conversation. */
   listModels?(): Promise<ReadonlyArray<ExternalModel>>;
   /** Permanently remove the harness's stored conversation when supported. */
@@ -22,8 +24,6 @@ export interface ExternalHarnessOpenOptions {
   modelId?: string;
   /** Preferred thinking level ID for the selected model on a new conversation. */
   thinkingLevel?: string;
-  /** Optional plain-text context checkpoint to seed a fresh conversation. */
-  seedContext?: string;
   signal: AbortSignal;
   mcpServers: ReadonlyArray<ExternalMcpServer>;
   /** Session-scoped environment variables supplied by Pimote (for example AGENT_BROWSER_*). */

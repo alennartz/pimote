@@ -36,7 +36,7 @@ export interface AcpLaunchOptions {
   sessionMeta?(init: InitializeResponse, options: ExternalHarnessOpenOptions): NewSessionRequest['_meta'];
   /** True when sending an overlapping session/prompt steers the active turn. */
   supportsSteering?: boolean;
-  /** Optional vendor-specific _meta for per-message session/fork cursors. */
+  /** Set only for agents known to honor this vendor-specific per-message fork cursor. */
   forkMeta?(cursor: string): ForkSessionRequest['_meta'];
 }
 
@@ -149,7 +149,6 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   });
   const state: SessionState = { settings: {}, promptCommands: [], supportsNativeCompact: false, forking: false, stopping: false, canClose: false };
   const compactions = new CompactionTracker();
-  let pendingSeedContext = externalId === undefined && options.seedContext?.trim() ? options.seedContext.trim() : undefined;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Node stdout carries bytes.
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
@@ -233,6 +232,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         return;
       }
       for (const event of liveEvents(update)) {
+        if (event.type === 'fork_cursor' && !launch.forkMeta) {
+          continue;
+        }
         if (state.turn?.compacting) {
           if (event.type === 'text') {
             state.turn.compacting.fallbackText.push(event.text);
@@ -475,33 +477,36 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       }
     }
 
-    function dispatchPrompt(turn: Turn, prompt: Array<ContentBlock>): void {
+    async function dispatchPrompt(turn: Turn, prompt: Array<ContentBlock>): Promise<ExternalTurnOutcome> {
       turn.pending++;
-      void agent
-        .request('session/prompt', { sessionId, prompt })
-        .then(
-          (response) => {
-            const rawUsage = 'usage' in response ? (response as { usage?: unknown }).usage : undefined;
-            const parsedUsage = readTurnUsage(rawUsage);
-            if (parsedUsage) {
-              turn.usage = mergeTurnUsage(turn.usage, parsedUsage);
-            }
-            turn.outcome = turn.cancellation ? 'cancelled' : turnOutcome(response.stopReason);
-          },
-          () => {
-            turn.outcome = turn.cancellation ? 'cancelled' : 'failed';
-          },
-        )
-        .finally(() => {
-          turn.pending--;
-          if (turn.pending === 0) {
-            if (!state.stopping && state.turn === turn && turn.usage) {
-              options.emit({ type: 'turn_usage', tokens: turn.usage });
-            }
-            turn.elicitations.abort();
-            turn.done.resolve(turn.outcome);
-          }
-        });
+      let outcome: ExternalTurnOutcome;
+      try {
+        const response = await agent.request('session/prompt', { sessionId, prompt });
+        const rawUsage = 'usage' in response ? (response as { usage?: unknown }).usage : undefined;
+        const parsedUsage = readTurnUsage(rawUsage);
+        if (parsedUsage) {
+          turn.usage = mergeTurnUsage(turn.usage, parsedUsage);
+        }
+        outcome = turnOutcome(response.stopReason);
+      } catch {
+        outcome = 'failed';
+      }
+      if (turn.cancellation) {
+        outcome = 'cancelled';
+      }
+      // Overlapping prompts can settle in either order. A later success cannot undo a failure.
+      if (turn.outcome === 'completed' || turn.cancellation) {
+        turn.outcome = outcome;
+      }
+      turn.pending--;
+      if (turn.pending === 0) {
+        if (!state.stopping && state.turn === turn && turn.usage) {
+          options.emit({ type: 'turn_usage', tokens: turn.usage });
+        }
+        turn.elicitations.abort();
+        turn.done.resolve(turn.outcome);
+      }
+      return outcome;
     }
 
     async function compact(instructions?: string): Promise<ExternalCompactionResult> {
@@ -530,8 +535,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       state.turn = turn;
       let outcome: ExternalTurnOutcome;
       try {
-        dispatchPrompt(turn, messageBlocks(text));
-        outcome = await turn.done.promise;
+        outcome = await dispatchPrompt(turn, messageBlocks(text));
       } finally {
         turn.elicitations.abort();
         state.turn = undefined;
@@ -588,9 +592,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         if (!acceptsImages && (images?.length || context.some((post) => post.images?.length))) {
           throw new Error('Agent does not advertise ACP image support');
         }
-        const seed = pendingSeedContext;
-        const promptText = seed ? `<prior_conversation_checkpoint>\n${seed}\n</prior_conversation_checkpoint>${text ? `\n\n${text}` : ''}` : text;
-        const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(promptText, images)];
+        const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(text, images)];
         const turn: Turn = {
           pending: 0,
           outcome: 'completed',
@@ -599,8 +601,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         };
         state.turn = turn;
         try {
-          pendingSeedContext = undefined;
-          dispatchPrompt(turn, prompt);
+          await dispatchPrompt(turn, prompt);
           return await turn.done.promise;
         } finally {
           turn.elicitations.abort();
@@ -621,13 +622,16 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     if (launch.supportsSteering) {
       session.steer = async (text: string, images?: ReadonlyArray<ExternalImage>) => {
         const turn = state.turn;
-        if (state.stopping || !turn || turn.cancellation || turn.compacting) {
+        if (state.stopping || !turn || !turn.pending || turn.cancellation || turn.compacting) {
           throw new Error('No active ACP turn to steer');
         }
         if (!acceptsImages && images?.length) {
           throw new Error('Agent does not advertise ACP image support');
         }
-        dispatchPrompt(turn, messageBlocks(text, images));
+        const outcome = await dispatchPrompt(turn, messageBlocks(text, images));
+        if (outcome !== 'completed') {
+          throw new Error(outcome === 'cancelled' ? 'ACP steering cancelled' : 'ACP steering failed');
+        }
       };
     }
     if (hasCapability(init.agentCapabilities?.sessionCapabilities?.fork)) {

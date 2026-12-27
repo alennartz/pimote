@@ -10,7 +10,7 @@ import type {
 import type { SessionConfig } from './options.js';
 
 export interface Startup {
-  open: Pick<ExternalHarnessOpenOptions, 'cwd' | 'externalId' | 'modelId' | 'thinkingLevel' | 'seedContext' | 'mcpServers' | 'env' | 'instructions'>;
+  open: Pick<ExternalHarnessOpenOptions, 'cwd' | 'externalId' | 'modelId' | 'thinkingLevel' | 'mcpServers' | 'env' | 'instructions'>;
   config: SessionConfig;
 }
 

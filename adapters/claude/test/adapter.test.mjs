@@ -24,7 +24,9 @@ async function isolated(t) {
 
 await test('registers by default and validates explicit overrides without requiring credentials at registration', () => {
   delete process.env.PIMOTE_CLAUDE_API_KEY_FILE;
-  assert.equal(register(extension)[0].id, 'claude');
+  const [ambient] = register(extension);
+  assert.equal(ambient.id, 'claude');
+  assert.equal(ambient.supportsDefaultModel, true);
   assert.equal(register(createClaudeExtension())[0].label, 'Claude Agent');
   process.env.PIMOTE_CLAUDE_API_KEY_FILE = '';
   assert.throws(() => register(extension), /absolute/);
@@ -34,6 +36,7 @@ await test('registers by default and validates explicit overrides without requir
   assert.equal(harness.id, 'claude');
   assert.equal(harness.label, 'Claude Agent');
   assert.equal(harness.icon, 'claude');
+  assert.equal(harness.supportsDefaultModel, true);
   process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD = '-1';
   assert.throws(() => register(extension), /positive/);
   delete process.env.PIMOTE_CLAUDE_MAX_BUDGET_USD;

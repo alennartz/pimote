@@ -25,6 +25,7 @@ export function createAntigravityExtension({ executable, authMethod }: Antigravi
       id: 'antigravity',
       label: 'Antigravity',
       icon: 'antigravity',
+      supportsDefaultModel: true,
       async open(options) {
         const session = await openAcpSession(
           {
@@ -40,9 +41,6 @@ export function createAntigravityExtension({ executable, authMethod }: Antigravi
               return authMethod;
             },
             supportsSteering: true,
-            forkMeta(messageId) {
-              return { jetbrains: { air: { fork: { messageId } } } };
-            },
             sessionMeta(init, open) {
               const meta = init.agentCapabilities?._meta;
               const antigravity = meta && typeof meta === 'object' && 'antigravity' in meta ? meta.antigravity : undefined;

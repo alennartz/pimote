@@ -84,7 +84,6 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
   const { id } = conversation;
   const lifetime = new AbortController();
   const state: SessionState = {};
-  let pendingSeedContext = open.externalId === undefined && open.seedContext?.trim() ? open.seedContext.trim() : undefined;
   const closeQuery = async () => session.close();
   const endOutput = async () => session.return();
 
@@ -113,13 +112,16 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     }
   }
 
-  async function sendInterrupt(): Promise<void> {
-    await bounded((session as InterruptQuery).interrupt({ cancelQueued: true }), 10_000, lifetime.signal);
+  async function sendInterrupt(turn: ActiveTurn): Promise<void> {
+    const receipt = await bounded((session as InterruptQuery).interrupt({ cancelQueued: true }), 10_000, lifetime.signal);
+    if (receipt?.still_queued?.some((uuid) => turn.uuids.has(uuid))) {
+      fail();
+    }
   }
 
   function interrupt(turn: ActiveTurn): void {
     if (turn.ready && turn.cancellation && !turn.interrupt) {
-      turn.interrupt = sendInterrupt().catch(fail);
+      turn.interrupt = sendInterrupt(turn).catch(fail);
     }
   }
 
@@ -172,13 +174,16 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
       for (let i = 0; i <= latest; i++) {
         turn.pending.delete(ordered[i]);
       }
-      if (!turn.cancellation && turn.pending.size > 0 && message.subtype === 'success' && !message.is_error) {
-        turn.events.finishPartial(message);
+      const outcome = turn.events.finish(message, !turn.cancellation && turn.pending.size > 0);
+      if (outcome === undefined) {
         return;
       }
       turn.finished = true;
       clearTimeout(turn.cancellation);
-      const outcome = turn.events.finish(message);
+      // A failed result can leave accepted steers queued for a separate CLI turn.
+      if (turn.pending.size > 0) {
+        turn.interrupt ??= sendInterrupt(turn).catch(fail);
+      }
       turn.result.resolve(turn.cancellation ? 'cancelled' : outcome);
       return;
     }
@@ -300,12 +305,7 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
     },
     async prompt(text, images, context) {
       requireIdle();
-      const rawCommand = !context?.length ? /^\s*\/(\S*)/.exec(text)?.[1] : undefined;
-      if (rawCommand !== undefined && changesConversation(rawCommand)) {
-        throw new Error('Cannot reset a Claude conversation');
-      }
-      const effectiveText = pendingSeedContext ? `<prior_conversation_checkpoint>\n${pendingSeedContext}\n</prior_conversation_checkpoint>${text ? `\n\n${text}` : ''}` : text;
-      const { uuid, message } = composeUserMessage(effectiveText, images, context);
+      const { uuid, message } = composeUserMessage(text, images, context);
       const turn: ActiveTurn = {
         uuids: new Set([uuid]),
         pending: new Set([uuid]),
@@ -317,7 +317,6 @@ async function connect(open: ExternalHarnessOpenOptions, config: SessionConfig, 
       state.turn = turn;
       try {
         conversation.start();
-        pendingSeedContext = undefined;
         void input.write(message).catch(fail);
         const outcome = await turn.result.promise;
         await turn.interrupt;

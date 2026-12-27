@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { attachmentPreview } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
+import type { ConversationStore } from './conversation-store.js';
 import { matchesSessionFile } from './session-file.js';
 
 /**
@@ -355,7 +356,12 @@ export class SessionSummaryIndex {
   constructor(
     private readonly agentDir?: string,
     readonly isTaskPath?: (path: string) => boolean,
+    private readonly conversations?: ConversationStore,
   ) {}
+
+  async isActiveFile(id: string, path: string): Promise<boolean> {
+    return this.conversations ? this.conversations.isActivePiFile(id, path) : true;
+  }
 
   /**
    * Summaries for many workspaces in one pass, keyed by workspace path — the batch
@@ -394,7 +400,11 @@ export class SessionSummaryIndex {
         console.warn(`[SessionSummaryIndex] failed to read a session file in ${workspacePath}:`, error);
       }
     }
-    return summaries;
+    if (!this.conversations) {
+      return summaries;
+    }
+    const active = await mapWithConcurrency(summaries, 10, ({ id, path }) => this.isActiveFile(id, path));
+    return summaries.filter((_, index) => active[index]);
   }
 
   private async listWorkspace(workspacePath: string): Promise<WorkspaceListing> {

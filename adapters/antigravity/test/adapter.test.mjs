@@ -50,6 +50,7 @@ void test('always passes --dangerously-skip-permissions and runs without permiss
   environment(t, 'PIMOTE_ANTIGRAVITY_AUTH', undefined);
   const harnesses = [];
   await antigravity({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  assert.equal(harnesses[0].supportsDefaultModel, true);
   let text = '';
   const session = await harnesses[0].open({
     cwd,
@@ -107,23 +108,29 @@ void test('selects Gemini authentication only after an explicit operator opt-in'
   await assert.rejects(gemini.open(options), /requires GEMINI_API_KEY/);
 });
 
-void test('forwards browser env, Antigravity systemPrompt append, eager MCP servers, steering, and cursor fork support', { timeout: 5000 }, async (t) => {
+void test('forwards browser env, Antigravity systemPrompt append, eager MCP servers, steering, and tip-only forks', { timeout: 5000 }, async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-antigravity-meta-'));
   t.after(() => rm(cwd, { force: true, recursive: true }));
   await writeFile(join(cwd, 'flags.json'), JSON.stringify({ forkCapability: {}, agentMeta: { antigravity: { systemPrompt: { append: true } } } }));
   const harness = await register({ executable });
+  const events = [];
   const session = await harness.open({
     cwd,
     signal: new AbortController().signal,
     mcpServers: [{ name: 'pimote', url: 'http://127.0.0.1:1234/mcp', headers: [] }],
     env: { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: 'nope' },
     instructions: '<pimote-docs>Read markdown.md</pimote-docs>',
-    emit: () => {},
+    emit: (event) => events.push(event),
     onExit: () => {},
   });
   try {
     assert.equal(typeof session.steer, 'function');
-    assert.equal(session.acceptsForkCursor, true);
+    assert.equal(await session.prompt('write'), 'completed');
+    assert.equal(await session.prompt('next'), 'completed');
+    assert.notEqual(session.acceptsForkCursor, true);
+    assert.equal(events.some((event) => event.type === 'fork_cursor'), false);
+    await assert.rejects(session.forkConversation('step-done'), /does not support cursor-based forking/);
+    assert.notEqual(await session.forkConversation(), session.externalId);
     const recorded = JSON.parse(await readFile(join(cwd, 'session-new.json'), 'utf8'));
     assert.deepEqual(recorded.env, { AGENT_BROWSER_NAMESPACE: 'pi-abc', AGENT_BROWSER_SESSION: 'root', UNSAFE_VAR: null });
     assert.equal(recorded.systemPrompt, null);

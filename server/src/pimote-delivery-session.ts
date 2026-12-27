@@ -20,9 +20,59 @@ export interface DeliveryScope {
   send(this: void, event: PimoteEvent): void;
 }
 
-export async function openDeliverySession(services: DeliveryServices, scope: DeliveryScope) {
-  const { sessionId, cwd, signal, send } = scope;
+interface DeliverySession {
+  scopes: Set<DeliveryScope>;
+  ready: ReturnType<typeof activateDelivery>;
+  closing?: Promise<void>;
+}
+
+// A replacement harness can open before its predecessor closes. Routes and downloads belong to the session, not either MCP bearer.
+export function createDeliverySessions(services: DeliveryServices) {
+  const sessions = new Map<string, DeliverySession>();
+  return async function acquire(scope: DeliveryScope) {
+    const { sessionId } = scope;
+    let session = sessions.get(sessionId);
+    if (!session || session.closing) {
+      const scopes = new Set<DeliveryScope>();
+      session = { scopes, ready: activateDelivery(services, sessionId, scopes, session?.closing) };
+      sessions.set(sessionId, session);
+    }
+    session.scopes.add(scope);
+    const delivery = await session.ready.catch((error: unknown) => {
+      if (sessions.get(sessionId) === session) {
+        sessions.delete(sessionId);
+      }
+      throw error;
+    });
+    return {
+      actions: delivery.actions(scope),
+      snapshot: delivery.snapshot,
+      dispose: async () => {
+        if (session.scopes.delete(scope) && !session.scopes.size) {
+          session.closing = delivery.dispose();
+          try {
+            await session.closing;
+          } finally {
+            if (sessions.get(sessionId) === session) {
+              sessions.delete(sessionId);
+            }
+          }
+        }
+      },
+    };
+  };
+}
+
+async function activateDelivery(services: DeliveryServices, sessionId: string, scopes: ReadonlySet<DeliveryScope>, closing?: Promise<void>) {
+  await closing;
   const { downloads, registry, store } = services;
+  function send(event: PimoteEvent) {
+    for (const scope of scopes) {
+      if (!scope.signal.aborted) {
+        scope.send(event);
+      }
+    }
+  }
   const reports = createStaticHostSession({
     registry,
     store,
@@ -32,9 +82,9 @@ export async function openDeliverySession(services: DeliveryServices, scope: Del
   });
   const active = new Set<Promise<unknown>>();
 
-  async function run<T>(operation: () => Promise<T>): Promise<T> {
-    signal.throwIfAborted();
-    if (!scope.acceptsToolCalls()) {
+  async function run<T>(scope: DeliveryScope, operation: () => Promise<T>): Promise<T> {
+    scope.signal.throwIfAborted();
+    if (!scopes.has(scope) || !scope.acceptsToolCalls()) {
       throw new Error('Delivery tools require an active session turn.');
     }
     const result = operation();
@@ -57,23 +107,27 @@ export async function openDeliverySession(services: DeliveryServices, scope: Del
     await downloads.activate(sessionId, (update) => {
       send(update);
       if (update.cause === 'offered') {
-        services.notifyDownload?.(scope, update);
+        const scope = [...scopes].find((candidate) => !candidate.signal.aborted);
+        if (scope) {
+          services.notifyDownload?.(scope, update);
+        }
       }
     });
-    signal.throwIfAborted();
   } catch (error) {
     await dispose();
     throw error;
   }
 
-  const actions: DeliveryActions = {
-    offer: (input) => run(() => executeSendFileTool(input, { manager: downloads, sessionId, workspaceRoot: cwd })),
-    cancel: (input) => run(() => executeCancelFileSendTool(input, { manager: downloads, sessionId, workspaceRoot: cwd })),
-    host: (input) => run(() => reports.register(input)),
-    remove: (input) => run(() => reports.remove(input)),
-  };
   return {
-    actions,
+    actions(scope: DeliveryScope): DeliveryActions {
+      const files = { manager: downloads, sessionId, workspaceRoot: scope.cwd };
+      return {
+        offer: (input) => run(scope, () => executeSendFileTool(input, files)),
+        cancel: (input) => run(scope, () => executeCancelFileSendTool(input, files)),
+        host: (input) => run(scope, () => reports.register(input)),
+        remove: (input) => run(scope, () => reports.remove(input)),
+      };
+    },
     snapshot: (): Array<PimoteEvent> => [
       { type: 'panel_update', sessionId, cards: reports.cards() },
       { type: 'download_update', sessionId, cause: 'restored', downloads: downloads.snapshot(sessionId) },

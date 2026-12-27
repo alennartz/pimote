@@ -251,25 +251,23 @@ export class ClaudeTurn {
     }
   }
 
-  finishPartial(result: SDKResultMessage): void {
-    if (result.subtype === 'success' && result.result.startsWith(this.reply)) {
-      this.text(result.result.slice(this.reply.length));
-    }
-    this.recordUsage(result);
-    this.messageId = undefined;
-    this.streamed.clear();
-    this.streamedThinking.clear();
-    this.reply = '';
-    this.error = undefined;
-    this.stopReason = undefined;
-  }
-
-  finish(result: SDKResultMessage): ExternalTurnOutcome {
+  finish(result: SDKResultMessage, hasPendingSteer = false): ExternalTurnOutcome | undefined {
     const status = outcome(result, this.error, this.stopReason);
     if (status === 'completed' && result.subtype === 'success' && result.result.startsWith(this.reply)) {
       this.text(result.result.slice(this.reply.length));
     }
     this.recordUsage(result);
+    // A priority steer interrupts the current streaming or tool round before the CLI continues with the new input.
+    const interruptedForSteer = status === 'cancelled' && result.subtype === 'success' && !result.is_error;
+    if (hasPendingSteer && (status === 'completed' || interruptedForSteer)) {
+      this.messageId = undefined;
+      this.streamed.clear();
+      this.streamedThinking.clear();
+      this.reply = '';
+      this.error = undefined;
+      this.stopReason = undefined;
+      return;
+    }
     if (this.usage) {
       this.emit(
         this.lifetimeCostUsd !== undefined ? { type: 'turn_usage', tokens: this.usage, lifetimeCostUsd: this.lifetimeCostUsd } : { type: 'turn_usage', tokens: this.usage },

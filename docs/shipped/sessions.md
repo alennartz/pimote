@@ -367,7 +367,9 @@ Interactive blocks start with your selections. Changes in the new window stay th
 
 Choose **Fork from this message** in the message menu. Keep the current working directory or enter a different absolute path, then choose **Fork session**.
 
-You can fork from a saved message while the agent keeps working. If the selected message calls tools, wait for all its results. Forking is unavailable during compaction or tree navigation.
+In Pi, you can fork from a saved message while the agent keeps working. If the selected message calls tools, wait for all its results. Forking is unavailable during compaction or tree navigation.
+
+In Claude Agent and Antigravity, wait for the turn to finish and fork from an assistant reply in the same workspace. Claude Agent supports earlier replies. Antigravity can only fork the whole conversation from its last reply, when available.
 
 A fork from an assistant message keeps that message and its tool results. A fork from a user message puts it in the new session's composer instead. The original session and its draft stay open. Only the requesting user gets the fork in their open sessions.
 
