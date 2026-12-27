@@ -7,7 +7,9 @@ import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurre
 import type { UserMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, createSyntheticSourceInfo, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory, NextTurnUserMessage, PromptTemplate } from '@earendil-works/pi-coding-agent';
+import { encodeReply, withAttachments } from '../../shared/dist/index.js';
 import { createManagerDiscoveryExtension } from './manager/attachment.js';
+import { quoteContext } from './quote-context.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurface, SessionSurfaceOptions } from './session-surface.js';
 
@@ -191,6 +193,84 @@ it('preserves shared attribution but leaves new solo messages unlabelled during 
   await restored.session.prompt('Still solo.', { submission: { id: 'later', username: 'Alice' } });
   expect(requests[4].authorSections).toEqual(requests[2].authorSections);
   expect(requests[4].users).toEqual([...requests[3].users, 'Still solo.']);
+});
+
+it('projects passage quotes only in provider requests, including attributed staged context and later turns', async () => {
+  const { session, faux } = await openPi(undefined, quoteContext);
+  const surface = await openChatSurface(session, ['Alice', 'Bob']);
+  const passage = { sessionId: 'private-session', message: 'entry:original', block: 'block-id', start: 5, end: 15, excerpt: 'A < B & C' };
+  const chip = { ref: 'passage:1', source: 'passage:1', title: 'Private title', passage, body: 'Why "this"?' };
+  const legacy = { ...chip, ref: 'passage:2', source: 'passage:2', passage: { ...passage, excerpt: 'Old', edited: 'New > old' }, body: '' };
+  const files = [{ name: 'note.txt', bytes: 14, path: '/tmp/pimote/attachments/note.txt' }];
+  const starter = withAttachments(encodeReply([chip, legacy], 'Review these.'), files);
+  const staged = encodeReply([{ ...chip, body: '' }], '');
+  const plain = `Literal example:\n${staged}`;
+  const requests: Array<Array<string>> = [];
+  const capture = (messages: Parameters<typeof getCurrentSystemMessage>[0]) => {
+    requests.push(messages.filter((message) => message.role === 'user').map((message) => contentText(message.content, '')));
+  };
+  faux.setResponses([
+    async (context) => {
+      capture(context.messages);
+      await surface.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: plain }, { username: 'Bob' });
+      return fauxAssistantMessage('Continue.');
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await surface.dispatch({ type: 'submit_chat_message', delivery: 'nextTurn', message: staged }, { username: 'Alice' });
+  await surface.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: starter }, { username: 'Bob' });
+  await surface.dispatch({ type: 'run_chat_now' }, { username: 'Bob' });
+  await session.waitForIdle();
+  const projected = [
+    withAttachments(
+      '<author name="Bob"/>\n\n<quote>\n  <excerpt>A &lt; B &amp; C</excerpt>\n  <comment>Why &quot;this&quot;?</comment>\n</quote>\n\n<quote>\n  <excerpt>Old</excerpt>\n  <edited>New &gt; old</edited>\n</quote>\n\nReview these.',
+      files,
+    ),
+    '<author name="Alice"/>\n\n<quote>\n  <excerpt>A &lt; B &amp; C</excerpt>\n</quote>',
+  ];
+  expect(requests).toEqual([projected, [...projected, `<author name="Bob"/>\n\n${plain}`]]);
+  const persisted = SessionManager.open(session.sessionFile!).buildSessionContext().messages;
+  expect(persisted.filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([starter, staged, plain]);
+  expect((await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([staged, starter, plain]);
+});
+
+it('leaves answers, diffs and images intact around a quoted passage', async () => {
+  const { session, faux } = await openPi(undefined, quoteContext);
+  const answer = { ref: 'a', source: 'a', title: 'Ready?', body: 'Yes' };
+  const diff = {
+    ref: 'd',
+    source: 'd',
+    title: 'index.ts',
+    body: 'Change this.',
+    diff: {
+      sessionId: 's',
+      historyId: 'h',
+      from: 0,
+      to: 1,
+      revision: { through: 1, digest: 'rev' },
+      repoId: 'repo',
+      fileKey: 'file',
+      repoLabel: 'main',
+      path: 'index.ts',
+      patch: '+ added',
+    },
+  };
+  const quote = { ref: 'p', source: 'p', title: 'Title', body: '', passage: { sessionId: 's', message: 'row:1', block: 'b', start: 0, end: 6, excerpt: 'Quoted' } };
+  const requests: Array<UserMessage> = [];
+  faux.setResponses([
+    (context) => {
+      requests.push(...context.messages.filter((message) => message.role === 'user'));
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await session.prompt(encodeReply([answer, quote, diff], 'Thanks.'), {
+    images: [{ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+  });
+  expect(contentText(requests[0].content)).toBe(`${encodeReply([answer], '')}\n\n<quote>\n  <excerpt>Quoted</excerpt>\n</quote>\n\n${encodeReply([diff], 'Thanks.')}`);
+  expect(requests[0].content).toContainEqual(expect.objectContaining({ type: 'image' }));
 });
 
 it('attributes staged and queued messages according to who was present at submission, not delivery', async () => {

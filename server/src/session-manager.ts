@@ -58,6 +58,7 @@ import { makeSessionMeta } from './session-usage.js';
 import { LoginOrchestrator } from './login-orchestrator.js';
 import { createVoiceExtensionForSession } from './voice/session.js';
 import { createSessionMessageExtension, SessionDelivery } from './session-message.js';
+import { quoteContext } from './quote-context.js';
 import { createRemoteManagerExtension } from './manager/ask-manager.js';
 import type { Topology } from './federation/topology.js';
 import { createSessionResumeExtension } from './session-resume.js';
@@ -1513,7 +1514,7 @@ export class PimoteSessionManager {
 
   private sharedExtensionFactories(): Array<ExtensionFactory> {
     const apps = this.appsFactorySupplier();
-    return [...(this.pimoteDocsFactory ? [this.pimoteDocsFactory] : []), ...(apps ? [apps] : [])];
+    return [quoteContext, ...(this.pimoteDocsFactory ? [this.pimoteDocsFactory] : []), ...(apps ? [apps] : [])];
   }
 
   /** Open one session, serializing only the shared model-runtime startup & binding window. */

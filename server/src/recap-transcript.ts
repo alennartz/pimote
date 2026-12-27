@@ -1,12 +1,14 @@
 import { contentText } from '@earendil-works/pi-ai';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
+import { replyForModel } from '../../shared/dist/index.js';
 import { readChatPost, rewoundPostIds } from './session-chat-posts.js';
 
 interface Row {
   entryId: string;
   label: string;
   text: string;
+  role?: 'user';
 }
 
 interface RecapSource {
@@ -35,7 +37,7 @@ function agentName(value: unknown): string {
   return typeof value === 'string' ? value : 'agent';
 }
 
-type Add = (label: string, text: unknown) => void;
+type Add = (label: string, text: unknown, role?: 'user') => void;
 
 function answers(outcome: unknown, add: Add): void {
   const kind = field(outcome, 'kind');
@@ -175,9 +177,9 @@ export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anc
   for (const [index, entry] of branch.entries()) {
     const rows = index <= anchor ? before : after;
     let sourceId = entry.id;
-    const add: Add = (label, value) => {
+    const add: Add = (label, value, role) => {
       if (typeof value === 'string' && value.trim()) {
-        rows.push({ entryId: sourceId, label, text: value.trim() });
+        rows.push({ entryId: sourceId, label, text: value.trim(), role });
       }
     };
     const report: Report = (item) => {
@@ -196,7 +198,7 @@ export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anc
       const post = readChatPost(entry);
       if (post && !posts.has(post.submission.id)) {
         sourceId = nativePosts.get(post.submission.id) ?? entry.id;
-        add(`User ${post.submission.username}`, post.message);
+        add(`User ${post.submission.username}`, post.message, 'user');
         posts.add(post.submission.id);
       }
     } else if (entry.type === 'custom_message' && entry.customType === 'subagents') {
@@ -212,7 +214,7 @@ export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anc
       const msg = entry.message;
       if (msg.role === 'user') {
         if (!entry.submission || !posts.has(entry.submission.id)) {
-          add(entry.submission ? `User ${entry.submission.username}` : 'User', contentText(msg.content));
+          add(entry.submission ? `User ${entry.submission.username}` : 'User', contentText(msg.content), 'user');
         }
       } else if (msg.role === 'assistant') {
         for (const block of msg.content) {
@@ -246,7 +248,8 @@ function recent(rows: ReadonlyArray<Row>, maxChars: number, cited: boolean) {
   let remaining = maxChars;
   let clipped = false;
   for (let index = rows.length - 1; index >= 0; index--) {
-    const { entryId, label, text } = rows[index];
+    const { entryId, label, text: sourceText, role } = rows[index];
+    const text = role === 'user' ? replyForModel(sourceText) : sourceText;
     const prefix = `${cited ? `[S${index + 1}] ` : ''}${label}: `;
     if (remaining <= prefix.length + 2) {
       break;
@@ -254,7 +257,7 @@ function recent(rows: ReadonlyArray<Row>, maxChars: number, cited: boolean) {
     const limit = remaining - prefix.length - 1;
     clipped ||= text.length > limit;
     const line = prefix + (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
-    selected.push({ source: { entryId, label: `${label}: ${text}`.slice(0, 80) }, line });
+    selected.push({ source: { entryId, label: `${label}: ${sourceText}`.slice(0, 80) }, line });
     remaining -= line.length + 1;
   }
   return { selected: selected.reverse(), remaining, firstNumber: rows.length - selected.length + 1, partial: clipped || selected.length < rows.length };

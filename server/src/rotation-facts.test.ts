@@ -6,7 +6,7 @@ import { createAgentSessionFromServices, createAgentSessionServices, ModelRuntim
 import { registerProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
+import { encodeReply, SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, TaskWorkspace } from '../../shared/dist/index.js';
 import { parseConfig } from './config.js';
 import { createPimoteDocsExtension } from './pimote-docs/index.js';
@@ -264,7 +264,7 @@ it('shares a task goal across sessions without making it a condition of session 
   expect(restarted.facts.get(second)).toMatchObject({ phase: 'done', taskGoalComplete: true, assessedGoalVersion: 0 });
 });
 
-it('gives an independently loaded child the live task goal and docs without root completion authority', async () => {
+it('gives an independently loaded child the live task goal, docs and quote context without root completion authority', async () => {
   const { slot, faux, cwd, agentDir, runtime, taskGoal } = await openRoot(undefined, 'Plan the migration');
   const childCwd = await mkdtemp(join(tmpdir(), 'pimote-task-child-'));
   onTestFinished(() => rm(childCwd, { recursive: true, force: true }));
@@ -295,16 +295,23 @@ it('gives an independently loaded child the live task goal and docs without root
   onTestFinished(() => child.dispose());
   await child.bindExtensions({});
   expect(child.sessionManager.getCwd()).not.toBe(cwd);
+  const task = encodeReply(
+    [{ ref: 'p', source: 'p', title: 'Step', body: '', passage: { sessionId: 's', message: 'row:1', block: 'b', start: 0, end: 4, excerpt: 'Step' } }],
+    'Work on the assigned step.',
+  );
   for (const goal of ['Plan the migration', 'Ship the migration', undefined]) {
     taskGoal.goal = goal;
     const seen: Array<NonNullable<ReturnType<typeof getCurrentSystemMessage>>['sections']> = [];
+    let request = '';
     faux.setResponses([
       (context) => {
+        request = contentText(context.messages.findLast((message) => message.role === 'user')!.content);
         seen.push(getCurrentSystemMessage(context.messages)?.sections);
         return fauxAssistantMessage('Finished the assigned step.');
       },
     ]);
-    await child.prompt('Work on the assigned step.');
+    await child.prompt(task);
+    expect(request).toBe('<quote>\n  <excerpt>Step</excerpt>\n</quote>\n\nWork on the assigned step.');
     expect(seen).toHaveLength(1);
     const [sections] = seen;
     expect(sections?.['pimote-docs']).toContain('docs/shipped/markdown.md');
