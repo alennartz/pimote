@@ -99,9 +99,14 @@ function isHubInfo(value: unknown): value is NonNullable<WorkspaceInfo['hub']> {
   return isObject(value) && 'representation' in value && (value.representation === 'symlink' || value.representation === 'worktree');
 }
 
+function validDurableFlag(value: unknown): boolean {
+  return isObject(value) && (!('durable' in value) || value.durable === undefined || value.durable === true);
+}
+
 function isPersonaInfo(value: unknown): value is NonNullable<WorkspaceInfo['persona']> {
   return (
     isObject(value) &&
+    validDurableFlag(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
     (!('description' in value) || value.description === undefined || typeof value.description === 'string')
   );
@@ -159,6 +164,7 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
     typeof value.modified === 'string' &&
     'messageCount' in value &&
     typeof value.messageCount === 'number' &&
+    validDurableFlag(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
     (!('firstMessage' in value) || value.firstMessage === undefined || typeof value.firstMessage === 'string') &&
     (!('archived' in value) || value.archived === undefined || typeof value.archived === 'boolean') &&
@@ -208,6 +214,8 @@ export function isSessionMeta(value: unknown): value is SessionMeta {
       typeof contextUsage.contextWindow === 'number');
   return (
     validContextUsage &&
+    validDurableFlag(value) &&
+    (!('backgroundCostUsd' in value) || value.backgroundCostUsd === undefined || typeof value.backgroundCostUsd === 'number') &&
     (value.gitBranch === null || typeof value.gitBranch === 'string') &&
     (!('gitScope' in value) ||
       value.gitScope === undefined ||

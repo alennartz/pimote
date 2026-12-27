@@ -1,4 +1,4 @@
-import { codeWorkspaceAgentsMd, personaAgentsMd } from './workspace-seeding.js';
+import { codeWorkspaceAgentsMd } from './workspace-seeding.js';
 import type { WorkspaceNature } from './workspace-model/index.js';
 
 /**
@@ -24,8 +24,13 @@ import type { WorkspaceNature } from './workspace-model/index.js';
 const OPEN = '<!-- pimote:members (managed block) -->';
 const CLOSE = '<!-- /pimote:members -->';
 
-/** The member's exact seeded link line — byte-deterministic per (name, nature). */
-export function seededMemberLine(name: string, nature: 'code' | 'persona'): string {
+export type MemberKind = WorkspaceNature | 'agent';
+const memberKinds = ['code', 'persona', 'agent'] as const;
+
+export function seededMemberLine(name: string, nature: MemberKind): string {
+  if (nature === 'agent') {
+    return `- ${name} (Agent): use its persistent Pimote conversation, not a sub-agent.`;
+  }
   return nature === 'code' ? `- ${name} (code): read nested AGENTS.md for context.` : `- ${name} (persona): always spin a sub-agent in this workspace to interact with it.`;
 }
 
@@ -84,9 +89,9 @@ export function managedMemberNature(markdown: string, name: string): WorkspaceNa
   if (block === null) {
     return undefined;
   }
-  for (const nature of ['code', 'persona'] as const) {
+  for (const nature of memberKinds) {
     if (wholeLineOffset(block.inner, seededMemberLine(name, nature)) !== -1) {
-      return nature;
+      return nature === 'agent' ? 'persona' : nature;
     }
   }
   return undefined;
@@ -104,7 +109,7 @@ export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArra
       .map((line) => line.trim())
       .filter(Boolean),
   );
-  return members.every((member) => lines.has(seededMemberLine(member.name, member.nature)));
+  return members.every((member) => lines.has(seededMemberLine(member.name, member.nature)) || (member.nature === 'persona' && lines.has(seededMemberLine(member.name, 'agent'))));
 }
 
 /** Delete `line` byte-exact; no-op when the markers or the line are gone. */
@@ -121,21 +126,13 @@ export function removeMemberLine(markdown: string, line: string): string {
   return markdown.slice(0, start) + markdown.slice(start + line.length + 1);
 }
 
-/**
- * Render the registry-created hub `AGENTS.md`. The hub variant leads with a
- * `# <name>` heading and the optional body; the team variant leads with persona-marker front matter and the
- * optional persona text — both from the shared seed renderers, so the workspace
- * and hub paths cannot drift. Both then declare the members managed block,
- * seeded via `injectMemberLine` so creation and later removal use the same
- * byte strings. Source-listed hubs keep their `agentsMarkdown`.
- */
-export function hubAgentsMarkdown(input: {
-  name: string;
-  members: Array<{ name: string; nature: 'code' | 'persona' }>;
-  body?: string;
-  persona?: { description: string; personaText: string };
-}): string {
-  const head = input.persona ? personaAgentsMd(input.name, input.persona.description, input.persona.personaText) : codeWorkspaceAgentsMd(input.name, input.body ?? '');
+/** Remove exact managed lines even when the member has changed kind or disappeared. */
+export function removeManagedMember(markdown: string, name: string): string {
+  return memberKinds.reduce((text, kind) => removeMemberLine(text, seededMemberLine(name, kind)), markdown);
+}
+
+export function hubAgentsMarkdown(input: { name: string; members: Array<{ name: string; nature: MemberKind }>; body?: string }): string {
+  const head = codeWorkspaceAgentsMd(input.name, input.body ?? '');
   const intro = 'A hub is a workspace composed of shortcuts to its members:';
   const seeded = `${head}\n${intro}\n\n${OPEN}\n${CLOSE}\n`;
   return input.members.reduce((markdown, member) => injectMemberLine(markdown, seededMemberLine(member.name, member.nature)), seeded);

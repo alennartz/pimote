@@ -22,6 +22,7 @@ interface SavedWork {
   file?: string;
   anchor: string;
   landed?: Landed;
+  agent?: { created: number; messageCount: number };
 }
 
 interface LiveWork {
@@ -82,6 +83,12 @@ function savedWork(value: unknown): value is SavedWork {
     'anchor' in value &&
     typeof value.anchor === 'string' &&
     (!('file' in value) || typeof value.file === 'string') &&
+    (!('agent' in value) ||
+      (object(value.agent) &&
+        'created' in value.agent &&
+        Number.isSafeInteger(value.agent.created) &&
+        'messageCount' in value.agent &&
+        Number.isSafeInteger(value.agent.messageCount))) &&
     'phase' in fact &&
     (fact.phase === 'draft' || fact.phase === 'working' || fact.phase === 'waiting' || fact.phase === 'done') &&
     'revision' in fact &&
@@ -149,6 +156,24 @@ export class RotationFacts {
 
   get(id: string): WorkFact | undefined {
     return this.saved.get(id)?.fact;
+  }
+
+  agentSummary(id: string) {
+    return this.saved.get(id)?.agent;
+  }
+
+  recordAgent(id: string, folder: string, phase: 'draft' | 'working' | 'waiting', messageCount: number): void {
+    const previous = this.saved.get(id);
+    if (previous?.fact.phase === phase && previous.agent?.messageCount === messageCount) {
+      return;
+    }
+    const now = Date.now();
+    this.saved.set(id, {
+      anchor: folder,
+      fact: { phase, revision: randomUUID(), since: now },
+      agent: { created: previous?.agent?.created ?? now, messageCount },
+    });
+    this.invalidate(id, folder);
   }
 
   /** Only a reply at the current branch tip, never text from an earlier assignment. */

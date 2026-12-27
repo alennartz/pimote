@@ -191,7 +191,7 @@ export class RotationSubscriptions {
     }
   }
 
-  async sent(root: Root, sessionId: string) {
+  async sent(root: Pick<Root, 'getSessionId'>, sessionId: string) {
     const subscription = this.subscriptions.get(root.getSessionId());
     if (subscription?.root !== root || !this.recipient(subscription)) {
       return;

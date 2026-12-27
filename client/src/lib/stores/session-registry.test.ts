@@ -2954,6 +2954,57 @@ describe('parallel new sessions', () => {
     expect(send.mock.calls.some(([command]) => ['get_state', 'get_messages', 'get_session_meta', 'get_commands'].includes(command.type))).toBe(false);
   });
 
+  it('keeps the pinned Agent, history and in-flight answer across a reconnect', async () => {
+    const sessionId = 'parallel-agent';
+    const workspacePath = '/repos/ada';
+    const meta = { durable: true as const, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
+    const initialSnapshot = {
+      type: 'full_resync' as const,
+      sessionId,
+      cursor: 3,
+      replayId: 'agent',
+      state: makeRuntimeState(sessionId),
+      hasOlder: true,
+      messages: [{ ...makeUserMessage('First question'), entryId: 'agent-entry-2' }, makeAssistantMessage('First answer')],
+    };
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: true, data: { sessionId, workspacePath, meta, initialSnapshot } });
+    await openNewSession(workspacePath);
+    expect(sessionRegistry.viewed?.durable).toBe(true);
+    expect(sessionRegistry.viewed?.messages).toEqual(initialSnapshot.messages);
+    sessionRegistry.setDraftText(sessionId, 'My draft');
+
+    connection.onSessionRestored!(sessionId, { sessionId, workspacePath, meta });
+    sessionRegistry.handleEvent({
+      ...initialSnapshot,
+      state: { ...initialSnapshot.state, isStreaming: true },
+      messages: [...initialSnapshot.messages, makeUserMessage('Second question')],
+      streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'Second' }] },
+    });
+    const earlier = { ...makeUserMessage('Earlier'), entryId: 'agent-entry-1' };
+    vi.mocked(connection.send)
+      .mockResolvedValueOnce({
+        id: 'before',
+        success: true,
+        data: { entries: [{ message: { ...makeUserMessage('Ear…'), entryId: earlier.entryId, deferred: true } }], hasOlder: false },
+      })
+      .mockResolvedValueOnce({ id: 'content', success: true, data: { entries: [{ message: earlier }], hasOlder: false } });
+    const page = sessionRegistry.loadOlderMessages(sessionId);
+    sessionRegistry.handleEvent(makeSessionEvent('message_update', sessionId, { contentIndex: 0, subtype: 'delta', content: { type: 'text', text: ' answer' } }));
+    await page;
+    expect(connection.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'get_transcript_window', sessionId, query: expect.objectContaining({ anchor: { kind: 'before', entryId: 'agent-entry-2' } }) }),
+    );
+    expect(sessionRegistry.viewed?.messages).toEqual([earlier, ...initialSnapshot.messages, makeUserMessage('Second question')]);
+    expect(sessionRegistry.viewed?.hasOlder).toBe(false);
+    expect(sessionRegistry.viewed).toMatchObject({
+      sessionId,
+      durable: true,
+      draftText: 'My draft',
+      isStreaming: true,
+      streamingMessage: { content: [{ type: 'text', text: 'Second answer' }] },
+    });
+  });
+
   it('does not apply an initial snapshot for another session', async () => {
     sessionRegistry.addSession('parallel-other', '/repos/other', 'other');
     sessionRegistry.sessions['parallel-other'].messages = [makeUserMessage('original')];

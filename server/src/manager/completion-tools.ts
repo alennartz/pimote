@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, StaticObject } from '@earendil-works/pi-schema';
 import { raceSignal } from '../concurrency.js';
@@ -32,7 +32,7 @@ export interface CompletionPort {
   unarchive(id: string, signal?: AbortSignal): Promise<Static<typeof unarchived>>;
 }
 
-export function registerCompletionTools(pi: ExtensionAPI, { completion, queue, serverId = '' }: ManagerToolContext, boundUsername?: string) {
+export function registerCompletionTools(pi: ToolRegistry, { completion, queue, serverId = '' }: ManagerToolContext, boundUsername?: string) {
   if (!completion) {
     return;
   }

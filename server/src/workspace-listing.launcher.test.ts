@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { isTaskResult } from '../../shared/dist/index.js';
 import type { TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
 import { WorkspaceListing } from './workspace-listing.js';
+import { agentSessionId } from './agents/id.js';
 import type { WorkspaceListingDeps, LiveSessionRef } from './workspace-listing.js';
 import type { SessionSummary } from './session-summaries.js';
 
@@ -312,7 +313,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(all.sessions[0]).toMatchObject({ sessionId: 'history', taskId: 'old', taskArchived: true, primary });
   });
 
-  it('finds the Manager workspace and its sessions only in the launcher', async () => {
+  it('finds the Manager and its pinned conversation only in the launcher, excluding old Pi sessions', async () => {
     const managerPath = '/pimote/manager-root';
     const service = new WorkspaceListing({
       ...fakeDeps({
@@ -321,13 +322,13 @@ describe('WorkspaceListing.searchLauncher contract', () => {
           [managerPath]: [summary('manager-session', '2026-01-02T00:00:00Z', { name: 'Manager planning' })],
         },
       }),
-      launcherOnlyRows: [row(managerPath, { nature: 'persona', persona: { name: 'Manager' } })],
+      launcherOnlyRows: [row(managerPath, { nature: 'persona', persona: { name: 'Manager', durable: true } })],
     });
     await warm(service);
 
     const results = await service.searchLauncher({ query: 'manager' });
     expect(results.workspaces.map((workspace) => workspace.path)).toEqual([managerPath]);
-    expect(results.sessions).toMatchObject([{ sessionId: 'manager-session', workspacePath: managerPath }]);
+    expect(results.sessions).toMatchObject([{ sessionId: agentSessionId(managerPath), workspacePath: managerPath, workspace: { persona: { durable: true } } }]);
 
     const dashboard = await service.query({ query: 'manager' });
     expect(dashboard.rows).toEqual([]);

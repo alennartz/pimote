@@ -61,7 +61,8 @@
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
   let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
   let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
-  let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
+  let forkAction = $derived(source || childSurface || readOnly || session?.durable ? undefined : handleFork);
+  let redoAction = $derived(source || readOnly || session?.durable ? undefined : handleRedo);
 
   // Transcript redo and draft flow
 
@@ -459,7 +460,7 @@
   $effect(() => {
     const sessionId = session?.sessionId;
     if (sessionId) branchTreeStore.cacheVersion(sessionId);
-    if (!sessionId || source || readOnly || !hasPersistedEntries) {
+    if (!sessionId || source || session?.durable || readOnly || !hasPersistedEntries) {
       treeSnapshot = null;
       return;
     }
@@ -630,6 +631,13 @@
     return index >= 0 ? index : tailWindowStart;
   });
   const visibleEntries = $derived(displayEntries.slice(windowStart));
+
+  async function loadOlderMessages() {
+    const id = session?.sessionId;
+    if (!id) return;
+    await sessionRegistry.loadOlderMessages(id);
+    if (windowViewKey === id && displayEntries.length) windowAnchor = { view: id, key: displayEntries[0].key };
+  }
 
   function previousUserBefore(end: number): string | null {
     for (let index = end - 1; index >= 0; index -= 1) {
@@ -837,6 +845,12 @@
         </div>
       {/if}
 
+      {#if !source && session?.durable && session.hasOlder && windowStart === 0}
+        <button type="button" class="text-muted-foreground hover:text-foreground mx-auto block p-3 text-sm" disabled={session.loadingOlder} onclick={loadOlderMessages}>
+          {session.loadingOlder ? 'Loading…' : 'Load earlier messages'}
+        </button>
+        {#if session.historyError}<p role="alert" class="text-destructive text-center text-sm">{session.historyError}</p>{/if}
+      {/if}
       {#each visibleEntries as entry (entry.key)}
         <div
           class="transcript-row"
@@ -868,8 +882,8 @@
               {historyBusy}
               {forkBusy}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
-              store={branchTreeStore}
-              onRedo={source || readOnly ? undefined : handleRedo}
+              store={session?.durable ? undefined : branchTreeStore}
+              onRedo={redoAction}
               onFork={forkAction}
             />
           {/if}
@@ -901,7 +915,7 @@
   {#if scrollContainer && addToReply}
     {#key windowViewKey}<QuoteSelection container={scrollContainer} {addToReply} />{/key}
   {/if}
-  {#if !source && !readOnly && !mobileViewport && stickyEntryId}
+  {#if !source && !readOnly && !session?.durable && !mobileViewport && stickyEntryId}
     {@const stickyEntry = displayEntries.find((entry) => entry.kind === 'message' && entry.key === stickyEntryId)}
     {#if stickyEntry && stickyEntry.kind === 'message' && stickyEntry.message.role === 'user' && session?.sessionId}
       {#key stickyEntryId}
@@ -914,7 +928,7 @@
             {historyBusy}
             {forkBusy}
             store={branchTreeStore}
-            onRedo={handleRedo}
+            onRedo={redoAction}
             onFork={forkAction}
             onJump={() => scrollToEntry(stickyEntryId)}
           />

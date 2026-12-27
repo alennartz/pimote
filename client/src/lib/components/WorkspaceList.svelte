@@ -408,10 +408,13 @@
       { label: workspace.favorite ? 'Unfavorite' : 'Favorite', icon: Star, run: () => void updateWorkspace(workspace, { favorite: !workspace.favorite }) },
       { label: 'Add tag…', icon: Tag, run: () => openTagDialog(workspace) },
       {
-        label: 'Edit AGENTS.md…',
+        label: workspace.persona?.durable ? 'Edit SOUL.md…' : 'Edit AGENTS.md…',
         icon: FilePen,
         disabled: connection.status !== 'connected' || workspace.missing,
-        run: () => void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace)),
+        run: () => {
+          if (workspace.persona?.durable) void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace), true);
+          else void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace));
+        },
       },
     ];
     if (workspace.taskCount !== undefined && !workspace.archived)
@@ -445,7 +448,7 @@
     if (!actionsMenuOpen && !showArchiveAllDialog) return [];
     return workspaceStore.workspaces.flatMap(({ path }) => {
       const sessions = workspaceStore.sessions.get(path) ?? [];
-      const ids = sessions.filter((s) => !s.archived && !s.liveStatus && !isOpenSession(s)).map((s) => s.id);
+      const ids = sessions.filter((s) => !s.durable && !s.archived && !s.liveStatus && !isOpenSession(s)).map((s) => s.id);
       return ids.length ? [{ workspacePath: path, sessionIds: ids }] : [];
     });
   });

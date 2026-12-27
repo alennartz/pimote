@@ -84,6 +84,7 @@ function workspaceFolderPaths(tree: DiscoveryTree): WorkspaceFolderPaths {
 
 /** One completed walk's stamp; kept as the cached listing until invalidated. */
 interface ListingStamp {
+  sourcesComplete: boolean;
   entries: Array<RepoInfo>;
   /** The discovery walk this listing was derived from; tree readers reuse it. */
   tree: DiscoveryTree;
@@ -775,8 +776,11 @@ export class RepoIndex {
    * the listing. Derived, never persisted — the workspace view uses them to
    * surface persona homes as persona rows instead of dropping them.
    */
-  async listSourcePersonas(): Promise<Array<PersonaSourceEntry>> {
-    await this.currentStamp(false);
+  async listSourcePersonas(options?: { requireComplete?: boolean }): Promise<Array<PersonaSourceEntry>> {
+    const stamp = await this.currentStamp(false);
+    if (options?.requireComplete && (!stamp.sourcesComplete || stamp !== this.listing)) {
+      throw new Error('Workspace sources incomplete');
+    }
     return this.personaSources;
   }
 
@@ -921,12 +925,14 @@ export class RepoIndex {
 
     const sourceHubs: Array<HubSourceEntry> = [];
     const personaSources: Array<PersonaSourceEntry> = [];
+    let sourcesComplete = true;
     const seenHubPaths = new Set<string>();
     for (const source of sources) {
       let contributed: SourceTree;
       try {
         contributed = sourceTree(source.id, await source.list(), this.excludedEntryPaths);
       } catch (error) {
+        sourcesComplete = false;
         console.warn(`[repo-index] source "${source.id}" failed; skipping its entries`, error);
         continue;
       }
@@ -938,6 +944,10 @@ export class RepoIndex {
           if (!seenHubPaths.has(entry.path)) {
             seenHubPaths.add(entry.path);
             sourceHubs.push(entry);
+            const { persona } = await classifyWorkspace(nodeWorkspaceFs, entry.path);
+            if (persona?.durable) {
+              personaSources.push({ path: entry.path, persona, tags: entry.tags });
+            }
           }
           continue;
         }
@@ -969,7 +979,7 @@ export class RepoIndex {
     // Freshly scanned entries were just observed on disk; only source-contributed
     // entries need existence checks, bounded in parallel.
     const entries = await mapWithConcurrency([...byPath.values()], 16, (repo) => (scannedPaths.has(repo.path) ? Promise.resolve(repo) : this.markMissing(repo)));
-    const stamp: ListingStamp = { entries, tree, folderPaths: workspaceFolderPaths(tree), at: this.now() };
+    const stamp: ListingStamp = { sourcesComplete, entries, tree, folderPaths: workspaceFolderPaths(tree), at: this.now() };
     if (generation === this.walkGeneration) {
       this.sourceHubs = { entries: sourceHubs, at: this.now() };
       this.personaSources = personaSources;

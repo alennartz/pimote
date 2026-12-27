@@ -17,6 +17,7 @@ import {
 } from '../../shared/dist/index.js';
 import type { CostBands, NotificationStateEvent, PendingNotification, QueuePriorityPosition, RotationPark, TranscriptWidth } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
+import { agentSessionId } from './agents/id.js';
 
 /** One open session in a user's profile. */
 export interface SessionRef {
@@ -417,7 +418,16 @@ export class UserProfiles {
     }
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
-      const kept = profile.sessions.filter((ref) => validSessionIds.has(ref.sessionId));
+      // A legacy transcript can still exist on disk but no longer be openable in a pinned workspace.
+      const retired = new Set<string>();
+      for (const ref of profile.sessions) {
+        const pin = agentSessionId(ref.workspacePath);
+        if (pin !== ref.sessionId && validSessionIds.has(pin)) {
+          retired.add(ref.sessionId);
+        }
+      }
+      const canOpen = (id: string) => validSessionIds.has(id) && !retired.has(id);
+      const kept = profile.sessions.filter((ref) => canOpen(ref.sessionId));
       // A view whose root is gone can never be served again: the borrowed
       // runtime died with the root slot.
       const views = profile.views.filter((view) => kept.some((ref) => ref.sessionId === view.rootSessionId));
@@ -436,7 +446,7 @@ export class UserProfiles {
           participation = keptParticipation;
         }
       }
-      const released = releaseDependencies(profile, (id) => validSessionIds.has(id));
+      const released = releaseDependencies(profile, canOpen);
       if (!released && kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged) {
         continue;
       }
@@ -449,9 +459,9 @@ export class UserProfiles {
         participation,
         order,
         selectedSessionId,
-        schedule: profile.schedule?.filter((row) => validSessionIds.has(row.sessionId)),
+        schedule: profile.schedule?.filter((row) => canOpen(row.sessionId)),
       };
-      this.removeNotifications(name, (item) => !validSessionIds.has(item.sessionId));
+      this.removeNotifications(name, (item) => !canOpen(item.sessionId));
       pruned = true;
     }
     if (pruned) {

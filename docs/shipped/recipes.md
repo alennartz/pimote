@@ -16,13 +16,13 @@ pimote_create_workspace { kind: "repository", name: "app", parentPath: "/srv/rep
 
 Seeds `app/AGENTS.md` and runs `git init`. Make an initial commit before starting a task.
 
-## Persona
+## Agent
 
 ```text
-pimote_create_workspace { kind: "persona", name: "ada", parentPath: "/srv/repos", description: "debugging specialist", prompt: "You are Ada." }
+pimote_create_workspace { kind: "agent", name: "ada", parentPath: "/srv/repos", description: "debugging specialist", prompt: "You are Ada." }
 ```
 
-Runs `git init` and writes a persona marker in `AGENTS.md` and a `memory.md` stub. `description` is required. The optional `prompt` precedes the built-in persona instructions.
+Initializes Git and writes the optional `prompt` verbatim to `SOUL.md`. `description` is required. The display name and description live in `.pimote/agent.json`; private history and memory are ignored by Git.
 
 ## Hub
 
@@ -38,4 +38,4 @@ Creates a Git repository with shared member links. Pimote commits the generated 
 pimote_create_workspace { kind: "team", name: "danny", parentPath: "/srv/repos", description: "crew lead", prompt: "You are Danny Ocean.", memberPaths: ["/srv/repos/rusty", "/srv/repos/livingston"] }
 ```
 
-Initializes Git and creates member links, a persona marker, a managed member block, and `memory.md`. As for a persona, `description` is required. A team uses `prompt` directly without the built-in persona template.
+Creates an Agent with member links. The managed membership block lives in `AGENTS.md`, separate from `SOUL.md`. As for an Agent, `description` is required.

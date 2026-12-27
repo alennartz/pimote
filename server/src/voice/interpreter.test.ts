@@ -243,7 +243,7 @@ it('uses one focus across servers and advances from a locked remote dispatch onl
   const receiveSessionMessage = vi.fn(async () => 'started' as const);
   const initial = await local.subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
   expect(initial).toMatchObject({ total: 2, rows: [{ sessionId, locked: true }] });
-  const disconnect = local.delivery.connectPrivateRoot(root, { receiveSessionMessage }, () => false, local.subscriptions.peers(root));
+  const disconnect = local.delivery.connectPrivateRoot(root.getSessionId(), { receiveSessionMessage }, () => false, local.subscriptions.peers(root));
   const release = Promise.withResolvers<void>();
   try {
     void createExtensionUIBridge(local.alice).select('Local decision?', ['A', 'B'], { collectVotes: true });

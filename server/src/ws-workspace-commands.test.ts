@@ -15,7 +15,7 @@ const { seedPersonaWorkspaceMock } = vi.hoisted(() => ({
 
 vi.mock('./manager/seed.js', async (importOriginal) => ({
   ...(await importOriginal<typeof SeedModule>()),
-  seedPersonaWorkspace: seedPersonaWorkspaceMock,
+  seedAgentWorkspace: seedPersonaWorkspaceMock,
 }));
 
 function createMockWs() {

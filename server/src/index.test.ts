@@ -11,6 +11,7 @@ import type * as WorkspaceRegistryModule from './workspace-registry.js';
 import type * as UserProfilesModule from './user-profiles.js';
 import type * as ExtensionHostModule from './pimote-extensions/index.js';
 import type * as ServerModule from './server.js';
+import { agentSessionId } from './agents/id.js';
 import type * as SessionManagerModule from './session-manager.js';
 import type { PimoteResponse, PimoteCommand } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
@@ -58,6 +59,9 @@ const mocks = vi.hoisted(() => {
     getModelRuntime: vi.fn(() => ({})),
     getAllSessions: vi.fn(() => []),
     getSession: vi.fn(() => undefined),
+    getAgent: vi.fn(),
+    agentFolder: vi.fn(),
+    agentActivity: { listLiveSessions: () => [], get: () => undefined },
     getLastKnownGitBranch: vi.fn(() => null),
     closeSession: vi.fn(async () => undefined),
     openSession: vi.fn(async () => 'session-new'),
@@ -246,6 +250,7 @@ function resetMocks(): void {
       },
     ],
   }));
+  mocks.sessionManager.getAgent.mockReset();
   mocks.sessionManager.startIdleCheck.mockReset();
   mocks.sessionManager.getAllSessions.mockReset().mockReturnValue([]);
   mocks.sessionManager.getSession.mockReset().mockReturnValue(undefined);
@@ -300,9 +305,9 @@ describe('main — file download bootstrap wiring', () => {
   it('shares the bootstrapped manager between the HTTP route and every session extension factory', async () => {
     await main({ portOverride: 4321 });
 
-    expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['session-1']) }));
+    expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set([agentSessionId(mocks.config.managerRoot), 'session-1']) }));
     expect(mocks.userProfiles.load).toHaveBeenCalledOnce();
-    expect(mocks.userProfiles.gc).toHaveBeenCalledWith(new Set(['session-1']), new Set());
+    expect(mocks.userProfiles.gc).toHaveBeenCalledWith(new Set([agentSessionId(mocks.config.managerRoot), 'session-1']), new Set());
     expect(mocks.scanWorkspaceModel).toHaveBeenCalledWith({ roots: ['/workspace'], onWarning: expect.any(Function) });
     expect(PimoteSessionManager.create).toHaveBeenCalledWith(
       mocks.config,
@@ -451,8 +456,8 @@ describe('main — file download bootstrap wiring', () => {
 
     await main();
 
-    expect(mocks.gcStaticHostStore).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['session-1']) }));
-    expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['session-1']) }));
+    expect(mocks.gcStaticHostStore).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set([agentSessionId(mocks.config.managerRoot), 'session-1']) }));
+    expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set([agentSessionId(mocks.config.managerRoot), 'session-1']) }));
   });
 
   it('enumerates canonical entry paths and reach paths exactly once each', async () => {
@@ -485,7 +490,48 @@ describe('main — file download bootstrap wiring', () => {
     expect(mocks.sessionRecords.listSessionRecords).toHaveBeenCalledWith('/workspace/shared/member', { failOnError: true });
     expect(mocks.sessionRecords.listSessionRecords).toHaveBeenCalledWith('/workspace/other/shared-link', { failOnError: true });
     expect(mocks.sessionRecords.listSessionRecords).toHaveBeenCalledWith('/srv/manager-home', { failOnError: true });
-    expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['session-1', 'manager-session']) }));
+    expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(
+      expect.objectContaining({ validSessionIds: new Set([agentSessionId(mocks.config.managerRoot), 'session-1', 'manager-session']) }),
+    );
+  });
+
+  it('retains pinned conversations from workspace sources outside scan roots at boot', async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pimote-source-agent-'));
+    onTestFinished(async () => {
+      mocks.extensionDirectory = undefined;
+      await rm(dir, { recursive: true, force: true });
+    });
+    mocks.extensionDirectory = dir;
+    await writeFile(join(dir, 'SOUL.md'), 'Outside the scan roots');
+    await writeFile(
+      join(dir, 'source.mjs'),
+      `
+      export default ({ workspaces }) => workspaces.registerSource({
+        id: 'agent-source',
+        list: async () => [{ kind: 'repo', path: ${JSON.stringify(dir)}, name: 'Designer', branch: null, dirty: false, ahead: 0, behind: 0 }],
+      });
+    `,
+    );
+    await main();
+    expect(mocks.userProfiles.gc).toHaveBeenCalledWith(new Set(['session-1', agentSessionId(mocks.config.managerRoot), agentSessionId(dir)]), new Set());
+  });
+
+  it('preserves Agent links when a workspace source cannot be enumerated', async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pimote-missing-source-'));
+    onTestFinished(async () => {
+      mocks.extensionDirectory = undefined;
+      await rm(dir, { recursive: true, force: true });
+    });
+    mocks.extensionDirectory = dir;
+    await writeFile(
+      join(dir, 'source.mjs'),
+      `export default ({workspaces}) => workspaces.registerSource({
+      id:'offline', list:async () => { throw new Error('source offline'); }
+    });`,
+    );
+    await main();
+    expect(mocks.userProfiles.gc).not.toHaveBeenCalled();
+    expect(mocks.gcStaticHostStore).not.toHaveBeenCalled();
   });
 
   it('suppresses the sweep when the scan work budget was exceeded', async () => {
@@ -910,7 +956,7 @@ describe('main — manager toolset port wiring', () => {
     await profiles.load();
     expect(profiles.get('alice')).toEqual([kept]);
     expect(profiles.selection('alice')).toBeNull();
-    expect(mocks.gcStaticHostStore).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['archived', 'kept']) }));
+    expect(mocks.gcStaticHostStore).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set([agentSessionId(mocks.config.managerRoot), 'archived', 'kept']) }));
   });
 
   it('wires listDiskSessions: search lists every workspace through SessionRecords and enriches with the archived lookup', async () => {
@@ -951,10 +997,10 @@ describe('main — manager toolset port wiring', () => {
     ]);
   });
 
-  it('dispatches one message to a new Manager session without waiting for a reply', async () => {
-    const prompt = vi.fn(() => new Promise<void>(() => {}));
+  it('delivers Ask Manager to the pinned Agent without opening a Pi session', async () => {
+    const submit = vi.fn(async () => undefined);
     mocks.sessionManager.openSession.mockResolvedValue('manager-1');
-    mocks.sessionManager.getSession.mockReturnValue({ session: { prompt }, workspacePath: mocks.config.managerRoot });
+    mocks.sessionManager.getAgent.mockReturnValue({ submit, folder: mocks.config.managerRoot });
     await main({ portOverride: 4321 });
     const tools: Array<FakeToolDef> = [];
     mocks.sessionManagerCreate.mock.calls[0][2].askManagerFactory?.({ registerTool: (tool: FakeToolDef) => tools.push(tool), on() {} });
@@ -966,7 +1012,7 @@ describe('main — manager toolset port wiring', () => {
 
     const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, ctx);
     expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
-    expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
     expect(result.structuredContent).toEqual({ sessionId: publicId('manager-1'), url: `/sessions/${publicId('manager-1')}` });
     expect(result.details).toEqual({ sessionId: publicId('manager-1') });
   });

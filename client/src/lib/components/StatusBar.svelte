@@ -70,7 +70,7 @@
         </span>
         <span class="px-1 opacity-45" aria-hidden="true">/</span>
       {/if}
-      {#if activeChild}
+      {#if activeChild || conversation?.durable}
         <span class="text-foreground truncate font-semibold" title={sessionDisplayName}>{sessionDisplayName}</span>
       {:else if conversation}
         {#key conversation.sessionId}

@@ -73,13 +73,13 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/sessions.md#session-rotation) floats beside the composer. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. Use **Collapse navigation** to switch to the icon rail and **Expand navigation** to show the tree again. Drag either pane’s inner edge to resize it.
 
-On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Nothing is created on the server until you send.
+On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Manager is a persistent [Agent](docs/shipped/workspaces.md#agents): everyone with access returns to the same conversation. [Configure memory and models](docs/shipped/settings.md#agents) before first use.
 
-Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
+Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories, hubs, Agents, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
 
 Choose **New task** to start an isolated [task workspace](docs/shipped/tasks.md). From anywhere, **Mod+K** searches workspaces before sessions. Select a workspace and press **Enter** for a new session in that checkout or **→** for actions such as **New task** or **Stack task**.
 
-The manager persona can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
+The Manager Agent can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 
 ### Sessions
 
@@ -158,10 +158,12 @@ The server buffers recent events per session. On reconnect, Pimote replays avail
 ```bash
 git clone https://github.com/alennartz/pimote.git
 cd pimote
-npm install
+npm ci
 npm run build
 npm start
 ```
+
+The npm package and source checkout include the Agent runtime and embedded Second Brain. No separate service or sibling checkout is required. Only local Granite embeddings need npm on first use: Pimote installs the locked CPU runtime under `~/.cache/second-brain/granite-onnx/` with lifecycle scripts disabled. The first embedding downloads the model from Hugging Face to `~/.cache/second-brain/models/` unless a different model cache is configured. External embeddings need neither download.
 
 ## Configuration
 

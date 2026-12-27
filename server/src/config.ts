@@ -6,6 +6,8 @@ import { DEFAULT_APP_NAME } from './branding.js';
 import { DEFAULT_THEME_ID, normalizeBuiltinThemeId } from './theme-ids.js';
 import { parseAppsConfig } from './apps/validation.js';
 import type { AppsConfig } from './apps/types.js';
+import { parseAgentConfig } from './agents/config.js';
+import type { AgentConfig } from './agents/config.js';
 
 export type { AppsConfig };
 
@@ -24,11 +26,11 @@ export interface VoiceConfig {
 export interface PimoteConfig {
   roots: Array<string>;
   /**
-   * The manager persona's working directory — distinct from the scan roots. Its entry is excluded
+   * The Manager Agent's working directory — distinct from the scan roots. Its entry is excluded
    * from workspace listings and trees, so it never renders as a workspace row even when it sits inside a
    * scan root. Default `~/.local/state/pimote/manager` (the state-local manager directory); a
    * leading `~`/`~/` is expanded to the home directory at load. Never the home directory or one of
-   * its ancestors: pi loads an AGENTS.md into every session below it as ancestor context.
+   * its ancestors: a Manager workspace must not encompass all user projects.
    */
   managerRoot: string;
   idleTimeout: number;
@@ -47,6 +49,7 @@ export interface PimoteConfig {
   voice?: VoiceConfig;
   /** Durable global Apps gateway config (external Caddy sidecar + public wildcard origin). */
   apps?: AppsConfig;
+  agents?: AgentConfig;
   vapidPublicKey?: string;
   vapidPrivateKey?: string;
   vapidEmail?: string;
@@ -81,6 +84,7 @@ interface PimoteConfigInput {
   sessionDoneCriteria?: unknown;
   voice?: unknown;
   apps?: unknown;
+  agents?: unknown;
   vapidPublicKey?: unknown;
   vapidPrivateKey?: unknown;
   vapidEmail?: unknown;
@@ -128,11 +132,8 @@ function isWithin(path: string, dir: string): boolean {
 }
 
 /**
- * Placement guard for the manager root. Boot seeds a persona AGENTS.md there,
- * and pi loads it as context into every session at or below that directory.
- * A manager root that is or contains the home directory would silently steer
- * every pi session on the machine toward the manager persona — boot refuses
- * it. Paths must already be canonical.
+ * Manager is a Git workspace with private Agent state. Never seed it at the
+ * home directory or one of its ancestors. Paths must already be canonical.
  *
  * A manager root inside or equal to a scan root is legal: its only consequence
  * is a workspace row beside the pinned manager surface, and the listing assembly
@@ -144,7 +145,7 @@ export function managerRootPlacementError(managerRoot: string, home: string): st
   if (managerRoot === home || isWithin(home, managerRoot)) {
     return (
       `Config "managerRoot" (${managerRoot}) must not be or contain the home directory (${home}). ` +
-      'The boot-seeded manager persona AGENTS.md would load as ancestor context for every pi session below it. ' +
+      'The Manager workspace would include all home directory files. ' +
       'Set managerRoot to a dedicated directory outside your home tree.'
     );
   }
@@ -204,6 +205,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     sessionDoneCriteria: obj.sessionDoneCriteria?.trim(),
     voice: parseVoiceConfig(obj.voice),
     apps: parseAppsConfig(obj.apps, configPath),
+    agents: parseAgentConfig(obj.agents, configPath, home),
     vapidPublicKey: typeof obj.vapidPublicKey === 'string' ? obj.vapidPublicKey : undefined,
     vapidPrivateKey: typeof obj.vapidPrivateKey === 'string' ? obj.vapidPrivateKey : undefined,
     vapidEmail: typeof obj.vapidEmail === 'string' ? obj.vapidEmail : undefined,

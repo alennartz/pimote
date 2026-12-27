@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, int, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import type { TaskRequest } from '../../../shared/dist/index.js';
 import { toolObject } from '../tool-parameters.js';
@@ -24,7 +24,7 @@ function revisions(entries: Array<[string, string]>) {
   return refs;
 }
 
-export function registerTaskLifecycle(pi: ExtensionAPI, tasks: TaskPort): void {
+export function registerTaskLifecycle(pi: ToolRegistry, tasks: TaskPort): void {
   async function change(request: () => Change, signal?: AbortSignal): Promise<JsonToolResult> {
     signal?.throwIfAborted();
     try {

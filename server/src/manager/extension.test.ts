@@ -4,6 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
+import { obj } from '@earendil-works/pi-schema';
+import { createRegistry, defineTool, Harness, MemoryStorage } from '@earendil-works/pi-durable';
+import { createAgentMessagingExtension } from './durable.js';
+import { SessionDelivery } from '../session-message.js';
+import type { PimoteSessionManager } from '../session-manager.js';
+import { agentSessionId } from '../agents/id.js';
 import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
 import { createInterpreterExtension, createManagerChildExtension, createManagerExtension, interpreterToolNames } from './index.js';
 import { serveQueueAction } from './queue-actions.js';
@@ -140,6 +148,99 @@ function spyPorts() {
 function makeContext(ports: ReturnType<typeof spyPorts>, roots: Array<string> = ['/tmp']): ManagerToolContext {
   return { ...ports, config: { roots, managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 } };
 }
+
+it('routes requests to the pinned Manager and reserves privileged durable tools for its exact folder', async () => {
+  const ports = spyPorts();
+  const manager = makeContext(ports);
+  const root = manager.config.managerRoot;
+  const child = join(root, 'child');
+  const start = vi.fn(async () => agentSessionId(root));
+  const delivery = new SessionDelivery(
+    '',
+    () => {
+      throw new Error('No Pi session');
+    },
+    undefined,
+    start,
+  );
+  const entry = {
+    ...makePersonaWorkspace(child),
+    folderPath: [root],
+    persona: { name: 'Ada', durable: true },
+    members: [{ path: '/srv/designer', name: 'designer', nature: 'persona', representation: 'symlink' } as const],
+  };
+  ports.workspaces.list.mockResolvedValue([entry]);
+  for (const folder of [child, root]) {
+    const extension = createAgentMessagingExtension({ folder, sessionId: agentSessionId(folder), manager, delivery });
+    const registry = createRegistry();
+    const lookup = defineTool({
+      name: 'list_through_tool',
+      description: 'List through a nested call.',
+      replay: 'safe',
+      parameters: obj({}),
+      async execute(_args, api, context) {
+        const result = await api.executeTool('pimote_find_workspaces', {}, context);
+        return { output: [{ type: 'text', text: JSON.stringify(result.structuredOutput) }], isError: result.isError };
+      },
+    });
+    const nested = { name: 'nested', tools: [lookup] };
+    registry.install(extension);
+    registry.install(nested);
+    const fake = fauxProvider();
+    const models = createModels();
+    models.setProvider(fake.provider);
+    const ctx = BACKGROUND_CONTEXT;
+    const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
+    try {
+      const { provider, id: modelId } = fake.getModel();
+      const thread = await harness.root(ctx, { agent: { model: { provider, modelId }, cwd: folder, extensions: [extension, nested] } });
+      const calls =
+        folder === root
+          ? [fauxToolCall('list_through_tool', {}), fauxToolCall('pimote_start_session', { workspacePath: child, firstMessage: 'Hello' })]
+          : [fauxToolCall('pimote_ask_manager', { message: 'Help' })];
+      fake.setResponses([fauxAssistantMessage(calls, { stopReason: 'toolUse' }), fauxAssistantMessage('Done')]);
+      const submission = await thread.submit({ type: 'input', content: 'Coordinate' }, ctx);
+      expect((await submission.wait(ctx)).status).toBe('done');
+      const results = (await thread.context(ctx)).contributions.flat().filter((message) => message.role === 'toolResult');
+      expect(results.map((message) => message.isError)).toEqual(calls.map(() => false));
+      expect(extension.tools?.some(({ name }) => name === 'pimote_subscribe_work_queue')).toBe(false);
+      if (folder === child) {
+        expect(getCurrentSystemPrompt((await thread.context(ctx)).messages)).toContain('/srv/designer');
+        expect(extension.tools?.some(({ name }) => name === 'pimote_start_session')).toBe(false);
+        expect(start).toHaveBeenCalledWith(expect.stringContaining(agentSessionId(child)));
+        expect(JSON.stringify(results)).toContain(agentSessionId(root));
+      } else {
+        expect(JSON.stringify(results)).toContain('folderPath');
+        expect(ports.sessions.openSession).toHaveBeenCalledWith(child, 'Hello');
+      }
+    } finally {
+      await harness.close(ctx);
+    }
+  }
+});
+
+it('delivers a follow-up to an unloaded Agent, then steers the same conversation while busy', async () => {
+  const folder = '/w/agent';
+  const id = agentSessionId(folder);
+  const chat = { id, isStreaming: false, submit: vi.fn().mockResolvedValueOnce({ outcome: 'started' }).mockResolvedValue({ outcome: 'queued' }) };
+  let loaded: typeof chat | undefined;
+  const sessions = {
+    withSessionOperation: <T>(_id: string, send: () => Promise<T>) => send(),
+    getAgent: (target: string) => (target === loaded?.id ? loaded : undefined),
+    resolveAgentFolder: async (target: string) => (target === id ? folder : undefined),
+    openAgent: vi.fn(async () => (loaded = chat)),
+  };
+  const delivery = new SessionDelivery('', () => sessions as unknown as PimoteSessionManager);
+  const sender = { sessionId: 'review', workspacePath: '/w/project' };
+  await expect(delivery.sendFrom(sender, id, 'Initial question')).resolves.toEqual({ sessionId: id, outcome: 'started' });
+  await expect(delivery.sendFrom(sender, id, 'Behind a held message')).resolves.toEqual({ sessionId: id, outcome: 'queued' });
+  chat.isStreaming = true;
+  await expect(delivery.sendFrom(sender, id, 'Correction')).resolves.toEqual({ sessionId: id, outcome: 'queued' });
+  expect(sessions.openAgent).toHaveBeenCalledExactlyOnceWith(folder);
+  expect(chat.submit).toHaveBeenLastCalledWith(expect.stringMatching(/sessionId: review[\s\S]*Correction/), undefined, 'steer');
+  await expect(delivery.sendFrom(sender, agentSessionId('/missing'), 'Wrong agent')).rejects.toThrow('unavailable');
+  expect(chat.submit).toHaveBeenCalledTimes(3);
+});
 
 function makeWorkspace(path: string): WorkspaceInfo {
   return {
@@ -1162,8 +1263,8 @@ describe('pimote_create_workspace', () => {
   it.each([
     { kind: 'repository' },
     { kind: 'repository', description: '', memberPaths: [] },
-    { kind: 'persona', description: 'helpful agent' },
-    { kind: 'persona', description: 'helpful agent', memberPaths: [] },
+    { kind: 'agent', description: 'helpful agent' },
+    { kind: 'agent', description: 'helpful agent', memberPaths: [] },
     { kind: 'hub', memberPaths: ['/w/api'] },
     { kind: 'team', description: 'crew lead', memberPaths: ['/w/ada'] },
   ])('accepts valid creation arguments %j', (params) => {
@@ -1179,12 +1280,12 @@ describe('pimote_create_workspace', () => {
 
     expect(schema).not.toHaveProperty('allOf');
     expect(serialized).not.toMatch(/"(?:if|then|else)"\s*:/);
-    expect(schema.properties.kind.enum).toEqual(['repository', 'persona', 'hub', 'team']);
+    expect(schema.properties.kind.enum).toEqual(['repository', 'agent', 'hub', 'team']);
     expect(schema.properties.memberPaths).not.toHaveProperty('minItems');
     expect(schema.properties.description).not.toHaveProperty('pattern');
     expect(schema.required).toEqual(['kind', 'name', 'parentPath']);
     expect(toolNamed(toolDefs, 'pimote_find_workspaces').parameters.properties.nature.enum).toEqual(['code', 'persona']);
-    expect(Value.Check(schema, { kind: 'persona', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
+    expect(Value.Check(schema, { kind: 'agent', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
     expect(Value.Check(schema, { kind: 'hub', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
   });
 
@@ -1295,8 +1396,8 @@ describe('pimote_create_workspace', () => {
     try {
       const noMembers = await sandbox.run({ kind: 'hub', name: 'h', parentPath: sandbox.root });
       const emptyMembers = await sandbox.run({ kind: 'hub', name: 'eh', parentPath: sandbox.root, memberPaths: [] });
-      const noDescription = await sandbox.run({ kind: 'persona', name: 'p', parentPath: sandbox.root });
-      const blankDescription = await sandbox.run({ kind: 'persona', name: 'bp', parentPath: sandbox.root, description: ' \n\t ' });
+      const noDescription = await sandbox.run({ kind: 'agent', name: 'p', parentPath: sandbox.root });
+      const blankDescription = await sandbox.run({ kind: 'agent', name: 'bp', parentPath: sandbox.root, description: ' \n\t ' });
       const noDescriptionHub = await sandbox.run({ kind: 'team', name: 'ph', parentPath: sandbox.root, memberPaths: ['/w/x'] });
 
       for (const result of [noMembers, emptyMembers, noDescription, blankDescription, noDescriptionHub]) {

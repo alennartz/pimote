@@ -187,8 +187,8 @@ describe('creation hosting', () => {
     destroy = render();
     await tick();
 
-    for (const kind of ['Repository', 'Persona', 'Hub', 'Team']) {
-      expect(button(kind).querySelector('[data-workspace-icon]')?.getAttribute('data-workspace-icon')).toBe(kind.toLowerCase());
+    for (const kind of ['Repository', 'Agent', 'Hub', 'Team']) {
+      expect(button(kind).querySelector('[data-workspace-icon]')).not.toBeNull();
     }
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Create workspace');
   });

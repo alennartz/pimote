@@ -192,7 +192,7 @@ export interface ManagerThemePort {
  * Everything the manager extension's pimote toolset may act through. Tools
  * act only via these ports — never raw fs, never the real server internals.
  * One deliberate exception: `pimote_create_workspace` (kinds `code` and
- * `persona`) materializes its workspace on disk (its documented tool contract
+ * `agent`) materializes its workspace on disk (its documented tool contract
  * owns those files), then signals discovery invalidation through
  * `repos.invalidateListing()` and fans the `workspaces_changed` delta out
  * through `notifyWorkspacesChanged()`.
@@ -217,7 +217,7 @@ export interface ManagerToolContext {
   /** Broadcast a `workspaces_changed` delta to every connected client — the same
    *  channel the ws-handler `create_workspace` flow uses. Paired with
    *  `repos.invalidateListing()` after a creation that bypasses the registry
-   *  (repositories, plain personas): registry-routed mutations broadcast
+   *  (repositories, Agents): registry-routed mutations broadcast
    *  through the registry's own onChange channel. */
   notifyWorkspacesChanged(changedPaths: Array<string>): void;
   config: PimoteConfig;
@@ -225,4 +225,4 @@ export interface ManagerToolContext {
 
 /** Workspace kinds `pimote_create_workspace` creates (DR-062): the four wizard
  *  shapes in one parameterized tool. */
-export type CreateWorkspaceKind = 'repository' | 'persona' | 'hub' | 'team';
+export type CreateWorkspaceKind = 'repository' | 'agent' | 'hub' | 'team';

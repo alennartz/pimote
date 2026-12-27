@@ -26,11 +26,9 @@
     return null;
   }
 
-  /** The one creation command per kind, with the trimmed text step body. Persona
-   *  kinds always carry `description` and `personaText`, possibly empty. */
   export function creationCommand(input: { kind: WizardKind; root: string; name: string; description: string; text: string; memberPaths: string[] }): PimoteCommand {
     const { kind, root, name, description, text, memberPaths } = input;
-    const body = text.trim();
+    const body = isPersonaKind(kind) ? text : text.trim();
     if (kind === 'persona') {
       return { type: 'create_persona_workspace', root, name, description: description.trim(), personaText: body };
     }
@@ -65,7 +63,7 @@
    * Four-kind workspace creation wizard:
    * kind icon row plus composable steps — identity (name, parent) always, a
    * member picker for the hub variants, and a skippable text step titled
-   * "Vision" (repositories and hubs) or "Persona" (personas and teams). Every flow ends in
+   * "Vision" (repositories and hubs) or "SOUL.md" (Agents and teams). Every flow ends in
    * `open_session` in the new workspace. Creation and session-opening failures
    * display the server error; a failed creation never opens a session.
    */
@@ -210,8 +208,8 @@
           class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
             ? 'bg-accent text-accent-foreground'
             : ''}"
-          aria-label="New {entry}"
-          title="New {entry}"
+          aria-label="New {workspaceKindLabels[entry].toLowerCase()}"
+          title="New {workspaceKindLabels[entry].toLowerCase()}"
           onclick={() => selectKind(entry)}
         >
           <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
@@ -255,7 +253,7 @@
       {:else}
         <div class="flex flex-col gap-1.5">
           <div class="text-sm wrap-anywhere">{selectedParent.replace(/\/$/, '')}/{name.trim()}</div>
-          <label for={textId} class="text-muted-foreground text-xs font-medium">{isPersonaKind(kind) ? 'Persona' : 'Vision'}</label>
+          <label for={textId} class="text-muted-foreground text-xs font-medium">{isPersonaKind(kind) ? 'SOUL.md' : 'Vision'}</label>
           <textarea
             id={textId}
             bind:value={text}

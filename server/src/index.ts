@@ -16,6 +16,10 @@ import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
 import { SessionDelivery } from './session-message.js';
+import { AgentService } from './agents/runtime.js';
+import { agentSessionId, isAgentSessionId } from './agents/id.js';
+import { openProviderHost } from './agents/models.js';
+import { createAgentMessagingExtension } from './manager/durable.js';
 import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
@@ -90,10 +94,7 @@ export interface StartOptions {
 export async function main(options: StartOptions = {}) {
   let config = await loadConfig();
   config = await ensureVapidKeys(config);
-  // The placement guard rejects a manager root that is or contains
-  // the home directory — the seeded persona AGENTS.md would load there as
-  // ancestor context for every pi session below it. A manager root inside a
-  // scan root is legal: the repo index keeps its entry out of listings.
+  // A Manager inside a scan root is legal: the index keeps it out of listings.
   await mkdir(config.managerRoot, { recursive: true });
   config = { ...config, managerRoot: await realpath(config.managerRoot) };
   const placementError = managerRootPlacementError(config.managerRoot, await canonicalizeForPlacement(homedir()));
@@ -258,7 +259,14 @@ export async function main(options: StartOptions = {}) {
   // registry/store/factory singletons shared by the session manager and the
   // HTTP route handler. The registry is process-lifetime; sessions register
   // and unregister against it as they load and shut down.
-  const inventory = await enumerateSessions(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths(), sessionMetadataStore);
+  const inventory = await enumerateSessions(
+    config.roots,
+    config.managerRoot,
+    sessionRecords,
+    taskWorkspaces.paths(),
+    sessionMetadataStore,
+    initialPimoteRegistry.sources.length ? repoIndex : undefined,
+  );
   const validSessionIds = inventory?.validSessionIds ?? null;
   if (validSessionIds) {
     await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validSessionIds });
@@ -337,6 +345,23 @@ export async function main(options: StartOptions = {}) {
     delivery,
     topology,
     configSupplier: () => configRuntime.snapshot(),
+    agentFolders: async () => (await workspaceRegistry.listLazy()).filter((row) => row.persona?.durable).map((row) => row.path),
+    agents: (manager) =>
+      new AgentService({
+        config: () => configRuntime.snapshot(),
+        models: manager.getModelRuntime(),
+        openProviders: () => manager.serializeModelRuntimeStartup(() => openProviderHost(manager.getModelRuntime())),
+        managerExtensions: (folder, sessionId) => [
+          createAgentMessagingExtension({
+            folder,
+            sessionId,
+            manager: managerContextBinding.get(),
+            delivery,
+            topology,
+            staticHost: { registry: staticHostRegistry, store: staticHostStore },
+          }),
+        ],
+      }),
     staticHostFactory,
     browserShell,
     fileDownloadFactory: fileDownloads.extensionFactory,
@@ -379,13 +404,14 @@ export async function main(options: StartOptions = {}) {
     listTasks: () => taskWorkspaces.listTasks(),
     openSessions: () => userProfiles.openSessions(),
     sessionPhase: (id) => rotationFacts.get(id)?.phase,
+    agentModified: (id) => rotationFacts.get(id)?.since,
     listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
       {
         path: config.managerRoot,
         name: basename(config.managerRoot),
         nature: 'persona',
-        persona: { name: 'Manager' },
+        persona: { name: 'Manager', durable: true },
         shortcutCount: 0,
         favorite: false,
         archived: false,
@@ -399,7 +425,7 @@ export async function main(options: StartOptions = {}) {
     requestStatusRefresh: (rows) => workspaceRegistry.requestStatusRefresh(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
-    listLiveSessions: () => sessionManager.getAllSessions(),
+    listLiveSessions: () => [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()],
   });
 
   // Manager tools use startup-built ports through ordinary persisted sessions.
@@ -408,6 +434,10 @@ export async function main(options: StartOptions = {}) {
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
   const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
+  sessionManager.onAgentActivity = (id, folder) => {
+    workspaceListing.invalidateSessionMetadata([folder]);
+    WsHandler.broadcastSidebarUpdate(id, folder, sessionManager, clientRegistryRef.current);
+  };
   const archived = async (sessionId: string, workspacePath: string, transcriptPath?: string) => {
     for (const user of await userProfiles.unlinkAll(sessionId, 'archive')) {
       WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user);
@@ -427,6 +457,9 @@ export async function main(options: StartOptions = {}) {
   const rotation = new Rotation({
     profiles: userProfiles,
     async scheduleFollowUp(user, source, workspacePath, message) {
+      if (await sessionManager.agentFolder(workspacePath)) {
+        throw new Error('Agent workspaces have one pinned conversation');
+      }
       if (!taskWorkspaces.getByPath(workspacePath)) {
         await repoIndex.runOpenHooks(workspacePath);
       }
@@ -444,7 +477,7 @@ export async function main(options: StartOptions = {}) {
     tasks: activeTasks,
     requiresAbort: (id) => {
       const slot = sessionManager.getSession(id);
-      return !!slot && sessionManager.requiresAbort(slot);
+      return slot ? sessionManager.requiresAbort(slot) : sessionManager.getAgent(id)?.isStreaming === true;
     },
     participants: (ids) => WsHandler.rotationParticipants(clientRegistryRef.current, ids),
     hasPeer: (user): boolean => WsHandler.hasPeer(clientRegistryRef.current, user) || subscriptions.hasPeer(user),
@@ -513,9 +546,12 @@ export async function main(options: StartOptions = {}) {
       }
       const sessionId = await sessionManager.openSession(workspacePath);
       const slot = sessionManager.getSession(sessionId);
-      await announceSession(sessionId, slot?.workspacePath ?? workspacePath, username);
+      const agent = sessionManager.getAgent(sessionId);
+      await announceSession(sessionId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username);
       const message = firstMessage?.trim();
-      if (message) {
+      if (message && agent) {
+        await agent.submit(message);
+      } else if (message) {
         const target = sessionManager.getSession(sessionId);
         if (!target) {
           throw new Error('Session closed before the first message could be sent.');
@@ -529,6 +565,16 @@ export async function main(options: StartOptions = {}) {
   }
   const resumeSession = async (sessionId: string, username?: string): Promise<SessionResumeOutcome> =>
     runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
+      if (isAgentSessionId(sessionId)) {
+        const folder = await sessionManager.resolveAgentFolder(sessionId);
+        const alreadyOpen = sessionManager.getAgent(sessionId);
+        const agent = alreadyOpen ?? (folder && (await sessionManager.openAgent(folder)));
+        if (!agent || agent.id !== sessionId) {
+          return { sessionId, outcome: 'not_found' };
+        }
+        await announceSession(sessionId, agent.folder, username);
+        return { sessionId, workspacePath: agent.folder, outcome: alreadyOpen ? 'already_open' : 'resumed' };
+      }
       const existing = sessionManager.getSession(sessionId);
       if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
         throw new Error('Task workspace is busy');
@@ -638,10 +684,10 @@ export async function main(options: StartOptions = {}) {
     },
     sessions: {
       getAllSessions: () =>
-        sessionManager.getAllSessions().map((slot) => ({
+        [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()].map((slot) => ({
           sessionId: slot.sessionState.id,
           workspacePath: slot.workspacePath,
-          name: slot.session?.sessionName,
+          name: 'session' in slot ? slot.session?.sessionName : basename(slot.workspacePath),
           status: slot.sessionState.status,
           needsAttention: slot.sessionState.needsAttention,
         })),
@@ -649,6 +695,11 @@ export async function main(options: StartOptions = {}) {
       // with the archived flag from the session metadata store, so search
       // results carry the same archived state the WS list_sessions path serves.
       listDiskSessions: async (workspacePath, signal) => {
+        const folder = await sessionManager.agentFolder(workspacePath);
+        if (folder) {
+          const info = sessionManager.agentActivity.info(folder, basename(folder));
+          return [{ ...info, name: info.name ?? '', firstMessage: '', archived: false }];
+        }
         const records = await sessionRecords.listSessionRecords(workspacePath, { signal });
         const archivedLookup = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
         return records.map((record) => ({
@@ -669,6 +720,9 @@ export async function main(options: StartOptions = {}) {
         return Promise.all(
           sessionIds.map((sessionId) =>
             runManagerSessionOperation(sessionId, async (): Promise<SessionArchiveOutcome> => {
+              if (isAgentSessionId(sessionId)) {
+                throw new Error('Pinned Agent conversations cannot be archived');
+              }
               const slot = sessionManager.getSession(sessionId);
               // Workspaceless lookup is the shared `resolveSessionAcrossWorkspaces`
               // rule: known workspaces plus the manager root, deduplicated.
@@ -1107,7 +1161,14 @@ function isDirectRun(): boolean {
  * against one would delete every persisted bundle on a transient I/O hiccup at
  * boot. The sweep is skipped instead and the next clean boot reclaims orphans.
  */
-async function enumerateSessions(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords, taskPaths: Array<string>, metadata: FileSessionMetadataStore) {
+async function enumerateSessions(
+  roots: Array<string>,
+  managerRoot: string,
+  sessionRecords: SessionRecords,
+  taskPaths: Array<string>,
+  metadata: FileSessionMetadataStore,
+  sources?: RepoIndex,
+) {
   try {
     const warnings: Array<WorkspaceScanWarning> = [];
     const tree = await scanWorkspaceModel({
@@ -1121,7 +1182,17 @@ async function enumerateSessions(roots: Array<string>, managerRoot: string, sess
       console.warn('[pimote] static-host GC: scan incomplete (root access or work budget), skipping sweep this boot');
       return null;
     }
-    const validSessionIds = new Set<string>();
+    const validSessionIds = new Set([agentSessionId(managerRoot)]);
+    for (const entry of (await sources?.listSourcePersonas({ requireComplete: true })) ?? []) {
+      if (entry.persona.durable) {
+        validSessionIds.add(agentSessionId(await realpath(entry.path)));
+      }
+    }
+    for (const { entry } of walkWorkspaces(tree)) {
+      if (entry.persona?.durable) {
+        validSessionIds.add(agentSessionId(entry.path));
+      }
+    }
     const archivedSessionIds = new Set<string>();
     for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
       // Strict enumeration: one unlistable workspace voids completeness too.

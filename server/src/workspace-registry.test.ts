@@ -338,6 +338,14 @@ describe('hub rows and path collisions', () => {
     return index;
   }
 
+  it('recognizes a source-listed team outside the scan roots even without config', async () => {
+    const path = join(tempDir, 'external-team');
+    await initRepo(path);
+    await writeFile(join(path, 'SOUL.md'), 'Coordinate.');
+    const registry = makeRegistry(makeIndexWithHubs([{ path, name: 'external-team', memberPaths: [repoA] }]));
+    expect(await findRow(registry, path)).toMatchObject({ nature: 'persona', persona: { durable: true }, hub: { representation: 'symlink' } });
+  });
+
   it('source-listed hubs resolve members to git chips or missing placeholders', async () => {
     const memberRepo = join(rootDir, 'member');
     await initRepo(memberRepo);

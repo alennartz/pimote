@@ -1,6 +1,6 @@
 # Hubs and teams
 
-A **hub** is a code [workspace](workspaces.md) with members. You can work in the hub itself as well as in each member. A **team** combines members with a persona's prompt and `memory.md`. A team has no task workspaces.
+A **hub** is a code [workspace](workspaces.md) with members. You can work in the hub itself as well as in each member. A **team** is an [Agent](workspaces.md#agents) with member workspaces. Its instructions live in `SOUL.md`. A team has no task workspaces.
 
 For a change spanning an API and its web client, put both repositories in a hub so one session can work across them. If you also want standing instructions and shared notes for that group, choose a team instead. Choose a hub if you'll need isolated [tasks](tasks.md).
 

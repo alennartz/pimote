@@ -20,9 +20,9 @@ export { DEFAULT_VISIT_BUDGET } from './traversal.js';
 /** A workspace of interest is exactly one of these two natures. */
 export type WorkspaceNature = 'code' | 'persona';
 
-/** Agent-definition front matter captured from a persona's AGENTS.md
- *  (`kind: persona` plus optional string `name` and `description`). */
+/** SOUL.md Agents and legacy AGENTS.md personas share a wire nature. */
 export interface PersonaInfo {
+  durable?: true;
   name?: string;
   description?: string;
 }

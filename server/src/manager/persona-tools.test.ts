@@ -3,16 +3,10 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runWorkspaceGit } from '../git-process.js';
-import { parsePersonaFrontMatter } from '../workspace-model/marker.js';
+import { classifyWorkspace, nodeWorkspaceFs } from '../workspace-model/index.js';
 import type { WorkspaceInfo } from '../../../shared/dist/index.js';
 import { createManagerExtension } from './extension.js';
 import type { ManagerToolContext } from './types.js';
-
-// The persona creation path of pimote_create_workspace (DR-062): kind "persona"
-// creates <parentPath>/<name>/ with a persona AGENTS.md and a memory.md stub
-// and then invalidates workspace-model discovery so workspaces_changed fires.
-// Driven through the registered tool surface — what goes in, what comes out,
-// what lands on disk.
 
 interface FakeToolDef {
   name: string;
@@ -63,7 +57,7 @@ function makePorts(overrides: Partial<ManagerToolContext> = {}): ManagerToolCont
   };
 }
 
-describe('pimote_create_workspace (kind: persona)', () => {
+describe('pimote_create_workspace (kind: agent)', () => {
   async function makeSandbox(): Promise<{
     root: string;
     parentPath: string;
@@ -87,11 +81,11 @@ describe('pimote_create_workspace (kind: persona)', () => {
     };
   }
 
-  it('creates a Git-backed persona with AGENTS.md and memory.md and returns its canonical path', async () => {
+  it('creates a Git-backed Agent and returns its canonical path', async () => {
     const sandbox = await makeSandbox();
     try {
       const result = await sandbox.run({
-        kind: 'persona',
+        kind: 'agent',
         name: 'ada',
         parentPath: sandbox.parentPath,
         description: 'helpful agent',
@@ -103,16 +97,8 @@ describe('pimote_create_workspace (kind: persona)', () => {
       await expect(realpath(join(sandbox.parentPath, 'ada'))).resolves.toBe(workspacePath);
       expect((await runWorkspaceGit(workspacePath, ['rev-parse', '--show-toplevel'])).trim()).toBe(workspacePath);
 
-      // AGENTS.md front matter carries the persona name and description —
-      // parseable by the workspace model's persona marker.
-      const agents = await readFile(join(workspacePath, 'AGENTS.md'), 'utf8');
-      expect(parsePersonaFrontMatter(agents)).toEqual({ name: 'ada', description: 'helpful agent' });
-      // The body folds in the caller prompt and keeps the maintain-memory.md
-      // instruction of the persona prompt template.
-      expect(agents).toContain('You are Ada, the debugging specialist.');
-      expect(agents).toContain('memory.md');
-
-      await expect(stat(join(workspacePath, 'memory.md'))).resolves.toBeTruthy();
+      expect((await classifyWorkspace(nodeWorkspaceFs, workspacePath)).persona).toMatchObject({ name: 'ada', description: 'helpful agent', durable: true });
+      expect(await readFile(join(workspacePath, 'SOUL.md'), 'utf8')).toBe('You are Ada, the debugging specialist.');
     } finally {
       await sandbox.cleanup();
     }
@@ -121,7 +107,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
   it('invalidates workspace-model discovery after creation so workspaces_changed fires', async () => {
     const sandbox = await makeSandbox();
     try {
-      await sandbox.run({ kind: 'persona', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
+      await sandbox.run({ kind: 'agent', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
 
       expect(sandbox.ports.repos.invalidateListing).toHaveBeenCalled();
       expect(sandbox.ports.notifyWorkspacesChanged).toHaveBeenCalledWith([await realpath(join(sandbox.parentPath, 'ada'))]);
@@ -130,15 +116,12 @@ describe('pimote_create_workspace (kind: persona)', () => {
     }
   });
 
-  it('uses the persona template when prompt is omitted', async () => {
+  it('writes an empty SOUL.md when prompt is omitted', async () => {
     const sandbox = await makeSandbox();
     try {
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
       expect(result.isError ?? false).toBe(false);
-      const agents = await readFile(join(result.structuredContent.workspacePath, 'AGENTS.md'), 'utf8');
-      expect(parsePersonaFrontMatter(agents)).toEqual({ name: 'ada', description: 'helpful agent' });
-      expect(agents).toContain('memory.md');
-      await expect(stat(join(result.structuredContent.workspacePath, 'memory.md'))).resolves.toBeTruthy();
+      expect(await readFile(join(result.structuredContent.workspacePath, 'SOUL.md'), 'utf8')).toBe('');
     } finally {
       await sandbox.cleanup();
     }
@@ -149,7 +132,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
     try {
       const outside = await mkdtemp(join(tmpdir(), 'persona-outside-'));
       try {
-        const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: outside, description: 'helpful agent' });
+        const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: outside, description: 'helpful agent' });
 
         expect(result.isError).toBe(true);
         await expect(stat(join(outside, 'ada'))).rejects.toThrow();
@@ -168,7 +151,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
     const sibling = `${sandbox.root}-sibling`;
     try {
       await mkdir(sibling);
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: sibling, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: sibling, description: 'helpful agent' });
       expect(result.isError).toBe(true);
       await expect(readdir(sibling)).resolves.toEqual([]);
       expect(sandbox.ports.repos.invalidateListing).not.toHaveBeenCalled();
@@ -182,7 +165,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
   it('permits creation directly under a scan root', async () => {
     const sandbox = await makeSandbox();
     try {
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: sandbox.root, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: sandbox.root, description: 'helpful agent' });
       expect(result.isError ?? false).toBe(false);
       await expect(realpath(join(sandbox.root, 'ada'))).resolves.toBe(result.structuredContent.workspacePath);
     } finally {
@@ -193,7 +176,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
   it.each(['', '/', '.', '..', '../escape', 'nested/ada'])('rejects invalid basename %j without creating files', async (name) => {
     const sandbox = await makeSandbox();
     try {
-      const result = await sandbox.run({ kind: 'persona', name, parentPath: sandbox.parentPath, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name, parentPath: sandbox.parentPath, description: 'helpful agent' });
       expect(result.isError).toBe(true);
       await expect(readdir(sandbox.parentPath)).resolves.toEqual([]);
       expect(sandbox.ports.repos.invalidateListing).not.toHaveBeenCalled();
@@ -209,7 +192,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
     try {
       const alias = join(sandbox.root, 'escape');
       await symlink(outside, alias);
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: alias, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: alias, description: 'helpful agent' });
       expect(result.isError).toBe(true);
       await expect(readdir(outside)).resolves.toEqual([]);
       expect(sandbox.ports.repos.invalidateListing).not.toHaveBeenCalled();
@@ -226,7 +209,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
       const alias = join(sandbox.root, 'alias');
       await symlink(sandbox.parentPath, alias);
       sandbox.ports.config.roots = [alias];
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
       expect(result.isError ?? false).toBe(false);
       await expect(realpath(join(sandbox.parentPath, 'ada'))).resolves.toBe(result.structuredContent.workspacePath);
     } finally {
@@ -241,7 +224,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
       await mkdir(existing);
       await writeFile(join(existing, 'notes.txt'), 'user-owned\n', 'utf8');
 
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: sandbox.parentPath, description: 'helpful agent' });
 
       expect(result.isError).toBe(true);
       // The collision error carries the structural hint (DR-062): the leaf
@@ -265,7 +248,7 @@ describe('pimote_create_workspace (kind: persona)', () => {
       const fileParent = join(sandbox.root, 'a-file');
       await writeFile(fileParent, 'not a directory\n', 'utf8');
 
-      const result = await sandbox.run({ kind: 'persona', name: 'ada', parentPath: fileParent, description: 'helpful agent' });
+      const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: fileParent, description: 'helpful agent' });
 
       expect(result.isError).toBe(true);
       expect(sandbox.ports.repos.invalidateListing).not.toHaveBeenCalled();

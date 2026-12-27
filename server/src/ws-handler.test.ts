@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
+import { AgentActivity } from './agents/activity.js';
+import { agentSessionId } from './agents/id.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -2482,6 +2484,26 @@ describe('WsHandler', () => {
         },
       });
     });
+  });
+
+  it('lists only the pinned Agent while cold and rejects destructive operations and mismatched workspace links', async ({ onTestFinished }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'pimote-agent-listing-'));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(join(folder, 'SOUL.md'), 'Research');
+    const { sessionManager, handler, sent } = createTestHandler('agent');
+    sessionManager.agentFolder = async (path) => path;
+    sessionManager.agentActivity = new AgentActivity();
+    sessionManager.openAgent = vi.fn();
+    const sessionId = agentSessionId(folder);
+    await handler.handleMessage(JSON.stringify({ id: 'list', type: 'list_sessions', workspacePath: folder }));
+    expect(findResponse(sent, 'list')).toMatchObject({ success: true, data: { sessions: [{ id: sessionId, durable: true, liveStatus: null }] } });
+    for (const type of ['archive_session', 'delete_session', 'rename_session']) {
+      await handler.handleMessage(JSON.stringify({ id: type, type, workspacePath: folder, sessionId, archived: true, name: 'Other' }));
+      expect(findResponse(sent, type)).toMatchObject({ success: false, error: expect.stringMatching(/pinned Agent/) });
+    }
+    await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_session', workspacePath: folder, sessionId: agentSessionId('/other') }));
+    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'session_not_found' });
+    expect(sessionManager.openAgent).not.toHaveBeenCalled();
   });
 
   describe('open_session — existing session missing', () => {

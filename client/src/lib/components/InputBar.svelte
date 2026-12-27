@@ -72,6 +72,7 @@
   const noSession = $derived(rootSessionId === null);
   const isPending = $derived(rootSessionId?.startsWith('pending-') ?? false);
   const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null);
+  const durable = $derived(conversation?.durable);
   const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
@@ -91,7 +92,7 @@
   // A leading bang switches the composer into shell-command mode. Keep this
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
-  const isBangCommand = $derived(!chips.length && inputText.trimStart().startsWith('!'));
+  const isBangCommand = $derived(!durable && !chips.length && inputText.trimStart().startsWith('!'));
   let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
@@ -113,6 +114,7 @@
   ]);
   // Enter / tap, Mod+Enter / swipe, then menu-only choices.
   const deliveries = $derived.by((): ChatDelivery[] => {
+    if (durable) return surfaceStreaming() ? ['steer', 'followUp'] : ['steer'];
     if (!chatEnabled || isBangCommand) return ['steer'];
     const text = inputText.trimStart();
     if (text.startsWith('/')) {
@@ -128,7 +130,7 @@
   // in the transcript) followed by the surface's transcript user messages.
   // Consecutive duplicates collapse so arrowing through repeated sends works.
   const historyEntries = $derived.by(() => {
-    const queued = chatEnabled ? [] : (conversation?.pendingSteeringMessages ?? []);
+    const queued = chatEnabled || durable ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
       if (message.role !== 'user' || (message.username && message.username !== userIdentity.connectionName)) continue;
@@ -352,6 +354,10 @@
   }
 
   function handlePaste(e: ClipboardEvent) {
+    if (durable) {
+      if (e.clipboardData?.files.length) chatFailure = { sessionId: activeSurfaceKey, message: 'Agents only accept text.' };
+      return;
+    }
     if (textareaEl) files?.paste(e, textareaEl);
   }
 
@@ -359,12 +365,15 @@
     e.preventDefault();
     dragOver = false;
     if (!canSend) return;
-    if (e.dataTransfer?.files.length) files?.add(e.dataTransfer.files);
+    if (e.dataTransfer?.files.length) {
+      if (durable) chatFailure = { sessionId: activeSurfaceKey, message: 'Agents only accept text.' };
+      else files?.add(e.dataTransfer.files);
+    }
   }
 
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
-    if (canSend) dragOver = true;
+    if (canSend && !durable) dragOver = true;
   }
 
   function handleDragLeave(e: DragEvent) {
@@ -376,7 +385,7 @@
   }
 
   function updateAutocomplete() {
-    if (!textareaEl) {
+    if (durable || !textareaEl) {
       autocompleteVisible = false;
       selectedCommand = null;
       fileRefPrefix = null;
@@ -523,6 +532,11 @@
     const origin = conversation;
     if (!origin) return;
     const sessionId = origin.sessionId;
+    if (origin.durable && (attachmentCount || /^\/(new|recap|compact|tree|login|logout)(?:\s|$)/.test(draftText))) {
+      chatFailure = { sessionId, message: attachmentCount ? 'Agents only accept text.' : 'Session commands are not available in Agent conversations.' };
+      return;
+    }
+    chatFailure = undefined;
     if (!chips.length && decodeReply(draftText).chips.some((chip) => chip.diff)) {
       loadDraft(withAttachments(draftText, recalledFiles));
       setSurfaceDraft(draftMessage);
@@ -625,7 +639,7 @@
       tick().then(() => autoResize());
     }
 
-    const parsedBash = parseBangBashCommand(text);
+    const parsedBash = !origin.durable && parseBangBashCommand(text);
     if (parsedBash) {
       const id = crypto.randomUUID();
       sessionRegistry.startBash(sessionId, { id, command: parsedBash.command, excludeFromContext: parsedBash.excludeFromContext });
@@ -717,7 +731,7 @@
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
       const isSlashCommand = text.startsWith('/');
-      const showPill = !isSlashCommand;
+      const showPill = !origin.durable && !isSlashCommand;
       if (showPill) origin.pendingSteeringMessages.push(text);
       clearSubmittedComposer(isSlashCommand);
       const dropPill = () => {
@@ -727,18 +741,18 @@
       };
       try {
         const imageRefs = isSlashCommand || submittedImages.length === 0 ? [] : (checkedImages ?? (await resolveImageRefs(submittedImages)));
-        const response = await submit(imageRefs);
+        const response = await submit(imageRefs, origin.durable ? crypto.randomUUID() : undefined);
         if (!response.success) {
           dropPill();
           restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
-          console.error(`${isSlashCommand ? 'Prompt' : 'Steer'} rejected:`, response.error);
+          chatFailure = { sessionId, message: response.error || 'Could not send message' };
         } else {
           if (!openDispatchedTree(sessionId, response.data) && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
         }
       } catch (error) {
         dropPill();
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
-        console.error('Failed to send steer:', error);
+        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not steer' };
       }
       return;
     }
@@ -746,7 +760,7 @@
     if (!hasContent) return;
     const submittedDraft = draftMessage;
     const submittedImages = [...draftImages];
-    const clientMessageId = text.startsWith('/') ? undefined : crypto.randomUUID();
+    const clientMessageId = !origin.durable && text.startsWith('/') ? undefined : crypto.randomUUID();
     if (clientMessageId) sessionRegistry.addOptimisticUserMessage(sessionId, text, clientMessageId, [...submittedImages, ...(prepared?.images ?? [])]);
     clearSubmittedComposer();
     const dropOptimistic = () => {
@@ -758,14 +772,14 @@
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-        console.error('Prompt rejected:', response.error);
+        chatFailure = { sessionId, message: response.error || 'Could not send message' };
       } else {
         if (!openDispatchedTree(sessionId, response.data) && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
       }
     } catch (error) {
       dropOptimistic();
       restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-      console.error('Failed to send prompt:', error);
+      chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
     }
   }
 
@@ -974,7 +988,7 @@
     // A pending steering message pulled into the composer leaves the queue so
     // the agent never receives it; the pill shrinks via queue_update.
     const queued = conversation?.pendingSteeringMessages;
-    if (!chatEnabled && queued && queued.lastIndexOf(text) !== -1) void dequeueSteeringMessage(text);
+    if (!durable && !chatEnabled && queued && queued.lastIndexOf(text) !== -1) void dequeueSteeringMessage(text);
     settleComposerText(inputText);
   }
 
@@ -1147,7 +1161,7 @@
   {@render beforeComposer?.()}
   {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
-    {#if !noSession && !chips.length && !inputText.startsWith('/')}
+    {#if !durable && !noSession && !chips.length && !inputText.startsWith('/')}
       <button
         class="text-muted-foreground bg-secondary border-border hover:bg-accent active:bg-accent/70 flex shrink-0 items-center justify-center rounded-lg border px-3 py-3 transition-colors md:hidden"
         onpointerdown={(e) => e.preventDefault()}
@@ -1307,7 +1321,7 @@
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
-        {#if !isMobileViewport()}
+        {#if !isMobileViewport() && !durable}
           {#key activeSurfaceKey}
             <ComposerTools
               disabled={noSession}
@@ -1322,7 +1336,7 @@
         <div class="md:ml-auto md:flex md:items-center md:gap-1">
           {#if !isMobileViewport()}
             <ComposerUsage />
-            {#if !activeChild && serverCapabilities.voice}
+            {#if !durable && !activeChild && serverCapabilities.voice}
               <CallButton sessionId={conversation?.sessionId} />
             {/if}
           {/if}

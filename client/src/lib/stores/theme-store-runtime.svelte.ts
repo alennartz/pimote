@@ -30,7 +30,7 @@ function createStore(user: string): ThemeStore {
     send: (command) => connection.send(command),
     onEvent: (listener) => connection.onEvent(listener),
     storage,
-    apply: (theme) => applyResolvedTheme(theme, { root: document.documentElement, themeColorMeta: document.querySelector('meta[name="theme-color"]') }),
+    apply: (theme) => applyResolvedTheme(theme, { root: document.documentElement, themeColorMeta: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]') }),
   });
 }
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pimote combines a Node.js server, a SvelteKit PWA and native Kotlin clients for working with remote pi sessions. Each session runs on its origin server, where multiple observers can share one `AgentSession` with independent replay cursors. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
+Pimote combines a Node.js server, a SvelteKit PWA and native Kotlin clients for working with remote pi sessions. Each conversation runs on its origin server. Observers share a Pi coding session or a persistent Agent’s pinned pi-durable conversation. The server embeds pi directly and exposes HTTP and WebSocket APIs; optional federation brings other origins into the same client view.
 
 ```mermaid
 graph LR
@@ -111,7 +111,7 @@ Starts Pimote and routes client requests to local services or a federation gatew
 
 ### Sessions
 
-Manages persisted conversations, live pi runtimes and each user's session rotation.
+Manages persisted conversations, live Pi runtimes, persistent Agents and each user's session rotation.
 
 **Responsibilities:** runtime lifecycle and observers (`session-manager.ts`, `session-slot.ts`), root and child commands (`session-surface.ts`), message delivery and background resume for local and federated roots (`session-message.ts`), replay, full resync and opt-in transcript windows (`session-resync.ts`, `transcript-*.ts`), shared chat kickoff and queue ownership, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent team board subscriptions (`subagent-host.ts`), host extension contributions to independently loaded child runtimes (`session-manager.ts`, SDK subagent provider), presentation patches, session records and archive, Git capture and review (`session-change-history/`), shared work facts (`rotation-facts.ts`), per-user scheduling (`rotation.ts`, `user-profiles.ts`), per-subscription queue focus, automatic advancement and answering pending questions (`rotation-subscriptions.ts`)
 
@@ -119,6 +119,7 @@ Manages persisted conversations, live pi runtimes and each user's session rotati
 
 **Files:**
 
+- `server/src/agents/**` — Agent runtime and shared resources, native extensions, durable transcript paging, events and session activity
 - `server/src/session-change-history/**`
 - `server/src/{session-,rotation,user-profiles,subagent-,transcript-}*.ts`
 - `server/src/{codemode-,conversation-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
@@ -130,9 +131,9 @@ Manages persisted conversations, live pi runtimes and each user's session rotati
 
 Discovers and curates primary workspaces, manages task checkouts and exposes them to the workspace tree and the Manager.
 
-**Responsibilities:** sparse tree of folders and occurrences (`workspace-model/`), contributed sources and open hooks (`workspace-sources/`), cached discovery (`repo-index.ts`), canonical entries and curation (`workspace-registry.ts`), pinned listing windows, search and task history (`workspace-listing.ts`, `workspace-search.ts`, `task-index.ts`), repository, persona, hub and team creation, member manifests, Git identity checks, task isolation, archive and restore (`task-workspaces.ts`), completion declarations (`task-runtime.ts`), Manager persona seeding and orchestration tools shared with the Voice Interpreter (`manager/`), local requests and remote Manager delegation (`manager/ask-manager.ts`)
+**Responsibilities:** sparse tree of folders and occurrences (`workspace-model/`), contributed sources and open hooks (`workspace-sources/`), cached discovery (`repo-index.ts`), canonical entries and curation (`workspace-registry.ts`), pinned listing windows, search and task history (`workspace-listing.ts`, `workspace-search.ts`, `task-index.ts`), repository, Agent, hub and team creation, member manifests, Git identity checks, task isolation, archive and restore (`task-workspaces.ts`), completion declarations (`task-runtime.ts`), Manager Agent seeding and orchestration tools shared with the Voice Interpreter (`manager/`), local requests and remote Manager delegation (`manager/ask-manager.ts`)
 
-**Dependencies:** SDK for workspace sources, Protocol for workspace and task contracts, Sessions for summaries, delivery, holders and lifecycle checks, Federation for session addresses and shared Managers, Server for Manager service bindings. Manager sessions are ordinary persisted sessions at the manager root, excluded from discovery.
+**Dependencies:** SDK for workspace sources, Protocol for workspace and task contracts, Sessions for summaries, delivery, holders and lifecycle checks, Federation for session addresses and shared Managers, Server for Manager service bindings. Manager is a persistent Agent at the canonical manager root, excluded from discovery.
 
 **Files:**
 

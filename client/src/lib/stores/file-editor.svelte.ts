@@ -117,12 +117,15 @@ export class FileEditorStore {
     await file.load(this.send);
   }
 
-  async openWorkspaceInstructions(workspacePath: string, workspaceName?: string): Promise<void> {
+  async openWorkspaceInstructions(workspacePath: string, workspaceName?: string, durable = false): Promise<void> {
     if (!workspacePath || this.dirty || this.saving) {
       return;
     }
     const root = workspacePath.replace(/\/+$/, '');
     const name = workspaceName ?? (root.split('/').at(-1) || workspacePath);
+    if (durable) {
+      return this.openFile(`${root}/SOUL.md`, `SOUL.md — ${name}`);
+    }
     const base = this.openFile(`${root}/AGENTS.md`, `AGENTS.md — ${name}`);
     await Promise.all([base, this.discoverVariants(root, name)]);
   }

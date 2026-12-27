@@ -73,7 +73,7 @@ const flows = [
 ] as const;
 
 function kindButton(kind: string): HTMLButtonElement {
-  const button = document.querySelector(`button[aria-label="New ${kind}"]`);
+  const button = document.querySelector(`button[aria-label="New ${kind === 'persona' ? 'agent' : kind}"]`);
   if (!(button instanceof HTMLButtonElement)) {
     throw new Error(`kind button not found: ${kind}`);
   }
@@ -189,7 +189,7 @@ describe('WorkspaceCreatorWizard — steps composed by kind', () => {
     expect(checkboxRows()).toHaveLength(0);
   });
 
-  it('persona kinds title the text step "Persona"', async () => {
+  it('Agent text step edits SOUL.md', async () => {
     destroy = render();
     await tick();
 
@@ -198,7 +198,7 @@ describe('WorkspaceCreatorWizard — steps composed by kind', () => {
     button('Next').click();
     await tick();
 
-    expect(document.querySelector('textarea')?.labels?.[0]?.textContent).toBe('Persona');
+    expect(document.querySelector('textarea')?.labels?.[0]?.textContent).toBe('SOUL.md');
   });
 });
 
@@ -432,11 +432,11 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     fillName('beta');
     button('Next').click();
     await tick();
-    fillText('You are a research assistant.');
+    fillText('  You are a research assistant.\n');
     button('Create').click();
     await vi.waitFor(() =>
       expect(connection.send).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'create_persona_workspace', root: '/roots', name: 'beta', personaText: 'You are a research assistant.' }),
+        expect.objectContaining({ type: 'create_persona_workspace', root: '/roots', name: 'beta', personaText: '  You are a research assistant.\n' }),
       ),
     );
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));

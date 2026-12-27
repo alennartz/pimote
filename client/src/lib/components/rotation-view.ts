@@ -89,6 +89,9 @@ function needsAbort(row: RotationRow, session: PerSessionState) {
 }
 
 export function archiveChoices(row: RotationRow, session: PerSessionState): Entry['archives'] {
+  if (session.durable || row.durable) {
+    return [];
+  }
   const { sessionId, revision, task } = row;
   const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
   if (needsAbort(row, session)) {

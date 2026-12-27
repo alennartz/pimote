@@ -7,12 +7,9 @@ import { parsePersonaFrontMatter } from './marker.js';
 export type WorkspaceClassification = { nature: 'persona'; persona: PersonaInfo } | { nature: 'code' } | null;
 
 /**
- * Classify one workspace from its directory listing: an AGENTS.md front-matter
- * marker wins over a .git entry; neither yields null (skipped).
+ * SOUL.md takes precedence over both a legacy AGENTS.md marker and Git.
  *
- * Shared by discovery and the classifyWorkspace fallback. An unreadable marker
- * behaves as absent; `onUnreadableMarker` lets the scanner surface that as a
- * warning while the fallback stays silent.
+ * Invalid optional configuration must not demote an Agent to a code workspace.
  */
 export async function classifyListing(
   fs: WorkspaceFs,
@@ -22,6 +19,30 @@ export async function classifyListing(
 ): Promise<WorkspaceClassification> {
   const hasEntry = (name: string): boolean => listing.some((dirent) => dirent.name === name);
 
+  if (listing.some((entry) => entry.name === 'SOUL.md' && entry.isFile())) {
+    const persona: PersonaInfo = { durable: true };
+    if (listing.some((entry) => entry.name === '.pimote' && entry.isDirectory())) {
+      const config = join(workspacePath, '.pimote', 'agent.json');
+      try {
+        const settings = await fs.readdir(join(workspacePath, '.pimote'));
+        if (!settings.some((entry) => entry.name === 'agent.json' && entry.isFile())) {
+          return { nature: 'persona', persona };
+        }
+        const info: unknown = JSON.parse(await fs.readFile(config));
+        if (info && typeof info === 'object') {
+          if ('name' in info && typeof info.name === 'string') {
+            persona.name = info.name;
+          }
+          if ('description' in info && typeof info.description === 'string') {
+            persona.description = info.description;
+          }
+        }
+      } catch (error) {
+        onUnreadableMarker?.(config, error);
+      }
+    }
+    return { nature: 'persona', persona };
+  }
   if (hasEntry('AGENTS.md')) {
     const markerPath = join(workspacePath, 'AGENTS.md');
     const persona = await readPersonaMarker(fs, markerPath, onUnreadableMarker);

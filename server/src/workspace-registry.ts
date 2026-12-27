@@ -10,7 +10,8 @@ import type { WorkspaceRegistryPort, WorkspaceUpdatePatch, HubActivityPort } fro
 import type { HubWorktreePort } from './hub-worktrees.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { mapWithConcurrency } from './concurrency.js';
-import { hasAllManagedMemberLines, hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeMemberLine, seededMemberLine } from './hub-agents-md.js';
+import { hasAllManagedMemberLines, hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeManagedMember, seededMemberLine } from './hub-agents-md.js';
+import type { MemberKind } from './hub-agents-md.js';
 import { MEMORY_STUB } from './workspace-seeding.js';
 import { materializeHubWorkspace, worktreeHubIgnore } from './workspace-sources/materialize.js';
 import {
@@ -412,7 +413,7 @@ async function resolveKnownWorkspaceNatures(
  * regular files and other non-workspaces never pass through the identity
  * fallback.
  */
-async function candidateWorkspaceNature(path: string, known: ReadonlyMap<string, WorkspaceNature>): Promise<WorkspaceNature | undefined> {
+async function candidateWorkspaceNature(path: string, known: ReadonlyMap<string, MemberKind>): Promise<MemberKind | undefined> {
   let stats: Stats;
   try {
     stats = await stat(path);
@@ -591,9 +592,8 @@ async function probeHubShapes(
     };
     const members: Array<HubMember> = [];
     for (const entry of entries) {
-      // AGENTS.md is hub instructions, never a member link. In particular,
-      // do not unlink it if a user stores it as a symlink.
-      if (entry.name === 'AGENTS.md') {
+      // Never unlink workspace instructions or Agent configuration as a member.
+      if (entry.name === 'AGENTS.md' || entry.name === 'SOUL.md' || entry.name === '.pimote') {
         continue;
       }
       if (entry.symlink) {
@@ -605,10 +605,9 @@ async function probeHubShapes(
     }
     // Git-backed recognition runs concurrently across the candidate children:
     // one `git worktree list` each, never a status probe — the listing path
-    // must not block on Git. Skip `.git` and `AGENTS.md` which can never be
-    // nested worktree members.
+    // must not block on Git. Skip reserved workspace files and directories.
     const probed = await mapWithConcurrency(
-      entries.filter((entry) => entry.directory && entry.name !== 'AGENTS.md' && entry.name !== '.git'),
+      entries.filter((entry) => entry.directory && !['AGENTS.md', '.git', 'SOUL.md', '.pimote'].includes(entry.name)),
       HUB_PROBE_CONCURRENCY,
       async (entry): Promise<HubMember | null> => {
         const child = join(path, entry.name);
@@ -1213,11 +1212,9 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         throw new Error(`Directory already exists: ${target}`);
       }
 
-      const agentsMd =
-        input.personaText !== undefined
-          ? hubAgentsMarkdown({ name, members, persona: { description: input.description ?? '', personaText: input.personaText } })
-          : hubAgentsMarkdown({ name, members, body: input.body });
-      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd, input.personaText !== undefined ? MEMORY_STUB : undefined);
+      const team = input.personaText !== undefined ? { description: input.description ?? '', soul: input.personaText } : undefined;
+      const agentsMd = hubAgentsMarkdown({ name, members, body: team ? undefined : input.body });
+      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd, team);
       // No registry receipt (DR-064): the shape on disk is the hub's record.
       // Invalidate here so the next walk — not a persisted list — vouches for
       // the new row, then report the freshly materialized facts directly.
@@ -1641,7 +1638,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         // never mistaken for member links.
         await unlink(join(hubPath, member.name));
       }
-      // Try both seeded lines — both are exact strings this module's mutator
+      // Try all seeded lines — exact strings this module's mutator
       // may have seeded before the member's nature changed. Cleanup is best
       // effort after the shape mutation: a write failure leaves stale managed
       // text but must not fail a removal whose preconditions passed.
@@ -1650,7 +1647,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       try {
         const content = await readTextIfPresent(agentsPath);
         if (content !== null) {
-          const updated = removeMemberLine(removeMemberLine(content, seededMemberLine(name, 'code')), seededMemberLine(name, 'persona'));
+          const updated = removeManagedMember(content, name);
           if (updated !== content) {
             await writeFile(agentsPath, updated, 'utf8');
           }
@@ -1689,9 +1686,15 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
    *  every index and source-hub path as `code` when neither holds it. The
    *  widened membership rule: hub members are discovered entries (any nature,
    *  on disk or not), never arbitrary filesystem paths. */
-  private async discoveredNatures(): Promise<Map<string, 'code' | 'persona'>> {
+  private async discoveredNatures(): Promise<Map<string, MemberKind>> {
     const sourcePersonas = new Map((await this.repos.listSourcePersonas()).map((entry) => [entry.path, entry]));
-    const natures = discoveredEntryNatures(collectScanEntries(await this.tree.tree()), sourcePersonas);
+    const scanned = collectScanEntries(await this.tree.tree());
+    const natures: Map<string, MemberKind> = discoveredEntryNatures(scanned, sourcePersonas);
+    for (const [path, nature] of natures) {
+      if (nature === 'persona' && (scanned.get(path)?.entry.persona ?? sourcePersonas.get(path)?.persona)?.durable) {
+        natures.set(path, 'agent');
+      }
+    }
     for (const repo of await this.repos.listLazy()) {
       if (!natures.has(repo.path)) {
         natures.set(repo.path, 'code');

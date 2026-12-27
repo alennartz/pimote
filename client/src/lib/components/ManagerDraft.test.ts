@@ -56,7 +56,7 @@ describe('Manager draft', () => {
     await tick();
     expect(composer.placeholder).toBe('Ask Manager…');
   });
-  it('opens nothing while composing and sends only once, to a new Manager session, on Enter', async () => {
+  it('opens nothing while composing and sends only once, to the pinned Manager conversation, on Enter', async () => {
     connection.ready = true;
     connection.managerRoot = '/w/manager';
     connection.remoteManagers = [{ id: 'office', name: 'Office', managerRoot: '/.pimote/office/manager' }];
@@ -81,7 +81,7 @@ describe('Manager draft', () => {
     await vi.waitFor(() => expect(input.value).toBe(''));
     expect(send.mock.calls.filter(([cmd]) => ['open_session', 'submit_chat_message'].includes(cmd.type)).map(([cmd]) => cmd)).toEqual([
       { type: 'open_session', workspacePath: '/w/manager' },
-      { type: 'submit_chat_message', sessionId: 'manager', message: 'Plan release', delivery: 'steer' },
+      { type: 'submit_chat_message', sessionId: 'manager', message: 'Plan release', delivery: 'steer', clientMessageId: expect.any(String) },
     ]);
   });
 

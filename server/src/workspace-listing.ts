@@ -26,6 +26,7 @@ import type {
   ListWorkspacesResponseData,
 } from '../../shared/dist/index.js';
 import { randomUUID } from 'node:crypto';
+import { agentSessionId } from './agents/id.js';
 import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
 import { launcherRanking, launcherResponse, launcherSessionWeight, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
@@ -52,6 +53,7 @@ export interface WorkspaceListingDeps {
   listTasks?(): ReadonlyArray<TaskWorkspace>;
   openSessions?: UserProfiles['openSessions'];
   sessionPhase?(id: string): RotationPhase | undefined;
+  agentModified?(id: string): number | undefined;
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
   enrichRows(rows: Array<WorkspaceInfo>): Promise<void>;
@@ -279,6 +281,9 @@ function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, que
   // pinned order before lazy session lists land; absent when no activity.
   const annotated: WorkspaceInfo = metadata?.lastActivity ? { ...copy, lastActivity: metadata.lastActivity } : copy;
   const rank = workspaceRank(row, query);
+  if (row.persona?.durable) {
+    return rank || !query ? { row: annotated, rank } : undefined;
+  }
   if (!query || rank > pathRank) {
     return { row: annotated, rank };
   }
@@ -568,6 +573,22 @@ export class WorkspaceListing implements WorkspaceListingService {
     return launcherResponse(await this.rankedLauncher(req));
   }
 
+  private launcherSessions(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined, includeArchived: boolean) {
+    if ('primary' in row || !row.persona?.durable) {
+      return (includeArchived ? metadata?.sessions : metadata?.unarchivedSessions) ?? [];
+    }
+    const name = workspaceDisplayName(row);
+    const id = agentSessionId(row.path);
+    return [
+      {
+        summary: { id, name, firstMessage: '', modified: new Date(this.deps.agentModified?.(id) ?? 0) },
+        nameLower: name.toLowerCase(),
+        firstMessageLower: '',
+        archived: false,
+      },
+    ];
+  }
+
   private async rankedLauncher(req: SearchLauncherRequest, visible?: WorkspaceFilter): Promise<RankedLauncher> {
     const scope: LauncherSearchScope = req.scope === 'workspaces' || req.scope === 'sessions' ? req.scope : 'all';
     const { limit, workspaceLimit } = launcherLimits(req);
@@ -629,7 +650,8 @@ export class WorkspaceListing implements WorkspaceListingService {
       workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), workspaceLimit, order).map(({ row, key }) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
-        return { key, row: { ...copy, ...counts(row.path), ...(lastActivity && { lastActivity }) } };
+        const count = !query && row.persona?.durable ? { unarchivedSessionCount: 1 } : counts(row.path);
+        return { key, row: { ...copy, ...count, ...(lastActivity && { lastActivity }) } };
       });
       if (workspaces.length > 0) {
         const hits = workspaces.map(({ row }) => row);
@@ -649,12 +671,9 @@ export class WorkspaceListing implements WorkspaceListingService {
       const candidates: Array<Ranked<LauncherSessionHit>> = [];
       for (const row of [...eligibleRows, ...eligibleTasks]) {
         const workspaceMeta = metadata.get(row.path);
-        if (!workspaceMeta) {
-          continue;
-        }
         const workspaceName = workspaceDisplayName(row);
         const ownerMatched = 'primary' in row ? scoreTask(row) > 0 : workspaceName.toLowerCase().includes(query);
-        for (const session of includeArchived ? workspaceMeta.sessions : workspaceMeta.unarchivedSessions) {
+        for (const session of this.launcherSessions(row, workspaceMeta, includeArchived)) {
           const rank = query ? nameRank(session.nameLower, query) || Number(session.firstMessageLower.includes(query)) : 0;
           if (query && !rank && !ownerMatched) {
             continue;
@@ -685,7 +704,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         const workspace = rowsByPath.get(hit.workspacePath);
         if (workspace && !hit.taskId) {
           const { nature, shortcutCount, hub } = workspace;
-          hit.workspace = { nature, shortcutCount, hub };
+          hit.workspace = { nature, shortcutCount, hub, ...(workspace.persona?.durable && { persona: workspace.persona }) };
         }
         const users = open?.users(hit.workspacePath, hit.sessionId);
         if (users?.length) {

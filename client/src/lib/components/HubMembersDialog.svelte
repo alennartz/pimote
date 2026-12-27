@@ -28,7 +28,7 @@
   const kind = $derived(hub.nature === 'persona' ? 'team' : 'hub');
   const intro = $derived(
     worktreeHub
-      ? `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of members. Code members use detached worktrees here; persona members use symlinks.`
+      ? `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of members. Code members use detached worktrees here; Agents use symlinks.`
       : `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of shortcuts to its members.`,
   );
   /** What a newly added code member becomes in this hub. */

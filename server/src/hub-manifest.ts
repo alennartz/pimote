@@ -3,7 +3,8 @@ import { lstat, open, readFile, readdir, readlink, realpath, symlink, unlink, wr
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parsePersonaFrontMatter } from './workspace-model/marker.js';
 import { runWorkspaceGit } from './git-process.js';
-import { injectMemberLine, removeMemberLine, seededMemberLine } from './hub-agents-md.js';
+import { injectMemberLine, removeManagedMember, seededMemberLine } from './hub-agents-md.js';
+import type { MemberKind } from './hub-agents-md.js';
 import { defaultWorktreeGitRunner, HubWorktrees } from './hub-worktrees.js';
 import { readHead } from './task-git.js';
 
@@ -21,7 +22,7 @@ function absent(error: unknown): undefined {
 }
 
 export function checkHubMemberName(name: string): void {
-  if (!name || name === '.' || name === '..' || /[/\\\r\n\0]/.test(name) || ['.git', 'memory.md', ...GENERATED].includes(name)) {
+  if (!name || name === '.' || name === '..' || /[/\\\r\n\0]/.test(name) || ['.git', '.pimote', 'SOUL.md', 'memory.md', ...GENERATED].includes(name)) {
     throw new Error(`Reserved member name: ${name}`);
   }
 }
@@ -156,7 +157,7 @@ async function legacyMembers(primary: string): Promise<Array<Member> | undefined
   const worktrees = new HubWorktrees(defaultWorktreeGitRunner);
   const members: Array<Member> = [];
   for (const entry of await readdir(primary, { withFileTypes: true })) {
-    if (entry.name === '.git' || entry.name === 'AGENTS.md') {
+    if (['.git', 'AGENTS.md', 'SOUL.md', '.pimote'].includes(entry.name)) {
       continue;
     }
     const child = join(primary, entry.name);
@@ -175,7 +176,7 @@ async function legacyMembers(primary: string): Promise<Array<Member> | undefined
       if (!source || source === primary || source.startsWith(`${primary}${sep}`) || !(await lstat(source)).isDirectory()) {
         continue;
       }
-      if (!(await lstat(join(source, '.git')).catch(absent))) {
+      if (!(await lstat(join(source, '.git')).catch(absent)) && !(await lstat(join(source, 'SOUL.md')).catch(absent))?.isFile()) {
         const instructions = await readFile(join(source, 'AGENTS.md'), 'utf8').catch(absent);
         if (!instructions || !parsePersonaFrontMatter(instructions)) {
           continue;
@@ -256,7 +257,7 @@ async function assertEditable(primary: string, memberName: string): Promise<void
   }
 }
 
-type MemberChange = Member & { action: 'add' | 'remove'; nature: 'code' | 'persona'; representation: 'symlink' | 'worktree' };
+type MemberChange = Member & { action: 'add' | 'remove'; nature: MemberKind; representation: 'symlink' | 'worktree' };
 
 /** Returns false for legacy layouts; changes to a tracked hub either commit fully or fail. */
 export async function changePrimaryMember(primary: string, change: MemberChange): Promise<boolean> {
@@ -296,13 +297,7 @@ export async function changePrimaryMember(primary: string, change: MemberChange)
   const [agents, ignore] = await Promise.all(['AGENTS.md', '.gitignore'].map((file) => git(primary, 'cat-file', 'blob', `${tracked.id}:${file}`)));
   const changes = [
     [HUB_MARKER_FILE, tracked.text, next],
-    [
-      'AGENTS.md',
-      agents,
-      adding
-        ? injectMemberLine(agents, seededMemberLine(name, nature))
-        : removeMemberLine(removeMemberLine(agents, seededMemberLine(name, 'code')), seededMemberLine(name, 'persona')),
-    ],
+    ['AGENTS.md', agents, adding ? injectMemberLine(agents, seededMemberLine(name, nature)) : removeManagedMember(agents, name)],
     ['.gitignore', ignore, adding ? addMemberIgnore(ignore, name) : removeMemberIgnore(ignore, name)],
   ];
   const undo: Array<() => Promise<void>> = [];

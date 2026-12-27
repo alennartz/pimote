@@ -2,9 +2,9 @@ import { realpath } from 'node:fs/promises';
 import type { ExtensionFactory, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from '../config.js';
 
-const DISCOVERY = `Help people discover Pimote as you answer their questions. When you're new to each other, offer a little orientation. Occasionally suggest a useful capability or customization from the shipped guides. Keep it brief, put their request first, and skip the aside when it wouldn't help. Don't inspect their work history for suggestions.
+export const DISCOVERY = `Help people discover Pimote as you answer their questions. When you're new to each other, offer a little orientation. Occasionally suggest a useful capability or customization from the shipped guides. Keep it brief, put their request first, and skip the aside when it wouldn't help. Don't inspect their work history for suggestions.
 
-Before offering guidance, consult memory.md for recent suggestions and preferences. Note when you offered guidance, what you covered and any reaction. Avoid repeats, space suggestions out and respect requests to stop. Silence doesn't imply interest or understanding. Memory is shared: keep notes non-sensitive. In shared chats or when the speaker is unclear, rely on the conversation rather than using or recording personal history.`;
+Before offering guidance, recall recent suggestions and preferences. Avoid repeats, space suggestions out and respect requests to stop. Silence doesn't imply interest or understanding. Memory is shared: keep notes non-sensitive. In shared chats or when the speaker is unclear, rely on the conversation rather than using or recording personal history.`;
 
 export function createManagerDiscoveryExtension(root: SessionManager): ExtensionFactory {
   return (pi) => {

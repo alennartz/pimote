@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { archivePark } from '../../shared/dist/index.js';
 import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
+import { isAgentSessionId } from './agents/id.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { TaskPreservationRequiredError } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -38,6 +39,11 @@ type QueuePosition = Pick<RotationRow, 'phase' | 'since' | 'sessionId'>;
 export function compareRotationRows(a: QueuePosition, b: QueuePosition) {
   return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
 }
+function assertArchivable(id: string) {
+  if (isAgentSessionId(id)) {
+    throw new Error('A durable Agent conversation cannot be archived.');
+  }
+}
 function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {
   if (!park || !('taskIds' in park)) {
     return park;
@@ -62,7 +68,13 @@ export class Rotation {
 
   canExpireDraft(user: string, id: string): boolean {
     const pref = this.users.schedule(user).find((row) => row.sessionId === id);
-    return this.ports.facts.get(id)?.phase === 'draft' && !pref?.park && !pref?.locked && ![...this.pending.values()].some((item) => item.state.sessionIds.includes(id));
+    return (
+      !isAgentSessionId(id) &&
+      this.ports.facts.get(id)?.phase === 'draft' &&
+      !pref?.park &&
+      !pref?.locked &&
+      ![...this.pending.values()].some((item) => item.state.sessionIds.includes(id))
+    );
   }
 
   private invalidate(user: string) {
@@ -164,6 +176,7 @@ export class Rotation {
   private work(sessionId: string) {
     const fact = this.ports.facts.get(sessionId);
     return {
+      durable: isAgentSessionId(sessionId) ? (true as const) : undefined,
       phase: fact && this.archivingReplies.get(sessionId) === fact.revision ? ('working' as const) : (fact?.phase ?? 'draft'),
       since: fact?.since ?? 0,
       revision: fact?.revision ?? '',
@@ -303,6 +316,9 @@ export class Rotation {
       return;
     }
     const { park } = action;
+    if (park && 'sessionIds' in park && park.sessionIds.some(isAgentSessionId)) {
+      throw new Error('Cannot wait for a durable Agent conversation to be archived.');
+    }
     if (park && 'sessionIds' in park && !park.sessionIds.every((id) => id !== sessionId && this.users.hasOpenSession(user, id))) {
       throw new Error('Choose other open sessions');
     }
@@ -337,6 +353,9 @@ export class Rotation {
   }
 
   async scheduleFollowUp(user: string, sessionId: string, message: string) {
+    if (isAgentSessionId(sessionId)) {
+      throw new Error('A durable Agent conversation cannot schedule a new session.');
+    }
     if (!this.ports.scheduleFollowUp) {
       throw new Error('Scheduling is unavailable');
     }
@@ -354,6 +373,7 @@ export class Rotation {
 
   /** Archives outside a user's rotation cannot participate in a shared countdown. */
   assertManualArchive(id: string, actor?: string) {
+    assertArchivable(id);
     const shared = this.ports.participants([id]);
     if ([...this.pending.values()].some((item) => item.state.sessionIds.includes(id)) || shared.some((user) => user !== actor)) {
       throw new Error('Archive from the session queue so everyone with the session open can respond.');
@@ -437,6 +457,7 @@ export class Rotation {
   }
 
   private async archive(by: string, path: string, request: Archive) {
+    assertArchivable(request.sessionId);
     this.summaries.delete(path);
     const sessionIds = await this.ports.cleanup.affected(path, request);
     const ids = new Set(sessionIds);

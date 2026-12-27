@@ -75,14 +75,14 @@
 
   let invitees = $state<string[] | null>(null);
   let menuVisible = $state(false);
-  let rowActions: ActionMenu;
+  let rowActions = $state<ActionMenu>();
   let availableInvitees = $state<string[]>([]);
   let showParking = $state(false);
   let showDeleteDialog = $state(false);
   let actionError = $state('');
   $effect(() => {
     availableInvitees = [];
-    if (!menuVisible || !isActive || readOnly) return;
+    if (!menuVisible || !isActive || readOnly || session.durable) return;
     const signal = getAbortSignal();
     void listSessionInvitees(session.id)
       .then((users) => {
@@ -93,8 +93,8 @@
 
   function sessionActions(rename: () => void): ActionItem[] {
     const items: ActionItem[] = [];
-    if (!readOnly) items.push({ label: 'Rename session', icon: Pencil, run: rename });
-    items.push({ label: 'View session changes', icon: GitBranch, run: () => void listSessionHistories() });
+    if (!session.durable && !readOnly) items.push({ label: 'Rename session', icon: Pencil, run: rename });
+    if (!session.durable) items.push({ label: 'View session changes', icon: GitBranch, run: () => void listSessionHistories() });
     if (!readOnly && isActive) {
       const users = availableInvitees;
       if (users.length) items.push({ label: 'Invite to chat', icon: UserPlus, run: () => (invitees = users) });
@@ -107,6 +107,7 @@
       }
       items.push({ label: 'Close session', icon: X, run: () => closeSession(session.id) });
     }
+    if (session.durable) return items;
     items.push({
       label: session.archived ? 'Unarchive session' : abort ? 'Abort and archive' : 'Archive session',
       icon: session.archived ? Undo2 : Archive,
@@ -238,12 +239,14 @@
     <SwipeableCard
       contextMenu={false}
       actionLeft={!readOnly && isActive ? { label: 'Close', icon: X, onAction: swipeClose } : undefined}
-      actionRight={{
-        label: session.archived ? 'Unarchive' : abort ? 'Abort and archive' : 'Archive',
-        requireTap: abort,
-        icon: session.archived ? Undo2 : Archive,
-        onAction: swipeArchive,
-      }}
+      actionRight={session.durable
+        ? undefined
+        : {
+            label: session.archived ? 'Unarchive' : abort ? 'Abort and archive' : 'Archive',
+            requireTap: abort,
+            icon: session.archived ? Undo2 : Archive,
+            onAction: swipeArchive,
+          }}
     >
       <div class="bg-background hover:bg-accent md:hover:bg-accent flex w-full items-center gap-0.5 md:rounded-lg md:bg-transparent">
         <button
@@ -251,7 +254,7 @@
           class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center rounded-lg py-1.5 text-left select-none {compact ? 'gap-1.5 px-1 text-[13px]' : 'gap-2.5 px-2 text-sm'}"
           data-home-result
           onclick={openSession}
-          {@attach rotationGesture('row', (anchor) => rowActions.open(anchor))}
+          {@attach rotationGesture('row', (anchor) => rowActions?.open(anchor))}
         >
           <MessageSquare class="size-4 shrink-0 {compact && phase && !session.archived ? groupColor[phase] : 'text-muted-foreground'}" />
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -275,13 +278,15 @@
             {/if}
           </span>
         </button>
-        <ActionMenu
-          class="hover:bg-transparent {compact ? 'size-8 max-md:h-11 max-md:w-9' : ''}"
-          bind:this={rowActions}
-          bind:visible={menuVisible}
-          label="Options for {displayName()}"
-          items={sessionActions(openRenameDialog)}
-        />
+        {#if !session.durable || (isActive && !readOnly)}
+          <ActionMenu
+            class="hover:bg-transparent {compact ? 'size-8 max-md:h-11 max-md:w-9' : ''}"
+            bind:this={rowActions}
+            bind:visible={menuVisible}
+            label="Options for {displayName()}"
+            items={sessionActions(openRenameDialog)}
+          />
+        {/if}
       </div>
     </SwipeableCard>
   {/snippet}

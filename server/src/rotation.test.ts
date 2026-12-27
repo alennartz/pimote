@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RotationEvent, RotationFact } from '../../shared/dist/index.js';
 import { isPimoteCommandEnvelope } from '../../shared/dist/index.js';
+import { agentSessionId } from './agents/id.js';
 import { UserProfiles } from './user-profiles.js';
 import { Rotation } from './rotation.js';
 
@@ -52,6 +53,24 @@ async function fixture(peerUsers: Array<string> = []) {
 const archive = { op: 'archive', scope: 'session', sessionId: 'a', revision: 'a1' } as const;
 
 describe('session rotation', () => {
+  it('allows personal rotation controls but never archives or replaces a durable conversation', async () => {
+    const { rotation, profiles, commit } = await fixture();
+    const sessionId = agentSessionId('/agent');
+    await profiles.link('Alice', { sessionId, workspacePath: '/agent' });
+    await rotation.action('Alice', { op: 'park', sessionId, park: { kind: 'manual' } });
+    await profiles.load();
+    await profiles.gc(new Set(['a', 'b', 'c', sessionId]));
+    expect((await rotation.snapshot('Alice')).rows).toContainEqual(expect.objectContaining({ sessionId, durable: true, park: { kind: 'manual' } }));
+    await rotation.messageSent('Alice', sessionId);
+    expect(rotation.workRows('Alice')).toContainEqual(expect.objectContaining({ sessionId, durable: true, parked: false }));
+    await expect(rotation.action('Alice', { ...archive, sessionId })).rejects.toThrow(/durable/);
+    await expect(rotation.action('Alice', { op: 'follow_up', sessionId, message: 'Go' })).rejects.toThrow(/durable/);
+    await expect(rotation.action('Alice', { op: 'park', sessionId: 'a', park: { kind: 'sessions', sessionIds: [sessionId] } })).rejects.toThrow(/durable/);
+    expect(() => rotation.assertManualArchive(sessionId)).toThrow(/durable/);
+    expect(commit).not.toHaveBeenCalled();
+    expect(profiles.hasOpenSession('Alice', 'next')).toBe(false);
+  });
+
   it('keeps a fileless follow-up across restart and close, then starts it once on archive', async () => {
     const { rotation, profiles, events } = await fixture();
     await rotation.action('Alice', { op: 'follow_up', sessionId: 'a', message: 'Review' });

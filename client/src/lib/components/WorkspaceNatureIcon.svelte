@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { HubInfo } from '@pimote/shared';
 
-  export const workspaceKindLabels = { repository: 'Repository', persona: 'Persona', hub: 'Hub', team: 'Team' } as const;
+  export const workspaceKindLabels = { repository: 'Repository', persona: 'Agent', hub: 'Hub', team: 'Team' } as const;
   export type WorkspaceIconKind = keyof typeof workspaceKindLabels;
 
   /** Icon kind from workspace facts: nature × hub presence. The hub fact

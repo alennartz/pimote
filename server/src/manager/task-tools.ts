@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { TaskRequest } from '../../../shared/dist/index.js';
 import { MAX_TASK_GOAL_LENGTH } from '../../../shared/dist/index.js';
@@ -104,7 +104,7 @@ function previewText(text: string): string {
 }
 
 export function registerManagerTaskTools(
-  pi: ExtensionAPI,
+  pi: ToolRegistry,
   tasks: TaskPort,
   sessions: Pick<SessionManagerPort, 'openSession'>,
   taskIndex?: ManagerToolContext['taskIndex'],

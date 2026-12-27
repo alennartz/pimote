@@ -19,7 +19,7 @@
 </script>
 
 <div class="min-w-0 flex-1 leading-tight">
-  {#if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !child}
+  {#if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !sessionRegistry.viewed.durable && !child}
     <SessionRenameDialog
       sessionId={sessionRegistry.viewed.sessionId}
       workspacePath={sessionRegistry.viewed.workspacePath}

@@ -207,6 +207,38 @@ function isAgentMessageArray(value: unknown): value is Array<PimoteAgentMessage>
   );
 }
 
+function historyPage(response: PimoteResponse) {
+  const page = response.data;
+  if (!response.success || !isObject(page) || !('entries' in page) || !Array.isArray(page.entries) || !('hasOlder' in page) || typeof page.hasOlder !== 'boolean') {
+    throw new Error(response.error || 'Could not load earlier messages.');
+  }
+  const messages = page.entries.flatMap((entry: unknown) => (isObject(entry) && 'message' in entry && entry.message ? [entry.message] : []));
+  if (!isAgentMessageArray(messages) || (page.hasOlder && !messages[0]?.entryId)) {
+    throw new Error('Invalid conversation history.');
+  }
+  return { messages, hasOlder: page.hasOlder };
+}
+
+async function loadHistoryPage(sessionId: string, entryId: string) {
+  const page = historyPage(await connection.send({ type: 'get_transcript_window', sessionId, query: { anchor: { kind: 'before', entryId }, count: 40 } }));
+  const deferred = page.messages.filter((message) => message.deferred);
+  // The content endpoint accepts at most 32 IDs per request, including tool results.
+  for (let i = 0; i < deferred.length; i += 32) {
+    const entryIds = deferred.slice(i, i + 32).flatMap((message) => (message.entryId ? [message.entryId] : []));
+    const content = historyPage(await connection.send({ type: 'get_entry_content', sessionId, entryIds }));
+    for (const message of content.messages) {
+      const index = page.messages.findIndex((preview) => preview.entryId === message.entryId);
+      if (index >= 0) {
+        page.messages[index] = message;
+      }
+    }
+  }
+  if (page.messages.some((message) => message.deferred)) {
+    throw new Error('Could not retrieve complete conversation history.');
+  }
+  return page;
+}
+
 function isFullResyncEvent(value: unknown): value is FullResyncEvent {
   return (
     isObject(value) &&
@@ -809,6 +841,10 @@ export interface BashExecutionState {
 }
 
 export interface PerSessionState {
+  durable?: true;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  historyError?: string;
   sessionId: string;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
@@ -874,6 +910,7 @@ export interface PerSessionState {
   contextUsage: { percent: number | null; contextWindow: number } | null;
   /** Complete session cost in USD, or null until the first metadata snapshot. */
   lifetimeCostUsd: number | null;
+  backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries, when supplied by the server. */
   usageBreakdown?: PimoteUsageBreakdown;
   /** Client-owned composer text, persisted per tab across reloads. */
@@ -2107,7 +2144,7 @@ export class SessionRegistry {
       case 'queue_update':
         // The SDK publishes this snapshot before consumed-message events and
         // after clearQueue. Abort responses restore drafts, not live queues.
-        session.pendingSteeringMessages = [...event.steering];
+        session.pendingSteeringMessages = session.durable ? [...event.steering, ...event.followUp] : [...event.steering];
         break;
 
       case 'queued_drafts_restored':
@@ -2499,8 +2536,10 @@ export class SessionRegistry {
         rebuilt.restoreMode = session.restoreMode;
         rebuilt.isRestoring = session.isRestoring;
         rebuilt.workspace = session.workspace;
+        rebuilt.durable = session.durable;
         rebuilt.contextUsage = session.contextUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
+        rebuilt.backgroundCostUsd = session.backgroundCostUsd;
         if (session.usageBreakdown !== undefined) {
           rebuilt.usageBreakdown = session.usageBreakdown;
         }
@@ -2527,6 +2566,7 @@ export class SessionRegistry {
         rebuilt.cwd = state.cwd || null;
         rebuilt.sessionName = state.sessionName ?? null;
         rebuilt.messages = [...messages];
+        rebuilt.hasOlder = resync.hasOlder;
         rebuilt.branchEntryIds = resync.branchEntryIds !== undefined ? [...resync.branchEntryIds] : undefined;
         rebuilt.firstMessage = this.firstUserMessage(messages);
         rebuilt.status = state.isStreaming ? 'working' : 'idle';
@@ -2710,7 +2750,10 @@ export class SessionRegistry {
       return;
     }
     session.workspace = this.workspaceObjectResolver ? this.workspaceObjectResolver(workspace) : workspace;
-    session.workspaceName = session.workspace.name;
+    session.workspaceName = session.workspace.persona?.name ?? session.workspace.name;
+    if (workspace.persona?.durable) {
+      session.durable = true;
+    }
   }
 
   private removeSessionEntry(sessionId: string): boolean {
@@ -2906,10 +2949,14 @@ export class SessionRegistry {
   }
 
   private applyMeta(session: PerSessionState, meta: SessionMeta): void {
+    if (meta.durable) {
+      session.durable = true;
+    }
     session.gitBranch = meta.gitBranch;
     session.gitScope = meta.gitScope ?? null;
     session.contextUsage = meta.contextUsage;
     session.lifetimeCostUsd = meta.lifetimeCostUsd;
+    session.backgroundCostUsd = meta.backgroundCostUsd;
     if (meta.usageBreakdown === undefined) {
       delete session.usageBreakdown;
     } else {
@@ -2924,6 +2971,32 @@ export class SessionRegistry {
         candidate.gitBranch = meta.gitBranch;
         candidate.gitScope = meta.gitScope ?? null;
       }
+    }
+  }
+
+  async loadOlderMessages(sessionId: string): Promise<void> {
+    const session = this.sessions[sessionId];
+    const entryId = session?.messages[0]?.entryId;
+    if (!session?.durable || !session.hasOlder || !entryId || session.loadingOlder) {
+      return;
+    }
+    session.loadingOlder = true;
+    session.historyError = undefined;
+    try {
+      const { messages, hasOlder } = await loadHistoryPage(sessionId, entryId);
+      if (this.sessions[sessionId] !== session || session.messages[0]?.entryId !== entryId) {
+        return;
+      }
+      const keys = this.generateMessageKeys(messages.length);
+      session.messages = [...messages, ...session.messages];
+      session.messageKeys = [...keys, ...session.messageKeys];
+      session.toolExecutions = { ...projectToolExecutions(messages, keys), ...session.toolExecutions };
+      session.firstMessage = this.firstUserMessage(session.messages);
+      session.hasOlder = hasOlder;
+    } catch (error) {
+      session.historyError = error instanceof Error ? error.message : 'Could not load earlier messages.';
+    } finally {
+      session.loadingOlder = false;
     }
   }
 
@@ -3498,6 +3571,9 @@ export class SessionRegistry {
       this.clearBash(sessionId);
       this.clearAssistantUsageTracking(sessionId);
       session.messages = [...data.messages];
+      if ('hasOlder' in data && typeof data.hasOlder === 'boolean') {
+        session.hasOlder = data.hasOlder;
+      }
       session.messageKeys = this.generateMessageKeys(session.messages.length);
       session.messageCount = session.messages.length;
       session.firstMessage = this.firstUserMessage(session.messages);
@@ -3791,6 +3867,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   // open, so close the real session after the response instead of sending a
   // meaningless close_session for pending-*.
   if (request.cancelled) {
+    if (data.meta?.durable || data.workspace?.persona?.durable) {
+      return { ...response, success: false, error: 'session_open_cancelled' };
+    }
     cancelledNewSessionIds.add(realId);
     if (sessionRegistry.sessions[realId]) {
       removeSessionLocally(realId);
@@ -3809,7 +3888,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
       sessionRegistry.sessions[realId].draftFiles = placeholder.draftFiles;
     }
     if (placeholder.draftText) {
-      sessionRegistry.setDraftText(realId, placeholder.draftText, { notify: false });
+      const { durable, draftText } = sessionRegistry.sessions[realId];
+      const previous = durable && draftText && draftText !== placeholder.draftText ? `${draftText}\n\n` : '';
+      sessionRegistry.setDraftText(realId, previous + placeholder.draftText, { notify: false });
     }
     sessionRegistry.removeSessionQuietly(tempId);
   }
@@ -4154,7 +4235,7 @@ export function closeSession(sessionId: string): void {
 /** Open a new session in the same workspace as the given session. */
 export function newSessionInWorkspace(sessionId: string): Promise<PimoteResponse | undefined> {
   const session = sessionRegistry.sessions[sessionId];
-  if (!session) {
+  if (!session || session.durable) {
     return Promise.resolve(undefined);
   }
   return openNewSession(session.workspacePath);
@@ -4177,7 +4258,7 @@ export async function replaceSessionWithFresh(sessionId: string): Promise<Pimote
   }
   const replacement = (async () => {
     const session = sessionRegistry.sessions[sessionId];
-    if (!session) {
+    if (!session || session.durable) {
       return undefined;
     }
     const response = await openNewSession(session.workspacePath);

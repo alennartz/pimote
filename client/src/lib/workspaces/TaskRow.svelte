@@ -157,7 +157,7 @@
           <span title={row.source}>
             {row.name} ·
             {#if row.mode !== 'worktree'}
-              {row.mode === 'persona' ? 'Shared persona' : 'Shared'}
+              {row.mode === 'persona' ? 'Shared Agent' : 'Shared'}
             {:else if archived && row.finalCommit}
               Final <code title={row.finalCommit}>{shortRef(row.finalCommit)}</code>
             {:else}

@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, compile, int, nullable, obj, oneOf, str } from '@earendil-works/pi-schema';
 import type { Static } from '@earendil-works/pi-schema';
 import type { UserSummary } from '../../../shared/dist/index.js';
@@ -80,7 +80,7 @@ function demoResult(error: string | null, bundle?: ManagerThemeDemoBundle, regis
   });
 }
 
-export function registerManagerSetTheme(pi: ExtensionAPI, context: ManagerToolContext): void {
+export function registerManagerSetTheme(pi: ToolRegistry, context: ManagerToolContext): void {
   pi.registerTool({
     name: 'pimote_set_theme',
     label: 'Set user theme',
@@ -120,7 +120,7 @@ export function registerManagerSetTheme(pi: ExtensionAPI, context: ManagerToolCo
   });
 }
 
-export function registerManagerThemeDemo(pi: ExtensionAPI, context: ManagerToolContext): void {
+export function registerManagerThemeDemo(pi: ToolRegistry, context: ManagerToolContext): void {
   pi.registerTool({
     name: 'pimote_theme_demo',
     label: 'Preview theme file',
@@ -128,7 +128,7 @@ export function registerManagerThemeDemo(pi: ExtensionAPI, context: ManagerToolC
     executionMode: 'sequential',
     promptSnippet: 'Preview draft Pimote themes without changing user preferences.',
     description:
-      'Publishes a static preview of every valid theme and opens its panel without editing the source file. Returns slug, url, themeIds and diagnostics, retaining available IDs and diagnostics alongside error on failure. Oversized results show a spill file or warning.',
+      'Publishes a static preview of every valid theme without editing the source file. Returns slug, url, themeIds and diagnostics, retaining available IDs and diagnostics alongside error on failure. Oversized results show a spill file or warning.',
     parameters: toolObject({
       path: str({ minLength: 1, description: 'Absolute or ~-prefixed path to a version 1 theme file.' }),
     }),

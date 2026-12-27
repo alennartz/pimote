@@ -83,7 +83,11 @@ import { validateRootSessionId } from './session-change-history/log.js';
 import type { RepoIndex } from './repo-index.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from './workspace-registry.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
-import { seedPersonaWorkspace } from './manager/seed.js';
+import { seedAgentWorkspace } from './manager/seed.js';
+import { agentSessionId, isAgentSessionId } from './agents/id.js';
+import type { AgentChat } from './agents/runtime.js';
+import { AgentObserver } from './agents/observer.js';
+import { agentProjection } from './agents/projection.js';
 import { createCodeWorkspace } from './workspace-create.js';
 import type { WorkspaceListingService } from './workspace-listing.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
@@ -411,6 +415,11 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
 }
 
 export interface WsSessionManager {
+  agentActivity?: PimoteSessionManager['agentActivity'];
+  agentFolder?: PimoteSessionManager['agentFolder'];
+  resolveAgentFolder?: PimoteSessionManager['resolveAgentFolder'];
+  openAgent?: PimoteSessionManager['openAgent'];
+  getAgent?: PimoteSessionManager['getAgent'];
   canArchive?: PimoteSessionManager['canArchive'];
   applySessionReset: PimoteSessionManager['applySessionReset'];
   attachObserver: PimoteSessionManager['attachObserver'];
@@ -574,7 +583,7 @@ async function resolveWorkspaceInfoForSession(
     void workspaceRegistry.requestStatusRefresh([workspace]).catch(() => {});
   }
   taskWorkspaces?.decorate?.([workspace]);
-  enrichActiveSessionCounts([workspace], sessionManager.getAllSessions());
+  enrichActiveSessionCounts([workspace], [...sessionManager.getAllSessions(), ...(sessionManager.agentActivity?.listLiveSessions() ?? [])]);
   return workspace;
 }
 
@@ -654,6 +663,7 @@ interface OpenSessionResponsePayload {
 
 export class WsHandler {
   private subscribedSessions = new Set<string>();
+  private readonly agentObservers = new Map<string, AgentObserver>();
   private fdWarningEmitted = false;
   private viewedSessionId: string | null = null;
   /** Pending login prompt/select inputs keyed by requestId (mirrors pendingUiResponses). */
@@ -708,7 +718,9 @@ export class WsHandler {
     this.client = localId && !this.peer ? new ClientSocket(socket, localId) : undefined;
     this.ws = this.client ?? socket;
     if (peer && !peer.shareManager) {
-      this.hiddenManager = new ManagerPrivacy(managerRoot, (id) => sessionManager.getSession(id)?.workspacePath);
+      this.hiddenManager = new ManagerPrivacy(managerRoot, (id) =>
+        id === agentSessionId(managerRoot) ? managerRoot : (sessionManager.getAgent?.(id)?.folder ?? sessionManager.getSession(id)?.workspacePath),
+      );
     }
     if (federationRole && 'gateway' in federationRole) {
       this.gateway = federationRole.gateway(this.ws, clientId, user, acceptsSessionInvites, this, () => userProfiles?.autoAdvance(user) ?? true);
@@ -781,6 +793,10 @@ export class WsHandler {
 
   async viewSession(command: Extract<PimoteCommand, { type: 'view_session' }>) {
     this.viewedSessionId = command.sessionId;
+    const agent = this.sessionManager.agentActivity?.get(command.sessionId);
+    if (agent) {
+      agent.sessionState.needsAttention = false;
+    }
     const viewedSlot = this.sessionManager.getSession(command.sessionId);
     if (viewedSlot) {
       viewedSlot.sessionState.needsAttention = false;
@@ -825,6 +841,13 @@ export class WsHandler {
         const { success, data, error } = await pending;
         this.sendResponse(id, success, data, error);
         return;
+      }
+      if (
+        command.sessionId &&
+        isAgentSessionId(command.sessionId) &&
+        ['archive_session', 'delete_session', 'rename_session', 'invite_to_session', 'list_session_invitees', 'call_bind', 'expire_draft'].includes(command.type)
+      ) {
+        throw new Error(`${command.type} is not supported for pinned Agent conversations`);
       }
       if (isSubagentCommand(command)) {
         const promptWireBytes =
@@ -984,13 +1007,13 @@ export class WsHandler {
           }
           const parent = await repoIndex.resolveWorkspaceParent(command.root);
           try {
-            const workspacePath = await seedPersonaWorkspace(parent, command.name, command.description, command.personaText);
+            const workspacePath = await seedAgentWorkspace(parent, command.name, command.description, command.personaText);
             repoIndex.invalidateListing();
             WsHandler.broadcastWorkspacesChanged(workspaceListing, [workspacePath], [], this.clientRegistry);
             this.sendResponse(id, true, { workspacePath });
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.sendResponse(id, false, undefined, `Failed to create persona: ${message}`);
+            this.sendResponse(id, false, undefined, `Failed to create Agent: ${message}`);
           }
           break;
         }
@@ -1050,6 +1073,15 @@ export class WsHandler {
         }
 
         case 'list_sessions': {
+          const folder = await this.sessionManager.agentFolder?.(command.workspacePath);
+          if (folder && this.sessionManager.agentActivity) {
+            this.hiddenManager?.assertPath(folder);
+            const users = this.userProfiles?.openSessions().users(folder, agentSessionId(folder));
+            const workspace = await this.resolveWorkspaceInfo(folder);
+            const info = this.sessionManager.agentActivity.info(folder, workspace.persona?.name ?? basename(folder), users);
+            this.sendResponse(id, true, { sessions: [info] });
+            break;
+          }
           const records = await this.sessionRecords.listSessionRecords(command.workspacePath);
           const privacy = this.hiddenManager;
           const sessions = privacy ? records.filter(({ cwd }) => !cwd || cwd === command.workspacePath || privacy.allows(cwd)) : records;
@@ -1110,6 +1142,13 @@ export class WsHandler {
         case 'get_transcript_window':
         case 'get_entry_content': {
           validateTranscriptRequest(command);
+          const agent = this.agentObservers.get(command.sessionId);
+          if (agent) {
+            this.assertCurrentConnection();
+            const { history } = agent.projection;
+            this.sendResponse(id, true, command.type === 'get_transcript_window' ? await history.window(command.query) : await history.content(command.entryIds, command.leafId));
+            break;
+          }
           const slot = this.sessionManager.getSession(command.sessionId);
           if (!slot?.sessionSurface || isSlotClosing(slot) || !this.isAttachedTo(slot)) {
             throw new Error('Open the session before reading its transcript');
@@ -1130,6 +1169,10 @@ export class WsHandler {
             }
             const attached = await this.openNewSessionInWorkspace(command.workspacePath, command.transcript);
             const slot = this.sessionManager.getSession(attached.sessionId);
+            if (attached.meta?.durable) {
+              this.sendResponse(id, true, attached);
+              break;
+            }
             this.sendResponse(id, true, { ...attached, initialSnapshot: slot && !command.transcript ? this.makeFullResyncEvent(attached.sessionId, slot) : undefined });
             await this.sendConflictEventIfNeeded(attached.sessionId, attached.workspacePath);
             break;
@@ -1138,6 +1181,21 @@ export class WsHandler {
           // Existing session: attach this observer to the live runtime when present.
           const requestedSessionId = command.sessionId;
           await this.sessionManager.withSessionOperation(requestedSessionId, async () => {
+            if (isAgentSessionId(requestedSessionId)) {
+              const folder = command.workspacePath
+                ? await this.sessionManager.agentFolder?.(command.workspacePath)
+                : await this.sessionManager.resolveAgentFolder?.(requestedSessionId);
+              if (!folder || agentSessionId(folder) !== requestedSessionId) {
+                throw new Error('session_not_found');
+              }
+              this.hiddenManager?.assertPath(folder);
+              const agent = await this.sessionManager.openAgent?.(folder);
+              if (!agent || agent.id !== requestedSessionId) {
+                throw new Error('session_not_found');
+              }
+              this.sendResponse(id, true, await this.attachAgent(agent, command.transcript, true));
+              return;
+            }
             const existing = this.sessionManager.getSession(requestedSessionId);
             let sessionId: string;
             let slot: ManagedSlot;
@@ -1257,6 +1315,12 @@ export class WsHandler {
             break;
           }
 
+          if (isAgentSessionId(closeSessionId)) {
+            await this.detachSessionForUser(closeSessionId);
+            this.sendSessionClosedEvent(closeSessionId);
+            this.sendResponse(id, true);
+            break;
+          }
           await this.sessionManager.withSessionOperation(closeSessionId, async () => {
             const closingSlot = this.sessionManager.getSession(closeSessionId);
             if (closingSlot) {
@@ -1808,14 +1872,14 @@ export class WsHandler {
         case 'file_put': {
           const runtime = this.globalSettings?.configRuntime;
           const data = runtime ? await runtime.putFile(command.path, command.content) : await writeEditableFile(command.path, command.content);
-          if (basename(data.path) === 'AGENTS.md') {
+          if (['AGENTS.md', 'SOUL.md'].includes(basename(data.path)) || data.path.endsWith(`${sep}.pimote${sep}agent.json`)) {
             // Workspace rows are keyed by workspace roots: the edit maps to the row
             // that owns it (the enclosing registered root), never to a bare
             // directory. An AGENTS.md owned by no row — the global agent
             // instructions — touches no workspace state: no cache bust, no
             // no-op delta, no epoch bump.
             const workspacePath = await this.resolveOwningWorkspaceRow(data.path).catch((error: unknown) => {
-              console.warn('[WsHandler] AGENTS.md workspace resolution failed:', error instanceof Error ? error.message : String(error));
+              console.warn('[WsHandler] Workspace resolution failed:', error instanceof Error ? error.message : String(error));
               return undefined;
             });
             if (workspacePath !== undefined) {
@@ -2404,6 +2468,22 @@ export class WsHandler {
     if (!sessionId) {
       throw new Error('sessionId is required');
     }
+    if (isAgentSessionId(sessionId)) {
+      const observer = this.agentObservers.get(sessionId);
+      if (!observer || !this.isCurrentConnection()) {
+        throw new Error('Open the Agent conversation first');
+      }
+      const submitting = ['prompt', 'submit_chat_message', 'steer', 'follow_up'].includes(command.type);
+      if (submitting && !isAddressedSessionSurfaceCommand(command)) {
+        throw new Error('Invalid Agent message');
+      }
+      const data = await observer.dispatch(command, promptWireBytes);
+      if (submitting) {
+        this.unparkAfterSubmission(sessionId);
+      }
+      this.sendResponse(id, true, data);
+      return;
+    }
     const slot = this.sessionManager.getSession(sessionId);
     if (!slot) {
       throw new Error(`Session not found: ${sessionId}`);
@@ -2848,6 +2928,9 @@ export class WsHandler {
 
   private async reopenSessionRecord(sessionId: string, record: SessionRecordLocation): Promise<string> {
     await this.runOpenHooks(record.workspacePath);
+    if (await this.sessionManager.agentFolder?.(record.workspacePath)) {
+      throw new Error('session_not_found');
+    }
     const openedId = await this.sessionManager.openSession(record.workspacePath, record.sessionFilePath);
     if (openedId !== sessionId && this.globalSettings?.taskWorkspaces?.getByPath(record.workspacePath)) {
       throw new Error('The task session changed before it could be opened.');
@@ -2982,7 +3065,61 @@ export class WsHandler {
     return this.attachCreatedSession(await this.sessionManager.openSession(workspacePath), attachment);
   }
 
+  private detachAgent(sessionId: string): void {
+    this.agentObservers.get(sessionId)?.detach();
+    this.agentObservers.delete(sessionId);
+  }
+
+  private async attachAgent(chat: AgentChat, attachment?: TranscriptAttachment, reconnect = false) {
+    const { id, folder } = chat;
+    this.hiddenManager?.assertPath(folder);
+    const workspace = await this.resolveWorkspaceInfo(folder);
+    const projection = await agentProjection(chat);
+    this.assertCurrentConnection();
+    if (!this.userProfiles?.hasOpenSession(this.user, id)) {
+      await this.linkSessionForUser(id, folder);
+      this.assertCurrentConnection();
+    }
+    const initialSnapshot = !attachment && !reconnect ? projection.snapshot() : undefined;
+    const initial = attachment?.initial;
+    const prepared = initial && initial.anchor.kind !== 'tail' ? await projection.prepareWindow(initial) : undefined;
+    this.assertCurrentConnection();
+    const baseline = attachment ? projection.transcriptSync(attachment, prepared) : undefined;
+    this.detachAgent(id);
+    const observer = new AgentObserver(
+      chat,
+      projection,
+      attachment,
+      (event) => {
+        if (this.isCurrentConnection()) {
+          this.sendEvent(event);
+        }
+      },
+      () => this.detachAgent(id),
+      this.sessionManager.agentActivity?.observe(id),
+    );
+    this.agentObservers.set(id, observer);
+    if (baseline) {
+      this.sendEvent(baseline);
+    } else if (reconnect) {
+      sendFullResync(projection.snapshot(), (event) => this.sendEvent(event), this.projectSnapshot);
+    }
+    return {
+      sessionId: id,
+      workspacePath: folder,
+      workspace,
+      meta: projection.meta(),
+      commands: [],
+      initialSnapshot,
+      restoreMode: attachment ? 'transcript_sync' : 'full_resync_no_cursor',
+    };
+  }
+
   private async attachCreatedSession(sessionId: string, attachment?: TranscriptAttachment): Promise<OpenSessionResponsePayload> {
+    const agent = this.sessionManager.getAgent?.(sessionId);
+    if (agent) {
+      return this.sessionManager.withSessionOperation(sessionId, () => this.attachAgent(agent, attachment));
+    }
     const newSlot = this.sessionManager.getSession(sessionId);
     if (!newSlot) {
       throw new Error(`Session slot disappeared after opening ${sessionId}`);
@@ -3060,6 +3197,7 @@ export class WsHandler {
         if (detachSlot) {
           await handler.detachViewObserver(detachSlot);
         }
+        handler.detachAgent(sessionId);
         handler.subscribedSessions.delete(sessionId);
         if (handler.viewedSessionId === sessionId) {
           handler.viewedSessionId = null;
@@ -3094,6 +3232,11 @@ export class WsHandler {
     for (const { sessionId, windowed } of sessions) {
       await this.sessionManager.withSessionOperation(sessionId, async () => {
         this.assertCurrentConnection();
+        const agent = this.sessionManager.getAgent?.(sessionId);
+        if (agent && this.userProfiles?.hasOpenSession(this.user, sessionId) && (!this.hiddenManager || this.hiddenManager.allows(agent.folder))) {
+          await this.attachAgent(agent, windowed ? {} : undefined, true);
+          return;
+        }
         const slot = this.sessionManager.getSession(sessionId);
         if (!slot || !this.userProfiles?.hasOpenSession(this.user, sessionId) || (this.hiddenManager && !this.hiddenManager.allows(slot.workspacePath))) {
           return;
@@ -3185,6 +3328,7 @@ export class WsHandler {
 
   /** Send a session_closed event to this client and drop its subscription. */
   sendSessionClosedEvent(sessionId: string, reason?: SessionClosedEvent['reason']): void {
+    this.detachAgent(sessionId);
     this.subscribedSessions.delete(sessionId);
     this.forgetClosedSessionId(sessionId);
     if (this.viewedSessionId === sessionId) {
@@ -3550,7 +3694,8 @@ export class WsHandler {
     const slot = sessionManager.getSession(sessionId);
 
     // Compute workspace aggregates
-    const workspaceSessions = sessionManager.getAllSessions().filter((s) => s.workspacePath === workspacePath);
+    const agent = sessionManager.agentActivity?.get(sessionId);
+    const workspaceSessions = [...sessionManager.getAllSessions(), ...(sessionManager.agentActivity?.listLiveSessions() ?? [])].filter((s) => s.workspacePath === workspacePath);
     const activity = summarizeWorkspaceActivity(workspaceSessions.map(({ sessionState }) => sessionState));
 
     // Extract session metadata for sidebar display
@@ -3569,12 +3714,12 @@ export class WsHandler {
       type: 'session_state_changed',
       sessionId,
       workspacePath,
-      liveStatus: slot ? slot.sessionState.status : null,
+      liveStatus: slot?.sessionState.status ?? agent?.sessionState.status ?? null,
       connectedClientId: null,
       ...activity,
       sessionName,
       firstMessage,
-      messageCount,
+      messageCount: messageCount ?? agent?.messageCount,
       gitBranch: slot ? sessionManager.getLastKnownGitBranch(sessionId) : null,
       gitScope: slot ? sessionManager.getLastKnownGitScope?.(sessionId) : undefined,
     };
@@ -3622,6 +3767,9 @@ export class WsHandler {
       this.sessionManager.detachObserver(sid, this.clientId, this.ws);
     }
     this.subscribedSessions.clear();
+    for (const id of this.agentObservers.keys()) {
+      this.detachAgent(id);
+    }
     // Every root this connection opened a view on, subscribed or not.
     for (const slot of this.observedSlots()) {
       void this.detachViewObserver(slot).catch(() => undefined);

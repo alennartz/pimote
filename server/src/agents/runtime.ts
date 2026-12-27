@@ -1,0 +1,259 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import type { AgentRuntime } from '@pimote/p-agents';
+import type { Conversation, Extension } from '@earendil-works/pi-durable';
+import { runRecorderGitPreview } from '../git-process.js';
+import { resolveCwdCheckout } from '../session-change-history/git.js';
+import { AgentResources } from './models.js';
+import { agentSessionId } from './id.js';
+import { AgentStream, watchAgent } from './stream.js';
+
+export { agentSessionId, isAgentSessionId } from './id.js';
+
+export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0] & {
+  managerExtensions?: (folder: string, sessionId: string) => Array<Extension>;
+};
+
+async function privateDirectory(folder: string) {
+  const directory = join(folder, '.pimote', 'agent');
+  for (const path of [join(folder, '.pimote'), directory]) {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    if (!(await lstat(path)).isDirectory()) {
+      throw new Error(`Expected a private Agent directory, not a symlink: ${path}`);
+    }
+  }
+  // Persisted tasks resume with this Agent's tools. Never resume a checkout's tracked state or a linked database.
+  const checkout = await resolveCwdCheckout(folder);
+  if (checkout.kind === 'unavailable') {
+    throw new Error(`Cannot verify that Agent state is private: ${directory}`);
+  }
+  if (checkout.kind === 'found') {
+    const tracked = await runRecorderGitPreview(folder, ['ls-files', '-z', '--', '.pimote/agent'], { timeoutMs: 5000 }, 1);
+    if (tracked.output.length) {
+      throw new Error(`Refusing to open Git-tracked Agent state. Remove ${directory} from Git before opening this Agent.`);
+    }
+  }
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    if (!entry.isDirectory() && (!entry.isFile() || (await lstat(path)).nlink !== 1)) {
+      throw new Error(`Expected private Agent files, not linked or special files: ${path}`);
+    }
+  }
+  await writeFile(join(directory, '.gitignore'), '*\n', { flag: 'wx' }).catch((error: unknown) => {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
+      throw error;
+    }
+  });
+  return directory;
+}
+
+export class AgentChat {
+  readonly id: string;
+  private readonly closing = new Set<() => void>();
+
+  constructor(
+    readonly folder: string,
+    private readonly runtime: AgentRuntime,
+    private readonly thread: Conversation,
+    private readonly stream: AgentStream,
+  ) {
+    this.id = agentSessionId(folder);
+  }
+
+  get model() {
+    return this.runtime.configuration.model;
+  }
+  get thinkingLevel() {
+    return this.runtime.configuration.thinkingLevel;
+  }
+  get isStreaming() {
+    return this.stream.isStreaming;
+  }
+  get streamingMessage() {
+    return this.stream.streamingMessage;
+  }
+  get usage() {
+    return this.stream.usage;
+  }
+  get queue() {
+    return this.stream.queue;
+  }
+  get runningToolCallIds() {
+    return this.stream.runningToolCallIds;
+  }
+
+  totalUsage() {
+    return this.runtime.harness.usage(ctx);
+  }
+
+  historyPage(before?: string, limit?: number, after?: string) {
+    return this.stream.historyPage(before, limit, after);
+  }
+
+  subscribe(listener: Parameters<AgentStream['subscribe']>[0]) {
+    return this.stream.subscribe(listener);
+  }
+
+  async submit(text: string, requestId: string = randomUUID(), mode: 'steer' | 'followUp' = 'followUp') {
+    if (!text.trim()) {
+      throw new Error('An Agent message must contain text.');
+    }
+    const submission = await this.runtime.submit(this.thread, { requestId, text, whenBusy: mode, onAbort: 'keep' });
+    const { status } = await submission.status(ctx);
+    return { outcome: status === 'queued' ? 'queued' : 'started' } as const;
+  }
+
+  async cancel() {
+    await this.thread.abort(ctx);
+  }
+
+  async canUnload(): Promise<boolean> {
+    if (this.isStreaming || (this.runtime.brain && !(await this.runtime.brain.canUnload()))) {
+      return false;
+    }
+    const { tasks, submissions } = await this.runtime.harness.inspect(ctx);
+    return !this.isStreaming && tasks.length === 0 && submissions.length === 0;
+  }
+
+  onClose(callback: () => void) {
+    this.closing.add(callback);
+    return () => {
+      this.closing.delete(callback);
+    };
+  }
+
+  notifyClosed() {
+    for (const listener of this.closing) {
+      try {
+        listener();
+      } catch (error) {
+        console.error('[Agent] Close listener failed:', error);
+      }
+    }
+    this.closing.clear();
+  }
+}
+
+type OpenAgent = { chat: AgentChat; close: () => Promise<void> };
+
+export class AgentService {
+  private readonly agents = new Map<string, Promise<OpenAgent>>();
+  private readonly unloading = new Map<string, Promise<void>>();
+  private readonly resources: AgentResources;
+  private shutdown?: Promise<void>;
+
+  constructor(private readonly options: AgentServiceOptions) {
+    this.resources = new AgentResources(options);
+  }
+
+  async open(path: string): Promise<AgentChat> {
+    const folder = await realpath(path);
+    while (this.unloading.has(folder)) {
+      await this.unloading.get(folder);
+    }
+    if (this.shutdown) {
+      throw new Error('Agent service has shut down.');
+    }
+    let pending = this.agents.get(folder);
+    if (!pending) {
+      pending = this.load(folder).catch((error: unknown) => {
+        this.agents.delete(folder);
+        throw error;
+      });
+      this.agents.set(folder, pending);
+    }
+    return (await pending).chat;
+  }
+
+  private async load(folder: string): Promise<OpenAgent> {
+    const soul = join(folder, 'SOUL.md');
+    if (!(await lstat(soul)).isFile()) {
+      throw new Error(`Expected an Agent with a regular SOUL.md file: ${folder}`);
+    }
+    const instructions = await readFile(soul, 'utf8');
+    await using resources = new AsyncDisposableStack();
+    const directory = await privateDirectory(folder);
+    const { models, settings, global, local } = await this.resources.prepare(folder);
+    const [{ openAgent }, { NodeExecutionEnv }, { loadAgentExtensions }] = await Promise.all([
+      import('@pimote/p-agents'),
+      import('@earendil-works/pi-durable/env/node'),
+      import('./extensions.js'),
+    ]);
+    const extras = await loadAgentExtensions(folder, global, local);
+    resources.defer(extras.close);
+    const runtime = await openAgent({
+      directory,
+      models,
+      env: () => new NodeExecutionEnv({ cwd: folder }),
+      settings: { ...settings, cwd: folder, instructions },
+      extensions: [...extras.extensions, ...(this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [])],
+      onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
+      beforeResume: async (harness, configuration) => {
+        const root = await harness.root(ctx, { agent: configuration });
+        await root.configure(configuration, ctx);
+      },
+    });
+    resources.defer(() => runtime.close());
+    const thread = await runtime.harness.root(ctx);
+    const watch = await watchAgent(thread);
+    const stream = new AgentStream(thread, watch);
+    void watch.closed
+      .then(async (end) => {
+        if (end.kind !== 'failed' && end.kind !== 'listener_error') {
+          return;
+        }
+        console.error(`[Agent] ${folder}: lost conversation watch`, end.error);
+        await this.release(folder);
+      })
+      .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
+    resources.defer(() => stream.close());
+    const chat = new AgentChat(folder, runtime, thread, stream);
+    resources.defer(() => chat.notifyClosed());
+    const live = resources.move();
+    return { chat, close: () => live.disposeAsync() };
+  }
+
+  async unload(path: string): Promise<void> {
+    return this.release(this.agents.has(path) ? path : await realpath(path));
+  }
+
+  private release(folder: string): Promise<void> {
+    const closing = this.unloading.get(folder);
+    if (closing) {
+      return closing;
+    }
+    const pending = this.agents.get(folder);
+    if (!pending) {
+      return Promise.resolve();
+    }
+    const released = pending
+      .then(
+        (agent) => agent.close(),
+        () => {},
+      )
+      .finally(() => {
+        this.agents.delete(folder);
+        this.unloading.delete(folder);
+      });
+    this.unloading.set(folder, released);
+    return released;
+  }
+
+  close(): Promise<void> {
+    return (this.shutdown ??= this.closeAll());
+  }
+
+  private async closeAll() {
+    const results = await Promise.allSettled([...this.agents.keys()].map((folder) => this.release(folder)));
+    await this.resources.close();
+    const failures = results.filter((result) => result.status === 'rejected');
+    if (failures.length) {
+      throw new AggregateError(
+        failures.map((result) => (result.reason instanceof Error ? result.reason : new Error(String(result.reason)))),
+        'Failed to close Agents',
+      );
+    }
+  }
+}

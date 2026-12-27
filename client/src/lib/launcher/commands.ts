@@ -9,7 +9,7 @@ import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
 import { closeSession, openExistingSession, openNewSession, sessionRegistry, switchToSession } from '../stores/session-registry.svelte.js';
 import { isSessionOpenCancelledResponse } from '../session-open-response.js';
-import { showWorkspaces, showManager } from '../home/navigation.svelte.js';
+import { showWorkspaces } from '../home/navigation.svelte.js';
 import { rotation } from '../stores/rotation.svelte.js';
 import type { GlobalLauncherActions, LauncherCommand } from './contracts.js';
 import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
@@ -46,7 +46,7 @@ export const defaultActions: GlobalLauncherActions = {
 function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherCommand> {
   const commands: Array<LauncherCommand> = [];
   const current = sessionRegistry.viewed;
-  if (current) {
+  if (current && !current.durable) {
     const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
     const primary = task?.primary ?? current.workspacePath;
     commands.push({
@@ -92,8 +92,25 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
       group: 'navigation',
       run: () => showWorkspaces({ kind: 'directory' }),
     },
-    { id: 'create-workspace', label: 'Create workspace…', keywords: ['repository', 'persona', 'hub', 'team'], group: 'app', run: () => showWorkspaces({ kind: 'workspace' }) },
-    { id: 'ask-manager', label: 'Ask Manager', group: 'app', isAvailable: () => !!connection.managerRoot && connection.ready, keywords: ['home', 'dashboard'], run: showManager },
+    {
+      id: 'create-workspace',
+      label: 'Create workspace…',
+      keywords: ['repository', 'agent', 'persona', 'hub', 'team'],
+      group: 'app',
+      run: () => showWorkspaces({ kind: 'workspace' }),
+    },
+    {
+      id: 'ask-manager',
+      label: 'Ask Manager',
+      group: 'app',
+      isAvailable: () => !!connection.managerRoot && connection.ready,
+      keywords: ['home', 'dashboard'],
+      run: () => {
+        if (connection.managerRoot) {
+          return actions.startSessionInWorkspace(connection.managerRoot);
+        }
+      },
+    },
   );
   const next = rotation.readyRows[0];
   if (next) {
@@ -123,7 +140,7 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       label: 'Open Branch Explorer',
       keywords: ['tree', 'branches', 'history', 'fork'],
       group: 'session',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null,
+      isAvailable: () => sessionRegistry.viewedSessionId !== null && !sessionRegistry.viewed?.durable,
       run: () => {
         const id = sessionRegistry.viewedSessionId;
         if (id) {

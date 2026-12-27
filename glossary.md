@@ -9,39 +9,38 @@ A directory shown for navigation in the sparse tree. It leads to workspaces or r
 _Avoid_: branch, group
 
 **Workspace**:
-An environment in which sessions take place. A workspace is a repository, hub, persona or team; its identity can outlive its working directory.
+An environment in which sessions take place. A workspace is a repository, hub, Agent, team or legacy persona; its identity can outlive its working directory.
 _Avoid_: folder, project, worktree
 
 **Repository**:
-A code workspace for a single Git checkout. A Git-backed persona is still a persona, not a repository workspace.
+A code workspace for a single Git checkout. A Git-backed Agent is still an Agent, not a repository workspace.
 _Avoid_: code folder, repo folder
 
-**Persona**:
-A primary workspace for a persistent agent, identified by its persona marker.
-_Avoid_: persona folder, agent folder
+**Agent**:
+A persistent workspace identified by a regular `SOUL.md`. The file supplies the Agent's instructions verbatim. All users with access share its pinned conversation and long-term memory.
+_Avoid_: persona (legacy Pi workspace), subagent (a separate worker)
 
 **Team**:
-A primary workspace for a persistent agent with a set of member workspaces. It combines a persona definition with the member structure of a hub.
+An Agent with member workspaces. Members are linked, not copied.
 _Avoid_: persona hub
 
-**Persona marker**:
-The YAML front matter at the start of a persona's `AGENTS.md` that carries `kind: persona`; optional string `name` and `description`; the file body is the persona prompt.
-_Avoid_: front matter indicator
+**Legacy persona**:
+A Pi workspace identified by `kind: persona` front matter in `AGENTS.md` without `SOUL.md`. The wire nature `persona` also covers Agents, distinguished by `persona.durable`.
 
 **Scan root**:
 A directory in the Pimote server config where sparse discovery starts; discovery runs nowhere else.
 _Avoid_: root (ambiguous)
 
 **Manager root**:
-The persona configured by `managerRoot` (default `~/.local/state/pimote/manager`). Boot seeds `AGENTS.md` and `memory.md` when absent, without overwriting user files. It can sit inside a scan root, but discovery excludes its entry from workspace listings and trees. It must not be or contain the home directory.
+The Agent home configured by `managerRoot` (default `~/.local/state/pimote/manager`). Boot seeds `SOUL.md` without overwriting user files. Discovery excludes its entry from listings and trees. It must not be or contain the home directory.
 _Avoid_: manager working directory
 
 **Manager session**:
-An ordinary persisted Pimote session whose working directory is the manager root. It uses the manager toolset and follows normal conversation navigation and reconnect behavior.
+The pinned conversation at the Manager root. Only this Agent has the Manager toolset.
 _Avoid_: ephemeral manager session
 
 **Session**:
-A persisted conversation with pi, tied to a workspace. Multiple connected clients can observe and send commands in the same live session.
+A conversation tied to a workspace. Coding conversations use Pi sessions; persistent Agents use pi-durable transcripts. Multiple connected clients can observe and send commands in the same live session.
 _Avoid_: session owner
 
 **Session rotation**:
@@ -245,7 +244,7 @@ _Avoid_: session owner, call owner
 The hierarchy of folders and workspace occurrences reached from scan roots or supplied by workspace sources.
 
 **Skipped directory**:
-A directory without a code or persona marker. Discovery descends through it, retaining it as a folder only when needed for navigation.
+A directory without a code, Agent or legacy persona marker. Discovery descends through it, retaining it as a folder only when needed for navigation.
 
 **Workspace entry**:
 A discovered workspace keyed by its canonical path. One entry can appear at multiple occurrences.
@@ -260,7 +259,7 @@ An occurrence reached through a top-level symlink in a workspace that points out
 _Avoid_: reference, link
 
 **Primary workspace**:
-A stable workspace where work can happen directly. Primary repositories and hubs can have task workspaces; personas and teams are always primary and have no task variants.
+A stable workspace where work can happen directly. Primary repositories and hubs can have task workspaces; Agents, legacy personas and teams are always primary and have no task variants.
 _Avoid_: home, template
 
 **Task workspace**:
@@ -372,13 +371,13 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - Starting a **task workspace** from another task’s commits does not change its **primary workspace**. A task started from a hub belongs to that hub, not to its member repositories.
 
 - A **scan root** anchors discovery. **Folders** organize **workspaces** by path; a **primary workspace** groups its **task workspaces** by ownership, independent of path.
-- A **persona** or **team** has an agent definition in `AGENTS.md` — **persona marker** front matter plus persona prompt body
+- An **Agent** or **team** has a `SOUL.md` definition distinct from instructions for visiting coding agents.
 - A **shortcut** adds **occurrences** of an entry, never new entries; identity is the canonical path
 - **Primary hubs** and **teams** have only **shared members**. In a **task hub**, member isolation is independent of root isolation.
 - The **workspace registry** curates discovered workspaces by canonical path; **workspace sources** can contribute additional entries
-- A **persona** persists by leaving artifacts in its own directory; persona conferrals are ephemeral, **manager sessions** are not
+- Each **Agent** stores its transcript and memory under `.pimote/agent/`. Symlinks share state; full directory copies diverge.
 - The **manager root** is distinct from scan roots; when nested inside one, its entry is excluded from the sparse tree
-- A **manager session** is an ordinary persisted session rooted at the **manager root**
+- A **manager session** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A **session** can have multiple **session observers**, but at most one **voice call holder**
 - Each **session observer** keeps its own **replay cursor** into the session's shared event buffer

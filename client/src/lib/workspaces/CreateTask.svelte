@@ -166,7 +166,7 @@
               {/if}
             </div>
             {#if member.persona}
-              <span class="persona"><WorkspaceNatureIcon kind="persona" class="size-3.5 shrink-0" />Shared persona</span>
+              <span class="persona"><WorkspaceNatureIcon kind="persona" class="size-3.5 shrink-0" />Shared Agent</span>
             {:else}
               <TaskPicker
                 checkout

@@ -22,6 +22,7 @@ export interface RotationFact {
   revision: string;
 }
 export interface RotationRow extends RotationFact {
+  durable?: true;
   sessionId: string;
   requiresAbort?: boolean;
   workspacePath: string;

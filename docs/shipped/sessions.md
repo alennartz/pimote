@@ -88,9 +88,11 @@ A source-listed workspace can be marked `missing: true`. Pimote attempts to crea
 
 The WebSocket `open_session` command can also open a directory outside the listing, such as the manager root. Managed task storage accepts only available task roots, not arbitrary nested paths.
 
-Archiving a workspace from the tree leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
+Archiving a workspace from the tree leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. An [Agent or team](workspaces.md#agents) has one shared conversation. It cannot be archived, forked or reset like a coding session. Close it to remove it from your queue.
 
 ## Edit workspace instructions
+
+For an Agent, edit `SOUL.md`. The following `AGENTS.md` actions apply to coding workspaces.
 
 Choose **Session actions** (…) → **Edit AGENTS.md**. If the workspace root contains variants such as `AGENTS.local.md`, each opens in a separate tab. This includes files ignored by Git, but not files in subdirectories.
 
@@ -300,9 +302,9 @@ If a saved session was closed or reaped, Pimote resumes it in the background wit
 
 ## Ask the Manager
 
-Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` even after the original session has closed. Replies are not automatic. The Manager session follows the usual rotation and archive rules.
+Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to the shared Manager conversation. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` even after the original session has closed. Replies are not automatic. The request and reply can be seen by everyone with Manager access.
 
-A Manager can also delegate to a [shared remote Manager](federation.md#share-manager-access). `pimote_list_managers` lists available deployments; `pimote_ask_manager { serverId, message }` starts a new conversation on the selected deployment. Use `pimote_send_message` with the returned session ID for follow-ups.
+A Manager can also delegate to a [shared remote Manager](federation.md#share-manager-access). `pimote_list_managers` lists available deployments; `pimote_ask_manager { serverId, message }` contacts Manager on the selected deployment. Use `pimote_send_message` with the returned session ID for follow-ups.
 
 ### Manage a work queue
 
@@ -315,20 +317,7 @@ Ask the Manager “What’s waiting for me?” or “Park my review until the mi
 - `pimote_schedule_follow_up { username, sessionId, message }` returns the new draft’s ID. Use `pimote_unpark_sessions { username, sessionIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
 - `pimote_set_session_lock { username, sessionId, locked }` keeps that user on the conversation or releases the lock.
 
-### Follow the queue from one Manager
-
-Try “Watch Alice’s work queue and bring me replies and questions here.” Only Alice can have this Manager conversation open.
-
-`pimote_subscribe_work_queue { username }` follows one local session at a time, excluding other subscribers. It returns the total session count and the first ready session in rotation order, or no row if nothing is ready. Subscribing again returns the current focus. Only focused updates wake or steer the Manager, which can use model credits even while you’re away.
-
-- `pimote_peek_session { username }` checks the current session’s status, latest live reply and pending questions. Include `sessionId` to check another session without changing focus.
-- `pimote_switch_session { username }` moves to the next ready session. Include `sessionId` to focus a specific unparked session, even one still working. Neither action changes the session selected in your browser.
-- `pimote_read_session { username, sessionId, limit }` reads recent user and assistant text without waking the session. The default is 10 messages, up to 30 and 16 KiB of text.
-- With auto-advance on, dispatching work advances the subscription unless the session is locked. Parking or removing the focused session also moves you on. With auto-advance off, switch manually.
-- Say “Choose the second option for the migration, with a note to keep the backup.” `pimote_answer_question { username, sessionId, requestId, vote }` accepts `vote: { optionIndex: 1, annotation: "Keep the backup" }` (zero-based) or `vote: { customAnswer: "…" }`. Notes and custom answers require `allowCustomAnswer`. The question must still be pending in that user’s queue. Normal voting and unparking apply, including a shared countdown when another user is connected to the target. Ordinary dialogs aren’t supported.
-- For [interactive Markdown](markdown.md#interactive-blocks), the Manager sees the text but cannot operate the controls. Ask it to reply in words with `pimote_send_message`.
-
-Say “Stop watching” (`pimote_unsubscribe_work_queue {}`). The subscription also ends if this Manager leaves your queue, another user opens it, you navigate its session tree, or its runtime closes, resets or restarts. It’s not restored automatically. Updates already received remain in the Manager transcript, so anyone you later share it with can read them.
+Manager does not subscribe to a user's private work queue in its shared conversation.
 
 ## Start, resume, archive
 

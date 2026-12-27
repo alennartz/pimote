@@ -277,6 +277,27 @@ describe('managed task sessions with the real SDK', () => {
     }
   });
 
+  it('rejects a Pi fork into an Agent without copying history into its session directory', async () => {
+    const { root, primary, createManager } = await setup();
+    const manager = await createManager();
+    try {
+      const folder = join(root, 'designer');
+      await mkdir(folder);
+      await writeFile(join(folder, 'SOUL.md'), 'Design');
+      const slot = manager.getSlot(await manager.openSession(primary))!;
+      const source = slot.session.sessionManager;
+      source.appendMessage({ role: 'user', content: 'Private context', timestamp: 1 });
+      source.appendCustomEntry(SESSION_IDLE_MARKER, undefined, { persist: true });
+      const entry = source.appendMessage({ role: 'user', content: 'Fork here', timestamp: 2 });
+      await expect(manager.forkSession(slot, entry, folder)).rejects.toThrow(/pinned conversation/);
+      await expect(new SessionRecords().listSessionRecords(folder)).resolves.toEqual([]);
+    } finally {
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('does not re-stage a delivered chat post when forking its user message back to the composer', async () => {
     const { root, primary, createManager } = await setup();
     const manager = await createManager();

@@ -107,7 +107,7 @@ export interface WorkspaceInfo {
   /** Basename. */
   name: string;
   nature: 'code' | 'persona';
-  persona?: { name?: string; description?: string };
+  persona?: { name?: string; description?: string; durable?: true };
   /** Number of symlink shortcuts. Hub identity is reported by `hub`. */
   shortcutCount: number;
   favorite: boolean;
@@ -148,6 +148,7 @@ export interface WorkspaceInfo {
 }
 
 export interface SessionInfo {
+  durable?: true;
   id: string;
   openUsers?: Array<string>;
   name?: string;
@@ -599,6 +600,7 @@ export interface GetSessionMetaCommand extends CommandBase {
 export type GitScope = 'checkout' | 'detached' | 'hub' | 'none' | 'unavailable';
 
 export interface SessionMeta {
+  durable?: true;
   gitBranch: string | null;
   gitScope?: GitScope;
   contextUsage: {
@@ -607,6 +609,8 @@ export interface SessionMeta {
   } | null;
   /** Total USD cost from Pi's complete session statistics. */
   lifetimeCostUsd: number;
+  /** Agent memory and other background work, excluded from the conversation cost. */
+  backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries. Absent on older servers. */
   usageBreakdown?: PimoteUsageBreakdown;
 }
@@ -979,7 +983,7 @@ export interface LauncherSessionHit {
   workspacePath: string;
   workspaceName: string;
   /** Primary workspace identity; task hits carry taskId instead. */
-  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub'>;
+  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub' | 'persona'>;
   name?: string;
   firstMessage: string;
   /** Ranking context for empty searches, including the viewer's current or parked session. */
@@ -2413,6 +2417,7 @@ export interface EventBatchEvent {
 }
 
 export interface FullResyncEvent {
+  hasOlder?: boolean;
   type: 'full_resync';
   sessionId: string;
   cursor?: number;
@@ -2437,6 +2442,7 @@ export interface FullResyncEvent {
 /** Start of a chunked full transcript resync. Clients emit one ordinary
  *  `full_resync` only after all chunks arrive. */
 export interface FullResyncStartEvent {
+  hasOlder?: boolean;
   type: 'full_resync_start';
   sessionId: string;
   cursor?: number;

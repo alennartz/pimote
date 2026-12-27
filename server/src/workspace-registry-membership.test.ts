@@ -10,8 +10,7 @@ import { RepoIndex } from './repo-index.js';
 import { scanWorkspaceModel } from './workspace-model/index.js';
 import type { WorkspaceModelPort } from './manager/types.js';
 import { injectMemberLine, seededMemberLine } from './hub-agents-md.js';
-import { parsePersonaFrontMatter } from './workspace-model/marker.js';
-import { MEMORY_STUB } from './workspace-seeding.js';
+import { runWorkspaceGit } from './git-process.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -601,19 +600,39 @@ describe('WorkspaceRegistry.createHub — widened membership and persona variant
     expect(inner).toContain(seededMemberLine('ada', 'persona'));
   });
 
-  it('seeds the nonempty team text body', async () => {
+  it('keeps the team soul verbatim through membership changes and private state out of Git', async () => {
     const registry = makeRegistry();
-    const row = await registry.createHub({ name: 'team', root: rootDir, memberPaths: [repoA], description: 'Team', personaText: 'Coordinate the team.' });
-    expect(await readHubAgents(row.path)).toContain('Coordinate the team.');
+    const soul = '  Coordinate the team.\n\n';
+    const { path } = await registry.createHub({ name: 'team', root: rootDir, memberPaths: [repoA], description: 'Team lead', personaText: soul });
+    expect(await findRow(registry, path)).toMatchObject({
+      nature: 'persona',
+      persona: { durable: true, name: 'team', description: 'Team lead' },
+      hub: { representation: 'symlink' },
+    });
+    await registry.addMember(path, repoB);
+    await registry.removeMember(path, repoA);
+    expect(await readFile(join(path, 'SOUL.md'), 'utf8')).toBe(soul);
+    expect(await readHubAgents(path)).toContain(seededMemberLine('repo-b', 'code'));
+    expect(await readdir(path)).not.toContain('memory.md');
+
+    await mkdir(join(path, '.pimote', 'agent'));
+    await writeFile(join(path, '.pimote', 'agent', 'memory.db'), 'private');
+    await runWorkspaceGit(path, ['add', '.']);
+    const staged = (await runWorkspaceGit(path, ['ls-files'])).trim().split('\n');
+    expect(staged).toEqual(['.gitignore', '.pimote/agent.json', 'AGENTS.md', 'SOUL.md']);
   });
 
-  it('seeds a persona marker and memory.md for the team variant', async () => {
+  it('recognizes an empty SOUL.md before Git and legacy persona metadata, and shares the Agent by link', async () => {
     const registry = makeRegistry();
-
-    const row = await registry.createHub({ name: 'team', root: rootDir, memberPaths: [repoA], description: 'Team of agents', personaText: '' });
-
-    const content = await readHubAgents(row.path);
-    expect(parsePersonaFrontMatter(content)).toEqual({ name: 'team', description: 'Team of agents' });
-    expect(await readFile(join(row.path, 'memory.md'), 'utf8')).toBe(MEMORY_STUB);
+    await makePersona(repoB);
+    await writeFile(join(repoB, 'SOUL.md'), '');
+    expect(await findRow(registry, repoB)).toMatchObject({ nature: 'persona', persona: { durable: true } });
+    const { path } = await registry.createHub({ name: 'product', root: rootDir, memberPaths: [repoA, repoB] });
+    expect(await readlink(join(path, 'repo-b'))).toBe(repoB);
+    expect(await readHubAgents(path)).toContain('repo-b (Agent)');
+    expect((await findRow(registry, path))?.repos?.map((repo) => repo.path)).toEqual([repoA]);
+    await registry.removeMember(path, repoB);
+    expect(await readHubAgents(path)).not.toContain('repo-b');
+    expect(await readFile(join(repoB, 'SOUL.md'), 'utf8')).toBe('');
   });
 });

@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Properties } from '@earendil-works/pi-schema';
 import { archivePark } from '../../../shared/dist/index.js';
@@ -232,7 +233,7 @@ export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, '
   });
 }
 
-export function registerRotationTools(pi: ExtensionAPI, { queue, sessions, serverId = '' }: ManagerToolContext, boundUsername?: string) {
+export function registerRotationTools(pi: ToolRegistry, { queue, sessions, serverId = '' }: ManagerToolContext, boundUsername?: string) {
   if (!queue) {
     return;
   }

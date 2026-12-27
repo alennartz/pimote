@@ -28,6 +28,7 @@
     parking: () => void;
   } = $props();
   const id = $derived(entry.id);
+  const durable = $derived(entry.session.durable || entry.row?.durable);
   const itemClass = 'h-11 w-full cursor-pointer justify-start gap-3 hover:bg-popover-foreground/12 focus-visible:bg-popover-foreground/12';
   let copied = $state('');
   let error = $state('');
@@ -61,13 +62,15 @@
     <Archive />{choice.label}
   </Button>
 {/each}
-{#await listSessionInvitees(id).catch(() => []) then users}
-  {#if users.length}
-    <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
-  {/if}
-{/await}
+{#if !durable}
+  {#await listSessionInvitees(id).catch(() => []) then users}
+    {#if users.length}
+      <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
+    {/if}
+  {/await}
+{/if}
 {#if entry.row}
-  <Button variant="ghost" class={itemClass} onclick={followUp}><CalendarPlus /> Schedule follow-up</Button>
+  {#if !durable}<Button variant="ghost" class={itemClass} onclick={followUp}><CalendarPlus /> Schedule follow-up</Button>{/if}
   <Button variant="ghost" class={itemClass} onclick={parking}>
     <Clock />
     {entry.row.followUp ? 'Cancel schedule and unpark' : entry.row.park ? 'Unpark session' : 'Park session…'}
@@ -87,6 +90,6 @@
 {@render copyField('ID', entry.id)}
 {#if entry.session.sessionFile}{@render copyField('file', entry.session.sessionFile)}{/if}
 {#if error}<p role="alert" class="text-destructive px-2">{error}</p>{/if}
-{#if entry.row && !entry.row.task}
+{#if !durable && entry.row && !entry.row.task}
   <Button variant="ghost" class="{itemClass} text-destructive hover:text-destructive" onclick={confirmDelete}><Trash2 /> Delete session</Button>
 {/if}

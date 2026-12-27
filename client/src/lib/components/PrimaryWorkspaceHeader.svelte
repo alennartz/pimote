@@ -119,7 +119,7 @@
     </div>
   </div>
   {#if !workspace.missing && !workspace.archived}
-    <NewSessionButton {name} onclick={startSession} />
+    <NewSessionButton {name} durable={workspace.persona?.durable} onclick={startSession} />
   {/if}
   <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Manage {name}" {items} bind:visible={menuVisible} />
 </div>

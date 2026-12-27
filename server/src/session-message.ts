@@ -1,10 +1,11 @@
-import type { ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { obj, oneOf, str } from '@earendil-works/pi-schema';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import type { QueuePeers } from './federation/queue-link.js';
 import type { Dispatch, Reply } from './federation/wire.js';
 import type { SessionMessageDetails } from '../../shared/dist/index.js';
 import { matchesSessionFile } from './session-file.js';
+import { isAgentSessionId } from './agents/id.js';
+import type { SessionIdentity, ToolRegistry } from './manager/registry.js';
 import type { PimoteSessionManager } from './session-manager.js';
 import type { SessionSurface } from './session-surface.js';
 import type { SessionRecordLocation } from './session-records.js';
@@ -18,10 +19,9 @@ Your normal responses are visible to the user, not the sending agent. To reply t
 `;
 }
 
-type Root = ExtensionContext['sessionManager'];
 type MessageScope = 'server' | 'queue';
 
-export function piSessionSender(root: Root, workspacePath: string): SessionMessageDetails {
+export function piSessionSender(root: SessionIdentity, workspacePath: string): SessionMessageDetails {
   return { sessionId: root.getSessionId(), sessionName: root.getSessionName(), workspacePath };
 }
 
@@ -49,7 +49,7 @@ export class SessionDelivery {
     private readonly sessions: () => PimoteSessionManager,
     private readonly records?: SavedRecipients,
     private readonly startManager?: (message: string) => Promise<string>,
-    private readonly onSent?: (root: Root, sessionId: string) => Promise<void>,
+    private readonly onSent?: (root: SessionIdentity, sessionId: string) => Promise<void>,
   ) {}
 
   connect(remote: Remote) {
@@ -69,6 +69,12 @@ export class SessionDelivery {
   private sender({ sessionId, sessionName, workspacePath }: SessionMessageDetails): SessionMessageDetails {
     const id = localSessionId(this.serverId, sessionId);
     return { sessionId: qualifyId(this.serverId, id), sessionName, workspacePath };
+  }
+
+  async send(root: SessionIdentity, workspacePath: string, recipient: string, message: string, scope: MessageScope = 'server') {
+    const result = await this.sendFrom(piSessionSender(root, workspacePath), recipient, message, scope);
+    await this.onSent?.(root, result.sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    return result;
   }
 
   async sendFrom(local: SessionMessageDetails, recipient: string, message: string, scope: MessageScope = 'server') {
@@ -101,7 +107,6 @@ export class SessionDelivery {
     if (!data || typeof data !== 'object' || !('outcome' in data) || (data.outcome !== 'started' && data.outcome !== 'queued')) {
       throw new Error('Missing session message acknowledgement');
     }
-    await this.onSent?.(root, sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
     return { sessionId, outcome: data.outcome };
   }
 
@@ -156,6 +161,20 @@ export class SessionDelivery {
         const outcome = await call.recipient.receiveSessionMessage(sender, message, call.signal);
         return { success: true, data: { outcome } };
       }
+      if (isAgentSessionId(id)) {
+        let agent = sessions.getAgent(id);
+        if (!agent) {
+          const folder = await sessions.resolveAgentFolder(id);
+          if (folder && (!allowed || allowed())) {
+            agent = await sessions.openAgent(folder);
+          }
+        }
+        if (!agent || agent.id !== id || (allowed && !allowed())) {
+          return { success: false, error: `Session unavailable: ${request.sessionId}` };
+        }
+        const { outcome } = await agent.submit(sessionMessageHeader(sender.sessionId, sender.sessionName) + message, undefined, agent.isStreaming ? 'steer' : undefined);
+        return { success: true, data: { outcome } };
+      }
       const live = sessions.getSession(id);
       const saved = live ? undefined : await this.records?.find(id);
       const path = live?.session.sessionFile ?? saved?.sessionFilePath;
@@ -186,8 +205,8 @@ export class SessionDelivery {
   }
 }
 
-export function createSessionMessageExtension(root: Root, workspacePath: string, delivery: SessionDelivery, scope: MessageScope = 'server'): ExtensionFactory {
-  return (pi) => {
+export function createSessionMessageExtension(root: SessionIdentity, workspacePath: string, delivery: SessionDelivery, scope: MessageScope = 'server') {
+  return (pi: ToolRegistry) => {
     pi.registerTool({
       name: 'pimote_send_message',
       label: 'Send session message',
@@ -209,7 +228,7 @@ export function createSessionMessageExtension(root: Root, workspacePath: string,
         if (ctx.sessionManager !== root) {
           throw new Error('Only root sessions can send messages.');
         }
-        return jsonToolResult(await delivery.sendFrom(piSessionSender(root, workspacePath), params.sessionId, params.message, scope));
+        return jsonToolResult(await delivery.send(root, workspacePath, params.sessionId, params.message, scope));
       },
     });
   };

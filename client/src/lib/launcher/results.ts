@@ -36,7 +36,7 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
       kind: 'primary',
       workspace,
       key: `primary:${workspace.path}`,
-      heading,
+      heading: workspace.persona?.durable ? 'Agents' : heading,
       title: workspace.persona?.name ?? workspace.name,
       detail: [workspace.path, workspace.archived && 'Archived'].filter(Boolean).join(' · '),
     });
@@ -68,7 +68,7 @@ function managerRows(snapshot: LauncherSnapshot, managers: ReadonlyArray<Manager
   const rows: Array<WorkspaceHit> = [];
   for (const manager of managers) {
     const { managerRoot, label, id } = manager;
-    // Ask Manager is a separate command that opens the local draft.
+    // Ask Manager is a separate command for the local Manager.
     if (commandsOnly && !id) {
       continue;
     }
@@ -81,7 +81,7 @@ function managerRows(snapshot: LauncherSnapshot, managers: ReadonlyArray<Manager
       kind: 'manager',
       manager,
       key: `manager:${managerRoot}`,
-      heading: 'Manager · New session',
+      heading: 'Manager',
       title,
       detail: id && title.endsWith(id) ? undefined : id || managerRoot,
     });

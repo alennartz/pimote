@@ -11,6 +11,8 @@ npm install --ignore-scripts "./$PIMOTE_TARBALL"
 npx pimote help
 node --input-type=module - "$TMPDIR" <<'NODE'
 import { readFile, readdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 const root = process.argv[2];
@@ -18,6 +20,32 @@ const packageRoot = join(root, 'node_modules', '@pimote', 'pimote');
 const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
 if (manifest.scripts?.postinstall) {
   throw new Error('Pimote still declares a postinstall script');
+}
+
+const resolve = createRequire(join(packageRoot, 'package.json')).resolve;
+for (const optional of ['onnxruntime-node', '@huggingface/tokenizers']) {
+  try {
+    resolve(optional);
+    throw new Error(`Unexpected default installation of ${optional}`);
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+  }
+}
+const { openAgent } = await import(pathToFileURL(resolve('@pimote/p-agents')));
+const runtime = await openAgent({
+  directory: join(root, 'agent'),
+  settings: { brain: {
+    embeddingDimensions: 2,
+    embedder: {
+      async embed() { return [1, 0]; },
+      async embedBatch(texts) { return texts.map(() => [1, 0]); },
+    },
+  } },
+});
+try {
+  await runtime.createConversation();
+} finally {
+  await runtime.close();
 }
 
 const piPath = join(packageRoot, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'core', 'agent-session.js');

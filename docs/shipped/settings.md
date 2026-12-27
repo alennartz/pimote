@@ -48,7 +48,8 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                      |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
-| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for persona and team sessions.                                                                               |
+| `agents`                                              | object                          | none                             | Persistent Agent providers, embeddings, extensions, skills, MCP and trust.                                                       |
+| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for legacy personas only.                                                                                    |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                    |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
@@ -94,7 +95,38 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
 
-### Persona-only Pi extensions
+### Agents
+
+Configure `agents` in the server's `config.json` before opening an [Agent](workspaces.md#agents), including Manager. For local embeddings:
+
+```json
+{
+  "agents": {
+    "model": "openai/gpt-6-luna:high",
+    "memoryModel": "openai/gpt-6-luna:high",
+    "decision": "typesafe/jev-latest",
+    "embedding": { "model": "local", "dimensions": 384 }
+  }
+}
+```
+
+These model names are the defaults. Sign in to the providers in Pi or select other available models. `model` controls chat, `memoryModel` controls ingestion, and `dreamModel` defaults to `memoryModel`. Use `provider/model[:thinkingLevel]` for each. `decision` must be a classifier, not a chat model. It evaluates discussion boundaries, tool arguments and results, and recall candidates. The selected services may receive private conversation and tool data. Missing credentials block Agents, not ordinary coding sessions.
+
+Choose one server-wide `embedding` configuration:
+
+- `{"model":"local","dimensions":384}` installs Granite CPU inference on first use using npm, then downloads weights from Hugging Face. Optional `cacheDir` selects the model cache; `threads` limits inference threads.
+- `{"model":"llama","dimensions":384,"endpointFile":"~/.config/llama-embeddings/endpoint","apiKeyFile":"~/.config/llama-embeddings/api-key"}` uses a llama.cpp service running Granite Small English R2 with CLS pooling. Supply the server root, not its `/v1` path.
+- `{"model":"openai:text-embedding-3-small","dimensions":1536,"baseUrl":"https://api.openai.com/v1","apiKeyFile":"~/keys/embeddings"}` uses an OpenAI-compatible service. Choose its model and output dimension.
+
+Both external options accept either `baseUrl` or `endpointFile`, plus a key file. Pimote sends a test input on initialization and shares one embedder across Agents. Restart after changing it. The two Granite configurations can reuse the same vectors; rankings may differ. A different embedding model requires re-embedding the database first.
+
+Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its chat, ingestion, dream and decision models. Changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
+
+Add `extensions` (JavaScript or TypeScript files), `skills` (files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
+
+Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. For local extras, review the configuration, files and dependencies before adding the canonical path and digest shown in the approval error to `agents.trustedExtras` in the server config. The digest covers settings, **not** the contents of referenced files.
+
+### Legacy persona Pi extensions
 
 Add paths to `personaExtensions` in the native config:
 
@@ -105,7 +137,7 @@ Add paths to `personaExtensions` in the native config:
 }
 ```
 
-Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose workspace has `kind: persona` in its own `AGENTS.md`. The seeded manager root has this marker. A marker in a parent directory does not qualify.
+Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose workspace has `kind: persona` in its own `AGENTS.md`. A marker in a parent directory does not qualify. These extensions are not loaded into Agents with `SOUL.md`.
 
 This list does not change Pi's normal extension discovery or affect standalone Pi sessions. To keep an extension persona-only, leave it out of Pi's regular settings and auto-discovery locations.
 
@@ -113,7 +145,7 @@ Load only extensions you trust. They run with Pimote's permissions and can chang
 
 ### Manager root placement
 
-The manager root must not be the home directory or contain it. Pimote seeds a persona `AGENTS.md` there, and pi loads every ancestor `AGENTS.md` into a session, so a manager root above the home directory would steer every pi session on the machine.
+The Manager root must not be the home directory or contain it. Pimote seeds `SOUL.md` there and keeps the Manager out of workspace listings. Existing files are not overwritten.
 
 Pimote refuses to boot in that case. A manager root inside a scan root is legal, because the listing drops its row.
 

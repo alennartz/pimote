@@ -39,6 +39,7 @@ function cloneConfig(config: PimoteConfig): PimoteConfig {
     apps: config.apps ? { ...config.apps } : undefined,
     settingsFiles: config.settingsFiles ? [...config.settingsFiles] : undefined,
     personaExtensions: config.personaExtensions ? [...config.personaExtensions] : undefined,
+    agents: structuredClone(config.agents),
   };
 }
 
@@ -162,6 +163,7 @@ export class ConfigRuntime {
     // Per-session / per-call snapshotted fields
     next.bufferSize = candidate.bufferSize;
     next.personaExtensions = candidate.personaExtensions;
+    next.agents = candidate.agents;
     next.sessionDoneCriteria = candidate.sessionDoneCriteria;
     next.defaultInterpreterModel = candidate.defaultInterpreterModel;
     next.voice = candidate.voice ? { ...candidate.voice } : undefined;

@@ -4,6 +4,8 @@ export function shortSessionId(sessionId: string): string {
 }
 
 export interface SessionSummarySource {
+  durable?: true;
+  workspace?: { persona?: { name?: string } } | null;
   extensionTitle?: string | null;
   sessionName?: string | null;
   firstMessage?: string | undefined;
@@ -34,6 +36,9 @@ export function getWorkingDirectoryName(cwd: string | null | undefined, workspac
 export function getSessionDisplayName(session: SessionSummarySource | null | undefined): string | null {
   if (!session) {
     return null;
+  }
+  if (session.durable && session.workspace?.persona?.name) {
+    return session.workspace.persona.name;
   }
   if (session.extensionTitle) {
     return session.extensionTitle;

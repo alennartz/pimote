@@ -9,7 +9,7 @@
   const visitKey = $derived(JSON.stringify([userIdentity.connectionName, sessionId, child?.rootSessionId, child?.path, child?.incarnation]));
 </script>
 
-{#if sessionId && !sessionId.startsWith('pending-')}
+{#if sessionId && !sessionRegistry.viewedConversation?.durable && !sessionId.startsWith('pending-')}
   {#key visitKey}
     <RecapVisit {sessionId} {hidden} />
   {/key}

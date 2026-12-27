@@ -4,6 +4,8 @@
 
 Accepted
 
+[DR-101](DR-101-native-persistent-agents.md) replaces the marker, conversation and memory decisions for persistent Agents. The legacy persona marker remains readable.
+
 ## Context
 
 Pimote discovered and organized workspaces through three overlapping mechanisms: the repo index walk (discovery) merged with a curated project registry (DR-045), and multi-repo hubs that existed only as registry entities — invisible to the walker by design (DR-046). This worked while "a project" was the only thing worth pointing at, but the 1.0 substrate (user-defined teams of agents) needs one model that answers "what workspaces do I have and what are they?" for repositories and personas alike, reached directly or through links. Keeping the repo walk, the registry, and hub special-casing as three parallel truths would have forced every new surface (manager tree tool, persona metadata, shortcut linkage) to reconcile them. The decision unifies discovery, classification, and linkage into a single workspace model and makes the older mechanisms views over it.

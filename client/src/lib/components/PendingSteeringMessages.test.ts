@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import PendingSteeringMessages from './PendingSteeringMessages.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { abortSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 function setupSession(sessionId = 's1') {
   sessionRegistry.addSession(sessionId, `/workspace/${sessionId}`, sessionId);
@@ -19,6 +19,26 @@ afterEach(() => {
 });
 
 describe('PendingSteeringMessages draft restoration', () => {
+  it('keeps queued Agent inputs visible after Stop without offering to withdraw them', async () => {
+    const session = setupSession();
+    session.durable = true;
+    session.isStreaming = true;
+    const target = document.createElement('div');
+    const component = mount(PendingSteeringMessages, { target });
+    const event = { type: 'queue_update' as const, sessionId: session.sessionId, cursor: 1, steering: ['Use blue'], followUp: ['Check it'] };
+    sessionRegistry.handleEvent(event);
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort', success: true });
+    await abortSession(session.sessionId);
+    await tick();
+    expect(target.textContent).toContain('Use blue');
+    expect(target.textContent).toContain('Check it');
+    expect(target.querySelector('button')).toBeNull();
+    sessionRegistry.handleEvent({ ...event, cursor: 2, steering: [], followUp: [] });
+    await tick();
+    expect(target.textContent?.trim()).toBe('');
+    await unmount(component);
+  });
+
   it('pulls the selected child queue back without changing the root queue', async () => {
     const session = setupSession();
     session.pendingSteeringMessages = ['root message'];

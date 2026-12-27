@@ -596,6 +596,23 @@ describe('hub menu eligibility', () => {
 });
 
 describe('workspace instructions entry', () => {
+  it('offers the Agent conversation and edits SOUL.md rather than legacy instructions', async () => {
+    workspaceStore.workspaces = [{ ...persona, persona: { name: 'Ada', durable: true } }];
+    vi.mocked(connection.send).mockImplementation(async (command) => ({
+      id: '1',
+      success: true,
+      data: command.type === 'file_get' ? { path: command.path, exists: true, content: 'Ada' } : {},
+    }));
+    destroy = render();
+    await tick();
+    expect(document.querySelector('[aria-label="Open conversation with Ada"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="New session in Ada"]')).toBeNull();
+    openMenu(persona.path);
+    await tick();
+    menuItem('Edit SOUL.md…')!.click();
+    await vi.waitFor(() => expect(fileEditorStore.path).toBe('/w/personas/ada-dir/SOUL.md'));
+  });
+
   it('opens the selected persona AGENTS.md', async () => {
     workspaceStore.workspaces = [persona];
     vi.mocked(connection.send).mockImplementation(async (command) => {

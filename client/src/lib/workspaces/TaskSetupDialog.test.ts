@@ -103,7 +103,7 @@ describe('task setup', () => {
     await press(/^Stack on Search filters/);
     await press(/^Customize members/);
     expect(button(/^Hub checkout: Worktree · aaaaaaaaa$/)).toBeDefined();
-    expect(document.body.textContent).toContain('Shared persona');
+    expect(document.body.textContent).toContain('Shared Agent');
     expect(button(/^Designer checkout/)).toBeUndefined();
     await press(/^API checkout: Worktree/);
     expect(document.body.textContent?.match(/Inherited/g)).toHaveLength(1);
