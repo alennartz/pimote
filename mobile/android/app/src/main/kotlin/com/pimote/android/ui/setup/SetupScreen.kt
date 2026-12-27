@@ -217,8 +217,7 @@ internal fun PhoneMenu(
                                 signIn = { signIn.start(managed) },
                                 signOut = {
                                     change {
-                                        if (managed.notifications) settings.setNotifications(managed.id, false)
-                                        app.access.clear(managed.id)
+                                        app.access.signOut(managed)
                                     }
                                 },
                                 setAlerts = { enabled ->
@@ -252,8 +251,8 @@ internal fun PhoneMenu(
                                     val saved = settings.save(draft)
                                     if (editing?.oauth == true && !saved.oauth) app.access.clear(saved.id)
                                     page = if (firstSetup) Page.Menu else Page.Settings
-                                    if (saved.oauth && !saved.hasRequiredGrant(grants)) signIn.start(saved)
-                                    else if (firstSetup) onOpen(saved)
+                                    if (firstSetup) onOpen(saved)
+                                    else if (saved.oauth && editing?.oauth != true) signIn.start(saved)
                                 }
                             },
                             onRemove = { id ->

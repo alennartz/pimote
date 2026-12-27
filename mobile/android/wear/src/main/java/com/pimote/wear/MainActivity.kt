@@ -27,8 +27,8 @@ import com.pimote.android.net.WsTransport
 import com.pimote.android.theme.ThemeCache
 import com.pimote.android.theme.UiTheme
 import com.pimote.android.theme.fallback
-import com.pimote.wear.auth.Credentials
-import com.pimote.wear.auth.WearAuth
+import com.pimote.android.auth.ManagedOAuth
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import com.pimote.wear.tile.QueueTileService
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
@@ -110,7 +110,12 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
 }
 
 class WearApp : Application() {
-    internal fun auth(selection: PhoneSelection) = WearAuth(this, selection.id)
+    override fun onCreate() {
+        super.onCreate()
+        // Older watch versions stored independent refresh grants.
+        ManagedOAuth.clearLegacyWatchGrants(this)
+    }
+
     private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
         .pingInterval(30, TimeUnit.SECONDS).build()
 
@@ -122,8 +127,7 @@ class WearApp : Application() {
     internal val alerts by lazy { WatchAlerts(this) }
     internal val phone by lazy { PhoneLink(this) }
     internal val selection by lazy {
-        SelectionSync(phone.cached(), phone::read, phone::save, { WearAuth.retain(this, it) }, { previous ->
-            if (previous?.oauth == true) auth(previous).cancelLogin()
+        SelectionSync(phone.cached(), phone::read, phone::save, {
             alerts.sync(PhoneState())
             complication.clear()
         }, ::refreshTile)
@@ -140,8 +144,7 @@ class WearApp : Application() {
 
     internal fun images(connectionId: String?): WatchImages? {
         val account = selection.connection.value?.takeIf { it.id == connectionId } ?: return null
-        val selected = account.selection ?: return null
-        return WatchImages({ selected.credentials { auth(selected).credentials() } }, { authorized(account, it) })
+        return WatchImages({ phone.credentials(account) }, { authorized(account, it) })
     }
 
     internal fun sessionsFor(
@@ -175,10 +178,7 @@ class WearApp : Application() {
 
     private suspend fun fetchSummary(account: WatchConnection): Summary? = withContext(Dispatchers.IO.limitedParallelism(1)) {
         if (selection.connection.value !== account) return@withContext null
-        val selected = account.selection ?: return@withContext null
-        val credentials = selected.credentials {
-            auth(selected).credentials(refreshDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3))
-        } ?: return@withContext null
+        val credentials = withTimeoutOrNull(3_000) { phone.credentials(account) } ?: return@withContext null
         try {
             sessionsFor(this, account, credentials).rotation().summary().takeIf { selection.connection.value === account }
         } finally {

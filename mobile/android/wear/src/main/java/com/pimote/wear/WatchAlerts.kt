@@ -9,7 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
-import com.pimote.wear.auth.Credentials
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
@@ -67,6 +67,7 @@ internal class WatchAlerts(
             // A swipe removes the local card, not its server-side decision. Don't resurrect it on refresh.
             if (token in seen || existing.any { it.tag == token }) continue
             val open = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(uri)
+            val local = PendingIntent.getActivity(app, 0, open, FLAGS)
             val phone = Intent(app, OpenOnPhoneActivity::class.java)
                 .setData(Uri.Builder().scheme(HANDOFF_SCHEME).authority("phone").appendPath(token).build())
             val transfer = Notification.Action.Builder(null, "Open on phone", PendingIntent.getActivity(app, 0, phone, FLAGS)).build()
@@ -78,8 +79,9 @@ internal class WatchAlerts(
                 .setStyle(Notification.BigTextStyle().bigText(body))
                 .setLocalOnly(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentIntent(PendingIntent.getActivity(app, 0, open, FLAGS))
+                .setContentIntent(local)
                 .addExtras(Bundle().apply { putString(TARGET, uri.toString()) })
+                .addAction(Notification.Action.Builder(null, "Open on watch", local).build())
                 .addAction(transfer)
             if (card.optBoolean("summary") || (alert.kind == "idle" && previous.any {
                     it.kind == "idle" && it.sessionId == alert.sessionId

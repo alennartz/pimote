@@ -3,7 +3,7 @@ package com.pimote.wear
 import android.net.Uri
 import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.protocol.normalizeUserName
-import com.pimote.wear.auth.Credentials
+import com.pimote.android.auth.ManagedOAuth.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject

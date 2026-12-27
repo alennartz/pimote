@@ -31,8 +31,6 @@ class LaunchTest {
         val watch = object : Watch {
             val summary = if (item.done) Summary(0, 1, item.workspace) else Summary(1, 0, item.workspace)
             override val state = MutableStateFlow(WatchState(Page.Queue(summary, item)))
-            override fun signIn() = error("Unexpected login")
-            override fun signOut() = error("Unexpected sign out")
             override fun retry() = error("Unexpected retry")
             override fun act(key: Decision, action: Action) = onAction(action)
         }
