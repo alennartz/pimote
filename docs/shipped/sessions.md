@@ -193,8 +193,10 @@ Opening a session from a browser adds it only to that user's open sessions. To i
 Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. If everyone disconnects, Pi keeps the last nonempty list. Reconnecting with the same participants sends no update. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
 
 - **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
-- **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.
-- **Steer** reaches Pi after the current assistant turn and its tool calls. **Follow up** waits until Pi would otherwise stop. Use **Ctrl/⌘+Enter** to follow up while Pi runs. You can recall your own pending messages before Pi takes them.
+- **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. While idle, **Enter** sends in solo chat and posts context in shared chat. **Ctrl/⌘+Enter** does the opposite.
+- While Pi runs, **Enter** steers after the current assistant turn and its tool calls. **Ctrl/⌘+Enter** queues a follow-up for when Pi would otherwise stop. You can recall your own pending messages before Pi takes them. Choose **With next message** from the delivery menu to save context for a fresh run instead.
+
+On touchscreens, tap for the **Enter** action or swipe up for the **Ctrl/⌘+Enter** action.
 
 Typing pauses the shared chat countdown. Each edit renews that user's typing status for 20 seconds. The countdown stays paused while any user has active typing status. Sending or clearing a draft removes that user's status. A lost connection lets the status expire. Draft text stays private. Typing does not interrupt an active Pi run.
 

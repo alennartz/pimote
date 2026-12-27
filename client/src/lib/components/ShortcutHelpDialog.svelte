@@ -88,7 +88,10 @@
     {
       title: 'Composer',
       rows: [
-        { keys: 'Enter', label: 'Send message' },
+        { keys: 'Enter', label: 'Solo: send · Shared: with next message' },
+        { keys: 'Mod+Enter', label: 'Solo: with next message · Shared: send' },
+        { keys: 'Enter', label: 'While running: steer' },
+        { keys: 'Mod+Enter', label: 'While running: follow up' },
         { keys: 'Shift+Enter', label: 'New line' },
         { keys: 'Tab', label: 'Accept autocomplete suggestion' },
         { keys: 'Escape', label: 'Dismiss suggestion or abort while streaming' },

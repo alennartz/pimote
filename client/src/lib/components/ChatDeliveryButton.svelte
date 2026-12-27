@@ -9,22 +9,23 @@
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import Check from '@lucide/svelte/icons/check';
 
-  type AlternateDelivery = Exclude<ChatDelivery, 'steer'>;
-  type Swipe = { id: number; x: number; y: number; delivery: AlternateDelivery; moved: boolean; phase: 'rest' | 'preview' | 'armed' };
+  import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
+
+  type Swipe = { id: number; x: number; y: number; delivery: ChatDelivery; moved: boolean; phase: 'rest' | 'preview' | 'armed' };
   const REVEAL_DISTANCE = 6;
   const SEND_DISTANCE = 48;
 
   let {
     disabled,
     streaming,
-    alternate,
+    deliveries = ['steer'],
     draft,
     attachmentCount,
     onsubmit,
   }: {
     disabled: boolean;
     streaming: boolean;
-    alternate?: AlternateDelivery;
+    deliveries?: ChatDelivery[];
     draft: string;
     attachmentCount: number;
     onsubmit: (delivery: ChatDelivery) => void;
@@ -32,9 +33,13 @@
 
   const nudgeKey = 'pimote:chat-delivery-nudge';
   const mobile = $derived(isMobileViewport());
-  const title = $derived(streaming ? 'Steer' : 'Send');
-  const deliveryLabel = (delivery: AlternateDelivery | undefined): string => (delivery === 'followUp' ? 'Follow up' : 'With next message');
-  const alternateLabel = $derived(deliveryLabel(alternate));
+  const alternate = $derived(deliveries[1]);
+  const options = $derived(deliveries.slice(1));
+  const deliveryLabel = (delivery: ChatDelivery): string => {
+    if (delivery === 'steer') return streaming ? 'Steer' : 'Send';
+    return delivery === 'followUp' ? 'Follow up' : 'With next message';
+  };
+  const title = $derived(deliveryLabel(deliveries[0]));
   let open = $state(false);
   let nudge = $state(false);
   let primary: HTMLButtonElement | undefined = $state();
@@ -57,10 +62,10 @@
     if (disabled || !mobile || !alternate) clearSwipe();
   });
 
-  function submitAlternate(): void {
-    if (!alternate || disabled) return;
+  function submitOption(delivery: ChatDelivery): void {
+    if (disabled) return;
     open = false;
-    onsubmit(alternate);
+    onsubmit(delivery);
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -114,7 +119,7 @@
       event.stopPropagation();
       return;
     }
-    onsubmit('steer');
+    onsubmit(deliveries[0]);
   }
 
   function returnFocus(event: Event): void {
@@ -135,7 +140,7 @@
     type="button"
     class="relative flex items-center justify-center rounded-lg p-1.5 transition-colors enabled:hover:bg-black/10 enabled:active:bg-black/20 disabled:cursor-not-allowed disabled:opacity-50 md:px-3 md:text-xs md:font-semibold"
     class:touch-none={mobile && Boolean(alternate)}
-    class:rounded-r-none={!mobile && Boolean(alternate)}
+    class:rounded-r-none={(!mobile || options.length > 1) && Boolean(alternate)}
     onpointerdown={onPointerDown}
     onpointermove={updateSwipe}
     onpointerup={onPointerUp}
@@ -148,7 +153,10 @@
     aria-label={title}
   >
     <span class:nudge={nudge && mobile && Boolean(alternate)} onanimationend={() => (nudge = false)}>
-      {#if !mobile}{title}{:else if streaming}<MessageSquare class="size-5" aria-hidden="true" />{:else}<Send class="size-5" aria-hidden="true" />{/if}
+      {#if !mobile}{title}{:else if deliveries[0] === 'nextTurn'}<MessageSquarePlus class="size-5" aria-hidden="true" />{:else if streaming}<MessageSquare
+          class="size-5"
+          aria-hidden="true"
+        />{:else}<Send class="size-5" aria-hidden="true" />{/if}
     </span>
   </button>
   {#if mobile && swipe && swipe.phase !== 'rest'}
@@ -159,7 +167,7 @@
         : 'border-border bg-popover text-popover-foreground'}"
     >
       {#if swipe.phase === 'armed'}<Check class="size-4" aria-hidden="true" />{:else}<ArrowUp class="size-4" aria-hidden="true" />{/if}
-      <span class="text-sm font-medium" aria-hidden="true">{swipe.delivery === 'followUp' ? 'Follow-up' : 'Next'}</span>
+      <span class="text-sm font-medium" aria-hidden="true">{swipe.delivery === 'nextTurn' ? 'Next' : deliveryLabel(swipe.delivery)}</span>
       <span class="sr-only">{deliveryLabel(swipe.delivery)}{swipe.phase === 'armed' ? '. Release to send.' : ''}</span>
     </div>
   {/if}
@@ -168,9 +176,12 @@
       <Dialog.Root bind:open>
         <Dialog.Trigger
           {disabled}
-          class="focus:bg-background focus:text-foreground sr-only focus:not-sr-only focus:absolute focus:right-0 focus:bottom-full focus:mb-2 focus:w-max focus:rounded-md focus:px-3 focus:py-2"
+          aria-label="Message delivery options"
+          class={options.length > 1
+            ? 'grid w-8 place-items-center rounded-r-lg border-l border-current/25'
+            : 'focus:bg-background focus:text-foreground sr-only focus:not-sr-only focus:absolute focus:right-0 focus:bottom-full focus:mb-2 focus:w-max focus:rounded-md focus:px-3 focus:py-2'}
         >
-          Message delivery options
+          {#if options.length > 1}<ChevronDown class="size-4" aria-hidden="true" />{:else}Message delivery options{/if}
         </Dialog.Trigger>
         <Dialog.Content
           showCloseButton={false}
@@ -187,14 +198,16 @@
               <p>{attachmentCount} {attachmentCount === 1 ? 'attachment' : 'attachments'}</p>
             {/if}
           </div>
-          <button
-            type="button"
-            class="bg-secondary hover:bg-accent focus-visible:ring-ring min-h-11 rounded-lg px-3 text-left font-medium focus-visible:ring-2"
-            onclick={submitAlternate}
-            {disabled}
-          >
-            {alternateLabel}
-          </button>
+          {#each options as delivery (delivery)}
+            <button
+              type="button"
+              class="bg-secondary hover:bg-accent focus-visible:ring-ring min-h-11 rounded-lg px-3 text-left font-medium focus-visible:ring-2"
+              onclick={() => submitOption(delivery)}
+              {disabled}
+            >
+              {deliveryLabel(delivery)}
+            </button>
+          {/each}
         </Dialog.Content>
       </Dialog.Root>
     {:else}
@@ -208,16 +221,18 @@
           <ChevronDown class="size-3.5" aria-hidden="true" />
         </Popover.Trigger>
         <Popover.Content side="top" align="end" class="p-1">
-          <button
-            type="button"
-            class="hover:bg-accent focus-visible:bg-accent flex w-full items-center justify-between gap-4 rounded-md px-2 py-1.5 text-left text-sm"
-            onclick={submitAlternate}
-            {disabled}
-            aria-label={alternateLabel}
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-          >
-            {alternateLabel}<kbd class="text-muted-foreground text-xs" aria-hidden="true">Ctrl/⌘+Enter</kbd>
-          </button>
+          {#each options as delivery (delivery)}
+            <button
+              type="button"
+              class="hover:bg-accent focus-visible:bg-accent flex w-full items-center justify-between gap-4 rounded-md px-2 py-1.5 text-left text-sm"
+              onclick={() => submitOption(delivery)}
+              {disabled}
+              aria-label={deliveryLabel(delivery)}
+              aria-keyshortcuts={delivery === alternate ? 'Control+Enter Meta+Enter' : undefined}
+            >
+              {deliveryLabel(delivery)}{#if delivery === alternate}<kbd class="text-muted-foreground text-xs" aria-hidden="true">Ctrl/⌘+Enter</kbd>{/if}
+            </button>
+          {/each}
         </Popover.Content>
       </Popover.Root>
     {/if}
