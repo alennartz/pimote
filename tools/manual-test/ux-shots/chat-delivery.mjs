@@ -13,10 +13,11 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
     assert.equal(open.success, true, JSON.stringify(open));
     const message = 'Run the fixture checks, then report both successful cases and any failures that need attention. Keep the output concise and use only the synthetic files supplied with this session. Start with the transcript and do not inspect anything outside the fixture repository.';
     await browser('fill', '#session-composer', message);
+    await browser('wait', 'button[title="With next message"]');
     if ((await browser('eval', 'innerWidth < 768')) === 'true') {
       const drag = (type, distance) => browser('eval', `(() => {
-        const button = document.querySelector('button[title="Send"]');
-        if (!button) throw new Error('mobile Send button is missing');
+        const button = document.querySelector('button[title="With next message"]');
+        if (!button) throw new Error('mobile context button is missing');
         const bounds = button.getBoundingClientRect();
         button.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {
           bubbles: true, cancelable: true, pointerId: 5, isPrimary: true, pointerType: 'touch',
@@ -26,7 +27,7 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
       const draftStillFocused = () => browser('eval', 'document.activeElement === document.querySelector("#session-composer")');
       await drag('pointerdown', 0);
       await drag('pointermove', 12);
-      await browser('wait', '[role="status"] :text-is("Next")');
+      await browser('wait', '[role="status"] :text-is("Send")');
       assert.equal(await draftStillFocused(), 'true');
       await drag('pointermove', 62);
       await browser('wait', '[role="status"]:has-text("Release to send")');
@@ -38,16 +39,17 @@ export default async function ({ url, workspaceDir, openChat, browser, capture }
 
       const context = 'Keep the existing release checklist.';
       await browser('fill', '#session-composer', context);
-      await drag('pointerdown', 0);
-      await drag('pointermove', 62);
-      await drag('pointerup', 62);
+      await browser('click', 'button[title="With next message"]');
       await browser('wait', '--text', context);
       assert.equal(await draftStillFocused(), 'true');
       assert.equal(peer.events.some(({ event }) => event.type === 'session_chat' && event.chat.kickoff), false);
       await browser('fill', '#session-composer', message);
+      await drag('pointerdown', 0);
+      await drag('pointermove', 62);
+      await drag('pointerup', 62);
+    } else {
+      await browser('press', 'Control+Enter');
     }
-    await browser('find', 'role', 'textbox', 'click', '--name', 'Message');
-    await browser('press', 'Enter');
     await peer.waitForEvent('session_chat', (event) => event.sessionId === id && event.chat.kickoff && !event.chat.kickoff.held);
     await browser('find', 'role', 'button', 'click', '--name', 'Hold');
     await peer.waitForEvent('session_chat', (event) => event.sessionId === id && event.chat.kickoff?.held);
