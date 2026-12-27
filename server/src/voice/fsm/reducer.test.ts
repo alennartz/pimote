@@ -88,31 +88,19 @@ describe('voice FSM — interpreter model success owns applied state', () => {
   });
 });
 
-describe('voice FSM — turn_end/agent_end routed through the buffer (M2)', () => {
-  it('sdk:turn_end while active passes a floor_released send_frame', () => {
-    const state = activate('s');
-    const { actions } = step(state, { type: 'sdk:turn_end', lastSpeakToolCallId: 'spk1' });
-    expect(actions).toContainEqual({ kind: 'send_frame', frame: { type: 'floor_released', speak_id: 'spk1' } });
-  });
-
-  it('sdk:turn_end while activating is buffered, then flushed on ws:opened', () => {
+describe('voice FSM — speech settlement', () => {
+  it('buffers the greeting and its release in order until the connection opens', () => {
     let state = initialState();
     state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', sessionId: 's', speechmuxWsUrl: 'ws://x' } }).next;
-    expect(state.lifecycle.kind).toBe('activating');
-
-    const turnEnd = step(state, { type: 'sdk:turn_end', lastSpeakToolCallId: 'spk1' });
-    // Buffered, not sent: no send_frame action yet.
-    expect(turnEnd.actions.some((a) => a.kind === 'send_frame')).toBe(false);
-    state = turnEnd.next;
-
-    const opened = step(state, { type: 'ws:opened' });
-    expect(opened.actions).toContainEqual({ kind: 'send_frame', frame: { type: 'floor_released', speak_id: 'spk1' } });
-  });
-
-  it('sdk:agent_end with no error produces no frame', () => {
-    const state = activate('s');
-    const { actions } = step(state, { type: 'sdk:agent_end', error: null });
-    expect(actions.some((a) => a.kind === 'send_frame')).toBe(false);
+    state = step(state, { type: 'sdk:toolcall_end', contentIndex: 0, toolCall: { id: 'spk1', name: 'speak', arguments: { text: 'Hello' } } }).next;
+    const settled = step(state, { type: 'sdk:agent_settled' });
+    expect(settled.actions).toEqual([]);
+    const opened = step(settled.next, { type: 'ws:opened' });
+    expect(opened.actions).toEqual([
+      { kind: 'send_frame', frame: { type: 'token', text: 'Hello', speak_id: 'spk1' } },
+      { kind: 'send_frame', frame: { type: 'end', speak_id: 'spk1' } },
+      { kind: 'send_frame', frame: { type: 'floor_released', speak_id: 'spk1' } },
+    ]);
   });
 });
 

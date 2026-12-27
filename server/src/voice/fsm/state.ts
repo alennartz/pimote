@@ -72,13 +72,15 @@ export type BlockState =
   | { kind: 'speak_ended'; toolCallId: string | null };
 
 /**
- * Per-message streaming state. Reset on every assistant `message_start`
+ * Only the blocks map resets on every assistant `message_start`
  * via the SDK hook (NOT via the never-fired `assistantMessageEvent.start`
  * sub-event we used to listen for — that mistake is what produced the
  * stale-`latestText` leak that broke the entire call).
  */
 export interface MessageStreamState {
   blocks: Map<number, BlockState>;
+  /** Last spoken block in the current reply, across assistant messages. */
+  pendingFloorRelease?: Extract<OutgoingFrame, { type: 'floor_released' }>;
   /**
    * Set when speechmux interrupts playback or delivers a new utterance.
    * While set, the streaming reducer suppresses further outbound `token`/`end`

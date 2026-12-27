@@ -76,7 +76,7 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
 
     case 'ws:incoming':
       // Speechmux can deliver a transcript without a preceding rollback.
-      return noFrames({ ...prev, interrupted: true });
+      return noFrames({ ...prev, interrupted: true, pendingFloorRelease: undefined });
 
     case 'sdk:toolcall_start':
       if (prev.interrupted) {
@@ -96,31 +96,22 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
       }
       return reduceEnd(prev, event.contentIndex, event.toolCall);
 
-    case 'sdk:turn_end':
-      // After a barge-in (interrupted latch set) the harness must stop
-      // emitting frames for the turn — floor_released included. Speechmux
-      // would discard a late floor_released via speak_id attribution, but the
-      // protocol asks us not to send it at all. Resume only after the caller's input arrives.
-      if (prev.interrupted) {
+    case 'sdk:agent_settled':
+      if (!prev.pendingFloorRelease) {
         return noFrames(prev);
       }
-      // Release the floor for the turn's last spoken utterance. Routed as a
-      // frame so the lifecycle layer buffers it during `activating` and passes
-      // it during `active` — the same discipline as token/end frames.
       return {
-        next: prev,
-        frames: [event.lastSpeakToolCallId ? { type: 'floor_released', speak_id: event.lastSpeakToolCallId } : { type: 'floor_released' }],
+        next: { ...prev, pendingFloorRelease: undefined },
+        frames: [prev.pendingFloorRelease],
         endedSpeakIds: [],
       };
 
     case 'sdk:agent_end':
-      // Same interrupted-latch discipline as turn_end: no error frame for a
-      // turn speechmux already aborted.
       if (prev.interrupted) {
         return noFrames(prev);
       }
       // Surface a harness-side error to speechmux.
-      return event.error ? { next: prev, frames: [{ type: 'error', message: event.error }], endedSpeakIds: [] } : noFrames(prev);
+      return event.error ? { next: { ...prev, pendingFloorRelease: undefined }, frames: [{ type: 'error', message: event.error }], endedSpeakIds: [] } : noFrames(prev);
 
     default:
       return noFrames(prev);
@@ -167,56 +158,31 @@ function reduceEnd(prev: MessageStreamState, idx: number, tc: ToolCallEnded): St
   const toolCallId = typeof tc.id === 'string' ? tc.id : null;
   const entry = prev.blocks.get(idx);
 
-  // Case 1: no prior block — provider skipped both toolcall_start AND
-  // toolcall_delta. Emit the full text in one go.
-  if (!entry) {
-    if (toolName === 'speak' && finalText.length > 0) {
-      return {
-        next: setBlock(prev, idx, { kind: 'speak_ended', toolCallId }),
-        frames: [tokenFrame(finalText, toolCallId), endFrame(toolCallId)],
-        endedSpeakIds: toolCallId ? [toolCallId] : [],
-      };
-    }
-    return noFrames(setBlock(prev, idx, { kind: 'not_speak' }));
-  }
-
-  // Case 2: block was unknown — last chance to learn the name.
-  if (entry.kind === 'unknown') {
-    if (toolName === 'speak' && finalText.length > 0) {
-      return {
-        next: setBlock(prev, idx, { kind: 'speak_ended', toolCallId }),
-        frames: [tokenFrame(finalText, toolCallId), endFrame(toolCallId)],
-        endedSpeakIds: toolCallId ? [toolCallId] : [],
-      };
-    }
-    return noFrames(setBlock(prev, idx, { kind: 'not_speak' }));
-  }
-
-  // Case 3: not_speak / speak_ended — nothing to do.
-  if (entry.kind !== 'speak_streaming') {
+  if (entry?.kind === 'not_speak' || entry?.kind === 'speak_ended') {
     return noFrames(prev);
   }
+  // Some providers only identify the tool (or send any arguments) at end.
+  const streaming = entry?.kind === 'speak_streaming' ? entry : undefined;
+  if (!streaming && (toolName !== 'speak' || !finalText)) {
+    return noFrames(setBlock(prev, idx, { kind: 'not_speak' }));
+  }
 
-  // Case 4: speak_streaming → finalize.
-  //
-  // We don't trust the extractor as authoritative at end-of-stream
-  // (escapes mid-chunk could have errored, etc.). Instead diff against
-  // the SDK-provided `finalText` and flush whatever's missing. This
-  // single fallback covers all parser-failure modes by construction.
-  const resolvedId = entry.toolCallId ?? toolCallId;
+  const resolvedId = streaming?.toolCallId ?? toolCallId;
+  const next = setBlock(prev, idx, { kind: 'speak_ended', toolCallId: resolvedId });
+  const emitted = streaming?.emittedLength ?? 0;
+  if (!emitted && !finalText) {
+    return noFrames(next);
+  }
   const frames: Array<OutgoingFrame> = [];
-  let emitted = entry.emittedLength;
   if (finalText.length > emitted) {
     frames.push(tokenFrame(finalText.slice(emitted), resolvedId));
-    emitted = finalText.length;
   }
-  if (emitted > 0) {
-    frames.push(endFrame(resolvedId));
-  }
+  frames.push(endFrame(resolvedId));
+  // SpeechMux accepts more tokens after end, but not after floor_released.
   return {
-    next: setBlock(prev, idx, { kind: 'speak_ended', toolCallId: resolvedId }),
+    next: { ...next, pendingFloorRelease: resolvedId === null ? { type: 'floor_released' } : { type: 'floor_released', speak_id: resolvedId } },
     frames,
-    endedSpeakIds: resolvedId !== null && emitted > 0 ? [resolvedId] : [],
+    endedSpeakIds: resolvedId === null ? [] : [resolvedId],
   };
 }
 

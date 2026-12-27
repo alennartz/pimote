@@ -29,14 +29,17 @@ describe('streaming reducer — post-interrupt suppression (gap 1)', () => {
     expect(reduceStreaming(delivered.next, speakEnd).frames.map((frame) => frame.type)).toEqual(['token', 'end']);
   });
 
-  it('turn_end emits floor_released normally', () => {
-    const { frames } = reduceStreaming(fresh(), { type: 'sdk:turn_end', lastSpeakToolCallId: 's1' });
-    expect(frames).toEqual([{ type: 'floor_released', speak_id: 's1' }]);
+  it('releases a spoken reply without an id, but not again for a silent run', () => {
+    const spoken = reduceStreaming(fresh(), { ...speakEnd, toolCall: { name: 'speak', arguments: { text: 'Hello' } } });
+    const settled = reduceStreaming(spoken.next, { type: 'sdk:agent_settled' });
+    expect(settled.frames).toEqual([{ type: 'floor_released' }]);
+    expect(reduceStreaming(settled.next, { type: 'sdk:agent_settled' }).frames).toEqual([]);
   });
 
-  it('once interrupted, turn_end suppresses floor_released', () => {
-    const { frames } = reduceStreaming({ blocks: new Map(), interrupted: true }, { type: 'sdk:turn_end', lastSpeakToolCallId: 's1' });
-    expect(frames).toEqual([]);
+  it('discards a pending floor release on interruption', () => {
+    const spoken = reduceStreaming(fresh(), speakEnd);
+    const interrupted = reduceStreaming(spoken.next, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
+    expect(reduceStreaming(interrupted.next, { type: 'sdk:agent_settled' }).frames).toEqual([]);
   });
 
   it('once interrupted, agent_end suppresses the error frame', () => {
