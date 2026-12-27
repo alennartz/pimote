@@ -188,17 +188,22 @@ describe('AgentTree hierarchy navigation', () => {
       sequence: 2,
       ready: true,
       rootCwd: '/workspace',
-      nodes: [node(['worker']), { ...node(['worker', 'scout']), held: true, model: 'other/model' }],
+      nodes: [
+        { ...node(['worker']), persona: undefined },
+        { ...node(['worker', 'scout']), held: true, model: 'other/model' },
+      ],
     });
     const target = render();
     await tick();
     expect(target.textContent).not.toContain('provider/review-model');
     expect(target.textContent).not.toContain(initialTask);
     const worker = target.querySelector('[data-node="worker"]')!;
+    expect(worker.querySelector('[title="worker"]')?.textContent?.trim()).toBe('worker');
     expect(worker.textContent).not.toContain('/workspace');
     expect(worker.textContent).toContain('$0.04');
     expect(worker.textContent).toContain('31%');
     const scout = target.querySelector('[data-node="worker/scout"]')!;
+    expect(scout.textContent).toMatch(/reviewer:\s*scout/);
     expect(scout.querySelector('[title="/workspace/scout"]')?.textContent).toBe('scout');
     expect(scout.textContent).toContain('model');
     expect(scout.textContent).not.toContain('other/');

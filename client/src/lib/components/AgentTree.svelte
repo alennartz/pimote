@@ -209,9 +209,12 @@
         >
           <span class="line" {id}>
             <span class="status {status.color}" title={status.title}><status.icon /><span class="sr-only">{status.title}</span></span>
-            <span class="name truncate" title={node.persona ? node.persona + ': ' + path : path}>
-              {#if node.personaIcon}{node.personaIcon}
-              {/if}{node.path.at(-1)}
+            <span class="name flex min-w-0" title={node.persona ? node.persona + ': ' + path : path}>
+              {#if node.personaIcon}<span class="mr-1">{node.personaIcon}</span>{/if}
+              {#if node.persona}
+                <span class="text-muted-foreground flex min-w-0"><span class="truncate">{node.persona}</span>:</span>
+              {/if}
+              <span class="truncate">{node.path.at(-1)}</span>
             </span>
             {#if node.held}<span class="held" title="Results held"><Hand /><span class="sr-only">Held</span></span>{/if}
             <span class="cost">{node.usage ? '$' + node.usage.cost.toFixed(2) : '—'}</span>
