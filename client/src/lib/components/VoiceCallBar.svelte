@@ -47,7 +47,7 @@
       case 'phone_profile_mismatch':
         return 'Match your phone and web profiles in Settings → This phone to start a call.';
       case 'signed_out':
-        return 'Sign in under Settings → This phone → Calls and alerts to make a call.';
+        return 'Sign in under Settings → This phone to make a call.';
       case 'phone_unreachable':
         return 'Could not reach the phone. Reopen Pimote on your phone and try again.';
       case 'permission_denied':

@@ -82,7 +82,7 @@
         key: 'phone',
         label: 'This phone',
         subtitle: 'Servers, calls and notifications',
-        keywords: 'Android profiles sign in access alerts permission watch Wear OS Drive car Auto',
+        keywords: 'Android servers profiles browser sign in sign out access reset call permission alerts notifications sync watch Wear OS Drive car Auto',
         icon: Smartphone,
       });
     personal.push({ key: 'browser-diagnostics', label: 'Browser diagnostics', subtitle: 'Latest web app error', keywords: '500 crash report troubleshoot', icon: Bug });

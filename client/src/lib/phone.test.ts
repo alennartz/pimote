@@ -14,7 +14,7 @@ function transfer(phone: Phone, source = 'android-app://phone.example/com.pimote
   phone.attach(new MessageEvent('message', { origin: source, ports: [port1] }));
   return {
     received,
-    post: (body: { type: string; debug?: boolean; request?: string; settings?: { user?: string; notifications?: boolean }; call?: { phase: string } }) =>
+    post: (body: { type: string; debug?: boolean; request?: string; settings?: { user?: string; notifications?: boolean; siteCalls?: unknown }; call?: { phase: string } }) =>
       port2.postMessage(JSON.stringify({ pimote: 1, channel: 'tab', ...body })),
   };
 }
@@ -91,6 +91,8 @@ it('negotiates the phone channel before exposing controls and keeps call details
   vi.runAllTimers();
   expect(phone.settings?.error).toContain('Could not reach Android');
   vi.useRealTimers();
-  tab.post({ ...state, settings: {} });
+  tab.post({ ...state, settings: { ...state.settings, siteCalls: true } });
+  await vi.waitFor(() => expect(phone.settings?.siteCalls).toBe(true));
+  tab.post({ ...state, settings: { ...state.settings, siteCalls: 'false' } });
   await vi.waitFor(() => expect(phone.connected).toBe(false));
 });
