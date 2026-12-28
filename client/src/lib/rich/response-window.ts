@@ -12,7 +12,7 @@ export type ResponseSnapshot = {
 };
 
 type Request = { type: 'read' } | { type: 'reply'; chip: ReplyChip } | { type: 'file'; path: string };
-type Result = { type: 'document'; snapshot: ResponseSnapshot } | { type: 'notice'; message: string };
+type Result = { type: 'document'; snapshot: ResponseSnapshot } | { type: 'notice' | 'error'; message: string };
 
 export function openResponseWindow(blocks: Array<ResponseBlock>, cwd: string | null | undefined, stage?: (chip: ReplyChip, focus?: boolean) => boolean): boolean {
   const id = crypto.randomUUID();
@@ -25,14 +25,18 @@ export function openResponseWindow(blocks: Array<ResponseBlock>, cwd: string | n
   reader.opener = null;
   const keys = blocks.flatMap(({ interactionKey, savedInteractionKey }) => savedInteractionKey ?? interactionKey ?? []);
   const snapshot: ResponseSnapshot = { blocks, cwd, interactions: snapshotInteractions(keys), canReply: !!stage };
-  const send = (result: Result) => channel.postMessage(result);
-  channel.onmessage = ({ data }: MessageEvent<Request>) => {
+  channel.onmessage = ({ data }: MessageEvent<Request & { id: string }>) => {
+    const send = (result: Result) => channel.postMessage({ ...result, id: data.id });
     switch (data.type) {
       case 'read':
         send({ type: 'document', snapshot });
         break;
       case 'reply':
-        send({ type: 'notice', message: stage?.(data.chip, false) ? 'Added to reply' : 'Couldn’t add to reply. Check the conversation and draft in the original window.' });
+        if (stage?.(data.chip, false)) {
+          send({ type: 'notice', message: 'Added to reply' });
+        } else {
+          send({ type: 'error', message: 'Couldn’t add to reply. Check the conversation and draft in the original window.' });
+        }
         break;
       case 'file':
         void fileEditorStore.openLinkedFile(data.path);
@@ -53,26 +57,37 @@ export function openResponseWindow(blocks: Array<ResponseBlock>, cwd: string | n
 
 export function connectResponseWindow(id: string, display: (snapshot: ResponseSnapshot) => void, notify: (message: string) => void) {
   const channel = new BroadcastChannel(`pimote-response-${id}`);
-  let timeout: ReturnType<typeof setTimeout>;
-  function request(action: Request) {
-    clearTimeout(timeout);
-    timeout = setTimeout(() => notify('The original window is unavailable.'), 3000);
-    channel.postMessage(action);
+  const pending = new Map<string, (result?: Result) => void>();
+  channel.onmessage = ({ data }: MessageEvent<Result & { id: string }>) => pending.get(data.id)?.(data);
+
+  function request(action: Request): Promise<true | string> {
+    const id = crypto.randomUUID();
+    const inlineErrors = action.type === 'reply' && action.chip.passage;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => finish({ type: 'error', message: 'The original window is unavailable.' }), 3000);
+      function finish(result?: Result) {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (result?.type === 'document') {
+          display(result.snapshot);
+        } else if (result && (result.type === 'notice' || !inlineErrors)) {
+          notify(result.message);
+        }
+        resolve(result?.type === 'error' ? result.message : true);
+      }
+      pending.set(id, finish);
+      channel.postMessage({ ...action, id });
+    });
   }
-  channel.onmessage = ({ data }: MessageEvent<Result>) => {
-    clearTimeout(timeout);
-    if (data.type === 'document') {
-      display(data.snapshot);
-    } else {
-      notify(data.message);
-    }
-  };
-  request({ type: 'read' });
+
+  void request({ type: 'read' });
   return {
     addToReply: (chip: ReplyChip) => request({ type: 'reply', chip }),
     openFile: (path: string) => request({ type: 'file', path }),
     close() {
-      clearTimeout(timeout);
+      for (const finish of pending.values()) {
+        finish();
+      }
       channel.close();
     },
   };

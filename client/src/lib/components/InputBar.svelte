@@ -897,11 +897,10 @@
     }
     handleAutocompleteDismiss();
     removedQuote = undefined;
-    const index = chips.findIndex((answer) => !answer.diff && !answer.passage && answer.source === chip.source);
+    // Retrying from a suspended response window can deliver the same quote twice.
+    const index = chips.findIndex((answer) => !answer.diff && answer.source === chip.source);
     updateChips(index < 0 ? [...chips, chip] : chips.with(index, chip));
-    if (chip.passage) {
-      void tick().then(() => replies?.preview(chip, focus && !isMobileViewport()));
-    } else if (focus && !isMobileViewport()) focusTextarea();
+    if (!chip.passage && focus && !isMobileViewport()) focusTextarea();
     return true;
   }
 
