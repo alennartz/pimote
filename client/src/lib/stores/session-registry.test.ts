@@ -3703,10 +3703,12 @@ describe('routeNotificationIntent', () => {
     connection.removeSubscribedSession('s-no-path-intent');
   });
 
-  it('queues the adopt intent when the socket is not ready instead of losing the click', async () => {
+  it('keeps an offline click only until the user switches profiles', async () => {
     await routeNotificationIntent({ sessionId: 's-notification', workspacePath: '/repos/proj' });
 
     expect(connection.pendingAdopt).toEqual({ sessionId: 's-notification', workspacePath: '/repos/proj' });
+    connection.clearSubscribedSessions();
+    expect(connection.pendingAdopt).toBeNull();
   });
 
   it('routes immediately without queueing when the socket is ready and the session is open', async () => {

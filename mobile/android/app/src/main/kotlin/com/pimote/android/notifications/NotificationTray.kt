@@ -38,15 +38,20 @@ private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPD
 @MainThread
 class NotificationTray(
     context: Context,
-    private val trustedBrowserVisible: () -> Boolean = { false },
+    private val trustedBrowserVisible: (serverId: String, sessionId: String) -> Boolean = { _, _ -> false },
 ) {
     private val app = context.applicationContext
     private val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
     private val history = app.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
 
-    // Bootstrap from Android, not from pending IDs: dismissed notifications must stay dismissed.
-    private val displayed by lazy {
-        val current = mutableMapOf<String, AlertCard>()
+    private val displayed = mutableMapOf<String, AlertCard>()
+    private val servers = MutableStateFlow<Set<String>>(emptySet())
+    internal val visibleServers = servers.asStateFlow()
+
+    // System timeouts and swipes can happen without a callback, even while the process is alive.
+    internal fun refresh() {
+        displayed.clear()
+        val now = System.currentTimeMillis()
         for (item in manager.activeNotifications) {
             val tag = item.tag ?: continue
             if (item.notification.channelId != CHANNEL) continue
@@ -56,9 +61,15 @@ class NotificationTray(
             val label = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
             val data = JSONArray(members)
             val alerts = List(data.length()) { SessionAlert.restore(data.getJSONObject(it)) }
-            current[tag] = AlertCard(server, label, alerts)
+            displayed[tag] = AlertCard(server, label, alerts)
         }
-        current
+        for ((server, cards) in displayed.values.groupBy { it.serverId }) {
+            val snapshot = readHistory(server)
+            val alerts = cards.flatMap { it.members }
+            val live = alerts.filter { it.expiresAt > now && snapshot.keepVisible(it.key) }
+            if (live.size != alerts.size) render(server, cards.first().label, live)
+        }
+        publishCards()
     }
 
     private var watchServer: String? = null
@@ -66,6 +77,7 @@ class NotificationTray(
     internal val watchCards = cards.asStateFlow()
 
     internal fun routeToWatch(server: String?) {
+        refresh()
         val previous = watchServer
         watchServer = server
         if (previous != server && manager.areNotificationsEnabled()) {
@@ -79,10 +91,12 @@ class NotificationTray(
     }
 
     private fun publishCards() {
+        servers.value = displayed.values.mapTo(mutableSetOf()) { it.serverId }
         cards.value = displayed.values.filter { it.serverId == watchServer && it.latest.key.reason != "download" }
     }
 
     internal fun openedOnWatch(token: String) {
+        refresh()
         val card = displayed.values.firstOrNull { card ->
             card.members.any { it.token == token && it.key.reason != "download" }
         } ?: return
@@ -93,29 +107,39 @@ class NotificationTray(
 
     fun receive(config: Settings.Config, payload: JSONObject) {
         if (!config.notifications || payload.opt("user") != config.user) return
-        val incoming = SessionAlert.fromPush(payload) ?: return
-        val server = config.id
-        val previous = readHistory(server)
-        if (!previous.accepts(incoming.key)) return
-        history.edit().putString(server, previous.record(incoming.key).encode()).apply()
-        if (trustedBrowserVisible()) return
-        val visible = entries(server)
-        val remaining = visible.filterNot {
-            incoming.key.idle && it.key.idle && it.key.session == incoming.key.session
-        }
-        val alert = incoming.token.takeIf { remaining.size == visible.size }
-        render(server, config.label, remaining + incoming, alert)
+        val alert = payload.takeUnless { it.opt("type") == "notification_sync" }
+        update(config, payload.optJSONObject("state"), alert)
     }
 
     fun reconcile(config: Settings.Config, state: JSONObject) {
         if (!config.notifications || state.opt("user") != config.user) return
+        update(config, state, null)
+    }
+
+    private fun update(config: Settings.Config, state: JSONObject?, payload: JSONObject?) {
         val server = config.id
-        val snapshot = readHistory(server).reconcile(state) ?: return
-        history.edit().putString(server, snapshot.encode()).apply()
-        render(server, config.label, entries(server).filter { snapshot.keepVisible(it.key) })
+        val previous = readHistory(server)
+        val snapshot = state?.let(previous::reconcile)
+        val key = payload?.let(AlertKey::parse)?.takeIf { (snapshot ?: previous).accepts(it) }
+        if (snapshot == null && key == null) return
+
+        refresh()
+        val visible = entries(server)
+        val current = snapshot?.replacing(visible) ?: previous
+        val next = key?.let(current::record) ?: current
+        history.edit().putString(server, next.encode()).apply()
+
+        val remaining = visible.filter { next.keepVisible(it.key) }
+        val incoming = if (payload != null && key != null && !trustedBrowserVisible(server, key.session)) {
+            SessionAlert.fromPush(payload, key, System.currentTimeMillis())
+        } else null
+        val replacing = key?.idle == true && (key in current.replacements ||
+            visible.any { it.key.idle && it.key.session == key.session })
+        render(server, config.label, remaining + listOfNotNull(incoming), incoming?.token?.takeUnless { replacing })
     }
 
     fun clear(serverId: String) {
+        refresh()
         history.edit().remove(serverId).apply()
         render(serverId, "", emptyList())
     }
@@ -137,6 +161,7 @@ class NotificationTray(
         } ?: return null
         val server = servers.singleOrNull { it.id == card.serverId && it.notifications } ?: return null
         val url = Uri.parse(server.pimoteOrigin).buildUpon().path("/")
+            .appendQueryParameter("notificationUser", server.user)
             .appendQueryParameter("sessionId", selected.key.session)
             .appendQueryParameter("workspacePath", selected.path)
         if (selected.key.reason == "download") url.appendQueryParameter("openDownloads", "true")
@@ -154,6 +179,7 @@ class NotificationTray(
 
     private fun lookup(intent: Intent): Pair<AlertCard, SessionAlert>? {
         val destination = intent.data ?: return null
+        refresh()
         for (card in displayed.values) {
             val member = card.members.find { it.destination == destination } ?: continue
             return card to member
@@ -163,6 +189,7 @@ class NotificationTray(
 
     internal fun dismiss(intent: Intent) {
         val tokens = intent.getStringArrayExtra(MEMBERS)?.toSet() ?: return
+        refresh()
         val card = displayed.values.find { it.members.any { member -> member.token in tokens } } ?: return
         remove(card, tokens)
     }
@@ -210,6 +237,7 @@ class NotificationTray(
             .putExtra(MEMBERS, members)
         val builder = NotificationCompat.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_pimote)
+            .setTimeoutAfter((card.expiresAt - System.currentTimeMillis()).coerceAtLeast(1))
             .setContentTitle(card.title)
             .setContentText(card.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(card.body))

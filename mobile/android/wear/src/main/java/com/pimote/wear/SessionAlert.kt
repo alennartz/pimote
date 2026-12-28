@@ -9,16 +9,19 @@ import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
 
 data class SessionAlert(val account: String, val sessionId: String, val kind: String, val notificationId: Long) {
-    fun matches(credentials: Credentials): Boolean {
-        val origin = "https://${credentials.host}".toHttpUrl().toString().trimEnd('/')
-        return matches(origin, credentials.profile)
-    }
+    fun matches(credentials: Credentials) = account == accountFor(credentials)
 
-    fun matches(origin: String, profile: String): Boolean {
-        return account == "$origin\n${normalizeUserName(profile)}".encodeUtf8().sha256().hex()
-    }
+    fun matches(origin: String, profile: String) = account == accountFor(origin, profile)
 
     companion object {
+        fun accountFor(credentials: Credentials): String {
+            val origin = "https://${credentials.host}".toHttpUrl().toString().trimEnd('/')
+            return accountFor(origin, credentials.profile)
+        }
+
+        private fun accountFor(origin: String, profile: String) =
+            "$origin\n${normalizeUserName(profile)}".encodeUtf8().sha256().hex()
+
         fun parse(uri: Uri): SessionAlert? {
             if (uri.scheme != HANDOFF_SCHEME || uri.encodedAuthority != "session" || !uri.encodedPath.isNullOrEmpty() ||
                 uri.fragment != null || uri.encodedQuery?.count { it == '&' } != 3) return null

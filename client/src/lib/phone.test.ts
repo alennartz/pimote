@@ -14,7 +14,7 @@ function transfer(phone: Phone, source = 'android-app://phone.example/com.pimote
   phone.attach(new MessageEvent('message', { origin: source, ports: [port1] }));
   return {
     received,
-    post: (body: { type: string; debug?: boolean; request?: string; settings?: { user?: string }; call?: { phase: string } }) =>
+    post: (body: { type: string; debug?: boolean; request?: string; settings?: { user?: string; notifications?: boolean }; call?: { phase: string } }) =>
       port2.postMessage(JSON.stringify({ pimote: 1, channel: 'tab', ...body })),
   };
 }
@@ -28,6 +28,39 @@ afterEach(() => {
   assign.mockClear();
 });
 
+const state = {
+  type: 'state',
+  settings: { user: 'default', access: 'network', permission: true, current: true, notifications: false, notificationStatus: 'Off', watch: null },
+  call: {
+    phase: 'idle',
+    id: null,
+    sessionId: null,
+    startedAt: null,
+    micMuted: false,
+    interpreter: false,
+    held: false,
+    systemMuted: false,
+    route: null,
+    routes: [],
+    lastError: null,
+  },
+};
+
+it('sends only pending IDs and the viewed session for the matching phone profile', async () => {
+  const phone = new Phone();
+  const tab = transfer(phone);
+  tab.post({ type: 'hello' });
+  tab.post({ ...state, settings: { ...state.settings, notifications: true } });
+  await vi.waitFor(() => expect(phone.connected).toBe(true));
+  const pending = [{ notificationId: 12, sessionId: 'other', reason: 'interaction' as const, itemId: 'private' }];
+  phone.syncNotifications({ type: 'notification_state', user: 'default', version: 15, pending }, 'reading');
+  phone.syncNotifications({ type: 'notification_state', user: 'another', version: 18, pending }, 'other');
+  await vi.waitFor(() => expect(tab.received).toHaveLength(3));
+  expect(JSON.parse(tab.received[1])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', version: 15, ids: [12], viewedSessionId: 'reading' } });
+  expect(JSON.parse(tab.received[2])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', viewedSessionId: null } });
+  expect(assign).not.toHaveBeenCalled();
+});
+
 it('negotiates the phone channel before exposing controls and keeps call details out of the Android intent', async () => {
   const phone = new Phone();
   const other = transfer(phone, 'https://other.example');
@@ -38,23 +71,6 @@ it('negotiates the phone channel before exposing controls and keeps call details
   expect(other.received).toHaveLength(0);
   expect(JSON.parse(tab.received[0])).toEqual({ action: 'ready', channel: 'tab' });
   expect(phone.connected).toBe(false);
-  const state = {
-    type: 'state',
-    settings: { user: 'default', access: 'network', permission: true, current: true, notifications: false, notificationStatus: 'Off', watch: null },
-    call: {
-      phase: 'idle',
-      id: null,
-      sessionId: null,
-      startedAt: null,
-      micMuted: false,
-      interpreter: false,
-      held: false,
-      systemMuted: false,
-      route: null,
-      routes: [],
-      lastError: null,
-    },
-  };
   tab.post(state);
   await vi.waitFor(() => expect(phone.connected).toBe(true));
   expect(phone.open('call.start', { sessionId: 'private-session' })).toBe(true);

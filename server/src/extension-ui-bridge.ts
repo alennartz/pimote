@@ -74,8 +74,8 @@ let piThemeInitialized = false;
  */
 export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationService?: PushNotificationService, options?: ExtensionUIBridgeOptions): ExtensionUIContext {
   const isVoice = () => options?.isVoiceModeActive?.() ?? false;
-  function notifyInteraction(event: ExtensionUiRequestEvent, fields: { title: string; options?: Array<string>; message?: string }): void {
-    if (!pushNotificationService) {
+  function notifyInteraction(event: ExtensionUiRequestEvent, fields: { title: string; options?: Array<string>; message?: string }, opts?: ExtensionUIDialogOptions): void {
+    if (!pushNotificationService || opts?.signal?.aborted) {
       return;
     }
     const workspaceName = slot.workspacePath.split('/').pop() ?? 'Unknown';
@@ -87,6 +87,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
         requestId: event.requestId,
         sessionName: slot.session?.sessionName,
         reason: 'interaction',
+        ...(opts?.timeout && { expiresAt: Date.now() + opts.timeout }),
         interaction: {
           method: event.method,
           title: fields.title,
@@ -162,7 +163,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
         ...(opts?.allowCustomAnswer === true && { allowCustomAnswer: true }),
         ...(collectVotes && { question: { voteCount: 0 } }),
       });
-      notifyInteraction(event, { title, options });
+      notifyInteraction(event, { title, options }, opts);
       const settled: SettledQuestion = {};
       const value = await dialogWithTimeout<string | undefined>(
         event,
@@ -184,7 +185,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       }
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'confirm', title, message });
-      notifyInteraction(event, { title, message });
+      notifyInteraction(event, { title, message }, opts);
       return dialogWithTimeout<boolean>(event, opts, false, (value): value is boolean => typeof value === 'boolean');
     },
 
@@ -194,7 +195,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       }
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'input', title, placeholder });
-      notifyInteraction(event, { title });
+      notifyInteraction(event, { title }, opts);
       return dialogWithTimeout<string | undefined>(event, opts, undefined, (value): value is string | undefined => value === undefined || typeof value === 'string');
     },
 

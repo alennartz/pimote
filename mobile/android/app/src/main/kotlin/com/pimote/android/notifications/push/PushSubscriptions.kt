@@ -19,6 +19,7 @@ internal data class Registration(
     val instances: Map<String, String> = emptyMap(), // opaque instance -> VAPID public key
     val endpoints: Set<String> = emptySet(),
     val activeEndpoint: String? = null,
+    val nativeSync: Boolean = false,
 )
 
 internal interface Registrations {
@@ -51,6 +52,7 @@ internal class PushSubscriptions(
         val active = attempted.copy(
             instances = mapOf(instance to key),
             activeEndpoint = subscription.endpoint,
+            nativeSync = true,
         )
         records.save(serverId, active)
         retireEndpoints(serverId, server, active)

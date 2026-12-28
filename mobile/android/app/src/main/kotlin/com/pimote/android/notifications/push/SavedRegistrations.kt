@@ -21,6 +21,7 @@ internal class SavedRegistrations(context: Context) : Registrations {
             instances = instances.keys().asSequence().associateWith { instances.getString(it) },
             endpoints = (0 until endpoints.length()).mapTo(mutableSetOf()) { endpoints.getString(it) },
             activeEndpoint = json.opt("active") as? String,
+            nativeSync = json.optBoolean("nativeSync"),
         )
     }
 
@@ -29,6 +30,7 @@ internal class SavedRegistrations(context: Context) : Registrations {
             .put("instances", JSONObject(registration.instances))
             .put("endpoints", JSONArray(registration.endpoints))
             .put("active", registration.activeEndpoint)
+            .put("nativeSync", registration.nativeSync)
             .toString()
         check(prefs.edit().putString(serverId, value).commit())
     }

@@ -742,6 +742,7 @@ export function createSessionState(
   callbacks: {
     onStatusChange?: (sessionId: string, workspacePath: string) => void;
     onSessionIdle?: (sessionId: string, slot: ManagedSlot) => void;
+    invalidateIdle?: PushNotificationService['invalidateIdle'];
     sendEvent: (event: PimoteEvent) => void;
     notify: (payload: PushNotificationPayload) => Promise<void>;
     retainDownloads?: PushNotificationService['retainDownloads'];
@@ -790,6 +791,10 @@ export function createSessionState(
     interaction: createSessionInteractionState(),
   };
 
+  if (state.status === 'working') {
+    callbacks.invalidateIdle?.(sessionId);
+  }
+
   const rotation = callbacks.rotationFacts?.bind(session, {
     replaced: slotRef.slot?.sessionState.id === sessionId,
     hasPendingChildren: () => !slotRef.slot || hasPendingChildren(slotRef.slot),
@@ -825,6 +830,7 @@ export function createSessionState(
     } else if (event.type === 'agent_start' && state.status !== 'working') {
       state.status = 'working';
       state.idleSince = null;
+      callbacks.invalidateIdle?.(sessionId);
       callbacks.onStatusChange?.(sessionId, workspacePath);
     } else if (event.type === 'session_info_changed') {
       // Session names are part of the sidebar/session metadata snapshot rather
@@ -1719,6 +1725,7 @@ export class PimoteSessionManager {
             rotationDispatch: this.rotationDispatch,
             onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
             onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
+            invalidateIdle: (id) => this.pushNotificationService.invalidateIdle?.(id),
             sendEvent: (e) => {
               const currentSlot = slotRef.slot;
               if (!currentSlot) {
@@ -2135,6 +2142,7 @@ export class PimoteSessionManager {
         rotationDispatch: this.rotationDispatch,
         onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
         onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
+        invalidateIdle: (id) => this.pushNotificationService.invalidateIdle?.(id),
         sendEvent: (e) => sendSlotEvent(slot, e),
         notify: (payload) => this.pushNotificationService.notify(payload),
         retainDownloads: (id, ids) => this.pushNotificationService.retainDownloads?.(id, ids),

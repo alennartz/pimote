@@ -109,6 +109,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        app.nativePush.resume()
         val returning = web as? WebLaunch.Launched
         if (returning != null) {
             if (returning.integrated && intent.action == Intent.ACTION_MAIN) {
@@ -117,7 +118,6 @@ open class MainActivity : ComponentActivity() {
             }
             web = null
         }
-        app.nativePush.refresh()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -255,11 +255,15 @@ describe('createExtensionUIBridge', () => {
   });
 
   describe('timeout handling', () => {
-    it('should resolve to undefined when select times out', async () => {
+    it('limits the push to the question deadline and withdraws it on timeout', async ({ onTestFinished }) => {
+      vi.useFakeTimers();
+      onTestFinished(() => vi.useRealTimers());
       const pushService = createMockPushService();
       const ui = createExtensionUIBridge(slot, pushService);
-      const result = await ui.select('Pick one', ['a', 'b'], { timeout: 50 });
-      expect(result).toBeUndefined();
+      const answer = ui.select('Pick one', ['a', 'b'], { timeout: 5000 });
+      expect(pushService.notified[0].expiresAt).toBe(Date.now() + 5000);
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(answer).resolves.toBeUndefined();
       expect(pushService.resolveInteraction).toHaveBeenCalledWith('test-session', pushService.notified[0].requestId);
     });
 
@@ -290,9 +294,11 @@ describe('createExtensionUIBridge', () => {
       const controller = new AbortController();
       controller.abort();
 
-      const ui = createExtensionUIBridge(slot);
+      const pushService = createMockPushService();
+      const ui = createExtensionUIBridge(slot, pushService);
       const result = await ui.select('Pick one', ['a', 'b'], { signal: controller.signal });
       expect(result).toBeUndefined();
+      expect(pushService.notified).toEqual([]);
     });
 
     it('should resolve to false immediately when confirm signal is already aborted', async () => {
@@ -307,11 +313,13 @@ describe('createExtensionUIBridge', () => {
     it('should resolve to undefined when select signal is aborted after call', async () => {
       const controller = new AbortController();
 
-      const ui = createExtensionUIBridge(slot);
+      const pushService = createMockPushService();
+      const ui = createExtensionUIBridge(slot, pushService);
       const promise = ui.select('Pick one', ['a', 'b'], { signal: controller.signal });
 
       controller.abort();
       expect(await promise).toBeUndefined();
+      expect(pushService.resolveInteraction).toHaveBeenCalledWith('test-session', pushService.notified[0].requestId);
     });
 
     it('should resolve to false when confirm signal is aborted after call', async () => {

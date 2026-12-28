@@ -1211,6 +1211,7 @@ export class ConnectionStore {
    *  — each dropped entry notifies the registry through `onSessionDropped`
    *  and nothing goes over the wire, so the old profile keeps its entries. */
   clearSubscribedSessions(): void {
+    this.pendingAdopt = null;
     for (const sessionId of Array.from(this.subscribedSessions.keys())) {
       this.removeSubscribedSession(sessionId);
       this.onSessionDropped?.(sessionId);

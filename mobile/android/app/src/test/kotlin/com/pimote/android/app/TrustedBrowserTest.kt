@@ -1,5 +1,7 @@
 package com.pimote.android.app
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
@@ -22,6 +24,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -133,7 +136,32 @@ class TrustedBrowserTest {
         callback.onNavigationEvent(CustomTabsCallback.TAB_SHOWN, null)
         main.idle()
         assertTrue(messages.last().getJSONObject("settings").getBoolean("notifications"))
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
+        fun alert(id: Int, session: String) {
+            app.pimoteContainer.tray.receive(config.copy(notifications = true), JSONObject()
+                .put("user", "work").put("reason", "idle").put("notificationId", id)
+                .put("sessionId", session).put("workspacePath", "/example"))
+        }
+        fun sync(user: String) {
+            val data = JSONObject().put("user", user).put("ids", JSONArray())
+                .put("version", 2).put("viewedSessionId", "active")
+            callback.onPostMessage(JSONObject().put("channel", key).put("action", "notifications")
+                .put("data", data).toString(), null)
+            main.idle()
+        }
+        alert(1, "old")
+        sync("other")
+        assertEquals(1, manager.activeNotifications.size)
+        sync("work")
+        assertEquals(0, manager.activeNotifications.size)
+        alert(3, "active")
+        alert(4, "another")
+        assertEquals(1, manager.activeNotifications.size)
         callback.onNavigationEvent(CustomTabsCallback.TAB_HIDDEN, null)
+        main.idle()
+        alert(5, "active")
+        assertEquals(2, manager.activeNotifications.size)
         main.idle()
     }
 

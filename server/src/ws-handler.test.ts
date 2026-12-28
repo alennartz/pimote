@@ -519,7 +519,14 @@ function createMockPushService(): PushNotificationService {
   return new PushNotificationService(
     { sendNotification: async () => ({ statusCode: 200 }) },
     { load: async () => [], save: async () => {} },
-    { hasOpenSession: () => false, recordNotification: () => 1, retainDownloads() {}, resolveInteraction() {} },
+    {
+      hasOpenSession: () => false,
+      recordNotification: () => 1,
+      notificationState: (user) => ({ type: 'notification_state', user, version: 1, pending: [] }),
+      invalidateIdle() {},
+      retainDownloads() {},
+      resolveInteraction() {},
+    },
   );
 }
 

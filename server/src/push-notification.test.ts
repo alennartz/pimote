@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { PushNotificationService } from './push-notification.js';
-import type { PushSubscription, PushSubscriptionRecord, PushSender, SubscriptionStore, PushNotificationPayload } from './push-notification.js';
+import type { PushDelivery, PushSubscription, PushSubscriptionRecord, PushSender, SubscriptionStore, PushNotificationPayload } from './push-notification.js';
 
 // In-memory test doubles
 
@@ -25,11 +25,11 @@ function createMockStore(initial: Array<PushSubscriptionRecord> = []): Subscript
 
 function createMockSender(
   handler: (sub: PushSubscription, payload: string) => { statusCode: number } = () => ({ statusCode: 201 }),
-): PushSender & { calls: Array<{ subscription: PushSubscription; payload: string }> } {
+): PushSender & { calls: Array<{ subscription: PushSubscription; payload: string; options: PushDelivery }> } {
   const sender = {
-    calls: [] as Array<{ subscription: PushSubscription; payload: string }>,
-    async sendNotification(subscription: PushSubscription, payload: string) {
-      sender.calls.push({ subscription, payload });
+    calls: [] as Array<{ subscription: PushSubscription; payload: string; options: PushDelivery }>,
+    async sendNotification(subscription: PushSubscription, payload: string, options: PushDelivery) {
+      sender.calls.push({ subscription, payload, options });
       return handler(subscription, payload);
     },
   };
@@ -38,7 +38,19 @@ function createMockSender(
 
 function profiles(hasOpenSession: (user: string, sessionId: string) => boolean) {
   let id = 0;
-  return { hasOpenSession, recordNotification: () => ++id, retainDownloads() {}, resolveInteraction() {} };
+  return {
+    hasOpenSession,
+    recordNotification: () => ++id,
+    retainDownloads() {},
+    resolveInteraction() {},
+    invalidateIdle() {},
+    notificationState: (user: string) => ({
+      type: 'notification_state' as const,
+      user,
+      version: id,
+      pending: Array.from({ length: id }, (_, i) => ({ notificationId: i + 1, sessionId: 'session', reason: 'idle' as const })),
+    }),
+  };
 }
 
 function createService(opts: { initial?: Array<PushSubscriptionRecord>; senderHandler?: (sub: PushSubscription, payload: string) => { statusCode: number } } = {}) {
@@ -142,6 +154,48 @@ describe('PushNotificationService', () => {
   });
 
   describe('notification delivery', () => {
+    it('bounds delayed delivery and display by the kind of alert and explicit question deadline', async () => {
+      const { service, sender } = createService({ initial: [makeSubscription('device')] });
+      await service.initialize();
+      const session = { sessionId: 's', workspaceName: 'project', workspacePath: '/project' };
+      const question = { ...session, reason: 'interaction' as const, interaction: { method: 'input', title: 'Which branch?' } };
+      await service.notify({ ...session, reason: 'idle' });
+      await service.notify({ ...session, reason: 'download' });
+      await service.notify(question);
+      const deadline = Date.now() + 45_000;
+      await service.notify({ ...question, expiresAt: deadline });
+      await service.notify({ ...question, expiresAt: Date.now() - 1 });
+      expect(sender.calls.map(({ options }) => options.TTL)).toEqual([600, 600, 1800, expect.any(Number)]);
+      const [idle, download, interaction, timed] = sender.calls.map(({ payload }) => JSON.parse(payload));
+      expect(idle.expiresAt - idle.sentAt).toBe(7_200_000);
+      expect(download.expiresAt - download.sentAt).toBe(7_200_000);
+      expect(interaction.expiresAt - interaction.sentAt).toBe(43_200_000);
+      expect(timed.expiresAt).toBe(deadline);
+      expect(sender.calls[3].options.TTL).toBeLessThanOrEqual(45);
+    });
+
+    it('omits oversized state entirely, including on a native sync request', async () => {
+      const sender = createMockSender();
+      const profile = profiles(() => true);
+      const pending = Array.from({ length: 500 }, (_, i) => ({ notificationId: Date.now() + i, sessionId: 's', reason: 'idle' as const }));
+      profile.notificationState = (user) => ({ type: 'notification_state', user, version: pending[499].notificationId, pending });
+      const service = new PushNotificationService(sender, createMockStore(), profile);
+      await service.addSubscription('alice', { ...makeSubscription('phone'), nativeSync: true });
+      await service.notify({ workspaceName: 'project', workspacePath: '/project', sessionId: 's', reason: 'idle', firstMessage: '🐈'.repeat(1200) });
+      vi.useFakeTimers();
+      try {
+        service.scheduleSync('alice');
+        await vi.runAllTimersAsync();
+      } finally {
+        vi.useRealTimers();
+      }
+      const [alert, sync] = sender.calls;
+      expect(Buffer.byteLength(alert.payload)).toBeLessThan(4000);
+      expect(JSON.parse(alert.payload)).toMatchObject({ sessionId: 's', reason: 'idle' });
+      expect(JSON.parse(alert.payload)).not.toHaveProperty('state');
+      expect(JSON.parse(sync.payload)).toEqual({ user: 'alice', type: 'notification_sync' });
+    });
+
     it('routes a re-registered device to the new user even if the former user unregisters it', async () => {
       const device = makeSubscription('https://push.example.com/device');
       const store = createMockStore();

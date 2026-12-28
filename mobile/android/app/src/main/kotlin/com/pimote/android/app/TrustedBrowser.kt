@@ -23,11 +23,12 @@ internal data class PhoneTarget(val serverId: String, val url: Uri)
 
 @MainThread
 internal class TrustedBrowserVisibility {
-    private val visibleTabs = mutableSetOf<Any>()
-    val visible: Boolean get() = visibleTabs.isNotEmpty()
+    private val sessions = mutableMapOf<String, Pair<String, String>>()
 
-    fun setVisible(tab: Any, visible: Boolean) {
-        if (visible) visibleTabs.add(tab) else visibleTabs.remove(tab)
+    fun viewing(server: String, session: String) = sessions.containsValue(server to session)
+
+    fun update(channel: String, server: String, session: String?) {
+        if (session == null) sessions.remove(channel) else sessions[channel] = server to session
     }
 }
 
@@ -48,7 +49,7 @@ internal suspend fun ComponentActivity.openTrustedWebActivity(
     // The browser verifies navigation itself. Only file grants must wait for a trusted recipient.
     val origin = url.buildUpon().path(null).clearQuery().fragment(null).build()
     val bridge = server?.takeIf { it.pimoteOrigin == origin.toString() }?.let { PhoneBridge(pimoteContainer, it, onIntegrated) }
-    val connection = BrowserConnection(applicationContext, provider, origin.takeIf { files.isNotEmpty() }, pimoteContainer.trustedBrowserVisibility, bridge)
+    val connection = BrowserConnection(applicationContext, provider, origin.takeIf { files.isNotEmpty() }, bridge)
     try {
         if (!connection.bind()) return false
         val session = withTimeoutOrNull(10_000) { connection.ready.await() } ?: return false
@@ -73,7 +74,6 @@ private class BrowserConnection(
     private val context: Context,
     private val provider: String,
     private val shareOrigin: Uri?,
-    private val visibility: TrustedBrowserVisibility,
     private val bridge: PhoneBridge?,
 ) : CustomTabsServiceConnection() {
     val ready = CompletableDeferred<CustomTabsSession?>()
@@ -103,7 +103,6 @@ private class BrowserConnection(
                         // Watch for browser death only while the tab is visible. The tab's
                         // session can still call back after we unbind on TAB_HIDDEN.
                         val monitoring = try { bind() } catch (_: SecurityException) { false }
-                        visibility.setVisible(this@BrowserConnection, monitoring)
                         bridge?.visible(monitoring)
                     }
                     TAB_HIDDEN -> hidden()
@@ -134,7 +133,6 @@ private class BrowserConnection(
 
     private fun hidden() {
         bridge?.visible(false)
-        visibility.setVisible(this, false)
         unbind()
     }
 

@@ -57,6 +57,7 @@ internal class PhoneBridge(
     }
 
     private fun reset() {
+        channel?.let { app.trustedBrowserVisibility.update(it, config.id, null) }
         channel = null
         requesting = false
         ready = false
@@ -67,6 +68,7 @@ internal class PhoneBridge(
     fun visible(value: Boolean) {
         visible = value
         if (!value) {
+            channel?.let { app.trustedBrowserVisibility.update(it, config.id, null) }
             // TAB_HIDDEN is also delivered on close. Do not keep an application
             // scope collector (and the browser session) alive behind a dead tab.
             updates?.cancel()
@@ -97,13 +99,23 @@ internal class PhoneBridge(
     }
 
     fun receive(raw: String, extras: Bundle?) {
-        if (!verified || channel == null || raw.length > 4096) return
+        if (!verified || channel == null || raw.length > 65536) return
         val source = extras?.getString("androidx.browser.customtabs.POST_MESSAGE_ORIGIN")
         if (source != null && source.trimEnd('/') != config.pimoteOrigin) return
         val message = runCatching { JSONObject(raw) }.getOrNull() ?: return
         val key = message.optString("channel")
         if (key != channel) return
         val action = message.optString("action")
+        if (action == "notifications") {
+            if (!ready || !visible) return
+            val data = message.optJSONObject("data") ?: return
+            val server = settings.saved()?.takeIf { it.notifications && data.opt("user") == it.user }
+            val viewed = if (server != null) data.opt("viewedSessionId") as? String else null
+            app.trustedBrowserVisibility.update(key, config.id, viewed)
+            if (server != null && data.has("ids")) app.tray.reconcile(server, data)
+            return
+        }
+        if (raw.length > 4096) return
         if (action == "ready") {
             ready = true
             onIntegrated()

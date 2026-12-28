@@ -38,7 +38,7 @@ internal class PhoneSettings(private val app: AppContainer, private val config: 
     private val push = app.nativePush
     private val error = MutableStateFlow<String?>(null)
 
-    private fun saved() = settings.servers.value.find {
+    fun saved() = settings.servers.value.find {
         it.id == config.id && it.pimoteOrigin == config.pimoteOrigin && it.user == config.user
     }
 

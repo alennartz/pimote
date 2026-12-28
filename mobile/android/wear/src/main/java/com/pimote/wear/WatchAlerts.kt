@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.service.notification.StatusBarNotification
 import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.auth.ManagedOAuth.Credentials
 import android.widget.Toast
@@ -25,6 +26,7 @@ import org.json.JSONArray
 
 private const val CHANNEL = "session-alerts"
 private const val TARGET = "com.pimote.android.alert"
+private const val MEMBERS = "com.pimote.android.alert.members"
 private const val ID = 1
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
@@ -52,7 +54,11 @@ internal class WatchAlerts(
         } else JSONArray()
         val seen = prefs.getStringSet("seen", emptySet()).orEmpty()
         val current = mutableSetOf<String>()
+        val displayed = mutableSetOf<String>()
         val existing = visible()
+        val remainder = prefs.getStringSet("remainder", emptySet()).orEmpty().toMutableSet()
+        val visibleTokens = existing.mapNotNullTo(remainder.toMutableSet()) { it.tag }
+        for (item in existing) visibleTokens.addAll(item.notification.extras.getStringArrayList(MEMBERS).orEmpty())
         val previous = existing.mapNotNull { it.notification.target() }
         if (cards.length() > 0) manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Session alerts", NotificationManager.IMPORTANCE_DEFAULT)
@@ -63,9 +69,22 @@ internal class WatchAlerts(
             val alert = SessionAlert.parse(uri) ?: continue
             if (selection == null || !alert.matches(selection.origin, selection.profile)) continue
             val token = card.getString("token")
+            val members = card.optJSONArray("members")?.let { ids -> List(ids.length()) { ids.getString(it) } }.orEmpty()
             current.add(token)
-            // A swipe removes the local card, not its server-side decision. Don't resurrect it on refresh.
-            if (token in seen || existing.any { it.tag == token }) continue
+            current.addAll(members)
+            if (alert.notificationId <= prefs.getLong("version:${alert.account}", -1) &&
+                alert.notificationId.toString() !in prefs.getStringSet("pending:${alert.account}", emptySet()).orEmpty()
+            ) continue
+            val now = System.currentTimeMillis()
+            val question = alert.kind == "interaction"
+            // Older phones only sent the server's epoch-based notification ID.
+            val sentAt = minOf(now, card.optLong("sentAt", alert.notificationId))
+            val deadline = sentAt + (if (question) 12 else 2) * 3_600_000L
+            val remaining = minOf(deadline, card.optLong("expiresAt", deadline)) - now
+            if (remaining <= 0) continue
+            // Reconnecting can update an existing card but must not replay a swipe or an old alert.
+            val late = now - sentAt > (if (question) 30 else 10) * 60_000L
+            if ((token in seen || late) && token !in visibleTokens) continue
             val open = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(uri)
             val local = PendingIntent.getActivity(app, 0, open, FLAGS)
             val phone = Intent(app, OpenOnPhoneActivity::class.java)
@@ -78,28 +97,43 @@ internal class WatchAlerts(
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
                 .setLocalOnly(true)
+                .setOnlyAlertOnce(true)
+                .setTimeoutAfter(remaining)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(local)
-                .addExtras(Bundle().apply { putString(TARGET, uri.toString()) })
+                .addExtras(Bundle().apply {
+                    putString(TARGET, uri.toString())
+                    if (members.isNotEmpty()) putStringArrayList(MEMBERS, members.filterTo(arrayListOf()) {
+                        it !in seen || it in visibleTokens
+                    })
+                })
                 .addAction(Notification.Action.Builder(null, "Open on watch", local).build())
                 .addAction(transfer)
-            if (card.optBoolean("summary") || (alert.kind == "idle" && previous.any {
+            if (card.optBoolean("summary") || token in visibleTokens || (alert.kind == "idle" && previous.any {
                     it.kind == "idle" && it.sessionId == alert.sessionId
                 })) builder.setGroup("updates").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
             manager.notify(token, ID, builder.build())
+            displayed.add(token)
+            remainder.remove(token)
+            remainder.removeAll(members.toSet())
         }
-        existing.filterNot { it.tag in current }.forEach { manager.cancel(it.tag, ID) }
-        prefs.edit().putStringSet("seen", current).apply()
+        existing.filterNot { it.tag in displayed }.forEach { manager.cancel(it.tag, ID) }
+        prefs.edit().putStringSet("seen", current).putStringSet("remainder", remainder.intersect(current)).apply()
     }
 
     private fun Notification.target() = extras.getString(TARGET)?.let { SessionAlert.parse(Uri.parse(it)) }
 
     @Synchronized
     fun reconcile(credentials: Credentials, version: Long, pending: Set<Long>) {
+        // The authenticated watch queue may resolve an alert before its phone preview arrives.
+        val account = SessionAlert.accountFor(credentials)
+        if (version <= prefs.getLong("version:$account", -1)) return
+        prefs.edit().putLong("version:$account", version)
+            .putStringSet("pending:$account", pending.mapTo(mutableSetOf()) { it.toString() }).apply()
         for (card in visible()) {
             val target = card.notification.target() ?: continue
-            if (target.matches(credentials) && target.notificationId <= version && target.notificationId !in pending) {
-                card.tag?.let(::clear)
+            if (target.account == account && target.notificationId <= version && target.notificationId !in pending) {
+                clear(card)
             }
         }
     }
@@ -108,10 +142,18 @@ internal class WatchAlerts(
     @Synchronized
     fun opened(alert: SessionAlert) {
         val card = visible().singleOrNull { it.notification.target() == alert } ?: return
-        card.tag?.let(::clear)
+        clear(card)
     }
 
-    private fun clear(token: String) {
+    private fun clear(card: StatusBarNotification) {
+        val token = card.tag ?: return
+        // Resolving the target, unlike a swipe, leaves the other summary members visible
+        // until the phone sends the ungrouped previews.
+        val others = card.notification.extras.getStringArrayList(MEMBERS).orEmpty() - token
+        if (others.isNotEmpty()) {
+            val remainder = prefs.getStringSet("remainder", emptySet()).orEmpty() + others
+            prefs.edit().putStringSet("remainder", remainder).apply()
+        }
         manager.cancel(token, ID)
         acknowledge(token)
     }

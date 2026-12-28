@@ -70,11 +70,12 @@ internal fun watchPreviews(config: Settings.Config, cards: List<AlertCard>): Str
     var remaining = 80_000
     for (card in cards.sortedByDescending { it.latest.key.id }) {
         val item = card.latest
-        if (card.serverId != config.id || item.key.reason == "download") continue
+        if (card.serverId != config.id || item.key.reason == "download" || card.expiresAt <= System.currentTimeMillis()) continue
         val preview = JSONObject()
             .put("token", item.token).put("uri", watchIntent(config, item.key).dataString)
             .put("title", card.title.take(100)).put("body", card.body.take(300))
-            .put("summary", card.summary)
+            .put("summary", card.summary).put("sentAt", item.sentAt).put("expiresAt", card.expiresAt)
+        if (card.summary) preview.put("members", JSONArray(card.members.map { it.token }))
         remaining -= preview.toString().toByteArray().size + 1
         if (remaining < 0) break
         payload.put(preview)

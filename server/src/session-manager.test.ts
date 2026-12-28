@@ -374,6 +374,7 @@ describe('session lifecycle idle boundary', () => {
     const eventBus = { on: vi.fn(() => vi.fn()) } as any;
     const onStatusChange = vi.fn();
     const onSessionIdle = vi.fn();
+    const invalidateIdle = vi.fn();
     const sendEvent = vi.fn();
     const slotRef = { slot: null as ManagedSlot | null };
 
@@ -384,6 +385,7 @@ describe('session lifecycle idle boundary', () => {
       {
         onStatusChange,
         onSessionIdle,
+        invalidateIdle,
         sendEvent,
         notify: vi.fn(async () => {}),
       },
@@ -391,8 +393,10 @@ describe('session lifecycle idle boundary', () => {
       '/home/user/project',
     );
     slotRef.slot = createFakeSlot({ id: 'settle-test' });
+    expect(invalidateIdle).not.toHaveBeenCalled();
 
     listener!({ type: 'agent_start' });
+    expect(invalidateIdle).toHaveBeenCalledExactlyOnceWith('settle-test');
     expect(state.status).toBe('working');
     expect(state.idleSince).toBeNull();
 
@@ -415,6 +419,19 @@ describe('session lifecycle idle boundary', () => {
     expect(onSessionIdle).toHaveBeenCalledOnce();
     expect(onSessionIdle).toHaveBeenCalledWith('settle-test', slotRef.slot);
     expect(onStatusChange).toHaveBeenCalledTimes(2);
+
+    listener!({ type: 'agent_start' });
+    expect(invalidateIdle).toHaveBeenCalledTimes(2);
+  });
+
+  it('retires a previous completion when rebinding to work already in progress', async () => {
+    const invalidateIdle = vi.fn();
+    const manager = await PimoteSessionManager.create(createTestConfig(), Object.assign(createMockPushService(), { invalidateIdle }));
+    const slot = createFakeSlot({ id: 'running', session: { isStreaming: true, sessionManager: { getCwd: () => '/project' } } });
+    slot.eventBusRef.current = { on: () => () => {}, emit: () => {}, clear: () => {} };
+    manager.rebuildSessionState(slot);
+    expect(invalidateIdle).toHaveBeenCalledExactlyOnceWith('running');
+    await manager.dispose();
   });
 
   it('does not fire the completion push when the settled run was aborted', () => {

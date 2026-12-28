@@ -1,3 +1,4 @@
+import type { NotificationStateEvent } from '@pimote/shared';
 import type { PhoneCall } from './phone-call.js';
 import type { PhoneSettings } from './phone-settings.js';
 import { isObject } from './wire-guards.js';
@@ -143,6 +144,19 @@ export class Phone {
         }
       }
     };
+  }
+
+  syncNotifications(state: NotificationStateEvent | null, viewedSessionId: string | null) {
+    const settings = this.snapshot?.settings;
+    if (!settings || !this.port) {
+      return;
+    }
+    const sameProfile = settings.notifications && settings.user === userIdentity.connectionName && state?.user === settings.user;
+    const data = sameProfile
+      ? { user: state.user, version: state.version, ids: state.pending.map((item) => item.notificationId), viewedSessionId }
+      : { user: settings.user, viewedSessionId: null };
+    // One-way state, never displace an outstanding call or settings request.
+    this.port.postMessage(JSON.stringify({ channel: this.channel, action: 'notifications', data }));
   }
 
   send(action: string, data: { id: string; muted?: boolean; route?: string }) {

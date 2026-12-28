@@ -49,7 +49,7 @@ class AppContainer(private val appContext: Context) {
     internal val access = PhoneAccess(appContext, settings, applicationScope)
     internal val trustedBrowserVisibility = TrustedBrowserVisibility()
     internal val phoneActions = PhoneActions(applicationScope)
-    val tray = NotificationTray(appContext) { trustedBrowserVisibility.visible }
+    val tray = NotificationTray(appContext, trustedBrowserVisibility::viewing)
     internal val watchSync = WatchSync(appContext, settings, access, applicationScope, tray)
     val nativePush = NativePush(appContext, settings, applicationScope, tray)
     private val shortcuts = ShortcutsRunner(AndroidShortcutManagerFacade(appContext), settings, access.signedIn)

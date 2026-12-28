@@ -115,6 +115,12 @@
     if (shellWidth > 0) desktopPanes.containerWidth = shellWidth;
   });
 
+  function matchesNotificationProfile(user: unknown) {
+    if (typeof user !== 'string' || user === userIdentity.connectionName) return true;
+    rotation.error = 'This alert belongs to another profile. Switch profiles in Settings to view the session.';
+    return false;
+  }
+
   function syncNotifications() {
     const state = connection.notificationState;
     if (state) navigator.serviceWorker?.controller?.postMessage(state);
@@ -122,12 +128,29 @@
 
   $effect(syncNotifications);
 
-  // Report focus state to SW so it can suppress notifications when app is focused.
-  // Workaround for desktop Chrome where WindowClient.focused is unreliable in push handlers.
+  // WindowClient.focused alone is unreliable on Windows and says nothing about the active session.
   function sendFocusState() {
+    const hasFocus = document.hasFocus() && document.visibilityState === 'visible';
+    const id = sessionRegistry.viewedSessionId;
+    const viewedSessionId =
+      hasFocus &&
+      connection.ready &&
+      id &&
+      page.route.id === '/sessions/[sessionId]' &&
+      page.params.sessionId === id &&
+      !mobilePaneOpen &&
+      !teamMaximized &&
+      !sessionRegistry.viewedSubagentAttachment &&
+      !sessionRegistry.viewed?.isRestoring &&
+      connection.subscribedSessions.has(id)
+        ? id
+        : null;
+    phone.syncNotifications(connection.notificationState, viewedSessionId);
     navigator.serviceWorker?.controller?.postMessage({
       type: 'focus_state',
-      hasFocus: document.hasFocus() && document.visibilityState === 'visible',
+      user: userIdentity.connectionName,
+      viewedSessionId,
+      hasFocus,
       // A focused window may still be reconnecting. The service worker uses
       // these session-level facts before suppressing a download push.
       connectionReady: connection.ready,
@@ -135,14 +158,8 @@
     });
   }
 
-  // Keep the service worker's readiness/subscription view current while a
-  // focused tab reconnects or restores sessions, even without a focus event.
-  $effect(() => {
-    connection.ready;
-    [...connection.subscribedSessions.keys()];
-    syncThemeConnection();
-    if (typeof navigator !== 'undefined') sendFocusState();
-  });
+  $effect(syncThemeConnection);
+  $effect(sendFocusState);
 
   // Banners sit above the mobile header in normal flow. Keep the fixed
   // session surface below their current combined height.
@@ -180,7 +197,9 @@
     const notificationSessionId = urlParams.get('sessionId');
     const notificationWorkspacePath = urlParams.get('workspacePath');
     const openDownloads = urlParams.get('openDownloads') === 'true';
-    if (notificationSessionId) {
+    if (!matchesNotificationProfile(urlParams.get('notificationUser'))) {
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (notificationSessionId) {
       const workspacePath = notificationWorkspacePath ?? connection.subscribedSessions.get(notificationSessionId);
       if (workspacePath) {
         connection.pendingAdopt = {
@@ -260,6 +279,10 @@
       openSharePicker();
     }
 
+    window.addEventListener('focus', sendFocusState);
+    window.addEventListener('blur', sendFocusState);
+    document.addEventListener('visibilitychange', sendFocusState);
+
     // Register service worker for push notifications and PWA
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
@@ -267,9 +290,7 @@
         .then((reg) => console.log('[pimote] Service worker registered:', reg))
         .catch((err) => console.warn('[pimote] Service worker registration failed:', err));
 
-      window.addEventListener('focus', sendFocusState);
-      window.addEventListener('blur', sendFocusState);
-      document.addEventListener('visibilitychange', sendFocusState);
+      navigator.serviceWorker.addEventListener('controllerchange', sendFocusState);
       navigator.serviceWorker.addEventListener('controllerchange', syncNotifications);
       window.addEventListener('focus', syncNotifications);
       document.addEventListener('visibilitychange', syncNotifications);
@@ -281,6 +302,7 @@
       // Handle messages from service worker
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'push_notification') {
+          if (event.data.user && event.data.user !== userIdentity.connectionName) return;
           if (typeof event.data.sessionId === 'string' && event.data.sessionId) {
             const sid = connection.publicSessionId(event.data.sessionId);
             const session = sessionRegistry.sessions[sid];
@@ -292,7 +314,7 @@
         } else if (event.data?.type === 'share_images' && Array.isArray(event.data.images) && event.data.images.length) {
           queueSharedImages(event.data.images);
           openSharePicker();
-        } else if (event.data?.type === 'notification_click') {
+        } else if (event.data?.type === 'notification_click' && matchesNotificationProfile(event.data.user)) {
           const sessionId = event.data.sessionId;
           const workspacePath = event.data.workspacePath;
           if (typeof sessionId === 'string' && sessionId) {
@@ -325,6 +347,7 @@
       observedMobileChrome = [];
       mobileLayoutMutationObserver?.disconnect();
       document.documentElement.style.removeProperty('--pimote-mobile-surface-top');
+      navigator.serviceWorker?.removeEventListener('controllerchange', sendFocusState);
       navigator.serviceWorker?.removeEventListener('controllerchange', syncNotifications);
       window.removeEventListener('focus', syncNotifications);
       document.removeEventListener('visibilitychange', syncNotifications);
