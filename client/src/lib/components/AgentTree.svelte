@@ -208,7 +208,9 @@
           onclick={() => void openChat(node.path)}
         >
           <span class="line" {id}>
-            <span class="status {status.color}" title={status.title}><status.icon /><span class="sr-only">{status.title}</span></span>
+            <span class="status {status.color}" title={status.title}>
+              <status.icon class={node.state === 'running' ? 'motion-safe:animate-spin' : ''} /><span class="sr-only">{status.title}</span>
+            </span>
             <span class="name flex min-w-0" title={node.persona ? node.persona + ': ' + path : path}>
               {#if node.personaIcon}<span class="mr-1">{node.personaIcon}</span>{/if}
               {#if node.persona}
