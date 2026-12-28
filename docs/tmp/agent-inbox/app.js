@@ -5,21 +5,13 @@ const icon = (name, size = 17) =>
 const btn = (action, body, cls = '', label = '') =>
   `<button type="button" data-go="${action}" class="${cls}" ${label ? `aria-label="${esc(label)}" title="${esc(label)}"` : ''}>${body}</button>`;
 const ib = (action, ic, label) => btn(action, icon(ic, 18), 'ib', label);
-const portraits = [
-  ['#d2aaff', 'M2 7V3H4V4H5V5H9V4H10V3H12V7H13V11H11V12H3V11H1V7Z', 'M3 8H5V9H3ZM9 8H11V9H9Z'],
-  ['#ffb880', 'M6 1H8V3H7V4H11V5H12V7H13V10H12V11H10V12H4V11H2V10H1V7H2V5H3V4H6Z', 'M3 6H11V10H3Z'],
-  ['#78dbc5', 'M1 5H2V3H5V5H9V3H12V5H13V10H12V11H10V12H4V11H2V10H1Z', 'M2 5H5V7H2ZM9 5H12V7H9Z'],
-  ['#96bbff', 'M1 6H2V5H3V4H5V3H9V4H11V5H12V6H13V12H11V11H10V12H8V11H6V12H4V11H3V12H1Z', 'M3 7H5V9H3ZM9 7H11V9H9Z'],
-  ['#f7d477', 'M3 2H5V4H9V2H11V5H12V6H13V10H11V11H10V12H4V11H3V10H1V6H2V5H3Z', 'M2 7H6V9H2ZM8 7H12V9H8Z'],
-  ['#fa94b0', 'M2 2H4V3H5V5H9V3H10V2H12V6H13V10H11V11H9V12H5V11H3V10H1V6H2Z', 'M3 7H5V8H3ZM9 7H11V8H9Z'],
-];
 const people = {
-  iris: ['Iris', 'Product designer', 0, 'I work on interaction design and accessibility, especially on small screens.'],
-  manager: ['Manager', 'Coordination', 1, 'I find workspaces, start tasks and keep track of what’s open.'],
-  sage: ['Sage', 'Product lead', 2, 'I turn user feedback into product decisions and keep the roadmap current.'],
-  atlas: ['Atlas', 'Systems architect', 3, 'I look after service boundaries, reliability and data ownership.'],
-  pip: ['Pip', 'Release engineer', 4, 'I track builds, release notes and rollouts.'],
-  june: ['June', 'Researcher', 5, 'I collect feedback and test early ideas with users.'],
+  iris: ['Iris', 'Product designer', 'I work on interaction design and accessibility, especially on small screens.'],
+  manager: ['Manager', 'Coordination', 'I find workspaces, start tasks and keep track of what’s open.'],
+  sage: ['Sage', 'Product lead', 'I turn user feedback into product decisions and keep the roadmap current.'],
+  atlas: ['Atlas', 'Systems architect', 'I look after service boundaries, reliability and data ownership.'],
+  pip: ['Pip', 'Release engineer', 'I track builds, release notes and rollouts.'],
+  june: ['June', 'Researcher', 'I collect feedback and test early ideas with users.'],
 };
 const teams = { core: ['Pimote core', ['iris', 'sage', 'atlas']], release: ['Release crew', ['pip', 'atlas']] };
 const work = {
@@ -43,7 +35,7 @@ const logs = {
     ['me', 'Can you take a look at the call controls on mobile? The timer disappears when I open the keyboard.', '10:31', 'pimote'],
     ['iris', 'The timer lives in the header, which scrolls out of view. I’d keep it next to the mic instead.', '10:33'],
     ['me', 'Even when I’m typing?', '10:36'],
-    ['iris', 'Yes. Collapse the waveform first. The timer and hang-up button stay put, so you can end a call without closing the keyboard.', '10:38', null, 'mock'],
+    ['iris', 'Yes. Collapse the waveform first. The timer and hang-up button stay put, so you can end a call without closing the keyboard.', '10:38'],
   ],
   manager: [
     ['me', 'What’s left for the mobile release?', '10:16'],
@@ -76,59 +68,73 @@ const logs = {
   pi: [['code', 'Tool results now collapse after five lines.', 'Yesterday']],
 };
 const name = (id) => people[id]?.[0] || teams[id]?.[0] || work[id]?.[0] || 'Coding session';
-function avatar(id, size = 38) {
-  if (!people[id]) {
-    return `<span class="av other" style="--sz:${size}px">${icon(teams[id] ? 'users' : id === 'code' ? 'git-branch' : 'folder-closed', size * 0.52)}</span>`;
-  }
-  const [color, body, mask] = portraits[people[id][2]];
-  const y = id === 'sage' ? 5 : 7;
-  return `<span class="av" style="--c:${color};--sz:${size}px"><svg viewBox="-2 -2 18 18" shape-rendering="crispEdges"><path fill="currentColor" d="${body}"/><path fill="#1a1c2b" d="${mask}" opacity=".25"/><path fill="#1a1c2b" d="M4 ${y}h1v2H4zM9 ${y}h1v2H9zM6 9h2v1H6z"/><path fill="#fff" opacity=".65" d="M3 6h1V5H3zM4 5h1V4H4z"/></svg></span>`;
+function avatar(id) {
+  return icon(work[id] ? 'code-xml' : teams[id] ? 'users' : id === 'manager' ? 'sparkles' : 'agent', mobile ? 20 : 16);
 }
-let room = '';
-let mobile = innerWidth < 700,
+let room = '',
+  mobile = innerWidth < 700,
   zoom = false,
   current = 'iris',
-  agent = 'iris',
-  workspace = 'pimote',
   screen = mobile ? 'list' : 'chat',
-  detail = true,
+  collapsed = false,
+  section = 'agents',
   modal = '',
   query = '',
   target = '',
   subject = '',
   linkKey = '',
   selected = [],
-  context = '';
+  context = '',
+  filter = 'all',
+  infoId = '',
+  messageIndex = 0,
+  queueOpen = false;
 const drafts = {},
-  unread = new Set(['sage', 'pip']);
+  unread = new Set(['sage', 'pip']),
+  locked = new Set(),
+  parked = new Set(),
+  expanded = new Set(['pimote']),
+  queue = new Set(['iris', 'pimote', 'sage', 'pip', 'speech']);
 const isWork = () => !!work[current];
 const pair = (a, w) => links.find((l) => l[0] === a && l[1] === w);
-const rows = (ids) =>
-  ids
-    .map((id) => {
-      const last = logs[id].at(-1);
-      const caption = work[id] ? work[id][1] : teams[id] ? teams[id][1].map(name).join(', ') : last?.[1] || people[id][1];
-      return btn(
-        'open:' + id,
-        `${avatar(id, 40)}<span class="grow"><span class="row"><b>${esc(name(id))}</b>${unread.has(id) ? '<i class="dot"></i>' : ''}${work[id] || teams[id] ? '' : `<small>${last?.[2] || ''}</small>`}</span><span class="cut">${esc(caption)}</span></span>`,
-        'contact ' + (id === current && (!mobile || screen !== 'list') ? 'chosen ' : '') + (unread.has(id) ? 'unread' : ''),
-      );
-    })
-    .join('');
 const line = (title, action = '') => `<div class="line">${title}${action}</div>`;
+const summary = (id) => work[id]?.[1] || name(id);
+const navRow = (id, desc, depth = 0) =>
+  `<div class="entry ${id === current && (!mobile || screen === 'chat') ? 'chosen' : ''}" style="--depth:${depth}">${btn('open:' + id, avatar(id) + '<span class="grow"><b>' + esc(name(id)) + (unread.has(id) ? '<i class="dot"></i>' : '') + '</b><small class="cut">' + esc(desc) + '</small></span>', 'entry-main')}${ib('info:' + id, 'ellipsis', 'Manage ' + name(id))}</div>`;
+function tree(ids) {
+  return (
+    `<div class="filters">${btn('filter:all', 'All', filter === 'all' ? 'active' : '')}${btn('filter:tasks', 'Tasks <small>1</small>', filter === 'tasks' ? 'active' : '')}${btn('filter:cleanup', 'Cleanup <small>0</small>', filter === 'cleanup' ? 'active' : '')}<div class="push"></div>${ib('expand', 'chevrons-down-up', 'Toggle all')}${ib('more', 'ellipsis', 'More workspace actions')}</div>` +
+    (filter === 'cleanup'
+      ? '<p class="empty">No tasks ready for cleanup.</p>'
+      : `<div class="folder">${icon('chevron-down', 16)}${icon('folder', 16)}~/repos</div>` +
+        ids
+          .filter((id) => filter === 'all' || id === 'pimote')
+          .map((id) => {
+            const show = query || expanded.has(id);
+            return `<div class="entry repo">${btn('branch:' + id, icon(show ? 'chevron-down' : 'chevron-right', 16) + avatar(id) + '<span class="grow"><b>' + esc(name(id)) + '</b><small>' + (id === 'pimote' ? '<span class="tag">1 task</span> ' : '') + (queue.has(id) ? '1 open &nbsp; You' : '') + '</small></span>', 'entry-main')}${ib('info:' + id, 'ellipsis', 'Manage ' + name(id))}</div>${show ? btn('open:' + id, icon(id === 'pimote' ? 'git-branch' : 'message-square', 15) + esc(work[id][1]), 'session ' + (id === current ? 'chosen' : '')) : ''}`;
+          })
+          .join(''))
+  );
+}
+function toolbar() {
+  if (mobile) {
+    return `<div class="toolbar">${ib('settings', 'settings', 'Open Settings')}<b>Pimote</b><div class="push"></div>${btn('open:manager', icon('sparkles', 16) + 'Ask Manager', 'quiet')}${ib('create', 'plus', 'New')}</div>`;
+  }
+  return `<div class="toolbar">${ib('collapse', collapsed ? 'panel-left-open' : 'panel-left-close', collapsed ? 'Expand navigation' : 'Collapse navigation')}${btn('open:manager', '<img src="pimote.png" width="30" height="30" alt=""><span>Pimote</span>', 'brand', 'Ask Manager')}${ib('live', 'layout-grid', 'Live overview')}${ib('phone', 'phone', 'Call interpreter')}${ib('create', 'plus', 'New')}${ib('settings', 'settings', 'Open Settings')}</div>`;
+}
 function list() {
-  const w = isWork();
+  if (collapsed && !mobile) {
+    return '<nav class="rail">' + toolbar() + ib('agents', 'users', 'Agents') + '</nav>';
+  }
+  const w = section === 'work';
   const match = (id) => [name(id), people[id]?.[1], work[id]?.[1], ...(teams[id]?.[1] || []).map(name)].join(' ').toLowerCase().includes(query.toLowerCase());
   const agents = Object.keys(people).filter(match),
     groups = Object.keys(teams).filter(match);
   const result = w
-    ? rows(Object.keys(work).filter(match))
-    : (agents.length ? line('Agents', ib('new:agent', 'plus', 'New agent')) + rows(agents) : '') +
-      (groups.length ? line('Teams', ib('new:team', 'plus', 'New team')) + rows(groups) : '');
-  return `<nav><div class="brand"><img src="pimote.png" width="27" height="27" alt="">Pimote</div><div class="tabs">${btn('tab:agents', icon('messages-square') + 'Agents' + (w && unread.size ? '<i class="dot"></i>' : ''), w ? '' : 'active')}${btn('tab:work', icon('folder-closed') + 'Workspaces', w ? 'active' : '')}</div><label class="search">${icon('search')}<input id="filter" placeholder="${w ? 'Find a workspace' : 'Find an agent or team'}" value="${esc(query)}">${query ? ib('clear', 'x', 'Clear search') : ''}</label><div class="scroll">${result || '<p class="muted">No matches</p>'}</div></nav>`;
-}
-function mock() {
-  return `<div class="spec">${['On a call', 'Typing'].map((v, i) => `<div><small>${v}</small><div class="callbar">${i ? '<span class="cursor">Reply…</span>' : ''}${icon('mic', 16)}<strong>02:41</strong>${i ? '' : `<div class="wave">${Array.from({ length: 38 }, (_, j) => `<i style="height:${3 + Math.round(16 * Math.cos(j / 6) ** 2 * Math.sin(j * 8) ** 2)}px"></i>`).join('')}</div>`}<span class="end">${icon('phone', 15)}</span></div></div>`).join('')}</div>`;
+    ? tree(Object.keys(work).filter(match))
+    : (agents.length ? line('Agents', ib('new:agent', 'plus', 'New agent')) + agents.map((id) => navRow(id, people[id][1])).join('') : '') +
+      (groups.length ? line('Teams', ib('new:team', 'plus', 'New team')) + groups.map((id) => navRow(id, teams[id][1].map(name).join(', '))).join('') : '');
+  return `<nav>${toolbar()}<div class="tabs">${btn('tab:work', icon('folder', 16) + 'Workspaces', w ? 'active' : '')}${btn('tab:agents', icon('users', 16) + 'Agents' + (w && unread.size ? '<i class="dot"></i>' : ''), w ? '' : 'active')}</div><label class="search">${icon('search', 16)}<input id="filter" aria-label="Search ${w ? 'workspaces' : 'agents'}" placeholder="${w ? 'Search workspaces…' : 'Search agents and teams…'}" value="${esc(query)}">${query ? ib('clear', 'x', 'Clear search') : '<kbd>/</kbd>'}</label><div class="scroll">${result || '<p class="empty">No matches</p>'}</div>${mobile ? bar() : ''}</nav>`;
 }
 function source(id, kind) {
   return btn(
@@ -139,40 +145,93 @@ function source(id, kind) {
     'source',
   );
 }
-function msg([from, body, time, ref, kind]) {
-  const me = from === 'me';
-  const author = esc(name(from));
-  return `<article class="${me ? 'mine' : ''}">${me ? '' : avatar(from, 32)}<div class="bubble">${me ? '' : `<div class="by">${from === ref ? btn('open:' + ref, author + icon('arrow-up-right', 13), 'author') : author}<small>${time}</small></div>`}${ref && ref !== from ? source(ref, kind) : ''}<div class="text">${esc(body)}</div>${kind === 'mock' ? mock() : ''}${me ? `<small>${time}</small>` : ''}</div></article>`;
+function msg([from, body, time, ref, kind], i) {
+  const me = from === 'me',
+    showAuthor = !me && from !== 'code' && from !== current;
+  const by = showAuthor ? btn('open:' + from, avatar(from) + esc(name(from)) + icon('arrow-up-right', 13), 'source') : '';
+  const link = ref && ref !== from ? source(ref, kind) : '';
+  return `<article class="${me ? 'mine' : ''}">${me ? btn('message:' + i, icon('agent', 16), 'user', 'Message actions') : by}<div class="bubble">${link}<div class="text">${esc(body)}</div></div>${me ? '' : ib('message:' + i, 'ellipsis', 'Assistant message actions')}</article>`;
+}
+function bar() {
+  const next = [...queue].find((id) => id !== current && !parked.has(id));
+  return `<div class="rotation">${btn('live', icon('loader-circle') + '0', 'working', 'Live overview')}${btn('queue', next ? '<small>Next · 2m · Waiting</small><b class="cut">' + esc(summary(next)) + '</b>' : 'New…', 'peek', 'Work queue')}${btn('queue', icon('circle-check') + '0', 'done', 'Done sessions')}</div>`;
+}
+function queueRows() {
+  return [...queue]
+    .map((id) =>
+      btn(
+        'open:' + id,
+        avatar(id) +
+          '<span class="grow"><b>' +
+          esc(summary(id)) +
+          '</b><small>' +
+          (parked.has(id) ? 'Parked' : id === current ? 'Current' : 'Waiting') +
+          '</small></span>' +
+          icon('chevron-right', 15),
+        'relation',
+      ),
+    )
+    .join('');
 }
 function chat() {
   const w = isWork(),
-    team = teams[current];
-  const title = w ? work[current][1] : name(current);
-  const subtitle = w ? name(current) + ' / main' : team ? team[1].length + ' members' : people[current][1];
-  const sendTo = target ? name(target) : w ? 'coding session' : name(current);
-  return `<main><header>${mobile ? ib('list', 'chevron-left', 'Back') : ''}${btn('info', avatar(current, 36) + `<span class="grow"><b>${esc(title)}</b><small class="cut">${esc(subtitle)}</small></span>`, 'identity')}<div class="push"></div>${w ? '' : btn('shared', icon('users', 15) + 'Shared', 'quiet')}${ib('info', detail && !mobile ? 'panel-right-close' : 'panel-right', 'Details')}</header>
-    <section id="history"><div class="column"><div class="day">${logs[current][0]?.[2] === 'Yesterday' ? 'Yesterday' : 'Today'}</div>${logs[current].map(msg).join('') || `<div class="empty">${avatar(current, 76)}<b>${esc(name(current))}</b></div>`}</div></section>
-    <footer><div class="column"><form id="compose">${target ? `<div class="context">${avatar(target, 24)}<b>@${esc(name(target))}</b> ${ib('untarget', 'x', 'Remove recipient')}</div>` : ''}${context ? `<div class="context">${icon('folder-closed')}${esc(name(context))}${ib('uncontext', 'x', 'Remove workspace')}</div>` : ''}<textarea rows="2" name="draft" aria-label="Message" placeholder="Message ${esc(sendTo)}…">${esc(drafts[current] || '')}</textarea><div class="row">${w || team ? btn('call', icon('at-sign', 16) + (team ? 'Mention' : 'Call in an agent'), 'quiet') : btn('attach', icon('plus', 16) + 'Workspace', 'quiet')}${target ? `<small class="scope">${w ? 'Shared with ' + esc(name(target)) : 'Only ' + esc(name(target)) + ' replies'}</small>` : ''}<div class="push"></div><button class="send" title="Send" aria-label="Send">${icon('arrow-up', 20)}</button></div></form></div></footer></main>`;
+    team = teams[current],
+    title = esc(summary(current)),
+    label = w ? name(current) : team ? 'Teams' : 'Agents';
+  const lock = ib('lock', locked.has(current) ? 'lock' : 'lock-open', locked.has(current) ? 'Unlock session' : 'Lock session');
+  const head = mobile
+    ? ib('list', 'arrow-left', 'Back to navigation') +
+      btn(
+        'info',
+        '<b class="cut">' + title + '</b><small>' + avatar(current) + esc(w ? label : team ? team[1].length + ' members' : people[current][1]) + '</small>',
+        'mobile-name',
+      ) +
+      '<div class="push"></div><span class="usage">10% &nbsp; 0.08¢</span>'
+    : btn('tab:' + (w ? 'work' : 'agents'), esc(label), 'crumb') +
+      '<span class="slash">/</span>' +
+      btn('info', title, 'title') +
+      '<div class="locks">' +
+      lock +
+      ib('park', 'clock-3', parked.has(current) ? 'Unpark' : 'Park') +
+      ib('parkmenu', 'chevron-down', 'Parking options') +
+      '</div><div class="push"></div><strong class="cost">0.08¢</strong>';
+  const recipient = target ? name(target) : w ? 'the agent' : name(current);
+  const action = w || team ? 'call' : 'attach',
+    actionName = w ? 'Call in an agent' : team ? 'Mention a member' : 'Mention a workspace';
+  const recipientChip =
+    target || context
+      ? `<div class="context">${avatar(target || context)}${target ? '@' : ''}${esc(name(target || context))}${ib(target ? 'untarget' : 'uncontext', 'x', 'Remove')}</div>`
+      : '';
+  const compose = `<form id="compose">${recipientChip}<textarea name="draft" aria-label="Message" rows="2" placeholder="Message ${esc(recipient)}…">${esc(drafts[current] || '')}</textarea><div class="tools">${mobile ? '' : ib('plus', 'plus', 'Add')}${ib(action, 'at-sign', actionName)}${mobile ? '' : btn('model', 'GPT-5.5 ' + icon('chevron-down', 14), 'model') + btn('effort', 'High ' + icon('chevron-down', 14), 'model') + '<div class="push"></div><i class="ring"></i>' + ib('phone', 'mic', 'Voice input')}<div class="send"><button title="Send" aria-label="Send" ${drafts[current]?.trim() ? '' : 'disabled'}>${mobile ? icon('send', 19) : 'Send'}</button>${mobile ? '' : ib('delivery', 'chevron-down', 'Message delivery options')}</div></div></form>`;
+  return `<main><header>${head}${w ? btn('info', icon('git-branch', 15) + (mobile ? '' : 'main') + '<span class="count">0</span>', 'quiet') : btn('shared', icon('users', 15) + (mobile ? '' : 'Shared'), 'quiet', 'Shared conversation')}${ib('info', 'ellipsis', 'Session actions')}</header>
+ <section id="history"><div class="column">${logs[current].map(msg).join('') || '<p class="empty">' + title + '</p>'}<small class="when">${logs[current].at(-1)?.[2] || ''}</small></div></section>
+ <footer>${mobile ? '<div class="float">' + lock + '</div>' + bar() + '<div class="mobile-input">' + btn('plus', '/', 'commands') + compose + '</div>' : '<div class="column">' + (queueOpen ? '<div class="queue">' + line('Work queue', ib('queue', 'minus', 'Minimize work queue')) + queueRows() + '</div>' : btn('queue', icon('list-todo', 16) + 'Work queue', 'quiet queue-trigger')) + compose + '</div>'}</footer></main>`;
 }
 function relation(id, sub, action, watched = false) {
   return btn(
     action,
-    `${avatar(id, 30)}<span class="grow"><b>${esc(name(id))}</b>${sub ? `<small class="cut">${esc(sub)}</small>` : ''}</span>${watched ? icon('radio', 16) : ''}${icon('chevron-right', 15)}`,
+    `${avatar(id)}<span class="grow"><b>${esc(name(id))}</b>${sub ? `<small class="cut">${esc(sub)}</small>` : ''}</span>${watched ? icon('radio', 16) : ''}${icon('chevron-right', 15)}`,
     'relation',
   );
 }
 function profile() {
-  const w = isWork(),
-    team = teams[current];
-  const connections = links.filter((l) => l[w ? 1 : 0] === current);
-  const groups = Object.keys(teams).filter((k) => teams[k][1].includes(current));
-  return `<aside>${mobile ? `<header>${ib('back', 'chevron-left', 'Back')}Details</header>` : ''}<div class="scroll">
-  <div class="portrait">${avatar(current, 76)}<h2>${esc(name(current))}</h2>${people[current] ? `<p>${esc(people[current][3])}</p>` : w ? '<small>Workspace</small>' : `<small>${team[1].length} members</small>`}</div>
-  ${team ? line('Members', ib('edit', 'pencil', 'Edit members')) + team[1].map((id) => relation(id, people[id][1], 'open:' + id)).join('') : ''}
-  ${line(w ? 'Linked agents & teams' : 'Linked workspaces', ib('link', 'plus', w ? 'Link an agent or team' : 'Link workspace'))}
-  ${connections.map(([a, b, role, watch]) => relation(w ? a : b, role, 'relation:' + a + ':' + b, !!watch)).join('') || btn('link', icon('plus') + 'Add a link', 'quiet')}
-  ${!w && !team ? line('Teams', ib('join', 'plus', 'Join a team')) + (groups.map((id) => relation(id, teams[id][1].length + ' members', 'open:' + id)).join('') || btn('join', icon('plus') + 'Join a team', 'quiet')) : ''}
-  </div></aside>`;
+  const id = infoId,
+    w = work[id],
+    team = teams[id],
+    groups = Object.keys(teams).filter((k) => teams[k][1].includes(id));
+  const connections = links.filter((l) => l[w ? 1 : 0] === id);
+  return sheet(
+    name(id),
+    `
+ ${people[id] ? '<p>' + esc(people[id][2]) + '</p>' : ''}
+ ${id !== current || screen === 'list' ? relation(id, w ? w[1] : 'Open conversation', 'open:' + id) : ''}
+ ${w && id === current ? btn('call', icon('at-sign') + 'Call in an agent', 'relation') : ''}
+ ${team ? line('Members', ib('edit', 'pencil', 'Edit members')) + team[1].map((k) => relation(k, people[k][1], 'open:' + k)).join('') : ''}
+ ${line(w ? 'Linked agents & teams' : 'Linked workspaces', ib('link', 'plus', w ? 'Link an agent or team' : 'Link workspace'))}
+ ${connections.map(([a, b, role, watch]) => relation(w ? a : b, role, 'relation:' + a + ':' + b, !!watch)).join('') || btn('link', icon('plus') + 'Add a link', 'quiet')}
+ ${!w && !team ? line('Teams', ib('join', 'plus', 'Join a team')) + groups.map((k) => relation(k, teams[k][1].length + ' members', 'open:' + k)).join('') : ''}
+ ${id === current ? line('Session') + btn('park', icon('clock-3') + (parked.has(id) ? 'Unpark' : 'Park'), 'relation') + btn('dismiss', icon('x') + 'Close session', 'relation') : ''}`,
+  );
 }
 function sheet(title, body, submit = '') {
   return `<div id="shade"><form id="sheet"><header><b>${esc(title)}</b>${ib('close', 'x', 'Close')}</header><section>${body}</section>${submit ? `<div class="endrow"><button class="primary">${submit}</button></div>` : ''}</form></div>`;
@@ -182,7 +241,7 @@ function picker(ids, action, desc = (id) => people[id]?.[1] || teams[id]?.[1].ma
     .map((id) =>
       btn(
         action + ':' + id,
-        `${avatar(id, 34)}<span class="grow"><b>${esc(name(id))}</b><small class="cut">${esc(desc(id) || '')}</small></span>${many ? `<span class="tick ${selected.includes(id) ? 'on' : ''}">${selected.includes(id) ? icon('check', 15) : ''}</span>` : icon('chevron-right')}`,
+        `${avatar(id)}<span class="grow"><b>${esc(name(id))}</b><small class="cut">${esc(desc(id) || '')}</small></span>${many ? `<span class="tick ${selected.includes(id) ? 'on' : ''}">${selected.includes(id) ? icon('check', 15) : ''}</span>` : icon('chevron-right')}`,
         'relation',
       ),
     )
@@ -191,8 +250,68 @@ function picker(ids, action, desc = (id) => people[id]?.[1] || teams[id]?.[1].ma
 const field = (label, key, value = '', placeholder = '') =>
   `<label>${label}<input name="${key}" required pattern=".*\\S.*" maxlength="55" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`;
 const agentIds = () => Object.keys(people);
+const choices = (title, items) => sheet(title, items.map(([k, label, ic]) => btn(k, icon(ic, 16) + label, 'relation')).join(''));
 function dialog() {
   const team = teams[current];
+  if (modal === 'info') {
+    return profile();
+  }
+  if (modal === 'queue') {
+    return sheet('Work queue', queueRows() || '<p>No open sessions</p>');
+  }
+  if (modal === 'create' || modal === 'launcher') {
+    return sheet(
+      modal === 'create' ? 'New' : 'Open',
+      btn('new:agent', avatar('iris') + 'New agent', 'relation') +
+        btn('new:team', avatar('core') + 'New team', 'relation') +
+        line('Workspaces') +
+        picker(Object.keys(work), 'open', summary) +
+        line('Agents & teams') +
+        picker([...agentIds(), ...Object.keys(teams)], 'open'),
+    );
+  }
+  if (modal === 'plus') {
+    return choices('Message', [
+      [team || isWork() ? 'call' : 'attach', isWork() ? 'Call in an agent' : team ? 'Mention a member' : 'Mention a workspace', 'at-sign'],
+      ['info', 'Session actions', 'ellipsis'],
+    ]);
+  }
+  if (modal === 'parkmenu') {
+    return choices('Park', [
+      ['park', 'For 1 hour', 'clock-3'],
+      ['park', 'Until I unpark', 'pause'],
+    ]);
+  }
+  if (modal === 'message') {
+    return choices('Message', [
+      ['quote', 'Add to reply', 'corner-down-right'],
+      [isWork() ? 'call' : 'attach', isWork() ? 'Call in an agent' : 'Mention a workspace', 'at-sign'],
+    ]);
+  }
+  if (modal === 'more') {
+    return choices('Workspaces', [
+      ['expand', 'Toggle all', 'chevrons-down-up'],
+      ['tab:agents', 'Agents', 'users'],
+    ]);
+  }
+  if (modal === 'live') {
+    return sheet('Live overview', '<p>No sessions are working.</p>' + queueRows());
+  }
+  if (modal === 'settings') {
+    return choices('Settings', [
+      ['tab:agents', 'Agents', 'users'],
+      ['tab:work', 'Workspaces', 'folder'],
+    ]);
+  }
+  if (modal === 'phone') {
+    return sheet('Voice', '<p>Voice is unavailable.</p>');
+  }
+  if (modal === 'model' || modal === 'effort' || modal === 'delivery') {
+    return sheet(
+      modal === 'model' ? 'Model' : modal === 'effort' ? 'Thinking level' : 'Message delivery',
+      btn('close', icon('check') + (modal === 'model' ? 'GPT-5.5' : modal === 'effort' ? 'High' : 'Steer'), 'relation'),
+    );
+  }
   if (modal === 'shared') {
     return sheet(
       'Shared conversation',
@@ -230,19 +349,22 @@ function dialog() {
     );
   }
   if (modal === 'attach' || modal === 'link') {
-    const ids = (isWork() ? [...agentIds(), ...Object.keys(teams)] : Object.keys(work)).filter((id) => modal === 'attach' || !(isWork() ? pair(id, current) : pair(current, id)));
+    const linkingWork = modal === 'link' && work[infoId];
+    const ids = (linkingWork ? [...agentIds(), ...Object.keys(teams)] : Object.keys(work)).filter(
+      (id) => modal === 'attach' || !(linkingWork ? pair(id, infoId) : pair(infoId, id)),
+    );
     return sheet(
-      modal === 'attach' ? 'Mention a workspace' : isWork() ? 'Link an agent or team' : 'Link a workspace',
+      modal === 'attach' ? 'Mention a workspace' : linkingWork ? 'Link an agent or team' : 'Link a workspace',
       picker(ids, modal === 'attach' ? 'context' : 'makeLink', (id) => (work[id] ? work[id][1] : people[id]?.[1] || 'Team')) || '<p>All linked.</p>',
     );
   }
   if (modal === 'relation') {
     const [a, w] = linkKey.split(':'),
       l = pair(a, w);
-    const other = isWork() ? a : w;
+    const other = work[infoId] ? a : w;
     return sheet(
       name(a) + ' · ' + name(w),
-      `${relation(other, isWork() ? people[a]?.[1] || 'Team' : work[w][1], 'open:' + other)}${field('Role in ' + name(w), 'role', l?.[2] || '', 'e.g. Accessibility reviews')}${teams[a] ? '' : `<label>Watch<select name="watch">${['', 'CI fails on main', 'A pull request opens', 'A release is tagged'].map((v) => `<option value="${v}" ${v === l?.[3] ? 'selected' : ''}>${v || 'Off'}</option>`).join('')}</select></label><p id="rule"></p>`}${l ? btn('unlink', 'Remove link', 'quiet danger') : ''}`,
+      `${relation(other, work[infoId] ? people[a]?.[1] || 'Team' : work[w][1], 'open:' + other)}${field('Role in ' + name(w), 'role', l?.[2] || '', 'e.g. Accessibility reviews')}${teams[a] ? '' : `<label>Watch<select name="watch">${['', 'CI fails on main', 'A pull request opens', 'A release is tagged'].map((v) => `<option value="${v}" ${v === l?.[3] ? 'selected' : ''}>${v || 'Off'}</option>`).join('')}</select></label><p id="rule"></p>`}${l ? btn('unlink', 'Remove link', 'quiet danger') : ''}`,
       l ? 'Save' : 'Link',
     );
   }
@@ -258,12 +380,12 @@ function dialog() {
   if (modal === 'team' || modal === 'edit') {
     return sheet(
       modal === 'edit' ? 'Edit team' : 'New team',
-      field('Team name', 'name', modal === 'edit' ? name(current) : '', 'e.g. Mobile') + line('Members') + picker(agentIds(), 'toggle', undefined, true),
+      field('Team name', 'name', modal === 'edit' ? name(infoId) : '', 'e.g. Mobile') + line('Members') + picker(agentIds(), 'toggle', undefined, true),
       modal === 'edit' ? 'Save' : 'Create team',
     );
   }
   if (modal === 'join') {
-    return sheet('Teams for ' + name(current), picker(Object.keys(teams), 'toggle', undefined, true), 'Save');
+    return sheet('Teams for ' + name(infoId), picker(Object.keys(teams), 'toggle', undefined, true), 'Save');
   }
   return '';
 }
@@ -291,15 +413,20 @@ function rule() {
       : 'Suggests this agent when you call someone in. No automatic messages.';
   }
 }
+let visibleConversation;
 function draw() {
+  const history = $('#history');
+  const key = current + ':' + logs[current].length;
+  const position = key === visibleConversation ? history?.scrollTop : undefined;
+  const navScroll = $('nav .scroll')?.scrollTop;
+  visibleConversation = key;
   $('#app').className = mobile ? 'mobile' : '';
-  $('#app').innerHTML =
-    (!mobile || screen === 'list' ? list() : '') +
-    (!mobile || screen === 'chat' ? chat() : '') +
-    ((!mobile && detail) || (mobile && screen === 'info') ? profile() : '') +
-    dialog();
+  $('#app').innerHTML = (!mobile || screen === 'list' ? list() : '') + (!mobile || screen === 'chat' ? chat() : '') + dialog();
   if ($('#history')) {
-    $('#history').scrollTop = $('#history').scrollHeight;
+    $('#history').scrollTop = position ?? $('#history').scrollHeight;
+  }
+  if (navScroll && $('nav .scroll')) {
+    $('nav .scroll').scrollTop = navScroll;
   }
   rule();
   if (modal) {
@@ -311,10 +438,10 @@ function draw() {
 }
 function open(id) {
   current = id;
+  section = work[id] ? 'work' : 'agents';
+  queue.add(id);
   if (work[id]) {
-    workspace = id;
-  } else {
-    agent = id;
+    expanded.add(id);
   }
   unread.delete(id);
   query = modal = context = target = '';
@@ -359,18 +486,74 @@ document.addEventListener('click', (e) => {
   if (go === 'open') {
     open(id);
   }
-  if (go === 'tab') {
-    open(id === 'work' ? workspace : agent);
+  if (go === 'tab' || go === 'agents') {
+    section = id || 'agents';
+    collapsed = false;
+    query = modal = '';
     if (mobile) {
       screen = 'list';
     }
   }
   if (go === 'info') {
-    if (mobile) {
-      screen = 'info';
+    infoId = id || current;
+    modal = 'info';
+  }
+  if (go === 'branch') {
+    if (expanded.has(id)) {
+      expanded.delete(id);
     } else {
-      detail = !detail;
+      expanded.add(id);
     }
+  }
+  if (go === 'filter') {
+    filter = id;
+  }
+  if (go === 'collapse') {
+    collapsed = !collapsed;
+  }
+  if (go === 'expand') {
+    modal = '';
+    if (expanded.size) {
+      expanded.clear();
+    } else {
+      for (const key of Object.keys(work)) {
+        expanded.add(key);
+      }
+    }
+  }
+  if (go === 'queue') {
+    if (mobile) {
+      modal = 'queue';
+    } else {
+      queueOpen = !queueOpen;
+    }
+  }
+  if (go === 'dismiss') {
+    queue.delete(current);
+    const next = [...queue][0];
+    open(next || 'manager');
+    if (mobile) {
+      screen = 'list';
+    }
+  }
+  if (go === 'lock' || go === 'park') {
+    const collection = go === 'lock' ? locked : parked;
+    if (collection.has(current)) {
+      collection.delete(current);
+    } else {
+      collection.add(current);
+    }
+    modal = '';
+  }
+  if (go === 'message') {
+    messageIndex = Number(id);
+  }
+  if (go === 'quote') {
+    drafts[current] = '> ' + logs[current][messageIndex][1] + '\n\n' + (drafts[current] || '');
+    modal = '';
+  }
+  if (['create', 'plus', 'parkmenu', 'message', 'more', 'live', 'settings', 'phone', 'model', 'effort', 'delivery'].includes(go)) {
+    modal = go;
   }
   if (go === 'list') {
     screen = 'list';
@@ -393,11 +576,11 @@ document.addEventListener('click', (e) => {
   }
   if (go === 'edit') {
     modal = go;
-    selected = [...teams[current][1]];
+    selected = [...teams[infoId][1]];
   }
   if (go === 'join') {
     modal = go;
-    selected = Object.keys(teams).filter((k) => teams[k][1].includes(current));
+    selected = Object.keys(teams).filter((k) => teams[k][1].includes(infoId));
   }
   if (go === 'toggle') {
     selected = selected.includes(id) ? selected.filter((i) => i !== id) : [...selected, id];
@@ -407,7 +590,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (go === 'makeLink' || go === 'relation') {
-    linkKey = w ? `${id}:${w}` : isWork() ? `${id}:${current}` : `${current}:${id}`;
+    linkKey = w ? `${id}:${w}` : work[infoId] ? `${id}:${infoId}` : `${infoId}:${id}`;
     modal = 'relation';
   }
   if (go === 'unlink') {
@@ -464,6 +647,7 @@ document.addEventListener('input', (e) => {
   }
   if (el.name === 'draft') {
     drafts[current] = el.value;
+    $('.send button').disabled = !el.value.trim();
     if ((isWork() || teams[current]) && el.value === '@') {
       drafts[current] = '';
       room = '';
@@ -473,7 +657,40 @@ document.addEventListener('input', (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
+  if (!modal && e.key === '/' && (e.ctrlKey || e.metaKey || !e.target.matches('textarea,input'))) {
+    e.preventDefault();
+    query = '';
+    collapsed = false;
+    if (mobile) {
+      screen = 'list';
+    }
+    draw();
+    $('#filter').focus();
+    return;
+  }
+  if (!modal && (e.ctrlKey || e.metaKey) && e.key === 'k') {
+    e.preventDefault();
+    modal = 'launcher';
+    draw();
+    return;
+  }
+  if (!modal && ['ArrowUp', 'ArrowDown'].includes(e.key) && e.target.closest('nav')) {
+    const rows = [...document.querySelectorAll('nav .entry-main,nav .session')];
+    if (rows.length) {
+      e.preventDefault();
+      const i = rows.indexOf(e.target);
+      rows[(i + (e.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length].focus();
+    }
+    return;
+  }
+  if (e.target.id === 'filter' && e.key === 'Enter') {
+    document.querySelector('.entry-main')?.click();
+    return;
+  }
   if (e.key === 'Escape') {
+    if (!modal) {
+      query = '';
+    }
     modal = '';
     draw();
   }
@@ -508,19 +725,19 @@ document.addEventListener('submit', (e) => {
   }
   if (modal === 'join') {
     for (const [k, t] of Object.entries(teams)) {
-      t[1] = t[1].filter((v) => v !== current);
+      t[1] = t[1].filter((v) => v !== infoId);
       if (selected.includes(k)) {
-        t[1].push(current);
+        t[1].push(infoId);
       }
     }
   }
   if (modal === 'edit') {
-    teams[current] = [f.name, selected];
+    teams[infoId] = [f.name, selected];
   }
   if (modal === 'agent' || modal === 'team') {
     const id = 'new' + Object.keys(logs).length;
     if (modal === 'agent') {
-      people[id] = [f.name, f.role, agentIds().length % portraits.length, f.bio];
+      people[id] = [f.name, f.role, f.bio];
     } else {
       teams[id] = [f.name, selected];
     }
