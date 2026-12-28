@@ -89,7 +89,10 @@ internal class WatchSync(
     private val ready = MutableStateFlow(prefs.getString("ready", null))
     private data class Snapshot(val connection: WatchSelection, val revision: Long, val alerts: Boolean, val previews: String)
     private val refresh = MutableStateFlow(0L)
-    private val report = MutableStateFlow<String?>(null)
+    data class Report(private val serverId: String, private val message: String) {
+        fun forServer(id: String) = message.takeIf { serverId == id }
+    }
+    private val report = MutableStateFlow<Report?>(null)
     val status = report.asStateFlow()
     @Volatile private var selected: WatchSelection? = null
 
@@ -124,7 +127,7 @@ internal class WatchSync(
                 }
                 try {
                     if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) != ConnectionResult.SUCCESS) {
-                        report.value = "Watch sync requires Google Play services"
+                        report.value = Report(selection.id, "Watch sync requires Google Play services")
                         return@collect
                     }
                     val sent = Wearable.getDataClient(context).putDataItem(data.asPutDataRequest().setUrgent())
@@ -132,7 +135,7 @@ internal class WatchSync(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    report.value = "Watch sync unavailable"
+                    report.value = Report(selection.id, "Watch sync unavailable")
                 }
             }
         }
@@ -152,12 +155,13 @@ internal class WatchSync(
             prefs.edit().putString("ready", id).apply()
             ready.value = id
         }
-        report.value = when (status) {
+        val message = when (status) {
             "ready" -> "Watch connected"
             "sign-in" -> "Check sign-in on this phone"
-            "received" -> report.value?.takeUnless { it == "Watch sync unavailable" } ?: "Watch synced"
+            "received" -> report.value?.forServer(selection.id)?.takeUnless { it == "Watch sync unavailable" } ?: "Watch synced"
             else -> return
         }
+        report.value = Report(selection.id, message)
     }
 }
 

@@ -30,8 +30,12 @@ internal data class CallPresentation(
     val displayName: String,
     val fromCar: Boolean,
     val handsFree: Boolean,
+    val interpreter: Boolean,
+    val fromWeb: Boolean,
     val id: String = UUID.randomUUID().toString(),
-)
+) {
+    val showScreenOnStart get() = !fromCar && !fromWeb
+}
 
 internal class CallDialer(
     private val scope: CoroutineScope,
@@ -55,6 +59,7 @@ internal class CallDialer(
         account: CallAccount,
         dialUri: String,
         fromCar: Boolean = false,
+        fromWeb: Boolean = false,
         allowTakeover: Boolean = false,
         isReady: () -> Boolean = { true },
     ): Boolean {
@@ -66,7 +71,7 @@ internal class CallDialer(
         }
         val snapshot = account.directory.value
         if (snapshot.voiceSupported != true) return false
-        return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false,
+        return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
             allowTakeover = allowTakeover && !fromCar && target is SessionTarget.ExistingSession, canStart = isReady)
     }
 
@@ -93,6 +98,7 @@ internal class CallDialer(
         name: String,
         fromCar: Boolean,
         handsFree: Boolean,
+        fromWeb: Boolean = false,
         allowTakeover: Boolean = false,
         canStart: () -> Boolean,
     ): Boolean {
@@ -124,7 +130,10 @@ internal class CallDialer(
         return connection.dispatch(target, startForeground) {
             if (!canStart()) return@dispatch null
             val inCar = fromCar || projected()
-            CallPresentation(account.serverId, account.directory, name, inCar, inCar || handsFree)
+            CallPresentation(
+                account.serverId, account.directory, name, fromCar = inCar, handsFree = inCar || handsFree,
+                interpreter = target == SessionTarget.VoiceInterpreter, fromWeb = fromWeb,
+            )
         }
     }
 }

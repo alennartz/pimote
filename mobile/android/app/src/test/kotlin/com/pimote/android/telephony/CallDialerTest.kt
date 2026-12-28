@@ -7,6 +7,7 @@ import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallEndpointCompat
 import com.pimote.android.call.AudioRoute
 import com.pimote.android.call.CallControllerImpl
+import com.pimote.android.call.CallSignals
 import com.pimote.android.call.CallState
 import com.pimote.android.call.FakeSpeechmuxPeer
 import com.pimote.android.call.FakeWsClient
@@ -41,7 +42,7 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallDialerTest {
-    private class Controls(scope: CoroutineScope) : CallControlScope, CoroutineScope by scope {
+    internal class Controls(scope: CoroutineScope) : CallControlScope, CoroutineScope by scope {
         val finished = CompletableDeferred<Unit>()
         var activations = 0
         var disconnects = 0
@@ -74,12 +75,13 @@ class CallDialerTest {
         override fun getCallId(): ParcelUuid = error("Not used")
     }
 
-    private class Calls(scope: CoroutineScope) : TelecomFacade {
+    internal class Calls(scope: CoroutineScope) : TelecomFacade {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val opened = mutableListOf<String>()
         val driveHistory = mutableListOf<String>()
-        val controller = CallControllerImpl(ws, { peer }, scope,
+        val signals = CallSignals()
+        val controller = CallControllerImpl(ws, { peer }, scope, signals = signals, serverId = "one",
             onSessionOpened = { id, _, _ -> opened += id }, onDriveActive = { driveHistory += it })
         val ready = CompletableDeferred<Unit>()
         val directory = MutableStateFlow(CallDirectory(
@@ -93,7 +95,8 @@ class CallDialerTest {
         lateinit var controls: Controls
         lateinit var connection: PimoteConnection
         val account = CallAccount("one", directory) { PinnedController(controller) {} }
-        val dialer = CallDialer(scope, this, { projected }) {}
+        var foregroundStarts = 0
+        val dialer = CallDialer(scope, this, { projected }) { foregroundStarts++ }
 
         override suspend fun addCall(dialUri: String, displayName: String, connection: PimoteConnection) {
             names += displayName
@@ -317,6 +320,7 @@ class CallDialerTest {
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.fromCar)
+        assertTrue(calls.dialer.currentCall!!.showScreenOnStart)
         assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         assertTrue(calls.ws.sent.none { it is CallBindCommand })
         calls.controller.endCurrentCall()

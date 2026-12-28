@@ -3,6 +3,7 @@ package com.pimote.android.call
 import android.os.Build
 import com.pimote.android.net.WsClient
 import com.pimote.android.net.WsState
+import com.pimote.android.protocol.CallAbortCommand
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindErrorCodes
 import com.pimote.android.protocol.CallBindResponseData
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.serializer
 
 sealed interface SessionTarget {
     data object VoiceInterpreter : SessionTarget {
@@ -48,7 +50,9 @@ sealed interface CallState {
     data class Dialing(val target: SessionTarget) : CallState
     data class Binding(val sessionId: String) : CallState
     data class Negotiating(val sessionId: String) : CallState
-    data class Active(val sessionId: String) : CallState
+    data class Active(val sessionId: String) : CallState {
+        val startedAt = System.currentTimeMillis()
+    }
     data class Ended(val sessionId: String?, val reason: CallEndReason, val serverId: String? = null) : CallState
 }
 
@@ -73,6 +77,7 @@ interface CallController {
 
     fun startOutgoing(target: SessionTarget, connection: CallConnection, fromCar: Boolean = false)
     fun endCurrentCall()
+    fun abortInterpreter()
     fun onAppShutdown()
     fun setMicMuted(muted: Boolean)
     fun setHeld(held: Boolean)
@@ -84,6 +89,7 @@ interface CallController {
 /** Shared across admissions; only the current Telecom controller can publish changes. */
 class CallSignals {
     internal val phase = MutableStateFlow<CallState>(CallState.Idle)
+    internal val abortFailed = MutableStateFlow(false)
     internal val muted = MutableStateFlow(false)
     internal val held = MutableStateFlow(false)
     internal val route = MutableStateFlow<AudioRouteSnapshot?>(null)
@@ -148,6 +154,7 @@ class CallControllerImpl(
             }
         }
         current = call
+        signals.abortFailed.value = false
         _isMicMuted.value = false
         _isHeld.value = false
         _audioRoute.value = null
@@ -290,6 +297,26 @@ class CallControllerImpl(
     @Synchronized
     override fun endCurrentCall() {
         current?.let { finish(it, CallEndReason.USER_HANGUP) }
+    }
+
+    @Synchronized
+    override fun abortInterpreter() {
+        val call = current ?: return
+        if (call.target != SessionTarget.VoiceInterpreter) return
+        val binding = call.binding ?: return
+        signals.abortFailed.value = false
+        scope.launch(call.job) {
+            val success = try {
+                wsClient.request(CallAbortCommand(newId(), binding.sessionId), Unit.serializer()).success
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            synchronized(this@CallControllerImpl) {
+                if (current === call) signals.abortFailed.value = !success
+            }
+        }
     }
 
     @Synchronized

@@ -73,10 +73,10 @@ make android-clean                    # gradle clean
 The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies, storage, sign-in and downloads.
 
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
-2. Launch Pimote to open the selected site. Use Android Back through the page history to reach the phone menu. Choose **Return to Pimote** to reopen the site, or use Back again to exit. The browser shows its toolbar if it can’t verify the site. If a Trusted Web Activity can’t start, Pimote opens the same URL in the default browser.
-3. Tap the current name under **Server** to switch the phone, watch and Android Auto together. Tap the gear for **Settings**. Choose **Server** there to edit or remove the current server, or **Add server** for a new connection. Removing a server does not sign you out of the browser or delete drafts there. If you remove the selected server, choose another before using the car or watch.
-4. Choose **Calls** and tap **Call Voice Interpreter** to manage your work queue by voice. You don’t need to select a session. The interpreter stays out of your open sessions and work queue. To call a session directly, tap a Done, Waiting or Draft session in your work queue. Tap **Search sessions and workspaces** to find any open session, including working and parked sessions, or start a new call in a workspace. Tap **@ Sessions** or **# Workspaces** to browse the full list or narrow a search. You can also type `@` or `#` before your search, just like Mod+K. Allow microphone and Nearby devices access when prompted. Use the ongoing call notification to return to native controls. An active call stays on the original server until it ends. The call button inside a web session uses browser voice instead.
-5. In the phone menu, choose **Settings** and enable **Notifications** under **Alerts for [server name]**. Use **Manage servers** for other servers. If the row says **Sign in to enable**, sign in for native access first. Check subscription status under that server. **Android → Notification permission** applies to the whole app; it controls delivery without changing server subscriptions. Native alerts use Google Play services and the server’s existing Web Push keys. Tapping an alert opens the original server and session without changing the selection for the car or watch. Open Pimote on the watch and allow notifications. If you get duplicates, turn off notifications for this site in Chrome on the phone. Leave notifications enabled for the native app. The phone app suppresses new native session alerts while its trusted browser is visible. Resolved alerts may remain until the next native sync.
+2. Open **Settings → This phone**. Choose **Servers and profiles** to switch the phone, watch and Android Auto together, or **Manage servers** to edit, remove or add connections. Removing a server does not sign you out of the browser or delete drafts there.
+3. Tap **Call** in the queue for the Voice Interpreter, or start a voice call from an open session. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Calls and alerts → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. Use the ongoing call notification for native controls, or return to the page to follow the transcript.
+4. Under **This phone**, turn on **Session alerts**. If sign-in is required, choose **Calls and alerts** first. **Android notification settings** applies to the whole app without changing individual subscriptions. Tapping an alert opens the original server and session without changing the selection for the car or watch. If you get duplicates, turn off site notifications in Chrome and leave notifications enabled for the native app. The phone suppresses native session alerts while its trusted browser is visible.
+5. If the site is offline, long-press the Pimote icon and choose **Phone settings** for the native menu. **Calls** there can search for sessions or start a new session in a workspace. Choose **Return to Pimote** to reopen the site. If **This phone** is missing, check site verification, the APK and the browser (Chrome 115+). Without a compatible connection the site uses browser calling.
 
 **Share photos and files:** Open your selected server in Pimote at least once. Then select one or more files in Photos, Files, or another app and choose **Share → Pimote**. If you have multiple servers, select the server you want in Pimote before sharing. Pimote opens the workspace tree. Choose a session to attach the files to its draft, then review them in the composer before sending.
 
@@ -96,7 +96,9 @@ See [Hosting Pimote behind a reverse proxy](../../docs/shipped/hosting.md#match-
 
 For native sign-in with **Pimote Dev**, allow `com.pimote.android.debug:/oauth/callback` on your test authentication application.
 
-For device acceptance, leave unsent text in a session, scroll up in the transcript and press Home. Tap the Pimote launcher icon, not Recents. The same session, draft and scroll position should still be there. Repeat after a WebSocket reconnect and after opening and dismissing the separate Pimote Drive shortcut. Tap a session alert and check that it opens its own destination instead.
+For device acceptance, start a direct call from a session, lock the screen and check audio in both directions. Mute through the notification’s call screen, return to the session, then reload. Check that mute, elapsed time and the original call persist. Hang up from the web controls and check that the notification clears. Repeat with a Voice Interpreter call and hang up from Android.
+
+Leave unsent text in a session, scroll up in the transcript and press Home. Tap the Pimote launcher icon, not Recents. The same session, draft and scroll position should still be there. Repeat after a WebSocket reconnect and after opening and dismissing the separate Pimote Drive shortcut. Tap a session alert and check that it opens its own destination instead.
 
 Verify browser sign-in and return to the original page, then check that phone sign-in, renewal and sign-out also apply to the watch. Switch servers during a call: the call must stay on the original server, subsequent Drive calls must use the new selection, and a stale action for the first server must not affect the second. Switch back to check grant reuse. Verify watch counts, locked-phone alert delivery, exact watch handoff, voice signaling and car audio while parked. Receiving an already-registered push does not require a live Pimote connection.
 
@@ -113,7 +115,7 @@ adb -s WATCH_SERIAL install -r mobile/android/wear/build/outputs/apk/debug/wear-
 
 To remove only the watch test app, run `adb -s WATCH_SERIAL shell pm uninstall --user current com.pimote.android.debug`.
 
-Open **Pimote** or **Pimote Dev** on the watch. The matching phone app supplies the server and profile. If needed, choose **Settings → Watch → Sync again** in the phone menu. Switching servers on the phone changes the queue and clears the old counts.
+Open **Pimote** or **Pimote Dev** on the watch. The matching phone app supplies the server and profile. If needed, choose **Settings → This phone → Watch → Sync again**. Switching servers on the phone changes the queue and clears the old counts.
 
 For OAuth, open Pimote on the phone and approve any sign-in prompt. The watch requests the selected account’s access token from the paired phone over the Wear Data Layer and keeps it in memory until expiry or a change of account. The phone must be reachable to get a fresh token. Refresh tokens stay on the phone.
 
@@ -198,11 +200,11 @@ without rewriting your configuration.
 
 ## Android Auto
 
-**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, use Back to reach the menu and tap the name under **Server**. Grant Microphone and Nearby devices access.
+**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. On the phone, select a server under **Settings → This phone → Servers and profiles**. Grant Microphone and Nearby devices access.
 
 ### Start on the phone
 
-Open **Drive** from the phone menu. Tap **Call Voice Interpreter** for a hands-free call about your work queue. For a direct call, choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
+Open **Settings → This phone → Drive**. Tap **Call Voice Interpreter** for a hands-free call about your work queue. For a direct call, choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
 
 The optional **Pimote Drive** launcher shortcut opens the same picker. Enable it under **Drive**. If your assistant supports launching phone apps, “Hey Google, open Pimote Drive” opens the picker without placing a call. Separate Assistant call App Actions are unchanged; Pimote doesn't sync or require access to system Contacts.
 

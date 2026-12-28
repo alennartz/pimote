@@ -129,12 +129,21 @@ class SettingsTest {
             val work = app.save(Settings.Config("https://work.example", oauth = true))
             app.save(Settings.Config(work.pimoteOrigin, user = "personal", oauth = true))
             app.setNotifications(work.id, true)
+            app.setSiteCalls(work.id, true)
+        }
+        launchApp { app, _ ->
+            val work = checkNotNull(app.current.value)
+            assertTrue(work.siteCalls)
+            assertFalse(app.servers.value.single { it.user == "personal" }.siteCalls)
             app.save(work.copy(signedOut = true))
         }
         launchApp { app, _ ->
             val work = checkNotNull(app.current.value)
             assertTrue(work.oauth)
             assertTrue(work.signedOut)
+            assertFalse(work.siteCalls)
+            rejected { app.setSiteCalls(work.id, true) }
+            rejected { app.setNotifications(work.id, true) }
             assertFalse(work.notifications)
             assertFalse(work.hasRequiredGrant(mapOf(work.id to true)))
             assertFalse(app.servers.value.single { it.user == "personal" }.signedOut)

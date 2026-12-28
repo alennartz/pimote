@@ -26,6 +26,25 @@
     cues = null;
   });
 
+  function muteCue(muted: boolean) {
+    try {
+      if (muted) getCues().playMuteOn();
+      else getCues().playMuteOff();
+    } catch (err) {
+      console.warn('[voice] mute cue failed', err);
+    }
+  }
+
+  // A posted command is not confirmation that Android silenced the microphone.
+  let previousPhoneCall: { id: string | null; micMuted: boolean } | null = null;
+  $effect(() => {
+    const call = voiceCallStore.phoneCall;
+    if (call?.id && call.id === previousPhoneCall?.id && call.micMuted !== previousPhoneCall.micMuted) {
+      muteCue(call.micMuted);
+    }
+    previousPhoneCall = call;
+  });
+
   let activePointerId = $state<number | null>(null);
   // Element that received setPointerCapture on pointerdown. We must release
   // capture on *that* element — not on a later event's target (which can be a
@@ -82,14 +101,8 @@
 
     switch (gesture) {
       case 'tap': {
-        voiceCallStore.toggleMute();
-        const muted = voiceCallStore.state.micMuted;
-        try {
-          if (muted) getCues().playMuteOn();
-          else getCues().playMuteOff();
-        } catch (err) {
-          console.warn('[voice] mute cue failed', err);
-        }
+        const muted = voiceCallStore.toggleMute();
+        if (muted !== undefined) muteCue(muted);
         break;
       }
       case 'swipe-up': {
@@ -118,7 +131,9 @@
 
   let chevronOffset = $derived(Math.max(-32, Math.min(32, dragDy * 0.4)));
 
-  let muted = $derived(voiceCallStore.state.micMuted);
+  const held = $derived(voiceCallStore.phoneCall?.held);
+  const systemMuted = $derived(voiceCallStore.phoneCall?.systemMuted);
+  const muted = $derived(held || systemMuted || voiceCallStore.state.micMuted);
 </script>
 
 <div
@@ -144,7 +159,7 @@
     class="relative flex size-16 items-center justify-center rounded-full border-2 transition-colors {muted
       ? 'border-status-reconnecting/60 bg-status-reconnecting/15 text-status-reconnecting'
       : 'border-status-connected/70 bg-status-connected/15 text-status-connected'}"
-    aria-label={muted ? 'Microphone muted, tap to unmute' : 'Microphone live, tap to mute'}
+    aria-label={held ? 'On hold' : systemMuted ? 'Muted by Android' : muted ? 'Microphone muted, tap to unmute' : 'Microphone live, tap to mute'}
   >
     {#if muted}
       <MicOff class="size-7" aria-hidden="true" />

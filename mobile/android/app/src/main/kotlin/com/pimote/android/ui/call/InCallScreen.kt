@@ -150,7 +150,7 @@ internal fun CallPanel(
                     color = colors.inkSecondary, style = PimoteTheme.typography.bodyMedium)
                 if (state is CallState.Active) {
                     Spacer(Modifier.height(8.dp))
-                    ActiveCallDurationLabel()
+                    ActiveCallDurationLabel(state.startedAt)
                     if (handsFree) Text("Say “Pimote, hang up” to end", Modifier.padding(top = 12.dp),
                         color = colors.inkSecondary, style = PimoteTheme.typography.bodyMedium)
                 }
@@ -200,15 +200,15 @@ private fun RowScope.CallAction(
 }
 
 @Composable
-private fun ActiveCallDurationLabel() {
-    var durationSeconds by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
+private fun ActiveCallDurationLabel(startedAt: Long) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAt) {
         while (true) {
             delay(1000)
-            durationSeconds++
+            now = System.currentTimeMillis()
         }
     }
-    Text(formatCallDuration(durationSeconds), style = PimoteTheme.typography.mono14, color = PimoteTheme.colors.active)
+    Text(formatCallDuration((now - startedAt).coerceAtLeast(0L) / 1000), style = PimoteTheme.typography.mono14, color = PimoteTheme.colors.active)
 }
 
 class InCallActivity : ComponentActivity() {

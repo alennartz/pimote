@@ -14,6 +14,14 @@
   const call = $derived(voiceCallStore.state);
   const name = $derived(call.interpreter ? 'Work queue' : (getSessionDisplayName(call.sessionId ? sessionRegistry.sessions[call.sessionId] : null) ?? 'Voice call'));
   const ending = $derived(call.phase === 'ending');
+  const phoneCall = $derived(voiceCallStore.phoneCall);
+  const status = $derived.by(() => {
+    if (ending) return 'Ending…';
+    if (call.phase !== 'connected') return 'Connecting…';
+    if (phoneCall?.held) return 'On hold';
+    if (phoneCall?.systemMuted) return 'Muted by Android';
+    return call.micMuted ? 'Muted' : 'Connected';
+  });
   const mute = $derived(call.micMuted ? 'Unmute microphone' : 'Mute microphone');
   const abort = $derived(call.interpreter ? 'Abort current response' : 'Abort session work');
   let now = $state(Date.now());
@@ -26,14 +34,26 @@
 
   function failureMessage(error: string) {
     switch (error) {
+      case 'in_use':
       case 'call_bind_failed_owned':
         return 'Another device is already on this call.';
+      case 'displaced':
       case 'call_displaced':
         return 'Another device took over the call.';
       case 'voice_disconnected':
         return 'The call ended because the server connection was lost.';
       case 'voice_disabled':
         return 'Voice calling is disabled on this server.';
+      case 'phone_profile_mismatch':
+        return 'Match your phone and web profiles in Settings → This phone to start a call.';
+      case 'signed_out':
+        return 'Sign in under Settings → This phone → Calls and alerts to make a call.';
+      case 'phone_unreachable':
+        return 'Could not reach the phone. Reopen Pimote on your phone and try again.';
+      case 'permission_denied':
+        return 'Allow Pimote to access the microphone and nearby devices in Android settings.';
+      case 'session_gone':
+        return 'This session is no longer open.';
       case 'microphone_denied':
         return 'Allow microphone access in your browser to start a call.';
       case 'call_abort_failed':
@@ -59,7 +79,7 @@
     <div class="flex min-w-0 items-center gap-x-3 pl-1 max-sm:mr-auto max-sm:flex-col max-sm:items-start">
       <strong class="max-w-full truncate font-semibold">{name}</strong>
       <span role="status" class="text-muted-foreground whitespace-nowrap max-sm:text-xs">
-        {ending ? 'Ending…' : call.phase !== 'connected' ? 'Connecting…' : call.micMuted ? 'Muted' : 'Connected'}
+        {status}
         {#if call.startedAt !== null}
           <span aria-hidden="true" class="ml-1 tabular-nums">{formatCallDuration(now - call.startedAt)}</span>
         {/if}
@@ -70,7 +90,7 @@
       class="size-11 rounded-full md:h-9 md:w-auto md:px-3 {call.micMuted ? 'bg-status-reconnecting/20' : ''}"
       title={mute}
       aria-label={mute}
-      disabled={ending}
+      disabled={ending || phoneCall?.held || phoneCall?.systemMuted}
       onclick={() => voiceCallStore.toggleMute()}
     >
       {#if call.micMuted}<MicOff />{:else}<Mic />{/if}
@@ -105,6 +125,6 @@
     class="border-destructive/30 bg-destructive/10 flex shrink-0 items-center justify-center gap-2 border-b px-3 pt-[env(safe-area-inset-top)] text-sm"
   >
     <span>{failureMessage(call.lastError)}</span>
-    <Button variant="ghost" class="size-11 md:size-9" aria-label="Dismiss call error" onclick={() => (call.lastError = null)}><X /></Button>
+    <Button variant="ghost" class="size-11 md:size-9" aria-label="Dismiss call error" onclick={() => voiceCallStore.dismissError()}><X /></Button>
   </div>
 {/if}

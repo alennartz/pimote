@@ -1,5 +1,6 @@
 package com.pimote.android.net
 
+import com.pimote.android.protocol.CallAbortCommand
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.ListWorkspacesCommand
@@ -421,6 +422,7 @@ class WsClientImpl(
     }
 
     private fun encodeCommand(command: PimoteCommand): String = when (command) {
+        is CallAbortCommand -> json.encodeToString(CallAbortCommand.serializer(), command)
         is CallBindCommand -> json.encodeToString(CallBindCommand.serializer(), command)
         is CallEndCommand -> json.encodeToString(CallEndCommand.serializer(), command)
         is OpenVoiceInterpreterCommand -> json.encodeToString(OpenVoiceInterpreterCommand.serializer(), command)

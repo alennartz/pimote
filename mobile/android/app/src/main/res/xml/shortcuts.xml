@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="phone_settings"
+        android:shortcutShortLabel="@string/phone_settings"
+        android:icon="@drawable/lu_settings">
+        <intent
+            android:action="com.pimote.android.SETTINGS"
+            android:targetPackage="@string/shortcut_package"
+            android:targetClass="com.pimote.android.app.MainActivity" />
+    </shortcut>
     <capability android:name="actions.intent.CREATE_CALL">
         <intent
             android:action="android.intent.action.VIEW"

@@ -4,6 +4,7 @@
   // and reloads on a session route register it too — otherwise every
   // registry-driven navigation silently no-ops.
   import '#lib/nav.js';
+  import { phone } from '#lib/phone.svelte.js';
 
   import RotationArchiveDialog from '#lib/workspaces/RotationArchiveDialog.svelte';
   import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
@@ -394,7 +395,7 @@
       <!-- Main content -->
       <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
         <VoiceCallBar />
-        {#if !isHistoryReview}<NotificationBanner />{/if}
+        {#if !isHistoryReview && !phone.connected}<NotificationBanner />{/if}
         {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
         <UpdateBanner />
 
@@ -494,7 +495,7 @@
       <LoginDialog />
 
       <!-- PWA install prompt (mobile only) -->
-      <InstallBanner />
+      {#if !phone.connected}<InstallBanner />{/if}
     {/if}
   </div>
 </HotkeysProvider>

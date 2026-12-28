@@ -63,7 +63,7 @@ class CallForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        if (!call.fromCar) {
+        if (call.showScreenOnStart) {
             runCatching { startActivity(inCallIntent(call)) }
                 .onFailure { L.w("Call", "Could not open call screen", it) }
         }
@@ -103,7 +103,7 @@ class CallForegroundService : Service() {
             .setContentTitle(displayName)
             .setContentText(statusText)
             .setContentIntent(contentIntent)
-            .apply { if (!call.fromCar) setFullScreenIntent(contentIntent, true) }
+            .apply { if (call.showScreenOnStart) setFullScreenIntent(contentIntent, true) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)

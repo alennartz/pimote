@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const navigation = vi.hoisted(() => ({
   goto: vi.fn(),
-  navigator: null as null | { toViewed(sessionId: string | null, options: { replace: boolean }): void; followsSelection?(): boolean },
-  page: { route: { id: '/' } },
+  navigator: null as null | { toIdle(): void; toViewed(sessionId: string | null, options: { replace: boolean }): void; followsSelection?(): boolean },
+  phone: { connected: false },
+  page: { route: { id: '/' }, state: { phoneWorkspaces: false } },
 }));
 
+vi.mock('./phone.svelte.js', () => ({ phone: navigation.phone }));
 vi.mock('$app/navigation', () => ({ goto: navigation.goto }));
 vi.mock('$app/state', () => ({ page: navigation.page }));
 vi.mock('$app/paths', () => ({
@@ -23,6 +25,9 @@ await import('./nav.js');
 
 beforeEach(() => {
   navigation.goto.mockClear();
+  navigation.phone.connected = false;
+  navigation.page.state.phoneWorkspaces = false;
+  vi.unstubAllGlobals();
   navigation.page.route.id = '/';
 });
 
@@ -51,6 +56,28 @@ describe('view navigation', () => {
       replace: false,
       reset: false,
     });
+  });
+
+  it('keeps one session level above workspaces on the phone without backing out of a deep link', () => {
+    const go = vi.fn();
+    vi.stubGlobal('window', { history: { go } });
+    navigation.phone.connected = true;
+    const visit = (id: string | null) => navigation.navigator?.toViewed(id, { replace: false });
+    visit('one');
+    expect(navigation.goto).toHaveBeenLastCalledWith('/sessions/one', expect.objectContaining({ replace: false, state: { phoneWorkspaces: true } }));
+    navigation.page.route.id = '/sessions/[sessionId]';
+    navigation.page.state.phoneWorkspaces = true;
+    visit('two');
+    expect(navigation.goto).toHaveBeenLastCalledWith('/sessions/two', expect.objectContaining({ replace: true, state: { phoneWorkspaces: true } }));
+    navigation.navigator?.toIdle();
+    expect(navigation.goto).toHaveBeenLastCalledWith('/sessions', expect.objectContaining({ replace: true, state: { phoneWorkspaces: true } }));
+    navigation.page.route.id = '/sessions';
+    visit(null);
+    expect(go).toHaveBeenCalledWith(-1);
+    navigation.page.state.phoneWorkspaces = false;
+    visit(null);
+    expect(navigation.goto).toHaveBeenLastCalledWith('/', expect.objectContaining({ replace: true }));
+    expect(go).toHaveBeenCalledTimes(1);
   });
 
   it('replaces the current history entry when requested', () => {

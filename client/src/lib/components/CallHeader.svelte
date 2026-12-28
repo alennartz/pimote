@@ -1,6 +1,7 @@
 <script lang="ts">
   import Mic from '@lucide/svelte/icons/mic';
   import MicOff from '@lucide/svelte/icons/mic-off';
+  import { voiceCallStore } from '#lib/stores/voice-call-store.js';
   import { formatCallDuration, type AgentState } from './call-state.js';
   import CallStateRow from './CallStateRow.svelte';
 
@@ -15,6 +16,16 @@
   }
 
   let { sessionDisplayName, workspacePath, startedAt, micMuted, agentState, remoteAudioLevel }: Props = $props();
+
+  const phoneCall = $derived(voiceCallStore.phoneCall);
+  const connecting = $derived(phoneCall && phoneCall.phase !== 'connected');
+  const routeNames: Record<string, string> = {
+    earpiece: 'Earpiece',
+    speaker: 'Speaker',
+    bluetooth: 'Bluetooth',
+    wired_headset: 'Wired headset',
+    streaming: 'Streaming',
+  };
 
   let now = $state(Date.now());
   $effect(() => {
@@ -47,13 +58,29 @@
     {durationText}
   </div>
   <div class="text-muted-foreground flex items-center gap-2 text-sm">
-    {#if micMuted}
+    {#if connecting}
+      <span>Connecting…</span>
+    {:else if micMuted || phoneCall?.held || phoneCall?.systemMuted}
       <MicOff class="size-4" aria-hidden="true" />
-      <span>Muted</span>
+      <span>{phoneCall?.held ? 'On hold' : phoneCall?.systemMuted ? 'Muted by Android' : 'Muted'}</span>
     {:else}
       <Mic class="size-4" aria-hidden="true" />
       <span>Live</span>
     {/if}
+    {#if phoneCall && phoneCall.routes.length > 1}
+      <select
+        class="bg-background text-foreground border-border ml-auto h-11 rounded-md border px-3"
+        aria-label="Call audio output"
+        value={phoneCall.route}
+        onchange={(event) => voiceCallStore.setRoute(event.currentTarget.value)}
+      >
+        {#each phoneCall.routes as route (route)}
+          <option value={route}>{routeNames[route] ?? route}</option>
+        {/each}
+      </select>
+    {/if}
   </div>
-  <CallStateRow state={agentState} {remoteAudioLevel} />
+  {#if !connecting && !phoneCall?.held}
+    <CallStateRow state={agentState} {remoteAudioLevel} />
+  {/if}
 </div>

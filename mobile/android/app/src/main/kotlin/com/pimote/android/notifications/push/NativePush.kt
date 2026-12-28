@@ -94,6 +94,13 @@ class NativePush(
         }
     }
 
+    internal fun refreshPermission() {
+        val allowed = permitted()
+        if (permission.value == allowed) return
+        androidPermission.value = allowed
+        refresh()
+    }
+
     fun refresh() {
         refreshes.update { it + 1 }
     }
