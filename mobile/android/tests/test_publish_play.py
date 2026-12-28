@@ -5,10 +5,39 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import publish_play
+
+
+class PlayRetries(unittest.TestCase):
+    def setUp(self):
+        self.send = self.enterContext(patch.object(publish_play, 'send'))
+        self.sleep = self.enterContext(patch.object(publish_play.time, 'sleep'))
+
+    def test_recovers_from_unavailable_and_rate_limited_edit_creation(self):
+        self.send.side_effect = [(503, None, b''), (429, '30', b''), (200, None, b'{"id":"test"}')]
+        edit = publish_play.request('POST', publish_play.EDITS, {})
+        self.assertEqual(edit['id'], 'test')
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(30)])
+
+    def test_persistent_outage_stops_after_three_attempts(self):
+        self.send.return_value = (502, None, b'Bad Gateway')
+        with self.assertRaisesRegex(RuntimeError, '502 Bad Gateway'):
+            publish_play.request('GET', '/tracks')
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_never_replays_uploads_commits_or_permission_errors(self):
+        for path, status in [('/upload/edit/bundles?uploadType=media', 503),
+                             ('/edit:commit', 504), (publish_play.EDITS, 403)]:
+            with self.subTest(path=path):
+                self.send.reset_mock()
+                self.send.return_value = (status, None, b'')
+                with self.assertRaises(RuntimeError):
+                    publish_play.request('POST', path)
+                self.send.assert_called_once()
 
 
 class InternalRelease(unittest.TestCase):
